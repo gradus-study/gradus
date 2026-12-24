@@ -1,0 +1,4 @@
+<notation_context>
+{course_table}Notation already used in this conversation: {session}
+The student's own ways of writing: {student}
+</notation_context>

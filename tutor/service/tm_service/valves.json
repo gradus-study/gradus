@@ -1,0 +1,10 @@
+{
+  "enable_retrieval": true,
+  "inject_global_notation": true,
+  "notation_first_use": true,
+  "planner_calculation_check": true,
+  "writer_evidence_max_tokens": 12000,
+  "enable_kev_discipline": true,
+  "debug": false,
+  "status_feedback": true
+}

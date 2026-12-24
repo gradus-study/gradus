@@ -1,0 +1,79 @@
+"""The service refuses to start on settings that name a model the registry does not have."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from service.tm_service.app import create_app
+from service.tm_service.config import DEFAULT_RUNTIME_DIR, RETIRED_VALVES, ServiceConfig
+
+REGISTERED = "deepseek-flash"
+
+
+def _start(tmp_path: Path, valves: dict[str, Any], registry: dict[str, Any] | None = None) -> None:
+    """Start with these valves and a registry file kept outside the runtime directory, as in production."""
+    raw = json.loads((DEFAULT_RUNTIME_DIR / "model_registry.json").read_text(encoding="utf-8"))
+    (tmp_path / "registry.json").write_text(json.dumps({**raw, **(registry or {})}), encoding="utf-8")
+    (tmp_path / "valves.json").write_text(json.dumps(valves), encoding="utf-8")
+    create_app(ServiceConfig.from_env({
+        "TM_SERVICE_TOKEN": "synthetic-start-token", "GOMODEL_API_KEY": "synthetic-model-key",
+        "TM_VALVES_PATH": str(tmp_path / "valves.json"),
+        "TM_MODEL_REGISTRY_PATH": str(tmp_path / "registry.json")}))
+
+
+def _experiment(**arm: Any) -> dict[str, Any]:
+    return {"dialogue_experiment": {"salt": "s", "accounts": ["private-account"],
+                                    "arms": {"base": {}, "other": arm}}}
+
+
+@pytest.mark.parametrize("valves, registry, setting", [
+    ({"planner_model": "gone"}, {}, "planner_model='gone'"),
+    ({"writer_model": "gone"}, {}, "writer_model='gone'"),
+    (_experiment(planner_model="gone"), {}, "dialogue_experiment.arms.other.planner_model='gone'"),
+    (_experiment(writer_model="gone"), {}, "dialogue_experiment.arms.other.writer_model='gone'"),
+    ({}, {"default_planner": "gone"}, "default_planner='gone'"),
+    ({}, {"default_writer": "gone"}, "default_writer='gone'"),
+    ({}, {"default_writer": ""}, "default_writer=''"),
+    ({}, {"tiers": {"planner": {"default": "gone"}}}, "tiers.planner.default='gone'"),
+    ({}, {"tiers": {"writer": {"cs": {"standard": "gone"}}}}, "tiers.writer.cs.standard='gone'"),
+    ({"writer_model": "homeless"}, {"models": [
+        {"id": REGISTERED, "provider": "gomodel", "model": "m"},
+        {"id": "homeless", "provider": "no-such-provider", "model": "m"}],
+        "default_writer": REGISTERED, "tiers": {}}, "writer_model='homeless'"),
+])
+def test_an_unregistered_model_stops_the_start(tmp_path, valves, registry, setting) -> None:
+    with pytest.raises(RuntimeError) as caught:
+        _start(tmp_path, valves, registry)
+    message = str(caught.value)
+    assert f": {setting} (valves file: " in message  # the one setting at fault, and no other
+    assert str(tmp_path / "registry.json") in message and str(tmp_path / "valves.json") in message
+    for private in ("synthetic-start-token", "synthetic-model-key", "private-account"):
+        assert private not in message
+
+
+def test_every_wrong_setting_is_named_at_once(tmp_path) -> None:
+    with pytest.raises(RuntimeError) as caught:
+        _start(tmp_path, {"planner_model": "gone-1", "writer_model": "gone-2"})
+    assert "planner_model='gone-1'; writer_model='gone-2'" in str(caught.value)
+
+
+@pytest.mark.parametrize("valves, registry", [
+    ({}, {}),
+    ({"planner_model": REGISTERED, "writer_model": REGISTERED,
+      **_experiment(planner_model=REGISTERED, writer_model=REGISTERED)}, {}),
+    # The gateway-side name addresses the entry too.
+    ({"planner_model": "some-provider/m"}, {"models": [
+        {"id": REGISTERED, "provider": "gomodel", "model": "some-provider/m"}],
+        "default_writer": REGISTERED, "tiers": {}}),
+    ({key: "gone" for key in RETIRED_VALVES} | {"some_forgotten_key": "gone"}, {}),
+    # Entries no turn reads: tiers behind a valve, and the planner's tiers per discipline.
+    ({"writer_model": REGISTERED}, {"tiers": {"writer": {"default": "gone"}, "planner": {"math": "gone"}}}),
+    # A turn treats an invalid experiment as off.
+    ({"dialogue_experiment": {"arms": {"a": {"planner_model": "gone"}}}}, {}),
+])
+def test_settings_every_turn_can_use_start(tmp_path, valves, registry) -> None:
+    _start(tmp_path, valves, registry)

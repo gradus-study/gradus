@@ -1,0 +1,2299 @@
+{
+  "schema_version": 1,
+  "decision": "D203 rule 1-5; D207 global choices",
+  "scope": "Symbols, short concept labels and standard item numbers only; no standard or textbook prose.",
+  "entries": [
+    {
+      "id": "logic.implies",
+      "area": "sets_logic",
+      "concept": "蕴含",
+      "latex_global": "p \\Rightarrow q",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "p \\rightarrow q",
+          "scope": "iso"
+        },
+        {
+          "latex": "p \\Longrightarrow q",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-5.4"
+    },
+    {
+      "id": "logic.iff",
+      "area": "sets_logic",
+      "concept": "等价",
+      "latex_global": "p \\Leftrightarrow q",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "p \\leftrightarrow q",
+          "scope": "iso"
+        },
+        {
+          "latex": "p \\Longleftrightarrow q",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-5.5"
+    },
+    {
+      "id": "logic.exists",
+      "area": "sets_logic",
+      "concept": "存在量词／唯一存在",
+      "latex_global": "\\exists x \\in A,\\ p(x);\\ \\exists! x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\exists_1 x",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-5.7"
+    },
+    {
+      "id": "set.in",
+      "area": "sets_logic",
+      "concept": "属于",
+      "latex_global": "x \\in A",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "A \\ni x",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-6.1"
+    },
+    {
+      "id": "set.builder",
+      "area": "sets_logic",
+      "concept": "集合描述法",
+      "latex_global": "\\{x \\in A \\mid p(x)\\}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\{x \\in A : p(x)\\}",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-6.4"
+    },
+    {
+      "id": "set.card",
+      "area": "sets_logic",
+      "concept": "基数",
+      "latex_global": "|A|",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{card} A",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\#A",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-6.5"
+    },
+    {
+      "id": "set.empty",
+      "area": "sets_logic",
+      "concept": "空集",
+      "latex_global": "\\varnothing",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\emptyset",
+          "scope": "global"
+        },
+        {
+          "latex": "\\{\\}",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-6.6"
+    },
+    {
+      "id": "set.subseteq",
+      "area": "sets_logic",
+      "concept": "包含（可相等）",
+      "latex_global": "B \\subseteq A",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "B \\subset A",
+          "scope": "book:*"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-6.7"
+    },
+    {
+      "id": "set.subsetneq",
+      "area": "sets_logic",
+      "concept": "真包含",
+      "latex_global": "B \\subsetneq A",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "B \\subset A",
+          "scope": "book:*"
+        },
+        {
+          "latex": "B \\subsetneqq A",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-6.8"
+    },
+    {
+      "id": "set.difference",
+      "area": "sets_logic",
+      "concept": "差集",
+      "latex_global": "A \\setminus B",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "A - B",
+          "scope": "global"
+        },
+        {
+          "latex": "C_A B",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-6.13"
+    },
+    {
+      "id": "set.complement",
+      "area": "sets_logic",
+      "concept": "补集／对立事件",
+      "latex_global": "A^{c}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\complement_U A",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\bar{A}",
+          "scope": "book:probability"
+        },
+        {
+          "latex": "C_A B",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-6.13 remark"
+    },
+    {
+      "id": "num.N",
+      "area": "number_sets",
+      "concept": "自然数（含 0）",
+      "latex_global": "\\mathbb{N} = \\{0, 1, 2, \\dots\\}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{N}",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\mathbb{N} = \\{1, 2, \\dots\\}",
+          "scope": "book:math"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-7.1"
+    },
+    {
+      "id": "num.Npos",
+      "area": "number_sets",
+      "concept": "正整数",
+      "latex_global": "\\mathbb{N}^{*}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbb{N}_{+}",
+          "scope": "zh"
+        },
+        {
+          "latex": "\\mathbb{N}_{>0}",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-7.1"
+    },
+    {
+      "id": "num.Z",
+      "area": "number_sets",
+      "concept": "整数",
+      "latex_global": "\\mathbb{Z}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{Z}",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-7.2"
+    },
+    {
+      "id": "num.Q",
+      "area": "number_sets",
+      "concept": "有理数",
+      "latex_global": "\\mathbb{Q}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{Q}",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-7.3"
+    },
+    {
+      "id": "num.R",
+      "area": "number_sets",
+      "concept": "实数",
+      "latex_global": "\\mathbb{R}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{R}",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-7.4"
+    },
+    {
+      "id": "num.C",
+      "area": "number_sets",
+      "concept": "复数",
+      "latex_global": "\\mathbb{C}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{C}",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-7.5"
+    },
+    {
+      "id": "num.P",
+      "area": "number_sets",
+      "concept": "素数",
+      "latex_global": "\\mathbb{P}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{P}",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-7.6"
+    },
+    {
+      "id": "num.restrict",
+      "area": "number_sets",
+      "concept": "限制数集（正实数、非零）",
+      "latex_global": "\\mathbb{R}_{>0},\\ \\mathbb{R}^{*} = \\mathbb{R}\\setminus\\{0\\}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbb{R}_{+}",
+          "scope": "zh"
+        },
+        {
+          "latex": "\\mathbb{R}^{+}",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-7.1–2-7.5 remarks"
+    },
+    {
+      "id": "num.interval.half",
+      "area": "number_sets",
+      "concept": "半开区间",
+      "latex_global": "(a, b],\\ [a, b)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "]a, b],\\ [a, b[",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-7.8, 2-7.9"
+    },
+    {
+      "id": "num.interval.open",
+      "area": "number_sets",
+      "concept": "开区间",
+      "latex_global": "(a, b)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "]a, b[",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-7.10"
+    },
+    {
+      "id": "op.defeq",
+      "area": "operations",
+      "concept": "定义为",
+      "latex_global": "a := b",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "a \\triangleq b",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-8.3"
+    },
+    {
+      "id": "op.asymp",
+      "area": "operations",
+      "concept": "渐近等价（比值趋于 1）",
+      "latex_global": "f(x) \\sim g(x)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "f(x) \\simeq g(x)",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-8.6"
+    },
+    {
+      "id": "op.asympeq",
+      "area": "operations",
+      "concept": "同阶（比值双向有界）",
+      "latex_global": "f(x) \\asymp g(x)",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "无"
+    },
+    {
+      "id": "op.prop",
+      "area": "operations",
+      "concept": "正比于",
+      "latex_global": "a \\propto b",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-8.7"
+    },
+    {
+      "id": "op.congruent",
+      "area": "operations",
+      "concept": "模 m 同余",
+      "latex_global": "n \\equiv k \\pmod{m}",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-8.18"
+    },
+    {
+      "id": "op.mult",
+      "area": "operations",
+      "concept": "乘法",
+      "latex_global": "a b,\\ a \\cdot b,\\ a \\times b",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-10.5"
+    },
+    {
+      "id": "op.div",
+      "area": "operations",
+      "concept": "除法",
+      "latex_global": "\\frac{a}{b},\\ a/b",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "a : b",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\div",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-10.6"
+    },
+    {
+      "id": "op.mean",
+      "area": "operations",
+      "concept": "算术平均",
+      "latex_global": "\\bar{x}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\langle x \\rangle",
+          "scope": "discipline:physics"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-10.12"
+    },
+    {
+      "id": "op.sgn",
+      "area": "operations",
+      "concept": "符号函数",
+      "latex_global": "\\operatorname{sgn} x",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-10.13"
+    },
+    {
+      "id": "op.abs",
+      "area": "operations",
+      "concept": "绝对值",
+      "latex_global": "|a|",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{abs} a",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-10.16"
+    },
+    {
+      "id": "op.floor",
+      "area": "operations",
+      "concept": "向下取整",
+      "latex_global": "\\lfloor x \\rfloor",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "[x]",
+          "scope": "zh"
+        },
+        {
+          "latex": "\\operatorname{ent} x",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-10.17"
+    },
+    {
+      "id": "op.ceil",
+      "area": "operations",
+      "concept": "向上取整",
+      "latex_global": "\\lceil x \\rceil",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-10.18"
+    },
+    {
+      "id": "op.int",
+      "area": "operations",
+      "concept": "向零取整",
+      "latex_global": "\\operatorname{int} x",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-10.19"
+    },
+    {
+      "id": "op.frac",
+      "area": "operations",
+      "concept": "小数部分",
+      "latex_global": "x - \\lfloor x \\rfloor",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\{x\\}",
+          "scope": "global"
+        },
+        {
+          "latex": "\\operatorname{frac} x",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-10.20"
+    },
+    {
+      "id": "comb.falling",
+      "area": "operations",
+      "concept": "下降阶乘",
+      "latex_global": "a^{\\underline{k}}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "(a)_k",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-11.2"
+    },
+    {
+      "id": "comb.rising",
+      "area": "operations",
+      "concept": "上升阶乘",
+      "latex_global": "(a)_k",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "a^{\\overline{k}}",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-11.3"
+    },
+    {
+      "id": "comb.binom",
+      "area": "operations",
+      "concept": "二项式系数／组合数",
+      "latex_global": "\\binom{n}{k}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "C_n^k",
+          "scope": "zh"
+        },
+        {
+          "latex": "{}_nC_k",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-11.4, 2-11.6"
+    },
+    {
+      "id": "comb.arrange",
+      "area": "operations",
+      "concept": "排列数",
+      "latex_global": "A_n^k",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "V_n^k",
+          "scope": "iso"
+        },
+        {
+          "latex": "P(n,k)",
+          "scope": "global"
+        },
+        {
+          "latex": "n^{\\underline{k}}",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-11.8"
+    },
+    {
+      "id": "fn.domain",
+      "area": "functions_calculus",
+      "concept": "定义域",
+      "latex_global": "\\operatorname{dom} f",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "D(f)",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-12.3"
+    },
+    {
+      "id": "fn.range",
+      "area": "functions_calculus",
+      "concept": "值域／像",
+      "latex_global": "f(A)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{ran} f",
+          "scope": "iso"
+        },
+        {
+          "latex": "R(f)",
+          "scope": "zh"
+        },
+        {
+          "latex": "\\operatorname{im} f",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-12.4"
+    },
+    {
+      "id": "fn.map",
+      "area": "functions_calculus",
+      "concept": "映射",
+      "latex_global": "f\\colon A \\to B",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-12.5"
+    },
+    {
+      "id": "fn.surj_inj",
+      "area": "functions_calculus",
+      "concept": "满射、单射",
+      "latex_global": "f\\colon A \\twoheadrightarrow B,\\ f\\colon A \\rightarrowtail B",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\hookrightarrow",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-12.6–2-12.8"
+    },
+    {
+      "id": "fn.mapsto",
+      "area": "functions_calculus",
+      "concept": "映射到",
+      "latex_global": "x \\mapsto T(x)",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-12.9"
+    },
+    {
+      "id": "fn.inverse",
+      "area": "functions_calculus",
+      "concept": "反函数",
+      "latex_global": "f^{-1}",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-12.10"
+    },
+    {
+      "id": "fn.evalbar",
+      "area": "functions_calculus",
+      "concept": "带上下限求值",
+      "latex_global": "\\big[F(x)\\big]_a^b",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "F(x)\\big|_a^b",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-12.13"
+    },
+    {
+      "id": "fn.limit",
+      "area": "functions_calculus",
+      "concept": "极限与单侧极限",
+      "latex_global": "\\lim_{x \\to a} f(x),\\ \\lim_{x \\to a^{+}} f(x)",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-12.14"
+    },
+    {
+      "id": "fn.bigO",
+      "area": "functions_calculus",
+      "concept": "大 O／小 o",
+      "latex_global": "f(x) = O(g(x)),\\ f(x) = o(g(x))",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-12.15, 2-12.16"
+    },
+    {
+      "id": "calc.d",
+      "area": "functions_calculus",
+      "concept": "微分号 d（斜体）",
+      "latex_global": "d",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathrm{d}",
+          "scope": "book:probability"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 clause 4"
+    },
+    {
+      "id": "calc.deriv",
+      "area": "functions_calculus",
+      "concept": "导数",
+      "latex_global": "\\frac{df}{dx},\\ f'(x)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\frac{\\mathrm{d}f}{\\mathrm{d}x}",
+          "scope": "book:probability"
+        },
+        {
+          "latex": "Df",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\dot{f}",
+          "scope": "discipline:physics"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-12.18, 2-12.19"
+    },
+    {
+      "id": "calc.nderiv",
+      "area": "functions_calculus",
+      "concept": "n 阶导数",
+      "latex_global": "\\frac{d^{n}f}{dx^{n}},\\ f^{(n)}(x)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "D^{n} f",
+          "scope": "iso"
+        },
+        {
+          "latex": "f'', f'''",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-12.20"
+    },
+    {
+      "id": "calc.partial",
+      "area": "functions_calculus",
+      "concept": "偏导数",
+      "latex_global": "\\frac{\\partial f}{\\partial x}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\partial_x f",
+          "scope": "global"
+        },
+        {
+          "latex": "f_x",
+          "scope": "global"
+        },
+        {
+          "latex": "\\left(\\frac{\\partial f}{\\partial x}\\right)_y",
+          "scope": "discipline:physics"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-12.21"
+    },
+    {
+      "id": "calc.totaldiff",
+      "area": "functions_calculus",
+      "concept": "全微分",
+      "latex_global": "df = \\frac{\\partial f}{\\partial x}dx + \\frac{\\partial f}{\\partial y}dy",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-12.22"
+    },
+    {
+      "id": "calc.indef",
+      "area": "functions_calculus",
+      "concept": "不定积分",
+      "latex_global": "\\int f(x)\\,dx",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\int f(x)\\,\\mathrm{d}x",
+          "scope": "book:probability"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-12.24"
+    },
+    {
+      "id": "calc.def",
+      "area": "functions_calculus",
+      "concept": "定积分",
+      "latex_global": "\\int_a^b f(x)\\,dx",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\int_a^b f(x)\\,\\mathrm{d}x",
+          "scope": "book:probability"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-12.25"
+    },
+    {
+      "id": "calc.pv",
+      "area": "functions_calculus",
+      "concept": "柯西主值",
+      "latex_global": "\\operatorname{p.v.}\\int_a^b f(x)\\,dx",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-12.26, 2-12.27"
+    },
+    {
+      "id": "sf.gamma",
+      "area": "functions_calculus",
+      "concept": "伽马函数",
+      "latex_global": "\\Gamma(z)",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-20.2"
+    },
+    {
+      "id": "sf.beta",
+      "area": "functions_calculus",
+      "concept": "贝塔函数",
+      "latex_global": "B(z, w)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathrm{B}(z,w)",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-20.4"
+    },
+    {
+      "id": "sf.erf",
+      "area": "functions_calculus",
+      "concept": "误差函数",
+      "latex_global": "\\operatorname{erf} x,\\ \\operatorname{erfc} x",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-20.9"
+    },
+    {
+      "id": "sf.bessel",
+      "area": "functions_calculus",
+      "concept": "贝塞尔函数 J、Y",
+      "latex_global": "J_\\nu(z),\\ Y_\\nu(z)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "N_\\nu(z)",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-20.23, 2-20.24"
+    },
+    {
+      "id": "const.e",
+      "area": "exp_log_trig",
+      "concept": "自然常数 e（斜体）",
+      "latex_global": "e",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathrm{e}",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-13.1"
+    },
+    {
+      "id": "const.pi",
+      "area": "exp_log_trig",
+      "concept": "圆周率",
+      "latex_global": "\\pi",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\uppi",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-14.1"
+    },
+    {
+      "id": "exp.exp",
+      "area": "exp_log_trig",
+      "concept": "指数函数",
+      "latex_global": "e^{x},\\ \\exp x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathrm{e}^{x}",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-13.3"
+    },
+    {
+      "id": "log.base",
+      "area": "exp_log_trig",
+      "concept": "以 a 为底的对数",
+      "latex_global": "\\log_a x",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-13.4"
+    },
+    {
+      "id": "log.ln",
+      "area": "exp_log_trig",
+      "concept": "自然对数",
+      "latex_global": "\\ln x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\log x",
+          "scope": "book:math"
+        },
+        {
+          "latex": "\\log_e x",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-13.5"
+    },
+    {
+      "id": "log.lg",
+      "area": "exp_log_trig",
+      "concept": "常用对数（以 10 为底）",
+      "latex_global": "\\lg x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\log_{10} x",
+          "scope": "global"
+        },
+        {
+          "latex": "\\log x",
+          "scope": "book:*"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-13.6"
+    },
+    {
+      "id": "log.lb",
+      "area": "exp_log_trig",
+      "concept": "二进制对数",
+      "latex_global": "\\log_2 x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{lb} x",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-13.7"
+    },
+    {
+      "id": "log.unspecified",
+      "area": "exp_log_trig",
+      "concept": "底数无关的对数",
+      "latex_global": "\\log x",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-13.4 remark"
+    },
+    {
+      "id": "trig.circ",
+      "area": "exp_log_trig",
+      "concept": "三角函数",
+      "latex_global": "\\sin x,\\ \\cos x,\\ \\tan x,\\ \\cot x,\\ \\sec x,\\ \\csc x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "tg, ctg",
+          "scope": "book:*"
+        },
+        {
+          "latex": "\\operatorname{cosec} x",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-14.2–2-14.7"
+    },
+    {
+      "id": "trig.inverse",
+      "area": "exp_log_trig",
+      "concept": "反三角函数",
+      "latex_global": "\\arcsin x,\\ \\arccos x,\\ \\arctan x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\sin^{-1} x",
+          "scope": "global"
+        },
+        {
+          "latex": "arctg",
+          "scope": "book:*"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-14.8–2-14.13"
+    },
+    {
+      "id": "trig.hyp",
+      "area": "exp_log_trig",
+      "concept": "双曲函数",
+      "latex_global": "\\sinh x,\\ \\cosh x,\\ \\tanh x,\\ \\coth x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{sh} x, \\operatorname{ch} x, \\operatorname{th} x",
+          "scope": "book:*"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-14.14–2-14.19"
+    },
+    {
+      "id": "trig.invhyp",
+      "area": "exp_log_trig",
+      "concept": "反双曲函数",
+      "latex_global": "\\operatorname{arsinh} x,\\ \\operatorname{arcosh} x,\\ \\operatorname{artanh} x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{arcsinh} x",
+          "scope": "global"
+        },
+        {
+          "latex": "\\sinh^{-1} x",
+          "scope": "global"
+        },
+        {
+          "latex": "\\operatorname{arsh} x",
+          "scope": "book:*"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-14.20–2-14.25"
+    },
+    {
+      "id": "cx.i",
+      "area": "complex",
+      "concept": "虚数单位",
+      "latex_global": "i",
+      "discipline_overrides": {
+        "engineering": "j"
+      },
+      "variants": [
+        {
+          "latex": "\\mathrm{i}",
+          "scope": "iso"
+        },
+        {
+          "latex": "j",
+          "scope": "discipline:engineering"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-15.1"
+    },
+    {
+      "id": "cx.re",
+      "area": "complex",
+      "concept": "实部",
+      "latex_global": "\\operatorname{Re} z",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\Re z",
+          "scope": "global"
+        },
+        {
+          "latex": "Z'",
+          "scope": "discipline:engineering"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-15.2"
+    },
+    {
+      "id": "cx.im",
+      "area": "complex",
+      "concept": "虚部",
+      "latex_global": "\\operatorname{Im} z",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\Im z",
+          "scope": "global"
+        },
+        {
+          "latex": "Z''",
+          "scope": "discipline:engineering"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-15.3"
+    },
+    {
+      "id": "cx.abs",
+      "area": "complex",
+      "concept": "模",
+      "latex_global": "|z|",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-15.4"
+    },
+    {
+      "id": "cx.arg",
+      "area": "complex",
+      "concept": "辐角主值（(-π, π]）",
+      "latex_global": "\\arg z",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{Arg} z",
+          "scope": "book:complex"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-15.5"
+    },
+    {
+      "id": "cx.Arg",
+      "area": "complex",
+      "concept": "多值辐角",
+      "latex_global": "\\operatorname{Arg} z = \\arg z + 2k\\pi",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\arg z",
+          "scope": "book:complex"
+        }
+      ],
+      "standard_ref": "无"
+    },
+    {
+      "id": "cx.log",
+      "area": "complex",
+      "concept": "复对数：主值／多值",
+      "latex_global": "\\ln z;\\ \\operatorname{Ln} z",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{Log} z",
+          "scope": "book:complex"
+        },
+        {
+          "latex": "\\log z",
+          "scope": "book:complex"
+        }
+      ],
+      "standard_ref": "无"
+    },
+    {
+      "id": "cx.conj",
+      "area": "complex",
+      "concept": "共轭",
+      "latex_global": "\\bar{z}",
+      "discipline_overrides": {
+        "engineering": "z^{*}"
+      },
+      "variants": [
+        {
+          "latex": "z^{*}",
+          "scope": "discipline:physics"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-15.6"
+    },
+    {
+      "id": "cx.sgn",
+      "area": "complex",
+      "concept": "复数符号函数",
+      "latex_global": "\\operatorname{sgn} z = z/|z|",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-15.7"
+    },
+    {
+      "id": "cx.polar",
+      "area": "complex",
+      "concept": "极坐标／指数形式",
+      "latex_global": "z = r e^{i\\varphi}",
+      "discipline_overrides": {
+        "engineering": "Z = |Z|e^{j\\varphi}"
+      },
+      "variants": [
+        {
+          "latex": "|Z|\\angle\\varphi",
+          "scope": "discipline:engineering"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-15.5"
+    },
+    {
+      "id": "cx.phasor",
+      "area": "complex",
+      "concept": "相量",
+      "latex_global": "Z",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\underline{Z}",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\mathbf{Z}",
+          "scope": "discipline:engineering"
+        }
+      ],
+      "standard_ref": "IEC 60027-2:2019 clause 4"
+    },
+    {
+      "id": "vec.vector",
+      "area": "vectors_matrices",
+      "concept": "向量",
+      "latex_global": "\\mathbf{a}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\boldsymbol{a}",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\vec{a}",
+          "scope": "zh"
+        },
+        {
+          "latex": "a",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.1"
+    },
+    {
+      "id": "vec.AB",
+      "area": "vectors_matrices",
+      "concept": "从 A 到 B 的向量",
+      "latex_global": "\\overrightarrow{AB}",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-9.5"
+    },
+    {
+      "id": "vec.zero",
+      "area": "vectors_matrices",
+      "concept": "零向量",
+      "latex_global": "\\mathbf{0}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\vec{0}",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.5"
+    },
+    {
+      "id": "vec.mag",
+      "area": "vectors_matrices",
+      "concept": "三维向量长度",
+      "latex_global": "|\\mathbf{a}|",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\|\\mathbf{a}\\|",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.4"
+    },
+    {
+      "id": "vec.norm",
+      "area": "vectors_matrices",
+      "concept": "范数",
+      "latex_global": "\\|x\\|,\\ \\|x\\|_p",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "|x|",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.4 remark"
+    },
+    {
+      "id": "vec.unit",
+      "area": "vectors_matrices",
+      "concept": "单位向量",
+      "latex_global": "\\hat{\\mathbf{a}}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{e}_a",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.6"
+    },
+    {
+      "id": "vec.basis",
+      "area": "vectors_matrices",
+      "concept": "直角坐标单位向量",
+      "latex_global": "\\mathbf{e}_x, \\mathbf{e}_y, \\mathbf{e}_z",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{i}, \\mathbf{j}, \\mathbf{k}",
+          "scope": "zh"
+        },
+        {
+          "latex": "\\mathbf{e}_1, \\mathbf{e}_2, \\mathbf{e}_3",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.7"
+    },
+    {
+      "id": "vec.kronecker",
+      "area": "vectors_matrices",
+      "concept": "克罗内克 δ",
+      "latex_global": "\\delta_{ij}",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-18.9"
+    },
+    {
+      "id": "vec.dot",
+      "area": "vectors_matrices",
+      "concept": "点积",
+      "latex_global": "\\mathbf{a} \\cdot \\mathbf{b}",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-18.11"
+    },
+    {
+      "id": "vec.inner",
+      "area": "vectors_matrices",
+      "concept": "内积（对第一变元线性）",
+      "latex_global": "\\langle x, y \\rangle",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "(x, y)",
+          "scope": "book:math"
+        },
+        {
+          "latex": "(\\boldsymbol\\alpha, \\boldsymbol\\beta)",
+          "scope": "zh"
+        },
+        {
+          "latex": "\\langle x | y \\rangle",
+          "scope": "discipline:physics"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.11 remark"
+    },
+    {
+      "id": "vec.nabla",
+      "area": "vectors_matrices",
+      "concept": "梯度",
+      "latex_global": "\\nabla \\varphi",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{grad}\\varphi",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.13, 2-18.14"
+    },
+    {
+      "id": "vec.div",
+      "area": "vectors_matrices",
+      "concept": "散度",
+      "latex_global": "\\nabla \\cdot \\mathbf{a}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{div}\\mathbf{a}",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.15"
+    },
+    {
+      "id": "vec.curl",
+      "area": "vectors_matrices",
+      "concept": "旋度",
+      "latex_global": "\\nabla \\times \\mathbf{a}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{curl}\\mathbf{a}",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\operatorname{rot}\\mathbf{a}",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.16"
+    },
+    {
+      "id": "vec.laplacian",
+      "area": "vectors_matrices",
+      "concept": "拉普拉斯算子",
+      "latex_global": "\\nabla^{2} f",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\Delta f",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-18.17"
+    },
+    {
+      "id": "mat.matrix",
+      "area": "vectors_matrices",
+      "concept": "矩阵",
+      "latex_global": "\\mathbf{A} = (a_{ij})",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\boldsymbol{A}",
+          "scope": "iso"
+        },
+        {
+          "latex": "A",
+          "scope": "global"
+        },
+        {
+          "latex": "[a_{ij}]",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-16.1"
+    },
+    {
+      "id": "mat.identity",
+      "area": "vectors_matrices",
+      "concept": "单位矩阵",
+      "latex_global": "\\mathbf{I}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{E}",
+          "scope": "zh"
+        },
+        {
+          "latex": "\\mathbf{I}_n",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-16.5"
+    },
+    {
+      "id": "mat.transpose",
+      "area": "vectors_matrices",
+      "concept": "转置",
+      "latex_global": "\\mathbf{A}^{\\mathrm{T}}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{A}^{T}",
+          "scope": "global"
+        },
+        {
+          "latex": "\\mathbf{A}^{\\top}",
+          "scope": "global"
+        },
+        {
+          "latex": "A^{t}",
+          "scope": "book:math"
+        },
+        {
+          "latex": "A'",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-16.7"
+    },
+    {
+      "id": "mat.conj",
+      "area": "vectors_matrices",
+      "concept": "矩阵逐元素共轭",
+      "latex_global": "\\bar{\\mathbf{A}}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{A}^{*}",
+          "scope": "discipline:physics"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-16.8"
+    },
+    {
+      "id": "mat.herm",
+      "area": "vectors_matrices",
+      "concept": "共轭转置（Hermitian）",
+      "latex_global": "\\mathbf{A}^{\\mathrm{H}}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{A}^{*}",
+          "scope": "book:math"
+        },
+        {
+          "latex": "\\mathbf{A}^{\\dagger}",
+          "scope": "discipline:physics"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-16.9"
+    },
+    {
+      "id": "mat.adjugate",
+      "area": "vectors_matrices",
+      "concept": "伴随矩阵",
+      "latex_global": "\\operatorname{adj}\\mathbf{A}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathbf{A}^{*}",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "无"
+    },
+    {
+      "id": "mat.det",
+      "area": "vectors_matrices",
+      "concept": "行列式",
+      "latex_global": "\\det \\mathbf{A}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "|\\mathbf{A}|",
+          "scope": "global"
+        },
+        {
+          "latex": "\\begin{vmatrix} \\cdots \\end{vmatrix}",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-16.10"
+    },
+    {
+      "id": "mat.rank",
+      "area": "vectors_matrices",
+      "concept": "秩",
+      "latex_global": "\\operatorname{rank}\\mathbf{A}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "r(\\mathbf{A}), R(\\mathbf{A})",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-16.11"
+    },
+    {
+      "id": "mat.trace",
+      "area": "vectors_matrices",
+      "concept": "迹",
+      "latex_global": "\\operatorname{tr}\\mathbf{A}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{Tr}\\mathbf{A}",
+          "scope": "discipline:physics"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-16.12"
+    },
+    {
+      "id": "mat.norm",
+      "area": "vectors_matrices",
+      "concept": "矩阵范数",
+      "latex_global": "\\|\\mathbf{A}\\|",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-16.13"
+    },
+    {
+      "id": "pr.Omega",
+      "area": "probability_statistics",
+      "concept": "样本空间",
+      "latex_global": "\\Omega",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "GB/T 3358.1-2009 2.1"
+    },
+    {
+      "id": "pr.P",
+      "area": "probability_statistics",
+      "concept": "事件概率",
+      "latex_global": "P(A)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\Pr(A)",
+          "scope": "book:math"
+        },
+        {
+          "latex": "\\mathbb{P}(A)",
+          "scope": "book:probability"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.5"
+    },
+    {
+      "id": "pr.cond",
+      "area": "probability_statistics",
+      "concept": "条件概率",
+      "latex_global": "P(A \\mid B)",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "GB/T 3358.1-2009 2.6"
+    },
+    {
+      "id": "pr.measure",
+      "area": "probability_statistics",
+      "concept": "概率测度",
+      "latex_global": "P",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\wp",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\mathbb{P}",
+          "scope": "book:probability"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.70"
+    },
+    {
+      "id": "pr.sigma",
+      "area": "probability_statistics",
+      "concept": "事件 σ 代数",
+      "latex_global": "\\mathcal{F}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathcal{A}",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.69"
+    },
+    {
+      "id": "pr.rv",
+      "area": "probability_statistics",
+      "concept": "随机变量与观测值",
+      "latex_global": "X;\\ x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\xi, \\eta",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.10, 1.4"
+    },
+    {
+      "id": "pr.cdf",
+      "area": "probability_statistics",
+      "concept": "分布函数",
+      "latex_global": "F_X(x) = P(X \\le x)",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "GB/T 3358.1-2009 2.7"
+    },
+    {
+      "id": "pr.pdf",
+      "area": "probability_statistics",
+      "concept": "概率密度",
+      "latex_global": "f_X(x)",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "GB/T 3358.1-2009 2.26"
+    },
+    {
+      "id": "pr.pmf",
+      "area": "probability_statistics",
+      "concept": "概率质量",
+      "latex_global": "p_X(x) = P(X = x)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "p_i",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.24"
+    },
+    {
+      "id": "pr.E",
+      "area": "probability_statistics",
+      "concept": "数学期望",
+      "latex_global": "E[X]",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "E(X)",
+          "scope": "zh"
+        },
+        {
+          "latex": "\\mathbb{E}[X]",
+          "scope": "book:math"
+        },
+        {
+          "latex": "\\mathrm{E}[X]",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.12, 2.35"
+    },
+    {
+      "id": "pr.mean",
+      "area": "probability_statistics",
+      "concept": "分布均值",
+      "latex_global": "\\mu",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mu_X",
+          "scope": "global"
+        },
+        {
+          "latex": "m_x",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.35"
+    },
+    {
+      "id": "pr.Var",
+      "area": "probability_statistics",
+      "concept": "方差",
+      "latex_global": "\\operatorname{Var}(X)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "D(X)",
+          "scope": "zh"
+        },
+        {
+          "latex": "V(X)",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\sigma^2",
+          "scope": "global"
+        },
+        {
+          "latex": "\\sigma_X^2",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.36"
+    },
+    {
+      "id": "pr.sd",
+      "area": "probability_statistics",
+      "concept": "标准差",
+      "latex_global": "\\sigma",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\sigma_X",
+          "scope": "global"
+        },
+        {
+          "latex": "\\sqrt{D(X)}",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.37"
+    },
+    {
+      "id": "pr.Cov",
+      "area": "probability_statistics",
+      "concept": "协方差",
+      "latex_global": "\\operatorname{Cov}(X, Y)",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\sigma_{XY}",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\operatorname{cov}(X,Y)",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.43"
+    },
+    {
+      "id": "pr.corr",
+      "area": "probability_statistics",
+      "concept": "相关系数",
+      "latex_global": "\\rho_{XY}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\operatorname{corr}(X,Y)",
+          "scope": "iso"
+        },
+        {
+          "latex": "r_{xy}",
+          "scope": "book:statistics"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.44, 1.23"
+    },
+    {
+      "id": "pr.normal",
+      "area": "probability_statistics",
+      "concept": "正态分布（均值、方差）",
+      "latex_global": "N(\\mu, \\sigma^{2})",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\mathcal{N}(\\mu,\\sigma^2)",
+          "scope": "global"
+        },
+        {
+          "latex": "N(\\mu,\\sigma)",
+          "scope": "book:*"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 2.50"
+    },
+    {
+      "id": "pr.stdnormal",
+      "area": "probability_statistics",
+      "concept": "标准正态分布函数与密度",
+      "latex_global": "\\Phi(x),\\ \\varphi(x)",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "GB/T 3358.1-2009 2.51"
+    },
+    {
+      "id": "pr.indicator",
+      "area": "probability_statistics",
+      "concept": "指示函数",
+      "latex_global": "\\chi_A",
+      "discipline_overrides": {
+        "probability_statistics": "\\mathbf{1}_A"
+      },
+      "variants": [
+        {
+          "latex": "I_A",
+          "scope": "global"
+        },
+        {
+          "latex": "\\mathbf{1}\\{X \\in A\\}",
+          "scope": "book:probability"
+        }
+      ],
+      "standard_ref": "无"
+    },
+    {
+      "id": "pr.samplemean",
+      "area": "probability_statistics",
+      "concept": "样本均值",
+      "latex_global": "\\bar{X}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\bar{x}",
+          "scope": "book:statistics"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 1.15"
+    },
+    {
+      "id": "pr.samplevar",
+      "area": "probability_statistics",
+      "concept": "样本方差／样本标准差",
+      "latex_global": "S^{2};\\ S",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "s^{2}; s",
+          "scope": "book:statistics"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 1.16, 1.17"
+    },
+    {
+      "id": "pr.hyp",
+      "area": "probability_statistics",
+      "concept": "原假设与备择假设",
+      "latex_global": "H_0,\\ H_1",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "H_A",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "GB/T 3358.1-2009 1.41, 1.42"
+    },
+    {
+      "id": "sig.ct",
+      "area": "signals",
+      "concept": "连续时间信号",
+      "latex_global": "x(t)",
+      "discipline_overrides": {},
+      "variants": [],
+      "standard_ref": "IEC 60027-2:2019 101"
+    },
+    {
+      "id": "sig.dt",
+      "area": "signals",
+      "concept": "离散时间信号（序列）",
+      "latex_global": "x_n",
+      "discipline_overrides": {
+        "engineering": "x[n]"
+      },
+      "variants": [
+        {
+          "latex": "x[n]",
+          "scope": "discipline:engineering"
+        },
+        {
+          "latex": "x(n)",
+          "scope": "book:dsp"
+        },
+        {
+          "latex": "f(k)",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-19.3（序列 a_n；未规定 x[n]）"
+    },
+    {
+      "id": "sig.step",
+      "area": "signals",
+      "concept": "单位阶跃",
+      "latex_global": "u(t)",
+      "discipline_overrides": {
+        "engineering": "u(t),\\ u[n]"
+      },
+      "variants": [
+        {
+          "latex": "H(t)",
+          "scope": "global"
+        },
+        {
+          "latex": "\\varepsilon(t)",
+          "scope": "zh"
+        },
+        {
+          "latex": "1(t)",
+          "scope": "zh"
+        },
+        {
+          "latex": "\\vartheta(t)",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-19.4"
+    },
+    {
+      "id": "sig.delta",
+      "area": "signals",
+      "concept": "狄拉克 δ／单位冲激",
+      "latex_global": "\\delta(t)",
+      "discipline_overrides": {
+        "engineering": "\\delta(t),\\ \\delta[n]"
+      },
+      "variants": [
+        {
+          "latex": "\\delta[n]",
+          "scope": "discipline:engineering"
+        },
+        {
+          "latex": "\\delta(n)",
+          "scope": "book:dsp"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-19.5"
+    },
+    {
+      "id": "sig.conv",
+      "area": "signals",
+      "concept": "卷积",
+      "latex_global": "(f * g)(t)",
+      "discipline_overrides": {
+        "engineering": "x(t) * h(t),\\ x[n] * h[n]"
+      },
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-19.6"
+    },
+    {
+      "id": "sig.ft",
+      "area": "signals",
+      "concept": "连续傅里叶变换",
+      "latex_global": "\\hat{f}(\\omega) = \\int f(t)e^{-i\\omega t}\\,dt",
+      "discipline_overrides": {
+        "engineering": "X(j\\omega) = \\int x(t)e^{-j\\omega t}\\,dt"
+      },
+      "variants": [
+        {
+          "latex": "X(f) = \\int x(t)e^{-j2\\pi ft}\\,dt",
+          "scope": "book:communications"
+        },
+        {
+          "latex": "\\hat{f}(\\xi) = \\int f(x)e^{-2\\pi i x\\xi}\\,dx",
+          "scope": "book:analysis"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-19.1"
+    },
+    {
+      "id": "sig.ift",
+      "area": "signals",
+      "concept": "逆傅里叶变换",
+      "latex_global": "f(t) = \\frac{1}{2\\pi}\\int \\hat{f}(\\omega)e^{i\\omega t}\\,d\\omega",
+      "discipline_overrides": {
+        "engineering": "x(t) = \\frac{1}{2\\pi}\\int X(j\\omega)e^{j\\omega t}\\,d\\omega"
+      },
+      "variants": [],
+      "standard_ref": "ISO 80000-2:2019 2-19.1"
+    },
+    {
+      "id": "sig.pair",
+      "area": "signals",
+      "concept": "变换对",
+      "latex_global": "f(t) \\leftrightarrow \\hat{f}(\\omega)",
+      "discipline_overrides": {
+        "engineering": "x(t) \\leftrightarrow X(j\\omega)"
+      },
+      "variants": [
+        {
+          "latex": "\\mathcal{F}\\{x(t)\\} = X(j\\omega)",
+          "scope": "discipline:engineering"
+        }
+      ],
+      "standard_ref": "无"
+    },
+    {
+      "id": "sig.laplace",
+      "area": "signals",
+      "concept": "拉普拉斯变换",
+      "latex_global": "(\\mathcal{L}f)(s) = \\int_0^\\infty f(t)e^{-st}\\,dt",
+      "discipline_overrides": {
+        "engineering": "X(s) = \\int_{-\\infty}^{\\infty} x(t)e^{-st}\\,dt"
+      },
+      "variants": [
+        {
+          "latex": "F(s) = \\mathcal{L}[f(t)]",
+          "scope": "zh"
+        },
+        {
+          "latex": "X(s) = \\int_{0^-}^{\\infty} x(t)e^{-st}\\,dt",
+          "scope": "book:circuits"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-19.2"
+    },
+    {
+      "id": "sig.s",
+      "area": "signals",
+      "concept": "复频率",
+      "latex_global": "s = \\sigma + i\\omega",
+      "discipline_overrides": {
+        "engineering": "s = \\sigma + j\\omega"
+      },
+      "variants": [
+        {
+          "latex": "p",
+          "scope": "iso"
+        }
+      ],
+      "standard_ref": "IEC 60027-2:2019 124"
+    },
+    {
+      "id": "sig.ztrans",
+      "area": "signals",
+      "concept": "Z 变换",
+      "latex_global": "\\mathcal{Z}\\{a_n\\} = \\sum_{n=0}^{\\infty} a_n z^{-n}",
+      "discipline_overrides": {
+        "engineering": "X(z) = \\sum_{n=-\\infty}^{\\infty} x[n]z^{-n}"
+      },
+      "variants": [
+        {
+          "latex": "\\mathfrak{Z}",
+          "scope": "iso"
+        },
+        {
+          "latex": "X(z) = \\mathcal{Z}[x(n)]",
+          "scope": "book:dsp"
+        },
+        {
+          "latex": "X(z) = \\sum_{n=0}^{\\infty} x[n]z^{-n}",
+          "scope": "book:circuits"
+        }
+      ],
+      "standard_ref": "ISO 80000-2:2019 2-19.3"
+    },
+    {
+      "id": "sig.dtft",
+      "area": "signals",
+      "concept": "离散时间傅里叶变换",
+      "latex_global": "\\hat{x}(\\omega) = \\sum_n x_n e^{-i\\omega n}",
+      "discipline_overrides": {
+        "engineering": "X(e^{j\\omega}) = \\sum_n x[n]e^{-j\\omega n}"
+      },
+      "variants": [
+        {
+          "latex": "X(\\omega)",
+          "scope": "book:signals"
+        },
+        {
+          "latex": "X(e^{i\\omega})",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "无"
+    },
+    {
+      "id": "sig.dft",
+      "area": "signals",
+      "concept": "离散傅里叶变换",
+      "latex_global": "X_k = \\sum_{n=0}^{N-1} x_n e^{-2\\pi i k n/N}",
+      "discipline_overrides": {
+        "engineering": "X[k] = \\sum_{n=0}^{N-1} x[n]e^{-j2\\pi kn/N}"
+      },
+      "variants": [
+        {
+          "latex": "X(k)",
+          "scope": "book:dsp"
+        },
+        {
+          "latex": "W_N^{kn}",
+          "scope": "zh"
+        }
+      ],
+      "standard_ref": "无"
+    },
+    {
+      "id": "sig.H",
+      "area": "signals",
+      "concept": "传递函数与频率响应",
+      "latex_global": "H(s);\\ H(i\\omega)",
+      "discipline_overrides": {
+        "engineering": "H(s);\\ H(j\\omega);\\ H(e^{j\\omega})"
+      },
+      "variants": [
+        {
+          "latex": "T",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "IEC 60027-2:2019 125"
+    },
+    {
+      "id": "sig.freq",
+      "area": "signals",
+      "concept": "频率与角频率",
+      "latex_global": "f;\\ \\omega = 2\\pi f",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\nu",
+          "scope": "discipline:physics"
+        }
+      ],
+      "standard_ref": "IEEE 280-2021 T5.19, T5.21"
+    },
+    {
+      "id": "sig.energy",
+      "area": "signals",
+      "concept": "信号能量与平均功率",
+      "latex_global": "E_x = \\int |x(t)|^2 dt,\\ P_x",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "P_s",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "IEC 60027-2 102"
+    },
+    {
+      "id": "sig.psd",
+      "area": "signals",
+      "concept": "功率谱密度／白噪声电平",
+      "latex_global": "S_x(f);\\ N_0",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "w(f)",
+          "scope": "iso"
+        },
+        {
+          "latex": "\\Phi_x(f)",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "IEC 60027-2 108, 109"
+    },
+    {
+      "id": "sig.snr",
+      "area": "signals",
+      "concept": "信噪比",
+      "latex_global": "\\mathrm{SNR}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "S/N",
+          "scope": "global"
+        },
+        {
+          "latex": "k_{SN}",
+          "scope": "iso"
+        },
+        {
+          "latex": "E_b/N_0",
+          "scope": "book:communications"
+        }
+      ],
+      "standard_ref": "IEC 60027-2 120, 121"
+    },
+    {
+      "id": "sig.dB",
+      "area": "signals",
+      "concept": "分贝电平",
+      "latex_global": "10\\lg(P/P_0)\\ \\mathrm{dB},\\ 20\\lg(U/U_0)\\ \\mathrm{dB}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "10\\log_{10}(P/P_0)\\ \\mathrm{dB}",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "IEC 60027-2 103-105, 121"
+    },
+    {
+      "id": "sig.bandwidth",
+      "area": "signals",
+      "concept": "带宽",
+      "latex_global": "B",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\Delta f",
+          "scope": "global"
+        },
+        {
+          "latex": "W",
+          "scope": "global"
+        }
+      ],
+      "standard_ref": "IEC 60027-2 154"
+    },
+    {
+      "id": "sig.analytic",
+      "area": "signals",
+      "concept": "解析信号、包络与相位",
+      "latex_global": "x_a(t) = A(t)e^{i\\varphi(t)}",
+      "discipline_overrides": {
+        "engineering": "x_a(t) = A(t)e^{j\\varphi(t)}"
+      },
+      "variants": [
+        {
+          "latex": "\\tilde{s}(t)",
+          "scope": "book:communications"
+        },
+        {
+          "latex": "s_l(t)",
+          "scope": "book:communications"
+        }
+      ],
+      "standard_ref": "IEC 60027-2 156, 157"
+    },
+    {
+      "id": "sig.sinc",
+      "area": "signals",
+      "concept": "sinc 函数",
+      "latex_global": "\\operatorname{sinc} x = \\frac{\\sin \\pi x}{\\pi x}",
+      "discipline_overrides": {},
+      "variants": [
+        {
+          "latex": "\\frac{\\sin x}{x}",
+          "scope": "book:math"
+        }
+      ],
+      "standard_ref": "无"
+    }
+  ]
+}

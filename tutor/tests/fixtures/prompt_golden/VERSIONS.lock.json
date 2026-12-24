@@ -1,0 +1,258 @@
+{
+  "conversation_context/context_empty": {
+    "sha256": "c7bcc6d27f3abaaa5410e40c17f0c5ca79781a74e176695193c22aa4a8064d62",
+    "version": 1
+  },
+  "conversation_context/context_header": {
+    "sha256": "9fb242ebdf94ae56ef0139d7d66cfabf3912e5291de3be61934a485effee6c36",
+    "version": 1
+  },
+  "conversation_context/context_student_line": {
+    "sha256": "e1414a48280a900cd2e392a79eca2cb52417fe6e53a89301bc7c2df744addb35",
+    "version": 1
+  },
+  "conversation_context/context_teacher_line": {
+    "sha256": "790b6c12a105be7c6a1c635f98c53bee6cba512f322a9c0f5392c90cabbc9133",
+    "version": 1
+  },
+  "conversation_context/summary_prefix": {
+    "sha256": "995a7d46d4ace8aed77bca866f750bfd8a1434421ec4dca2e60d73d44493c1e1",
+    "version": 1
+  },
+  "dialogue/planner/core": {
+    "sha256": "7a4500c07a26dfeae6766a9df3037e6aaacda0907cd4776dda4b279025339035",
+    "version": 40
+  },
+  "dialogue/planner/runtime/course_points": {
+    "sha256": "374e34264a76d9dbc13af0f72b875a2f7a9fd9c6a35b7de8359a35a7fd61ef69",
+    "version": 3
+  },
+  "dialogue/planner/runtime/json_mode": {
+    "sha256": "147f0f7f579d56fce218e888fe535afc2b48624fe6badb6df64949e33a9931f7",
+    "version": 4
+  },
+  "dialogue/planner/runtime/repair": {
+    "sha256": "9a6ac2df5d5ee2def7374382289778ac99459567b6efe4df99e5ee6ee443d841",
+    "version": 1
+  },
+  "dialogue/planner/runtime/turn_user": {
+    "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",
+    "version": 4
+  },
+  "dialogue/planner/wiki/A1-first-contact": {
+    "sha256": "9e2b66cf4ade7893e268a7bccdf9a98e9ff4dfa71f114ee2db6bbf7e89eaa381",
+    "version": 5
+  },
+  "dialogue/planner/wiki/A2-precise-definition": {
+    "sha256": "148eb8351d37c919b3fb3bb1a31916dbbd4c4b7619dfafc18d6e09d65cc93194",
+    "version": 5
+  },
+  "dialogue/planner/wiki/A3-why-or-what-for": {
+    "sha256": "a300dee8820cbcf7a1a8679b491fea71bc22325e0cba50082d4ac1e1db85f22a",
+    "version": 5
+  },
+  "dialogue/planner/wiki/A4-overview-first": {
+    "sha256": "dd556cd34e44455ce3021930c1d204955180f78ba2e4428c12eee4d428266f06",
+    "version": 6
+  },
+  "dialogue/planner/wiki/A5-task-in-hand": {
+    "sha256": "77ba56132527b4765545fbd03d255b95916b35ac574a2d23586a75aa5157a2a5",
+    "version": 6
+  },
+  "dialogue/planner/wiki/A6-stuck-in-their-material": {
+    "sha256": "be46654d504e996afda4485778714fb7f879e78ab65e669ec51f57ca72cc3619",
+    "version": 7
+  },
+  "dialogue/planner/wiki/A8-summary-or-comparison": {
+    "sha256": "826c4f7761befb1e5e1683e507c2cad7634b6ccb6461a2b02a7ae07d2c9e2ebe",
+    "version": 2
+  },
+  "dialogue/planner/wiki/B1-fact-or-answer": {
+    "sha256": "016becdbbe6d9eb6dbfcf5f0b21e5c8e668cd7caae868d53ff610811971596da",
+    "version": 9
+  },
+  "dialogue/planner/wiki/B2-proof-or-derivation": {
+    "sha256": "239b3abaa7048e8586553c1629a4f383e28a9052e082ff5e6fa2beee2b144009",
+    "version": 5
+  },
+  "dialogue/planner/wiki/B3-intuition-or-example": {
+    "sha256": "e6f929f1375ddf17868999311e38edab57a8c1854b0ff846084a50fc048be939",
+    "version": 3
+  },
+  "dialogue/planner/wiki/C1-own-work-or-conjecture": {
+    "sha256": "3b6003a64fce34f4da435cc3396c75355c1be2b026bf2ba2cbdd574958e028a4",
+    "version": 8
+  },
+  "dialogue/planner/wiki/C2-noticed-a-contradiction": {
+    "sha256": "27b3ebb5aa21c6b1dc805d96b8021d035fdf2d78c4e752c872bb17030dea4929",
+    "version": 4
+  },
+  "dialogue/planner/wiki/C3-says-something-wrong": {
+    "sha256": "5b80291694dd7ee2cfc465d91f2fca8a3bb35e57b69d322d7277f05deab5bf5a",
+    "version": 7
+  },
+  "dialogue/planner/wiki/C4-wants-to-do-it": {
+    "sha256": "fb3c63006ebde4f5318ec0188a6167aa9b98fad8b790663d18ff7c9a968a065b",
+    "version": 3
+  },
+  "dialogue/planner/wiki/D1-did-not-follow": {
+    "sha256": "1d17f771f9b77a9221120a6ae3937a0ce6bea65edcada86f4de3c7b2d5e28881",
+    "version": 5
+  },
+  "dialogue/planner/wiki/D2-stuck-again": {
+    "sha256": "65d46245b7107cf32f27ba6ccb59614d28eff5b6c905308cf347e5f51dcfc0b1",
+    "version": 3
+  },
+  "dialogue/planner/wiki/D3-asks-for-a-different-way": {
+    "sha256": "27b82fabc7d1322b02a542487dde2d2b014a70d1ea74fe29f9765c0fee22dcdb",
+    "version": 4
+  },
+  "dialogue/planner/wiki/D4-thinks-tutor-is-wrong": {
+    "sha256": "93ef876fef3231073d986f82b79982dc0ed45caa76af4dae955c07ad3a3fb98e",
+    "version": 5
+  },
+  "dialogue/planner/wiki/D5-got-it-wrapping-up": {
+    "sha256": "c78d8666521457cc9c9a317b09544d16f4602212a403388281242d6d269303b4",
+    "version": 4
+  },
+  "dialogue/planner/wiki/E1-unclear-start": {
+    "sha256": "48e7ce242025cd7447a7bb99a19a18087fe12b01b306cd4f1fd43fc2c7d64099",
+    "version": 2
+  },
+  "dialogue/planner/wiki/T1-names-and-notation": {
+    "sha256": "a97c5d02d775d6b1bf807dc5de9c078e052e8735b964e62281e62bd42c7510af",
+    "version": 9
+  },
+  "dialogue/planner/wiki/T2-example-and-formal": {
+    "sha256": "4c6f8085d075feefb557d29315c13b5c496f7571249496e524a73ce356dcb4b3",
+    "version": 2
+  },
+  "dialogue/planner/wiki/T3-how-much-per-turn": {
+    "sha256": "e0bed791eeaf4ace6fa11f096e7fdeac9664807473196bfafb9042a7a6ec45d6",
+    "version": 6
+  },
+  "dialogue/planner/wiki/T4-compare-with-known": {
+    "sha256": "61de0fba0cd6bf4e5eb6d05fcaaa668cc5f7bcb7a0a676431da83b5e92464557",
+    "version": 2
+  },
+  "dialogue/planner/wiki/T5-scaffold-toward-insight": {
+    "sha256": "43cab7c0de65a6206bdb3928e7bfc5bb6d8c625691c65e64fc8938fb08a368dc",
+    "version": 3
+  },
+  "dialogue/planner/wiki/T6-using-retrieved-material": {
+    "sha256": "435585e831889ce6f66e53d8d5ffe850d2b9c62e9d2c1a015d5461ade77ddb9a",
+    "version": 20
+  },
+  "dialogue/planner/wiki/T7-checking-calculations": {
+    "sha256": "781bf60bf72684cd37b2b9cb1ac5797851748cc198325f36986b8533baae37a9",
+    "version": 3
+  },
+  "dialogue/planner/wiki/index": {
+    "sha256": "050a53687dc9d050bb185a8013791281fe06b68d0110a460397b715fa14f76f3",
+    "version": 7
+  },
+  "dialogue/writer/core": {
+    "sha256": "2ddb3a640f135a0a4c292ba8d40fdb25ee1dce9784e642df50ba6c7345b036eb",
+    "version": 23
+  },
+  "dialogue/writer/runtime/notation_context": {
+    "sha256": "9733c1d4c3c7698f0835b7d9145b419da0e6651e86644443cccb57900ff35284",
+    "version": 1
+  },
+  "dialogue/writer/runtime/notation_first_turn": {
+    "sha256": "6a8b95d01e6cb2c44733ba72d38b724c9c7bc0af731f32b0e4bc289c4bfcd526",
+    "version": 1
+  },
+  "dialogue/writer/runtime/turn_plan": {
+    "sha256": "ce3fe5d9a4a1cef7db4583f806ebafb87923e68237fdfac1d17ba481a4d29036",
+    "version": 3
+  },
+  "dialogue/writer/voice/default": {
+    "sha256": "f62950fb9324c1219606999a5b1f05839db268d3d35e50f4ab5cf309f2cdbc44",
+    "version": 1
+  },
+  "discipline/kev_criteria_chemistry": {
+    "sha256": "70aa7fabaffc960925b386567562ce99026bccbbd8047a5fb8bce0a8dcd5a485",
+    "version": 1
+  },
+  "discipline/kev_criteria_cs": {
+    "sha256": "4f51c1b8fe7c21383df89a80ff4e569488003eff4394f5c9b88951601459e47d",
+    "version": 1
+  },
+  "discipline/kev_criteria_engineering": {
+    "sha256": "d6a3577c9a04f8d54f4f7a9ef034b424fde23773f3c999b2bdfd9d7d384dff32",
+    "version": 1
+  },
+  "discipline/kev_criteria_math": {
+    "sha256": "67c3ea1eed38d1af7e608b928b34744a47263a9d55752aaac6db6b5e7e26e7bf",
+    "version": 1
+  },
+  "discipline/kev_criteria_medical": {
+    "sha256": "6a57563c8e5c53b91497f85aa7c5c039cbe1e2cf9394362e9ed3e16cbc5b3809",
+    "version": 1
+  },
+  "discipline/kev_criteria_neutral": {
+    "sha256": "638b0ee34e5a687b96d749ec76afd0b379222835b296a2a0dc0d1578badc78f4",
+    "version": 1
+  },
+  "discipline/kev_criteria_physics": {
+    "sha256": "9876d3a4f527207c01283f9c1284912cf768d04ebd806f9ce9f51d69976d91ab",
+    "version": 1
+  },
+  "discipline/kev_question": {
+    "sha256": "e864e40e4791b170a8878d24ce51ce11da57e3e383b050133d1e56385dece411",
+    "version": 1
+  },
+  "notation/existing_detail": {
+    "sha256": "7e82904c18b81088575cc9e1cbd0e85b02a67e6773970acb17879d19371c25ea",
+    "version": 2
+  },
+  "notation/existing_item": {
+    "sha256": "cf0ddd89b04b4f781ccecc9fc0b3693f3d0cfb281921d1902e4ae28cec7707e8",
+    "version": 2
+  },
+  "notation/recap_header": {
+    "sha256": "24f0a5e4175e06aec0d90552716eb68987b6b97183b830fcacccae8a135c5a60",
+    "version": 2
+  },
+  "notation/recap_intro": {
+    "sha256": "c009e7565bc0deebddb2ca71f167d004ff4f401bdf27762cee775ec758ce8feb",
+    "version": 2
+  },
+  "notation/reused_header": {
+    "sha256": "890adf376c6d3b400f6191f6bd6e9545e74ff5ff3660a946e400b70c2fd5cc39",
+    "version": 2
+  },
+  "notation/reused_intro": {
+    "sha256": "ae4c08ae3ac15cb59d2dce390dea5e90f5ca41d7cd86eca1ceb36467fc5cab44",
+    "version": 2
+  },
+  "notation/table_header": {
+    "sha256": "0f785cb00710ae4bf1b54944dc62043d6e7f8579851c49443dc328126253a333",
+    "version": 2
+  },
+  "practice/aim_recommend": {
+    "sha256": "bc50b2926858f0d5d552b9754641c300bed07e7578451db720a51bcbb7868f84",
+    "version": 1
+  },
+  "practice/kind_choice": {
+    "sha256": "adc48f557c7c016eb6b4a98c74000ef3f32e52b761c5685013f4e2f775fe2dcc",
+    "version": 1
+  },
+  "practice/requirements": {
+    "sha256": "5fb9a64269f70e0770e8816682125037b9091d1fc982e1ba32e4a186b444569f",
+    "version": 1
+  },
+  "practice/writer_note": {
+    "sha256": "292aa3af267458b6c7d8a13fbc69d0bfcba888c4b3ea08957dcee1d291574594",
+    "version": 2
+  },
+  "student_information": {
+    "sha256": "829f36753a7bef51476297d14014f7ccede48807609b510e66c153616ae1f956",
+    "version": 2
+  },
+  "turn_boundary/jev_questions.json": {
+    "sha256": "92f513149cf1ba811e756ef4861e9f628d9359b862fec6ce92d408c267b0aaa8",
+    "version": 4
+  }
+}

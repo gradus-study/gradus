@@ -1,0 +1,45 @@
+{
+  "difficulty": {
+    "criteria": {
+      "easy": "easy",
+      "hard": "hard",
+      "medium": "medium",
+      "unknown": "未指定"
+    },
+    "instructions": "仅当学生明确指定 difficulty 时选择对应值，否则选 unknown。",
+    "type": "choice"
+  },
+  "explicit_answer": {
+    "instructions": "学生是否在本轮明确要求答案或解答材料？不能从前文继承。",
+    "type": "noul"
+  },
+  "navigation": {
+    "criteria": {
+      "continue": "继续当前知识点或问题",
+      "new_topic": "Jump to another syllabus point that is neither the next one nor a return",
+      "next": "进入下一个知识点或问题",
+      "off_syllabus": "课外提问，不挂大纲节点",
+      "return": "回到先前的知识点或挂起问题"
+    },
+    "instructions": "按学生真实意图选择学习导航，不因换词或缺关键词改变判断。",
+    "type": "choice"
+  },
+  "practice": {
+    "instructions": "学生本轮是否请求提供练习题？不是询问概念或讲解已有题。",
+    "type": "noul"
+  },
+  "practice_only": {
+    "instructions": "本轮是否只要练习题而没有要讲解的部分？",
+    "type": "noul"
+  },
+  "question_type": {
+    "criteria": {
+      "choice": "choice",
+      "group": "group",
+      "short": "short",
+      "unknown": "未指定"
+    },
+    "instructions": "仅当学生明确指定 question_type 时选择对应值，否则选 unknown。",
+    "type": "choice"
+  }
+}

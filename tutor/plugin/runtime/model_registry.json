@@ -1,0 +1,214 @@
+{
+  "version": "gomodel-20261005",
+  "_comment": "讲解用的模型和参数。这里只写模型本身的名字；网关里的名字不同时，部署方在自己的注册表里写（TM_MODEL_REGISTRY_PATH）。",
+  "_protocol_contract": "按 model.protocol 选端点，没写就用供应商的：responses → POST {base}/responses，effort 写成 reasoning.effort；chat → POST {base}/chat/completions，用 thinking_off_payload 关思考。不要用 effort=none：有的网关不认识，会按默认强度思考；要少思考用 minimal 或 low。",
+  "providers": {
+    "gomodel": {
+      "base_url": "http://gomodel:8080/v1",
+      "api_key_env": "GOMODEL_API_KEY",
+      "api_key_fallback": "",
+      "protocol": "responses",
+      "note": "兼容 OpenAI 的网关。地址和密钥的变量名由服务启动时的环境变量覆盖。"
+    }
+  },
+  "generation": {
+    "_comment": "思考强度、温度和输出上限。规划一档，写作按学科分四档。",
+    "gen_planner": {
+      "effort": "high",
+      "temperature": 0.2,
+      "max_tokens": 16000,
+      "note": "规划器，简单和复杂两档都用。"
+    },
+    "gen_math": {
+      "effort": "minimal",
+      "temperature": 0.4,
+      "max_tokens": 20000,
+      "note": "数学写作。写作各档都用 minimal：low 会多出大量隐藏思考，而不提高质量。"
+    },
+    "gen_cs": {
+      "effort": "minimal",
+      "temperature": 0.5,
+      "max_tokens": 20000,
+      "note": "计算机、通信和电子写作。"
+    },
+    "gen_med": {
+      "effort": "minimal",
+      "temperature": 0.4,
+      "max_tokens": 20000,
+      "note": "医学写作。"
+    },
+    "gen_reason": {
+      "effort": "minimal",
+      "temperature": 0.5,
+      "max_tokens": 20000,
+      "note": "其他学科写作。"
+    },
+    "gen_viz": {
+      "effort": "low",
+      "temperature": 0.2,
+      "max_tokens": 8000,
+      "note": "写和修 ManimGX 场景源码。输出上限太小会被截断，图就没有了。"
+    }
+  },
+  "models": [
+    {
+      "id": "deepseek-flash",
+      "name": "规划器-deepseek-flash",
+      "provider": "gomodel",
+      "model": "deepseek-flash",
+      "generation": "gen_planner",
+      "role_hint": "planner（simple + complex，统一）/ utility 默认",
+      "note": "默认的规划器。"
+    },
+    {
+      "id": "gpt-6.1-sol",
+      "name": "文本生成-gpt-6.1-sol",
+      "provider": "gomodel",
+      "model": "gpt-6.1-sol",
+      "generation": "gen_math",
+      "role_hint": "writer-math",
+      "note": "数学写作的备选。"
+    },
+    {
+      "id": "gemini-4-hydrogen",
+      "name": "文本生成-gemini-4-hydrogen",
+      "provider": "gomodel",
+      "model": "gemini-4-hydrogen",
+      "generation": "gen_med",
+      "role_hint": "writer-medicine",
+      "note": "默认的写作器。"
+    },
+    {
+      "id": "gpt-6-astra",
+      "name": "文本生成-gpt-6-astra",
+      "provider": "gomodel",
+      "model": "gpt-6-astra",
+      "generation": "gen_reason",
+      "role_hint": "writer-neutral / default",
+      "note": "其他学科写作的备选。"
+    },
+    {
+      "id": "gpt-6.3-astra",
+      "name": "规划对照-gpt-6.3-astra",
+      "provider": "gomodel",
+      "model": "gpt-6.3-astra",
+      "generation": "gen_planner",
+      "role_hint": "planner-comparison",
+      "note": "规划器的对照，只在 dialogue_experiment 分组里用。"
+    }
+  ],
+  "pipelines": {
+    "_comment": "按学科取写作参数：代码只读 `generation`（teaching_pipe.py 的 `_writer_gen()`）。写作模型来自 `tiers.writer`，这里的 `model_id` 只作说明。",
+    "pipe_math": {
+      "model_id": "gemini-4-hydrogen",
+      "generation": "gen_math"
+    },
+    "pipe_cs": {
+      "model_id": "gemini-4-hydrogen",
+      "generation": "gen_cs"
+    },
+    "pipe_medicine": {
+      "model_id": "gemini-4-hydrogen",
+      "generation": "gen_med"
+    },
+    "pipe_neutral": {
+      "model_id": "gemini-4-hydrogen",
+      "generation": "gen_reason"
+    }
+  },
+  "default_planner": "deepseek-flash",
+  "default_writer": "gemini-4-hydrogen",
+  "tiers": {
+    "_comment": "规划器按难度分两档，写作器按学科分三档；值是 models 里的 id。",
+    "planner": {
+      "default": {
+        "simple": "deepseek-flash",
+        "complex": "deepseek-flash"
+      },
+      "math": {
+        "simple": "deepseek-flash",
+        "complex": "deepseek-flash"
+      },
+      "medicine": {
+        "simple": "deepseek-flash",
+        "complex": "deepseek-flash"
+      },
+      "cs": {
+        "simple": "deepseek-flash",
+        "complex": "deepseek-flash"
+      },
+      "engineering": {
+        "simple": "deepseek-flash",
+        "complex": "deepseek-flash"
+      },
+      "physics": {
+        "simple": "deepseek-flash",
+        "complex": "deepseek-flash"
+      },
+      "chemistry": {
+        "simple": "deepseek-flash",
+        "complex": "deepseek-flash"
+      }
+    },
+    "writer": {
+      "default": {
+        "standard": "gemini-4-hydrogen",
+        "high": "gemini-4-hydrogen",
+        "fast": "gemini-4-hydrogen"
+      },
+      "math": {
+        "standard": "gemini-4-hydrogen",
+        "high": "gemini-4-hydrogen",
+        "fast": "gemini-4-hydrogen"
+      },
+      "medicine": {
+        "standard": "gemini-4-hydrogen",
+        "high": "gemini-4-hydrogen",
+        "fast": "gemini-4-hydrogen"
+      },
+      "cs": {
+        "standard": "gemini-4-hydrogen",
+        "high": "gemini-4-hydrogen",
+        "fast": "gemini-4-hydrogen"
+      },
+      "engineering": {
+        "standard": "gemini-4-hydrogen",
+        "high": "gemini-4-hydrogen",
+        "fast": "gemini-4-hydrogen"
+      },
+      "physics": {
+        "standard": "gemini-4-hydrogen",
+        "high": "gemini-4-hydrogen",
+        "fast": "gemini-4-hydrogen"
+      },
+      "chemistry": {
+        "standard": "gemini-4-hydrogen",
+        "high": "gemini-4-hydrogen",
+        "fast": "gemini-4-hydrogen"
+      }
+    }
+  },
+  "systemone": {
+    "_comment": "判断模型（state + questions → answers）的配置，各处判断都读这里（tm.infra.judge.JevClient）。换模型改 default_provider。优先级：valves 的 systemone_* > 这里 > 代码里的默认值。",
+    "default_provider": "jev",
+    "timeout": 45.0,
+    "providers": {
+      "jev": {
+        "endpoint": "https://openrouter.ai/api/alpha/decisions",
+        "model": "typesafe/jev-1.16",
+        "api_key_env": "OPENROUTER_API_KEY",
+        "key_valve": "openrouter_api_key",
+        "note": "调用失败返回 None，由调用处决定跳过还是记录，不阻塞这一轮。"
+      }
+    }
+  },
+  "retrieval": {
+    "_comment": "知识库检索：经宿主检索端口（向量语义/hybrid），非 web API。三段：KB → 网络 → 拒答。不限定知识库（账号可见全库），检索域由桥决定。",
+    "native": true,
+    "query_language": "english",
+    "top_k": 4
+  },
+  "_notes": [
+    "`id` 是设置里引用的短名，`model` 是发给网关的名字，`name` 是显示名。"
+  ]
+}

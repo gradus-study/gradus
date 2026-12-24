@@ -1,0 +1,21 @@
+{
+  "scenarios": [
+    {
+      "match": ["sampling", "采样"],
+      "sources": [
+        {
+          "title": "Synthetic methods note",
+          "page": 12,
+          "section": "Sampling",
+          "text": "Synthetic example: a sample is a selected subset used to study a larger group."
+        },
+        {
+          "title": "Synthetic methods note",
+          "page": 13,
+          "section": "Variation",
+          "text": "Synthetic example: increasing sample size can reduce random variation."
+        }
+      ]
+    }
+  ]
+}

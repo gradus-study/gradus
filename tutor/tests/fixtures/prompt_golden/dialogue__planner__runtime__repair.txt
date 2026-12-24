@@ -1,0 +1,5 @@
+<error>
+The plan breaks these rules:
+{errors}
+Change only what these rules require and submit the whole plan again.
+</error>

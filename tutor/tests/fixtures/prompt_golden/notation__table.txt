@@ -1,0 +1,8 @@
+# Course notation
+Use these symbols where the student has none of their own. Where a source excerpt writes one differently, state the correspondence once, where it first appears ("the textbook writes …; below, …").
+集合与逻辑：$p \Rightarrow q$ 蕴含；$p \Leftrightarrow q$ 等价；$x \in A$ 属于；$B \subseteq A$ 包含（可相等）；$B \subsetneq A$ 真包含；$A \setminus B$ 差集；$A^{c}$ 补集／对立事件
+数集：$\mathbb{N} = \{0, 1, 2, \dots\}$ 自然数（含 0）；$\mathbb{N}^{*}$ 正整数；$\mathbb{Z}$ 整数；$\mathbb{R}$ 实数；$\mathbb{C}$ 复数；$(a, b)$ 开区间
+基本运算：$a := b$ 定义为；$f(x) \sim g(x)$ 渐近等价（比值趋于 1）；$a \propto b$ 正比于；$|a|$ 绝对值；$\lfloor x \rfloor$ 向下取整；$\binom{n}{k}$ 二项式系数／组合数
+函数与微积分：$\lim_{x \to a} f(x),\ \lim_{x \to a^{+}} f(x)$ 极限与单侧极限；$d$ 微分号 d（斜体）；$\frac{df}{dx},\ f'(x)$ 导数；$\frac{\partial f}{\partial x}$ 偏导数；$\int_a^b f(x)\,dx$ 定积分
+指数、对数与三角：$e$ 自然常数 e（斜体）；$\pi$ 圆周率；$e^{x},\ \exp x$ 指数函数；$\ln x$ 自然对数；$\lg x$ 常用对数（以 10 为底）；$\sin x,\ \cos x,\ \tan x,\ \cot x,\ \sec x,\ \csc x$ 三角函数
+向量与矩阵：$\mathbf{a}$ 向量；$\mathbf{0}$ 零向量；$\|x\|,\ \|x\|_p$ 范数；$\mathbf{e}_x, \mathbf{e}_y, \mathbf{e}_z$ 直角坐标单位向量；$\langle x, y \rangle$ 内积（对第一变元线性）；$\mathbf{A} = (a_{ij})$ 矩阵；$\mathbf{I}$ 单位矩阵；$\mathbf{A}^{\mathrm{T}}$ 转置；$\bar{\mathbf{A}}$ 矩阵逐元素共轭；$\mathbf{A}^{\mathrm{H}}$ 共轭转置（Hermitian）；$\operatorname{adj}\mathbf{A}$ 伴随矩阵；$\det \mathbf{A}$ 行列式；$\operatorname{rank}\mathbf{A}$ 秩；$\operatorname{tr}\mathbf{A}$ 迹；$\|\mathbf{A}\|$ 矩阵范数

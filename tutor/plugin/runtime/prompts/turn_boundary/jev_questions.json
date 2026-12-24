@@ -1,0 +1,54 @@
+{
+  "navigation": {
+    "type": "choice",
+    "instructions": "按学生真实意图选择学习导航，不因换词或缺关键词改变判断。",
+    "criteria": {
+      "continue": "继续当前知识点或问题",
+      "next": "进入下一个知识点或问题",
+      "return": "回到先前的知识点或挂起问题",
+      "new_topic": "Jump to another syllabus point that is neither the next one nor a return",
+      "off_syllabus": "课外提问，不挂大纲节点"
+    }
+  },
+  "practice": {
+    "type": "noul",
+    "instructions": "学生本轮是否请求提供练习题？不是询问概念或讲解已有题。"
+  },
+  "practice_only": {
+    "type": "noul",
+    "instructions": "本轮是否只要练习题而没有要讲解的部分？"
+  },
+  "explicit_answer": {
+    "type": "noul",
+    "instructions": "学生是否在本轮明确要求答案或解答材料？不能从前文继承。"
+  },
+  "knowledge_point": {
+    "type": "choice",
+    "instructions": "若导航为 next/return/new_topic，选择实际目标知识点；都不匹配选 unknown。",
+    "criteria": {
+      "unknown": "没有确定目标"
+    }
+  },
+  "question_type": {
+    "type": "choice",
+    "instructions": "仅当学生明确指定 question_type 时选择对应值，否则选 unknown。",
+    "criteria": {
+      "unknown": "未指定"
+    }
+  },
+  "difficulty": {
+    "type": "choice",
+    "instructions": "仅当学生明确指定 difficulty 时选择对应值，否则选 unknown。",
+    "criteria": {
+      "unknown": "未指定"
+    }
+  },
+  "request_criteria": {
+    "type": "noul",
+    "instructions": "检索请求 {i} 的请求标准是否适合其待讲内容？检查内容类型属于给定词表且合适、优先的书使用课程资料提供的标识。优先的书只加权，不限制检索；空书目表示无偏好，不是不可用。限定的书另作闭集校验，不因限定被丢弃就否定其余标准。不要补写内容或关键词。题目和答案由学务供应，练习选题及按页查题不属于检索。"
+  },
+  "book_restriction": {
+    "type": "noul",
+    "instructions": "学生本轮是否明确要求检索请求 {i} 仅从 restricted_books 列出的这些已知书籍取材料？校验整份限定，不能仅凭课程绑定、提到书名、优先使用或前文要求推断明确限定。没有限定或不确定时答否；不生成书名或标识，不限定章或页。"
+  }
+}

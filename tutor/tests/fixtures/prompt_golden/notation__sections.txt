@@ -1,0 +1,3 @@
+# Explained in earlier sessions of this course
+The student has met these before. Use them without explaining them again, unless the student asks what one means.
+- \lambda (特征值)
