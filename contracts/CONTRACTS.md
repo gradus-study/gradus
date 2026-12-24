@@ -364,7 +364,7 @@
 1. 改提供方的模型和说明，不手改生成的 JSON。
 2. 运行 `python scripts/export_contracts.py`；改讲解的接口时，运行 `python tutor/scripts/export_contracts.py`。
 3. 改使用方的代码和两边的测试。
-4. 开 PR，[由代码负责人批准](../docs/rules/working-together.md#pr-和审查)。
+4. 开 PR，[按规则合入](../docs/rules/working-together.md#pr-和审查)。
 
 **什么时候换版本。** 只加可选字段，旧的一方照样能用，就不换。其他改动都换新版本，并删掉旧的，不留过渡：两个程序在同一个镜像里，一起发布，一起退回。事件流的行里没有版本号，也是靠一起发布保证两边一致。
 

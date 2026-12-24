@@ -24,7 +24,7 @@
 4. 跑[相关的测试](docs/development.md#测试)，再跑下面的检查。
 5. 提交，推送，开 PR。写明做了什么、为什么、用了什么方案、怎么验证的；界面改动附截图。
    - 改了 `contracts/` 时，按[怎么改接口](contracts/CONTRACTS.md#怎么改接口)做。
-6. 检查通过、代码负责人批准，才合入，见[PR 和审查](docs/rules/working-together.md#pr-和审查)。合入不等于发布。
+6. 检查通过才合入，谁能合入见[PR 和审查](docs/rules/working-together.md#pr-和审查)。合入不等于发布。
 
 ## 提交前
 
