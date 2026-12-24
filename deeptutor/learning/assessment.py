@@ -1,7 +1,8 @@
+# Modified by the Gradus project, 2026.
 """Unified assessment adapter for the Question Notebook review layer.
 
-Mastery Path, Book Focus-Check, and Immersive Reading persist graded attempts
-through :func:`record_assessment`. Identity is
+Mastery Path and Book Focus-Check persist graded attempts through
+:func:`record_assessment`. Identity is
 ``(origin_type, origin_ref, turn_id, question_id)``; conversation-backed
 records use their session id as ``origin_ref`` for backward compatibility.
 Every graded submission is also appended to the immutable shared attempt log,
@@ -108,7 +109,6 @@ class AssessmentRecord(BaseModel):
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
     bookmarked: bool = False
-    visual_context: dict[str, Any] = Field(default_factory=dict)
     resolved: bool | None = None
     attempt_id: str = ""
 

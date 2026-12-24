@@ -1,8 +1,9 @@
+# Modified by the Gradus project, 2026.
 """Tests for Mastery Path mastery updates from graded answers.
 
 The unified post-answer pipeline is ``LearningService.grade_and_record``: it
-grades one answer, recomputes mastery (recency-weighted with a low-confidence
-cap), advances the spaced-repetition state, rebuilds the review queue, and
+grades one answer, recomputes the per-objective Elo rating, advances the
+spaced-repetition state, rebuilds the review queue, and
 persists. The mastery tools (``mastery_grade``) fold every answer through
 exactly this pipeline, so mastery is updated deterministically with the
 expected answer held server-side. These tests assert that contract end to end.
@@ -18,8 +19,25 @@ from deeptutor.learning.models import (
     LearningProgress,
 )
 from deeptutor.learning.scheduler import SpacedRepetitionScheduler
+from deeptutor.learning.semantic_assessment import Verdict
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
+
+
+class _StubJudge:
+    """Semantic-judge stand-in: a fixed verdict per learner answer."""
+
+    def __init__(self, verdicts: dict[str, str]) -> None:
+        self.verdicts = verdicts
+
+    def __call__(self, answer: str) -> dict:
+        return Verdict(
+            result=self.verdicts[answer], confidence=1.0, feedback="stub judge"
+        ).receipt()
+
+
+# Short answers are credited only through a semantic verdict.
+_JUDGE = _StubJudge({"paris": "correct", "london": "incorrect"})
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -84,7 +102,7 @@ def test_compute_mastery_weighs_recent_attempts_more_heavily():
 # ── grade_and_record: the unified post-answer pipeline ─────────────────────
 
 
-def test_grade_and_record_correct_updates_capped_mastery_and_persists(tmp_path):
+def test_grade_and_record_correct_updates_elo_mastery_and_persists(tmp_path):
     store = LearningStore(root=tmp_path)
     service = LearningService(store)
     progress = _make_progress()
@@ -97,18 +115,20 @@ def test_grade_and_record_correct_updates_capped_mastery_and_persists(tmp_path):
         module_id="m1",
         user_answer="paris",
         expected_answer="paris",
+        verdict=_JUDGE("paris"),
     )
 
     assert result is True
-    # Single correct attempt -> capped at 0.5, NOT 1.0.
-    assert progress.mastery_levels["kp1"] == 0.5
+    # One correct level-3 answer moves θ from 1000 to 1036.47.
+    assert progress.mastery_levels["kp1"] == pytest.approx(0.3639142732776054)
+    assert progress.mastery_theta["kp1"] == pytest.approx(1072.93570495820396)
     assert len(progress.quiz_attempts) == 1
     assert progress.quiz_attempts[0].is_correct is True
 
     loaded = store.load("book1")
     assert loaded is not None
     assert len(loaded.quiz_attempts) == 1
-    assert loaded.mastery_levels["kp1"] == 0.5
+    assert loaded.mastery_levels["kp1"] == pytest.approx(0.3639142732776054)
 
 
 def test_grade_and_record_fail_closed_without_expected_answer(tmp_path):
@@ -149,6 +169,7 @@ def test_grade_and_record_advances_sr_state_and_builds_queue(tmp_path):
         module_id="m1",
         user_answer="paris",
         expected_answer="paris",
+        verdict=_JUDGE("paris"),
         scheduler=scheduler,
     )
 
@@ -177,9 +198,10 @@ def test_grade_and_record_no_scheduler_skips_sr_state(tmp_path):
         module_id="m1",
         user_answer="paris",
         expected_answer="paris",
+        verdict=_JUDGE("paris"),
     )
 
-    assert progress.mastery_levels["kp1"] == 0.5
+    assert progress.mastery_levels["kp1"] == pytest.approx(0.3639142732776054)
     assert progress.repetition_states == {}
     assert progress.review_queue == []
     assert len(progress.learning_evidence) == 1
@@ -225,26 +247,39 @@ def test_error_record_graduates_on_later_correct_answer(tmp_path):
         module_id="m1",
         user_answer="london",
         expected_answer="paris",
+        verdict=_JUDGE("london"),
     )
     assert len(progress.error_records) == 1
     assert progress.error_records[0].status == "active"
 
-    # Two correct attempts on the same question + KP.
-    for _ in range(2):
-        service.grade_and_record(
-            progress,
-            question_id="q1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            user_answer="paris",
-            expected_answer="paris",
-        )
+    # The retry on q1 graduates the error record but never counts. A correct
+    # answer on a new question is the next counted attempt.
+    service.grade_and_record(
+        progress,
+        question_id="q1",
+        knowledge_point_id="kp1",
+        module_id="m1",
+        user_answer="paris",
+        expected_answer="paris",
+        verdict=_JUDGE("paris"),
+    )
+    service.grade_and_record(
+        progress,
+        question_id="q2",
+        knowledge_point_id="kp1",
+        module_id="m1",
+        user_answer="paris",
+        expected_answer="paris",
+        verdict=_JUDGE("paris"),
+    )
 
     # The error record graduated on the first correct answer.
     assert progress.error_records[0].status == "graduated"
-    # 3 attempts total (1 wrong + 2 right) lifts mastery above the 1-attempt cap.
+    # 3 attempts total: the q1 retry does not move θ, the q2 answer does.
     assert len(progress.quiz_attempts) == 3
-    assert progress.mastery_levels["kp1"] > 0.5
+    assert progress.quiz_attempts[1].elo_delta is None
+    assert progress.quiz_attempts[2].elo_delta is not None
+    assert progress.mastery_levels["kp1"] == pytest.approx(0.3361562325351397)
 
 
 # ── Pending-question lifecycle + qualitative recording (loop-driven path) ──
@@ -274,265 +309,6 @@ def test_pending_question_set_and_clear_round_trip(tmp_path):
     assert store.load("book1").pending_question is None
 
 
-def test_record_qualitative_pass_and_fail_drive_display_mastery(tmp_path):
-    store = LearningStore(root=tmp_path)
-    service = LearningService(store)
-    progress = _make_progress()
-
-    service.record_qualitative(progress, "kp1", passed=True, evidence="clear explanation")
-    assert progress.qualitative_mastery["kp1"] is True
-    assert progress.mastery_levels["kp1"] == 1.0
-    assert progress.feynman_explanations["kp1"] == "clear explanation"
-    assert progress.learning_evidence[-1].result == "correct"
-    assert progress.learning_evidence[-1].quality == 1.0
-
-    service.record_qualitative(progress, "kp1", passed=False)
-    assert progress.qualitative_mastery["kp1"] is False
-    assert progress.mastery_levels["kp1"] <= 0.4
-    assert progress.learning_evidence[-1].result == "partial"
-    assert progress.learning_evidence[-1].quality == 0.2
-
-
-@pytest.mark.parametrize(
-    "knowledge_type",
-    [
-        KnowledgeType.CONCEPT,
-        KnowledgeType.DESIGN,
-    ],
-)
-def test_record_qualitative_starts_at_first_review_interval(tmp_path, monkeypatch, knowledge_type):
-    store = LearningStore(root=tmp_path)
-    service = LearningService(store)
-    scheduler = SpacedRepetitionScheduler()
-    progress = _make_progress()
-    progress.knowledge_types["kp1"] = knowledge_type
-    now = 1_700_000_000.0
-    monkeypatch.setattr("deeptutor.learning.scheduler.time.time", lambda: now)
-    monkeypatch.setattr("deeptutor.learning.service.time.time", lambda: now)
-
-    service.record_qualitative(progress, "kp1", passed=True, scheduler=scheduler)
-
-    state = progress.repetition_states["kp1"]
-    assert state.review_count == 1
-    assert state.last_review_at == now
-    assert state.next_review_at > now
-    assert state.stability > 0
-    assert [task.knowledge_point_id for task in progress.review_queue] == ["kp1"]
-    assert progress.review_queue[0].due_at == state.next_review_at
-    assert progress.learning_evidence[-1].assessment_type == "qualitative"
-
-
-def test_record_qualitative_updates_existing_review_state(tmp_path, monkeypatch):
-    store = LearningStore(root=tmp_path)
-    service = LearningService(store)
-    scheduler = SpacedRepetitionScheduler()
-    progress = _make_progress()
-    now = [1_700_000_000.0]
-    monkeypatch.setattr("deeptutor.learning.scheduler.time.time", lambda: now[0])
-    monkeypatch.setattr("deeptutor.learning.service.time.time", lambda: now[0])
-
-    service.record_qualitative(progress, "kp1", passed=True, scheduler=scheduler)
-    first_due = progress.repetition_states["kp1"].next_review_at
-    first_stability = progress.repetition_states["kp1"].stability
-    service.record_qualitative(progress, "kp1", passed=True, scheduler=scheduler)
-    immediate = progress.repetition_states["kp1"]
-    assert immediate.review_count == 2
-    assert immediate.stability == first_stability
-    assert immediate.next_review_at == first_due
-    immediate_stability = immediate.stability
-
-    now[0] = immediate.next_review_at
-    service.record_qualitative(progress, "kp1", passed=True, scheduler=scheduler)
-    after_success = progress.repetition_states["kp1"]
-    success_stability = after_success.stability
-    success_due = after_success.next_review_at
-    assert success_stability > immediate_stability
-    assert success_due > first_due
-    assert after_success.review_count == 3
-
-    now[0] = success_due
-    service.record_qualitative(progress, "kp1", passed=False, scheduler=scheduler)
-    after_fail = progress.repetition_states["kp1"]
-    assert after_fail.stability < success_stability
-    assert after_fail.lapse_count == 1
-    success_interval = success_due - first_due
-    fail_interval = after_fail.next_review_at - now[0]
-    assert fail_interval < success_interval
-
-
-def test_record_qualitative_initial_failure_schedules_repair_review(tmp_path):
-    store = LearningStore(root=tmp_path)
-    service = LearningService(store)
-    scheduler = SpacedRepetitionScheduler()
-    progress = _make_progress()
-
-    service.record_qualitative(progress, "kp1", passed=False, scheduler=scheduler)
-
-    state = progress.repetition_states["kp1"]
-    assert state.review_count == 1
-    assert state.lapse_count == 1
-    assert [task.knowledge_point_id for task in progress.review_queue] == ["kp1"]
-    assert len(progress.learning_evidence) == 1
-    assert progress.learning_evidence[0].result == "partial"
-
-
-def test_qualitative_live_state_matches_evidence_replay(tmp_path, monkeypatch):
-    store = LearningStore(root=tmp_path)
-    service = LearningService(store)
-    scheduler = SpacedRepetitionScheduler()
-    progress = _make_progress()
-    moment = [1_700_000_000.0]
-    monkeypatch.setattr("deeptutor.learning.service.time.time", lambda: moment[0])
-
-    service.record_qualitative_in_memory(
-        progress, "kp1", passed=False, evidence="partial", scheduler=scheduler
-    )
-    moment[0] += 3 * 86400
-    service.record_qualitative_in_memory(
-        progress, "kp1", passed=True, evidence="clear", scheduler=scheduler
-    )
-
-    replayed = scheduler.replay(KnowledgeType.CONCEPT, progress.learning_evidence)
-    live = progress.repetition_states["kp1"]
-    assert live.model_dump() == pytest.approx(replayed.model_dump())
-
-
-def test_record_qualitative_multi_turn_repair_does_not_compound_lapses(tmp_path, monkeypatch):
-    """Regression test for #1781 through LearningService.record_qualitative_in_memory."""
-    store = LearningStore(root=tmp_path)
-    service = LearningService(store)
-    scheduler = SpacedRepetitionScheduler()
-    progress = _make_progress()
-    moment = [1_700_000_000.0]
-    monkeypatch.setattr("deeptutor.learning.service.time.time", lambda: moment[0])
-
-    # Turn 1: initial incomplete explanation
-    service.record_qualitative_in_memory(
-        progress, "kp1", passed=False, evidence="incomplete concept", scheduler=scheduler
-    )
-    state = progress.repetition_states["kp1"]
-    assert state.lapse_count == 1
-    assert state.review_count == 1
-    stability_after_fail = state.stability
-    due_after_fail = state.next_review_at
-
-    # Turn 2: 3 minutes later, formative clarification still incomplete
-    moment[0] += 3 * 60
-    service.record_qualitative_in_memory(
-        progress, "kp1", passed=False, evidence="partial clarification", scheduler=scheduler
-    )
-    assert state.lapse_count == 1
-    assert state.review_count == 2
-    assert state.stability == stability_after_fail
-    assert state.next_review_at == due_after_fail
-
-    # Turn 3: 7 minutes from start, completed explanation
-    moment[0] += 4 * 60
-    service.record_qualitative_in_memory(
-        progress, "kp1", passed=True, evidence="complete explanation", scheduler=scheduler
-    )
-    assert progress.qualitative_mastery["kp1"] is True
-    assert progress.mastery_levels["kp1"] == 1.0
-    assert state.lapse_count == 1
-    assert state.review_count == 3
-    assert state.stability == stability_after_fail
-    assert state.next_review_at == due_after_fail
-    assert state.retrievability == 1.0
-
-    # Ensure replay produces the exact same state
-    replayed = scheduler.replay(KnowledgeType.CONCEPT, progress.learning_evidence)
-    assert state.model_dump() == pytest.approx(replayed.model_dump())
-
-
-def test_qualitative_repair_persists_distinct_turns_and_deduplicates_retries(tmp_path, monkeypatch):
-    store = LearningStore(root=tmp_path)
-    service = LearningService(store)
-    scheduler = SpacedRepetitionScheduler()
-    service.save(_make_progress())
-    start = 1_700_000_000.0
-    moment = [start]
-    monkeypatch.setattr("deeptutor.learning.service.time.time", lambda: moment[0])
-
-    for offset, turn_id, passed in [
-        (0, "turn-1", False),
-        (4 * 60, "turn-2", False),
-        (8 * 60, "turn-3", True),
-    ]:
-        moment[0] = start + offset
-        progress = service.record_qualitative_for_path(
-            "book1",
-            "kp1",
-            passed=passed,
-            evidence=f"assessment {turn_id}",
-            scheduler=scheduler,
-            session_id="session-1",
-            turn_id=turn_id,
-        )
-        if turn_id == "turn-1":
-            first_due = progress.repetition_states["kp1"].next_review_at
-            stability_after_failure = progress.repetition_states["kp1"].stability
-
-    state = progress.repetition_states["kp1"]
-    repair_stability = state.stability
-    assert progress.qualitative_mastery["kp1"] is True
-    assert [event.turn_id for event in progress.learning_evidence] == [
-        "turn-1",
-        "turn-2",
-        "turn-3",
-    ]
-    assert state.review_count == 3
-    assert state.lapse_count == 1
-    assert state.scheduled_after_failure is True
-    assert state.next_review_at == first_due
-    assert repair_stability == stability_after_failure
-
-    moment[0] += 60
-    duplicate = service.record_qualitative_for_path(
-        "book1",
-        "kp1",
-        passed=False,
-        evidence="retried turn",
-        scheduler=scheduler,
-        session_id="session-1",
-        turn_id="turn-2",
-    )
-    assert len(duplicate.learning_evidence) == 3
-    assert duplicate.qualitative_mastery["kp1"] is True
-    assert duplicate.repetition_states["kp1"].lapse_count == 1
-    assert duplicate.repetition_states["kp1"].next_review_at == first_due
-    assert duplicate.repetition_states["kp1"].stability == repair_stability
-
-    moment[0] = first_due + 60
-    after_due = service.record_qualitative_for_path(
-        "book1",
-        "kp1",
-        passed=False,
-        evidence="delayed retrieval",
-        scheduler=scheduler,
-        session_id="session-1",
-        turn_id="turn-4",
-    )
-    state = after_due.repetition_states["kp1"]
-    assert state.lapse_count == 2
-    assert state.stability < repair_stability
-    assert [event.turn_id for event in after_due.learning_evidence] == [
-        "turn-1",
-        "turn-2",
-        "turn-3",
-        "turn-4",
-    ]
-    persisted = store.load("book1")
-    assert persisted is not None
-    assert [event.turn_id for event in persisted.learning_evidence] == [
-        "turn-1",
-        "turn-2",
-        "turn-3",
-        "turn-4",
-    ]
-    replayed = scheduler.replay(KnowledgeType.CONCEPT, persisted.learning_evidence)
-    assert persisted.repetition_states["kp1"].model_dump() == pytest.approx(replayed.model_dump())
-
-
 def test_grade_and_record_retry_correct_uses_weaker_quality(tmp_path):
     store = LearningStore(root=tmp_path)
     service = LearningService(store)
@@ -545,6 +321,7 @@ def test_grade_and_record_retry_correct_uses_weaker_quality(tmp_path):
         module_id="m1",
         user_answer="london",
         expected_answer="paris",
+        verdict=_JUDGE("london"),
     )
     service.grade_and_record(
         progress,
@@ -553,6 +330,7 @@ def test_grade_and_record_retry_correct_uses_weaker_quality(tmp_path):
         module_id="m1",
         user_answer="paris",
         expected_answer="paris",
+        verdict=_JUDGE("paris"),
     )
 
     assert [event.quality for event in progress.learning_evidence] == [0.0, 0.6]
@@ -560,37 +338,54 @@ def test_grade_and_record_retry_correct_uses_weaker_quality(tmp_path):
 
 
 def test_grade_interaction_persists_evidence_and_emits_event(tmp_path):
-    from deeptutor.learning.models import PendingQuestion
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        import asyncio
 
-    store = LearningStore(root=tmp_path)
-    service = LearningService(store)
-    service.save(_make_progress())
-    service.register_question(
-        "book1",
-        PendingQuestion(
-            question_id="q1",
-            knowledge_point_id="kp1",
-            module_id="m1",
-            prompt="Capital of France?",
-            expected_answer="paris",
-        ),
-        session_id="sess-1",
-        turn_id="turn-1",
-    )
-    progress, _interaction, replayed = service.grade_interaction(
-        "book1",
-        answer="paris",
-        question_id="q1",
-        scheduler=SpacedRepetitionScheduler(),
-        session_id="sess-1",
-        turn_id="turn-1",
-    )
+        from deeptutor.learning import semantic_assessment as semantic
+        from deeptutor.learning.models import PendingQuestion
 
-    assert replayed is False
-    assert progress.learning_evidence[-1].session_id == "sess-1"
-    assert progress.learning_evidence[-1].turn_id == "turn-1"
-    assert progress.learning_evidence[-1].quality == 1.0
-    assert any(event.event_type == "evidence.recorded" for event in store.list_events("book1"))
+        async def judge(_config, items):
+            # The short answer reaches the judge; the stub's verdict decides it.
+            return {
+                item["question_id"]: Verdict(
+                    result="correct", confidence=1.0, feedback="stub judge"
+                )
+                for item in items
+            }
+
+        monkeypatch.setattr(semantic, "judge_answers", judge)
+
+        store = LearningStore(root=tmp_path)
+        service = LearningService(store)
+        service.save(_make_progress())
+        service.register_question(
+            "book1",
+            PendingQuestion(
+                question_id="q1",
+                knowledge_point_id="kp1",
+                module_id="m1",
+                prompt="Capital of France?",
+                expected_answer="paris",
+            ),
+            session_id="sess-1",
+            turn_id="turn-1",
+        )
+        progress, _interaction, replayed = asyncio.run(
+            service.grade_interaction_semantic(
+                "book1",
+                answer="paris",
+                question_id="q1",
+                scheduler=SpacedRepetitionScheduler(),
+                session_id="sess-1",
+                turn_id="turn-1",
+            )
+        )
+
+        assert replayed is False
+        assert progress.learning_evidence[-1].session_id == "sess-1"
+        assert progress.learning_evidence[-1].turn_id == "turn-1"
+        assert progress.learning_evidence[-1].quality == 1.0
+        assert any(event.event_type == "evidence.recorded" for event in store.list_events("book1"))
 
 
 @pytest.mark.parametrize("review_question", ["q1", "q2"])
@@ -605,6 +400,7 @@ def test_graduated_retry_does_not_weaken_later_independent_review(tmp_path, revi
             module_id="m1",
             user_answer=answer,
             expected_answer="paris",
+            verdict=_JUDGE(answer),
         )
     assert progress.error_records[0].status == "graduated"
     assert [event.quality for event in progress.learning_evidence] == [0.0, 0.6, 1.0]
@@ -623,6 +419,7 @@ def test_active_error_on_another_question_does_not_weaken_correct_answer(tmp_pat
             module_id="m1",
             user_answer=answer,
             expected_answer="paris",
+            verdict=_JUDGE(answer),
         )
     assert progress.error_records[0].status == "retrying"
     assert [event.quality for event in progress.learning_evidence] == [0.0, 0.0, 1.0]

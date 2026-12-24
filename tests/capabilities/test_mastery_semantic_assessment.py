@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Semantic decisions are bounded, fenced, and never manufactured from a failure."""
 
 import pytest
@@ -9,30 +10,6 @@ from tests.capabilities.test_mastery_question_groups import group, leaf
 pytest_plugins = ["tests.capabilities.test_mastery_question_groups"]
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("result,quality", [("partial", 0.5), ("incorrect", 0.0)])
-async def test_qualitative_bank_preserves_typed_result(monkeypatch, result, quality):
-    from deeptutor.capabilities.mastery.tools import _sync_qualitative_to_question_bank
-
-    captured = []
-
-    async def record(value):
-        captured.append(value)
-
-    monkeypatch.setattr("deeptutor.learning.assessment.record_assessment", record)
-    await _sync_qualitative_to_question_bank(
-        path_id="p",
-        session_id="s",
-        turn_id="t",
-        knowledge_point_id="kp",
-        knowledge_point_name="Explain",
-        passed=False,
-        evidence="Actual learner reply",
-        result=result,
-        quality=quality,
-    )
-    assert captured[0].result == result
-    assert captured[0].quality == quality
 
 
 @pytest.mark.parametrize("grouped", [False, True])
@@ -72,6 +49,13 @@ async def test_corrected_key_does_not_inherit_old_aliases(service, monkeypatch):
     question = leaf(expected="alpha")
     question.accepted_answers = ["alpha", "first letter"]
     service.register_question("p", question)
+
+    async def first_judge(config, items):
+        # An alias is no longer an exact shortcut; the stub judge accepts it.
+        assert items[0]["answer"] == "first letter"
+        return {"q1": semantic.Verdict(result="correct", confidence=0.99, feedback="Alias.")}
+
+    monkeypatch.setattr(semantic, "judge_answers", first_judge)
     await service.grade_interaction_semantic("p", answer="first letter", question_id="q1")
 
     async def judge(config, items):
@@ -100,8 +84,20 @@ async def test_challenged_group_grade_reassesses_saved_answer_and_repairs_all_re
     from deeptutor.learning import semantic_assessment as semantic
 
     service.register_question("p", group())
-    # Historical lexical judgment incorrectly rejected a correct explanation.
-    service.grade_interaction(
+
+    # This stub wrongly rejects a correct explanation. Both
+    # short leaves reach the judge.
+    async def historical_judge(config, items):
+        verdicts = {"q1": "incorrect", "q2": "correct"}
+        return {
+            item["question_id"]: semantic.Verdict(
+                result=verdicts[item["question_id"]], confidence=0.99, feedback="Historical."
+            )
+            for item in items
+        }
+
+    monkeypatch.setattr(semantic, "judge_answers", historical_judge)
+    await service.grade_interaction_semantic(
         "p",
         answer="",
         question_id="g",
@@ -164,8 +160,14 @@ async def test_uncertain_group_keeps_only_unfinished_leaf_revisable(service, mon
     from deeptutor.learning import semantic_assessment as semantic
 
     async def judge(config, items):
+        # Verbatim keys reach the judge too; the stub accepts them and is
+        # uncertain about everything else.
         return {
             item["question_id"]: semantic.Verdict(
+                result="correct", confidence=0.99, feedback="Matches the key."
+            )
+            if item["answer"] == item["expected_answer"]
+            else semantic.Verdict(
                 result="ungraded", confidence=0.4, feedback="Explain the mechanism."
             )
             for item in items
@@ -224,7 +226,9 @@ async def test_partial_has_own_evidence_without_error_record(service, monkeypatc
     assert interaction.result["is_correct"] is None
     assert progress.quiz_attempts[0].result == "partial"
     assert progress.learning_evidence[0].result == "partial"
-    assert progress.mastery_levels["kp1"] == 0.5
+    # A partial (s = 0.5) level-3 answer moves θ from 1000 to 1024.94.
+    assert progress.mastery_theta["kp1"] == pytest.approx(1024.935704958204)
+    assert progress.mastery_levels["kp1"] == pytest.approx(0.29991427327760545)
     assert not progress.error_records
 
 
@@ -277,8 +281,12 @@ async def test_single_uncertain_answer_revises_without_reopening_lifecycle(servi
     from deeptutor.learning import semantic_assessment as semantic
 
     async def judge(config, items):
+        # The verbatim key is judged too; the stub is confident only about it.
+        confidence = 0.99 if items[0]["answer"] == items[0]["expected_answer"] else 0.3
         return {
-            "q1": semantic.Verdict(result="correct", confidence=0.3, feedback="Please clarify.")
+            "q1": semantic.Verdict(
+                result="correct", confidence=confidence, feedback="Please clarify."
+            )
         }
 
     monkeypatch.setattr(semantic, "judge_answers", judge)
@@ -319,40 +327,6 @@ async def test_negation_is_not_a_lexical_fast_pass(service, monkeypatch):
     assert len(progress.error_records) == 1
 
 
-@pytest.mark.asyncio
-async def test_qualitative_grades_actual_explanation_not_passed_flag(service, monkeypatch):
-    from deeptutor.capabilities.mastery import tools
-    from deeptutor.learning import semantic_assessment as semantic
-    from deeptutor.learning.models import KnowledgeType
-
-    def concept(tx):
-        tx.progress.modules[0].knowledge_points[0].type = KnowledgeType.CONCEPT
-        tx.touch()
-
-    service.store.mutate("p", concept)
-
-    async def judge(config, items):
-        assert items[0]["answer"] == "I do not know"
-        return {
-            "kp1": semantic.Verdict(
-                result="incorrect", confidence=0.99, feedback="An explanation is still needed."
-            )
-        }
-
-    monkeypatch.setattr(semantic, "judge_answers", judge)
-    monkeypatch.setattr(tools, "_new_service", lambda: service)
-    result = await tools.MasteryAssessTool().execute(
-        _mastery_path_id="p",
-        knowledge_point_id="kp1",
-        passed=True,
-        feedback="Great!",
-        _learner_message="I do not know",
-    )
-    assert result.success
-    progress = service.store.load("p")
-    assert progress.qualitative_mastery["kp1"] is False
-    assert progress.feynman_explanations["kp1"] == "I do not know"
-    assert progress.learning_evidence[0].result == "incorrect"
 
 
 @pytest.mark.asyncio
@@ -435,7 +409,21 @@ async def test_restated_correct_question_is_refused_without_spending_a_request(
     prior.source_evidence = _source_packet("alpha is the first letter")
     service.store.save(progress)
     service.register_question("p", prior)
-    service.grade_interaction("p", answer="alpha", question_id="q1")
+
+    # The short answer is graded by the semantic judge (stubbed offline),
+    # after the usual bounded source check (stubbed to support the key).
+    async def support(*args, **kwargs):
+        return {
+            "supported": True,
+            "citations": [{"index": 0, "quote": "alpha is the first letter"}],
+        }
+
+    async def judge(config, items):
+        return {"q1": semantic.Verdict(result="correct", confidence=0.99, feedback="Correct.")}
+
+    monkeypatch.setattr(semantic, "_request", support)
+    monkeypatch.setattr(semantic, "judge_answers", judge)
+    await service.grade_interaction_semantic("p", answer="alpha", question_id="q1")
     assert service.store.load("p").quiz_attempts[0].is_correct
 
     calls = []
@@ -633,77 +621,6 @@ async def test_source_assessment_sends_pixels_with_no_silent_fallback(monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("shared", [True, False])
-async def test_group_visual_assessment_budgets_unique_pixels_and_retains_source_labels(
-    monkeypatch, shared
-):
-    from copy import deepcopy
-    import json
-
-    from deeptutor.learning import semantic_assessment as semantic
-    from deeptutor.services.llm import factory
-
-    items = [
-        {
-            "question_id": f"q{i}",
-            "answer": "The membrane separates the two compartments.",
-            "_visual_images": [
-                part
-                for page in range(2)
-                for part in (
-                    {"type": "text", "text": f"Question q{i}, source page {page}"},
-                    {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": f"data:image/png;base64,page-{page if shared else i * 2 + page}"
-                        },
-                    },
-                )
-            ],
-        }
-        for i in range(4)
-    ]
-    before = deepcopy(items)
-    requests = []
-
-    async def complete(**kwargs):
-        requests.append(kwargs)
-        parts = [
-            part
-            for message in kwargs["messages"]
-            if isinstance(message["content"], list)
-            for part in message["content"]
-        ]
-        assert sum(part["type"] == "image_url" for part in parts) == 2
-        for i in range(4):
-            assert any(f"Question q{i}, source page" in part.get("text", "") for part in parts)
-        assert kwargs["allow_image_fallback"] is False
-        return json.dumps(
-            {
-                "verdicts": [
-                    {
-                        "question_id": f"q{i}",
-                        "result": "correct",
-                        "confidence": 0.99,
-                        "feedback": "The relationship matches.",
-                    }
-                    for i in range(4)
-                ]
-            }
-        )
-
-    monkeypatch.setattr(factory, "complete_with_config", complete)
-    if shared:
-        verdicts = await semantic.judge_answers(object(), items)
-        assert len(verdicts) == 4 and len(requests) == 1
-    else:
-        with pytest.raises(semantic.AssessmentUnavailable, match="split the group"):
-            await semantic.judge_answers(object(), items)
-        assert not requests
-    assert items == before
-
-
-@pytest.mark.asyncio
 async def test_scoped_group_clarification_resume_and_exactly_once_credit(service, monkeypatch):
     from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
@@ -749,10 +666,17 @@ async def test_scoped_group_clarification_resume_and_exactly_once_credit(service
 
     async def judge(config, items):
         calls.append(items)
+        # Verbatim keys reach the judge too; the stub accepts them and is
+        # uncertain about "maybe".
         return {
-            "q2": semantic.Verdict(
+            item["question_id"]: semantic.Verdict(
+                result="correct", confidence=0.99, feedback="Matches the key."
+            )
+            if item["answer"] == item["expected_answer"]
+            else semantic.Verdict(
                 result="ungraded", confidence=0.4, feedback="Please clarify the second letter."
             )
+            for item in items
         }
 
     monkeypatch.setattr(semantic, "judge_answers", judge)
@@ -772,7 +696,9 @@ async def test_scoped_group_clarification_resume_and_exactly_once_credit(service
     assert interaction.result["complete"]
     assert [attempt.question_id for attempt in progress.quiz_attempts] == ["q1", "q2"]
     replay, _, replayed = await service.grade_interaction_semantic("p", answer="", question_id="g")
-    assert replayed and len(replay.learning_evidence) == 2 and len(calls) == 1
+    # One judge call per submission (the resumed "beta" is judged too); the
+    # replay adds none.
+    assert replayed and len(replay.learning_evidence) == 2 and len(calls) == 2
 
 
 @pytest.mark.asyncio

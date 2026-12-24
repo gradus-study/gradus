@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The mode decides what a mastery conversation may do — and can change.
 
 Enforcement lives at call time rather than at mount time (see
@@ -24,11 +25,10 @@ from deeptutor.capabilities.mastery.mode import (
 )
 from deeptutor.capabilities.mastery.tools import MASTERY_TOOL_NAMES
 from deeptutor.learning.storage import LearningStore
+from deeptutor.learning.tests.quiz_registration import register_quiz
 from deeptutor.tools.mastery_tool import (
-    MasteryAssessTool,
     MasteryBuildTool,
     MasteryModeTool,
-    MasteryQuizTool,
     MasteryReviseTool,
     MasteryStatusTool,
 )
@@ -39,6 +39,9 @@ def path_id(tmp_path, monkeypatch):
     def _init(self, root_arg=None):
         from pathlib import Path
 
+        from tests.account_fixtures import current_learning_scope
+
+        self._scope = current_learning_scope()
         self._root = Path(tmp_path) / "learning"
         self._root.mkdir(parents=True, exist_ok=True)
 
@@ -56,8 +59,20 @@ async def _build(path_id, mode=OUTLINE):
                 "name": "前向过程",
                 "objective": "说清楚噪声是怎么一步步加上去的",
                 "knowledge_points": [
-                    {"name": "加噪调度", "type": "concept"},
-                    {"name": "重参数化技巧", "type": "concept"},
+                    {
+                        "name": "加噪调度",
+                        "type": "concept",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
+                    {
+                        "name": "重参数化技巧",
+                        "type": "concept",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
                 ],
             }
         ],
@@ -75,17 +90,47 @@ def test_changing_the_map_belongs_to_outline_alone():
         assert not tool_is_allowed(tool, REVIEW)
 
 
-def test_examining_belongs_to_study_and_review():
+def test_grading_and_skipping_tm_cards_belong_to_study_and_review():
     for tool in (
-        "mastery_quiz",
         "mastery_grade",
-        "mastery_assess",
         "mastery_skip_question",
-        "mastery_repair_question",
-        "mastery_defer_objective",
     ):
         assert owning_modes(tool) == (STUDY, REVIEW), tool
         assert not tool_is_allowed(tool, OUTLINE)
+
+
+
+
+@pytest.mark.asyncio
+async def test_book_toc_execute_refuses_non_outline_and_none_modes():
+    from deeptutor.tools.builtin import BookTocTool
+
+    for mode in (None, STUDY, REVIEW):
+        result = await BookTocTool().execute(
+            kb_name="Course",
+            doc="lay.pdf",
+            _mastery_session_mode=mode,
+        )
+        assert result.success is False, mode
+        assert "outline" in result.content
+
+
+def test_book_toc_receives_the_mastery_mode_from_the_loop():
+    """The gate only works if the KB built-in is told which mode it runs in."""
+    from deeptutor.capabilities.mastery.loop import MasteryLoopCapability
+    from deeptutor.core.context import UnifiedContext
+
+    context = UnifiedContext(
+        metadata={
+            "mastery_mode": "path",
+            "mastery_path_id": "path-1",
+            "mastery_session_mode": STUDY,
+        }
+    )
+
+    updated = MasteryLoopCapability().augment_kwargs("book_toc", {}, context)
+
+    assert updated["_mastery_session_mode"] == STUDY
 
 
 def test_everything_else_is_shared_by_every_mode():
@@ -121,27 +166,24 @@ def test_a_conversation_that_never_recorded_a_mode_is_not_restricted():
 
 
 @pytest.mark.asyncio
-async def test_an_outline_mode_conversation_cannot_examine_the_learner(path_id):
-    await _build(path_id)
-    refused = await MasteryQuizTool().execute(
-        _mastery_path_id=path_id,
-        _mastery_session_mode=OUTLINE,
-        knowledge_point_id=f"{path_id}_m0_kp0",
-        question="加噪调度是什么？",
-        expected_answer="A",
-        question_type="short",
-    )
-    assert refused.success is False
-    assert "mastery_mode" in refused.content
-
-
-@pytest.mark.asyncio
 async def test_a_study_mode_conversation_cannot_replace_the_agreed_outline(path_id):
     await _build(path_id)
     refused = await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
         _mastery_session_mode=STUDY,
-        modules=[{"name": "别的课", "knowledge_points": [{"name": "别的知识点"}]}],
+        modules=[
+            {
+                "name": "别的课",
+                "knowledge_points": [
+                    {
+                        "name": "别的知识点",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
     )
     assert refused.success is False
     assert "'outline'" in refused.content
@@ -160,7 +202,7 @@ async def test_review_refuses_a_knowledge_point_that_is_not_mastered_yet(path_id
     """What separates reviewing from studying, now that a due date no longer
     gates the mode: review re-tests proven work, it does not open new ground."""
     await _build(path_id)
-    refused = await MasteryQuizTool().execute(
+    refused = await register_quiz(
         _mastery_path_id=path_id,
         _mastery_session_mode=REVIEW,
         knowledge_point_id=f"{path_id}_m0_kp0",
@@ -172,96 +214,7 @@ async def test_review_refuses_a_knowledge_point_that_is_not_mastered_yet(path_id
     assert "study" in refused.content
 
 
-@pytest.mark.asyncio
-async def test_review_may_re_examine_something_already_mastered_even_when_not_due(
-    path_id, monkeypatch
-):
-    """A due date is a reminder, not a permission — asking to go back over
-    something you have mastered is always allowed."""
-    from deeptutor.learning import semantic_assessment
-
-    learner_answer = "A noise schedule controls the variance added at each forward diffusion step."
-
-    async def judge(_config, items):
-        assert all(item["answer"] == learner_answer for item in items)
-        return {
-            item["question_id"]: semantic_assessment.Verdict(
-                result="correct", confidence=0.99, feedback="The explanation meets the objective."
-            )
-            for item in items
-        }
-
-    monkeypatch.setattr(semantic_assessment, "judge_answers", judge)
-    await _build(path_id)
-    kp = f"{path_id}_m0_kp0"
-    passed = await MasteryAssessTool().execute(
-        _mastery_path_id=path_id,
-        _mastery_session_mode=STUDY,
-        knowledge_point_id=kp,
-        _learner_message=learner_answer,
-        explanation="解释得很清楚。",
-    )
-    assert passed.success, passed.content
-    assert json.loads(passed.content)["mastered"] is True
-
-    again = await MasteryAssessTool().execute(
-        _mastery_path_id=path_id,
-        _mastery_session_mode=REVIEW,
-        knowledge_point_id=kp,
-        _learner_message=learner_answer,
-        explanation="复习时又讲了一遍。",
-    )
-    assert again.success is True
-
-
 # ── switching ──────────────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_switching_mode_rebinds_the_live_turn_and_returns_the_new_framing(path_id):
-    await _build(path_id)
-    bound: list[str] = []
-    result = await MasteryModeTool().execute(
-        _mastery_path_id=path_id,
-        _mastery_session_mode=OUTLINE,
-        _bind_active_mode=bound.append,
-        mode=STUDY,
-        reason="大纲定好了，开始学",
-    )
-    payload = json.loads(result.content)
-    assert payload["status"] == "switched"
-    assert payload["previous_mode"] == OUTLINE and payload["mode"] == STUDY
-    assert bound == [STUDY]
-    # The system prompt above still frames the mode the turn opened in, so the
-    # new one has to travel down inside the result.
-    assert payload["instructions"].strip()
-
-
-@pytest.mark.asyncio
-async def test_a_tool_refused_for_the_wrong_mode_works_after_switching(path_id):
-    """The whole point of a mutable mode: one call unlocks the tool inside the
-    same turn, instead of asking the learner to open another conversation."""
-    await _build(path_id)
-    kp = f"{path_id}_m0_kp0"
-    args = dict(
-        _mastery_path_id=path_id,
-        knowledge_point_id=kp,
-        question="加噪调度是什么？",
-        expected_answer="A",
-        question_type="short",
-    )
-    assert (await MasteryQuizTool().execute(_mastery_session_mode=OUTLINE, **args)).success is False
-
-    bound: list[str] = []
-    await MasteryModeTool().execute(
-        _mastery_path_id=path_id,
-        _mastery_session_mode=OUTLINE,
-        _bind_active_mode=bound.append,
-        mode=STUDY,
-    )
-    assert (
-        await MasteryQuizTool().execute(_mastery_session_mode=bound[-1], **args)
-    ).success is True
 
 
 @pytest.mark.asyncio
@@ -356,7 +309,7 @@ async def test_status_names_the_goal_it_is_standing_in(path_id):
 
 @pytest.mark.asyncio
 async def test_a_freshly_created_goal_is_never_reported_as_belonging_nowhere(path_id):
-    """The failure this guards, verbatim from a real session: the tutor read
+    """The failure this guards: the tutor read
     "no outline" as "this conversation is not on a path", listed the five goals
     the learner had built before, and asked which one they meant — while
     standing inside the one they had just created."""
@@ -390,7 +343,8 @@ async def test_a_scratch_conversation_still_offers_the_goals_built_elsewhere(pat
     message = json.loads(
         (await MasteryStatusTool().execute(_mastery_path_id="scratch_session")).content
     )["message"]
-    assert "not on a built path" in message
+    assert "not on a course" in message
+    assert "2 courses built elsewhere" in message
     assert "mastery_switch" in message
 
 
@@ -421,32 +375,13 @@ def _pack(language: str) -> dict:
     return yaml.safe_load((prompts / language / "mastery_loop.yaml").read_text(encoding="utf-8"))
 
 
-def test_study_never_offers_to_do_the_reviewing_itself(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The sentence this guards taught the tutor that due reviews are study's
-    to handle, so "I want to review" was answered by quizzing a due item
-    without leaving study — the learner asked for a mode and got a workaround.
-    """
-    monkeypatch.chdir(tmp_path)
-    for language in ("zh", "en"):
-        study = _pack(language)["session"]["study"]
-        assert "mastery_status" in study
-        # It may say due reviews are visible; it may not say study does them.
-        assert "surfaces due reviews itself" not in study
-        assert "到期复习项它会自己告诉你" not in study
-        assert "review" in study
-
-
 def test_naming_an_activity_is_documented_as_a_mode_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
-    for language in ("zh", "en"):
-        playbook = _pack(language)["playbook"]
-        assert "mastery_mode" in playbook
-        marker = "那就是一次模式请求" if language == "zh" else "that is a mode request"
-        assert marker in playbook, language
+    playbook = _pack("en")["playbook"]
+    assert "mastery_mode" in playbook
+    assert "that is a mode request" in playbook
 
 
 def test_the_outline_metaphor_is_gone_from_learner_facing_copy(
@@ -455,15 +390,37 @@ def test_the_outline_metaphor_is_gone_from_learner_facing_copy(
     """'Map' was a metaphor the product does not use anywhere the learner can
     see; the word is 'outline'."""
     monkeypatch.chdir(tmp_path)
-    for language in ("zh", "en"):
-        pack = _pack(language)
-        blob = "\n".join(
-            [
-                pack["general"],
-                pack["playbook"],
-                *pack["session"].values(),
-                pack["loop"]["system"],
-            ]
-        )
-        assert "地图" not in blob, language
-        assert " map" not in blob, language
+    pack = _pack("en")
+    blob = "\n".join(
+        [
+            pack["general"],
+            pack["playbook"],
+            *pack["session"].values(),
+            pack["loop"]["system"],
+        ]
+    )
+    assert "地图" not in blob
+    assert " map" not in blob
+
+
+def test_outline_prompt_grounds_modules_in_toc_and_retrieval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The outline must be based on the books' persisted TOCs and sampled
+    chapters, while still being organised around the learner's goal."""
+    monkeypatch.chdir(tmp_path)
+    outline = _pack("en")["session"]["outline"]
+    assert "book_toc" in outline
+    assert "rag" in outline
+    assert "must state that evidence" in outline
+    assert "source_kind=file" in outline and "source_id" in outline
+    assert "never transcribe one book" in outline
+
+
+def test_outline_prompt_finds_books_by_subject_not_file_name(tmp_path: Path, monkeypatch) -> None:
+    """A Chinese query must also find an English-titled book."""
+    monkeypatch.chdir(tmp_path)
+    outline = _pack("en")["session"]["outline"]
+    assert "复变函数" in outline and "complex analysis" in outline
+    assert "file-name keyword" in outline
+    assert "book_toc" in outline

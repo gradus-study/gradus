@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """One account store of tasks, read as per-workspace boards, with conversation links."""
 
 from __future__ import annotations
@@ -371,6 +372,24 @@ class TaskBoardStore:
                     (workspace_id, session_id),
                 )
             self._changed(connection)
+
+    def session_references(
+        self, workspace_id: str, *, after: str = "", limit: int = 100
+    ) -> tuple[str, ...]:
+        """Page this workspace's task links for purge reconciliation."""
+        if not 1 <= limit <= 1000:
+            raise ValueError("Batch size must be in 1..1000")
+        if not self.path.exists():
+            return ()
+        with closing(sqlite3.connect(self.path)) as conn:
+            rows = conn.execute(
+                "SELECT session_id FROM ("
+                "SELECT session_id,workspace_id FROM session_tasks UNION "
+                "SELECT session_id,workspace_id FROM session_task_status) "
+                "WHERE workspace_id=? AND session_id>? ORDER BY session_id LIMIT ?",
+                (workspace_id, after, limit),
+            ).fetchall()
+        return tuple(row[0] for row in rows)
 
     def import_legacy(self, source: Path, workspace_id: str) -> None:
         """Copy old cards once, preserving the original stores as recoverable backups."""

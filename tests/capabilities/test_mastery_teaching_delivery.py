@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Teaching records describe delivered explanations, not future model plans."""
 
 from types import SimpleNamespace
@@ -39,6 +40,15 @@ def lesson(tmp_path, monkeypatch):
             ],
         )
     )
+    from deeptutor.learning.course_store import BindingDraft
+
+    app = service.store._application
+    course, _, _ = app.create_course(
+        canonical_name="Synthetic delivery", discipline="math", adopt_path_id="p"
+    )
+    app.commit_turn(session_id="s", turn_id="t", mode="study",
+        draft=BindingDraft(state="bound", source="user_pick", course_id=course.course_id,
+                           confirmed=True), proposal=None, jev=None)
     monkeypatch.setattr(tools, "_new_service", lambda: service)
     return service
 
@@ -53,92 +63,13 @@ def delivery(bus, **overrides):
     }
 
 
-async def note(bus, **kwargs):
-    return await tools.MasteryNoteExplainedTool().execute(
-        _mastery_path_id="p",
-        _session_id="s",
-        _turn_id="t",
-        knowledge_point_id="kp",
-        summary="Explained the membrane boundary, not all transport.",
-        explanation_quote=EXPLANATION,
-        _teaching_delivery=delivery(bus),
-        **kwargs,
-    )
 
 
-@pytest.mark.asyncio
-async def test_future_explanation_cannot_be_recorded(lesson):
-    before = lesson.store.load("p").model_dump()
-    result = await note(StreamBus(assign_seq=True))
-    assert not result.success
-    assert lesson.store.load("p").model_dump() == before
 
 
-@pytest.mark.asyncio
-async def test_public_fragmented_explanation_has_durable_partial_provenance(lesson):
-    bus = StreamBus(assign_seq=True)
-    await bus.content(EXPLANATION[:32], source="mastery_path", stage="responding")
-    await bus.content(EXPLANATION[32:], source="mastery_path", stage="responding")
-    result = await note(bus)
-    assert result.success, result.content
-    fresh = LearningStore(lesson.store._root).load("p")
-    recorded = fresh.explained_objectives["kp"]
-    assert recorded["explanation_quote"] == EXPLANATION
-    assert recorded["delivery"]["turn_id"] == "t"
-    assert recorded["delivery"]["event_seq_range"] == [1, 2]
-    assert recorded["coverage"] == "partial"
-    assert learning_stage(fresh, "kp") == "partially_explained"
-    assert fresh.mastery_levels.get("kp", 0) == 0
-    assert not fresh.learning_evidence and not fresh.quiz_attempts
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "event_type",
-    [
-        StreamEventType.THINKING,
-        StreamEventType.TOOL_RESULT,
-        StreamEventType.SOURCES,
-        StreamEventType.OBSERVATION,
-    ],
-)
-async def test_non_answer_events_are_not_teaching(lesson, event_type):
-    bus = StreamBus(assign_seq=True)
-    await bus.emit(
-        StreamEvent(type=event_type, source="mastery_path", stage="responding", content=EXPLANATION)
-    )
-    assert not (await note(bus)).success
-    assert not lesson.store.load("p").explained_objectives
 
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("scope", ["path_id", "session_id", "turn_id"])
-async def test_delivery_scope_cannot_cross_path_session_or_turn(lesson, scope):
-    bus = StreamBus(assign_seq=True)
-    await bus.content(EXPLANATION, source="mastery_path", stage="responding")
-    result = await tools.MasteryNoteExplainedTool().execute(
-        _mastery_path_id="p",
-        _session_id="s",
-        _turn_id="t",
-        knowledge_point_id="kp",
-        summary="A real explanation with forged provenance.",
-        explanation_quote=EXPLANATION,
-        _teaching_delivery=delivery(bus, **{scope: "other"}),
-    )
-    assert not result.success
-    assert not lesson.store.load("p").explained_objectives
-
-
-@pytest.mark.asyncio
-async def test_other_capability_content_and_unpublished_text_do_not_count(lesson):
-    bus = StreamBus(assign_seq=True)
-    await bus.content(EXPLANATION, source="rag", stage="responding")
-    await bus.content(EXPLANATION, source="mastery_path", stage="exploring")
-    assert not (await note(bus)).success
-    # Text discarded by the loop never reaches the stream and cannot supply evidence.
-    model_message_only = {"role": "assistant", "content": EXPLANATION}
-    assert model_message_only["content"] == EXPLANATION
-    assert not lesson.store.load("p").explained_objectives
 
 
 @pytest.mark.asyncio
@@ -154,137 +85,49 @@ async def test_snapshot_is_immutable_and_does_not_gain_future_events():
 def test_legacy_self_report_is_not_verified_delivery(lesson):
     progress = lesson.store.load("p")
     progress.explained_objectives["kp"] = {"summary": "A legacy self-report", "timestamp": 1}
-    assert learning_stage(progress, "kp") == "teaching_record_unverified"
+    assert learning_stage(progress, "kp") == "not_yet_covered"
 
 
-def test_mastery_capability_uses_server_snapshot_and_rechecks_binding():
+@pytest.mark.asyncio
+@pytest.mark.parametrize("rebound", [False, True])
+async def test_mastery_capability_binds_the_live_server_snapshot(monkeypatch, rebound):
+    from deeptutor.core.tool_protocol import ToolResult
+
     context = UnifiedContext(
-        user_message="continue",
         session_id="s",
         metadata={
             "mastery_mode": True,
             "mastery_path_id": "p",
-            "mastery_session_mode": "study",
-            "turn_id": "t",
+            "mastery_session_mode": "outline",
         },
     )
-    context.extension("published_assistant_content")["snapshot"] = lambda: ((1, 1.0, EXPLANATION),)
-    bound = MasteryLoopCapability().augment_kwargs(
-        "mastery_note_explained",
-        {
-            "_teaching_delivery": lambda: {"path_id": "FORGED"},
-        },
-        context,
-    )
-    assert bound["_teaching_delivery"]()["path_id"] == "p"
-    context.metadata["mastery_path_id"] = "other"
-    assert bound["_teaching_delivery"]() is None
+    calls = []
+
+    async def status(_self, **kwargs):
+        calls.append(kwargs)
+        if rebound:
+            context.metadata["mastery_path_id"] = "other"
+        return ToolResult(content='{"path_id": "p", "status": "empty"}', success=True)
+
+    monkeypatch.setattr(tools.MasteryStatusTool, "execute", status)
+    block = await MasteryLoopCapability().pre_loop(context, StreamBus())
+    assert calls[0]["_mastery_path_id"] == "p"
+    assert calls[0]["_mastery_session_mode"] == "outline"
+    assert calls[0]["_working_brief"] is False
+    if rebound:
+        assert block is None
+        assert "status_snapshot" not in context.extension("mastery")
+    else:
+        assert '"path_id": "p"' in block.content
+        assert context.extension("mastery")["status_snapshot"] == block.content
 
 
-@pytest.mark.asyncio
-async def test_native_dispatch_binds_the_live_public_stream(lesson, monkeypatch):
-    context = UnifiedContext(
-        user_message="continue",
-        session_id="s",
-        metadata={
-            "mastery_mode": True,
-            "mastery_path_id": "p",
-            "turn_id": "t",
-        },
-    )
-    bus = StreamBus(assign_seq=True)
-    await bus.content(EXPLANATION, source="mastery_path", stage="responding")
-    pipeline = object.__new__(AgenticLoopPipeline)
-    pipeline.event_source = "mastery_path"
-    pipeline._tool_view = None
-    pipeline.registry = SimpleNamespace()
-    pipeline._t = lambda *_args, **_kwargs: "test"
-    pipeline._capability_rebinding_tools = lambda _context: set()
-    pipeline._augment_tool_kwargs = lambda name, args, ctx: MasteryLoopCapability().augment_kwargs(
-        name, args, ctx
-    )
-
-    async def dispatch(**kwargs):
-        bound = kwargs["kwarg_augmenter"](
-            "mastery_note_explained",
-            {
-                "knowledge_point_id": "kp",
-                "summary": "The delivered boundary explanation.",
-                "explanation_quote": EXPLANATION,
-                "_teaching_delivery": lambda: {"path_id": "forged"},
-            },
-            context,
-        )
-        return await tools.MasteryNoteExplainedTool().execute(**bound)
-
-    monkeypatch.setattr("deeptutor.agents.loop.pipeline.dispatch_tool_calls", dispatch)
-    result = await pipeline._dispatch_tool_calls(
-        tool_calls=[],
-        context=context,
-        stream=bus,
-        iteration_index=0,
-        stage="responding",
-    )
-    assert result.success, result.content
-    assert lesson.store.load("p").explained_objectives["kp"]["delivery"]["turn_id"] == "t"
 
 
-@pytest.mark.asyncio
-async def test_quote_must_be_exact_and_nontrivial(lesson):
-    bus = StreamBus(assign_seq=True)
-    await bus.content(EXPLANATION, source="mastery_path", stage="responding")
-    for quote in ("yes", "An invented explanation that was never emitted.", "a" * 2001):
-        result = await tools.MasteryNoteExplainedTool().execute(
-            _mastery_path_id="p",
-            _session_id="s",
-            _turn_id="t",
-            knowledge_point_id="kp",
-            summary="A proposed teaching record.",
-            explanation_quote=quote,
-            _teaching_delivery=delivery(bus),
-        )
-        assert not result.success
-    assert not lesson.store.load("p").explained_objectives
 
 
-@pytest.mark.asyncio
-async def test_unknown_objective_cannot_gain_delivered_record(lesson):
-    bus = StreamBus(assign_seq=True)
-    await bus.content(EXPLANATION, source="mastery_path", stage="responding")
-    result = await tools.MasteryNoteExplainedTool().execute(
-        _mastery_path_id="p",
-        _session_id="s",
-        _turn_id="t",
-        knowledge_point_id="other",
-        summary="A delivered explanation.",
-        explanation_quote=EXPLANATION,
-        _teaching_delivery=delivery(bus),
-    )
-    assert not result.success
-    assert not lesson.store.load("p").explained_objectives
 
 
-@pytest.mark.asyncio
-async def test_finish_check_cannot_retract_delivered_teaching(lesson):
-    bus = StreamBus(assign_seq=True)
-    await bus.content(
-        EXPLANATION,
-        source="mastery_path",
-        stage="responding",
-        metadata={"call_id": "rejected", "answer_visible": True},
-    )
-    runner = object.__new__(AgentLoop)
-    runner.stream = bus
-    runner.source = "mastery_path"
-    runner.stage = "responding"
-    await runner._discard_deferred_output(
-        LLMCallResult(
-            text=EXPLANATION,
-            completion_metadata={"call_id": "rejected", "answer_visible": True},
-        )
-    )
-    assert (await note(bus)).success
-    assert lesson.store.load("p").explained_objectives
 
 
 @pytest.mark.asyncio

@@ -1,0 +1,21 @@
+{
+  "dict_version": "tm_error_tags.v1",
+    "source": "Gradus teaching-data vocabulary; the second-layer items rule_misuse and knowledge_gap are Gradus additions",
+  "tags": [
+    {"code": "slip", "layer": "L1", "facet": "", "label_zh": "操作失误", "source": "LEARNING_DATA §8 通用主轴第一层"},
+    {"code": "understanding", "layer": "L1", "facet": "", "label_zh": "理解类", "source": "LEARNING_DATA §8 通用主轴第一层"},
+    {"code": "unknown", "layer": "L1", "facet": "", "label_zh": "未知", "source": "LEARNING_DATA §8 通用主轴第一层"},
+    {"code": "misread_problem", "layer": "monitor", "facet": "", "label_zh": "审错题", "source": "LEARNING_DATA §8 监控层"},
+    {"code": "premature_completion", "layer": "monitor", "facet": "", "label_zh": "以为做完了", "source": "LEARNING_DATA §8 监控层"},
+    {"code": "unaware_of_impasse", "layer": "monitor", "facet": "", "label_zh": "不知道自己卡在哪", "source": "LEARNING_DATA §8 监控层"},
+    {"code": "overconfidence", "layer": "monitor", "facet": "", "label_zh": "过度自信", "source": "LEARNING_DATA §8 监控层"},
+    {"code": "missing_check", "layer": "monitor", "facet": "", "label_zh": "缺少检查", "source": "LEARNING_DATA §8 监控层"},
+    {"code": "life_teleological_explanation", "layer": "facet", "facet": "life_mechanism", "label_zh": "目的论解释", "source": "LEARNING_DATA §8 生命机制第一版标签"},
+    {"code": "life_essentialism", "layer": "facet", "facet": "life_mechanism", "label_zh": "本质主义", "source": "LEARNING_DATA §8 生命机制第一版标签"},
+    {"code": "life_anthropocentric_analogy", "layer": "facet", "facet": "life_mechanism", "label_zh": "人类中心类比", "source": "LEARNING_DATA §8 生命机制第一版标签"},
+    {"code": "life_level_confusion", "layer": "facet", "facet": "life_mechanism", "label_zh": "层级混淆", "source": "LEARNING_DATA §8 生命机制第一版标签"},
+    {"code": "life_entity_category_confusion", "layer": "facet", "facet": "life_mechanism", "label_zh": "实体类别混淆", "source": "LEARNING_DATA §8 生命机制第一版标签"},
+    {"code": "life_missing_mechanism_link", "layer": "facet", "facet": "life_mechanism", "label_zh": "机制缺环", "source": "LEARNING_DATA §8 生命机制第一版标签"},
+    {"code": "life_dynamic_system_gap", "layer": "facet", "facet": "life_mechanism", "label_zh": "动态系统理解不足", "source": "LEARNING_DATA §8 生命机制第一版标签"}
+  ]
+}

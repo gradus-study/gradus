@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Choice options are shuffled on registration so the correct answer moves.
 
 HKUDS/DeepTutor#1691: models put the correct option first nearly always, and
@@ -14,7 +15,7 @@ import random
 
 import pytest
 
-from deeptutor.capabilities.mastery.tools import MasteryQuizTool, _shuffle_choice_options
+from deeptutor.capabilities.mastery.tools import _shuffle_choice_options
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -22,10 +23,14 @@ from deeptutor.learning.models import (
     LearningProgress,
 )
 from deeptutor.learning.storage import LearningStore
+from deeptutor.learning.tests.quiz_registration import register_quiz
 
 
 def _use_store_root(monkeypatch, root: Path) -> None:
     def _init(self, root_arg=None):
+        from tests.account_fixtures import current_learning_scope
+
+        self._scope = current_learning_scope()
         self._root = root / "learning"
         self._root.mkdir(parents=True, exist_ok=True)
 
@@ -109,7 +114,7 @@ async def test_registration_shuffles_the_card_the_learner_sees(tmp_path, monkeyp
     )
     LearningStore().save(_built_path())
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id="path-1",
         knowledge_point_id="path-1-kp1",
         question="Which option is correct?",

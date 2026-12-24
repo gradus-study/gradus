@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for mastery loop hooks that bind persisted pending questions."""
 
 from __future__ import annotations
@@ -27,6 +28,9 @@ from deeptutor.runtime.stream_bus import StreamBus
 
 def _use_store_root(monkeypatch, root: Path) -> None:
     def _init(self, root_arg=None):
+        from tests.account_fixtures import current_learning_scope
+
+        self._scope = current_learning_scope()
         self._root = root / "learning"
         self._root.mkdir(parents=True, exist_ok=True)
 
@@ -62,29 +66,6 @@ def _progress_with_objective() -> LearningProgress:
     )
 
 
-@pytest.mark.parametrize("case", ["explanation", "ready", "retried", "rebound", "delivered"])
-def test_settlement_delivery_requires_fresh_quiz_preparation_receipt(case, tmp_path, monkeypatch):
-    _use_store_root(monkeypatch, tmp_path)
-    LearningStore().save(_progress_with_objective())
-    context, capability = _context(), MasteryLoopCapability()
-    if case != "explanation":
-        capability.augment_kwargs("mastery_quiz", {}, context)
-    prepared = capability.augment_kwargs("mastery_prepare_lesson", {}, context)
-    prepared["_bind_lesson_objective"]("kp-1")
-    if case == "retried":
-        capability.augment_kwargs("mastery_quiz", {}, context)
-    elif case == "rebound":
-        context.metadata["mastery_path_id"] = "another-path"
-    elif case == "delivered":
-        context.extension("mastery")["card_posted"] = True
-    recovery = capability.settlement_recovery(context)
-    if case == "ready":
-        assert recovery is not None and recovery[1] == ("mastery_quiz",)
-        # Even a later fresh preparation cannot purchase another final round.
-        prepared["_bind_lesson_objective"]("kp-1")
-        assert capability.settlement_recovery(context) is None
-    else:
-        assert recovery is None
 
 
 @pytest.mark.asyncio
@@ -264,44 +245,20 @@ def test_card_discussion_is_not_a_delivery_claim(reply: str) -> None:
     assert MasteryLoopCapability().finish_instruction(_context(), reply) is None
 
 
-def test_card_delivery_claim_uses_success_not_argument_binding() -> None:
-    """Binding a quiz is not success; only the tool's success callback is."""
-    context = _context()
-    capability = MasteryLoopCapability()
-    kwargs = capability.augment_kwargs("mastery_quiz", {}, context)
-    reply = "卡片这次重开一遍。"
-    assert capability.finish_instruction(context, reply) is not None
-    kwargs["_end_turn_on_card"]()
-    assert capability.finish_instruction(context, reply) is None
+
+
 
 
 def test_card_delivery_claim_does_not_guard_plain_chat() -> None:
     assert MasteryLoopCapability().finish_instruction(UnifiedContext(), "卡片就在下面。") is None
 
 
-@pytest.mark.parametrize(
-    "reply", ["Done.", "请继续。", "", "出题失败，请稍后重试。", _GRADED_REVIEW]
-)
-@pytest.mark.parametrize("graded", [False, True])
-def test_selected_quiz_requires_success_regardless_of_final_text(reply: str, graded: bool) -> None:
-    """A selected quiz is an obligation even if a later grade clears awaiting state."""
-    context = _context()
-    capability = MasteryLoopCapability()
-    kwargs = capability.augment_kwargs("mastery_quiz", {}, context)
-    if graded:
-        capability.augment_kwargs("mastery_grade", {}, context)
-        context.metadata["mastery_card_grade"] = {"is_correct": True}
-    instruction = capability.finish_instruction(context, reply)
-    assert instruction is not None
-    assert "no question card was successfully posted" in instruction
-    kwargs["_end_turn_on_card"]()
-    assert capability.finish_instruction(context, "Done.") is None
 
 
 def test_quiz_obligation_does_not_leak_into_another_turn() -> None:
     """A failed quiz in one context does not require a quiz in another."""
     capability = MasteryLoopCapability()
-    capability.augment_kwargs("mastery_quiz", {}, _context())
+    capability.augment_kwargs("mastery_quiz", {"pending_action": "resume", "resume_question_id": "card"}, _context())
     other_turn = _context()
     other_turn.metadata["turn_id"] = "turn-3"
     capability.augment_kwargs("mastery_status", {}, other_turn)
@@ -503,24 +460,42 @@ async def test_mastery_sync_carries_provenance_to_question_bank(tmp_path, monkey
 
 
 @pytest.mark.asyncio
-async def test_direct_capability_call_holds_path_lease(tmp_path, monkeypatch):
+async def test_direct_capability_call_binds_the_conversation_without_a_lease(tmp_path, monkeypatch):
+    """CLI/SDK calls enter the path as an explicit action; no path lease exists."""
     _use_store_root(monkeypatch, tmp_path)
     observed = {}
 
-    async def _observe_lease(_pipeline, context, _stream):
-        observed["lease"] = LearningStore().get_path_lease(context.metadata["mastery_path_id"])
+    async def _observe(_pipeline, context, _stream):
+        observed["members"] = LearningStore().list_session_ids(context.metadata["mastery_path_id"])
 
-    monkeypatch.setattr(MasteryLoopPipeline, "run", _observe_lease)
+    monkeypatch.setattr(MasteryLoopPipeline, "run", _observe)
     context = _context()
+    context.metadata["mastery_session_mode"] = "outline"
 
     await MasteryPathCapability().run(context, StreamBus())
 
-    lease = observed["lease"]
-    assert lease is not None
-    assert lease.session_id == "session-1"
-    assert lease.turn_id == "turn-2"
-    assert LearningStore().get_path_lease("path-1") is None
+    assert observed["members"] == ["session-1"]
     assert LearningStore().list_session_ids("path-1") == ["session-1"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [None, "study", "review"])
+async def test_mastery_path_refuses_non_outline_before_running(mode, monkeypatch):
+    context = _context()
+    if mode is not None:
+        context.metadata["mastery_session_mode"] = mode
+    stream = StreamBus()
+    called = False
+
+    async def should_not_run(*_args):
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(MasteryPathCapability, "_run", should_not_run)
+    await MasteryPathCapability().run(context, stream)
+
+    assert not called
+    assert "only designs course outlines" in stream._history[-1].content
 
 
 def test_only_path_switching_tools_get_a_handle_on_the_live_binding(tmp_path, monkeypatch):
@@ -633,29 +608,13 @@ async def test_status_reports_no_paths_at_all_when_the_learner_has_none(tmp_path
 
 @pytest.mark.asyncio
 async def test_recording_tools_refuse_an_unbuilt_path_without_creating_it(tmp_path, monkeypatch):
-    """quiz / grade / assess report the real problem instead of half-creating."""
-    from deeptutor.capabilities.mastery.tools import (
-        MasteryAssessTool,
-        MasteryGradeTool,
-        MasteryQuizTool,
-    )
+    """Grading an unbuilt path must not create it."""
+    from deeptutor.capabilities.mastery.tools import MasteryGradeTool
 
     _use_store_root(monkeypatch, tmp_path)
-
-    quiz = await MasteryQuizTool().execute(
-        _mastery_path_id="ghost",
-        knowledge_point_id="kp-1",
-        question="q?",
-        expected_answer="a",
-    )
-    assess = await MasteryAssessTool().execute(
-        _mastery_path_id="ghost", knowledge_point_id="kp-1", passed=True
-    )
     grade = await MasteryGradeTool().execute(_mastery_path_id="ghost", answer="a")
-
-    for result in (quiz, assess, grade):
-        assert result.success is False
-        assert "mastery_paths" in result.content
+    assert grade.success is False
+    assert "mastery_paths" in grade.content
     assert LearningStore().list_all() == []
 
 
@@ -694,7 +653,7 @@ async def test_a_switch_and_a_build_in_one_round_land_on_the_switched_path(tmp_p
                         "modules": [
                             {
                                 "name": "Rebuilt module",
-                                "knowledge_points": [{"name": "New objective"}],
+                                "knowledge_points": [{"name": "New objective", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
                             }
                         ],
                     }
@@ -718,52 +677,39 @@ async def test_a_switch_and_a_build_in_one_round_land_on_the_switched_path(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_a_mode_switch_and_a_quiz_in_one_round_use_the_new_mode(tmp_path, monkeypatch):
-    """The regression behind "it asked a question, then answered it itself".
-
-    ``mastery_mode`` repoints the turn exactly the way ``mastery_switch`` does,
-    but it was not declared to the dispatcher as a rebinding tool — so it ran
-    in the concurrent batch and ``mastery_quiz`` kept the mode bound before the
-    switch. The prompt asks for precisely this round ("switch and get on with
-    it"), and "继续学" at the end of an outline sitting produces it, so the
-    quiz was refused for being in ``outline`` in the same round that left it.
-
-    The tutor had already streamed the lead-in, no card appeared, and the turn
-    carried on — which is one of the ways the question ends up answered in
-    prose next to no card at all.
-    """
+async def test_failed_build_validation_reaches_model_through_real_dispatch(tmp_path, monkeypatch):
+    """Exercise the mounted mastery tool and its validator through agent dispatch."""
     from deeptutor.runtime.agentic.tool_dispatch import dispatch_tool_calls
 
     _use_store_root(monkeypatch, tmp_path)
-    LearningStore().save(_built_path("path-a"))
-
+    LearningStore().save(_built_path("path-a", name="Path A"))
     context = UnifiedContext(
-        user_message="let's start studying",
+        user_message="Build an outline",
         session_id="session-1",
-        metadata={
-            "mastery_mode": True,
-            "mastery_path_id": "path-a",
-            "mastery_session_mode": "outline",
-            "turn_id": "turn-1",
-        },
+        metadata={"mastery_mode": True, "mastery_path_id": "path-a", "turn_id": "turn-1"},
     )
     capability = MasteryLoopCapability()
     pipeline = AgenticChatPipeline(language="en")
-
-    results = await dispatch_tool_calls(
+    outcome = await dispatch_tool_calls(
         tool_calls=[
             {
-                "id": "c1",
-                "name": "mastery_quiz",
+                "id": "bad-build",
+                "name": "mastery_build",
                 "arguments": json.dumps(
                     {
-                        "knowledge_point_id": "path-a-kp1",
-                        "question": "What is slope?",
-                        "expected_answer": "rise over run",
+                        "modules": [
+                            {
+                                "name": "Complex analysis",
+                                "objective": "Solve standard complex analysis problems.",
+                                "knowledge_points": [
+                                    {"name": "Residues", "learning_objective": "Calculate residues."},
+                                    {"name": "Contour integration", "learning_objective": "Integrate on contours."},
+                                ],
+                            }
+                        ]
                     }
                 ),
-            },
-            {"id": "c2", "name": "mastery_mode", "arguments": '{"mode": "study"}'},
+            }
         ],
         context=context,
         stream=StreamBus(),
@@ -774,9 +720,12 @@ async def test_a_mode_switch_and_a_quiz_in_one_round_use_the_new_mode(tmp_path, 
         rebinding_tools=frozenset(capability.rebinding_tools),
     )
 
-    quiz = next(message for message in results.tool_messages if message.get("tool_call_id") == "c1")
-    assert "belongs to the" not in str(quiz.get("content", "")), quiz
-    assert context.metadata["mastery_session_mode"] == "study"
+    assert outcome.failed_tool_call_ids == {"bad-build"}
+    message = outcome.tool_messages[0]["content"]
+    assert "Residues" in message and "Contour integration" in message
+    assert message.count("kind and weight are required") == 2
+
+
 
 
 @pytest.mark.parametrize(

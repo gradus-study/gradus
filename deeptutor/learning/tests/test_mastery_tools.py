@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the Mastery Path tools — the seam between the chat-loop tutor and
 the engine. They drive the full loop the tutor uses: build a path, read the
 gate, pose + grade questions, assess qualitative objectives, with the active
@@ -9,16 +10,17 @@ import json
 
 import pytest
 
+from deeptutor.access.account import get_current_user
 from deeptutor.learning.models import InteractionStatus, PendingQuestion
 from deeptutor.learning.storage import LearningStore
+from deeptutor.learning.tests.quiz_registration import register_quiz
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+from deeptutor.services.workspace.context import current_workspace_id
 from deeptutor.tools.mastery_tool import (
-    MasteryAssessTool,
     MasteryBuildTool,
     MasteryGradeTool,
     MasteryLeaveTool,
     MasteryPathsTool,
-    MasteryQuizTool,
     MasterySkipQuestionTool,
     MasteryStatusTool,
     MasterySwitchTool,
@@ -54,6 +56,15 @@ def path_id(tmp_path, monkeypatch):
                 result = "incorrect"
             elif item["answer"] == "XOR is exclusive or.":
                 result = "correct"
+            elif (item.get("expected_answer"), item["answer"]) in {
+                ("4", "4"),
+                ("a", "a"),
+                ("alpha", "alpha"),
+                ("yes", "yes"),
+                ("it is not linearly separable", "it is not linearly separable"),
+            }:
+                # Verbatim short answers reach the judge too; the stub rules them correct.
+                result = "correct"
             else:
                 raise AssertionError(f"Add an explicit offline assessment case: {item!r}")
             verdicts[item["question_id"]] = semantic_assessment.Verdict(
@@ -76,6 +87,9 @@ def _store_init_factory(root):
     def _init(self, root_arg=None):  # mirrors LearningStore.__init__ signature
         from pathlib import Path
 
+        from tests.account_fixtures import current_learning_scope
+
+        self._scope = current_learning_scope()
         self._root = Path(root) / "learning"
         self._root.mkdir(parents=True, exist_ok=True)
 
@@ -91,12 +105,31 @@ async def _build_basic(path_id):
             {
                 "name": "Module 1",
                 "knowledge_points": [
-                    {"name": "Truth tables", "type": "memory"},
-                    {"name": "Why XOR matters", "type": "concept"},
+                    {"name": "Truth tables", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
+                    {"name": "Why XOR matters", "type": "concept", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
                 ],
             }
         ],
     )
+
+
+async def _grade_until_mastered(path_id, kp_id, *, limit=30):
+    """Record independent level-4 answers until Elo clears the 1400 gate."""
+    for index in range(limit):
+        await register_quiz(
+            _mastery_path_id=path_id,
+            knowledge_point_id=kp_id,
+            question=f"Hard check {index}?",
+            expected_answer="a",
+            difficulty="hard",
+        )
+        result = json.loads(
+            (await MasteryGradeTool().execute(_mastery_path_id=path_id, answer="a")).content
+        )
+        assert result["is_correct"] is True
+        if result["mastered"]:
+            return result
+    raise AssertionError("Elo mastery was not reached")
 
 
 # ── naming ──────────────────────────────────────────────────────────────────
@@ -114,7 +147,7 @@ async def test_build_names_the_path_and_a_rebuild_keeps_that_name(path_id):
     first = await build.execute(
         _mastery_path_id=path_id,
         path_name="一元二次方程基础",
-        modules=[{"name": "模块一：定义", "knowledge_points": [{"name": "标准形式"}]}],
+        modules=[{"name": "模块一：定义", "knowledge_points": [{"name": "标准形式", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
     )
     assert json.loads(first.content)["path_name"] == "一元二次方程基础"
 
@@ -122,7 +155,7 @@ async def test_build_names_the_path_and_a_rebuild_keeps_that_name(path_id):
         _mastery_path_id=path_id,
         mode="replace",
         path_name="配方法",
-        modules=[{"name": "模块一：配方法", "knowledge_points": [{"name": "配方法解方程"}]}],
+        modules=[{"name": "模块一：配方法", "knowledge_points": [{"name": "配方法解方程", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
     )
     payload = json.loads(rebuilt.content)
     assert payload["path_name"] == "一元二次方程基础"
@@ -134,7 +167,7 @@ async def test_build_names_the_path_and_a_rebuild_keeps_that_name(path_id):
 async def test_build_without_a_name_still_reports_the_derived_one(path_id):
     result = await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
-        modules=[{"name": "Module 1", "knowledge_points": [{"name": "Truth tables"}]}],
+        modules=[{"name": "Module 1", "knowledge_points": [{"name": "Truth tables", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
     )
     assert json.loads(result.content)["path_name"] == "Module 1"
     assert LearningStore().load(path_id).name == ""
@@ -146,12 +179,12 @@ async def test_paths_listing_shows_the_stable_name(path_id):
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
         path_name="Quadratics",
-        modules=[{"name": "Module 1", "knowledge_points": [{"name": "Standard form"}]}],
+        modules=[{"name": "Module 1", "knowledge_points": [{"name": "Standard form", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
     )
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
         mode="replace",
-        modules=[{"name": "Completing the square", "knowledge_points": [{"name": "Method"}]}],
+        modules=[{"name": "Completing the square", "knowledge_points": [{"name": "Method", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
     )
 
     payload = json.loads((await MasteryPathsTool().execute(_mastery_path_id=path_id)).content)
@@ -183,7 +216,7 @@ async def test_build_append_keeps_existing(path_id):
         _mastery_path_id=path_id,
         mode="append",
         modules=[
-            {"name": "Module 2", "knowledge_points": [{"name": "Adders", "type": "procedure"}]}
+            {"name": "Module 2", "knowledge_points": [{"name": "Adders", "type": "procedure", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}
         ],
     )
     payload = json.loads(result.content)
@@ -194,7 +227,7 @@ async def test_build_append_keeps_existing(path_id):
 async def test_build_unknown_type_defaults_to_concept(path_id):
     result = await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
-        modules=[{"name": "M", "knowledge_points": [{"name": "Thing", "type": "nonsense"}]}],
+        modules=[{"name": "M", "knowledge_points": [{"name": "Thing", "kind": "concept", "weight": "normal", "type": "nonsense", "learning_objective": "Explain this idea in your own words."}]}],
     )
     kp = json.loads(result.content)["map"]["modules"][0]["knowledge_points"][0]
     assert kp["type"] == "concept"
@@ -233,21 +266,25 @@ async def test_quiz_then_grade_drives_memory_gate(path_id):
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    quiz, grade = MasteryQuizTool(), MasteryGradeTool()
-    mastered = False
-    for _ in range(3):
-        await quiz.execute(
-            _mastery_path_id=path_id,
-            knowledge_point_id=kp_id,
-            question="2+2?",
-            expected_answer="4",
-            question_type="short",
-        )
-        result = json.loads((await grade.execute(_mastery_path_id=path_id, answer="4")).content)
-        assert result["is_correct"] is True
-        mastered = result["mastered"]
-    # 0.5 -> 0.8 -> 1.0 ≥ 0.9: mastered only after the third correct answer.
-    assert mastered is True
+    await register_quiz(
+        _mastery_path_id=path_id,
+        knowledge_point_id=kp_id,
+        question="2+2?",
+        expected_answer="4",
+        question_type="short",
+    )
+    first = json.loads(
+        (await MasteryGradeTool().execute(_mastery_path_id=path_id, answer="4")).content
+    )
+    assert first["is_correct"] is True
+    # One correct level-3 answer is well short of the 1400 Elo gate.
+    assert first["mastered"] is False
+
+    result = await _grade_until_mastered(path_id, kp_id)
+    assert result["mastered"] is True
+    progress = LearningStore().load(path_id)
+    assert progress.mastery_theta[kp_id] >= 1400.0
+    assert progress.mastery_levels[kp_id] >= 0.8
 
 
 @pytest.mark.asyncio
@@ -263,7 +300,7 @@ async def test_quiz_on_a_qualitative_objective_says_the_question_cannot_open_it(
     points = build["map"]["modules"][0]["knowledge_points"]
     concept_id = next(p["id"] for p in points if p["type"] == "concept")
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=concept_id,
         question="Why does XOR matter?",
@@ -274,7 +311,7 @@ async def test_quiz_on_a_qualitative_objective_says_the_question_cannot_open_it(
 
     memory_id = next(p["id"] for p in points if p["type"] == "memory")
     await MasterySkipQuestionTool().execute(_mastery_path_id=path_id)
-    quantitative = await MasteryQuizTool().execute(
+    quantitative = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=memory_id,
         question="2+2?",
@@ -285,23 +322,20 @@ async def test_quiz_on_a_qualitative_objective_says_the_question_cannot_open_it(
 
 
 @pytest.mark.asyncio
-async def test_grade_on_a_qualitative_objective_sends_the_tutor_to_assess(path_id):
-    """A concept objective cannot be cleared by questions, and grading says so.
+async def test_grade_on_a_concept_objective_is_gated_by_theta_and_asks_for_more_questions(path_id):
+    """A concept objective is gated by θ like any other, so grading keeps the
+    tutor on graded questions instead of sending it to ``mastery_assess``.
 
-    Quiz accuracy lands in ``mastery_levels`` whatever the objective's type,
-    but the qualitative gate reads ``qualitative_mastery`` — which only
-    ``mastery_assess`` writes. Grading used to answer a correct attempt here by
-    telling the tutor to pose the next question, which is an instruction to
-    loop forever on an objective no question can clear: the conversation
-    narrates progress while the outline rail, correctly, never moves.
+    ``mastery_assess`` is feedback only and never opens the gate, so pointing
+    the tutor at it would loop forever.
     """
     build = json.loads((await _build_basic(path_id)).content)
     points = build["map"]["modules"][0]["knowledge_points"]
     concept_id = next(p["id"] for p in points if p["type"] == "concept")
 
-    quiz, grade = MasteryQuizTool(), MasteryGradeTool()
+    grade = MasteryGradeTool()
     for _ in range(3):
-        await quiz.execute(
+        await register_quiz(
             _mastery_path_id=path_id,
             knowledge_point_id=concept_id,
             question="Why does XOR matter?",
@@ -317,17 +351,18 @@ async def test_grade_on_a_qualitative_objective_sends_the_tutor_to_assess(path_i
 
     # Three correct answers and the gate is still shut — by design, not by bug.
     assert payload["mastered"] is False
-    assert payload["gate"] == "qualitative"
-    # Which is only an interpretable reading next to the gate it is read
-    # against: on its own, mastery 1.0 against threshold 1.0 says "cleared".
-    assert payload["mastery"] == payload["threshold"] == 1.0
+    assert payload["gate"] == "quantitative"
+    # Three correct level-3 answers accumulate to 0.5257 against the 0.8
+    # display of the θ >= 1400 gate, so the display agrees that the gate is shut.
+    assert payload["mastery"] == pytest.approx(0.526, abs=1e-9)  # payload rounds to 3 decimals
+    assert payload["threshold"] == 0.8
     # ``next`` is the path-wide cursor, not a verdict on the objective just
     # graded — here it still points at the untouched memory objective ahead of
     # this one. Which is exactly why the instruction has to carry the way
     # forward for *this* objective itself.
     assert payload["next"]["knowledge_point_id"] != concept_id
-    assert "mastery_assess" in payload["instruction"]
-    assert "mastery_quiz" not in payload["instruction"]
+    assert "mastery_assess" not in payload["instruction"]
+    assert "mastery_quiz" in payload["instruction"]
 
 
 @pytest.mark.asyncio
@@ -336,7 +371,7 @@ async def test_grade_below_a_quantitative_gate_still_asks_for_another_question(p
     await _build_basic(path_id)
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
-    await MasteryQuizTool().execute(
+    await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="2+2?",
@@ -366,7 +401,7 @@ async def test_skip_question_unblocks_registration_without_credit(path_id):
     kp_id = status["next"]["knowledge_point_id"]
     first = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 knowledge_point_id=kp_id,
                 question="First?",
@@ -404,7 +439,7 @@ async def test_skip_question_unblocks_registration_without_credit(path_id):
 
     replacement = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 knowledge_point_id=kp_id,
                 question="Replacement?",
@@ -436,7 +471,7 @@ async def test_skip_question_without_open_question_is_no_op(path_id):
 @pytest.mark.asyncio
 async def test_quiz_unknown_kp_fails(path_id):
     await _build_basic(path_id)
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id="nope",
         question="?",
@@ -450,7 +485,7 @@ async def test_wrong_answer_does_not_master(path_id):
     await _build_basic(path_id)
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
-    await MasteryQuizTool().execute(
+    await register_quiz(
         _mastery_path_id=path_id, knowledge_point_id=kp_id, question="2+2?", expected_answer="4"
     )
     result = json.loads(
@@ -468,7 +503,7 @@ async def test_grade_syncs_mastery_attempt_to_question_bank(path_id, session_sto
     kp_id = status["next"]["knowledge_point_id"]
     quiz = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 knowledge_point_id=kp_id,
                 question="2+2?",
@@ -535,7 +570,7 @@ async def test_choice_quiz_rejects_bare_option_labels(path_id):
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Which order is correct?",
@@ -563,7 +598,7 @@ async def test_quiz_infers_choice_and_normalizes_expected_answer(
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Pick a colour",
@@ -589,7 +624,7 @@ async def test_explicit_non_choice_without_options_is_unchanged(path_id, questio
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Explain it",
@@ -613,7 +648,7 @@ async def test_explicit_non_choice_rejects_options(path_id, question_type):
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Explain it",
@@ -646,7 +681,7 @@ async def test_choice_quiz_rejects_malformed_options(path_id, options, error):
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Pick one",
@@ -671,7 +706,7 @@ async def test_choice_quiz_accepts_ask_user_key_names(path_id):
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="How does LangGraph merge that update?",
@@ -709,7 +744,7 @@ async def test_choice_quiz_rejoins_bare_labels_sent_with_descriptions(path_id):
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Pick a colour",
@@ -732,7 +767,7 @@ async def test_choice_quiz_names_an_option_it_cannot_read(path_id):
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Pick one",
@@ -753,7 +788,7 @@ async def test_choice_quiz_requires_options_even_when_type_is_explicit(path_id):
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Pick one",
@@ -773,7 +808,7 @@ async def test_choice_grade_reads_an_answer_typed_in_the_composer(path_id):
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    await MasteryQuizTool().execute(
+    await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Which is the general form?",
@@ -802,7 +837,7 @@ async def test_choice_grade_refuses_an_unreadable_answer_instead_of_failing_it(p
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    await MasteryQuizTool().execute(
+    await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Which is the general form?",
@@ -827,7 +862,7 @@ async def test_choice_quiz_preserves_bodies_and_normalizes_answer(path_id, sessi
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    quiz = await MasteryQuizTool().execute(
+    quiz = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Where is the stop condition added?",
@@ -873,7 +908,7 @@ async def test_pending_choice_status_reuses_public_contract_without_answer(path_
     initial = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = initial["next"]["knowledge_point_id"]
 
-    result = await MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Pick a colour",
@@ -915,7 +950,7 @@ async def test_choice_grade_accepts_unique_persisted_body(path_id):
     kp_id = initial["next"]["knowledge_point_id"]
     quiz = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 knowledge_point_id=kp_id,
                 question="Pick a colour",
@@ -944,7 +979,7 @@ async def test_choice_grade_rejects_stale_question_id_without_clearing_pending(p
     await _build_basic(path_id)
     initial = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = initial["next"]["knowledge_point_id"]
-    await MasteryQuizTool().execute(
+    await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Pick a colour",
@@ -993,66 +1028,6 @@ async def test_choice_grade_keeps_legacy_bare_label_pending_compatible(path_id):
     assert grade["is_correct"] is True
 
 
-@pytest.mark.asyncio
-async def test_a_repeat_quiz_call_says_it_posed_nothing(path_id):
-    """The second call in a round must not read like a fresh question.
-
-    The engine holds one open question per path, so a repeat call re-presents
-    the existing card. Reported with the same wording as a new question, a
-    model that had already posed one this round could not tell that its extra
-    call did nothing — and kept making it.
-    """
-    await _build_basic(path_id)
-    initial = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    kp_id = initial["next"]["knowledge_point_id"]
-
-    posed = await MasteryQuizTool().execute(
-        _mastery_path_id=path_id,
-        _session_id="session-1",
-        _turn_id="turn-1",
-        knowledge_point_id=kp_id,
-        question="2+2?",
-        expected_answer="4",
-    )
-    repeated = await MasteryQuizTool().execute(
-        _mastery_path_id=path_id,
-        _session_id="session-1",
-        _turn_id="turn-1",
-        knowledge_point_id=kp_id,
-        question="a different question",
-        expected_answer="5",
-    )
-
-    assert "on the learner's answer card" in posed.content
-    assert "No new question was posed" in repeated.content
-    assert "do not call any further tools after mastery_quiz" in repeated.content
-    # Both still end the turn: the card is in front of the learner either way.
-    assert tool_payload(repeated)["status"] == "already_pending"
-
-
-@pytest.mark.asyncio
-async def test_quiz_strips_options_restated_in_the_question(path_id):
-    """A stem that repeats its options would show every choice twice."""
-    await _build_basic(path_id)
-    initial = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    kp_id = initial["next"]["knowledge_point_id"]
-
-    result = await MasteryQuizTool().execute(
-        _mastery_path_id=path_id,
-        _session_id="session-1",
-        _turn_id="turn-1",
-        knowledge_point_id=kp_id,
-        question="Which one accumulates? A: plain list B: Annotated with a reducer",
-        expected_answer="B",
-        options=["A: plain list", "B: Annotated with a reducer"],
-    )
-
-    stem = tool_payload(result)["pending_question"]["prompt"]
-    assert stem == "Which one accumulates?"
-    # The options themselves are untouched; only the duplicate prose is gone.
-    card = posed_card(result)
-    assert "your question text also listed the options" in result.content
-    assert card is not None
 
 
 @pytest.mark.asyncio
@@ -1063,7 +1038,7 @@ async def test_duplicate_quiz_and_grade_are_idempotent(path_id):
 
     first_quiz = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 _session_id="session-1",
                 _turn_id="turn-1",
@@ -1075,7 +1050,7 @@ async def test_duplicate_quiz_and_grade_are_idempotent(path_id):
     )
     retry_quiz = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 _session_id="session-1",
                 _turn_id="turn-1",
@@ -1130,7 +1105,7 @@ async def test_new_quiz_repairs_stale_legacy_pending_after_grade(path_id):
     kp_id = initial["next"]["knowledge_point_id"]
     first = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 knowledge_point_id=kp_id,
                 question="First?",
@@ -1150,7 +1125,7 @@ async def test_new_quiz_repairs_stale_legacy_pending_after_grade(path_id):
     progress.pending_question = graded.question
     store.save(progress)
 
-    second_result = await MasteryQuizTool().execute(
+    second_result = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Second?",
@@ -1170,7 +1145,7 @@ async def test_status_recovers_answered_interaction_without_exposing_answer_key(
     kp_id = initial["next"]["knowledge_point_id"]
     quiz = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 knowledge_point_id=kp_id,
                 question="2+2?",
@@ -1216,7 +1191,7 @@ async def test_grade_recovers_unreadable_choice_answer(path_id):
     kp_id = initial["next"]["knowledge_point_id"]
     quiz = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 knowledge_point_id=kp_id,
                 question="Compute (2e^{iπ/3})³",
@@ -1267,108 +1242,10 @@ async def test_grade_recovers_unreadable_choice_answer(path_id):
 # ── assess: the qualitative gate ─────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_assess_passes_concept(path_id):
-    await _build_basic(path_id)
-    # Drive past the memory objective so status reaches the concept one.
-    status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    mem_kp = status["next"]["knowledge_point_id"]
-    for _ in range(3):
-        await MasteryQuizTool().execute(
-            _mastery_path_id=path_id, knowledge_point_id=mem_kp, question="q", expected_answer="a"
-        )
-        await MasteryGradeTool().execute(_mastery_path_id=path_id, answer="a")
-
-    status2 = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    concept_kp = status2["next"]["knowledge_point_id"]
-    assert status2["next"]["action"] == "probe"
-    assert status2["next"]["knowledge_point_type"] == "concept"
-
-    result = json.loads(
-        (
-            await MasteryAssessTool().execute(
-                _mastery_path_id=path_id,
-                knowledge_point_id=concept_kp,
-                passed=True,
-                feedback="ok",
-                _learner_message="XOR is exclusive or.",
-            )
-        ).content
-    )
-    assert result["mastered"] is True
-    assert result["next"]["action"] == "complete"
-    progress = LearningStore().load(path_id)
-    assert progress is not None
-    assert progress.repetition_states[concept_kp].review_count == 1
-    assert [task.knowledge_point_id for task in progress.review_queue] == [mem_kp, concept_kp]
 
 
-@pytest.mark.asyncio
-async def test_assess_rejects_quantitative_type(path_id):
-    await _build_basic(path_id)
-    status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    mem_kp = status["next"]["knowledge_point_id"]  # a memory objective
-    result = await MasteryAssessTool().execute(
-        _mastery_path_id=path_id, knowledge_point_id=mem_kp, passed=True
-    )
-    assert result.success is False
 
 
-@pytest.mark.asyncio
-async def test_assess_syncs_qualitative_record_to_question_bank(path_id, session_store):
-    session = await session_store.create_session(title="Qualitative Session")
-    await _build_basic(path_id)
-    status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    mem_kp = status["next"]["knowledge_point_id"]
-    for _ in range(3):
-        await MasteryQuizTool().execute(
-            _mastery_path_id=path_id, knowledge_point_id=mem_kp, question="q", expected_answer="a"
-        )
-        await MasteryGradeTool().execute(
-            _mastery_path_id=path_id,
-            _session_id=session["id"],
-            _turn_id="turn_mem",
-            answer="a",
-        )
-
-    status2 = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    concept_kp = status2["next"]["knowledge_point_id"]
-    await MasteryAssessTool().execute(
-        _mastery_path_id=path_id,
-        _session_id=session["id"],
-        _turn_id="turn_qual",
-        _learner_message="XOR is exclusive or.",
-        knowledge_point_id=concept_kp,
-        passed=True,
-        feedback="XOR is exclusive or.",
-    )
-    await MasteryAssessTool().execute(
-        _mastery_path_id=path_id,
-        _session_id=session["id"],
-        _turn_id="turn_qual",
-        _learner_message="XOR is exclusive or.",
-        knowledge_point_id=concept_kp,
-        passed=True,
-        feedback="XOR is exclusive or.",
-    )
-
-    qualitative = await session_store.list_notebook_entries(assessment_type="qualitative")
-    assert qualitative["total"] == 1
-    entry = qualitative["items"][0]
-    assert entry["source"] == "mastery_path"
-    assert entry["result"] == "correct"
-    assert entry["mastery_path_id"] == path_id
-    assert entry["knowledge_point_id"] == concept_kp
-    assert entry["question_id"] == f"qual:{concept_kp}"
-    assert entry["user_answer"] == "XOR is exclusive or."
-    assert entry["quality"] == 1.0
-    progress = LearningStore().load(path_id)
-    assert progress is not None
-    assert progress.repetition_states[concept_kp].review_count == 1
-    assert (
-        len([item for item in progress.learning_evidence if item.knowledge_point_id == concept_kp])
-        == 1
-    )
 
 
 # ── path switching: a conversation is not bound to one path ───────────────
@@ -1381,7 +1258,7 @@ async def _build_named(path_id: str, module_name: str) -> None:
         modules=[
             {
                 "name": module_name,
-                "knowledge_points": [{"name": f"{module_name} basics", "type": "concept"}],
+                "knowledge_points": [{"name": f"{module_name} basics", "type": "concept", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
             }
         ],
     )
@@ -1417,11 +1294,11 @@ async def test_paths_tool_hides_paths_with_nothing_to_teach(path_id):
 
 
 @pytest.mark.asyncio
-async def test_switch_rebinds_the_running_turn_and_hands_over_the_lease(path_id, session_store):
+async def test_switch_rebinds_the_running_turn_and_the_conversation(path_id, session_store):
     await _build_named("calculus", "Calculus")
     await _build_named("algebra", "Algebra")
     store = LearningStore()
-    store.acquire_path_lease("calculus", "session-1", "turn-1")
+    store.bind_session("calculus", "session-1")
     bound: list[str] = []
 
     result = await MasterySwitchTool().execute(
@@ -1438,16 +1315,16 @@ async def test_switch_rebinds_the_running_turn_and_hands_over_the_lease(path_id,
     assert payload["active_path_id"] == "algebra"
     # The rest of THIS turn must operate on the new path...
     assert bound == ["algebra"]
-    # ...and exclusion moves with it, rather than being held on both or neither.
-    assert store.get_path_lease("calculus") is None
-    assert store.get_path_lease("algebra").turn_id == "turn-1"
+    # ...and the conversation's one membership moves with it.
+    assert store.path_id_for_session("session-1") == "algebra"
+    assert store.list_session_ids("calculus") == []
 
 
 @pytest.mark.asyncio
 async def test_switch_to_an_unknown_path_changes_nothing(path_id):
     await _build_named("calculus", "Calculus")
     store = LearningStore()
-    store.acquire_path_lease("calculus", "session-1", "turn-1")
+    store.bind_session("calculus", "session-1")
     bound: list[str] = []
 
     result = await MasterySwitchTool().execute(
@@ -1461,16 +1338,17 @@ async def test_switch_to_an_unknown_path_changes_nothing(path_id):
     assert not result.success
     assert "mastery_paths" in result.content
     assert bound == []
-    assert store.get_path_lease("calculus").turn_id == "turn-1"
+    assert store.path_id_for_session("session-1") == "calculus"
 
 
 @pytest.mark.asyncio
-async def test_switch_into_a_path_busy_elsewhere_keeps_the_current_one(path_id):
+async def test_switch_into_a_path_another_conversation_is_on(path_id, session_store):
+    """No cross-conversation guard beyond academic transactions."""
     await _build_named("calculus", "Calculus")
     await _build_named("algebra", "Algebra")
     store = LearningStore()
-    store.acquire_path_lease("calculus", "session-1", "turn-1")
-    store.acquire_path_lease("algebra", "session-2", "turn-2")
+    store.bind_session("calculus", "session-1")
+    store.bind_session("algebra", "session-2")
     bound: list[str] = []
 
     result = await MasterySwitchTool().execute(
@@ -1481,19 +1359,16 @@ async def test_switch_into_a_path_busy_elsewhere_keeps_the_current_one(path_id):
         _bind_active_path=bound.append,
     )
 
-    assert not result.success
-    assert "another conversation" in result.content
-    assert bound == []
-    # Rolled back onto the path the learner was already on.
-    assert store.get_path_lease("calculus").turn_id == "turn-1"
-    assert store.get_path_lease("algebra").turn_id == "turn-2"
+    assert result.success
+    assert bound == ["algebra"]
+    assert sorted(store.list_session_ids("algebra")) == ["session-1", "session-2"]
 
 
 @pytest.mark.asyncio
 async def test_leave_falls_back_to_the_conversation_scratch_path(path_id, session_store):
     await _build_named("calculus", "Calculus")
     store = LearningStore()
-    store.acquire_path_lease("calculus", "session-1", "turn-1")
+    store.bind_session("calculus", "session-1")
     bound: list[str] = []
 
     result = await MasteryLeaveTool().execute(
@@ -1510,8 +1385,7 @@ async def test_leave_falls_back_to_the_conversation_scratch_path(path_id, sessio
     assert bound == ["session-1"]
     # The course keeps everything and stays resumable.
     assert store.load("calculus") is not None
-    assert store.get_path_lease("calculus") is None
-    assert store.get_path_lease("session-1").turn_id == "turn-1"
+    assert store.path_id_for_session("session-1") == "session-1"
 
 
 @pytest.mark.asyncio
@@ -1519,7 +1393,7 @@ async def test_leave_makes_the_conversation_own_its_scratch_path(path_id, sessio
     """Otherwise leaving strews empty orphan paths that nothing cleans up."""
     await _build_named("calculus", "Calculus")
     store = LearningStore()
-    store.acquire_path_lease("calculus", "session-1", "turn-1")
+    store.bind_session("calculus", "session-1")
 
     await MasteryLeaveTool().execute(
         _mastery_path_id="calculus",
@@ -1527,7 +1401,7 @@ async def test_leave_makes_the_conversation_own_its_scratch_path(path_id, sessio
         _turn_id="turn-1",
         _bind_active_path=lambda _path_id: None,
     )
-    removed = store.detach_session("session-1", delete_owned_orphans=True)
+    removed = store.detach_session(user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="session-1", delete_owned_orphans=True)
 
     assert removed == ["session-1"]
     assert store.exists("session-1") is False
@@ -1547,7 +1421,7 @@ async def test_quiz_explanation_reaches_the_question_bank(path_id, session_store
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     kp_id = status["next"]["knowledge_point_id"]
 
-    posed = await MasteryQuizTool().execute(
+    posed = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="What does NAND return for (1, 1)?",
@@ -1590,7 +1464,7 @@ async def test_unusable_difficulty_is_dropped_not_rejected(path_id, session_stor
 
     quiz = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 knowledge_point_id=kp_id,
                 question="2+2?",
@@ -1641,8 +1515,8 @@ async def _build_with_objective(path_id):
                 "name": "布尔基础",
                 "objective": "读懂一个真值表并判断两个命题是否等价",
                 "knowledge_points": [
-                    {"name": "真值表", "type": "memory"},
-                    {"name": "XOR 的意义", "type": "concept"},
+                    {"name": "真值表", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
+                    {"name": "XOR 的意义", "type": "concept", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
                 ],
             }
         ],
@@ -1673,7 +1547,7 @@ async def test_revise_rewrites_a_waypoint_and_resets_only_its_progress(path_id):
             {
                 "knowledge_point_id": target["id"],
                 "name": "用 XOR 判断两个命题何时等价",
-                "type": "procedure",
+                "type": "procedure", "kind": "concept", "weight": "normal",
             }
         ],
     )
@@ -1698,7 +1572,7 @@ async def test_build_append_resolves_client_refs_to_final_map_ids(path_id):
 
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
-        modules=[{"name": "Foundations", "knowledge_points": [{"name": "Vectors"}]}],
+        modules=[{"name": "Foundations", "knowledge_points": [{"name": "Vectors", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
     )
 
     built = await MasteryBuildTool().execute(
@@ -1711,6 +1585,7 @@ async def test_build_append_resolves_client_refs_to_final_map_ids(path_id):
                     {
                         "client_ref": "dot-product",
                         "name": "Dot product",
+                        "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.",
                         "prerequisite_refs": ["test_path_m0_kp0"],
                     }
                 ],
@@ -1733,8 +1608,8 @@ async def test_revise_rewrites_edges_across_modules(path_id):
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
         modules=[
-            {"name": "Foundations", "knowledge_points": [{"name": "Sets"}]},
-            {"name": "Relations", "knowledge_points": [{"name": "Functions"}]},
+            {"name": "Foundations", "knowledge_points": [{"name": "Sets", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]},
+            {"name": "Relations", "knowledge_points": [{"name": "Functions", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]},
         ],
     )
     await MasteryBuildTool().execute(
@@ -1746,6 +1621,7 @@ async def test_revise_rewrites_edges_across_modules(path_id):
                 "knowledge_points": [
                     {
                         "name": "Composition",
+                        "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.",
                         "prerequisite_refs": ["test_path_m0_kp0"],
                     }
                 ],
@@ -1773,8 +1649,8 @@ async def test_revise_remove_reports_every_dependent_across_modules(path_id):
     await MasteryBuildTool().execute(
         _mastery_path_id=path_id,
         modules=[
-            {"name": "Foundations", "knowledge_points": [{"name": "Sets"}]},
-            {"name": "Relations", "knowledge_points": [{"name": "Functions"}]},
+            {"name": "Foundations", "knowledge_points": [{"name": "Sets", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]},
+            {"name": "Relations", "knowledge_points": [{"name": "Functions", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]},
         ],
     )
     await MasteryBuildTool().execute(
@@ -1784,8 +1660,8 @@ async def test_revise_remove_reports_every_dependent_across_modules(path_id):
             {
                 "name": "Applications",
                 "knowledge_points": [
-                    {"name": "Composition", "prerequisite_refs": ["test_path_m0_kp0"]},
-                    {"name": "Inverses", "prerequisite_refs": ["test_path_m0_kp0"]},
+                    {"name": "Composition", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.", "prerequisite_refs": ["test_path_m0_kp0"]},
+                    {"name": "Inverses", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.", "prerequisite_refs": ["test_path_m0_kp0"]},
                 ],
             }
         ],
@@ -1813,9 +1689,10 @@ async def test_revise_relation_omission_inherits_and_empty_clears(path_id):
             {
                 "name": "Logic",
                 "knowledge_points": [
-                    {"client_ref": "truth-tables", "name": "Truth tables"},
+                    {"client_ref": "truth-tables", "name": "Truth tables", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
                     {
                         "name": "Equivalence",
+                        "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.",
                         "prerequisite_refs": ["truth-tables"],
                     },
                 ],
@@ -1838,6 +1715,7 @@ async def test_revise_relation_omission_inherits_and_empty_clears(path_id):
             {
                 "knowledge_point_id": inherited_point["id"],
                 "name": "Logical equivalence without a required prerequisite",
+                "kind": "concept", "weight": "normal",
                 "prerequisite_ids": [],
             }
         ],
@@ -1857,7 +1735,7 @@ async def test_revise_adds_and_removes_within_one_module(path_id):
         _mastery_path_id=path_id,
         module_id=module["id"],
         remove=[module["knowledge_points"][0]["id"]],
-        add=[{"name": "德摩根定律", "type": "memory"}],
+        add=[{"name": "德摩根定律", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
     )
     payload = json.loads(revised.content)
     assert [kp["name"] for kp in payload["knowledge_points"]] == ["XOR 的意义", "德摩根定律"]
@@ -1873,14 +1751,7 @@ async def test_revise_refuses_to_erase_a_mastered_waypoint(path_id):
     module = built["map"]["modules"][0]
     concept = module["knowledge_points"][1]
 
-    assessed = await MasteryAssessTool().execute(
-        _mastery_path_id=path_id,
-        knowledge_point_id=concept["id"],
-        _learner_message="XOR is exclusive or.",
-        passed=True,
-        explanation="学习者说清楚了 XOR 与等价的关系。",
-    )
-    assert json.loads(assessed.content)["mastered"] is True
+    await _grade_until_mastered(path_id, concept["id"])
 
     refused = await MasteryReviseTool().execute(
         _mastery_path_id=path_id,
@@ -2051,7 +1922,7 @@ async def test_quiz_refuses_a_restatement_of_a_correctly_answered_question(path_
     monkeypatch.setattr(semantic_assessment, "_request", support)
     first = tool_payload(
         (
-            await MasteryQuizTool().execute(
+            await register_quiz(
                 _mastery_path_id=path_id,
                 knowledge_point_id=kp_id,
                 question="Name this.",
@@ -2064,7 +1935,7 @@ async def test_quiz_refuses_a_restatement_of_a_correctly_answered_question(path_
     )
     assert store.load(path_id).quiz_attempts[0].is_correct is True
 
-    refused = await MasteryQuizTool().execute(
+    refused = await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=kp_id,
         question="Name this.",

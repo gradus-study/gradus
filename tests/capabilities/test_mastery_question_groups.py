@@ -1,5 +1,7 @@
+# Modified by the Gradus project, 2026.
 """One durable parent, independently graded leaves, no answer-key projection."""
 
+import asyncio
 import json
 
 from pydantic import ValidationError
@@ -17,6 +19,55 @@ from deeptutor.learning.pending import public_pending_question
 from deeptutor.learning.question_card import build_question_card
 from deeptutor.learning.service import LearningService, MasteryInteractionError
 from deeptutor.learning.storage import LearningStore
+from deeptutor.learning.tests.quiz_registration import register_quiz
+
+
+class _StubJudge:
+    """Semantic-judge stand-in: a fixed verdict per (stored key, learner answer)."""
+
+    def __init__(self, verdicts):
+        self.verdicts = verdicts
+        self.calls = 0
+
+    async def __call__(self, _config, items):
+        from deeptutor.learning.semantic_assessment import Verdict
+
+        self.calls += 1
+        return {
+            item["question_id"]: Verdict(
+                result=self.verdicts[(item["expected_answer"], item["answer"])],
+                confidence=1.0,
+                feedback="stub judge",
+            )
+            for item in items
+        }
+
+
+_VERDICTS = {
+    ("alpha", "alpha"): "correct",
+    ("beta", "beta"): "correct",
+    ("alpha", "wrong"): "incorrect",
+    ("beta", "wrong"): "incorrect",
+    ("wrong", "wrong"): "correct",
+}
+
+
+@pytest.fixture
+def judge(monkeypatch):
+    """Short answers are graded only through the semantic judge."""
+    from deeptutor.learning import semantic_assessment
+
+    stub = _StubJudge(_VERDICTS)
+    monkeypatch.setattr(semantic_assessment, "judge_answers", stub)
+    return stub
+
+
+def _semantic(svc, *args, **kwargs):
+    return asyncio.run(svc.grade_interaction_semantic(*args, **kwargs))
+
+
+def _semantic_repair(svc, *args, **kwargs):
+    return asyncio.run(svc.repair_question_semantic(*args, **kwargs))
 
 
 def leaf(question_id="q1", kp_id="kp1", expected="alpha"):
@@ -75,10 +126,10 @@ def test_group_public_projection_and_reload(service):
     assert "expected_answer" not in serialized and "PRIVATE" not in serialized
 
 
-def test_independent_mixed_results_and_duplicate_credit(service):
+def test_independent_mixed_results_and_duplicate_credit(service, judge):
     service.register_question("p", group())
-    progress, interaction, replayed = service.grade_interaction(
-        "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "wrong"}
+    progress, interaction, replayed = _semantic(
+        service, "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "wrong"}
     )
     assert not replayed
     assert [r["is_correct"] for r in interaction.result["results"]] == [True, False]
@@ -86,8 +137,8 @@ def test_independent_mixed_results_and_duplicate_credit(service):
     assert {a.question_id for a in progress.quiz_attempts} == {"q1", "q2"}
     assert progress.mastery_levels["kp1"] > progress.mastery_levels["kp2"]
     assert progress.pending_question is None
-    replay, _, replayed = service.grade_interaction(
-        "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "wrong"}
+    replay, _, replayed = _semantic(
+        service, "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "wrong"}
     )
     assert replayed and len(replay.quiz_attempts) == 2
 
@@ -149,11 +200,16 @@ def test_changed_partial_reply_rolls_back_without_affecting_siblings(service):
     assert service._store.load("p").model_dump() == before
 
 
-def test_partial_leaf_repair_updates_parent_without_inventing_sibling_reply(service):
+def test_partial_leaf_repair_updates_parent_without_inventing_sibling_reply(service, judge):
     service.register_question("p", group())
-    service.grade_interaction("p", answer="", question_id="g", answers={"q2": "wrong"})
-    service.repair_question(
-        "p", "q2", action="correct", expected_answer="wrong", reason="Verified key correction"
+    _semantic(service, "p", answer="", question_id="g", answers={"q2": "wrong"})
+    _semantic_repair(
+        service,
+        "p",
+        "q2",
+        action="correct",
+        expected_answer="wrong",
+        reason="Verified key correction",
     )
     parent = service._store.get_interaction("p", "g")
     assert parent.result["results"][0]["is_correct"] is True
@@ -198,7 +254,7 @@ def test_partial_group_cannot_reuse_a_leaf_from_another_group(service):
 
 
 @pytest.mark.asyncio
-async def test_partial_grade_tool_and_status_preserve_child_identity(service, monkeypatch):
+async def test_partial_grade_tool_and_status_preserve_child_identity(service, monkeypatch, judge):
     from deeptutor.capabilities.mastery import tools
 
     monkeypatch.setattr(tools, "_new_service", lambda: service)
@@ -254,11 +310,11 @@ def test_invalid_group_shape_rejected(questions):
         )
 
 
-def test_native_single_compatibility(service):
+def test_native_single_compatibility(service, judge):
     service.register_question("p", leaf())
     _, active, created = service.register_question("p", leaf("new"))
     assert not created and active.interaction_id == "q1"
-    progress, interaction, _ = service.grade_interaction("p", answer="alpha", question_id="q1")
+    progress, interaction, _ = _semantic(service, "p", answer="alpha", question_id="q1")
     assert interaction.result["is_correct"] is True
     assert len(progress.quiz_attempts) == 1
 
@@ -274,7 +330,7 @@ def test_group_rejects_duplicated_question_for_same_objective():
 
 
 @pytest.mark.asyncio
-async def test_quiz_tool_group_and_grade_tool_use_independent_contract(service, monkeypatch):
+async def test_quiz_tool_group_and_grade_tool_use_independent_contract(service, monkeypatch, judge):
     from deeptutor.capabilities.mastery import tools
 
     monkeypatch.setattr(tools, "_new_service", lambda: service)
@@ -284,7 +340,7 @@ async def test_quiz_tool_group_and_grade_tool_use_independent_contract(service, 
         synced.append(kwargs["pending"].question_id)
 
     monkeypatch.setattr(tools, "_sync_mastery_attempt_to_question_bank", sync)
-    result = await tools.MasteryQuizTool().execute(
+    result = await register_quiz(
         _mastery_path_id="p",
         questions=[
             {"knowledge_point_id": "kp1", "question": "First?", "expected_answer": "alpha"},
@@ -306,31 +362,7 @@ async def test_quiz_tool_group_and_grade_tool_use_independent_contract(service, 
     assert set(synced) == {q.question_id for q in leaves}
 
 
-@pytest.mark.asyncio
-async def test_replacement_requires_literal_current_learner_request(service, monkeypatch):
-    from deeptutor.capabilities.mastery import tools
-
-    monkeypatch.setattr(tools, "_new_service", lambda: service)
-    service.register_question("p", leaf("old"))
-    kwargs = dict(
-        _mastery_path_id="p",
-        pending_action="replace",
-        replace_question_id="old",
-        replacement_request="Replace my question",
-        _learner_message="Please explain",
-        questions=[
-            {"knowledge_point_id": "kp1", "question": "First?", "expected_answer": "alpha"},
-            {"knowledge_point_id": "kp2", "question": "Second?", "expected_answer": "beta"},
-        ],
-    )
-    result = await tools.MasteryQuizTool().execute(**kwargs)
-    assert not result.success
-    assert service._store.get_active_interaction("p").interaction_id == "old"
-    kwargs["_learner_message"] = "Replace my question with two questions please"
-    assert (await tools.MasteryQuizTool().execute(**kwargs)).success
-
-
-def test_committed_group_answers_are_authoritative_after_reload(service):
+def test_committed_group_answers_are_authoritative_after_reload(service, judge):
     service.register_question("p", group())
     service.record_question_answer(
         "p", "display only", interaction_id="g", answers={"q1": "alpha", "q2": "wrong"}
@@ -339,21 +371,22 @@ def test_committed_group_answers_are_authoritative_after_reload(service):
     stored = reloaded._store.get_active_interaction("p")
     assert stored.answers == {"q1": "alpha", "q2": "wrong"}
     with pytest.raises(MasteryInteractionError):
-        reloaded.grade_interaction(
-            "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "beta"}
-        )
-    _, interaction, _ = reloaded.grade_interaction("p", answer="", question_id="g")
+        _semantic(reloaded, "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "beta"})
+    _, interaction, _ = _semantic(reloaded, "p", answer="", question_id="g")
     assert [r["is_correct"] for r in interaction.result["results"]] == [True, False]
 
 
-def test_leaf_history_repair_does_not_change_sibling_credit(service):
+def test_leaf_history_repair_does_not_change_sibling_credit(service, judge):
     service.register_question("p", group())
-    service.grade_interaction(
-        "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "wrong"}
-    )
+    _semantic(service, "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "wrong"})
     assert service._store.get_interaction("p", "q2").question.expected_answer == "beta"
-    progress, _ = service.repair_question(
-        "p", "q2", action="correct", expected_answer="wrong", reason="Verified key correction"
+    progress, _ = _semantic_repair(
+        service,
+        "p",
+        "q2",
+        action="correct",
+        expected_answer="wrong",
+        reason="Verified key correction",
     )
     assert len(progress.quiz_attempts) == 2
     assert all(attempt.is_correct for attempt in progress.quiz_attempts)
@@ -398,13 +431,6 @@ def test_unrelated_outline_change_keeps_pending_group_snapshot(service):
     assert service._store.get_active_interaction("p").model_dump() == before
 
 
-def test_defer_second_objective_retires_group_without_mastery_credit(service):
-    service.register_question("p", group())
-    progress, _ = service.defer_objective("p", "kp2", note="Return later")
-    assert progress.pending_question is None and not progress.quiz_attempts
-    assert service._store.get_interaction("p", "g").status == InteractionStatus.ABANDONED
-
-
 def test_different_group_cannot_silently_reuse_existing(service):
     service.register_question("p", group())
     different = group()
@@ -441,37 +467,6 @@ def test_unreadable_choice_does_not_mark_any_group_answer_wrong(service):
             "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "A or B"}
         )
     assert not service._store.load("p").quiz_attempts
-
-
-def test_uncertain_visual_leaf_remains_ungraded_without_key_leak(service, monkeypatch):
-    from deeptutor.learning import visual_practice
-
-    pending = group()
-    pending.questions[1].visual_context = {"task": "identification"}
-    monkeypatch.setattr(
-        visual_practice, "account_for_recent_assistance", lambda context, *_: context
-    )
-    monkeypatch.setattr(
-        visual_practice, "evaluate_visual", lambda *_: ("ungraded", "Verify original image")
-    )
-    service.register_question("p", pending)
-    progress, interaction, _ = service.grade_interaction(
-        "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "beta"}
-    )
-    assert len(progress.quiz_attempts) == 1
-    result = interaction.result["results"][1]
-    assert result["is_correct"] is None and result["result"] == "ungraded"
-    assert result["correct_label"] == "" and "PRIVATE" not in json.dumps(result)
-    assert interaction.result["is_correct"] is None
-
-
-def test_group_definition_keeps_nested_answer_keys_sensitive():
-    from deeptutor.capabilities.mastery.tools import MasteryQuizTool
-
-    definition = MasteryQuizTool().get_definition()
-    group_param = next(p for p in definition.parameters if p.name == "questions")
-    assert group_param.sensitive
-    assert group_param.items["properties"]["expected_answer"]["type"] == "string"
 
 
 @pytest.mark.asyncio

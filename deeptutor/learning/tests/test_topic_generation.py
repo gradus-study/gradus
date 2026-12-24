@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Route materialisation keeps product identity separate from display order."""
 
 import json
@@ -144,7 +145,16 @@ def test_new_objective_never_reuses_an_existing_or_deleted_position_id() -> None
                 {
                     "id": "m",
                     "name": "Region",
-                    "knowledge_points": [{"id": "kp", "name": "", "type": "concept"}],
+                    "knowledge_points": [
+                        {
+                            "id": "kp",
+                            "name": "",
+                            "type": "concept",
+                            "kind": "concept",
+                            "weight": "normal",
+                            "learning_objective": "Explain this idea in your own words.",
+                        }
+                    ],
                 }
             ],
             "waypoint 1 needs a name",
@@ -180,13 +190,21 @@ async def test_selected_knowledge_base_is_retrieved_into_generation_prompt(
                 "modules": [
                     {
                         "name": "Foundations",
-                        "knowledge_points": [{"name": "Hamiltonian flow", "type": "concept"}],
+                        "knowledge_points": [
+                            {
+                                "name": "Hamiltonian flow",
+                                "type": "concept",
+                                "kind": "concept",
+                                "weight": "normal",
+                                "learning_objective": "Explain this idea in your own words.",
+                            }
+                        ],
                     }
                 ],
             }
         )
     )
-    monkeypatch.setattr("deeptutor.tools.rag_tool.rag_search", rag_search)
+    monkeypatch.setattr("deeptutor.evidence.catalog.rag_search", rag_search)
     monkeypatch.setattr("deeptutor.learning.topic_generation.complete", complete)
 
     result = await generate_topic_draft(
@@ -219,7 +237,7 @@ async def test_unavailable_knowledge_base_does_not_abort_other_sources(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     monkeypatch.setattr(
-        "deeptutor.tools.rag_tool.rag_search",
+        "deeptutor.evidence.catalog.rag_search",
         AsyncMock(side_effect=RuntimeError("index offline")),
     )
     monkeypatch.setattr(
@@ -231,7 +249,15 @@ async def test_unavailable_knowledge_base_does_not_abort_other_sources(
                     "modules": [
                         {
                             "name": "Goal region",
-                            "knowledge_points": [{"name": "Core objective", "type": "concept"}],
+                            "knowledge_points": [
+                                {
+                                    "name": "Core objective",
+                                    "type": "concept",
+                                    "kind": "concept",
+                                    "weight": "normal",
+                                    "learning_objective": "Explain this idea in your own words.",
+                                }
+                            ],
                         }
                     ],
                 }
@@ -286,7 +312,13 @@ async def test_malformed_model_modules_are_reported_in_forgiving_draft(
                             "name": "Usable region",
                             "knowledge_points": [
                                 "not-an-object",
-                                {"name": "Valid objective", "type": "concept"},
+                                {
+                                    "name": "Valid objective",
+                                    "type": "concept",
+                                    "kind": "concept",
+                                    "weight": "normal",
+                                    "learning_objective": "Explain this idea in your own words.",
+                                },
                             ],
                         },
                     ],

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Name a mastery goal from what the learner asked for.
 
 Creating a goal used to take a name as its own field, and dropping that field
@@ -9,7 +10,7 @@ A name is a different object from a goal. The goal is a sentence about what the
 learner wants; the name is the short label they will pick out of a list months
 later. Turning one into the other is exactly the kind of small, frequent,
 nobody-asked-for-it call the task model exists to serve — the same class as
-conversation titles and starter lines.
+conversation titles.
 
 Never blocks creation. The call is made once, under a short timeout, and any
 failure falls back to the truncated goal — which is what the name was before
@@ -20,8 +21,10 @@ goal that could not be created.
 from __future__ import annotations
 
 import asyncio
+from contextvars import ContextVar
 import logging
 import re
+from typing import Any
 
 from deeptutor.services.prompt.language import is_chinese as _is_zh
 
@@ -61,6 +64,13 @@ _SYSTEM_EN = (
 
 # A model that ignores "no quotes" tends to wrap the whole answer in one pair.
 _WRAPPING_QUOTES = ('"', "'", "「", "」", "『", "』", "“", "”", "‘", "’", "《", "》")
+
+
+#: A naming strategy installed by a caller for the duration of one call (course names). It
+#: provides ``system_prompt()``, ``render(goal, source_labels)`` and ``clean(raw)``; when unset the
+#: topic prompt below is used. Passed this way so the call keeps going through
+#: :func:`suggest_topic_name` (the seam tests replace).
+naming_prompt: ContextVar[Any | None] = ContextVar("topic_naming_prompt", default=None)
 
 
 def _clean(raw: str) -> str:
@@ -136,6 +146,17 @@ async def suggest_topic_name(
             logger.debug("topic naming: response language unreadable", exc_info=True)
             resolved = "en"
     zh = _is_zh(resolved)
+    strategy = naming_prompt.get()
+    # A caller-owned prompt (course names) reports failures at warning; topic names keep debug.
+    report = logger.warning if strategy is not None else logger.debug
+    if strategy is not None:
+        system_prompt = strategy.system_prompt()
+        prompt = strategy.render(cleaned_goal, source_labels or [])
+    else:
+        system_prompt = _SYSTEM_ZH if zh else _SYSTEM_EN
+        prompt = _render(cleaned_goal, source_labels or [], zh)
+
+    from deeptutor.services.model_selection.granted import LLMNotGranted, granted_llm_scope
 
     try:
         from deeptutor.services.llm import complete
@@ -143,24 +164,30 @@ async def suggest_topic_name(
 
         # Same call class as conversation titles: short, frequent, and nobody
         # asked for it — so it runs on the task model when one is configured.
-        with task_llm_scope(TaskKind.MASTERY_GOAL_NAME):
-            raw = await asyncio.wait_for(
-                complete(
-                    prompt=_render(cleaned_goal, source_labels or [], zh),
-                    system_prompt=_SYSTEM_ZH if zh else _SYSTEM_EN,
-                    temperature=0.3,
-                    max_tokens=60,
-                    max_retries=0,
-                ),
-                timeout=_TIMEOUT_SECONDS,
-            )
+        async with granted_llm_scope():
+            with task_llm_scope(TaskKind.MASTERY_GOAL_NAME):
+                raw = await asyncio.wait_for(
+                    complete(
+                        prompt=prompt,
+                        system_prompt=system_prompt,
+                        temperature=0.3,
+                        max_tokens=60,
+                        max_retries=0,
+                    ),
+                    timeout=_TIMEOUT_SECONDS,
+                )
+    except LLMNotGranted:
+        logger.info("topic not named: the account has no language model")
+        return ""
     except asyncio.TimeoutError:
-        logger.debug("topic naming timed out")
+        report("topic naming timed out")
         return ""
     except Exception:
-        logger.debug("topic naming failed", exc_info=True)
+        report("topic naming failed", exc_info=True)
         return ""
+    if strategy is not None:
+        return strategy.clean(str(raw or ""))
     return _clean(str(raw or ""))
 
 
-__all__ = ["MAX_TITLE_CHARS", "MAX_TITLE_CHARS_LATIN", "suggest_topic_name"]
+__all__ = ["MAX_TITLE_CHARS", "MAX_TITLE_CHARS_LATIN", "naming_prompt", "suggest_topic_name"]

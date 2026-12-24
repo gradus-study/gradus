@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -7,6 +8,7 @@ import time
 from pydantic import ValidationError
 import pytest
 
+from deeptutor.access.account import get_current_user
 from deeptutor.learning.models import (
     InteractionStatus,
     KnowledgePoint,
@@ -24,10 +26,10 @@ from deeptutor.learning.storage import (
     LearningConflictError,
     LearningStore,
     LearningStoreError,
-    PathLeaseConflictError,
     _atomic_write_text,
     _initialized_db_paths,
 )
+from deeptutor.services.workspace.context import current_workspace_id
 
 
 @pytest.fixture
@@ -39,6 +41,52 @@ def store(tmp_path):
 
 
 class TestSaveLoad:
+    @pytest.mark.parametrize("legacy_mode", ["standard", "explore_first", "unknown", None])
+    def test_legacy_point_mode_is_ignored_and_not_written(self, store, legacy_mode):
+        progress = LearningProgress(
+            book_id="legacy-mode",
+            modules=[
+                LearningModule(
+                    id="m1",
+                    name="Module",
+                    order=0,
+                    knowledge_points=[
+                        KnowledgePoint(
+                            id="kp1",
+                            name="Sample space",
+                            type=KnowledgeType.CONCEPT,
+                            module_id="m1",
+                            kind="concept",
+                            weight="normal",
+                        )
+                    ],
+                )
+            ],
+        )
+        store.save(progress)
+        with sqlite3.connect(store.db_path) as conn:
+            state = json.loads(
+                conn.execute(
+                    "SELECT state_json FROM mastery_paths WHERE path_id = ?", (progress.book_id,)
+                ).fetchone()[0]
+            )
+            state["modules"][0]["knowledge_points"][0]["mode"] = legacy_mode
+            conn.execute(
+                "UPDATE mastery_paths SET state_json = ? WHERE path_id = ?",
+                (json.dumps(state), progress.book_id),
+            )
+        loaded = store.load(progress.book_id)
+        assert loaded is not None and not loaded.replan_required
+        assert "mode" not in loaded.modules[0].knowledge_points[0].model_dump()
+        store.save(loaded)
+        with sqlite3.connect(store.db_path) as conn:
+            saved = json.loads(
+                conn.execute(
+                    "SELECT state_json FROM mastery_paths WHERE path_id = ?", (progress.book_id,)
+                ).fetchone()[0]
+            )
+        assert "mode" not in saved["modules"][0]["knowledge_points"][0]
+
     def test_save_and_load(self, store):
         lp = LearningProgress(book_id="book1")
         lp.mastery_levels["kp1"] = 0.75
@@ -564,7 +612,7 @@ class TestTopicMetadata:
                 source_id="kb-1",
                 label="Course KB",
                 position=1,
-                metadata={"engine": "llamaindex"},
+                metadata={"engine": "cheap_first"},
             ),
         ]
 
@@ -578,7 +626,7 @@ class TestTopicMetadata:
             TopicSourceKind.BOOK,
             TopicSourceKind.KNOWLEDGE_BASE,
         ]
-        assert topic.sources[1].metadata == {"engine": "llamaindex"}
+        assert topic.sources[1].metadata == {"engine": "cheap_first"}
         assert store.list_events("path-1")[-1].event_type == "topic.updated"
 
     def test_existing_path_gets_stable_synthesized_topic_metadata(self, store):
@@ -669,15 +717,6 @@ class TestSingleMembership:
         assert store.list_session_ids("topic-english") == ["session-1"]
         assert store.path_id_for_session("session-1") == "topic-english"
 
-    def test_taking_the_lease_on_another_path_moves_the_membership(self, store):
-        """``mastery_switch`` mid-turn goes through the lease, not bind_session."""
-        store.bind_session("topic-japanese", "session-1")
-
-        store.acquire_path_lease("topic-english", "session-1", "turn-1")
-
-        assert store.list_session_ids("topic-japanese") == []
-        assert store.path_id_for_session("session-1") == "topic-english"
-
     def test_a_path_still_holds_the_conversations_that_stayed(self, store):
         store.bind_session("topic-a", "session-1")
         store.bind_session("topic-a", "session-2")
@@ -714,30 +753,57 @@ class TestPathSessionOwnership:
     def test_legacy_session_keyed_path_is_deleted_on_detach(self, store):
         store.save(LearningProgress(book_id="legacy-session"))
 
-        assert store.detach_session("legacy-session") == ["legacy-session"]
+        assert store.detach_session(
+            user_id=get_current_user().id,
+            workspace_id=current_workspace_id(),
+            session_id="legacy-session",
+        ) == ["legacy-session"]
         assert store.exists("legacy-session") is False
 
     def test_owned_path_is_deleted_only_after_its_last_session_detaches(self, store):
         store.bind_session("path-1", "owner", owns_path=True)
         store.bind_session("path-1", "guest")
 
-        assert store.detach_session("owner") == []
+        assert (
+            store.detach_session(
+                user_id=get_current_user().id,
+                workspace_id=current_workspace_id(),
+                session_id="owner",
+            )
+            == []
+        )
         assert store.exists("path-1") is True
         assert store.list_session_ids("path-1") == ["guest"]
 
-        assert store.detach_session("guest") == []
+        assert (
+            store.detach_session(
+                user_id=get_current_user().id,
+                workspace_id=current_workspace_id(),
+                session_id="guest",
+            )
+            == []
+        )
         assert store.exists("path-1") is True
 
     def test_owned_orphan_is_deleted_with_owning_session(self, store):
         store.bind_session("path-1", "owner", owns_path=True)
 
-        assert store.detach_session("owner") == ["path-1"]
+        assert store.detach_session(
+            user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="owner"
+        ) == ["path-1"]
         assert store.exists("path-1") is False
 
     def test_explicit_path_survives_session_deletion(self, store):
         store.bind_session("path-1", "session-1", owns_path=False)
 
-        assert store.detach_session("session-1") == []
+        assert (
+            store.detach_session(
+                user_id=get_current_user().id,
+                workspace_id=current_workspace_id(),
+                session_id="session-1",
+            )
+            == []
+        )
         assert store.exists("path-1") is True
 
     def test_scratch_path_still_dies_with_its_creator_after_it_moved_on(self, store):
@@ -745,7 +811,9 @@ class TestPathSessionOwnership:
         store.bind_session("scratch", "owner", owns_path=True)
         store.bind_session("topic-a", "owner")
 
-        assert store.detach_session("owner") == ["scratch"]
+        assert store.detach_session(
+            user_id=get_current_user().id, workspace_id=current_workspace_id(), session_id="owner"
+        ) == ["scratch"]
         assert store.exists("scratch") is False
         assert store.exists("topic-a") is True
 
@@ -770,22 +838,15 @@ class TestPathSessionOwnership:
         ]
         store.save(progress)
 
-        assert store.detach_session("owner") == []
+        assert (
+            store.detach_session(
+                user_id=get_current_user().id,
+                workspace_id=current_workspace_id(),
+                session_id="owner",
+            )
+            == []
+        )
         assert store.exists("path-1") is True
-
-
-class TestPathLease:
-    def test_only_one_turn_can_own_a_path(self, store):
-        first = store.acquire_path_lease("path-1", "session-1", "turn-1")
-        assert first.turn_id == "turn-1"
-
-        with pytest.raises(PathLeaseConflictError) as conflict:
-            store.acquire_path_lease("path-1", "session-2", "turn-2")
-
-        assert conflict.value.lease.session_id == "session-1"
-        assert store.release_path_lease("path-1", turn_id="turn-2") is False
-        assert store.release_path_lease("path-1", turn_id="turn-1") is True
-        assert store.acquire_path_lease("path-1", "session-2", "turn-2").turn_id == "turn-2"
 
 
 class TestInteractionsAndEvents:
@@ -878,83 +939,6 @@ class TestInteractionsAndEvents:
 # ── Reading learning records ─────────────────────────────────────────────
 
 
-class TestReadingLearningRecords:
-    def test_reading_tables_migrate_into_an_existing_learning_database(self, tmp_path):
-        db_path = tmp_path / LearningStore._DB_FILENAME
-        with sqlite3.connect(db_path) as conn:
-            conn.execute(
-                """
-                CREATE TABLE mastery_paths (
-                    path_id TEXT PRIMARY KEY,
-                    state_json TEXT NOT NULL,
-                    revision INTEGER NOT NULL,
-                    created_at REAL NOT NULL,
-                    updated_at REAL NOT NULL
-                )
-                """
-            )
-
-        store = LearningStore(root=tmp_path)
-        store.record_reading_position("rm_one", locator=1, percentage=0.1)
-
-        assert store.list_reading_records().progress[0].material_id == "rm_one"
-
-    def test_position_progress_keeps_latest_and_furthest_views(self, store):
-        first = store.record_reading_position("rm_one", locator=3, percentage=0.3)
-        assert first.latest_locator == first.furthest_locator == 3
-
-        second = store.record_reading_position("rm_one", locator=5, percentage=0.5)
-        store.record_reading_position("rm_one", locator=4, percentage=0.4)
-
-        records = store.list_reading_records()
-        assert len(records.progress) == 1
-        assert records.progress[0].material_id == "rm_one"
-        assert records.progress[0].latest_locator == 4
-        assert records.progress[0].latest_percentage == 0.4
-        assert records.progress[0].furthest_locator == 5
-        assert records.progress[0].furthest_percentage == 0.5
-
-    def test_activity_records_keep_metadata_without_source_content(self, store):
-        first = store.record_reading_activity(
-            "rm_one",
-            extension_id="guided_learning",
-            action="guide",
-            locator=2,
-            result_type="card",
-        )
-        second = store.record_reading_activity(
-            "rm_one",
-            extension_id="vocabulary",
-            action="explain",
-            locator=3,
-            result_type="card",
-        )
-
-        records = store.list_reading_records()
-        assert {row.activity_id for row in records.activities} == {
-            first.activity_id,
-            second.activity_id,
-        }
-        assert all(row.material_id == "rm_one" for row in records.activities)
-        assert all("visible_text" not in row.model_dump() for row in records.activities)
-
-    def test_activity_result_type_is_schema_bounded(self, store):
-        with pytest.raises(ValidationError):
-            store.record_reading_activity(
-                "rm_one",
-                extension_id="sample",
-                action="open",
-                locator=1,
-                result_type="javascript",
-            )
-
-    def test_reading_ids_and_values_are_validated(self, store):
-        with pytest.raises(ValueError, match="Invalid book_id"):
-            store.record_reading_position("../escape", locator=1, percentage=0.1)
-        with pytest.raises(ValidationError):
-            store.record_reading_position("rm_one", locator=0, percentage=0.1)
-        with pytest.raises(ValidationError):
-            store.record_reading_position("rm_one", locator=1, percentage=1.1)
 
 
 # ── atomic write ──────────────────────────────────────────────────────────

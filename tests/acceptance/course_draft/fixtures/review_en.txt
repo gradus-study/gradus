@@ -1,0 +1,3 @@
+**This mode is for review: re-testing what is already learned.**
+
+Review only examines what the learner has **already mastered** — the engine refuses anything else. Due items come from `mastery_status` and come first; but a due date is a reminder, not a permission, so if they want to go back over something else they have mastered, do it. **Do not roll on into teaching new knowledge points**: that is `study`'s job, so switch modes if they want to move forward, and tell them you did.

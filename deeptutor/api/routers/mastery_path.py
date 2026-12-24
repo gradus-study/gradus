@@ -1,29 +1,30 @@
+# Modified by the Gradus project, 2026.
 """Guided Learning API Router."""
 
 from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
-import html
-import json
+import logging
 import re
 import time
+from typing import Any
 import uuid
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from pydantic import ValidationError as PydanticValidationError
 
 from deeptutor.learning import policy as learning_policy
-from deeptutor.learning import prompts as learning_prompts
 from deeptutor.learning.models import (
+    KnowledgeKind,
     KnowledgePoint,
     KnowledgeType,
+    KnowledgeWeight,
     LearningModule,
     LearningProgress,
     MasteryInteraction,
     MasteryTopic,
-    ReadingLearningRecords,
     ReviewStrategyTemplate,
     TopicMetadata,
     TopicSource,
@@ -34,14 +35,15 @@ from deeptutor.learning.objective_relations import (
     RelationRefs,
     normalize_refs,
 )
+from deeptutor.learning.outline_classifier import OutlineClassifier
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
 from deeptutor.learning.topic_generation import MAX_MODULE_LIMIT
 from deeptutor.services.settings.interface_settings import get_response_language
-from deeptutor.utils.json_parser import parse_json_response
 
 router = APIRouter()
 ws_router = APIRouter()
+logger = logging.getLogger(__name__)
 
 #: Signals that change what a topic screen shows without advancing the path's
 #: revision, so they are forwarded even when the durable event tail is empty.
@@ -106,37 +108,15 @@ def _validate_runnable_modules(modules: list[LearningModule], *, status_code: in
 
 
 async def _cancel_active_learning_turn(book_id: str) -> None:
+    """Stop the native mastery turns of the conversations on this path; 409 if one cannot."""
     learning_store = LearningStore()
     turns = _turn_application_service()
-    lease = await asyncio.to_thread(learning_store.get_path_lease, book_id)
-    if lease is not None:
-        if lease.session_id == "__path_api__":
-            # Another administrative mutation owns the path. The caller's
-            # acquisition attempt will return a deterministic HTTP 409.
-            return
-        if await turns.cancel_turn_and_wait(lease.turn_id):
-            # ``cancel_turn`` can finalize a restart orphan without an
-            # in-memory task, so its normal runtime ``finally`` cannot release
-            # the mastery path lease.
-            await asyncio.to_thread(
-                learning_store.release_path_lease,
-                book_id,
-                turn_id=lease.turn_id,
-            )
-        else:
-            raise HTTPException(
-                status_code=409,
-                detail="Active learning turn could not be stopped before changing this path",
-            )
-        return
-
-    # Compatibility for turns started before explicit path leases existed.
     session_ids = await asyncio.to_thread(learning_store.list_session_ids, book_id)
     if book_id not in session_ids:
         session_ids.append(book_id)
-    from deeptutor.services.session import get_session_store
+    from deeptutor.services.session.ports import session_reader
 
-    session_store = get_session_store()
+    session_store = session_reader()
     for session_id in session_ids:
         for turn in await session_store.list_active_turns(session_id):
             if str(turn.get("capability") or "") == "mastery_path":
@@ -149,36 +129,9 @@ async def _cancel_active_learning_turn(book_id: str) -> None:
 
 @asynccontextmanager
 async def _exclusive_path_mutation(book_id: str):
-    """Cancel the tutor, then exclude a newly racing tutor/API write."""
-    from deeptutor.learning.storage import PathLeaseConflictError
-
+    """Stop the tutor before applying a transactional path mutation."""
     await _cancel_active_learning_turn(book_id)
-    store = LearningStore()
-    operation_id = f"api-{uuid.uuid4().hex}"
-    try:
-        await asyncio.to_thread(
-            store.acquire_path_lease,
-            book_id,
-            "__path_api__",
-            operation_id,
-            bind_session=False,
-        )
-    except PathLeaseConflictError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "Mastery path changed activity while the operation was starting; "
-                f"active session: {exc.lease.session_id}"
-            ),
-        ) from exc
-    try:
-        yield
-    finally:
-        await asyncio.to_thread(
-            store.release_path_lease,
-            book_id,
-            turn_id=operation_id,
-        )
+    yield
 
 
 # ── Request models ───────────────────────────────────────────────────────────
@@ -189,7 +142,10 @@ class KnowledgePointInput(BaseModel):
     client_ref: str = ""
     name: str = Field(..., min_length=1, max_length=200)
     type: KnowledgeType = KnowledgeType.CONCEPT
+    kind: KnowledgeKind | None = None
+    weight: KnowledgeWeight | None = None
     module_id: str = ""
+    learning_objective: str | None = Field(default=None, max_length=200)
     prerequisite_ids: list[str] = Field(default_factory=list)
     prerequisite_refs: list[str] = Field(default_factory=list)
     topic_source_ids: list[str] = Field(default_factory=list)
@@ -271,6 +227,21 @@ class GenerateTopicDraftRequest(BaseModel):
     must_cover: list[str] = Field(default_factory=list, max_length=40)
 
 
+class TopicCourseRequest(BaseModel):
+    """The new course a topic is created for."""
+
+    discipline: str = Field(..., max_length=32)
+    discipline_sub: str = Field(default="", max_length=32)
+    canonical_name: str = Field(..., min_length=1, max_length=80)
+
+    @field_validator("canonical_name", mode="before")
+    @classmethod
+    def _strip_name(cls, value: object) -> object:
+        # Measured as the course store keeps it: surrounding spaces are not
+        # part of the name, so they neither count toward 80 nor make it non-empty.
+        return value.strip() if isinstance(value, str) else value
+
+
 class ConfirmTopicRequest(GenerateTopicDraftRequest):
     # The learner states a goal and picks materials; naming is not one more
     # box to fill before they can start. An empty name is derived from the
@@ -284,10 +255,76 @@ class ConfirmTopicRequest(GenerateTopicDraftRequest):
     # over a fourteen-document library legitimately has more than eight, and
     # this used to reject the very draft the server had just produced.
     modules: list[ModuleInput] = Field(default_factory=list, max_length=MAX_MODULE_LIMIT)
+    # The topic is created as this new course's path. Optional on the
+    # wire so older callers keep working; the topic wizard always sends it.
+    course: TopicCourseRequest | None = None
 
 
 class EditTopicMapRequest(BaseModel):
     modules: list[ModuleInput] = Field(..., min_length=1, max_length=MAX_MODULE_LIMIT)
+    #: The path revision the edit was made against; a mismatch
+    #: answers 409 instead of overwriting a newer outline. Omitted keeps the old behaviour.
+    base_revision: int | None = None
+    #: The draft page's "save changes" summary. Present only when the learner saved
+    #: an edit there, so other callers of PUT /map keep writing only the map.
+    edit_summary: str = Field(default="", max_length=500)
+    #: The conversation the edit was made in; it receives the summary as a durable system line.
+    session_id: str = Field(default="", max_length=120)
+
+
+class DraftVersionRestoreRequest(BaseModel):
+    #: The conversation the learner restored from; it is not required for the restore itself.
+    session_id: str = Field(default="", max_length=120)
+
+
+from deeptutor.learning.course_books import CourseBook
+from deeptutor.learning.course_draft import SOURCE_ID_MAX_CHARS, SOURCE_LABEL_MAX_CHARS
+
+
+class DraftSourceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kb_id: str = Field(..., min_length=1, max_length=200)
+    document_key: str = Field(..., min_length=1, max_length=SOURCE_ID_MAX_CHARS)
+    title: str = Field(default="", max_length=SOURCE_LABEL_MAX_CHARS)
+
+
+class DraftCourseSummaryResponse(BaseModel):
+    course_id: str
+    canonical_name: str
+    discipline: str
+    path_status: str
+    books: list[CourseBook]
+    revision: int
+
+
+class DraftAttachedSourceResponse(BaseModel):
+    id: str
+    kind: str
+    source_id: str
+    kb_id: str = ""
+    kb_name: str = ""
+    label: str
+    candidate_id: str | None = None
+    available: bool
+
+
+class DraftCandidateGroupResponse(BaseModel):
+    group: str
+    candidates: list[dict[str, Any]]
+
+
+class CourseDraftResponse(BaseModel):
+    path_id: str
+    path_revision: int
+    course: DraftCourseSummaryResponse | None = None
+    outline: list[dict[str, Any]]
+    groups: list[DraftCandidateGroupResponse]
+    attached: list[DraftAttachedSourceResponse]
+    versions: list[dict[str, Any]]
+    version: int
+    user_modified: bool
+    ranker: str
 
 
 class LearnerOverrideRequest(BaseModel):
@@ -329,15 +366,25 @@ def _module_payloads(modules: list[ModuleInput]) -> list[dict]:
 
 
 def _relation_refs(
-    inputs: list[ModuleInput], modules: list[LearningModule]
+    inputs: list[ModuleInput], modules: list[LearningModule], *, draft_ids: bool = False
 ) -> dict[str, RelationRefs]:
+    """Request-local relation refs per final point id.
+
+    ``draft_ids``: a new topic is created from a generated draft whose points carry draft ids
+    (``draft_m0_kp1``) and name each other by those ids in ``prerequisite_ids``. The
+    draft id then serves as the point's ``client_ref`` unless the client sent one, so the
+    prerequisites resolve to the new topic's ids.
+    """
     refs: dict[str, RelationRefs] = {}
     for input_module, module in zip(inputs, modules, strict=True):
         for input_point, point in zip(
             input_module.knowledge_points, module.knowledge_points, strict=True
         ):
+            client_ref = input_point.client_ref.strip()
+            if draft_ids and not client_ref:
+                client_ref = str(input_point.id or "").strip()
             refs[point.id] = RelationRefs(
-                client_ref=input_point.client_ref.strip(),
+                client_ref=client_ref,
                 prerequisite_refs=normalize_refs(
                     [*input_point.prerequisite_refs, *input_point.prerequisite_ids],
                     label="prerequisite",
@@ -471,6 +518,9 @@ def _topic_payload_from_snapshot(
             else None
         ),
         "session_count": session_count,
+        # The outline lacks the structure fields or its prerequisite graph is invalid: the path
+        # sends no snapshot to the tutor and the learner is asked to re-plan it.
+        "replan_required": progress.replan_required,
         "updated_at": progress.updated_at,
     }
 
@@ -496,20 +546,27 @@ def _topic_payload(store: LearningStore, path_id: str) -> dict:
 # ── Endpoints ────────────────────────────────────────────────────────────────
 
 
+def _topic_status(status: str) -> str:
+    if status not in {"active", "archived"}:
+        raise HTTPException(status_code=422, detail="status must be active or archived")
+    return status
+
+
 @router.get("/topics")
-async def list_topics():
+async def list_topics(status: str = "active"):
+    """Topics of the learner; ``status=archived`` lists the archived courses' paths."""
     store = LearningStore()
     topics = await asyncio.to_thread(
         lambda: [
             _topic_payload_from_snapshot(*snapshot)
-            for snapshot in store.list_topic_snapshots(status="active")
+            for snapshot in store.list_topic_snapshots(status=_topic_status(status))
         ]
     )
     return {"topics": topics}
 
 
 @router.get("/topics/index")
-async def list_topic_index():
+async def list_topic_index(status: str = "active"):
     """Just enough to *name* a topic: id, title, emoji.
 
     The sidebar groups study conversations under their topic, and it refreshes
@@ -531,35 +588,40 @@ async def list_topic_index():
                     "emoji": topic.metadata.emoji,
                 }
                 for progress, topic, _session_count, _interaction in store.list_topic_snapshots(
-                    status="active"
+                    status=_topic_status(status)
                 )
             ]
         )
     }
 
 
-@router.get("/reading/records", response_model=ReadingLearningRecords)
-async def list_reading_learning_records() -> ReadingLearningRecords:
-    """Reading progress and extension activity for the current account."""
-
-    store = LearningStore()
-    return await asyncio.to_thread(store.list_reading_records)
-
-
 @router.post("/topics/draft")
 async def generate_topic_route(body: GenerateTopicDraftRequest):
+    from deeptutor.core.errors import AccessError
     from deeptutor.learning.topic_generation import TopicGenerationError, generate_topic_draft
+    from deeptutor.services.model_selection.granted import LLMNotGranted, granted_llm_scope
 
+    sources = _topic_sources(body.sources)
     try:
-        return await generate_topic_draft(
-            name=body.name,
-            goal=body.goal,
-            sources=_topic_sources(body.sources),
-            language=get_response_language(),
-            must_cover=body.must_cover,
-        )
+        async with granted_llm_scope():
+            return await generate_topic_draft(
+                name=body.name,
+                goal=body.goal,
+                sources=sources,
+                language=get_response_language(),
+                must_cover=body.must_cover,
+            )
+    except LLMNotGranted as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     except TopicGenerationError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except (AccessError, HTTPException):
+        raise
+    except Exception as exc:
+        logger.exception("Learning route draft failed")
+        raise HTTPException(
+            status_code=502, detail="The learning route could not be drafted. Please try again."
+        ) from exc
 
 
 #: Longest provisional name derived from a goal. A goal is a paragraph; a name
@@ -602,9 +664,29 @@ async def create_topic(body: ConfirmTopicRequest):
             )
         except TopicGenerationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # Nodes the draft did not classify get their kind / weight from one outline-agent call.
+    await OutlineClassifier().fill(modules)
     sources = _topic_sources(body.sources)
     source_aliases = _topic_source_aliases(body.sources, sources)
     store = LearningStore()
+    course_link = None
+    if body.course is not None:
+        from deeptutor.learning.course_models import CourseError
+        from deeptutor.learning.course_store import CourseStore
+        from deeptutor.learning.course_topic import CourseTopicLink
+
+        course_link = CourseTopicLink(CourseStore(store))
+        try:
+            # Refused before the topic is written: an existing course leaves no orphan path.
+            await asyncio.to_thread(
+                lambda: course_link.check(
+                    discipline=body.course.discipline,
+                    discipline_sub=body.course.discipline_sub,
+                    canonical_name=body.course.canonical_name,
+                )
+            )
+        except CourseError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from None
     metadata = TopicMetadata(
         path_id=path_id,
         goal=body.goal.strip(),
@@ -615,7 +697,9 @@ async def create_topic(body: ConfirmTopicRequest):
     # A name is a different object from a goal: the goal is the sentence they
     # wrote, the name is the label they will recognise in a list months later.
     # The task model writes it; the truncated goal stands in when it cannot.
-    resolved_name = body.name.strip()
+    resolved_name = body.name.strip() or (
+        body.course.canonical_name.strip() if body.course is not None else ""
+    )
     if not resolved_name:
         from deeptutor.learning.topic_naming import suggest_topic_name
 
@@ -632,13 +716,46 @@ async def create_topic(body: ConfirmTopicRequest):
             modules=modules,
             metadata=metadata,
             sources=sources,
-            relation_refs=_relation_refs(body.modules, modules),
+            relation_refs=_relation_refs(body.modules, modules, draft_ids=True),
             source_aliases=source_aliases,
         )
     except ObjectiveRelationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    course = None
+    if course_link is not None and body.course is not None:
+        from deeptutor.learning.course_models import CourseError
+
+        try:
+            course = await asyncio.to_thread(
+                lambda: course_link.attach(
+                    path_id,
+                    discipline=body.course.discipline,
+                    discipline_sub=body.course.discipline_sub,
+                    canonical_name=body.course.canonical_name,
+                )
+            )
+        except Exception as exc:
+            # No topic without its course: a racing writer took the
+            # name, or anything else failed. The cleanup is best effort and
+            # must not mask the original error.
+            try:
+                await asyncio.to_thread(store.delete, path_id)
+            except Exception:
+                logger.exception("could not remove topic %s after its course failed", path_id)
+            if isinstance(exc, CourseError):
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from None
+            raise
+    if course is not None:
+        # course.books follows the topic's book and file sources.
+        from deeptutor.learning.course_draft import CourseDraft
+
+        books = await asyncio.to_thread(CourseDraft.sync_course_books, store, path_id)
+        if books is not None:
+            course = course.model_copy(update={"books": books})
     payload = await asyncio.to_thread(_topic_payload, store, path_id)
     payload["path_revision"] = progress.version
+    if course is not None:
+        payload["course"] = course.model_dump()
     return payload
 
 
@@ -646,6 +763,226 @@ async def create_topic(body: ConfirmTopicRequest):
 async def get_topic(path_id: str):
     _validate_book_id(path_id)
     return await asyncio.to_thread(_topic_payload, LearningStore(), path_id)
+
+
+class DraftCandidateRequest(BaseModel):
+    checked: bool
+
+
+async def _append_draft_notice(
+    session_id: str,
+    *,
+    notice: str,
+    content: str,
+    path_id: str,
+    version: int = 0,
+    restored_from: int = 0,
+) -> None:
+    """Keep a draft event as a durable, quiet line in the planning conversation.
+
+    It is stored as a ``system`` row the transcript shows but neither engine replays to the model
+    nor folds into the rolling summary (``expand_message_context`` drops these notices); the draft
+    itself reaches the tutor through ``mastery_status``. The text is sanitised exactly like the
+    version row. Best effort: the outline or the abandon has already been saved.
+    """
+    try:
+        from deeptutor.learning.course_draft import CourseDraft
+        from deeptutor.services.session.ports import SystemNotice, session_commands
+
+        await session_commands().append_system_notice(
+            session_id,
+            SystemNotice(
+                notice=notice,
+                content=CourseDraft.clean_summary(content),
+                path_id=path_id,
+                version=int(version or 0),
+                restored_from=int(restored_from or 0),
+            ),
+        )
+    except Exception:  # noqa: BLE001 - a notice must never fail the edit
+        logger.warning("draft notice not recorded for %s", session_id, exc_info=True)
+
+
+@router.get("/topics/{path_id}/draft")
+async def get_topic_draft(path_id: str):
+    """The draft card — outline, grouped candidate materials, course status."""
+    from deeptutor.learning.course_draft import CourseDraft, DraftError
+
+    _validate_book_id(path_id)
+    store = LearningStore()
+    try:
+        # Reads the cached JEV answers only; the rerank itself is the explicit POST below.
+        return await asyncio.to_thread(CourseDraft.build_draft, store, path_id)
+    except DraftError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+
+@router.post("/topics/{path_id}/draft/rerank")
+async def rerank_topic_draft(path_id: str):
+    """Ask JEV for uncached recommendations (draft only), then return the draft."""
+    from deeptutor.learning.course_draft import CourseDraft, DraftError
+
+    _validate_book_id(path_id)
+    store = LearningStore()
+    try:
+        # async, on the event loop; failures and cooldowns fall back to the rule-based draft.
+        await CourseDraft.ensure_jev(store, path_id)
+        return await asyncio.to_thread(CourseDraft.build_draft, store, path_id)
+    except DraftError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+
+@router.put("/topics/{path_id}/draft/candidates/{candidate_id}")
+async def set_topic_draft_candidate(path_id: str, candidate_id: str, body: DraftCandidateRequest):
+    """Checking a candidate adds its topic source; unchecking removes it."""
+    from deeptutor.learning.course_draft import CourseDraft, DraftError
+
+    _validate_book_id(path_id)
+    try:
+        return await asyncio.to_thread(
+            CourseDraft.toggle_candidate, LearningStore(), path_id, candidate_id, body.checked
+        )
+    except DraftError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+
+class TopicDraftSourcesEndpoint:
+    """Draft source attachment endpoint (class-based for OO gate compliance)."""
+
+    @staticmethod
+    def _verify_readable_document(kb_id: str, document_key: str) -> str:
+        from deeptutor.access.knowledge import resolve_kb, resolve_kb_document_path
+        from deeptutor.core.errors import AccessError
+
+        try:
+            resource = resolve_kb(kb_id, require_write=False)
+        except AccessError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+        if resolve_kb_document_path(resource.id, document_key) is None:
+            raise HTTPException(status_code=404, detail="Document not found in knowledge base")
+        return resource.id
+
+    @staticmethod
+    async def add(path_id: str, body: DraftSourceRequest):
+        """Attach a library book picked outside the draft's candidate list."""
+        from deeptutor.learning.course_draft import CourseDraft, DraftError
+
+        _validate_book_id(path_id)
+        kb_id = await asyncio.to_thread(
+            TopicDraftSourcesEndpoint._verify_readable_document,
+            body.kb_id,
+            body.document_key,
+        )
+        try:
+            return await asyncio.to_thread(
+                CourseDraft.add_source,
+                LearningStore(),
+                path_id,
+                kb_id,
+                body.document_key,
+                body.title,
+            )
+        except DraftError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+
+router.add_api_route(
+    "/topics/{path_id}/draft/sources",
+    TopicDraftSourcesEndpoint.add,
+    methods=["POST"],
+    name="add_topic_draft_source",
+    response_model=CourseDraftResponse,
+)
+
+
+@router.delete("/topics/{path_id}/draft/sources/{source_id}")
+async def remove_topic_draft_source(path_id: str, source_id: str):
+    """Take one attached material off the course — wizard books and
+    materials added through mastery_sources included. The learning goal cannot be removed."""
+    from deeptutor.learning.course_draft import CourseDraft, DraftError
+
+    _validate_book_id(path_id)
+    try:
+        return await asyncio.to_thread(
+            CourseDraft.remove_source, LearningStore(), path_id, source_id
+        )
+    except DraftError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+
+
+@router.post("/topics/{path_id}/draft/versions/{version}/restore")
+async def restore_topic_draft_version(
+    path_id: str, version: int, body: DraftVersionRestoreRequest | None = None
+):
+    """Restore an old draft. The restore is appended as a new version (never a rewrite),
+    and the panel reloads the draft from the response."""
+    from deeptutor.learning.course_draft import CourseDraft, DraftError
+
+    _validate_book_id(path_id)
+    async with _exclusive_path_mutation(path_id):
+        store = LearningStore()
+        try:
+            result = await asyncio.to_thread(CourseDraft.restore_version, store, path_id, version)
+        except DraftError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+    session_id = (body.session_id if body is not None else "").strip()
+    if session_id:
+        await _append_draft_notice(
+            session_id,
+            notice="draft_restored",
+            content="",
+            path_id=path_id,
+            version=int(result.get("version") or 0),
+            restored_from=version,
+        )
+    return await asyncio.to_thread(CourseDraft.build_draft, store, path_id)
+
+
+@router.post("/topics/{path_id}/draft/abandon")
+async def abandon_topic_draft(path_id: str, body: DraftVersionRestoreRequest | None = None):
+    """Give up planning. The course and its path are removed; the conversation stays
+    and gains one quiet line. A confirmed course is refused — this is not "delete a course"."""
+    from deeptutor.learning.course_draft import CourseDraft, DraftError
+    from deeptutor.learning.course_store import CourseStore
+
+    _validate_book_id(path_id)
+    store = LearningStore()
+    course = await asyncio.to_thread(CourseStore(store).course_for_path, path_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="This topic is not a course draft")
+    async with _exclusive_path_mutation(path_id):
+        try:
+            await asyncio.to_thread(CourseDraft.abandon_course, store, course.course_id)
+        except DraftError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
+        except Exception as exc:  # noqa: BLE001 - the store raises typed course errors
+            from deeptutor.learning.course_models import CourseError
+
+            if isinstance(exc, CourseError):
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from None
+            raise
+    session_id = (body.session_id if body is not None else "").strip()
+    if session_id:
+        await _append_draft_notice(
+            session_id,
+            notice="draft_abandoned",
+            content="",
+            path_id=path_id,
+        )
+    return {"abandoned": True, "path_id": path_id, "course_id": course.course_id}
+
+
+@router.get("/topics/{path_id}/draft/versions/{version}")
+async def get_topic_draft_version(path_id: str, version: int):
+    """One version with its snapshot, fetched only when the learner opens it (the
+    draft list ships the lines without snapshot bodies)."""
+    from deeptutor.learning.course_draft import CourseDraft, DraftError
+
+    _validate_book_id(path_id)
+    try:
+        return await asyncio.to_thread(CourseDraft.get_version, LearningStore(), path_id, version)
+    except DraftError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from None
 
 
 @router.get("/topics/{path_id}/review-settings")
@@ -879,6 +1216,27 @@ async def update_path_review_strategy(path_id: str, body: PathReviewStrategyRequ
     return await asyncio.to_thread(_topic_payload, LearningStore(), path_id)
 
 
+def _keep_omitted_node_settings(
+    progress: LearningProgress, inputs: list[ModuleInput], modules: list[LearningModule]
+) -> None:
+    """A kept module keeps its pass threshold unless the edit
+    sends one."""
+    old_modules = {module.id: module for module in progress.modules}
+    old_points = {kp.id: kp for module in progress.modules for kp in module.knowledge_points}
+    for module_input, module in zip(inputs, modules, strict=False):
+        old = old_modules.get(module.id)
+        if old is not None and "pass_threshold" not in module_input.model_fields_set:
+            module.pass_threshold = old.pass_threshold
+        for point in module.knowledge_points:
+            previous = old_points.get(point.id)
+            if previous is not None:
+                # An edit that omits the structure fields keeps the node's stored ones.
+                point.kind = point.kind or previous.kind
+                point.weight = point.weight or previous.weight
+                # The edit body may not carry the learning objective; a kept node keeps it.
+                point.learning_objective = point.learning_objective or previous.learning_objective
+
+
 @router.put("/topics/{path_id}/map")
 async def edit_topic_map(path_id: str, body: EditTopicMapRequest):
     _validate_book_id(path_id)
@@ -887,11 +1245,17 @@ async def edit_topic_map(path_id: str, body: EditTopicMapRequest):
         materialize_modules,
     )
 
+    saved_version = 0
     async with _exclusive_path_mutation(path_id):
         store = LearningStore()
         progress = await asyncio.to_thread(store.load, path_id)
         if progress is None:
             raise HTTPException(status_code=404, detail="Mastery topic not found")
+        if body.base_revision is not None and body.base_revision != progress.version:
+            raise HTTPException(
+                status_code=409,
+                detail="The outline changed since it was loaded; reload it and edit again.",
+            )
         existing_module_ids = {module.id for module in progress.modules}
         existing_objective_ids = {
             point.id for module in progress.modules for point in module.knowledge_points
@@ -910,16 +1274,44 @@ async def edit_topic_map(path_id: str, body: EditTopicMapRequest):
             )
         except TopicGenerationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+        _keep_omitted_node_settings(progress, body.modules, modules)
+        await OutlineClassifier().fill(modules)
         try:
-            await asyncio.to_thread(
-                LearningService(store).replace_modules_for_path,
-                path_id,
-                modules,
-                event_type="topic.map_edited",
-                relation_refs=_relation_refs(body.modules, modules),
-            )
+            if body.edit_summary.strip():
+                # A save from the draft page writes the map and the learner's version
+                # in ONE transaction, so a failure can never leave the outline saved without its
+                # history row. An unchanged draft records no version (and so no notice).
+                _progress, saved_version = await asyncio.to_thread(
+                    LearningService(store).replace_modules_and_record_version,
+                    path_id,
+                    modules,
+                    author="user",
+                    summary=body.edit_summary.strip(),
+                    event_type="topic.map_edited",
+                    relation_refs=_relation_refs(body.modules, modules),
+                    identity_mode="learner",
+                )
+            else:
+                await asyncio.to_thread(
+                    LearningService(store).replace_modules_for_path,
+                    path_id,
+                    modules,
+                    event_type="topic.map_edited",
+                    relation_refs=_relation_refs(body.modules, modules),
+                    # A learner's direct edit keeps the id of every node it
+                    # keeps (renamed or moved); only new nodes get new ids.
+                    identity_mode="learner",
+                )
         except ObjectiveRelationError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if saved_version and body.session_id.strip():
+        await _append_draft_notice(
+            body.session_id.strip(),
+            notice="draft_edit_summary",
+            content=body.edit_summary.strip(),
+            path_id=path_id,
+            version=saved_version,
+        )
     return await asyncio.to_thread(_topic_payload, LearningStore(), path_id)
 
 
@@ -1001,35 +1393,28 @@ async def set_session_mode(path_id: str, session_id: str, body: SetSessionModeRe
     if refusal:
         raise HTTPException(status_code=409, detail=refusal)
 
-    from deeptutor.services.session import get_session_store
+    from deeptutor.services.session.ports import (
+        SessionPreferences,
+        session_commands,
+        session_reader,
+    )
 
-    session_store = get_session_store()
+    session_store = session_reader()
     if await session_store.get_session(session_id) is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    await session_store.update_session_preferences(session_id, {"mastery_session_mode": requested})
+    await session_commands().update_preferences(
+        session_id, SessionPreferences({"mastery_session_mode": requested})
+    )
     return {"session_id": session_id, "mode": normalize_mode(requested)}
-
-
-@router.get("/topics/{path_id}/ask-hint")
-async def get_topic_ask_hint(path_id: str, session_id: str = ""):
-    """One question the learner could ask here, for the composer placeholder.
-
-    Written by the task model, never blocking: an empty ``hint`` means the
-    composer keeps the static placeholder it has always had.
-    """
-    _validate_book_id(path_id)
-    from deeptutor.services.mastery_hints import get_ask_hint
-
-    return await get_ask_hint(path_id, session_id)
 
 
 @ws_router.websocket("/mastery-paths")
 async def mastery_topic_websocket(ws: WebSocket) -> None:
     """Subscribe to one living topic with durable revision replay."""
 
+    from deeptutor.access.account import reset_current_user
     from deeptutor.api.routers.auth import ws_auth_failed, ws_require_auth
     from deeptutor.learning.event_hub import mastery_topic_event_hub
-    from deeptutor.multi_user.context import reset_current_user
 
     user_token = await ws_require_auth(ws)
     if user_token is ws_auth_failed:
@@ -1139,9 +1524,10 @@ async def mastery_topic_websocket(ws: WebSocket) -> None:
 
 
 @router.get("/progress")
-async def list_all_progress():
+async def list_all_progress(include_archived: bool = False):
     service = get_learning_service()
-    return await asyncio.to_thread(service.list_progress)
+    # Archived courses' default paths are hidden unless asked for; their data stays.
+    return await asyncio.to_thread(service.list_progress, include_archived=include_archived)
 
 
 @router.get("/progress/{book_id}")
@@ -1301,6 +1687,7 @@ async def init_modules(book_id: str, body: InitModulesRequest):
     _validate_book_id(book_id)
     modules = _parse_modules(_module_payloads(body.modules))
     _validate_runnable_modules(modules)
+    await OutlineClassifier().fill(modules)
     async with _exclusive_path_mutation(book_id):
         service = get_learning_service()
         progress = await asyncio.to_thread(service.replace_modules_for_path, book_id, modules)
@@ -1335,6 +1722,7 @@ async def import_from_book(book_id: str, body: ImportFromBookRequest):
             )
         )
     _validate_runnable_modules(modules)
+    await OutlineClassifier().fill(modules)
     async with _exclusive_path_mutation(book_id):
         service = get_learning_service()
         progress = await asyncio.to_thread(service.replace_modules_for_path, book_id, modules)
@@ -1372,6 +1760,19 @@ async def delete_progress(book_id: str):
     store = LearningStore()
     if not await asyncio.to_thread(store.exists, book_id):
         raise HTTPException(status_code=404, detail="Progress not found")
+    from deeptutor.learning.course_store import CourseStore
+
+    course = await asyncio.to_thread(CourseStore(store).course_for_path, book_id)
+    if course is not None:
+        # A course owns exactly one default path for its whole life.
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "course_path_protected",
+                "message": "This path belongs to a course and cannot be deleted.",
+                "course_id": course.course_id,
+            },
+        )
     async with _exclusive_path_mutation(book_id):
         await asyncio.to_thread(store.delete, book_id)
     return {"status": "ok"}
@@ -1390,7 +1791,7 @@ async def skip_pending_question(book_id: str):
         raise HTTPException(status_code=404, detail="Progress not found")
     async with _exclusive_path_mutation(book_id):
         progress, skipped = await asyncio.to_thread(
-            LearningService(store).abandon_active_question, book_id
+            LearningService(store).skip_active_question, book_id
         )
     return {"status": "ok", "skipped": skipped, "path_revision": progress.version}
 
@@ -1404,123 +1805,3 @@ async def redo_progress(book_id: str):
     async with _exclusive_path_mutation(book_id):
         progress = await asyncio.to_thread(LearningService(store).reset_path, book_id)
     return {"status": "ok", "path_revision": progress.version}
-
-
-class NotebookRecordInput(BaseModel):
-    id: str
-    type: str = "note"
-    title: str = ""
-    output: str = ""
-
-
-class GenerateFromNotebookRequest(BaseModel):
-    notebook_id: str
-    records: list[NotebookRecordInput]
-
-
-class GenerateFromReadingRequest(BaseModel):
-    workspace_id: str
-    material_ids: list[str] = Field(default_factory=list, max_length=20)
-
-
-@router.post("/progress/{book_id}/generate-from-notebook")
-async def generate_from_notebook(book_id: str, body: GenerateFromNotebookRequest):
-    _validate_book_id(book_id)
-    if not body.records:
-        raise HTTPException(status_code=400, detail="No records provided")
-
-    records_data = [
-        {
-            "type": html.escape(r.type[:50], quote=False),
-            "title": html.escape(r.title[:200], quote=False),
-            "output": html.escape(r.output[:500], quote=False),
-        }
-        for r in body.records[:20]
-    ]
-    records_json = json.dumps(records_data, ensure_ascii=False)
-    from deeptutor.services.llm import complete
-
-    language = get_response_language()
-    system_prompt, prompt = learning_prompts.notebook_generation_prompts(language, records_json)
-    response = await complete(prompt=prompt, system_prompt=system_prompt)
-    # LLMs commonly fence/slightly-malform JSON; use the shared fence-stripping
-    # repair parser instead of bare json.loads so the common case isn't a 502.
-    data = parse_json_response(response, fallback=None)
-    if not isinstance(data, dict):
-        raise HTTPException(status_code=502, detail="LLM returned invalid JSON")
-
-    modules_raw = data.get("modules", [])
-    if not isinstance(modules_raw, list):
-        raise HTTPException(
-            status_code=502, detail="LLM returned invalid structure: modules is not a list"
-        )
-    _ALLOWED_KP_TYPES = {"memory", "concept", "procedure", "design"}
-    modules = []
-    for i, m in enumerate(modules_raw):
-        if not isinstance(m, dict) or "name" not in m:
-            continue
-        fallback_name = learning_prompts.default_module_name(language, i + 1)
-        module_name = str(m.get("name") or fallback_name).strip()[:200] or fallback_name
-        kps = []
-        for j, kp in enumerate(m.get("knowledge_points", [])):
-            if not isinstance(kp, dict) or "name" not in kp:
-                continue
-            kp_name = str(kp["name"]).strip()[:200]
-            if len(kp_name) < 2:
-                continue
-            kp_type = str(kp.get("type", "concept")).strip()
-            if kp_type not in _ALLOWED_KP_TYPES:
-                kp_type = "concept"
-            kps.append(
-                KnowledgePoint(
-                    id=f"{book_id}_nb{i}_kp{j}",
-                    name=kp_name,
-                    type=KnowledgeType(kp_type),
-                    module_id=f"{book_id}_nb{i}",
-                )
-            )
-        modules.append(
-            LearningModule(
-                id=f"{book_id}_nb{i}",
-                name=module_name,
-                order=i,
-                pass_threshold=0.7,
-                knowledge_points=kps,
-            )
-        )
-    _validate_runnable_modules(modules, status_code=502)
-    async with _exclusive_path_mutation(book_id):
-        service = get_learning_service()
-        progress = await asyncio.to_thread(service.replace_modules_for_path, book_id, modules)
-    return {
-        "status": "ok",
-        "module_count": len(modules),
-        "modules": [m.model_dump() for m in modules],
-        "path_revision": progress.version,
-    }
-
-
-@router.post("/progress/{book_id}/generate-from-reading")
-async def generate_from_reading(book_id: str, body: GenerateFromReadingRequest):
-    """Create a mastery curriculum from a private reading workspace."""
-    from deeptutor.reading.knowledge_capture import mastery_source_records
-
-    try:
-        records = await asyncio.to_thread(
-            mastery_source_records,
-            body.workspace_id,
-            material_ids=body.material_ids,
-        )
-    except Exception as exc:
-        from deeptutor.reading import ReadingError
-
-        if isinstance(exc, ReadingError):
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        raise
-    return await generate_from_notebook(
-        book_id,
-        GenerateFromNotebookRequest(
-            notebook_id=f"reading:{body.workspace_id}",
-            records=[NotebookRecordInput(**record) for record in records],
-        ),
-    )

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for reaching a mastery topic from an ordinary chat.
 
 The navigation layer (:mod:`deeptutor.learning.navigation`) and the four
@@ -35,6 +36,9 @@ from deeptutor.tools.mastery_nav import (
 
 def _store_init_factory(root: Path):
     def _init(self, root_arg=None):  # mirrors LearningStore.__init__
+        from tests.account_fixtures import current_learning_scope
+
+        self._scope = current_learning_scope()
         self._root = Path(root) / "learning"
         self._root.mkdir(parents=True, exist_ok=True)
 
@@ -52,6 +56,10 @@ def session_store(tmp_path, monkeypatch) -> SQLiteSessionStore:
     store = SQLiteSessionStore(db_path=tmp_path / "chat.db")
     monkeypatch.setattr("deeptutor.services.session.get_session_store", lambda: store)
     monkeypatch.setattr("deeptutor.services.session.get_sqlite_session_store", lambda: store)
+    from deeptutor.services.session.ports import adapt_session_store
+
+    monkeypatch.setattr("deeptutor.services.session.ports.session_reader",
+                        lambda: adapt_session_store(store).reader)
     return store
 
 

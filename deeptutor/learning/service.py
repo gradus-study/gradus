@@ -1,14 +1,19 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager
 import logging
+import posixpath
+import re
 import time
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 import uuid
 
+from deeptutor.learning.elo import EloConfig, EloMastery
 from deeptutor.learning.grading import classify_error, grade_answer
-from deeptutor.learning.mastery import compute_mastery
 from deeptutor.learning.models import (
-    DeferredObjective,
     ErrorRecord,
     InteractionStatus,
     KnowledgePoint,
@@ -32,10 +37,89 @@ from deeptutor.learning.objective_relations import (
     resolve_relation_refs,
     validate_objective_relations,
 )
-from deeptutor.learning.storage import LearningStore
+from deeptutor.learning.point_learning import PointLearningRecordPage, PointLearningState
+from deeptutor.learning.session_cleanup import AcademicSessionCleanup
+from deeptutor.learning.storage import LearningStore, LearningTransaction
+from deeptutor.services.session.events import SessionEventSubscriptions, SessionScope
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
+    from deeptutor.learning.course_models import Course
     from deeptutor.learning.scheduler import SpacedRepetitionScheduler
+    from deeptutor.learning.turn_operations import AcademicTurnService
+
+
+def session_deletion_consumer(scope: SessionScope) -> AcademicSessionCleanup:
+    """Bind deletion cleanup to the current explicitly authorized academic scope.
+
+    Raises:
+        ValueError: The supplied account/workspace differs from the caller's scope.
+    """
+    from deeptutor.access.account import current_principal
+    from deeptutor.learning import storage
+    from deeptutor.services.workspace.context import current_workspace_id
+
+    if scope != SessionScope(current_principal().user_id, current_workspace_id()):
+        raise ValueError("Foreign academic deletion scope")
+    store = storage.LearningStore()
+    return AcademicSessionCleanup(scope, lambda: store)
+
+
+def academic_turn_hooks(
+    scope: SessionScope, registry: SessionEventSubscriptions, *, sessions=None, runtime=None
+) -> AcademicTurnService:
+    """Construct the academic turn operations for an authorized account/workspace."""
+    from deeptutor.access.account import capture_user_context, current_principal
+    from deeptutor.learning.turn_operations import AcademicTurnService
+    from deeptutor.services.workspace.context import (
+        current_workspace_id,
+        get_workspace_scope,
+        workspace_context,
+    )
+
+    if scope != SessionScope(current_principal().user_id, current_workspace_id()):
+        raise ValueError("Foreign academic turn scope")
+    user_context = capture_user_context()
+    workspace = get_workspace_scope()
+
+    def application():
+        with user_context(), workspace_context(workspace):
+            return LearningStore()._application
+
+    hooks = AcademicTurnService(scope, registry, application)
+    from deeptutor.learning.turn_adapter import LearningTurnAdapter
+    from deeptutor.services.session.ports import session_reader
+
+    grade, skip = card_execution_tools()
+    hooks.execution = LearningTurnAdapter(sessions or session_reader(), runtime, grade, skip)
+    return hooks
+
+
+def card_execution_tools():
+    """Compose existing mastery tool operations for academic card execution."""
+    from deeptutor.capabilities.mastery.tools import MasteryGradeTool, MasterySkipQuestionTool
+
+    return MasteryGradeTool().execute, MasterySkipQuestionTool().execute
+
+
+def empty_course_block():
+    """Return the existing unbound course wire value for failed admission."""
+    from deeptutor.learning.course_models import CourseWireBlock
+
+    return CourseWireBlock.none()
+
+
+def course_session_metadata(block):
+    """Project committed course facts to the existing session metadata event."""
+    from deeptutor.learning.course_models import CourseWireBlock
+
+    return CourseWireBlock.session_meta(block)
+
+
+def abandon_turn_cards(session_id: str, turn_ids: list[str]) -> list[str]:
+    """Compatibility cleanup for callers outside durable turn admission."""
+    return LearningStore().abandon_session_interactions(session_id, turn_ids)
 
 
 # Long enough for a course title, short enough that a list row stays a row.
@@ -56,6 +140,14 @@ _LEARNER_PROFILE_FIELDS: tuple[str, ...] = (
 )
 
 
+async def _settle_jobs(jobs) -> None:
+    """Cancel unfinished jobs and retrieve every result so no future is left with an unretrieved exception."""
+    for job in jobs:
+        if not job.done():
+            job.cancel()
+    await asyncio.gather(*jobs, return_exceptions=True)
+
+
 def _source_page_key(source: dict) -> tuple | None:
     """Conservative physical-page identity, shared by native visual/lesson refs."""
     ref = source.get("source_ref") or source.get("ref") or source
@@ -70,7 +162,13 @@ def _source_page_key(source: dict) -> tuple | None:
     if not kb or not document or not digest or type(page) is not int or page < 0:
         return None
     # Crops do not establish that a nearby printed answer was absent.
-    return kb, document, digest, page
+    document_key = str(document or "").strip().replace("\\", "/")
+    if not kb or not document_key or type(page) is not int or page < 0:
+        return None
+    normalized = posixpath.normpath(document_key).lstrip("/")
+    if normalized in {"", "."}:
+        return None
+    return str(kb), normalized, str(digest or ""), page
 
 
 def _question_source_pages(question: PendingQuestion) -> set[tuple]:
@@ -79,11 +177,7 @@ def _question_source_pages(question: PendingQuestion) -> set[tuple]:
     if citations:
         indices = {row.get("index") for row in citations}
         sources = [row for index, row in enumerate(sources) if index in indices]
-    return {
-        key
-        for source in [*sources, *question.visual_context.get("sources", [])]
-        if (key := _source_page_key(source)) is not None
-    }
+    return {key for source in sources if (key := _source_page_key(source)) is not None}
 
 
 def _apply_source_assistance(progress: LearningProgress, question: PendingQuestion) -> None:
@@ -111,8 +205,39 @@ def _apply_source_assistance(progress: LearningProgress, question: PendingQuesti
         question.assistance_used = True
 
 
+def _apply_answer_shown(tx: Any, question: PendingQuestion, *, user_id: str | None = None) -> None:
+    """A bank item whose answer the tutor already showed this learner is never a first independent attempt.
+
+    The ``answer_shown`` exposures live in the same
+    per-user store (``tm_answer_exposures``, never voided), read inside the grading transaction. Setting
+    ``assistance_used`` makes ``_apply_grade`` record the attempt as not independent, so ``calculate_mastery``
+    never counts it. A ``chapter_answers_seen`` exposure does not change grading. ``user_id`` defaults to the
+    current user, the identity ingest records (``LearningIngestBuffer.request``), as ``record_attempts`` does.
+    """
+    if any(
+        r["kp_id"] == question.knowledge_point_id
+        and r["entry_type"] == "teaching_turn"
+        and r["delivered_at"] is not None
+        and r["delivered_at"] > question.created_at
+        for r in tx.progress._point_records
+    ):
+        question.assistance_used = True
+    exercise_id = str(question.provenance.get("exercise_id") or "")
+    if not exercise_id or question.assistance_used:
+        return
+    from deeptutor.learning.learning_data import LearningDataStore
+
+    if user_id is None:
+        from deeptutor.access.account import get_current_user
+
+        user_id = str(getattr(get_current_user(), "id", "") or "")
+    if exercise_id in LearningDataStore.answer_shown_exercise_ids(tx._conn, user_id=user_id):
+        question.assistance_used = True
+
+
 def _question_independent(question: PendingQuestion) -> bool:
-    return not (question.assistance_used or question.visual_context.get("hints_used"))
+    # Practice-only questions are answered and fed back, never credited.
+    return not (question.assistance_used or question.provenance.get("practice_only"))
 
 
 def _objective_fingerprint(kp: KnowledgePoint) -> tuple[str, str]:
@@ -141,7 +266,7 @@ def _reserved_objective_ids(progress: LearningProgress) -> set[str]:
     ids.update(progress.feynman_retries)
     ids.update(progress.feynman_explanations)
     ids.update(progress.deferred_objectives)
-    ids.update(progress.explained_objectives)
+    ids.update(r["kp_id"] for r in progress._point_records)
     ids.update(attempt.knowledge_point_id for attempt in progress.quiz_attempts)
     ids.update(record.knowledge_point_id for record in progress.error_records)
     ids.update(task.knowledge_point_id for task in progress.review_queue)
@@ -232,9 +357,49 @@ def _update_quiz_evidence_for_attempts(
             continue
         attempt = unmatched.pop(match_index)
         event.result = attempt.result or ("correct" if attempt.is_correct else "incorrect")
-        event.quality = {"correct": 1.0, "partial": 0.5, "incorrect": 0.0}[event.result]
+        # A repaired partial attempt keeps the grader's fraction; older rows
+        # that only recorded ``partial`` keep the legacy 0.5 credit.
+        event.quality = (
+            float(attempt.mastery_estimate or 0.0)
+            if event.result == "partial" and 0.0 < float(attempt.mastery_estimate or 0.0) <= 1.0
+            else {"correct": 1.0, "partial": 0.5, "incorrect": 0.0}[event.result]
+        )
         if event.hints_used and attempt.is_correct:
             event.quality = min(event.quality, 0.6)
+
+
+def _assign_learner_identities(
+    progress: LearningProgress, modules: list[LearningModule]
+) -> dict[str, list[str] | str]:
+    """Identity for a learner's direct outline edit.
+
+    The learner edits the nodes they see, so an existing id they send back keeps naming that node
+    when it is renamed or moved (progress and objective relations refer to it). A changed knowledge
+    type is a different objective and gets a new id; a node without a known id is new.
+    """
+    old_by_id = {kp.id: kp for module in progress.modules for kp in module.knowledge_points}
+    reserved = _reserved_objective_ids(progress)
+    preserved: list[str] = []
+    minted: list[str] = []
+    used: set[str] = set()
+    for module in modules:
+        for kp in module.knowledge_points:
+            old = old_by_id.get(kp.id)
+            if old is not None and kp.id not in used and old.type == kp.type:
+                preserved.append(kp.id)
+            else:
+                kp.id = _new_objective_id(module.id, reserved)
+                minted.append(kp.id)
+            used.add(kp.id)
+            reserved.add(kp.id)
+            kp.module_id = module.id
+    new_ids = {kp.id for module in modules for kp in module.knowledge_points}
+    return {
+        "mode": "learner",
+        "preserved": preserved,
+        "minted": minted,
+        "dropped": sorted(set(old_by_id) - new_ids),
+    }
 
 
 def assign_objective_identities(
@@ -249,6 +414,8 @@ def assign_objective_identities(
     unique in both maps. ``explicit`` (targeted revise / topic edits) keeps
     caller-supplied IDs unless the same ID now names different content.
     """
+    if identity_mode == "learner":
+        return _assign_learner_identities(progress, modules)
     mode = "semantic" if identity_mode == "semantic" else "explicit"
     old_points = [kp for module in progress.modules for kp in module.knowledge_points]
     old_by_id = {kp.id: kp for kp in old_points}
@@ -314,6 +481,18 @@ class NoPendingInteractionError(MasteryInteractionError):
     """Raised when grading or resuming without an outstanding question."""
 
 
+class ForeignSessionInteractionError(MasteryInteractionError):
+    """Raised when a chat answers a card that was posed in another chat."""
+
+    def __init__(self, interaction_id: str, owner_session_id: str) -> None:
+        self.interaction_id = interaction_id
+        self.owner_session_id = owner_session_id
+        super().__init__(
+            f"Question {interaction_id!r} belongs to another conversation and cannot be "
+            "answered here; ask for a new question"
+        )
+
+
 class StaleInteractionError(MasteryInteractionError):
     """Raised when a caller submits an answer for a superseded question."""
 
@@ -325,9 +504,288 @@ class StaleInteractionError(MasteryInteractionError):
         )
 
 
+class AcademicImportProbe(Protocol):
+    def alias_matches(self, key: str) -> list[dict[str, Any]]: ...
+
+    def active_courses_with_aliases(self) -> list[dict[str, Any]]: ...
+
+    def imported_path_state(
+        self, path_id: str, event_type: str
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]: ...
+
+
 class LearningService:
+    @staticmethod
+    def reset_scope(user_id: str, workspace_id: str) -> None:
+        """Invalidate only this account's academic schema cache after writers quiesce."""
+        from deeptutor.access.account import current_principal
+        from deeptutor.learning.db import _initialized_db_paths, _schema_lock
+        from deeptutor.services.path_service import get_path_service
+        from deeptutor.services.workspace.context import workspace_context
+
+        if current_principal().user_id != user_id:
+            raise ValueError("Foreign academic cache scope")
+        with workspace_context(workspace_id):
+            path = (
+                get_path_service().get_workspace_dir() / "learning" / "mastery" / "mastery.sqlite3"
+            ).resolve()
+        with _schema_lock:
+            _initialized_db_paths.discard(path)
+
     def __init__(self, store: LearningStore | None = None) -> None:
         self._store = store or LearningStore()
+        self._elo = EloMastery()
+
+    @property
+    def _point_scope(self) -> tuple[str, str]:
+        return self._store.scope.user_id, self._store.scope.workspace_id
+
+    @classmethod
+    def for_point_learning_reads(cls) -> LearningService:
+        from deeptutor.services.path_service import get_path_service
+
+        store = LearningStore(
+            get_path_service().get_workspace_dir() / "learning" / "mastery", initialize=False
+        )
+        return cls(store)
+
+    def read_point_learning_states(
+        self, course_id: str, kp_ids: list[str]
+    ) -> dict[str, PointLearningState]:
+        from deeptutor.learning.point_learning import PointLearningState
+
+        if (
+            not isinstance(kp_ids, list)
+            or len(kp_ids) > 100
+            or any(not isinstance(k, str) for k in kp_ids)
+        ):
+            raise ValueError("Use at most 100 exact point IDs")
+        progress, _ = self._store._application.read_point_records(
+            course_id, kp_ids, user_id=self._point_scope[0], workspace_id=self._point_scope[1]
+        )
+        states = progress.point_learning_states
+        return {
+            kp: PointLearningState(
+                course_id,
+                kp,
+                progress.version,
+                state := states[kp],
+                state in ("taught", "taught_qa"),
+            )
+            for kp in kp_ids
+        }
+
+    def all_courses(self) -> list[Course]:
+        """Every course of the student, archived ones included."""
+        return self._store._application.list_courses(status="")
+
+    def conversation_course_id(self, session_id: str, path_id: str = "") -> str:
+        """The course a conversation is bound to, else the one of ``path_id``, else ``""``.
+
+        Reading only: a conversation without a course stays without one.
+        """
+        application = self._store._application
+        binding = application.open_binding(session_id) if session_id else None
+        if binding is not None and binding.course_id:
+            return str(binding.course_id)
+        course = application.course_for_path(path_id) if path_id else None
+        return course.course_id if course is not None else ""
+
+    def read_course_record(self, course_id: str) -> tuple[LearningProgress, list[dict[str, Any]]]:
+        """The outline and every point entry of a course from one read, oldest first.
+
+        Entries whose point a later outline dropped are included. Raises
+        ``PointLearningUnavailable`` when the record cannot be read.
+        """
+        return self._store._application.read_point_records(
+            course_id, [], user_id=self._point_scope[0], workspace_id=self._point_scope[1]
+        )
+
+    def read_point_learning_record(
+        self, course_id: str, kp_id: str, *, before: str | None = None, limit: int = 20
+    ) -> PointLearningRecordPage:
+        import base64
+        import json
+
+        from deeptutor.learning.point_learning import (
+            PointLearningPageExpired,
+            PointLearningRecordPage,
+        )
+
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("limit must be an integer in 1..100")
+        progress, records = self._store._application.read_point_records(
+            course_id, [kp_id], user_id=self._point_scope[0], workspace_id=self._point_scope[1]
+        )
+        rows = [r for r in records if r["kp_id"] == kp_id]
+        state = progress.point_learning_states[kp_id]
+        identity = [*self._point_scope, course_id, kp_id, progress.version]
+        if before is not None:
+            try:
+                token = json.loads(base64.urlsafe_b64decode(before))
+                if token[:5] != identity or len(token) != 7:
+                    raise ValueError()
+                rows = [r for r in rows if (r["occurred_at"], r["id"]) < tuple(token[5:])]
+            except (ValueError, TypeError) as exc:
+                raise PointLearningPageExpired("Refresh the point learning record") from exc
+        page = rows[-limit:]
+        token = None
+        if len(rows) > limit:
+            token = base64.urlsafe_b64encode(
+                json.dumps([*identity, page[0]["occurred_at"], page[0]["id"]]).encode()
+            ).decode()
+        return PointLearningRecordPage(
+            course_id,
+            kp_id,
+            progress.version,
+            state,
+            state in ("taught", "taught_qa"),
+            tuple(page),
+            token,
+        )
+
+    #: Graded answer results that ``dt.learning_record.v1`` can state; other answers are not listed.
+    _RECORD_RESULTS = frozenset({"correct", "incorrect", "partial"})
+
+    def turn_point_learning_record(
+        self, session_id: str, turn_id: str, kp_id: str, *, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """知识点学习记录 of ``kp_id`` in the course of one recorded turn, newest first.
+
+        Entries are ``explanation_turn`` (the tutor's reported turn facts) and ``attempt`` (a graded
+        answer: question id, result and whether it was scored). An attempt is scored when the answer
+        was independent and final, the grader did not mark it uncounted, and it was not voided. Raises
+        ``PointLearningUnavailable`` when the turn has no course or the point is not in its outline;
+        reading writes nothing.
+        """
+        from deeptutor.learning.point_learning import PointLearningUnavailable
+
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("limit must be an integer in 1..50")
+        course_id = self._store._application.turn_course_id(session_id, turn_id)
+        if not course_id:
+            raise PointLearningUnavailable("Turn has no course")
+        entries: list[dict[str, Any]] = []
+        before = None
+        with self._store._application.point_record_pages(
+            course_id,
+            kp_id,
+            user_id=self._point_scope[0],
+            workspace_id=self._point_scope[1],
+        ) as (progress, read_page):
+            while len(entries) < limit:
+                records = read_page(before, limit)
+                if not records:
+                    break
+                for record in records:
+                    entry = self._record_entry(progress.book_id, record)
+                    if entry is not None:
+                        entries.append(entry)
+                        if len(entries) >= limit:
+                            break
+                last = records[-1]
+                before = (float(last["occurred_at"]), int(last["id"]))
+                if len(records) < limit:
+                    break
+        return entries
+
+    def _record_entry(self, path_id: str, record: dict[str, Any]) -> dict[str, Any] | None:
+        base = {
+            "turn_id": str(record["turn_id"]),
+            "session_id": str(record["session_id"]),
+            "at": float(record["occurred_at"]),
+        }
+        if record["entry_type"] == "teaching_turn":
+            return {
+                "kind": "explanation_turn",
+                **base,
+                "relation": str(record["relation"]),
+                "coverage": str(record["coverage"]),
+                "learner_said": str(record["learner_said"]),
+                "taught": str(record["taught"]),
+            }
+        if record["entry_type"] != "answer":
+            return None
+        interaction = self._store.get_interaction(path_id, str(record["answer_ref"] or ""))
+        if interaction is None:
+            return None
+        result = interaction.result or {}
+        verdict = result.get("result")
+        if verdict not in self._RECORD_RESULTS:
+            is_correct = result.get("is_correct")
+            verdict = None if is_correct is None else ("correct" if is_correct else "incorrect")
+        if verdict is None:
+            return None
+        return {
+            "kind": "attempt",
+            **base,
+            "question_id": interaction.question.question_id,
+            "result": verdict,
+            # A voided attempt (invalid question or key) stays listed as a fact but never counts.
+            "scored": not result.get("voided")
+            and bool(result.get("independent"))
+            and result.get("final", True) is not False
+            and result.get("counted", True) is not False,
+        }
+
+    @classmethod
+    def for_database(cls, path: Path, *, scope: SessionScope | None = None) -> LearningService:
+        from deeptutor.learning.db import LearningDatabase
+
+        store = LearningStore(path.parent, initialize=False, scope=scope)
+        store._database = LearningDatabase.for_path(path)
+        return cls(store)
+
+    def session_map(self) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        return self._store._application.session_map()
+
+    @staticmethod
+    def session_map_on_connection(connection: Any) -> tuple[list[dict[str, Any]], dict[str, str]]:
+        """Compatibility for the existing connection-bound sidebar projection."""
+        from deeptutor.learning.course_repository import CourseRepository
+
+        return CourseRepository(connection).session_map()
+
+    def evidence_timestamps(self, start: float, end: float) -> list[float]:
+        return self._store._application.evidence_timestamps(start, end)
+
+    def notation_items(self, course_id: str, limit: int) -> list[dict[str, Any]]:
+        return self._store._application.notation_items(course_id, limit)
+
+    def seen_exercises(
+        self, *, path_id: str = "", user_id: str = ""
+    ) -> tuple[set[str], set[tuple[str, str]]]:
+        return self._store._application.seen_exercises(path_id=path_id, user_id=user_id)
+
+    def dependency_references(self) -> tuple[set[str], list[tuple[str, str]]]:
+        return self._store._application.dependency_references()
+
+    def alias_matches(
+        self, key: str, *, discipline: str | None = None, read_only: bool = False
+    ) -> list[dict[str, Any]]:
+        return self._store._application.alias_matches(
+            key, discipline=discipline, read_only=read_only
+        )
+
+    def has_alias(self, key: str, *, discipline: str, read_only: bool = False) -> bool:
+        return self._store._application.has_alias(key, discipline=discipline, read_only=read_only)
+
+    @contextmanager
+    def import_probe(self) -> Iterator[AcademicImportProbe]:
+        """Keep import reads on one connection, opened before the caller handles SQL errors."""
+        with self._store._application.import_probe() as probe:
+            yield probe
+
+    def active_courses_with_aliases(self) -> list[dict[str, Any]]:
+        return self._store._application.active_courses_with_aliases()
+
+    def imported_path_state(
+        self, path_id: str, event_type: str
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        return self._store._application.imported_path_state(path_id, event_type)
+
+    def rebind_workspace_urls(self, target_id: str) -> None:
+        self._store._application.rebind_workspace_urls(target_id)
 
     @property
     def store(self) -> LearningStore:
@@ -398,6 +856,12 @@ class LearningService:
         for key in list(progress.mastery_levels.keys()):
             if key not in new_kp_ids:
                 del progress.mastery_levels[key]
+        for key in list(progress.theta_seed.keys()):
+            if key not in new_kp_ids:
+                del progress.theta_seed[key]
+        for key in list(progress.mastery_theta.keys()):
+            if key not in new_kp_ids:
+                del progress.mastery_theta[key]
         for key in list(progress.knowledge_types.keys()):
             if key not in new_kp_ids:
                 del progress.knowledge_types[key]
@@ -413,9 +877,6 @@ class LearningService:
         for key in list(progress.deferred_objectives.keys()):
             if key not in new_kp_ids:
                 del progress.deferred_objectives[key]
-        for key in list(progress.explained_objectives):
-            if key not in new_kp_ids:
-                del progress.explained_objectives[key]
         progress.error_records = [
             r for r in progress.error_records if r.knowledge_point_id in new_kp_ids
         ]
@@ -450,20 +911,53 @@ class LearningService:
         progress.current_stage = next_stage
         progress.updated_at = time.time()
 
-    def switch_module(self, progress: LearningProgress, module_id: str) -> bool:
-        """Point the session at ``module_id`` and reset it to that module's
-        first teaching stage (EXPLAIN). Mutates ``progress`` in place and returns
-        whether the module exists. The caller is responsible for persisting
-        (``save``) — typically *after* cancelling any in-flight turn so the
-        turn's teardown cannot overwrite the switch with stale progress.
-        """
-        found = any(m.id == module_id for m in progress.modules)
-        if found:
-            progress.current_module_id = module_id
-            progress.current_kp_index = 0
-            progress.current_stage = LearningStage.EXPLAIN
-            progress.updated_at = time.time()
-        return found
+    def navigate_objective(
+        self,
+        book_id: str,
+        kp_id: str,
+        *,
+        navigation: str = "jump",
+        session_id: str,
+        turn_id: str,
+    ) -> LearningProgress:
+        """Record a next/jump fact on the student's current course turn."""
+
+        def navigate(tx):
+            self._store._application.record_point_navigation(
+                tx,
+                kp_id=kp_id,
+                navigation=navigation,
+                session_id=session_id,
+                turn_id=turn_id,
+            )
+
+        progress, _ = self._store.mutate(book_id, navigate)
+        return progress
+
+    def switch_module(
+        self,
+        progress: LearningProgress,
+        module_id: str,
+        *,
+        session_id: str = "",
+        turn_id: str = "",
+    ) -> bool:
+        """Select a module's first point through a navigation fact on the current turn."""
+        module = next((m for m in progress.modules if m.id == module_id), None)
+        if module is None or not module.knowledge_points:
+            return False
+        updated = self.navigate_objective(
+            progress.book_id,
+            module.knowledge_points[0].id,
+            session_id=session_id,
+            turn_id=turn_id,
+        )
+        progress._point_records = updated._point_records
+        progress.version = updated.version
+        from deeptutor.learning.turn_focus import TurnFocusProjection
+
+        TurnFocusProjection.project_cursor(progress)
+        return True
 
     def record_quiz_attempt(self, progress: LearningProgress, attempt: QuizAttempt) -> None:
         if not attempt.is_correct and attempt.error_type is not None:
@@ -520,17 +1014,212 @@ class LearningService:
         progress.updated_at = time.time()
 
     def calculate_mastery(self, progress: LearningProgress, kp_id: str) -> float:
-        """Mastery 0..1 for *kp_id* from its attempt history (policy in mastery.py)."""
-        correctness = [
-            0.5 if a.result == "partial" else a.is_correct
-            for a in progress.quiz_attempts
-            if a.knowledge_point_id == kp_id and not a.voided and a.independent
-        ]
-        return compute_mastery(correctness)
+        """Elo mastery 0..1 for *kp_id* from its counted attempts.
+
+        ``θ = seed + Σ elo_delta`` over counted attempts in append order. The
+        seed is written into ``theta_seed`` the first time the objective is
+        touched, so later recalculation cannot re-map legacy mastery. The 0..1
+        display value is the piecewise-linear projection of θ, which is what
+        ``policy.py``, the snapshot and the tutor thresholds keep reading.
+        """
+        theta = self._theta_for(progress, kp_id)
+        progress.mastery_theta[kp_id] = theta
+        return self._elo.theta_to_level01(theta)
 
     def update_mastery(self, progress: LearningProgress, kp_id: str, level: float) -> None:
         progress.mastery_levels[kp_id] = level
         progress.updated_at = time.time()
+
+    def current_theta(self, progress: LearningProgress, kp_id: str) -> float | None:
+        """The learner's current θ for *kp_id*, or ``None`` while the objective has no seed.
+
+        Read-only: unlike ``calculate_mastery`` it never seeds or writes, so callers that only need the rating
+        (picking a target difficulty) leave the aggregate untouched.
+        """
+        if progress.theta_seed.get(kp_id) is None:
+            return None
+        return self._theta_for(progress, kp_id)
+
+    def _theta_for(self, progress: LearningProgress, kp_id: str) -> float:
+        """Current θ, seeding legacy mastery exactly once per objective."""
+        seed = progress.theta_seed.get(kp_id)
+        if seed is None:
+            independent = [
+                attempt
+                for attempt in progress.quiz_attempts
+                if attempt.knowledge_point_id == kp_id
+                and not attempt.voided
+                and attempt.independent
+            ]
+            legacy_level = progress.mastery_levels.get(kp_id)
+            from deeptutor.learning.policy import QUALITATIVE_TYPES
+
+            if kp_id in progress.qualitative_mastery and (
+                progress.knowledge_types.get(kp_id) in QUALITATIVE_TYPES
+            ):
+                # A legacy qualitative pass wrote mastery_levels 1.0 without any
+                # graded evidence; it must not seed θ. Use independent quiz
+                # accuracy only (θ0 when there is none).
+                legacy_level = (
+                    sum(1 for attempt in independent if attempt.is_correct) / len(independent)
+                    if independent
+                    else None
+                )
+            seed = self._elo.legacy_theta(legacy_level, bool(independent))
+            progress.theta_seed[kp_id] = seed
+        return float(seed) + sum(
+            delta
+            for attempt in self.counted_attempts(progress.quiz_attempts, kp_id)
+            if (delta := attempt.elo_delta) is not None
+        )
+
+    @classmethod
+    def counted_attempts(cls, attempts: list[QuizAttempt], kp_id: str) -> list[QuizAttempt]:
+        """Attempts that may move θ: first independent, confident, non-voided per question.
+
+        The single definition of a scored attempt; the mastery snapshot reads it too.
+
+        The first attempt on a question claims it, assisted, low-confidence or
+        later voided, so a retry can never count in its place. A question is
+        claimed under both its ``question_id`` and its ``exercise_id`` (when
+        known); either one seen earlier makes a later attempt a retry.
+        """
+        seen_questions: set[str] = set()
+        counted: list[QuizAttempt] = []
+        for attempt in attempts:
+            if attempt.knowledge_point_id != kp_id:
+                continue
+            keys = cls._question_keys(attempt.question_id, attempt.exercise_id)
+            if keys & seen_questions:
+                seen_questions |= keys
+                continue
+            seen_questions |= keys
+            if attempt.voided or not attempt.independent:
+                continue
+            if attempt.ai_graded and (
+                attempt.grade_confidence is None
+                or attempt.grade_confidence < EloConfig.MIN_GRADE_CONFIDENCE
+            ):
+                continue
+            counted.append(attempt)
+        return counted
+
+    @staticmethod
+    def _question_keys(question_id: str, exercise_id: str | None) -> set[str]:
+        return {key for key in (question_id, exercise_id) if key}
+
+    @staticmethod
+    def _score_fraction_from_verdict(verdict: dict[str, Any] | None) -> float | None:
+        """The observed score fraction: JEV raw ``s`` when present, else result."""
+        if not verdict:
+            return None
+        judge = verdict.get("judge")
+        raw = verdict.get("s")
+        if not isinstance(raw, (int, float)) or isinstance(raw, bool):
+            raw = judge.get("s") if isinstance(judge, dict) else None
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            return max(0.0, min(1.0, float(raw)))
+        return {"correct": 1.0, "partial": 0.5, "incorrect": 0.0}.get(
+            str(verdict.get("result") or ""), 0.0
+        )
+
+    @staticmethod
+    def _is_ai_graded(question: PendingQuestion, verdict: dict[str, Any] | None) -> bool:
+        """Whether this receipt came from a model/JEV judge rather than a deterministic key.
+
+        Choice keys and exact fill-in answers are deterministic. Everything the
+        semantic or JEV judge decides — essay, proof, open answer, a fill-in that
+        fell through to the judge — carries grading noise.
+        """
+        if not verdict or not verdict.get("final", True):
+            return False
+        if isinstance(verdict.get("ai_graded"), bool):
+            # A routed grader states outright whether a model decided it.
+            return bool(verdict["ai_graded"])
+        judge = verdict.get("judge")
+        if isinstance(judge, dict) and judge.get("engine") == "jev":
+            return True
+        if question.question_type == "choice":
+            return False
+        from deeptutor.learning import semantic_assessment
+
+        if semantic_assessment.is_fill_blank_leaf(question):
+            # The exact fill-in verdict is deterministic: confidence 1, no judge.
+            return not (not judge and verdict.get("confidence") == 1.0)
+        return True
+
+    def regrade_attempt(
+        self,
+        progress: LearningProgress,
+        kp_id: str,
+        attempt_index: int,
+        *,
+        score_fraction: float,
+        ai_graded: bool | None = None,
+        grade_confidence: float | None = None,
+        rationale: str | None = None,
+    ) -> float:
+        """Re-score one stored attempt and return the recomputed θ.
+
+        Only this attempt's delta changes. Later attempts keep the deltas they
+        were recorded with, exactly as the ticket requires: a correction does
+        not rewrite history that the learner has not been shown.
+        """
+        attempts = [
+            attempt for attempt in progress.quiz_attempts if attempt.knowledge_point_id == kp_id
+        ]
+        if attempt_index < 0:
+            attempt_index += len(attempts)
+        if not 0 <= attempt_index < len(attempts):
+            raise IndexError("attempt_index out of range")
+        attempt = attempts[attempt_index]
+        if attempt.theta_before is None:
+            raise ValueError("This attempt has no stored theta_before and cannot be re-graded")
+        attempt.score_fraction = max(0.0, min(1.0, float(score_fraction)))
+        if ai_graded is not None:
+            attempt.ai_graded = bool(ai_graded)
+        if grade_confidence is not None:
+            attempt.grade_confidence = float(grade_confidence)
+        if rationale is not None:
+            attempt.grade_rationale = str(rationale)
+        self._refresh_attempt_delta(progress, kp_id, attempt)
+        theta = self._theta_for(progress, kp_id)
+        progress.mastery_theta[kp_id] = theta
+        progress.mastery_levels[kp_id] = self._elo.theta_to_level01(theta)
+        progress.updated_at = time.time()
+        return theta
+
+    def _refresh_attempt_delta(
+        self,
+        progress: LearningProgress,
+        kp_id: str,
+        attempt: QuizAttempt,
+        *,
+        score_fraction: float | None = None,
+    ) -> None:
+        """Recompute one attempt's delta from its stored ``theta_before``.
+
+        Later attempts keep the deltas they were recorded with. An attempt
+        that has no ``theta_before`` (a pre-Elo row) or that is not counted
+        (voided, assisted, retried, low-confidence) carries no delta.
+        """
+        if score_fraction is not None:
+            attempt.score_fraction = max(0.0, min(1.0, float(score_fraction)))
+        counted = self.counted_attempts(progress.quiz_attempts, kp_id)
+        index = next((position for position, item in enumerate(counted) if item is attempt), None)
+        if index is None or attempt.theta_before is None:
+            attempt.elo_delta = None
+            return
+        if attempt.elo_k is None:
+            attempt.elo_k = self._elo.k_for(index)
+        attempt.elo_delta = self._elo.delta(
+            attempt.theta_before,
+            self._elo.difficulty_level(attempt.difficulty_level),
+            attempt.score_fraction if attempt.score_fraction is not None else 0.0,
+            index,
+            bool(attempt.ai_graded),
+            k=attempt.elo_k,
+        )
 
     def grade_and_record(
         self,
@@ -546,15 +1235,31 @@ class LearningService:
         scheduler: SpacedRepetitionScheduler | None = None,
         session_id: str = "",
         turn_id: str = "",
-    ) -> bool:
+        verdict: dict[str, Any] | None = None,
+        difficulty_level: Any = None,
+        ai_graded: bool | None = None,
+        grade_confidence: float | None = None,
+        score_fraction: float | None = None,
+        grade_rationale: str = "",
+        exercise_id: str = "",
+    ) -> bool | None:
         """Grade one answer and fold it through the full post-answer pipeline.
 
         record attempt -> recompute mastery -> advance the spaced-repetition
         state -> rebuild the review queue -> persist. This is the single source
         of truth for what happens when a student answers, shared by every
         interactive stage. Grading is fail-closed: with no stored expected
-        answer the attempt is recorded wrong, never right.
+        answer the attempt is recorded wrong, never right. A non-blank
+        short/open answer without a semantic ``verdict`` receipt is ungraded:
+        nothing is recorded and ``None`` is returned.
         """
+        if (
+            verdict is None
+            and question_type != "choice"
+            and str(expected_answer or "").strip()
+            and str(user_answer or "").strip()
+        ):
+            return None
         is_correct = self._apply_grade(
             progress,
             question_id=question_id,
@@ -567,6 +1272,13 @@ class LearningService:
             scheduler=scheduler,
             session_id=session_id,
             turn_id=turn_id,
+            verdict=verdict,
+            difficulty_level=difficulty_level,
+            ai_graded=ai_graded,
+            grade_confidence=grade_confidence,
+            score_fraction=score_fraction,
+            grade_rationale=grade_rationale,
+            exercise_id=exercise_id,
         )
         self.save(progress)
         return is_correct
@@ -585,15 +1297,30 @@ class LearningService:
         scheduler: SpacedRepetitionScheduler | None = None,
         session_id: str = "",
         turn_id: str = "",
-        visual_context: dict[str, Any] | None = None,
         assistance_used: bool = False,
         verdict: dict[str, Any] | None = None,
+        practice_only: bool = False,
+        difficulty_level: Any = None,
+        ai_graded: bool | None = None,
+        grade_confidence: float | None = None,
+        score_fraction: float | None = None,
+        grade_rationale: str = "",
+        exercise_id: str = "",
     ) -> bool:
         """Mutate one aggregate with a grade without performing I/O."""
+        # Without a model verdict only a choice label is deterministic;
+        # a short/open answer is never credited by exact or fuzzy matching.
         is_correct = (
             verdict["result"] == "correct"
             if verdict
-            else bool(expected_answer) and grade_answer(user_answer, expected_answer, question_type)
+            else bool(expected_answer)
+            and question_type == "choice"
+            and grade_answer(user_answer, expected_answer, question_type)
+        )
+        score = (
+            float(verdict["s"])
+            if verdict and verdict.get("s") is not None
+            else (1.0 if is_correct else 0.0)
         )
         # Capture the active retry before recording this answer graduates it.
         # Past retries on this or another question must not weaken later reviews.
@@ -604,6 +1331,78 @@ class LearningService:
             for rec in progress.error_records
         )
         already_scheduled = knowledge_point_id in progress.repetition_states
+        independent = not practice_only and not assistance_used
+        level = self._elo.difficulty_level(difficulty_level)
+        if score_fraction is not None:
+            observed = max(0.0, min(1.0, float(score_fraction)))
+        elif verdict is not None and verdict.get("s") is not None:
+            # A routed grader reports its own fraction (e.g. rubric points).
+            observed = max(0.0, min(1.0, float(verdict["s"])))
+        elif verdict is not None:
+            observed = self._score_fraction_from_verdict(verdict) or 0.0
+        else:
+            observed = 1.0 if is_correct else 0.0
+        graded_by_ai = (
+            bool(ai_graded)
+            if ai_graded is not None
+            else bool(verdict is not None and question_type != "choice")
+        )
+        confidence = (
+            grade_confidence
+            if grade_confidence is not None
+            else (verdict.get("confidence") if verdict else None)
+        )
+        rationale = grade_rationale or (str(verdict.get("feedback") or "") if verdict else "")
+        if practice_only:
+            # Practice keeps the answer history only. No evidence, mastery,
+            # qualitative gate, review schedule or error-record change.
+            progress.quiz_attempts.append(
+                QuizAttempt(
+                    question_id=question_id,
+                    knowledge_point_id=knowledge_point_id,
+                    module_id=module_id,
+                    is_correct=is_correct,
+                    result=verdict["result"]
+                    if verdict
+                    else ("correct" if is_correct else "incorrect"),
+                    user_answer=user_answer,
+                    self_attribution=self_attribution,
+                    mastery_estimate=score,
+                    independent=False,
+                    difficulty_level=level,
+                    score_fraction=observed,
+                    ai_graded=graded_by_ai,
+                    grade_confidence=confidence,
+                    grade_rationale=rationale,
+                )
+            )
+            progress.updated_at = time.time()
+            return is_correct
+        theta_before: float | None = None
+        elo_delta: float | None = None
+        elo_k: float | None = None
+        if knowledge_point_id:
+            theta_before = self._theta_for(progress, knowledge_point_id)
+            counted_before = self.counted_attempts(progress.quiz_attempts, knowledge_point_id)
+            keys = self._question_keys(question_id, exercise_id)
+            retry_seen = any(
+                prior.knowledge_point_id == knowledge_point_id
+                and bool(self._question_keys(prior.question_id, prior.exercise_id) & keys)
+                for prior in progress.quiz_attempts
+            )
+            confident = not graded_by_ai or (
+                confidence is not None and confidence >= EloConfig.MIN_GRADE_CONFIDENCE
+            )
+            if independent and not retry_seen and confident:
+                elo_k = self._elo.k_for(len(counted_before))
+                elo_delta = self._elo.delta(
+                    theta_before,
+                    level,
+                    observed,
+                    len(counted_before),
+                    graded_by_ai,
+                    k=elo_k,
+                )
         self.record_quiz_attempt(
             progress,
             QuizAttempt(
@@ -617,8 +1416,17 @@ class LearningService:
                 error_type=None
                 if is_correct or verdict and verdict["result"] == "partial"
                 else classify_error(user_answer),
-                independent=not assistance_used and not (visual_context or {}).get("hints_used"),
-                visual_context=visual_context or {},
+                mastery_estimate=score,
+                independent=independent,
+                difficulty_level=level,
+                score_fraction=observed,
+                ai_graded=graded_by_ai,
+                grade_confidence=confidence,
+                theta_before=theta_before,
+                elo_delta=elo_delta,
+                elo_k=elo_k,
+                exercise_id=exercise_id or None,
+                grade_rationale=rationale,
             ),
         )
         evidence = None
@@ -634,21 +1442,25 @@ class LearningService:
                 turn_id=turn_id,
                 assessment_type="review" if already_scheduled else "quiz",
             )
-            evidence.visual_context = visual_context or {}
-            evidence.hints_used = max(
-                int((visual_context or {}).get("hints_used") or 0), int(assistance_used)
-            )
+            evidence.hints_used = int(assistance_used)
             if evidence.hints_used and is_correct:
                 evidence.quality = min(evidence.quality or 1.0, 0.6)
             if verdict:
                 evidence.result = verdict["result"]
-                evidence.quality = {"correct": 1.0, "partial": 0.5, "incorrect": 0.0}[
-                    verdict["result"]
-                ]
+                evidence.quality = (
+                    float(verdict["s"])
+                    if verdict.get("s") is not None
+                    else {"correct": 1.0, "partial": 0.5, "incorrect": 0.0}[verdict["result"]]
+                )
                 evidence.confidence = verdict.get("confidence")
                 evidence.learner_answer = user_answer
                 evidence.feedback = verdict.get("feedback", "")
                 if evidence.hints_used and is_correct:
+                    evidence.quality = min(evidence.quality, 0.6)
+                # A semantically judged correct retry stays weaker evidence (grading
+                # routes every short/open answer through a verdict); choice keeps
+                # its existing behaviour.
+                if retrying and is_correct and question_type != "choice":
                     evidence.quality = min(evidence.quality, 0.6)
             self.update_mastery(
                 progress, knowledge_point_id, self.calculate_mastery(progress, knowledge_point_id)
@@ -722,54 +1534,39 @@ class LearningService:
     ) -> list[dict]:
         """Authorize explicit page display and persist assistance before delivery.
 
-        Called only by the trusted runtime after exact-source retrieval. A
-        failed delivery may conservatively leave a receipt; it cannot grant
-        independent credit after a possibly delivered answer-bearing page.
+        Called only by the trusted runtime after exact-source retrieval. Each
+        page is resolved with the caller's access before recording exposure.
+        Presentation is allowed while a card is open; assistance is tracked
+        per source page when grading. A failed delivery may conservatively
+        leave a receipt, preventing independent credit for an exposed page.
         """
-        from deeptutor.services.rag.source_pages import SourceRef, public_source, resolve_source
+        from deeptutor.evidence import catalog
 
         if purpose not in {"teaching", "reveal"} or not 1 <= len(sources) <= 6:
             raise MasteryInteractionError("Presentation needs one to six exact source pages")
-        refs = []
+        rows = []
         for source in sources:
             try:
-                ref = SourceRef.model_validate(source.get("source_ref"))
-            except ValueError as exc:
+                page = catalog.resolve_source_page(source)
+            except catalog.MalformedSourceReference as exc:
                 raise MasteryInteractionError(
                     "Presentation requires an exact verified source page"
                 ) from exc
-            resolve_source(ref)
-            refs.append(ref)
-        rows = [public_source(ref) for ref in refs]
-        for row in rows:
-            # A full-file link bypasses a page/crop presentation boundary.
-            row.pop("url", None)
-        pages = {_source_page_key(row) for row in rows}
-
-        def present(tx):
-            active = tx.active_interaction() or self._interaction_from_legacy_pending(tx.progress)
-            if active:
-                final_ids = {
-                    row["question_id"]
-                    for row in active.result.get("results", [])
-                    if row.get("final", True)
+            except catalog.SourceUnavailable as exc:
+                # The resolver's own failure type and learner-facing reason, as before.
+                raise ValueError(str(exc)) from exc
+            rows.append(
+                {
+                    "type": "rag",
+                    "kb_name": page.knowledge_base,
+                    "title": page.title,
+                    "source": page.document_key,
+                    "page": page.page,
+                    "preview_url": page.preview_url,
+                    "source_ref": page.source_ref,
                 }
-                unresolved = [
-                    q
-                    for q in active.question.questions or [active.question]
-                    if q.question_id not in final_ids
-                ]
-                if purpose == "reveal" and unresolved:
-                    raise MasteryInteractionError(
-                        "Answer every pending question before revealing source pages"
-                    )
-                if any(
-                    not _question_source_pages(q) or pages.intersection(_question_source_pages(q))
-                    for q in unresolved
-                ):
-                    raise MasteryInteractionError(
-                        "This source may disclose a pending answer; resolve the question before presentation"
-                    )
+            )
+        def present(tx):
             known = {
                 (_source_page_key(row), row.get("session_id"), row.get("turn_id"))
                 for row in tx.progress.source_exposures
@@ -937,7 +1734,13 @@ class LearningService:
 
             try:
                 for question in leaves:
-                    if question.source_evidence.get("assessment_contract"):
+                    if (question.provenance or {}).get("source_type") == "book_exercise":
+                        # A book exercise is its own source: there is no lesson packet to snapshot, and
+                        # requiring one would reject every PDF-backed course.
+                        from deeptutor.learning.semantic_assessment import validate_question
+
+                        validate_question(self._store, tx.progress, question)
+                    elif question.source_evidence.get("assessment_contract"):
                         from deeptutor.learning.semantic_assessment import validate_question
 
                         validate_question(self._store, tx.progress, question)
@@ -994,6 +1797,13 @@ class LearningService:
         interaction, created = result
         return progress, interaction, created
 
+    @staticmethod
+    def _require_own_session(interaction: MasteryInteraction, session_id: str) -> None:
+        """A card follows the conversation that posed it; never adopt it into another."""
+        owner = str(interaction.session_id or "")
+        if owner and session_id and owner != session_id:
+            raise ForeignSessionInteractionError(interaction.interaction_id, owner)
+
     def mark_question_awaiting(
         self,
         book_id: str,
@@ -1019,6 +1829,7 @@ class LearningService:
                     return None
                 if interaction_id and interaction.interaction_id != interaction_id:
                     raise StaleInteractionError(interaction_id, interaction.interaction_id)
+            self._require_own_session(interaction, session_id)
             if interaction.status == InteractionStatus.REGISTERED:
                 interaction.status = InteractionStatus.AWAITING_INPUT
                 interaction.session_id = session_id or interaction.session_id
@@ -1062,9 +1873,10 @@ class LearningService:
                 return None
             if interaction_id and interaction.interaction_id != interaction_id:
                 raise StaleInteractionError(interaction_id, interaction.interaction_id)
+            self._require_own_session(interaction, session_id)
+            if interaction.status == InteractionStatus.ABANDONED:
+                raise NoPendingInteractionError("The question was abandoned")
             if interaction.question.questions:
-                if interaction.status == InteractionStatus.ABANDONED:
-                    raise NoPendingInteractionError("The question was abandoned")
                 submitted = self._merge_group_answers(interaction, answers)
                 if submitted == interaction.answers:
                     return interaction
@@ -1191,6 +2003,7 @@ class LearningService:
                 return interaction, True
             if interaction.status == InteractionStatus.ABANDONED:
                 raise NoPendingInteractionError("The question was abandoned")
+            self._require_own_session(interaction, session_id)
             if _assessment:
                 from deeptutor.learning.lesson_evidence import objective_fingerprint
                 from deeptutor.learning.semantic_assessment import fingerprint
@@ -1219,14 +2032,26 @@ class LearningService:
 
             from deeptutor.learning.lesson_evidence import LessonUnavailable
 
-            try:
-                from deeptutor.learning.semantic_assessment import validate_question
+            # A book-exercise answer was graded by the route its own profile
+            # selected. Its authority is the exercise's stored key and
+            # scoring points, not a lesson-evidence packet — but only when the
+            # assessment actually carries that grader's receipt. A book-exercise
+            # question graded through the ordinary semantic path still has to
+            # pass the same lesson check as every other question.
+            assessment_verdicts = (_assessment or {}).get("verdicts") or {}
+            grader_receipt = assessment_verdicts.get(interaction.question.question_id)
+            graded_by_book_exercise_grader = isinstance(grader_receipt, dict) and bool(
+                grader_receipt.get("grade_result")
+            )
+            if not graded_by_book_exercise_grader:
+                try:
+                    from deeptutor.learning.semantic_assessment import validate_question
 
-                validate_question(self._store, tx.progress, interaction.question)
-            except LessonUnavailable as exc:
-                raise MasteryInteractionError(str(exc)) from exc
+                    validate_question(self._store, tx.progress, interaction.question)
+                except LessonUnavailable as exc:
+                    raise MasteryInteractionError(str(exc)) from exc
 
-            raw_answer, is_correct, visual_result, visual_diagnosis = self._evaluate_question(
+            raw_answer, is_correct, result, diagnosis = self._evaluate_question(
                 tx,
                 interaction,
                 answer=answer,
@@ -1242,15 +2067,6 @@ class LearningService:
             )
             pending = interaction.question
             receipt = (_assessment or {}).get("verdicts", {}).get(pending.question_id, {})
-            if visual_result == "ungraded" and not receipt:
-                receipt = {
-                    "result": "ungraded",
-                    "final": False,
-                    "needs_clarification": True,
-                    "feedback": visual_diagnosis,
-                    "confidence": None,
-                    "is_correct": None,
-                }
             if (
                 tx.progress.pending_question is not None
                 and tx.progress.pending_question.question_id == pending.question_id
@@ -1271,18 +2087,9 @@ class LearningService:
                 **receipt,
                 "independent": _question_independent(pending),
             }
-            if pending.visual_context:
-                interaction.result.update(
-                    {
-                        "result": visual_result,
-                        "diagnosis": visual_diagnosis,
-                        "visual_context": pending.visual_context,
-                        "independent": _question_independent(pending),
-                    }
-                )
             tx.put_interaction(interaction)
             tx.emit(
-                "practice.ungraded" if visual_result == "ungraded" else "attempt.recorded",
+                "practice.ungraded" if is_correct is None else "attempt.recorded",
                 {
                     "interaction_id": interaction.interaction_id,
                     "knowledge_point_id": pending.knowledge_point_id,
@@ -1291,7 +2098,7 @@ class LearningService:
                 session_id=interaction.session_id,
                 turn_id=interaction.turn_id,
             )
-            if visual_result != "ungraded" and tx.progress.learning_evidence:
+            if is_correct is not None and tx.progress.learning_evidence:
                 latest = tx.progress.learning_evidence[-1]
                 if latest.knowledge_point_id == pending.knowledge_point_id:
                     tx.emit(
@@ -1317,6 +2124,94 @@ class LearningService:
         interaction, replayed = result
         return progress, interaction, replayed
 
+    def grade_book_exercise_interaction(
+        self,
+        book_id: str,
+        *,
+        question_id: str,
+        answer: str,
+        outcome: dict[str, Any],
+        scheduler: SpacedRepetitionScheduler | None = None,
+        assessment_state: str = "",
+        objective_state: str = "",
+        session_id: str = "",
+        turn_id: str = "",
+    ) -> tuple[LearningProgress, MasteryInteraction, bool]:
+        """Commit a :class:`deeptutor.learning.grader.GradeOutcome`.
+
+        Book exercises are routed by their own ``grading_profile`` and graded
+        outside the transaction. This method fences the answer that was graded
+        and then reuses the normal interaction commit, so mastery, spaced
+        repetition (the caller's ``scheduler`` is forwarded) and the attempt
+        log stay on one path.
+
+        ``QuizAttempt`` does not carry ``s`` / ``ai_graded`` / ``rationale``
+        yet; they travel in ``interaction.result`` under the same receipt that
+        the card reads. When the attempt model grows those fields this is the
+        single place to copy them over.
+
+        ``assessment_state`` / ``objective_state`` are sampled by the caller
+        *before* the AI grader runs. Re-reading the fingerprint here would
+        miss a repair that happened while grading, because the fresh
+        fingerprint would match the freshly repaired contract.
+        """
+        from deeptutor.learning.lesson_evidence import objective_fingerprint
+        from deeptutor.learning.semantic_assessment import fingerprint
+
+        interaction = self._store.get_interaction(book_id, question_id)
+        progress = self._store.load(book_id)
+        if interaction is None or progress is None:
+            raise NoPendingInteractionError("No question is awaiting an answer")
+        if interaction.question.questions:
+            raise MasteryInteractionError(
+                "Book-exercise grading supports one question at a time; grade group leaves individually."
+            )
+        # The adapter samples these before the AI call and carries them on the
+        # outcome. Explicit parameters win so an internal caller can pass them
+        # without mutating the outcome shape.
+        assessment_state = assessment_state or str(outcome.get("_assessment_state") or "")
+        objective_state = objective_state or str(outcome.get("_assessment_objective") or "")
+        receipt = self._book_exercise_receipt(outcome)
+        knowledge_point_id = interaction.question.knowledge_point_id
+        assessment = {
+            "state": assessment_state or fingerprint(interaction.model_dump()),
+            "objectives": {
+                knowledge_point_id: objective_state
+                or objective_fingerprint(progress, knowledge_point_id)
+            },
+            "verdicts": {interaction.question.question_id: receipt},
+            "sources": {},
+        }
+        return self.grade_interaction(
+            book_id,
+            answer=answer,
+            question_id=question_id,
+            _assessment=assessment,
+            scheduler=scheduler,
+            session_id=session_id,
+            turn_id=turn_id,
+        )
+
+    @staticmethod
+    def _book_exercise_receipt(outcome: dict[str, Any]) -> dict[str, Any]:
+        raw_result = str(outcome.get("result") or "feedback_only")
+        counted = bool(outcome.get("counted"))
+        final = counted and raw_result in {"correct", "partial", "incorrect"}
+        result = raw_result if final else "ungraded"
+        return {
+            "result": result,
+            "final": final,
+            "needs_clarification": not final,
+            "is_correct": (result == "correct") if final else None,
+            "feedback": "",
+            "confidence": float(outcome.get("confidence") or 0.0),
+            "s": float(outcome.get("s") or 0.0),
+            "ai_graded": bool(outcome.get("ai_graded")),
+            "rationale": [dict(entry) for entry in outcome.get("rationale") or []],
+            "counted": counted,
+            "grade_result": raw_result,
+        }
+
     @staticmethod
     def _group_contract(pending: PendingQuestion) -> list[tuple]:
         # Choice shuffling changes labels, not the answer contract. Ignore new
@@ -1330,7 +2225,6 @@ class LearningService:
                 q.choice_map.get(q.expected_answer, q.expected_answer),
                 q.explanation,
                 q.difficulty,
-                q.visual_context,
             )
             for q in pending.questions
         ]
@@ -1483,7 +2377,7 @@ class LearningService:
                 status=InteractionStatus.ANSWERED,
                 user_answer=submitted[question.question_id],
             )
-            raw, correct, visual_result, diagnosis = self._evaluate_question(
+            raw, correct, result, diagnosis = self._evaluate_question(
                 tx,
                 leaf,
                 answer=submitted[question.question_id],
@@ -1499,7 +2393,7 @@ class LearningService:
                 correct_label=question.expected_answer if correct is not None else "",
                 choice_options=question.choice_map,
                 explanation=question.explanation if correct is not None else diagnosis,
-                result=visual_result,
+                result=result,
                 final=correct is not None,
                 needs_clarification=correct is None,
                 feedback=diagnosis,
@@ -1565,6 +2459,32 @@ class LearningService:
         )
         return interaction, False
 
+    @staticmethod
+    def select_answer_to_grade(interaction: MasteryInteraction, submitted: str) -> str:
+        """The one answer a leaf is graded on, shared by every grading entry.
+
+        An ANSWERED interaction already holds the committed reply. On a choice
+        card that reply may be unreadable clarifying prose (#1004), so the
+        stored answer wins only when readable; otherwise a readable fresh
+        submission recovers the gate. The book-exercise adapter and the leaf
+        grader both call this, so the receipt and the stored answer agree.
+        """
+        raw = str(submitted or "")
+        if interaction.status != InteractionStatus.ANSWERED:
+            return raw
+        stored = str(interaction.user_answer or "")
+        pending = interaction.question
+        if pending.question_type != "choice":
+            return stored
+        from deeptutor.learning.pending import is_readable_choice_answer
+
+        option_map = pending.choice_map
+        if is_readable_choice_answer(stored, option_map):
+            return stored
+        if is_readable_choice_answer(raw, option_map):
+            return raw
+        return stored
+
     def _evaluate_question(
         self,
         tx,
@@ -1582,25 +2502,20 @@ class LearningService:
         """Shared leaf grader: never creates a parent attempt or commits separately."""
         pending = interaction.question
         _apply_source_assistance(tx.progress, pending)
-        raw_answer = str(answer or "")
+        _apply_answer_shown(tx, pending)
+        raw_answer = self.select_answer_to_grade(interaction, answer)
         if interaction.status == InteractionStatus.ANSWERED:
-            stored = str(interaction.user_answer or "")
             if pending.question_type == "choice":
                 from deeptutor.learning.pending import (
                     has_option_bodies,
-                    is_readable_choice_answer,
                     resolve_choice_submission,
                 )
 
                 option_map = pending.choice_map
-                if is_readable_choice_answer(stored, option_map):
-                    raw_answer = stored
-                elif is_readable_choice_answer(raw_answer, option_map):
-                    # Prior commit was unreadable clarifying text (#1004) —
+                if raw_answer != str(interaction.user_answer or ""):
+                    # Prior commit was unreadable clarifying text (#1004) -
                     # accept the fresh readable answer and rewrite storage.
                     interaction.user_answer = raw_answer
-                else:
-                    raw_answer = stored
                 if has_option_bodies(option_map):
                     graded_answer = resolve_choice_submission(raw_answer, option_map) or raw_answer
                 else:
@@ -1608,7 +2523,6 @@ class LearningService:
                     # the trusted tool adapter from the original turn.
                     graded_answer = raw_answer if answer_for_grading is None else answer_for_grading
             else:
-                raw_answer = stored
                 graded_answer = raw_answer
         else:
             graded_answer = raw_answer if answer_for_grading is None else answer_for_grading
@@ -1625,41 +2539,11 @@ class LearningService:
             ]
             pending.expected_answer = authoritative_answer
             interaction.question = pending
-        visual_result = ""
-        visual_diagnosis = ""
-        if pending.visual_context:
-            from deeptutor.learning.visual_practice import (
-                account_for_recent_assistance,
-                evaluate_visual,
-            )
-
-            pending.visual_context = account_for_recent_assistance(
-                pending.visual_context, tx.progress.quiz_attempts, pending.knowledge_point_id
-            )
-            visual_result, visual_diagnosis = evaluate_visual(pending, raw_answer)
-            if (
-                tx.progress.explained_objectives.get(pending.knowledge_point_id, {}).get(
-                    "timestamp", 0
-                )
-                > pending.created_at
-            ):
-                pending.visual_context["hints_used"] = max(
-                    1, pending.visual_context.get("hints_used", 0)
-                )
-                pending.visual_context["teaching_after_question"] = True
-            if visual_result == "correct":
-                graded_answer = authoritative_answer
-            if verdict and verdict["final"]:
-                from deeptutor.learning.visual_practice import verified_visual_images
-
-                try:
-                    verified_visual_images(pending)
-                except ValueError as exc:
-                    raise MasteryInteractionError(str(exc)) from exc
-                visual_result = verdict["result"]
+        result = ""
+        diagnosis = ""
         is_correct = (
             None
-            if visual_result == "ungraded" or verdict and not verdict["final"]
+            if verdict and not verdict["final"]
             else self._apply_grade(
                 tx.progress,
                 question_id=pending.question_id,
@@ -1671,16 +2555,19 @@ class LearningService:
                 scheduler=scheduler,
                 session_id=session_id,
                 turn_id=turn_id,
-                visual_context=pending.visual_context,
                 assistance_used=pending.assistance_used,
+                practice_only=bool(pending.provenance.get("practice_only")),
                 verdict=verdict,
+                difficulty_level=pending.difficulty,
+                ai_graded=self._is_ai_graded(pending, verdict),
+                exercise_id=str(pending.provenance.get("exercise_id") or ""),
             )
         )
         if verdict:
             is_correct = verdict["is_correct"]
-            visual_result = verdict["result"]
-            visual_diagnosis = verdict["feedback"]
-        return raw_answer, is_correct, visual_result, visual_diagnosis
+            result = verdict["result"]
+            diagnosis = verdict["feedback"]
+        return raw_answer, is_correct, result, diagnosis
 
     def replace_modules_for_path(
         self,
@@ -1730,6 +2617,34 @@ class LearningService:
             create=True,
         )
         return progress
+
+    def replace_modules_and_record_version(
+        self,
+        book_id: str,
+        modules: list[LearningModule],
+        *,
+        author: str,
+        summary: str,
+        event_type: str = "topic.map_edited",
+        identity_mode: str = "learner",
+        relation_refs: dict[str, RelationRefs] | None = None,
+    ) -> tuple[LearningProgress, int]:
+        """Install a module set and append the draft version describing it in ONE transaction,
+        so the outline and its history row commit or roll back together. Returns
+        the progress and the new version number (0 when the draft did not actually change)."""
+        from deeptutor.learning.course_draft import CourseDraft
+
+        def _apply(tx: Any) -> int:
+            self._replace_module_set(
+                tx,
+                modules,
+                event_type=event_type,
+                identity_mode=identity_mode,
+                relation_refs=relation_refs,
+            )
+            return CourseDraft.record_version_in_tx(tx, author, summary, skip_unchanged=True)
+
+        return self._store.mutate(book_id, _apply)
 
     def _replace_module_set(
         self,
@@ -1792,17 +2707,7 @@ class LearningService:
                 tx.topic_sources() if topic_sources is None else topic_sources,
             )
             tx.progress.modules.extend(applied_modules)
-            if not tx.progress.current_module_id and applied_modules:
-                tx.progress.current_module_id = applied_modules[0].id
-                tx.progress.current_kp_index = 0
         else:
-            current_kp_id = ""
-            for current_module in tx.progress.modules:
-                if current_module.id != tx.progress.current_module_id:
-                    continue
-                if 0 <= tx.progress.current_kp_index < len(current_module.knowledge_points):
-                    current_kp_id = current_module.knowledge_points[tx.progress.current_kp_index].id
-                break
             pending_kp_id = (
                 tx.progress.pending_question.knowledge_point_id
                 if tx.progress.pending_question is not None
@@ -1849,18 +2754,6 @@ class LearningService:
                 for kp_index, kp in enumerate(module.knowledge_points)
             }
 
-            if current_kp_id in objective_locations:
-                (
-                    tx.progress.current_module_id,
-                    tx.progress.current_kp_index,
-                ) = objective_locations[current_kp_id]
-            elif applied_modules:
-                tx.progress.current_module_id = applied_modules[0].id
-                tx.progress.current_kp_index = 0
-            else:
-                tx.progress.current_module_id = ""
-                tx.progress.current_kp_index = 0
-
             if tx.progress.pending_question is not None:
                 pending_leaves = tx.progress.pending_question.questions or [
                     tx.progress.pending_question
@@ -1899,6 +2792,9 @@ class LearningService:
                         question.module_id = objective_locations[question.knowledge_point_id][0]
                     if active_changed and not dry_run:
                         tx.put_interaction(active_interaction)
+        from deeptutor.learning.turn_focus import TurnFocusProjection
+
+        TurnFocusProjection.project_cursor(tx.progress)
         if not dry_run:
             tx.touch()
             tx.emit(
@@ -2059,8 +2955,6 @@ class LearningService:
             )
             validate_objective_relations(applied_modules, sources)
             self.replace_modules(tx.progress, applied_modules)
-            tx.progress.current_module_id = applied_modules[0].id if applied_modules else ""
-            tx.progress.current_kp_index = 0
             tx.touch()
             tx.emit(
                 "topic.created",
@@ -2235,11 +3129,57 @@ class LearningService:
 
         return self._store.mutate(book_id, abandon)
 
+    def skip_active_question(
+        self, book_id: str, *, session_id: str = "", turn_id: str = ""
+    ) -> tuple[LearningProgress, bool]:
+        """The learner declined the open question: abandon it and count a bank card as seen.
+
+        Every learner-initiated skip (the tool, the card, REST) goes through here. A system cleanup of a card
+        that was never shown uses ``abandon_active_question`` instead and records nothing. The skip record is a
+        best-effort side write: its failure never fails the skip.
+        """
+        interaction = self._store.get_active_interaction(book_id)
+        progress, skipped = self.abandon_active_question(book_id)
+        if skipped and interaction is not None:
+            self._record_skipped_exercises(
+                book_id, interaction, session_id=session_id, turn_id=turn_id
+            )
+        return progress, skipped
+
+    def _record_skipped_exercises(
+        self, book_id: str, interaction: MasteryInteraction, *, session_id: str, turn_id: str
+    ) -> None:
+        from deeptutor.learning.learning_data import AttemptRecord, LearningDataStore
+
+        question = interaction.question
+        records = [
+            AttemptRecord(
+                question_id=leaf.question_id,
+                interaction_id=interaction.interaction_id,
+                kp_id=leaf.knowledge_point_id,
+                result="skipped",
+                exercise_id=str(leaf.provenance.get("exercise_id") or ""),
+            )
+            for leaf in question.questions or [question]
+        ]
+        if not any(record.exercise_id for record in records):
+            return
+        try:
+            LearningDataStore(self._store).record_exercise_skips(
+                path_id=book_id, session_id=session_id, turn_id=turn_id, skipped=records
+            )
+        except Exception:  # noqa: BLE001 - teaching data never fails the skip
+            logging.getLogger(__name__).warning(
+                "skipped exercise was not recorded for path %s", book_id, exc_info=True
+            )
+
     def reset_path(self, book_id: str) -> LearningProgress:
         def reset(tx):
             progress = tx.progress
             progress.current_stage = LearningStage.DIAGNOSTIC
             progress.mastery_levels = {}
+            progress.theta_seed = {}
+            progress.mastery_theta = {}
             progress.qualitative_mastery = {}
             progress.quiz_attempts = []
             progress.error_records = []
@@ -2248,15 +3188,13 @@ class LearningService:
             progress.review_queue = []
             progress.learner_mastery_overrides = {}
             progress.deferred_objectives = {}
-            progress.explained_objectives = {}
+            self._store._application.reset_point_records(tx)
             progress.pending_question = None
             progress.feynman_retries = {}
             progress.feynman_explanations = {}
             progress.stage_failure_counts = {}
             progress.stage_failure_notes = {}
             progress.diagnostic = None
-            progress.current_kp_index = 0
-            progress.current_module_id = progress.modules[0].id if progress.modules else ""
             tx.abandon_active_interactions()
             tx.touch()
             tx.emit("path.reset", {})
@@ -2365,8 +3303,18 @@ class LearningService:
         session_id: str = "",
         turn_id: str = "",
         _assessment: dict | None = None,
+        _key_only: bool = False,
     ) -> tuple[LearningProgress, dict]:
-        """Void or re-key one question and rebuild that objective's evidence."""
+        """Void or re-key one question and rebuild that objective's evidence.
+
+        A ``correct`` repair with no live attempt and no stored reply is
+        key-only: it saves the new key without grading, because a challenge
+        must not become the learner's first counted submission. ``_key_only``
+        lets the routed repair force that decision when its own no-attempt
+        check fires.
+        The returned details carry an explicit ``key_only`` flag so callers do
+        not have to infer it from post-repair state.
+        """
 
         action_name = str(action or "").strip().lower()
         if action_name not in {"void", "correct"}:
@@ -2420,6 +3368,28 @@ class LearningService:
             question = interaction.question if interaction is not None else pending
             original_expected = question.expected_answer if question is not None else ""
             previous_result = dict(interaction.result) if interaction else {}
+            practice_question = bool(
+                (question.provenance if question is not None else {}).get("practice_only")
+            )
+            assessment_receipt = (_assessment or {}).get("receipt") or {}
+            graded_by_book_exercise_grader = bool(
+                isinstance(assessment_receipt, dict) and assessment_receipt.get("grade_result")
+            )
+            has_live_attempt = any(not attempt.voided for attempt in attempts)
+            stored_reply = (interaction.user_answer if interaction is not None else "") or (
+                str(attempts[0].user_answer or "") if attempts else ""
+            )
+            # A ``correct`` repair with nothing to re-grade only saves the new
+            # key. Decide that once, from durable state: post-repair state
+            # cannot tell a key-only card from a semantic ``partial`` (both
+            # leave ``is_correct`` None) or from a card whose attempts are all
+            # voided. The routed helper also forces this when its own no-attempt
+            # check fires.
+            key_only = _key_only or (
+                action_name == "correct"
+                and not has_live_attempt
+                and not str(stored_reply or "").strip()
+            )
             if (
                 action_name == "correct"
                 and previous_result.get("confidence") is not None
@@ -2446,7 +3416,8 @@ class LearningService:
                     )
                 question = _assessment["question"].model_copy(deep=True)
                 try:
-                    validate_question(self._store, tx.progress, question)
+                    if not graded_by_book_exercise_grader and not key_only:
+                        validate_question(self._store, tx.progress, question)
                 except LessonUnavailable as exc:
                     raise MasteryInteractionError(str(exc)) from exc
                 interaction.question = question
@@ -2463,37 +3434,7 @@ class LearningService:
             question_type = question.question_type if question is not None else "short"
             previous_expected = original_expected
             previous_is_correct = attempts[0].is_correct if attempts else None
-            if action_name == "correct" and question is not None and question.visual_context:
-                from deeptutor.learning.visual_practice import prepare_visual
-
-                candidate_answer = str(expected_answer or question.expected_answer)
-                if not question.visual_context.get("pixels_inspected"):
-                    raise MasteryInteractionError(
-                        "This visual practice had no verified pixel inspection. Void it and pose a supported replacement; a challenge cannot create mastery evidence."
-                    )
-                try:
-                    corrected_visual, corrected_aliases = prepare_visual(
-                        {
-                            **question.visual_context,
-                            "accepted_answers": [],
-                            "key_status": "verified",
-                        },
-                        expected_answer=candidate_answer,
-                        options=question.choice_map,
-                    )
-                except (OSError, ValueError, TypeError) as exc:
-                    raise MasteryInteractionError(
-                        "Visual correction lacks current source support; void the assessment and pose a supported replacement."
-                    ) from exc
-                if corrected_visual["key_status"] != "verified":
-                    raise MasteryInteractionError(
-                        "Visual correction lacks a source-supported key; void the assessment instead of granting unsupported mastery."
-                    )
-                question.accepted_answers = corrected_aliases
-                question.visual_context = corrected_visual
-            user_answer = (interaction.user_answer if interaction is not None else "") or (
-                str(attempts[0].user_answer or "") if attempts else ""
-            )
+            user_answer = stored_reply
 
             repaired_correct: bool | None = previous_is_correct
             new_expected = previous_expected
@@ -2526,8 +3467,9 @@ class LearningService:
 
                 try:
                     if _assessment:
-                        validate_question(self._store, tx.progress, question)
-                    else:
+                        if not graded_by_book_exercise_grader and not key_only:
+                            validate_question(self._store, tx.progress, question)
+                    elif not key_only:
                         validate_evidence(
                             self._store,
                             tx.progress,
@@ -2536,20 +3478,131 @@ class LearningService:
                         )
                 except LessonUnavailable as exc:
                     raise MasteryInteractionError(str(exc)) from exc
-                if question is not None:
-                    question.expected_answer = new_expected
-                if interaction is not None:
-                    interaction.question.expected_answer = new_expected
-                if (
-                    tx.progress.pending_question is not None
+                # A grading route computed for the old key must not outlive it.
+                from deeptutor.learning.grader import Grader
+
+                for target in (
+                    question,
+                    interaction.question if interaction is not None else None,
+                    tx.progress.pending_question
+                    if tx.progress.pending_question is not None
                     and tx.progress.pending_question.question_id == resolved_id
+                    else None,
                 ):
-                    tx.progress.pending_question.expected_answer = new_expected
+                    if target is not None:
+                        if target.expected_answer != new_expected:
+                            # The route names the exercise's grader, not the
+                            # answer key. Drop the old key's JEV metadata but
+                            # keep the route so the routed repair stays routed.
+                            route = (
+                                str((target.grading_profile or {}).get("route") or "")
+                                if Grader.is_routed_book_exercise(target)
+                                else ""
+                            )
+                            target.grading_profile = {"version": 1, "route": route} if route else {}
+                        target.expected_answer = new_expected
+                if key_only:
+                    # The card has no attempt to re-grade. Re-key it and leave
+                    # its state alone: the next mastery_grade is the learner's
+                    # real first submission and owns attempt/evidence/theta.
+                    if interaction is not None:
+                        tx.put_interaction(interaction)
+                        if interaction.result.get("group_question_id"):
+                            # The parent group holds its own copy of the leaf
+                            # question. Re-key that copy too, or a later
+                            # _grade_group would grade the reply against the
+                            # old key and overwrite this correction.
+                            self._refresh_group_result(tx, interaction)
+                    tx.touch()
+                    tx.emit(
+                        "assessment.corrected",
+                        {
+                            "question_id": resolved_id,
+                            "knowledge_point_id": kp_id,
+                            "reason": note,
+                            "previous_expected": previous_expected,
+                            "expected_answer": new_expected,
+                            "previous_is_correct": previous_is_correct,
+                            "previous_result": previous_result,
+                            "learner_answer": user_answer,
+                            "is_correct": None,
+                        },
+                        session_id=session_id or (interaction.session_id if interaction else ""),
+                        turn_id=turn_id or (interaction.turn_id if interaction else ""),
+                    )
+                    return {
+                        "action": action_name,
+                        "question_id": resolved_id,
+                        "knowledge_point_id": kp_id,
+                        "module_id": module_id,
+                        "reason": note,
+                        "previous_expected": previous_expected,
+                        "expected_answer": new_expected,
+                        "previous_is_correct": previous_is_correct,
+                        "is_correct": None,
+                        "result": interaction.result.get("result", "") if interaction else "",
+                        "feedback": interaction.result.get("feedback", "") if interaction else "",
+                        "user_answer": user_answer,
+                        "question_type": question_type,
+                        "prompt": question.prompt if question is not None else "",
+                        "options": question.choice_map if question is not None else {},
+                        "explanation": question.explanation if question is not None else "",
+                        "difficulty": question.difficulty if question is not None else "",
+                        "session_id": session_id or (interaction.session_id if interaction else ""),
+                        "turn_id": turn_id or (interaction.turn_id if interaction else ""),
+                        "key_only": True,
+                    }
+                if (
+                    attempts
+                    and question is not None
+                    and question_type != "choice"
+                    and not (_assessment or {}).get("receipt")
+                    and not key_only
+                ):
+                    # A short/open answer is re-graded only by semantic
+                    # assessment, never by matching it against the new key.
+                    raise MasteryInteractionError(
+                        "Re-grading a short or open answer needs semantic assessment; "
+                        "use repair_question_semantic."
+                    )
+                if (
+                    attempts
+                    and question is None
+                    and not (_assessment or {}).get("receipt")
+                    and not key_only
+                    and not all(
+                        attempt.voided
+                        or re.fullmatch(r"\s*[A-Za-z]\s*", str(attempt.user_answer or ""))
+                        for attempt in attempts
+                    )
+                ):
+                    # A record without its question can be re-graded only when
+                    # every answer was a bare option label; anything else may be
+                    # a short answer, which matching must not decide.
+                    raise MasteryInteractionError(
+                        "This record has no stored question to re-grade against; void it instead."
+                    )
+                receipt = _assessment.get("receipt") if _assessment else None
+                if (
+                    receipt
+                    and graded_by_book_exercise_grader
+                    and not receipt.get("final", True)
+                    and any(not attempt.voided for attempt in attempts)
+                ):
+                    # A routed re-grade that cannot decide (JEV timeout, low
+                    # confidence, feedback_only) must not rewrite a stored
+                    # attempt as ungraded. That would invent a negative Elo
+                    # delta from a non-answer and leave evidence without a
+                    # result. Abort inside the transaction so the original
+                    # grade stands.
+                    raise MasteryInteractionError(
+                        "The book exercise's grader could not decide the challenged "
+                        "answer; the stored grade is unchanged."
+                    )
                 if attempts:
                     for attempt in attempts:
                         if attempt.voided:
                             continue
-                        receipt = _assessment.get("receipt") if _assessment else None
                         is_correct = (
                             receipt["result"] == "correct"
                             if receipt
@@ -2557,7 +3610,9 @@ class LearningService:
                             and grade_answer(
                                 str(attempt.user_answer or ""),
                                 new_expected,
-                                question_type,
+                                # A record without its question was checked
+                                # above to hold only option labels.
+                                question_type if question is not None else "choice",
                             )
                         )
                         attempt.is_correct = is_correct
@@ -2566,12 +3621,48 @@ class LearningService:
                             if receipt
                             else ("correct" if is_correct else "incorrect")
                         )
+                        corrected_score = (
+                            self._score_fraction_from_verdict(receipt)
+                            if receipt
+                            else (
+                                1.0 if is_correct else (0.5 if attempt.result == "partial" else 0.0)
+                            )
+                        )
+                        repaired_correct = is_correct
+                        practice_only_attempt = not attempt.independent and practice_question
+                        if practice_only_attempt:
+                            # Practice keeps the answer history only. A
+                            # repair updates that history and nothing else:
+                            # no evidence, mastery, review schedule or error
+                            # record may be written or graduated.
+                            self._refresh_attempt_delta(
+                                tx.progress,
+                                kp_id,
+                                attempt,
+                                score_fraction=corrected_score,
+                            )
+                            continue
+                        if receipt:
+                            if question is not None:
+                                attempt.ai_graded = self._is_ai_graded(question, receipt)
+                            if receipt.get("confidence") is not None:
+                                attempt.grade_confidence = float(receipt["confidence"])
                         attempt.error_type = (
                             None
                             if is_correct or attempt.result == "partial"
                             else classify_error(str(attempt.user_answer or ""))
                         )
-                        repaired_correct = is_correct
+                        if receipt and graded_by_book_exercise_grader:
+                            # The routed receipt's ``s`` is the observed score;
+                            # evidence quality for a partial reads it back from
+                            # the attempt, so keep the two in step.
+                            attempt.mastery_estimate = corrected_score
+                        # Write the new verdict before refreshing the delta:
+                        # ai_graded selects the AI noise band and confidence
+                        # decides whether the attempt counts at all.
+                        self._refresh_attempt_delta(
+                            tx.progress, kp_id, attempt, score_fraction=corrected_score
+                        )
                         if is_correct:
                             for record in tx.progress.error_records:
                                 if record.question_id == resolved_id:
@@ -2617,10 +3708,25 @@ class LearningService:
                     tx.put_interaction(interaction)
                 _update_quiz_evidence_for_attempts(
                     tx.progress,
-                    [attempt for attempt in attempts if not attempt.voided],
+                    [
+                        attempt
+                        for attempt in attempts
+                        if not attempt.voided
+                        and not (practice_question and not attempt.independent)
+                    ],
                 )
 
-            self._recompute_objective_state(tx.progress, kp_id, scheduler)
+            # Only a practice-only *correction* leaves mastery and review state
+            # untouched. A void must still recompute so a revoked grade cannot
+            # keep its theta, repetition state or review task.
+            practice_only_repair = (
+                action_name == "correct"
+                and practice_question
+                and any(not attempt.voided for attempt in attempts)
+                and all(not attempt.independent for attempt in attempts if not attempt.voided)
+            )
+            if not practice_only_repair:
+                self._recompute_objective_state(tx.progress, kp_id, scheduler)
             if interaction is not None and interaction.result.get("group_question_id"):
                 self._refresh_group_result(tx, interaction)
             tx.touch()
@@ -2660,6 +3766,7 @@ class LearningService:
                 "difficulty": question.difficulty if question is not None else "",
                 "session_id": session_id or (interaction.session_id if interaction else ""),
                 "turn_id": turn_id or (interaction.turn_id if interaction else ""),
+                "key_only": False,
             }
 
         progress, details = self._store.mutate(book_id, repair)
@@ -2720,242 +3827,6 @@ class LearningService:
             tx.progress.pending_question = parent.question
         tx.put_interaction(parent)
 
-    def defer_objective(
-        self,
-        book_id: str,
-        kp_id: str = "",
-        *,
-        note: str = "",
-        session_id: str = "",
-        turn_id: str = "",
-    ) -> tuple[LearningProgress, dict]:
-        """Skip this objective for now without recording mastery."""
-
-        def defer(tx):
-            from deeptutor.learning.policy import find_knowledge_point, is_mastered, next_objective
-
-            target_id = str(kp_id or "").strip()
-            if not target_id:
-                pending = tx.progress.pending_question
-                if pending is not None:
-                    target_id = pending.knowledge_point_id
-                else:
-                    target_id = next_objective(tx.progress).knowledge_point_id
-            kp, _, _ = find_knowledge_point(tx.progress, target_id)
-            if kp is None:
-                raise MasteryInteractionError(f"Unknown objective {target_id!r}")
-            if is_mastered(tx.progress, kp):
-                raise MasteryInteractionError(
-                    f"{kp.name!r} is already mastered, so there is nothing to defer"
-                )
-            abandoned = False
-            pending = tx.progress.pending_question
-            if pending is not None and any(
-                q.knowledge_point_id == target_id for q in pending.questions or [pending]
-            ):
-                tx.progress.pending_question = None
-                abandoned = True
-            active = tx.active_interaction()
-            if active is not None and any(
-                q.knowledge_point_id == target_id
-                for q in active.question.questions or [active.question]
-            ):
-                tx.abandon_active_interactions()
-                abandoned = True
-            tx.progress.deferred_objectives[target_id] = DeferredObjective(
-                knowledge_point_id=target_id,
-                note=str(note or "").strip()[:500],
-            )
-            tx.touch()
-            tx.emit(
-                "objective.deferred",
-                {
-                    "knowledge_point_id": target_id,
-                    "note": str(note or "").strip()[:500],
-                    "abandoned_question": abandoned,
-                },
-                session_id=session_id,
-                turn_id=turn_id,
-            )
-            return {"knowledge_point_id": target_id, "abandoned_question": abandoned}
-
-        return self._store.mutate(book_id, defer)
-
-    def record_qualitative(
-        self,
-        progress: LearningProgress,
-        kp_id: str,
-        *,
-        passed: bool,
-        evidence: str = "",
-        scheduler: SpacedRepetitionScheduler | None = None,
-    ) -> None:
-        """Record the qualitative (CONCEPT / DESIGN) gate outcome.
-
-        The boolean is the gate of record; ``mastery_levels`` is nudged only so
-        the map's colour matches the gate (full on pass, capped on fail).
-
-        Every assessment applies the same retention transition that evidence
-        replay uses. This keeps the persisted state reproducible and lets an
-        initial failure schedule the prompt repair it demonstrably needs.
-        """
-        self.record_qualitative_in_memory(
-            progress,
-            kp_id,
-            passed=passed,
-            evidence=evidence,
-            scheduler=scheduler,
-        )
-        self.save(progress)
-
-    def record_qualitative_for_path(
-        self,
-        book_id: str,
-        kp_id: str,
-        *,
-        passed: bool,
-        evidence: str = "",
-        scheduler: SpacedRepetitionScheduler | None = None,
-        session_id: str = "",
-        turn_id: str = "",
-        _assessment: dict | None = None,
-    ) -> LearningProgress:
-        def record(tx):
-            from deeptutor.learning.policy import QUALITATIVE_TYPES, find_knowledge_point
-
-            kp, _, _ = find_knowledge_point(tx.progress, kp_id)
-            if kp is None:
-                raise MasteryInteractionError(
-                    f"Unknown objective {kp_id!r}; refresh mastery_status"
-                )
-            if kp.type not in QUALITATIVE_TYPES:
-                raise MasteryInteractionError(
-                    f"Objective {kp.name!r} must be graded with mastery_quiz + mastery_grade"
-                )
-            from deeptutor.learning.lesson_evidence import (
-                LessonUnavailable,
-                assessment_evidence,
-                validate_evidence,
-            )
-
-            try:
-                packet = assessment_evidence(tx.progress, kp_id)
-                validate_evidence(self._store, tx.progress, kp_id, packet)
-                if _assessment:
-                    from deeptutor.learning.lesson_evidence import objective_fingerprint
-                    from deeptutor.learning.semantic_assessment import fingerprint
-
-                    if (
-                        objective_fingerprint(tx.progress, kp_id) != _assessment["objective"]
-                        or fingerprint(packet) != _assessment["source"]
-                    ):
-                        raise MasteryInteractionError(
-                            "Objective or source changed during assessment; retry."
-                        )
-            except LessonUnavailable as exc:
-                raise MasteryInteractionError(str(exc)) from exc
-            applied = self.record_qualitative_in_memory(
-                tx.progress,
-                kp_id,
-                passed=passed,
-                evidence=evidence,
-                scheduler=scheduler,
-                session_id=session_id,
-                turn_id=turn_id,
-                verdict=_assessment["receipt"] if _assessment else None,
-            )
-            if not applied:
-                return
-            tx.touch()
-            tx.emit(
-                "mastery.assessed",
-                {
-                    "knowledge_point_id": kp_id,
-                    "passed": bool(passed),
-                },
-                session_id=session_id,
-                turn_id=turn_id,
-            )
-            if tx.progress.learning_evidence:
-                latest = tx.progress.learning_evidence[-1]
-                if latest.knowledge_point_id == kp_id:
-                    tx.emit(
-                        "evidence.recorded",
-                        {
-                            "knowledge_point_id": latest.knowledge_point_id,
-                            "assessment_type": latest.assessment_type,
-                            "result": latest.result,
-                            "quality": latest.quality,
-                        },
-                        session_id=session_id,
-                        turn_id=turn_id,
-                    )
-
-        progress, _ = self._store.mutate(book_id, record)
-        return progress
-
-    @staticmethod
-    def record_qualitative_in_memory(
-        progress: LearningProgress,
-        kp_id: str,
-        *,
-        passed: bool,
-        evidence: str = "",
-        scheduler: SpacedRepetitionScheduler | None = None,
-        session_id: str = "",
-        turn_id: str = "",
-        verdict: dict | None = None,
-    ) -> bool:
-        evidence_id = ""
-        if session_id or turn_id:
-            evidence_id = uuid.uuid5(
-                uuid.NAMESPACE_URL,
-                f"deeptutor:qualitative:{session_id}:{turn_id}:{kp_id}",
-            ).hex
-            if any(item.evidence_id == evidence_id for item in progress.learning_evidence):
-                return False
-        progress.qualitative_mastery[kp_id] = bool(passed)
-        progress.deferred_objectives.pop(kp_id, None)
-        current = progress.mastery_levels.get(kp_id, 0.0)
-        progress.mastery_levels[kp_id] = max(current, 1.0) if passed else min(current, 0.4)
-        if evidence:
-            progress.feynman_explanations[kp_id] = evidence
-        moment = time.time()
-        review_evidence = LearningEvidence(
-            evidence_id=evidence_id,
-            knowledge_point_id=kp_id,
-            timestamp=moment,
-            assessment_type="qualitative",
-            result=verdict["result"] if verdict else ("correct" if passed else "partial"),
-            quality={"correct": 1.0, "partial": 0.5, "incorrect": 0.0}[verdict["result"]]
-            if verdict
-            else ((1.0 if evidence else 0.9) if passed else 0.2),
-            confidence=verdict.get("confidence") if verdict else None,
-            learner_answer=evidence,
-            feedback=verdict.get("feedback", "") if verdict else "",
-            attempt_count=1,
-            session_id=session_id,
-            turn_id=turn_id,
-        )
-        progress.learning_evidence.append(review_evidence)
-        kp_type = progress.knowledge_types.get(kp_id)
-        if kp_type is not None and scheduler is not None:
-            state = progress.repetition_states.get(kp_id) or scheduler.get_initial_state(
-                kp_type,
-                now=review_evidence.timestamp,
-                desired_retention=progress.desired_retention,
-            )
-            progress.repetition_states[kp_id] = state
-            scheduler.schedule_review(
-                state,
-                kp_type,
-                review_evidence,
-                now=review_evidence.timestamp,
-            )
-            progress.review_queue = scheduler.build_review_queue(progress)
-        progress.updated_at = moment
-        return True
-
     def list_path_overviews(self) -> list[dict]:
         """Gate-accurate one-line state for every path the learner owns.
 
@@ -2966,9 +3837,14 @@ class LearningService:
         This reports the counts the gate itself produces.
         """
         from deeptutor.learning import policy
+        from deeptutor.learning.course_store import CourseStore
 
+        # Archived courses are not offered as destinations; their data stays.
+        hidden = CourseStore(self._store).archived_path_ids()
         overviews: list[dict] = []
         for path_id in self._store.list_all():
+            if path_id in hidden:
+                continue
             try:
                 progress = self._store.load(path_id)
             except Exception:
@@ -2997,13 +3873,18 @@ class LearningService:
         overviews.sort(key=lambda overview: overview["updated_at"], reverse=True)
         return overviews
 
-    def list_progress(self) -> dict:
-        """Return summary of all book progress with per-book error info."""
+    def list_progress(self, *, include_archived: bool = True) -> dict:
+        """Return summary of all book progress with per-book error info.
+
+        ``include_archived=False`` leaves out the default paths of archived courses.
+        """
         from deeptutor.learning import policy
+        from deeptutor.learning.course_store import CourseStore
 
         logger = logging.getLogger(__name__)
 
-        book_ids = self._store.list_all()
+        hidden = set() if include_archived else CourseStore(self._store).archived_path_ids()
+        book_ids = [bid for bid in self._store.list_all() if bid not in hidden]
         summaries = []
         errors = []
         for bid in book_ids:
@@ -3042,78 +3923,20 @@ class LearningService:
     def save(self, progress: LearningProgress) -> None:
         self._store.save(progress)
 
-    async def assess_qualitative_semantic(
-        self, book_id, kp_id, *, learner_answer, config=None, **kwargs
-    ):
-        from deeptutor.learning import semantic_assessment as semantic
-        from deeptutor.learning.lesson_evidence import (
-            LessonUnavailable,
-            assessment_evidence,
-            objective_fingerprint,
-            validate_evidence,
-        )
-        from deeptutor.learning.policy import find_knowledge_point
+    @staticmethod
+    def _judge_evidence(question: PendingQuestion) -> dict[str, Any]:
+        """Source evidence the semantic judge sees for ``question``.
 
-        answer = str(learner_answer or "").strip()
-        if not answer or len(answer) > 10000:
-            raise MasteryInteractionError(
-                "Assessment needs the actual learner explanation, at most 10000 characters."
-            )
-        progress = self._store.load(book_id)
-        kp, module_id, _ = find_knowledge_point(progress, kp_id)
-        if kp is None:
-            raise MasteryInteractionError("Unknown objective")
-        session_id, turn_id = kwargs.get("session_id", ""), kwargs.get("turn_id", "")
-        if session_id or turn_id:
-            evidence_id = uuid.uuid5(
-                uuid.NAMESPACE_URL, f"deeptutor:qualitative:{session_id}:{turn_id}:{kp_id}"
-            ).hex
-            existing = next(
-                (item for item in progress.learning_evidence if item.evidence_id == evidence_id),
-                None,
-            )
-            if existing:
-                return progress, semantic.Verdict(
-                    result=existing.result,
-                    confidence=existing.confidence if existing.confidence is not None else 1.0,
-                    feedback=existing.feedback or "Previously saved assessment.",
-                ).receipt()
-        evidence = assessment_evidence(progress, kp_id)
-        try:
-            validate_evidence(self._store, progress, kp_id, evidence)
-            objective = objective_fingerprint(progress, kp_id)
-            decisions = await semantic.judge_answers(
-                config,
-                [
-                    {
-                        "question_id": kp_id,
-                        "prompt": "Explain this objective in your own words: " + kp.name,
-                        "expected_answer": "A complete, accurate explanation of the objective and its relationships; do not infer mastery from acknowledgements or requests.",
-                        "objective": kp.model_dump(),
-                        "module_id": module_id,
-                        "answer": answer,
-                        "source_evidence": evidence,
-                    }
-                ],
-            )
-        except (semantic.AssessmentUnavailable, LessonUnavailable) as exc:
-            raise MasteryInteractionError(str(exc)) from exc
-        receipt = decisions[kp_id].receipt()
-        if not receipt["final"]:
-            return progress, receipt
-        progress = self.record_qualitative_for_path(
-            book_id,
-            kp_id,
-            passed=receipt["result"] == "correct",
-            evidence=answer,
-            _assessment={
-                "objective": objective,
-                "source": semantic.fingerprint(evidence),
-                "receipt": receipt,
-            },
-            **kwargs,
-        )
-        return progress, receipt
+        A question generated for tm-service keeps that turn's retrieval
+        locations in ``provenance.source_refs``. They join the judge
+        payload as ``retrieval_refs`` but are not persisted into
+        ``source_evidence``, which stays DeepTutor's verified lesson contract
+        (``register_question``/``validate_evidence`` own it).
+        """
+        refs = question.provenance.get("source_refs") if question.provenance else None
+        if not refs:
+            return question.source_evidence
+        return {**question.source_evidence, "retrieval_refs": list(refs)}
 
     async def grade_interaction_semantic(self, book_id: str, *, config=None, **kwargs):
         """Evaluate outside the transaction, then fence every input at commit."""
@@ -3143,6 +3966,18 @@ class LearningService:
             InteractionStatus.ABANDONED,
         }:
             return self.grade_interaction(book_id, **kwargs)
+        from deeptutor.learning.grader import Grader
+
+        if any(
+            Grader.is_routed_book_exercise(leaf)
+            for leaf in (interaction.question.questions or [interaction.question])
+        ):
+            # Defence in depth: a routed book exercise is scored by its own
+            # grader through ``grade_book_exercise_interaction``. The semantic
+            # judge must never count it.
+            raise MasteryInteractionError(
+                "This book exercise is graded by its own route, not the semantic judge"
+            )
         progress = self._store.load(book_id)
         state = semantic.fingerprint(interaction.model_dump())
         pending = interaction.question
@@ -3161,6 +3996,7 @@ class LearningService:
             if not is_readable_choice_answer(answers[pending.question_id], pending.choice_map):
                 answers[pending.question_id] = kwargs.get("answer", "")
         verdicts, items, objectives, source_updates = {}, [], {}, {}
+        exact_jobs = []
         try:
             for question in pending.questions or [pending]:
                 if question.question_id not in answers:
@@ -3185,60 +4021,64 @@ class LearningService:
                 ):
                     await semantic.bind_question(self._store, progress, question, config)
                     source_updates[question.question_id] = question.source_evidence
-                semantic.validate_question(self._store, progress, question)
+                await asyncio.to_thread(
+                    semantic.validate_question, self._store, progress, question
+                )
                 objectives[question.knowledge_point_id] = objective_fingerprint(
                     progress, question.knowledge_point_id
                 )
-                if question.visual_context:
-                    from deeptutor.learning.visual_practice import (
-                        evaluate_visual,
-                        verified_visual_images,
+                # The fill-in check may take up to its timeout; start every check now and
+                # collect them together so a batch waits once, not once per question.
+                exact_jobs.append(
+                    (
+                        len(items),
+                        question,
+                        asyncio.ensure_future(
+                            semantic.exact_with_reason_async(
+                                question, answers[question.question_id]
+                            )
+                        ),
                     )
-
-                    visual_result, diagnosis = evaluate_visual(
-                        question, answers[question.question_id]
-                    )
-                    if visual_result in {"correct", "incorrect"}:
-                        continue
-                    try:
-                        images = verified_visual_images(question)
-                    except ValueError:
-                        # A failed source/key/pixel check remains ungraded; a
-                        # semantic model cannot promote missing authority.
-                        verdicts[question.question_id] = semantic.Verdict(
-                            result="ungraded", confidence=0, feedback=diagnosis
-                        ).receipt()
-                        continue
-                    if question.question_type == "choice":
-                        verdicts[question.question_id] = semantic.Verdict(
-                            result="ungraded", confidence=0, feedback=diagnosis
-                        ).receipt()
-                        continue
-                    items.append(
-                        {
-                            **semantic.question_contract(question),
-                            "answer": answers[question.question_id],
-                            "source_evidence": {},
-                            "_visual_images": images,
-                        }
-                    )
-                    continue
-                exact = semantic.exact_verdict(question, answers[question.question_id])
+                )
+                items.append(None)
+            jev_candidates = []
+            for slot, question, job in exact_jobs:
+                exact, reason = await job
                 if exact:
                     verdicts[question.question_id] = exact.receipt()
                 else:
-                    items.append(
-                        {
-                            **semantic.question_contract(question),
-                            "answer": answers[question.question_id],
-                            "source_evidence": question.source_evidence,
-                        }
-                    )
+                    reason = semantic.item_fallback_reason(reason)
+                    items[slot] = {
+                        **semantic.question_contract(question),
+                        "answer": answers[question.question_id],
+                        "source_evidence": self._judge_evidence(question),
+                        **({"fallback_reason": reason} if reason else {}),
+                    }
+                    if semantic.is_fill_blank_leaf(question):
+                        jev_candidates.append((slot, question))
+            if jev_candidates:
+                # Undecided fill-in-the-blank answers go to JEV; the items it cannot grade keep the LLM judge.
+                jev_verdicts = await semantic.jev_grade_fill_blanks(
+                    [
+                        {"question": question, "answer": answers[question.question_id]}
+                        for _, question in jev_candidates
+                    ]
+                )
+                for slot, question in jev_candidates:
+                    verdict = jev_verdicts.get(question.question_id)
+                    if verdict is not None:
+                        verdicts[question.question_id] = verdict.receipt()
+                        items[slot] = None
+            items = [item for item in items if item is not None]
             if items:
                 decisions = await semantic.judge_answers(config, items)
                 verdicts.update({key: value.receipt() for key, value in decisions.items()})
         except (semantic.AssessmentUnavailable, LessonUnavailable) as exc:
+            await _settle_jobs([job for _, _, job in exact_jobs])
             raise MasteryInteractionError(str(exc)) from exc
+        except BaseException:
+            await _settle_jobs([job for _, _, job in exact_jobs])
+            raise
         return self.grade_interaction(
             book_id,
             _assessment={
@@ -3255,6 +4095,7 @@ class LearningService:
         if kwargs.get("action") != "correct":
             return self.repair_question(book_id, question_id, **kwargs)
         from deeptutor.learning import semantic_assessment as semantic
+        from deeptutor.learning.grader import Grader
         from deeptutor.learning.lesson_evidence import LessonUnavailable, objective_fingerprint
 
         progress = self._store.load(book_id)
@@ -3271,17 +4112,44 @@ class LearningService:
             raise MasteryInteractionError(
                 "Correct an exact stored leaf question_id; otherwise void the unsupported record."
             )
+        routed = Grader.is_routed_book_exercise(interaction.question)
         question = interaction.question.model_copy(deep=True)
         question.expected_answer = str(kwargs.get("expected_answer") or "").strip()
         if question.expected_answer != interaction.question.expected_answer:
             question.accepted_answers = []
+            if routed:
+                # The route is the exercise's grader, not a decision about its
+                # old key. Keep it while dropping key-specific JEV metadata.
+                route = str((interaction.question.grading_profile or {}).get("route") or "")
+                question.grading_profile = {"version": 1, "route": route} if route else {}
+            else:
+                question.grading_profile = {}  # routed for the old key; bind_question routes it again
         if not question.expected_answer:
             raise MasteryInteractionError("Correcting a question requires its answer key.")
+        choice_options = None
+        if routed and question.question_type == "choice" and question.choice_map:
+            # A legacy card persisted only the A/B/C labels while the turn that
+            # posed it carried the real option bodies. Recover them once here,
+            # before the key check, so the corrected key may be given as option
+            # text; the routed repair below reuses this map instead of
+            # recovering it a second time.
+            from deeptutor.learning.pending import has_option_bodies
+
+            if has_option_bodies(question.choice_map):
+                choice_options = dict(question.choice_map)
+            else:
+                recovery_turn_id = LearningTransaction.posing_turn_id(interaction) or str(
+                    kwargs.get("turn_id") or ""
+                )
+                if recovery_turn_id:
+                    from deeptutor.capabilities.mastery.tools import _resolve_pending_choice
+
+                    choice_options, _ = await _resolve_pending_choice(question, recovery_turn_id)
         if question.question_type == "choice" and question.choice_map:
             from deeptutor.learning.pending import resolve_choice_submission
 
             corrected_label = resolve_choice_submission(
-                question.expected_answer, question.choice_map
+                question.expected_answer, choice_options or question.choice_map
             )
             if not corrected_label:
                 raise MasteryInteractionError("The corrected key must identify one stored option.")
@@ -3297,40 +4165,48 @@ class LearningService:
                 "This legacy question has multiple distinct attempts; void it rather than overwriting their independent decisions."
             )
         answer = next(iter(answers), interaction.user_answer)
+        if routed:
+            return await self._repair_routed_book_exercise(
+                book_id,
+                interaction,
+                question,
+                progress,
+                answer,
+                _choice_options=choice_options,
+                **kwargs,
+            )
         receipt = None
         try:
-            if question.visual_context:
-                from deeptutor.learning.visual_practice import (
-                    prepare_visual,
-                    verified_visual_images,
-                )
-
-                question.visual_context, question.accepted_answers = prepare_visual(
-                    {**question.visual_context, "accepted_answers": [], "key_status": "verified"},
-                    expected_answer=question.expected_answer,
-                    options=question.choice_map,
-                )
-                images = verified_visual_images(question)
-            else:
-                images = []
             await semantic.bind_question(self._store, progress, question, config)
             if answer:
-                exact = semantic.exact_verdict(question, answer)
+                exact, reason = await semantic.exact_with_reason_async(question, answer)
                 if exact:
                     receipt = exact.receipt()
                 else:
-                    decisions = await semantic.judge_answers(
-                        config,
-                        [
-                            {
-                                **semantic.question_contract(question),
-                                "answer": answer,
-                                "source_evidence": question.source_evidence,
-                                "_visual_images": images,
-                            }
-                        ],
-                    )
-                    receipt = decisions[question.question_id].receipt()
+                    reason = semantic.item_fallback_reason(reason)
+                    jev_verdict = None
+                    if semantic.is_fill_blank_leaf(question):
+                        # JEV first for an undecided fill-in-the-blank; the LLM judge is the fallback.
+                        jev_verdict = (
+                            await semantic.jev_grade_fill_blanks(
+                                [{"question": question, "answer": answer}]
+                            )
+                        ).get(question.question_id)
+                    if jev_verdict is not None:
+                        receipt = jev_verdict.receipt()
+                    else:
+                        decisions = await semantic.judge_answers(
+                            config,
+                            [
+                                {
+                                    **semantic.question_contract(question),
+                                    "answer": answer,
+                                    "source_evidence": self._judge_evidence(question),
+                                    **({"fallback_reason": reason} if reason else {}),
+                                }
+                            ],
+                        )
+                        receipt = decisions[question.question_id].receipt()
                 if not receipt["final"]:
                     raise MasteryInteractionError(
                         "The challenged grade remains uncertain; clarify or void it. No correction was saved."
@@ -3349,10 +4225,128 @@ class LearningService:
             **kwargs,
         )
 
+    async def _repair_routed_book_exercise(
+        self,
+        book_id,
+        interaction,
+        question,
+        progress,
+        answer,
+        *,
+        _choice_options=None,
+        **kwargs,
+    ):
+        """Re-run a challenged routed exercise through its own grader.
+
+        A routed card's authority is its stored key and scoring points, not a
+        lesson-evidence packet or a semantic verdict. The result is committed
+        through the same repair bookkeeping the semantic path uses, so an
+        unchanged verdict recomputes the existing attempt's delta instead of
+        appending a second attempt.
+        """
+        from deeptutor.learning import fill_blank_jev as jev
+        from deeptutor.learning.grader import Grader
+        from deeptutor.learning.lesson_evidence import (
+            LessonUnavailable,
+            objective_fingerprint,
+        )
+        from deeptutor.learning.semantic_assessment import fingerprint
+
+        try:
+            assessment_state = fingerprint(interaction.model_dump())
+            objective_state = objective_fingerprint(progress, question.knowledge_point_id)
+        except LessonUnavailable as exc:
+            raise MasteryInteractionError(str(exc)) from exc
+        attempts = [
+            attempt
+            for attempt in progress.quiz_attempts
+            if attempt.question_id == interaction.interaction_id and not attempt.voided
+        ]
+        if not attempts:
+            # A challenge is not the learner's first submission. Save
+            # the corrected key and leave the card answered/pending; the next
+            # mastery_grade is the first grading and owns attempt, evidence
+            # and theta.
+            return self.repair_question(
+                book_id,
+                interaction.interaction_id,
+                _assessment={
+                    "state": assessment_state,
+                    "objective": objective_state,
+                    "question": question,
+                },
+                _key_only=True,
+                **kwargs,
+            )
+        answer = self.select_answer_to_grade(interaction, answer).strip()
+        if question.question_type == "choice" and question.choice_map:
+            from deeptutor.learning.pending import (
+                has_option_bodies,
+                resolve_answer,
+                resolve_choice_submission,
+            )
+
+            # Legacy cards persisted only the A/B/C labels, although the turn
+            # that posed them carried the real option bodies. The corrected-key
+            # check in ``repair_question_semantic`` recovers them once and hands
+            # them here; recover only when repair was reached another way.
+            if _choice_options is not None:
+                options = _choice_options
+            else:
+                options = question.choice_map
+                recovery_turn_id = LearningTransaction.posing_turn_id(interaction) or str(
+                    kwargs.get("turn_id") or ""
+                )
+                if not has_option_bodies(options) and recovery_turn_id:
+                    from deeptutor.capabilities.mastery.tools import _resolve_pending_choice
+
+                    options, _ = await _resolve_pending_choice(question, recovery_turn_id)
+            expected_answer = resolve_answer(question.expected_answer, options)
+            expected_answer = expected_answer or question.expected_answer
+            resolved = resolve_choice_submission(answer, options)
+            if not resolved:
+                # An unreadable pick is not a wrong answer. Keep the routed
+                # card ungraded exactly as the card-answer adapter does.
+                receipt = self._book_exercise_receipt({"result": "feedback_only", "counted": False})
+                return self.repair_question(
+                    book_id,
+                    interaction.interaction_id,
+                    _assessment={
+                        "state": assessment_state,
+                        "objective": objective_state,
+                        "question": question,
+                        "receipt": receipt,
+                    },
+                    **kwargs,
+                )
+            answer = resolved
+            if expected_answer != question.expected_answer:
+                question = question.model_copy(update={"expected_answer": expected_answer})
+                kwargs["expected_answer"] = expected_answer
+        try:
+            outcome = await Grader(jev_client=jev.default_client()).grade(question, answer)
+        except Exception as exc:
+            raise MasteryInteractionError(
+                "The book exercise could not be re-graded by its route; no correction was saved."
+            ) from exc
+        receipt = self._book_exercise_receipt(outcome.to_dict())
+        return self.repair_question(
+            book_id,
+            interaction.interaction_id,
+            _assessment={
+                "state": assessment_state,
+                "objective": objective_state,
+                "question": question,
+                "receipt": receipt,
+            },
+            **kwargs,
+        )
+
 
 __all__ = [
     "LearningService",
     "MasteryInteractionError",
     "NoPendingInteractionError",
+    "ForeignSessionInteractionError",
     "StaleInteractionError",
 ]

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Render stored calendar events as RFC 5545 iCalendar text.
 
 Timed events use local wall time with ``TZID`` and a ``VTIMEZONE`` per used
@@ -21,7 +22,9 @@ from zoneinfo import ZoneInfo
 from .models import CalendarEntry, CalendarEvent
 from .recurrence import Timing, parse_instant, to_wall, zone
 
-PRODID = "-//HKUDS//DeepTutor//EN"
+PRODID = "-//Gradus//Gradus//EN"
+# Calendar apps match a re-imported event by its UID, so this suffix must never
+# change: a new one would duplicate every event people have already imported.
 UID_HOST = "deeptutor"
 DEFAULT_CALENDAR_NAME = "DeepTutor"
 _FOLD = 75

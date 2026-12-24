@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Read-only projections of the selected workspace onto calendar days."""
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from .recurrence import format_instant, zone
 
 
 def owner_key():
-    from deeptutor.multi_user.context import get_current_user
+    from deeptutor.access.account import get_current_user
     from deeptutor.services.cron.service import CronOwner
 
     return CronOwner(kind="chat", user_id=get_current_user().id).key
@@ -26,8 +27,8 @@ def owner_key():
 def read_layers(workspace_id, start, end, tzid):
     from deeptutor.modules.catalog import module_enabled
     from deeptutor.services.cron.service import compute_next_run, get_cron_service
-    from deeptutor.services.practice.storage import _DUE_AT_SQL, PracticeStore
-    from deeptutor.services.session import get_sqlite_session_store
+    from deeptutor.services.practice.analytics import calendar_timestamps
+    from deeptutor.services.session.ports import session_reader_factory
 
     tz = zone(tzid)
     lo, hi = start.timestamp(), end.timestamp()
@@ -66,41 +67,27 @@ def read_layers(workspace_id, start, end, tzid):
                         id=progress.book_id, title=path_display_name(progress), count=count
                     )
                 )
-        with learning._connect() as db:
-            for row in db.execute(
-                "SELECT timestamp FROM mastery_learning_evidence WHERE timestamp>=? AND timestamp<?",
-                (lo, hi),
-            ):
-                footprint(row[0]).mastery_evidence += 1
+        from deeptutor.learning.service import LearningService
 
-    practice = PracticeStore(get_sqlite_session_store().db_path)
-    # The database is already workspace-scoped; match PracticeStore’s live-entry filter.
-    scope = "(n.session_id IS NULL OR s.deleted_at IS NULL)"
-    with practice.connect() as db:
-        # SQL fragments are local constants; both time bounds use parameters.
-        for row in db.execute(
-            f"SELECT {_DUE_AT_SQL} AS due FROM notebook_entries n LEFT JOIN sessions s ON s.id=n.session_id LEFT JOIN practice_review_state r ON r.entry_id=n.id WHERE {scope} AND {_DUE_AT_SQL}>=? AND {_DUE_AT_SQL}<?",  # nosec B608
-            (lo, hi),
-        ):
-            review(row[0]).practice += 1
-        for row in db.execute(
-            f"SELECT e.reviewed_at FROM practice_review_events e JOIN notebook_entries n ON n.id=e.entry_id LEFT JOIN sessions s ON s.id=n.session_id WHERE {scope} AND e.reviewed_at>=? AND e.reviewed_at<?",  # nosec B608
-            (lo, hi),
-        ):
-            footprint(row[0]).practice_reviews += 1
-        sessions_by_day = {}
-        for row in db.execute(
-            "SELECT m.created_at,s.id,s.title FROM messages m JOIN sessions s ON s.id=m.session_id WHERE s.deleted_at IS NULL AND m.role='user' AND m.created_at>=? AND m.created_at<?",
-            (lo, hi),
-        ):
-            key = day(row[0])
-            sessions_by_day.setdefault(key, {})[row[1]] = row[2] or ""
-        for key, sessions in sessions_by_day.items():
-            row = footprints.setdefault(key, FootprintDay(date=key))
-            row.session_count = len(sessions)
-            row.sessions = [
-                FootprintSession(id=id, title=title) for id, title in list(sessions.items())[:20]
-            ]
+        for timestamp in LearningService(learning).evidence_timestamps(lo, hi):
+            footprint(timestamp).mastery_evidence += 1
+
+    due, reviewed = calendar_timestamps(lo, hi)
+    for timestamp in due:
+        review(timestamp).practice += 1
+    for timestamp in reviewed:
+        footprint(timestamp).practice_reviews += 1
+    sessions_by_day = {}
+    for activity in session_reader_factory().sync_reader(workspace_id).activity(start=lo, end=hi):
+        sessions_by_day.setdefault(day(activity.created_at), {})[activity.session_id] = (
+            activity.title or ""
+        )
+    for key, sessions in sessions_by_day.items():
+        row = footprints.setdefault(key, FootprintDay(date=key))
+        row.session_count = len(sessions)
+        row.sessions = [
+            FootprintSession(id=id, title=title) for id, title in list(sessions.items())[:20]
+        ]
 
     automations = []
     for job in get_cron_service().list_jobs(owner_key()):

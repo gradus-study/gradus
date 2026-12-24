@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the Mastery Path policy — the per-type gate and the gate-driven
 "what's next" decision that replaced the old linear stage march.
 
@@ -61,15 +62,43 @@ def test_procedure_gate_uses_same_quantitative_bar():
     assert policy.is_mastered(progress, kp) is False
 
 
-def test_concept_gate_is_qualitative_not_quantitative():
-    """A high accuracy score must NOT unlock a concept — only the qualitative
-    flag does (a concept is gated by an explanation, not string matching)."""
+def test_concept_gate_is_theta_and_a_qualitative_pass_is_feedback_only():
+    """A concept is gated by θ >= 1400 like every other type; a qualitative
+    pass never grants mastery."""
     kp = _kp("kp1", KnowledgeType.CONCEPT)
     progress = _progress(kp)
-    progress.mastery_levels["kp1"] = 1.0  # accuracy is high…
-    assert policy.is_mastered(progress, kp) is False  # …but the gate is qualitative
     progress.qualitative_mastery["kp1"] = True
+    assert policy.is_mastered(progress, kp) is False
+    progress.mastery_theta["kp1"] = 1399.0
+    assert policy.is_mastered(progress, kp) is False
+    progress.mastery_theta["kp1"] = 1400.0
     assert policy.is_mastered(progress, kp) is True
+    assert policy.gate_kind(kp) == "quantitative"
+
+
+def test_qualitative_pass_then_one_correct_answer_does_not_master_or_loop_to_assess(tmp_path):
+    from deeptutor.learning.service import LearningService
+    from deeptutor.learning.storage import LearningStore
+
+    service = LearningService(LearningStore(root=tmp_path))
+    kp = _kp("kp1", KnowledgeType.CONCEPT)
+    progress = _progress(kp)
+    progress.qualitative_mastery["kp1"] = True
+    assert policy.is_mastered(progress, kp) is False
+    assert policy.next_objective(progress).action != "assess"
+    service._apply_grade(
+        progress,
+        question_id="q1",
+        knowledge_point_id="kp1",
+        module_id="m1",
+        user_answer="A",
+        expected_answer="A",
+        question_type="choice",
+        difficulty_level=3,
+    )
+    assert progress.mastery_theta["kp1"] > 1000.0
+    assert policy.is_mastered(progress, kp) is False
+    assert policy.next_objective(progress).action == "practice"
 
 
 def test_objective_status_new_learning_mastered():
@@ -144,11 +173,11 @@ def test_next_objective_teaches_before_assessing_when_learner_requests_it():
     assert policy.next_objective(progress).action == "practice"
 
 
-def test_next_objective_qualitative_type_recommends_assess():
+def test_next_objective_qualitative_type_recommends_practice():
     kp = _kp("kp1", KnowledgeType.DESIGN)
     progress = _progress(kp)
     progress.qualitative_mastery["kp1"] = False  # seen but not passed
-    assert policy.next_objective(progress).action == "assess"
+    assert policy.next_objective(progress).action == "practice"
 
 
 def test_next_objective_pending_question_takes_precedence():
@@ -331,6 +360,8 @@ def test_map_summary_counts_and_completion():
     assert summary["counts"] == {"mastered": 1, "learning": 0, "new": 1, "total": 2}
     assert summary["complete"] is False
     progress.qualitative_mastery["kp2"] = True
+    assert policy.map_summary(progress)["complete"] is False
+    progress.mastery_theta["kp2"] = 1400.0
     assert policy.map_summary(progress)["complete"] is True
 
 
@@ -412,8 +443,8 @@ def test_objective_report_carries_qualitative_evidence():
     report = policy.objective_report(progress, "kp1")
 
     assert report is not None
-    assert report["gate"] == "qualitative"
-    assert report["mastered"] is True
+    assert report["gate"] == "quantitative"
+    assert report["mastered"] is False
     assert report["explanation"] == "It routes by intent."
     assert report["review"] is None
 
@@ -452,3 +483,68 @@ def test_map_summary_carries_the_display_name():
     progress = _progress(_kp("kp1", KnowledgeType.MEMORY))
     progress.name = "Quadratics"
     assert policy.map_summary(progress)["name"] == "Quadratics"
+
+
+# ── derived cursor and taught records (imported lesson plans) ────────────────
+
+
+def _imported_path() -> LearningProgress:
+    """Three modules; the cursor sits on m2's first point, m0/m1 were taught, nothing is assessed."""
+    progress = LearningProgress(book_id="b1")
+    progress.modules = [
+        LearningModule(
+            id=f"m{i}",
+            name=f"M{i}",
+            order=i,
+            knowledge_points=[
+                KnowledgePoint(
+                    id=f"kp{i}{j}", name=f"kp{i}{j}", type=KnowledgeType.MEMORY, module_id=f"m{i}"
+                )
+                for j in range(2)
+            ],
+        )
+        for i in range(3)
+    ]
+    progress._point_records = [
+        {
+            "entry_type": "navigation",
+            "navigation": "jump",
+            "kp_id": "kp20",
+            "turn_id": "navigation",
+            "session_id": "s",
+            "occurred_at": 1,
+        }
+    ]
+    return progress
+
+
+def test_next_objective_follows_the_derived_cursor():
+    progress = _imported_path()
+    step = policy.next_objective(progress)
+    assert (step.module_id, step.knowledge_point_id, step.status) == ("m2", "kp20", "new")
+    progress._point_records[0]["kp_id"] = "kp21"
+    assert policy.next_objective(progress).knowledge_point_id == "kp21"
+
+
+def test_next_objective_from_the_cursor_skips_mastered_and_wraps_round():
+    progress = _imported_path()
+    progress.mastery_levels.update({"kp20": 0.95, "kp21": 0.95})
+    assert policy.next_objective(progress).knowledge_point_id == "kp00"
+
+
+def test_next_objective_without_a_cursor_is_the_first_unmastered():
+    progress = _imported_path()
+    progress._point_records = []
+    progress.current_module_id = ""
+    assert policy.next_objective(progress).knowledge_point_id == "kp00"
+    progress.current_module_id = "ghost"
+    assert policy.next_objective(progress).knowledge_point_id == "kp00"
+
+
+def test_map_summary_marks_taught_points_without_changing_status_or_counts():
+    summary = policy.map_summary(_imported_path())
+    points = {kp["id"]: kp for module in summary["modules"] for kp in module["knowledge_points"]}
+    assert [points[k]["taught"] for k in ("kp00", "kp11", "kp20")] == [False, False, False]
+    assert {kp["status"] for kp in points.values()} == {"new"}
+    assert {kp["mastery"] for kp in points.values()} == {0.0}
+    assert summary["counts"] == {"mastered": 0, "learning": 0, "new": 6, "total": 6}

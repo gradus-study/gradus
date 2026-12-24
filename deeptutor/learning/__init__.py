@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Mastery Path — structured mastery-based learning engine.
 
 Modules:
@@ -23,12 +24,8 @@ from deeptutor.learning.models import (
     LearningStage,
     MasteryEvent,
     MasteryInteraction,
-    MasteryPathLease,
     PendingQuestion,
     QuizAttempt,
-    ReadingActivityRecord,
-    ReadingLearningRecords,
-    ReadingProgressRecord,
     RepetitionState,
     RetryAttempt,
     ReviewTask,
@@ -47,11 +44,7 @@ __all__ = [
     "LearningStage",
     "MasteryEvent",
     "MasteryInteraction",
-    "MasteryPathLease",
     "PendingQuestion",
-    "ReadingActivityRecord",
-    "ReadingLearningRecords",
-    "ReadingProgressRecord",
     "QuizAttempt",
     "RepetitionState",
     "RetryAttempt",

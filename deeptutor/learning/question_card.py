@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """How a mastery question is put in front of the learner.
 
 A mastery question is not a clarifying question. It is a graded artefact: it
@@ -66,7 +67,6 @@ def build_question_card(
     until the answer is committed, and this payload is rendered to the learner.
     """
     public = public_pending_question(pending)
-    from deeptutor.learning.visual_practice import public_visual
 
     payload = {
         "question_id": public.question_id,
@@ -83,8 +83,12 @@ def build_question_card(
         # tap a letter cannot say "I don't know" or show their work.
         "allow_free_text": True,
     }
-    if pending.visual_context:
-        payload["visual"] = public_visual(pending.visual_context)
+    if pending.provenance:
+        # Where the question came from, never how it is answered.
+        payload["source"] = {
+            key: str(pending.provenance.get(key) or "")
+            for key in ("source_type", "book", "chapter")
+        }
     if pending.questions:
         payload["questions"] = [build_question_card(q) for q in pending.questions]
     return payload

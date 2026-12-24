@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Mastery Path policy — pure decisions over a :class:`LearningProgress`.
 
 No LLM calls, no I/O. This is the engine the chat-loop tutor consults each
@@ -21,9 +22,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 import time
 
+from deeptutor.learning.elo import EloConfig, EloMastery
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
+    LearningModule,
     LearningProgress,
     RepetitionState,
     ReviewTask,
@@ -38,17 +41,11 @@ QUANTITATIVE_GATE: dict[KnowledgeType, float] = {
     KnowledgeType.PROCEDURE: 0.9,
 }
 
-# CONCEPT / DESIGN are gated qualitatively — a Feynman-style explanation judged
-# by the tutor via ``mastery_assess`` — rather than by string-graded accuracy,
-# because there is rarely a single canonical right answer to match against.
+# CONCEPT / DESIGN can be assessed qualitatively by the tutor via ``mastery_assess``,
+# but that is feedback only; they are gated by θ like every other type.
 QUALITATIVE_TYPES: frozenset[KnowledgeType] = frozenset(
     {KnowledgeType.CONCEPT, KnowledgeType.DESIGN}
 )
-
-# Display mastery a qualitative pass maps to, so the map's colours agree with
-# the gate even though qualitative mastery is a boolean, not a score. (The
-# fail-side display is handled in ``LearningService.record_qualitative``.)
-_QUALITATIVE_PASS_DISPLAY = 1.0
 
 
 def path_display_name(progress: LearningProgress) -> str:
@@ -71,40 +68,34 @@ def path_display_name(progress: LearningProgress) -> str:
     return first_module or progress.book_id
 
 
-def gate_threshold(kp_type: KnowledgeType) -> float:
-    """The quantitative mastery bar for *kp_type* (qualitative types report
-    their pass-display value so callers have a single number to show)."""
-    if kp_type in QUALITATIVE_TYPES:
-        return _QUALITATIVE_PASS_DISPLAY
+def gate_threshold(kp_type: KnowledgeType, theta: float | None = None) -> float:
+    """The mastery bar for *kp_type* on the 0..1 display scale.
+
+    An objective that has an Elo rating (*theta* given) is gated by
+    θ >= ``EloConfig.MASTERED_THETA``, so the displayed bar is that θ on the
+    display scale, matching ``is_assessed_mastered``. CONCEPT / DESIGN are
+    gated by θ only (qualitative assessment is feedback), so they show the
+    same bar before they have a θ.
+    """
+    if theta is not None or kp_type in QUALITATIVE_TYPES:
+        return EloMastery().theta_to_level01(EloConfig.MASTERED_THETA)
     return QUANTITATIVE_GATE.get(kp_type, 0.9)
 
 
 def is_assessed_mastered(progress: LearningProgress, kp: KnowledgePoint) -> bool:
     """Whether ``kp`` clears its mastery gate.
 
-    * MEMORY / PROCEDURE: recency-weighted accuracy ≥ the type's threshold.
-    * CONCEPT / DESIGN: a recorded qualitative pass (``mastery_assess``).
+    Any objective with an Elo rating is gated by θ ≥ 1400 (tier 掌握). An
+    objective without one keeps the old accuracy gate for MEMORY / PROCEDURE.
+    CONCEPT / DESIGN are gated by θ only: a qualitative assessment is feedback
+    and never grants mastery, so without a θ they are not mastered.
     """
-    if not set(kp.required_visual_tasks).issubset(visual_achievements(progress, kp.id)):
-        return False
+    theta = progress.mastery_theta.get(kp.id)
+    if theta is not None:
+        return float(theta) >= EloConfig.MASTERED_THETA
     if kp.type in QUALITATIVE_TYPES:
-        return bool(progress.qualitative_mastery.get(kp.id, False))
+        return False
     return progress.mastery_levels.get(kp.id, 0.0) >= gate_threshold(kp.type)
-
-
-def visual_achievements(progress: LearningProgress, kp_id: str) -> list[str]:
-    """Independent source-verified visual tasks, separate from generic text scores."""
-    return sorted(
-        {
-            event.visual_context["task"]
-            for event in progress.learning_evidence
-            if event.knowledge_point_id == kp_id
-            and event.result == "correct"
-            and event.visual_context.get("task")
-            and event.visual_context.get("key_status") == "verified"
-            and not event.hints_used
-        }
-    )
 
 
 def learning_stage(progress: LearningProgress, kp_id: str) -> str:
@@ -126,10 +117,9 @@ def learning_stage(progress: LearningProgress, kp_id: str) -> str:
     explained = progress.explained_objectives.get(kp_id)
     if not explained:
         return "not_yet_covered"
-    if (
-        explained.get("coverage") == "partial"
-        and explained.get("explanation_quote")
-        and explained.get("delivery", {}).get("turn_id")
+    if any(
+        r["kp_id"] == kp_id and r["entry_type"] == "teaching_turn" and r["delivered_at"] is not None
+        for r in progress._point_records
     ):
         return "partially_explained"
     # Keep historical notes, but do not invent proof of published teaching or
@@ -159,11 +149,16 @@ def is_mastered(progress: LearningProgress, kp: KnowledgePoint) -> bool:
 
 
 def display_mastery(progress: LearningProgress, kp: KnowledgePoint) -> float:
-    """A 0..1 number for the map UI. Qualitatively-mastered points show full;
-    otherwise the recency-weighted accuracy stands in."""
-    if kp.type in QUALITATIVE_TYPES and progress.qualitative_mastery.get(kp.id):
-        return _QUALITATIVE_PASS_DISPLAY
-    return float(progress.mastery_levels.get(kp.id, 0.0))
+    """A 0..1 number for the map UI: the stored projection (θ projected when
+    only θ exists). A qualitative pass does not raise it."""
+    level = progress.mastery_levels.get(kp.id)
+    if kp.type in QUALITATIVE_TYPES and kp.id not in progress.mastery_theta:
+        # A legacy projection (a qualitative pass used to write 1.0) is not
+        # evidence for a θ-gated objective.
+        return 0.0
+    if level is None and (theta := progress.mastery_theta.get(kp.id)) is not None:
+        return EloMastery().theta_to_level01(theta)
+    return float(level or 0.0)
 
 
 def objective_status(progress: LearningProgress, kp: KnowledgePoint) -> str:
@@ -213,8 +208,7 @@ class NextStep:
     * ``review`` — a spaced-repetition item is due.
     * ``probe`` — an untouched objective; test out before teaching.
     * ``teach`` — teach an untouched objective before assessing it, by request.
-    * ``practice`` — a quantitative objective below its gate.
-    * ``assess`` — a qualitative objective awaiting a Feynman-style check.
+    * ``practice`` — an objective below its gate.
     * ``complete`` — every objective mastered, nothing due.
     """
 
@@ -268,14 +262,11 @@ def find_knowledge_point(
 
 
 def gate_kind(kp: KnowledgePoint) -> str:
-    """Which gate ``kp`` has to clear — ``qualitative`` or ``quantitative``.
-
-    Public because the tutor's tools report it too: a quiz attempt on a
-    qualitative objective moves ``mastery_levels`` without moving the gate,
-    so every surface that shows a mastery number has to be able to say which
-    kind of gate that number is being read against.
-    """
-    return "qualitative" if kp.type in QUALITATIVE_TYPES else "quantitative"
+    """Which gate ``kp`` has to clear. Every objective is gated by θ (or, before
+    it has one, accuracy on graded questions), so this is always
+    ``quantitative``; qualitative assessment is feedback only. Kept public
+    because the tutor's tools and the snapshot report it."""
+    return "quantitative"
 
 
 def next_objective(
@@ -289,7 +280,10 @@ def next_objective(
     1. an outstanding posed question (grade it before moving on);
     2. a due spaced-repetition review (don't let mastered ground decay);
     3. the first not-yet-mastered objective in module/KP order (the gate IS
-       the cursor — mastered objectives are skipped);
+       the cursor — mastered objectives are skipped), starting at the path's
+       cursor derived from point facts when it
+       names a module on the path and wrapping round to earlier objectives
+       after the last one; without a cursor the scan starts at the beginning;
     4. otherwise the path is complete.
     """
     pending = progress.pending_question
@@ -305,7 +299,7 @@ def next_objective(
             status=objective_status(progress, kp) if kp else "learning",
             gate=gate_kind(kp) if kp else "",
             mastery=display_mastery(progress, kp) if kp else 0.0,
-            threshold=gate_threshold(kp.type) if kp else 0.0,
+            threshold=gate_threshold(kp.type, progress.mastery_theta.get(kp.id)) if kp else 0.0,
             reason="A posed question is awaiting the learner's answer; grade it with mastery_grade.",
             pending_prompt=pending.prompt,
             pending_question=public_pending_question(pending),
@@ -332,55 +326,52 @@ def next_objective(
                 status=objective_status(progress, kp),
                 gate=gate_kind(kp),
                 mastery=display_mastery(progress, kp),
-                threshold=gate_threshold(kp.type),
+                threshold=gate_threshold(kp.type, progress.mastery_theta.get(kp.id)),
                 reason=(task.reason or "This objective is due for spaced-repetition review."),
                 forgetting_risk=task.forgetting_risk,
             )
 
     deferred_fallback: NextStep | None = None
-    for module in sorted(progress.modules, key=lambda m: m.order):
-        for kp in module.knowledge_points:
-            if is_mastered(progress, kp):
-                continue
-            status = objective_status(progress, kp)
-            gate = gate_kind(kp)
-            if status == "new":
-                action = (
-                    "teach"
-                    if progress.learner_profile is not None
-                    and progress.learner_profile.teaching_strategy == "teach_first"
-                    else "probe"
-                )
-            elif gate == "qualitative":
-                action = "assess"
-            else:
-                action = "practice"
-            step = NextStep(
-                action=action,
-                module_id=module.id,
-                module_name=module.name,
-                knowledge_point_id=kp.id,
-                knowledge_point_name=kp.name,
-                knowledge_point_type=kp.type.value,
-                status=status,
-                gate=gate,
-                mastery=display_mastery(progress, kp),
-                threshold=gate_threshold(kp.type),
-                reason=(
-                    (
-                        "Untouched objective — teach before assessing, as the learner requested."
-                        if action == "teach"
-                        else "Untouched objective — probe first to let the learner test out."
-                    )
-                    if status == "new"
-                    else "Objective is below its mastery gate; keep working it until it clears."
-                ),
+    for module, kp in CursorRoute.from_cursor(progress):
+        if is_mastered(progress, kp):
+            continue
+        status = objective_status(progress, kp)
+        gate = gate_kind(kp)
+        if status == "new":
+            action = (
+                "teach"
+                if progress.learner_profile is not None
+                and progress.learner_profile.teaching_strategy == "teach_first"
+                else "probe"
             )
-            if kp.id in deferred_ids:
-                if deferred_fallback is None:
-                    deferred_fallback = step
-                continue
-            return step
+        else:
+            action = "practice"
+        step = NextStep(
+            action=action,
+            module_id=module.id,
+            module_name=module.name,
+            knowledge_point_id=kp.id,
+            knowledge_point_name=kp.name,
+            knowledge_point_type=kp.type.value,
+            status=status,
+            gate=gate,
+            mastery=display_mastery(progress, kp),
+            threshold=gate_threshold(kp.type, progress.mastery_theta.get(kp.id)),
+            reason=(
+                (
+                    "Untouched objective — teach before assessing, as the learner requested."
+                    if action == "teach"
+                    else "Untouched objective — probe first to let the learner test out."
+                )
+                if status == "new"
+                else "Objective is below its mastery gate; keep working it until it clears."
+            ),
+        )
+        if kp.id in deferred_ids:
+            if deferred_fallback is None:
+                deferred_fallback = step
+            continue
+        return step
 
     if deferred_fallback is not None:
         return deferred_fallback
@@ -388,10 +379,30 @@ def next_objective(
     return NextStep(action="complete", reason="All objectives are mastered and no reviews are due.")
 
 
+class CursorRoute:
+    """The outline scan order, starting at the cursor derived from point facts."""
+
+    @staticmethod
+    def from_cursor(progress: LearningProgress) -> list[tuple[LearningModule, KnowledgePoint]]:
+        """Every objective in outline order, rotated to start at the derived cursor."""
+        from deeptutor.learning.turn_focus import TurnFocusProjection
+
+        route = [
+            (module, kp)
+            for module in sorted(progress.modules, key=lambda m: m.order)
+            for kp in module.knowledge_points
+        ]
+        cursor = TurnFocusProjection.derive_cursor(progress)
+        start = next((i for i, (_, kp) in enumerate(route) if kp.id == cursor), 0)
+        return route[start:] + route[:start]
+
+
 def map_summary(progress: LearningProgress, *, now: float | None = None) -> dict:
     """A compact, render-ready snapshot of the whole path for the tutor's
     ``mastery_status`` tool and the dashboard."""
     counts = {"mastered": 0, "learning": 0, "new": 0, "total": 0}
+    taught_points = progress.taught_points
+    teaching_states = progress.point_learning_states
     modules_out: list[dict] = []
     for module in sorted(progress.modules, key=lambda m: m.order):
         kps_out: list[dict] = []
@@ -407,6 +418,11 @@ def map_summary(progress: LearningProgress, *, now: float | None = None) -> dict
                     "id": kp.id,
                     "name": kp.name,
                     "type": kp.type.value,
+                    # None on a node written without them: the path is then replan_required.
+                    "kind": kp.kind.value if kp.kind else None,
+                    "weight": kp.weight.value if kp.weight else None,
+                    # Null on outlines written before learning objectives existed.
+                    "learning_objective": kp.learning_objective,
                     "prerequisite_ids": list(kp.prerequisite_ids),
                     "topic_source_ids": list(kp.topic_source_ids),
                     "status": status,
@@ -418,6 +434,10 @@ def map_summary(progress: LearningProgress, *, now: float | None = None) -> dict
                         else ""
                     ),
                     "deferred": kp.id in progress.deferred_objectives,
+                    # A teaching record exists (live, imported or a turn_focus mark). Display
+                    # only: the status, the gate and the counts do not change.
+                    "taught": kp.id in taught_points,
+                    "teaching_state": teaching_states[kp.id],
                 }
             )
         modules_out.append(
@@ -438,6 +458,7 @@ def map_summary(progress: LearningProgress, *, now: float | None = None) -> dict
         "counts": counts,
         "due_reviews": len(due_reviews(progress, now=now)),
         "complete": counts["total"] > 0 and counts["mastered"] == counts["total"],
+        "replan_required": progress.replan_required,
         "modules": modules_out,
     }
 
@@ -522,6 +543,7 @@ def objective_report(
     moment = time.time() if now is None else now
     return {
         "id": kp.id,
+        "teaching_state": progress.point_learning_states[kp.id],
         "name": kp.name,
         "type": kp.type.value,
         "module_id": module_id,
@@ -537,14 +559,12 @@ def objective_report(
             else ""
         ),
         "mastery": round(display_mastery(progress, kp), 3),
-        "threshold": round(gate_threshold(kp.type), 3),
+        "threshold": round(gate_threshold(kp.type, progress.mastery_theta.get(kp.id)), 3),
         "attempts": attempts,
         "correct_count": sum(1 for attempt in attempts if attempt["is_correct"]),
-        # The learner's own words, kept as the evidence behind a qualitative pass.
+        # The learner's own words from the qualitative assessment (feedback only).
         "explanation": progress.feynman_explanations.get(kp_id, ""),
         "explained": progress.explained_objectives.get(kp_id),
-        "required_visual_tasks": kp.required_visual_tasks,
-        "demonstrated_visual_tasks": visual_achievements(progress, kp_id),
         "review": _review_report(progress, kp_id, state, due_at, now=moment),
         "errors": [
             {

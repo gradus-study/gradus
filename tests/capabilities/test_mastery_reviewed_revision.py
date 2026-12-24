@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Reviewed outline edits: real SQLite isolation, atomicity, and exact payloads."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -14,8 +15,10 @@ from deeptutor.capabilities.mastery.tools import (
     _revise_specs,
 )
 from deeptutor.learning.models import (
+    KnowledgeKind,
     KnowledgePoint,
     KnowledgeType,
+    KnowledgeWeight,
     LearningModule,
     MasteryInteraction,
     PendingQuestion,
@@ -45,7 +48,8 @@ def system(tmp_path):
                     type=KnowledgeType.CONCEPT,
                     module_id=f"m{i}",
                     prerequisite_ids=["p0"] if i == 1 else [],
-                    required_visual_tasks=["relationship"] if i == 0 else [],
+                    kind=KnowledgeKind.CONCEPT,
+                    weight=KnowledgeWeight.NORMAL,
                 )
             ],
         )
@@ -66,6 +70,7 @@ def system(tmp_path):
         )
         tx.progress.modules[0].knowledge_points[0].topic_source_ids = ["source"]
         tx.progress.mastery_levels = {"p0": 0.3, "p2": 1.0}
+        tx.progress.mastery_theta = {"p2": 1500.0}
         tx.progress.qualitative_mastery = {"p2": True}
         tx.progress.feynman_explanations = {"p2": "The comparison finally helped."}
         pending = PendingQuestion(
@@ -97,6 +102,9 @@ def revisions():
                 {
                     "knowledge_point_id": f"p{i}",
                     "name": f"Revised objective {i}",
+                    "kind": "concept",
+                    "weight": "normal",
+                    "learning_objective": "Explain this idea in your own words.",
                 }
             ],
         }
@@ -156,7 +164,6 @@ def test_preview_is_pure_and_commit_is_exact_and_retry_safe(system):
     assert proposed.modules[1].knowledge_points[0].prerequisite_ids == [
         proposed.modules[0].knowledge_points[0].id
     ]
-    assert proposed.modules[0].knowledge_points[0].required_visual_tasks == ["relationship"]
     assert proposed.modules[0].knowledge_points[0].topic_source_ids == ["source"]
     assert proposed.mastery_levels["p2"] == 1
     assert proposed.feynman_explanations["p2"] == "The comparison finally helped."
@@ -196,7 +203,22 @@ def test_noop_preview_does_not_reset_or_publish_progress(system):
 def test_unrelated_question_and_mastered_evidence_survive_batch(system):
     store, service = system
     before = store.get_active_interaction("path").model_dump()
-    result, proposed = preview(system, [{"module_id": "m1", "add": [{"name": "Extra objective"}]}])
+    result, proposed = preview(
+        system,
+        [
+            {
+                "module_id": "m1",
+                "add": [
+                    {
+                        "name": "Extra objective",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
+    )
     assert proposed.pending_question.knowledge_point_id == "p0"
     committed, _ = service.commit_module_revision(
         "path", result["preview_id"], session_id="session"
@@ -276,11 +298,28 @@ def test_expired_or_tampered_preview_cannot_commit(system):
 def test_concurrent_drafts_have_one_winner_not_a_partial_merge(system):
     store, _ = system
     first, _ = preview(system)
-    second, _ = preview(system, [{"module_id": "m1", "add": [{"name": "New objective"}]}])
+    second, _ = preview(
+        system,
+        [
+            {
+                "module_id": "m1",
+                "add": [
+                    {
+                        "name": "New objective",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
+    )
 
     def commit(preview_id):
         try:
-            return LearningService(LearningStore(root=store._root)).commit_module_revision(
+            return LearningService(
+                LearningStore(root=store._root, scope=store.scope)
+            ).commit_module_revision(
                 "path",
                 preview_id,
                 session_id="session",
@@ -297,14 +336,56 @@ def test_concurrent_drafts_have_one_winner_not_a_partial_merge(system):
 @pytest.mark.parametrize(
     "edit",
     [
-        [{"module_id": "m2", "rewrite": [{"knowledge_point_id": "p2", "name": "New content"}]}],
-        [{"module_id": "m0", "remove": ["p0"], "add": [{"name": "New content"}]}],
-        [{"module_id": "m0", "add": [{"name": "New content", "prerequisite_ids": ["unknown"]}]}],
+        [
+            {
+                "module_id": "m2",
+                "rewrite": [
+                    {
+                        "knowledge_point_id": "p2",
+                        "name": "New content",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
+        [
+            {
+                "module_id": "m0",
+                "remove": ["p0"],
+                "add": [
+                    {
+                        "name": "New content",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
+        [
+            {
+                "module_id": "m0",
+                "add": [
+                    {
+                        "name": "New content",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                        "prerequisite_ids": ["unknown"],
+                    }
+                ],
+            }
+        ],
         [
             {
                 "module_id": "m0",
                 "rewrite": [
-                    {"knowledge_point_id": "p0", "name": "New content", "prerequisite_ids": ["p1"]}
+                    {
+                        "knowledge_point_id": "p0",
+                        "name": "New content",
+                        "prerequisite_ids": ["p1"],
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
                 ],
             }
         ],
@@ -367,8 +448,10 @@ async def test_reorder_only_preview_commit_preserves_every_objective_and_pending
     committed = store.load("path")
     assert [m.id for m in committed.modules] == ["m2", "m0", "m1"]
     assert [m.order for m in committed.modules] == [0, 1, 2]
-    assert committed.current_module_id == before.current_module_id
-    assert committed.current_kp_index == before.current_kp_index
+    # No turn facts: the cursor follows the first point of the reviewed outline.
+    assert before.current_module_id == "m0"
+    assert committed.current_module_id == "m2"
+    assert committed.current_kp_index == 0
     assert committed.pending_question == before.pending_question
     assert store.get_active_interaction("path").model_dump(mode="json") == interaction
     for field in (
@@ -631,7 +714,13 @@ def test_group_child_revision_is_previewed_without_retiring_live_questions(syste
         [
             {
                 "module_id": "m1",
-                "rewrite": [{"knowledge_point_id": "p1", "name": "Changed child objective"}],
+                "rewrite": [
+                    {
+                        "knowledge_point_id": "p1",
+                        "name": "Changed child objective",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
             }
         ],
     )
@@ -739,6 +828,7 @@ async def test_nested_empty_relationships_still_clear_instead_of_vanish(system, 
                             "knowledge_point_id": "p1",
                             "name": "Objective 1",
                             "prerequisite_ids": [],
+                            "learning_objective": "Explain this idea in your own words.",
                         }
                     ],
                 }
@@ -780,7 +870,13 @@ async def test_blank_action_is_read_as_the_omitted_action(system, monkeypatch):
     result = await MasteryReviseTool().execute(
         action="",
         module_id="m0",
-        rewrite=[{"knowledge_point_id": "p0", "name": "Revised objective 0"}],
+        rewrite=[
+            {
+                "knowledge_point_id": "p0",
+                "name": "Revised objective 0",
+                "learning_objective": "Explain this idea in your own words.",
+            }
+        ],
         **_outline_bound(),
     )
     assert result.success, result.content

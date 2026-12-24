@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Practice must preserve source evidence while imports/reviews are retry safe."""
 
 import asyncio
@@ -383,3 +384,18 @@ def test_analytics_local_midnight_dst_zero_days_and_deleted_sources(bank):
     with repo.connect() as conn:
         conn.execute("UPDATE sessions SET deleted_at=? WHERE id='lesson'", (now,))
     assert repo.analytics("America/New_York", 7, now=now)["sources"] == []
+
+
+def test_an_import_file_error_does_not_name_the_server_path(bank, monkeypatch):
+    from deeptutor.services.practice import importing
+
+    _, _, client = bank
+
+    def broken(*_args):
+        raise OSError(28, "No space left on device", "/srv/tmp/upload")
+
+    monkeypatch.setattr(importing, "parse_rows", broken)
+    response = client.post("/practice/import/preview", files={"file": ("a.csv", b"question")})
+    assert response.status_code == 422
+    assert "/srv" not in response.json()["detail"]
+    assert "Reference: " in response.json()["detail"]

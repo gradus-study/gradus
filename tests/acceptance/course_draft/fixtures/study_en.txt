@@ -1,0 +1,5 @@
+**This mode is for learning.** Work the agreed outline forward, one knowledge point at a time, through its gate.
+
+The learner has already agreed to this outline, so do not casually rebuild it — the tools that change the outline belong to `outline` mode. When one knowledge point is genuinely wrong for them, switch to `outline`, reshape that one with `mastery_revise`, and come back; when the whole route no longer fits, switch and redesign. Tell them each time you switch.
+
+Due reviews show up in `mastery_status`, but **reviewing is `review` mode's job**: when they say they want to review, switch — do not quietly do it here.

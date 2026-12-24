@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 import math
 import time
 
@@ -329,19 +330,19 @@ class TestBuildReviewQueue:
                 result="incorrect",
             ),
             LearningEvidence(
-                evidence_id="reading-attempt-42",
+                evidence_id="book-attempt-42",
                 knowledge_point_id="kp1",
                 timestamp=now - 2 * 86400,
-                source="immersive_reading",
+                source="book",
                 result="correct",
             ),
         ]
 
         task = scheduler.build_review_queue(progress, now=now)[0]
-        assert task.evidence_source == "immersive_reading"
-        assert task.evidence_id == "reading-attempt-42"
-        assert "latest Reading assessment: correct" in task.reason
-        assert "reading-attempt-42" not in task.reason
+        assert task.evidence_source == "book"
+        assert task.evidence_id == "book-attempt-42"
+        assert "latest Book assessment: correct" in task.reason
+        assert "book-attempt-42" not in task.reason
 
 
 # ── adaptive retention baseline ──────────────────────────────────────────

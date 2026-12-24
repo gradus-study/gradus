@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Practice workflow. Every operation resolves the current user's scoped store."""
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Query, Response, Uploa
 from pydantic import BaseModel, Field
 
 from deeptutor.services.practice.answers import check_answer
-from deeptutor.services.practice.importing import MAX_BYTES, preview
+from deeptutor.services.practice.importing import MAX_BYTES, preview_isolated
 from deeptutor.services.practice.scheduler import Rating, day_bounds
 from deeptutor.services.practice.storage import PracticeStore, ReviewConflict
 from deeptutor.services.session import get_sqlite_session_store
@@ -254,7 +255,7 @@ async def import_preview(
 ):
     try:
         data = await file.read(MAX_BYTES + 1)
-        parsed = await asyncio.to_thread(preview, data, file.filename or "")
+        parsed = await preview_isolated(data, file.filename or "")
     except (ValueError, UnicodeError, OSError, zipfile.BadZipFile, KeyError, ParseError) as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:

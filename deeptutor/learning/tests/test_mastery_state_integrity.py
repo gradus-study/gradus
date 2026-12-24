@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Regression coverage for Mastery Path state integrity (#1527).
 
 Learning evidence must stay attached only to the objective and question it
@@ -30,12 +31,10 @@ from deeptutor.learning.policy import is_assessed_mastered, is_mastered, next_ob
 from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
+from deeptutor.learning.tests.quiz_registration import register_quiz
 from deeptutor.tools.mastery_tool import (
     MasteryBuildTool,
-    MasteryDeferObjectiveTool,
     MasteryGradeTool,
-    MasteryQuizTool,
-    MasteryRepairQuestionTool,
     MasteryReviseTool,
     MasterySkipQuestionTool,
     MasteryStatusTool,
@@ -52,6 +51,9 @@ def path_id(tmp_path, monkeypatch):
     def _init(self, root_arg=None):
         from pathlib import Path
 
+        from tests.account_fixtures import current_learning_scope
+
+        self._scope = current_learning_scope()
         self._root = Path(tmp_path) / "learning"
         self._root.mkdir(parents=True, exist_ok=True)
 
@@ -146,7 +148,20 @@ async def _build(path_id: str, modules: list[dict]) -> dict:
 async def test_replace_unrelated_objective_does_not_inherit_positional_state(path_id):
     first = await _build(
         path_id,
-        [{"name": "Logic", "knowledge_points": [{"name": "Truth tables", "type": "memory"}]}],
+        [
+            {
+                "name": "Logic",
+                "knowledge_points": [
+                    {
+                        "name": "Truth tables",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
     )
     old_id = first["map"]["modules"][0]["knowledge_points"][0]["id"]
     store = LearningStore()
@@ -157,7 +172,20 @@ async def test_replace_unrelated_objective_does_not_inherit_positional_state(pat
 
     rebuilt = await _build(
         path_id,
-        [{"name": "Logic", "knowledge_points": [{"name": "Karnaugh maps", "type": "memory"}]}],
+        [
+            {
+                "name": "Logic",
+                "knowledge_points": [
+                    {
+                        "name": "Karnaugh maps",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    }
+                ],
+            }
+        ],
     )
     new_kp = rebuilt["map"]["modules"][0]["knowledge_points"][0]
     progress = store.load(path_id)
@@ -195,8 +223,20 @@ async def test_replace_reorder_keeps_evidence_with_the_objective(path_id):
             {
                 "name": "Logic",
                 "knowledge_points": [
-                    {"name": "Truth tables", "type": "memory"},
-                    {"name": "De Morgan", "type": "memory"},
+                    {
+                        "name": "Truth tables",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
+                    {
+                        "name": "De Morgan",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
                 ],
             }
         ],
@@ -223,8 +263,20 @@ async def test_replace_reorder_keeps_evidence_with_the_objective(path_id):
             {
                 "name": "Logic",
                 "knowledge_points": [
-                    {"name": "De Morgan", "type": "memory"},
-                    {"name": "Truth tables", "type": "memory"},
+                    {
+                        "name": "De Morgan",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
+                    {
+                        "name": "Truth tables",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
                 ],
             }
         ],
@@ -301,8 +353,20 @@ async def test_full_replace_mints_new_id_for_rewritten_content(path_id):
                 "name": "Logic",
                 "objective": "Read a truth table",
                 "knowledge_points": [
-                    {"name": "Truth tables", "type": "memory"},
-                    {"name": "XOR meaning", "type": "concept"},
+                    {
+                        "name": "Truth tables",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
+                    {
+                        "name": "XOR meaning",
+                        "type": "concept",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
                 ],
             }
         ],
@@ -325,8 +389,20 @@ async def test_full_replace_mints_new_id_for_rewritten_content(path_id):
                 "name": "Logic",
                 "objective": "Read a truth table",
                 "knowledge_points": [
-                    {"name": "Truth tables", "type": "memory"},
-                    {"name": "Karnaugh maps", "type": "concept"},
+                    {
+                        "name": "Truth tables",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
+                    {
+                        "name": "Karnaugh maps",
+                        "type": "concept",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
                 ],
             }
         ],
@@ -352,8 +428,20 @@ async def test_targeted_revise_resets_only_the_rewritten_waypoint(path_id):
                 "name": "Logic",
                 "objective": "Read a truth table",
                 "knowledge_points": [
-                    {"name": "Truth tables", "type": "memory"},
-                    {"name": "XOR meaning", "type": "concept"},
+                    {
+                        "name": "Truth tables",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
+                    {
+                        "name": "XOR meaning",
+                        "type": "concept",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
                 ],
             }
         ],
@@ -369,7 +457,16 @@ async def test_targeted_revise_resets_only_the_rewritten_waypoint(path_id):
     revised = await MasteryReviseTool().execute(
         _mastery_path_id=path_id,
         module_id=module["id"],
-        rewrite=[{"knowledge_point_id": xor_id, "name": "Karnaugh maps", "type": "concept"}],
+        rewrite=[
+            {
+                "knowledge_point_id": xor_id,
+                "name": "Karnaugh maps",
+                "type": "concept",
+                "kind": "concept",
+                "weight": "normal",
+                "learning_objective": "Explain this idea in your own words.",
+            }
+        ],
     )
     payload = json.loads(revised.content)
     progress = store.load(path_id)
@@ -408,7 +505,8 @@ def test_void_invalid_question_recomputes_mastery_and_review(tmp_path):
     before = store.load("book1")
     assert before is not None
     assert before.quiz_attempts[0].is_correct is False
-    assert before.mastery_levels["kp1"] == 0.0
+    assert before.mastery_levels["kp1"] == pytest.approx(0.23591427327760522)
+    assert before.mastery_theta["kp1"] == pytest.approx(976.9357049582039)
     assert before.error_records
 
     progress, details = service.repair_question(
@@ -420,7 +518,9 @@ def test_void_invalid_question_recomputes_mastery_and_review(tmp_path):
     )
     assert details["action"] == "void"
     assert progress.quiz_attempts[0].voided is True
-    assert progress.mastery_levels.get("kp1", 0.0) == 0.0
+    # The voided attempt no longer counts, so θ returns to its seed.
+    assert progress.mastery_levels["kp1"] == pytest.approx(0.26666666666666666)
+    assert progress.mastery_theta["kp1"] == pytest.approx(1000.0)
     assert all(record.question_id != "q-bad" for record in progress.error_records)
     assert "kp1" not in progress.repetition_states
     assert progress.review_queue == []
@@ -493,7 +593,9 @@ def test_correct_answer_key_regrades_and_restores_mastery(tmp_path):
     assert details["is_correct"] is True
     assert progress.quiz_attempts[0].is_correct is True
     assert progress.quiz_attempts[0].voided is False
-    assert progress.mastery_levels["kp1"] == 1.0
+    # Only q1's delta changes; q2 and q3 keep the deltas they were recorded with.
+    assert progress.mastery_levels["kp1"] == pytest.approx(0.5538632401103878)
+    assert progress.mastery_theta["kp1"] == pytest.approx(1215.3974300827908)
     assert all(
         record.status == "graduated"
         for record in progress.error_records
@@ -501,130 +603,19 @@ def test_correct_answer_key_regrades_and_restores_mastery(tmp_path):
     )
 
 
-@pytest.mark.asyncio
-async def test_repair_question_tool_voids_wrong_key_from_question_bank(
-    path_id, tmp_path, monkeypatch
-):
-    from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
-    session_store = SQLiteSessionStore(db_path=tmp_path / "chat.db")
-    monkeypatch.setattr(
-        "deeptutor.services.session.get_sqlite_session_store", lambda: session_store
-    )
-    session = await session_store.create_session(title="Mastery Session")
-    await _build(
-        path_id,
-        [{"name": "Logic", "knowledge_points": [{"name": "Truth tables", "type": "memory"}]}],
-    )
-    status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    kp_id = status["next"]["knowledge_point_id"]
-    quiz = tool_payload(
-        await MasteryQuizTool().execute(
-            _mastery_path_id=path_id,
-            knowledge_point_id=kp_id,
-            question="Which statement is true?",
-            expected_answer="B",
-            question_type="choice",
-            options=[
-                {"label": "A", "body": "false claim"},
-                {"label": "B", "body": "also false"},
-                {"label": "C", "body": "the true statement"},
-            ],
-        )
-    )
-    # The card shuffles options at registration (choice questions), so the
-    # factually-true statement no longer owns a fixed label. Resolve its
-    # rendered label from the persisted card; the registered (wrong) key
-    # follows the "also false" body and can never collide with this label.
-    truth_label = next(
-        option["label"]
-        for option in quiz["pending_question"]["options"]
-        if option["body"] == "the true statement"
-    )
-    graded = json.loads(
-        (
-            await MasteryGradeTool().execute(
-                _mastery_path_id=path_id,
-                _session_id=session["id"],
-                _turn_id="turn_void_1",
-                answer=truth_label,
-            )
-        ).content
-    )
-    assert graded["is_correct"] is False
-    assert (await session_store.list_notebook_entries(is_correct=False))["total"] == 1
 
-    repaired = json.loads(
-        (
-            await MasteryRepairQuestionTool().execute(
-                _mastery_path_id=path_id,
-                _session_id=session["id"],
-                _turn_id="turn_void_1",
-                question_id=quiz["question_id"],
-                action="void",
-                reason="expected_answer pointed at an incorrect option",
-            )
-        ).content
-    )
-    assert repaired["action"] == "void"
-    assert repaired["mastered"] is False
-    wrong_after = await session_store.list_notebook_entries(is_correct=False)
-    assert wrong_after["total"] == 0
-    kept = await session_store.list_notebook_entries()
-    assert kept["total"] == 1
-    assert kept["items"][0]["is_correct"] is False
-    assert kept["items"][0]["result"] == "voided"
-    attempts = await session_store.list_assessment_attempts(
-        session["id"], question_id=quiz["question_id"]
-    )
-    assert [attempt["result"] for attempt in attempts] == ["incorrect", "voided"]
+
+
+
+
+
+
 
 
 # ── 6. defer advances without faking mastery ───────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_defer_advances_route_without_marking_mastered(path_id):
-    await _build(
-        path_id,
-        [
-            {
-                "name": "Logic",
-                "knowledge_points": [
-                    {"name": "Truth tables", "type": "memory"},
-                    {"name": "De Morgan", "type": "memory"},
-                ],
-            }
-        ],
-    )
-    status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
-    first_id = status["next"]["knowledge_point_id"]
-    await MasteryQuizTool().execute(
-        _mastery_path_id=path_id,
-        knowledge_point_id=first_id,
-        question="2+2?",
-        expected_answer="4",
-    )
-
-    deferred = json.loads(
-        (await MasteryDeferObjectiveTool().execute(_mastery_path_id=path_id)).content
-    )
-    progress = LearningStore().load(path_id)
-    assert progress is not None
-    first = progress.modules[0].knowledge_points[0]
-    second = progress.modules[0].knowledge_points[1]
-
-    assert deferred["knowledge_point_id"] == first.id
-    assert deferred["next"]["knowledge_point_id"] == second.id
-    assert first.id in progress.deferred_objectives
-    assert is_mastered(progress, first) is False
-    assert is_assessed_mastered(progress, first) is False
-    assert first.id not in progress.learner_mastery_overrides
-    assert progress.pending_question is None
-    assert LearningStore().get_active_interaction(path_id) is None
-    summary = deferred["map"]["modules"][0]["knowledge_points"][0]
-    assert summary["status"] != "mastered"
-    assert summary["deferred"] is True
 
 
 @pytest.mark.asyncio
@@ -635,15 +626,27 @@ async def test_skip_question_stays_on_the_same_objective(path_id):
             {
                 "name": "Logic",
                 "knowledge_points": [
-                    {"name": "Truth tables", "type": "memory"},
-                    {"name": "De Morgan", "type": "memory"},
+                    {
+                        "name": "Truth tables",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
+                    {
+                        "name": "De Morgan",
+                        "type": "memory",
+                        "kind": "concept",
+                        "weight": "normal",
+                        "learning_objective": "Explain this idea in your own words.",
+                    },
                 ],
             }
         ],
     )
     status = json.loads((await MasteryStatusTool().execute(_mastery_path_id=path_id)).content)
     first_id = status["next"]["knowledge_point_id"]
-    await MasteryQuizTool().execute(
+    await register_quiz(
         _mastery_path_id=path_id,
         knowledge_point_id=first_id,
         question="2+2?",
@@ -656,7 +659,7 @@ async def test_skip_question_stays_on_the_same_objective(path_id):
     assert progress is not None
     assert skipped["next"]["knowledge_point_id"] == first_id
     assert skipped["instruction"].startswith("The question was abandoned")
-    assert "different question" in skipped["instruction"]
+    assert "question bank" in skipped["instruction"]
     assert is_mastered(progress, progress.modules[0].knowledge_points[0]) is False
     assert not getattr(progress, "deferred_objectives", {})
 

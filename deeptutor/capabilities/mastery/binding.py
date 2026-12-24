@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Moving a live turn from one mastery path to another.
 
 A conversation and a path have independent lifetimes: a path outlives any one
@@ -6,24 +7,21 @@ is therefore not a property of the session — it is state that has to be change
 in three places at once, and this module is the only thing allowed to change
 it:
 
-* **the lease** — exclusion is per path, so leaving one and entering another is
-  a handoff, not two independent operations. Released by *turn*, since the path
-  a turn began on is not the path it may end on.
+* **the membership** — the one path the conversation is on; written only when
+  it changes. No path lease is taken: the session admits one turn per
+  conversation and academic writes are transactional.
 * **the session preference** — what the next turn resumes on.
 * **the live turn** — what the rest of *this* turn's tool calls operate on,
   applied through a caller-supplied binder so nothing here needs to know what a
   turn context is.
 
-Order matters: release before acquire (one lease row per turn), and persist
-only after the acquire succeeds, so a rejected handoff leaves the learner
-exactly where they were.
+A rejected switch (unknown path) changes none of them.
 """
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-import contextlib
 import logging
 
 from deeptutor.learning.identity import sanitize_mastery_path_id
@@ -50,38 +48,20 @@ async def rebind_active_path(
     """Move this turn (and the conversation) onto ``path_id``.
 
     Returns the resolved path id. Raises :class:`PathBindingError` when the
-    target does not exist or is busy in another conversation.
+    target does not exist.
     """
-    from deeptutor.learning.storage import (
-        LearningStore,
-        PathLeaseConflictError,
-    )
+    from deeptutor.learning.storage import LearningStore
 
     target = sanitize_mastery_path_id(path_id)
     store = LearningStore()
     if require_existing and not await asyncio.to_thread(store.exists, target):
         raise PathBindingError(
-            f"No mastery path {path_id!r} exists. Call mastery_paths for the "
+            f"No course {path_id!r} exists. Call mastery_paths for the "
             "ids you can switch to, or mastery_build to create one here."
         )
 
-    # One lease row per turn: the old one has to go before the new one can be
-    # taken, and both are scoped to this turn so a concurrent conversation on
-    # either path is never disturbed.
-    released = await asyncio.to_thread(store.release_leases_for_turn, turn_id)
-    try:
-        await asyncio.to_thread(store.acquire_path_lease, target, session_id, turn_id)
-    except PathLeaseConflictError as exc:
-        # Put the learner back where they were rather than stranding the turn
-        # with no lease at all.
-        if released and released != target:
-            with contextlib.suppress(Exception):
-                await asyncio.to_thread(store.acquire_path_lease, released, session_id, turn_id)
-        raise PathBindingError(
-            f"Mastery path {target!r} is being tutored in another conversation "
-            f"right now (session {exc.lease.session_id!r}). Try again once that "
-            "turn finishes."
-        ) from exc
+    if await asyncio.to_thread(store.path_id_for_session, session_id) != target:
+        await asyncio.to_thread(store.bind_session, target, session_id)
 
     _apply(bind_turn, target)
     await _remember_on_session(session_id, target)
@@ -137,10 +117,10 @@ async def _remember_on_session(session_id: str, path_id: str) -> None:
     if not session_id:
         return
     try:
-        from deeptutor.services.session import get_session_store
+        from deeptutor.services.session.ports import SessionPreferences, session_commands
 
-        await get_session_store().update_session_preferences(
-            session_id, {"mastery_path_id": path_id}
+        await session_commands().update_preferences(
+            session_id, SessionPreferences({"mastery_path_id": path_id})
         )
     except Exception:
         logger.warning(
@@ -159,10 +139,10 @@ async def remember_mode_on_session(session_id: str, mode: str) -> None:
     if not session_id or not mode:
         return
     try:
-        from deeptutor.services.session import get_session_store
+        from deeptutor.services.session.ports import SessionPreferences, session_commands
 
-        await get_session_store().update_session_preferences(
-            session_id, {"mastery_session_mode": mode}
+        await session_commands().update_preferences(
+            session_id, SessionPreferences({"mastery_session_mode": mode})
         )
     except Exception:
         logger.warning(

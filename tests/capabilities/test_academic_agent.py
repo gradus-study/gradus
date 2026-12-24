@@ -1,0 +1,721 @@
+"""The academic affairs agent: tool list, records, reading before acting, limits."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from deeptutor.access.account import get_current_user
+from deeptutor.capabilities.academic import capability as academic_capability
+from deeptutor.capabilities.academic.capability import (
+    AcademicAffairsCapability,
+    AcademicTimeLimit,
+    working_time,
+)
+from deeptutor.capabilities.academic.pipeline import AcademicLoopPipeline
+from deeptutor.capabilities.academic.reading import GUIDES, AcademicToolRegistry, Guide
+from deeptutor.capabilities.academic.records import MAX_POINTS
+from deeptutor.capabilities.academic.tools import ACADEMIC_TOOLS, AcademicStatusTool
+from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
+from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolResult
+from deeptutor.learning.course_store import BindingDraft
+from deeptutor.learning.db import LearningDatabase
+from deeptutor.learning.learning_ingest import IngestRequest
+from deeptutor.learning.models import KnowledgePoint, LearnerMasteryOverride, LearningModule
+from deeptutor.learning.storage import LearningConflictError, LearningStore
+from deeptutor.runtime.stream_bus import StreamBus
+from deeptutor.services.workspace import get_content_workspace_service
+from deeptutor.services.workspace.context import current_workspace_id
+from tests.agents.chat.test_agent_loop import (
+    _collect_bus_events,
+    _llm_chunk,
+    _ScriptedChatClient,
+)
+
+EXPECTED_TOOLS = {
+    "academic_status",
+    "ask_user",
+    "book_toc",
+    "edit_file",
+    "export_document",
+    "list_courses",
+    "read_sent_file",
+    "web_fetch",
+    "web_search",
+    "workspace_list",
+    "workspace_present",
+    "workspace_read",
+    "workspace_search",
+    "write_file",
+}
+
+#: Offered only in a conversation with a file to read.
+NO_FILES = {"read_sent_file"}
+
+
+@pytest.fixture(autouse=True)
+def _model(monkeypatch):
+    config = SimpleNamespace(
+        binding="openai",
+        model="gpt-test",
+        api_key="k",
+        base_url="u",
+        api_version=None,
+        extra_headers={},
+        reasoning_effort=None,
+    )
+    monkeypatch.setattr("deeptutor.agents.loop.pipeline.get_llm_config", lambda: config)
+
+
+def _call(name: str, call_id: str = "call", **arguments) -> list:
+    return [
+        _llm_chunk(
+            tool_calls=[{"id": call_id, "name": name, "arguments": json.dumps(arguments)}],
+            finish_reason="tool_calls",
+        )
+    ]
+
+
+def _say(text: str) -> list:
+    return [_llm_chunk(content=text, finish_reason="stop")]
+
+
+async def _run(monkeypatch, script, context=None, **options):
+    client = _ScriptedChatClient(script)
+    pipeline = AcademicLoopPipeline(language="zh", **options)
+    monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
+
+    context = context or UnifiedContext(session_id="s1", user_message="hi", language="zh")
+    bus = StreamBus()
+    events, consumer = await _collect_bus_events(bus)
+    payload = await pipeline.run(context, bus)
+    await asyncio.sleep(0)
+    await bus.close()
+    await consumer
+    return client, payload, events
+
+
+def _names(client, call=0) -> set[str]:
+    return {tool["function"]["name"] for tool in client.calls[call]["tools"]}
+
+
+def _tool_text(client, call_id="call") -> str:
+    return next(
+        m["content"] for m in client.calls[-1]["messages"] if m.get("tool_call_id") == call_id
+    )
+
+
+# ---- the tool list ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_model_gets_exactly_the_fixed_list(monkeypatch):
+    assert ACADEMIC_TOOLS == EXPECTED_TOOLS
+    context = UnifiedContext(
+        session_id="s1",
+        user_message="hi",
+        # Everything that widens an ordinary conversation.
+        enabled_tools=["brainstorm", "paper_search", "reason", "rag"],
+        knowledge_bases=["Some library"],
+        skills_manifest="- a-skill",
+        source_manifest="- a source for read_source",
+        metadata={"mastery_mode": True, "mastery_path_id": "p", "mastery_session_mode": "outline"},
+    )
+    client, _, _ = await _run(monkeypatch, [_say("ok")], context)
+    assert _names(client) == EXPECTED_TOOLS - NO_FILES
+    request = json.dumps(client.calls[0]["messages"], ensure_ascii=False)
+    for foreign in ("a-skill", "read_source", "Some library", "load_tools", "workspace_export"):
+        assert foreign not in request
+
+
+@pytest.mark.asyncio
+async def test_account_limits_narrow_the_list(monkeypatch):
+    async def none_granted():
+        return set()
+
+    monkeypatch.setattr("deeptutor.access.tools.aallowed_optional_tools", none_granted)
+    client, _, _ = await _run(monkeypatch, [_say("ok")])
+    assert _names(client) == EXPECTED_TOOLS - NO_FILES - {"web_search"}
+
+
+@pytest.mark.asyncio
+async def test_unknown_permission_leaves_web_search_out(monkeypatch):
+    async def busy():
+        raise RuntimeError("backend busy")
+
+    monkeypatch.setattr("deeptutor.access.tools.aallowed_optional_tools", busy)
+    client, _, _ = await _run(monkeypatch, [_say("ok")])
+    assert _names(client) == EXPECTED_TOOLS - NO_FILES - {"web_search"}
+
+
+@pytest.mark.parametrize(
+    "name", ["exec", "mastery_build", "rag", "read_skill", "cron", "workspace_export"]
+)
+@pytest.mark.asyncio
+async def test_a_tool_off_the_list_does_not_run_when_the_model_names_it(monkeypatch, name):
+    from deeptutor.runtime.registry.tool_registry import get_tool_registry
+
+    tool = get_tool_registry().get(name)
+    assert tool is not None
+
+    async def must_not_run(**_kwargs):
+        raise AssertionError("ran")
+
+    monkeypatch.setattr(tool, "execute", must_not_run)
+    client, _, _ = await _run(monkeypatch, [_call(name), _say("ok")])
+    assert "ran" not in _tool_text(client).split()
+    assert name in _tool_text(client)
+
+
+def test_its_own_tools_and_name_are_not_reachable_from_elsewhere():
+    from deeptutor.runtime.registry.capability_registry import get_capability_registry
+    from deeptutor.runtime.registry.tool_registry import get_tool_registry
+
+    listed = get_tool_registry().list_tools()
+    assert not {"academic_status", "list_courses", "write_file", "edit_file"} & set(listed)
+    assert AcademicAffairsCapability.manifest.name not in (
+        get_capability_registry().list_capabilities()
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_persona_of_the_conversation_reaches_the_prompt(monkeypatch):
+    context = UnifiedContext(session_id="s1", user_message="hi", persona_context="SPEAK LIKE X")
+    client, _, _ = await _run(monkeypatch, [_say("ok")], context)
+    assert "SPEAK LIKE X" in client.calls[0]["messages"][0]["content"]
+
+
+# ---- student records -------------------------------------------------------
+
+
+def _course(name: str, points: int, *, path_status: str | None = None):
+    app = LearningStore()._application
+    course, _, _ = app.create_course(
+        discipline="math", canonical_name=name, user_id=get_current_user().id
+    )
+    if points:
+        progress = app.load(course.path_id)
+        progress.modules = [
+            LearningModule(
+                id="m",
+                name="Module",
+                order=1,
+                knowledge_points=[
+                    KnowledgePoint(
+                        id=f"{name}-{i}", name=f"{name} point {i}", type="concept", module_id="m"
+                    )
+                    for i in range(points)
+                ],
+            )
+        ]
+        progress.current_module_id = "m"
+        app.save(progress)
+    return course
+
+
+def _bind(course, session: str, turn: str) -> None:
+    LearningStore()._application.commit_turn(
+        session_id=session,
+        turn_id=turn,
+        mode="study",
+        draft=BindingDraft(
+            state="bound", source="user_pick", course_id=course.course_id, confirmed=True
+        ),
+        proposal=None,
+        jev=None,
+    )
+
+
+def _explain(
+    course,
+    kp: str,
+    *,
+    turn: str,
+    relation="teach",
+    coverage="complete",
+    session="s1",
+    at=1_700_000_000,
+):
+    _bind(course, session, turn)
+    point = {
+        "kp_id": kp,
+        "relation": relation,
+        "coverage": coverage,
+        "learner_said": "A question",
+        "taught": f"Taught {kp}",
+    }
+    result = LearningStore()._application.ingest(
+        IngestRequest(
+            session_id=session,
+            turn_id=turn,
+            course_id=course.course_id,
+            learner_message="A question",
+            user_id=get_current_user().id,
+            workspace_id=current_workspace_id(),
+            candidate_kp_ids=frozenset({kp}),
+            occurred_at=at,
+            delivered_at=at + 1,
+            delivery_ref={"seq": 1},
+            events=[
+                {
+                    "schema": "tm.learning_event.v3",
+                    "session_id": session,
+                    "turn_id": turn,
+                    "course_id": course.course_id,
+                    "seq": 0,
+                    "event_type": "turn_focus",
+                    "kp_id": kp,
+                    "payload": {"points": [point], "navigation": "continue"},
+                }
+            ],
+        )
+    )
+    assert result.status == "ok"
+
+
+async def _status(**kwargs) -> dict:
+    result = await AcademicStatusTool().execute(**kwargs)
+    assert result.success
+    return json.loads(result.content)
+
+
+@pytest.mark.asyncio
+async def test_no_course_says_so_and_creates_nothing(monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("a student record was written")
+
+    for name in ("bind_session", "get_or_create", "save"):
+        if hasattr(LearningStore, name):
+            monkeypatch.setattr(LearningStore, name, forbidden)
+    database = LearningDatabase.default_db_path()
+    before = database.exists()
+    # The executor marks the turn of a learning-mode conversation without a course like this.
+    context = UnifiedContext(
+        session_id="lonely", user_message="我学到哪了", metadata={"mastery_mode": True}
+    )
+    client, _, _ = await _run(
+        monkeypatch,
+        [_call("academic_status", "a"), _call("list_courses", "b"), _say("ok")],
+        context,
+    )
+    facts, _ = json.JSONDecoder().raw_decode(_tool_text(client, "a"))
+    assert facts == {"course_of_this_conversation": None, "courses": []}
+    assert json.loads(_tool_text(client, "b")) == {"courses": []}
+    assert database.exists() == before
+    assert not context.metadata.get("mastery_path_id")
+
+
+@pytest.mark.asyncio
+async def test_existing_records_stay_unchanged_for_a_conversation_without_a_course(monkeypatch):
+    _course("alpha", 1)
+    import sqlite3
+
+    def rows():
+        with sqlite3.connect(LearningDatabase.default_db_path()) as conn:
+            tables = [
+                r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            ]
+            return {t: conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in tables}
+
+    await _status(_session_id="lonely")  # Reading may leave the one-time migration stamp.
+    before = rows()
+    await _run(
+        monkeypatch,
+        [_call("academic_status"), _say("ok")],
+        UnifiedContext(session_id="lonely", user_message="hi", metadata={"mastery_mode": True}),
+    )
+    assert rows() == before
+
+
+@pytest.mark.asyncio
+async def test_a_course_without_explanations_is_not_an_unknown_course():
+    course = _course("alpha", 2)
+    empty = _course("beta", 0)
+    _bind(course, "s1", "t0")
+    facts = await _status(_session_id="s1")
+    assert facts["course_of_this_conversation"] == course.course_id
+    [entry] = facts["courses"]
+    assert (entry["record"], entry["outline"]) == ("read", "draft")
+    assert entry["in_outline_explained_in_gradus"] == []
+    assert [p["mastery"] for p in entry["in_outline_not_explained_in_gradus"]] == [
+        "not_assessed",
+        "not_assessed",
+    ]
+    facts = await _status(course_ids=[empty.course_id, "nope"])
+    assert [(c["record"], c.get("outline")) for c in facts["courses"]] == [
+        ("read", "none"),
+        ("no_such_course", None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_explained_not_explained_and_outside_the_outline_are_apart():
+    course = _course("alpha", 5)
+    _explain(course, "alpha-0", turn="t1")
+    _explain(course, "alpha-1", turn="t2", coverage="partial")
+    _explain(course, "alpha-2", turn="t3", relation="qa")
+    _explain(course, "alpha-4", turn="t4")
+    app = LearningStore()._application
+    progress = app.load(course.path_id)
+    progress.modules[0].knowledge_points.pop()
+    progress.learner_mastery_overrides["alpha-3"] = LearnerMasteryOverride(
+        knowledge_point_id="alpha-3"
+    )
+    app.save(progress)
+
+    [entry] = (await _status(_session_id="s1"))["courses"]
+    assert {
+        p["id"]: (p["explanation"], p["mastery"]) for p in entry["in_outline_explained_in_gradus"]
+    } == {
+        "alpha-0": ("complete", "not_assessed"),
+        "alpha-1": ("partly", "not_assessed"),
+        "alpha-2": ("only_while_answering_a_question", "not_assessed"),
+    }
+    assert [(p["id"], p["mastery"]) for p in entry["in_outline_not_explained_in_gradus"]] == [
+        ("alpha-3", "mastered_by_own_account")
+    ]
+    assert [p["last_explanation"] for p in entry["explained_in_gradus_outside_outline"]] == [
+        "Taught alpha-4"
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_book_known_only_by_file_name_is_named_not_dropped():
+    course, _, _ = LearningStore()._application.create_course(
+        discipline="math",
+        canonical_name="old",
+        user_id=get_current_user().id,
+        books=["Old book.pdf", {"kb_name": "lib", "document_key": "new.pdf"}],
+    )
+    [entry] = (await _status(course_ids=[course.course_id]))["courses"]
+    assert entry["books"] == [{"kb_name": "lib", "doc": "new.pdf"}]
+    assert entry["books_without_a_matching_document"] == ["Old book.pdf"]
+
+
+@pytest.mark.asyncio
+async def test_a_long_outline_is_cut_and_says_by_how_much():
+    long, short = _course("alpha", MAX_POINTS + 3), _course("beta", 1)
+    [entry] = (await _status(course_ids=[long.course_id]))["courses"]
+    rest = entry["in_outline_not_explained_in_gradus"]
+    assert [p["id"] for p in rest] == [f"alpha-{i}" for i in range(MAX_POINTS)]
+    assert entry["later_points_not_explained_omitted"] == 3
+    # Several courses share the limit.
+    entry, other = (await _status(course_ids=[long.course_id, short.course_id]))["courses"]
+    assert len(entry["in_outline_not_explained_in_gradus"]) == MAX_POINTS // 2
+    assert entry["later_points_not_explained_omitted"] == MAX_POINTS // 2 + 3
+    assert not [key for key in other if key.endswith("omitted")]
+
+
+@pytest.mark.asyncio
+async def test_of_many_explained_points_the_newest_stay(monkeypatch):
+    monkeypatch.setattr("deeptutor.capabilities.academic.records.MAX_POINTS", 2)
+    course = _course("alpha", 4)
+    for order, point in enumerate((3, 0, 2)):
+        _explain(course, f"alpha-{point}", turn=f"t{order}", at=1_700_000_000 + order)
+    [entry] = (await _status(course_ids=[course.course_id]))["courses"]
+    shown = [p["id"] for p in entry["in_outline_explained_in_gradus"]]
+    assert shown == ["alpha-0", "alpha-2"]
+    assert entry["earlier_explained_points_omitted"] == 1
+
+
+@pytest.mark.asyncio
+async def test_two_courses_in_one_call_and_facts_without_advice():
+    first, second = _course("alpha", 1), _course("beta", 1)
+    _explain(first, "alpha-0", turn="t1")
+    facts = await _status(_session_id="s1", course_ids=[second.course_id, first.course_id])
+    assert [c["name"] for c in facts["courses"]] == ["beta", "alpha"]
+    assert [len(c["in_outline_explained_in_gradus"]) for c in facts["courses"]] == [0, 1]
+    assert not {"next", "instruction", "learning_stages", "profile"} & {
+        key for c in facts["courses"] for key in c
+    }
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_record_is_not_reported_as_empty(monkeypatch):
+    from deeptutor.learning.point_learning import PointLearningUnavailable
+    from deeptutor.learning.service import LearningService
+
+    course = _course("alpha", 1)
+
+    def fail(*_args):
+        raise PointLearningUnavailable("busy")
+
+    monkeypatch.setattr(LearningService, "read_course_record", fail)
+    [entry] = (await _status(course_ids=[course.course_id]))["courses"]
+    assert entry["record"] == "unreadable"
+    assert "in_outline_not_explained_in_gradus" not in entry
+
+
+@pytest.mark.parametrize("wanted", ["alpha", [1], [str(i) for i in range(6)]])
+@pytest.mark.asyncio
+async def test_a_malformed_request_is_refused(wanted):
+    assert not (await AcademicStatusTool().execute(course_ids=wanted)).success
+
+
+# ---- reading first ---------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_steps_come_with_every_reading_and_the_page_shows_only_facts(monkeypatch):
+    script = [_call("academic_status", "a"), _call("academic_status", "b"), _say("ok")]
+    guide = Guide.load(GUIDES["academic_status"]).render()
+    for _turn in range(2):
+        client, _, events = await _run(monkeypatch, [list(step) for step in script])
+        assert _tool_text(client, "a").count(guide) == 1
+        assert _tool_text(client, "b").count(guide) == 1
+        assert "not part of the student's data" in _tool_text(client, "a")
+        assert all(guide not in json.dumps(e.to_dict(), ensure_ascii=False) for e in events)
+        assert any("course_of_this_conversation" in str(e.content) for e in events)
+        # The facts are sent once, as the content.
+        assert "course_of_this_conversation" not in str([e.metadata for e in events])
+
+
+class _WritePlan(BaseTool):
+    """Renames a course the way every writing tool has to: on the version that was read."""
+
+    ran = 0
+
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(name="write_plan", description="")
+
+    async def execute(self, **kwargs):
+        self.ran += 1
+        store, read = LearningStore(), kwargs["_read_version"]
+        path_id = store._application.get_course(kwargs["course_id"]).path_id
+        with store.transaction(path_id) as tx:
+            if tx.base_revision != read:
+                raise LearningConflictError(path_id, read, tx.base_revision)
+            tx.progress.name = kwargs["title"]
+            tx.touch()
+        return ToolResult(content="done")
+
+
+def _writing_registry() -> tuple[AcademicToolRegistry, _WritePlan]:
+    write = _WritePlan()
+    registry = AcademicToolRegistry(read_first={"write_plan": "academic_status"})
+    registry.register(AcademicStatusTool())
+    registry.register(write)
+    return registry, write
+
+
+async def _read(registry, *courses) -> None:
+    ids = [course.course_id for course in courses]
+    assert (await registry.execute("academic_status", course_ids=ids)).success
+
+
+async def _rename(registry, course, title="New", **extra) -> ToolResult:
+    return await registry.execute("write_plan", course_id=course.course_id, title=title, **extra)
+
+
+def _title(course) -> str:
+    return LearningStore()._application.load(course.path_id).name
+
+
+@pytest.mark.asyncio
+async def test_a_course_is_written_only_after_its_own_record_was_seen():
+    first, second = _course("alpha", 1), _course("beta", 1)
+    registry, write = _writing_registry()
+    refused = await _rename(registry, first)
+    assert not refused.success and "academic_status" in refused.content
+    await _read(registry, first)
+    assert not (await _rename(registry, first)).success  # Same round: not seen yet.
+    registry.begin_round()
+    assert not (await _rename(registry, second)).success  # Only the other one was read.
+    assert write.ran == 0
+    assert (await _rename(registry, first)).success
+    assert (_title(first), _title(second)) == ("New", "beta")
+    # The outline is a new one now.
+    assert not (await _rename(registry, first, "Again")).success
+    assert write.ran == 1
+
+
+@pytest.mark.asyncio
+async def test_a_write_applies_only_to_the_outline_that_was_read():
+    course = _course("alpha", 1)
+    registry, write = _writing_registry()
+    await _read(registry, course)
+    registry.begin_round()
+    store = LearningStore()
+    with store.transaction(course.path_id) as tx:  # Another page changes it meanwhile.
+        tx.progress.name = "Theirs"
+        tx.touch()
+        current = tx.base_revision + 1
+    # The model cannot name the version itself.
+    refused = await _rename(registry, course, _read_version=current)
+    assert not refused.success and "changed" in refused.content
+    assert (write.ran, _title(course)) == (1, "Theirs")
+    assert not (await _rename(registry, course)).success and write.ran == 1
+    await _read(registry, course)
+    registry.begin_round()
+    assert (await _rename(registry, course)).success
+    assert _title(course) == "New"
+
+
+@pytest.mark.asyncio
+async def test_a_course_whose_record_could_not_be_read_cannot_be_written(monkeypatch):
+    from deeptutor.learning.point_learning import PointLearningUnavailable
+    from deeptutor.learning.service import LearningService
+
+    readable, broken = _course("alpha", 1), _course("beta", 1)
+    original = LearningService.read_course_record
+
+    def read(self, course_id):
+        if course_id == broken.course_id:
+            raise PointLearningUnavailable("busy")
+        return original(self, course_id)
+
+    monkeypatch.setattr(LearningService, "read_course_record", read)
+    registry, _ = _writing_registry()
+    await _read(registry, readable, broken)
+    registry.begin_round()
+    assert not (await _rename(registry, broken)).success
+    assert (await _rename(registry, readable)).success
+
+
+# ---- files -----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_written_file_can_be_edited_and_presented_by_the_same_path(monkeypatch):
+    context = UnifiedContext(session_id="s1", user_message="hi", language="zh")
+    runtime = get_content_workspace_service().create_runtime_context(
+        capability="academic_affairs", session_id="s1", turn_id="t1"
+    )
+    context.runtime.workspace = runtime
+    path = f"{runtime.logical_output_dir}/notes.md"
+    client, _, events = await _run(
+        monkeypatch,
+        [
+            _call("write_file", "w", path="notes.md", content="old"),
+            _call("edit_file", "e", path=path, old_text="old", new_text="new"),
+            _call("workspace_present", "p", items=[{"path": path}]),
+            _call("workspace_read", "r", path=path),
+            _call("write_file", "x", path="outputs/elsewhere.md", content="no"),
+            _call("write_file", "y", path="../../up.md", content="no"),
+            _say("ok"),
+        ],
+        context,
+    )
+    assert _tool_text(client, "r") == "new"
+    # Both results name the path that the other tools take.
+    assert path in _tool_text(client, "w") and path in _tool_text(client, "e")
+    assert "Presented" in _tool_text(client, "p")
+    assert "exec code" not in json.dumps(client.calls[0]["messages"], ensure_ascii=False)
+    assert "exec 代码" not in json.dumps(client.calls[0]["messages"], ensure_ascii=False)
+    assert "outside" in _tool_text(client, "x") and "outside" in _tool_text(client, "y")
+
+
+@pytest.mark.asyncio
+async def test_which_sent_files_the_workspace_tools_can_read(monkeypatch):
+    """Originals are visible by name; only text opens. A PDF is readable once its pages are parsed."""
+    from deeptutor.services.storage import get_attachment_store
+
+    store = get_attachment_store()
+    for number, (name, data) in enumerate(
+        {
+            "a.md": b"plain text",
+            "b.pdf": b"%PDF-1.7 \xff\xfe",
+            "c.docx": b"PK\x03\x04\xff",
+            "d.png": b"\x89PNG\xff",
+            "parsed-0-p0.md": "第一页".encode(),
+        }.items()
+    ):
+        await store.put(session_id="s1", attachment_id=f"f{number}", filename=name, data=data)
+    context = UnifiedContext(session_id="s1", user_message="hi")
+    # As the executor does for a conversation outside a chosen workspace.
+    context.runtime.workspace = get_content_workspace_service().create_runtime_context(
+        capability="academic_affairs", session_id="s1", turn_id="t1", workspace_id=""
+    )
+    folder = "chat/attachments/s1"
+    client, _, _ = await _run(
+        monkeypatch,
+        [
+            _call("workspace_list", "l", path=folder),
+            _call("workspace_read", "md", path=f"{folder}/f0_a.md"),
+            _call("workspace_read", "pdf", path=f"{folder}/f1_b.pdf"),
+            _call("workspace_read", "docx", path=f"{folder}/f2_c.docx"),
+            _call("workspace_read", "png", path=f"{folder}/f3_d.png"),
+            _call("workspace_read", "page", path=f"{folder}/f4_parsed-0-p0.md"),
+            _say("ok"),
+        ],
+        context,
+    )
+    assert "f1_b.pdf" in _tool_text(client, "l")
+    assert _tool_text(client, "md") == "plain text"
+    assert _tool_text(client, "page") == "第一页"
+    for binary in ("pdf", "docx", "png"):
+        assert "could not be read as UTF-8" in _tool_text(client, binary)
+
+
+# ---- limits ----------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_running_out_of_rounds_ends_with_a_plain_notice(monkeypatch):
+    context = UnifiedContext(session_id="s1", user_message="hi", language="zh")
+    context.runtime.min_loop_rounds = 50
+    script = [_call("list_courses", f"c{i}") for i in range(2)] + [_say("先做到这里。")]
+    client, payload, events = await _run(monkeypatch, script, context, max_rounds=2)
+    assert client.call_count == 3
+    assert payload["response"].startswith("先做到这里。")
+    assert payload["response"].endswith("回复“继续”就行。")
+    shown = "".join(str(e.content) for e in events if e.type.value == "content")
+    assert shown.count("步数已经用完") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_turn_that_ends_by_itself_has_no_notice(monkeypatch):
+    _, payload, _ = await _run(monkeypatch, [_call("list_courses"), _say("完成。")])
+    assert payload["response"] == "完成。"
+
+
+@pytest.mark.asyncio
+async def test_the_time_limit_is_a_retryable_failure_the_page_can_show(monkeypatch):
+    from deeptutor.services.public_errors import error_text
+
+    async def endless(self, context, stream):
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(academic_capability, "MAX_SECONDS", 0.01)
+    monkeypatch.setattr(AcademicLoopPipeline, "run", endless)
+    context = UnifiedContext(session_id="s1", user_message="hi", language="zh")
+    with pytest.raises(AcademicTimeLimit) as caught:
+        await AcademicAffairsCapability().run(context, StreamBus())
+    assert (caught.value.retryable, caught.value.error_code) == (True, "academic_time_limit")
+    assert error_text(caught.value, language="zh") == "这一轮用时到了上限，没有办完就停了，请重试。"
+
+
+@pytest.mark.asyncio
+async def test_waiting_for_the_student_is_off_the_clock_but_work_is_not():
+    async def slow_student():
+        await asyncio.sleep(0.3)
+        return {"text": "yes"}
+
+    context = UnifiedContext(runtime=TurnRuntimeContext(wait_for_user_reply=slow_student))
+    async with working_time(context, 0.15):
+        assert await context.runtime.wait_for_user_reply() == {"text": "yes"}
+    assert context.runtime.wait_for_user_reply is slow_student
+    with pytest.raises(AcademicTimeLimit):
+        async with working_time(context, 0.15):
+            await context.runtime.wait_for_user_reply()
+            await asyncio.sleep(1)
+
+
+@pytest.mark.asyncio
+async def test_a_timeout_inside_the_work_is_not_the_time_limit():
+    with pytest.raises(TimeoutError):
+        async with working_time(UnifiedContext(), 5):
+            raise TimeoutError("model call")
+
+
+# ---- model choice ----------------------------------------------------------
+
+
+def test_a_saved_model_choice_still_applies_after_the_rename():
+    from deeptutor.services.model_selection.tasks import MAIN_MODEL_KINDS, TaskKind
+
+    assert TaskKind("mastery_outline") is TaskKind.ACADEMIC_AFFAIRS
+    assert TaskKind.ACADEMIC_AFFAIRS in MAIN_MODEL_KINDS

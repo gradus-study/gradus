@@ -1,11 +1,23 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from enum import Enum
+import json
 import re
 import time
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    StrictInt,
+    field_validator,
+    model_validator,
+)
+
+from deeptutor.learning.point_learning import PointLearningReadState
 
 _KNOWLEDGE_TYPE_LEGACY: dict[str, str] = {
     "记忆型": "memory",
@@ -32,6 +44,30 @@ class KnowledgeType(str, Enum):
     def _missing_(cls, value: object) -> KnowledgeType | None:
         mapped = _KNOWLEDGE_TYPE_LEGACY.get(str(value))
         return cls(mapped) if mapped else None
+
+
+class KnowledgeKind(str, Enum):
+    """The role a node plays in the course structure (the planner fields contract).
+
+    Distinct from ``KnowledgeType``, which sets review spacing; the two coexist.
+    """
+
+    MAP = "map"
+    CONCEPT = "concept"
+    THEOREM = "theorem"
+    MODEL = "model"
+    PROGRAM = "program"
+    REGION = "region"
+    MECHANISM = "mechanism"
+    EBM = "ebm"
+
+
+class KnowledgeWeight(str, Enum):
+    """``light`` is a notation-style node (exempt from the tutor's motivation rule)."""
+
+    LIGHT = "light"
+    NORMAL = "normal"
+    HEAVY = "heavy"
 
 
 class ErrorType(str, Enum):
@@ -85,14 +121,18 @@ class KnowledgePoint(BaseModel):
     name: str
     type: KnowledgeType
     module_id: str
+    # 学习目标: one checkable sentence of what the learner can do once the point is learnt.
+    # ``None`` on outlines written before generation produced it; those are not regenerated.
+    learning_objective: str | None = None
     # Required objectives, not a presentation order. Empty on legacy paths.
     prerequisite_ids: list[str] = Field(default_factory=list)
+    # Outline structure fields of the planner fields contract. ``None`` means the
+    # node was written without them (an older outline); the path is then ``replan_required``.
+    kind: KnowledgeKind | None = None
+    weight: KnowledgeWeight | None = None
     # Selected non-goal sources that justify this objective. They are curriculum
     # provenance, not proof of factual correctness or retrieval permission.
     topic_source_ids: list[str] = Field(default_factory=list)
-    required_visual_tasks: list[
-        Literal["identification", "relationship", "table_graph", "comparison"]
-    ] = Field(default_factory=list)
 
 
 class LearningModule(BaseModel):
@@ -138,7 +178,21 @@ class QuizAttempt(BaseModel):
     voided: bool = False
     void_reason: str = ""
     independent: bool = True
-    visual_context: dict[str, Any] = Field(default_factory=dict)
+    # The Elo inputs and outcome of this attempt. Every field is optional so
+    # aggregates written before the Elo model load unchanged; an attempt without a
+    # difficulty is scored at level 3.
+    difficulty_level: int | None = None
+    score_fraction: float | None = None
+    ai_graded: bool | None = None
+    grade_confidence: float | None = None
+    theta_before: float | None = None
+    elo_delta: float | None = None
+    grade_rationale: str | None = None
+    # The K the recorded delta used, so a re-grade reuses it even after later
+    # attempts changed the counted index. Legacy rows lack it.
+    elo_k: float | None = None
+    # Question identity across regenerated question ids.
+    exercise_id: str | None = None
 
     @model_validator(mode="after")
     def _legacy_result(self):
@@ -196,7 +250,6 @@ class LearningEvidence(BaseModel):
     response_time: float | None = None
     session_id: str = ""
     turn_id: str = ""
-    visual_context: dict[str, Any] = Field(default_factory=dict)
 
 
 class RepetitionState(BaseModel):
@@ -407,8 +460,14 @@ class PendingQuestion(BaseModel):
     # unrelated question merely because it cites the same physical page.
     assistance_context: dict[str, str] = Field(default_factory=dict)
     created_at: float = Field(default_factory=time.time)
-    visual_context: dict[str, Any] = Field(default_factory=dict)
     accepted_answers: list[str] = Field(default_factory=list)
+    # Server-side origin of a question generated for an external teaching
+    # service: source_type, book, chapter, retrieval refs and practice_only.
+    # Only source_type/book/chapter are projected onto the answer card.
+    provenance: dict[str, Any] = Field(default_factory=dict)
+    # Server-side grading route computed when the question is bound. Empty until routed; never part
+    # of the question contract/fingerprint and never projected onto an answer card.
+    grading_profile: dict[str, Any] = Field(default_factory=dict)
     # One active interaction can present multiple independent questions. The
     # parent owns lifecycle only; answer keys and credit remain on its leaves.
     questions: list[PendingQuestion] = Field(default_factory=list)
@@ -438,8 +497,8 @@ class PendingQuestion(BaseModel):
             for q in self.questions
         ):
             raise ValueError("Group leaves need independent, non-nested answer contracts")
-        if self.expected_answer or self.options or self.visual_context:
-            raise ValueError("A group parent cannot carry an answer key or visual task")
+        if self.expected_answer or self.options:
+            raise ValueError("A group parent cannot carry an answer key")
         return self
 
     @field_validator("options", mode="before")
@@ -514,26 +573,13 @@ class MasteryEvent(BaseModel):
     created_at: float = Field(default_factory=time.time)
 
 
-class MasteryPathLease(BaseModel):
-    """The one active mutating turn allowed for a mastery path."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    path_id: str
-    session_id: str
-    turn_id: str
-    acquired_at: float = Field(default_factory=time.time)
-
-
 class TopicSourceKind(str, Enum):
-    """What a learner may point a mastery goal at.
+    """Source kinds stored with a mastery goal.
 
-    Everything DeepTutor already holds for them is fair game: their library
-    (``BOOK``), their notes (``NOTEBOOK``), an indexed corpus or one document
-    inside it (``KNOWLEDGE_BASE`` / ``FILE``), and — added with the mastery
-    goal rework — the working history that shows what they have actually been
-    doing: past conversations, their own wrong answers, drafts they are
-    writing, and study partner transcripts.
+    Readable or searchable sources include notes, indexed corpora and their
+    documents, past conversations, answered questions, and Co-Writer drafts.
+    ``BOOK`` and ``PARTNER_GROUP`` remain valid for persisted sources but are
+    unavailable during tutoring.
     """
 
     GOAL = "goal"
@@ -541,15 +587,14 @@ class TopicSourceKind(str, Enum):
     NOTEBOOK = "notebook"
     KNOWLEDGE_BASE = "knowledge_base"
     FILE = "file"
-    #: One chat session. ``source_id`` is its session id, or a
-    #: ``partner:{pid}:{session_key}`` reference for a study partner's.
+    #: One chat session. ``source_id`` is its session id.
     CHAT = "chat"
     #: One question-bank entry — a question the learner has already answered.
     #: ``source_id`` is its numeric entry id.
     QUESTION_BANK = "question_bank"
-    #: One Co-Writer draft. ``source_id`` is the document id.
+    #: Legacy note reference, retained only to read persisted sources.
     COWRITER = "cowriter"
-    #: One partner-group conversation, as ``{group_id}:{session_key}``.
+    #: Retained for persisted sources; tutoring marks this material unavailable.
     PARTNER_GROUP = "partner_group"
 
 
@@ -567,6 +612,17 @@ class TopicSource(BaseModel):
     available: bool = True
     metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: float = Field(default_factory=time.time)
+
+    @model_validator(mode="after")
+    def mark_removed_material(self) -> TopicSource:
+        if self.kind in (
+            TopicSourceKind.BOOK,
+            TopicSourceKind.PARTNER_GROUP,
+            TopicSourceKind.COWRITER,
+        ):
+            self.available = False
+            self.excerpt = ""
+        return self
 
 
 class TopicMetadata(BaseModel):
@@ -689,50 +745,6 @@ class LearnerProfile(BaseModel):
         )
 
 
-ReadingExtensionResultType = Literal[
-    "card",
-    "quiz",
-    "feedback",
-    "browser_speech",
-]
-
-
-class ReadingProgressRecord(BaseModel):
-    """One material's Reading progress in an account's learning records."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    material_id: str
-    latest_locator: int = Field(ge=1)
-    latest_percentage: float = Field(ge=0.0, le=1.0)
-    furthest_locator: int = Field(ge=1)
-    furthest_percentage: float = Field(ge=0.0, le=1.0)
-    updated_at: float = Field(default_factory=time.time)
-
-
-class ReadingActivityRecord(BaseModel):
-    """One successful Reading-extension action, without source content."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    activity_id: str
-    material_id: str
-    extension_id: str
-    action: str
-    locator: int = Field(ge=1)
-    result_type: ReadingExtensionResultType
-    created_at: float = Field(default_factory=time.time)
-
-
-class ReadingLearningRecords(BaseModel):
-    """Account-scoped Reading summary for reporting surfaces."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    progress: list[ReadingProgressRecord] = Field(default_factory=list)
-    activities: list[ReadingActivityRecord] = Field(default_factory=list)
-
-
 class LearningProgress(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -752,6 +764,11 @@ class LearningProgress(BaseModel):
     current_stage: LearningStage = LearningStage.DIAGNOSTIC
     current_kp_index: int = 0
     mastery_levels: dict[str, float] = Field(default_factory=dict)
+    # Elo state. ``theta_seed`` is written once per objective the first time
+    # it is touched after the Elo model landed, so later legacy rewrites cannot
+    # move the starting rating. ``mastery_theta`` is the current rating.
+    theta_seed: dict[str, float] = Field(default_factory=dict)
+    mastery_theta: dict[str, float] = Field(default_factory=dict)
     # Qualitative gate for CONCEPT / DESIGN knowledge points: True once the
     # tutor judges the learner's explanation sufficient (``mastery_assess``).
     # The quantitative ``mastery_levels`` gate covers MEMORY / PROCEDURE.
@@ -788,7 +805,74 @@ class LearningProgress(BaseModel):
     # Temporarily skipped objectives. These never count as mastered; routing
     # just prefers any other eligible waypoint until only deferred ones remain.
     deferred_objectives: dict[str, DeferredObjective] = Field(default_factory=dict)
-    explained_objectives: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    _point_records: list[dict[str, Any]] = PrivateAttr(default_factory=list)
+    _point_migration_pending: bool = PrivateAttr(default=False)
+    _legacy_cursor_state: dict[str, Any] = PrivateAttr(default_factory=dict)
+    _navigation_deferred_before: dict[str, DeferredObjective | None] = PrivateAttr(
+        default_factory=dict
+    )
+
+    @property
+    def point_learning_states(self) -> dict[str, PointLearningReadState]:
+        from deeptutor.learning.point_learning import PointTeachingState
+
+        return {
+            kp.id: "migration_pending"
+            if self._point_migration_pending
+            else PointTeachingState.derive([r for r in self._point_records if r["kp_id"] == kp.id])
+            for module in self.modules
+            for kp in module.knowledge_points
+        }
+
+    @property
+    def taught_points(self) -> dict[str, dict[str, Any]]:
+        result = {}
+        for kp_id, state in self.point_learning_states.items():
+            if state not in ("taught", "taught_qa"):
+                continue
+            supporting = [
+                r
+                for r in self._point_records
+                if r["kp_id"] == kp_id
+                and r["entry_type"] == "teaching_turn"
+                and (
+                    state == "taught_qa"
+                    or (r["relation"] == "teach" and r["coverage"] == "complete")
+                )
+            ]
+            row = supporting[-1]
+            result[kp_id] = {
+                "mode": row["relation"],
+                "turn_id": row["turn_id"],
+                "timestamp": row["occurred_at"],
+            }
+        return result
+
+    @property
+    def explained_objectives(self) -> dict[str, dict[str, Any]]:
+        if self._point_migration_pending:
+            return {}
+        current = self.point_learning_states
+        return {
+            r["kp_id"]: {
+                "summary": r["taught"],
+                "learner_said": r["learner_said"],
+                "coverage": r["coverage"],
+                "relation": r["relation"],
+                "timestamp": r["occurred_at"],
+                "session_id": r["session_id"],
+                "turn_id": r["turn_id"],
+                "explanation_quote": r["taught"],
+                "delivery": {
+                    **json.loads(r["delivery_ref_json"] or "{}"),
+                    "turn_id": r["turn_id"],
+                    "delivered_at": r["delivered_at"],
+                },
+            }
+            for r in self._point_records
+            if r["kp_id"] in current and r["entry_type"] == "teaching_turn"
+        }
+
     # A single outstanding question; grading reads its expected answer so the
     # model never has to recall it across turns.
     pending_question: PendingQuestion | None = None
@@ -796,6 +880,10 @@ class LearningProgress(BaseModel):
     feynman_explanations: dict[str, str] = Field(default_factory=dict)
     stage_failure_counts: dict[str, int] = Field(default_factory=dict)
     stage_failure_notes: dict[str, str] = Field(default_factory=dict)
+    # Set whenever the path is persisted or loaded (``OutlineGraph.problems``): some node lacks a
+    # structure field or the prerequisite graph is invalid. Such a path sends no snapshot to
+    # tm-service and the learner is asked to re-plan it. The reasons are recomputed, not stored.
+    replan_required: bool = False
     version: int = 0
     created_at: float = Field(default_factory=time.time)
     updated_at: float = Field(default_factory=time.time)
@@ -806,7 +894,9 @@ __all__ = [
     "KnowledgeType",
     "ErrorType",
     "LearningStage",
+    "KnowledgeKind",
     "KnowledgePoint",
+    "KnowledgeWeight",
     "LearningModule",
     "DiagnosticResult",
     "QuizAttempt",
@@ -821,15 +911,11 @@ __all__ = [
     "InteractionStatus",
     "MasteryInteraction",
     "MasteryEvent",
-    "MasteryPathLease",
     "TopicSourceKind",
     "TopicSource",
     "TopicMetadata",
     "MasteryTopic",
     "LearnerMasteryOverride",
     "DeferredObjective",
-    "ReadingActivityRecord",
-    "ReadingLearningRecords",
-    "ReadingProgressRecord",
     "LearningProgress",
 ]

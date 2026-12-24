@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Personas API: which read-only presets a workspace-scoped read sees (#1534)."""
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ def test_admin_inside_a_workspace_still_sees_the_account_presets(
     assert asyncio.run(router.get_persona("socratic"))["read_only"] is True
 
 
-def test_reading_the_preset_directory_itself_lists_each_persona_once(
+def test_account_preset_directory_itself_lists_each_persona_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Unchanged behaviour for the account-level read: no self-merge, editable."""
@@ -53,3 +54,27 @@ def test_reading_the_preset_directory_itself_lists_each_persona_once(
 
     listed = asyncio.run(router.list_personas())["personas"]
     assert [(p["name"], p["source"]) for p in listed] == [("socratic", "user")]
+
+
+def test_a_free_text_name_gets_a_generated_id_and_keeps_its_display_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The persona page sends the name the user typed; ids are ours."""
+    root = tmp_path / "account" / "personas"
+    _route_roots(monkeypatch, presets=root, active=root)
+
+    created = asyncio.run(
+        router.create_persona(
+            router.CreatePersonaRequest(
+                name="错题陪练",
+                display_name="错题陪练",
+                description="盯着错题追问的学长",
+                content="说话直但不凶。",
+            )
+        )
+    )
+
+    assert created["display_name"] == "错题陪练"
+    assert created["name"] != "错题陪练"
+    detail = asyncio.run(router.get_persona(str(created["name"])))
+    assert detail["display_name"] == "错题陪练"

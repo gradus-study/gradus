@@ -1,4 +1,5 @@
-"""Transactional persistence for Mastery Path and Reading learning records.
+# Modified by the Gradus project, 2026.
+"""Transactional persistence for Mastery Path learning records.
 
 The original implementation rewrote one JSON file per path.  A process-local
 lock made each individual replace atomic, but two sessions could still load
@@ -14,96 +15,52 @@ question lifecycle and idempotency record.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-import hashlib
 import json
 import logging
 from pathlib import Path
 import sqlite3
-import threading
 import time
-from typing import Any, TypeVar
-import uuid
+from typing import TYPE_CHECKING, Any, TypeVar
 
-from pydantic import ValidationError
-
+from deeptutor.learning.db import (
+    LearningDatabase,
+)
+from deeptutor.learning.db import (
+    _initialized_db_paths as _initialized_db_paths,
+)
+from deeptutor.learning.db import (
+    _schema_lock as _schema_lock,
+)
 from deeptutor.learning.models import (
     InteractionStatus,
     LearningEvidence,
     LearningProgress,
     MasteryEvent,
     MasteryInteraction,
-    MasteryPathLease,
     MasteryTopic,
-    ReadingActivityRecord,
-    ReadingLearningRecords,
-    ReadingProgressRecord,
     ReviewStrategyTemplate,
     TopicMetadata,
     TopicSource,
 )
+from deeptutor.learning.path_repository import (
+    _ACTIVE_INTERACTION_STATES,
+    LearningConflictError,
+    LearningStoreError,
+    PathRepository,
+)
 from deeptutor.services.file_io import atomic_write_text as _atomic_write_text
-from deeptutor.services.path_service import get_path_service
+from deeptutor.services.path_service import get_path_service as get_path_service
+from deeptutor.services.session.events import SessionDeleted, SessionScope
+
+if TYPE_CHECKING:
+    from deeptutor.learning.application import LearningApplication
 
 logger = logging.getLogger(__name__)
 
-_schema_lock = threading.RLock()
-_initialized_db_paths: set[Path] = set()
+
 _T = TypeVar("_T")
-_ACTIVE_INTERACTION_STATES = (
-    InteractionStatus.REGISTERED.value,
-    InteractionStatus.AWAITING_INPUT.value,
-    InteractionStatus.ANSWERED.value,
-)
-_ALLOWED_INTERACTION_TRANSITIONS: dict[InteractionStatus, frozenset[InteractionStatus]] = {
-    InteractionStatus.REGISTERED: frozenset(InteractionStatus),
-    InteractionStatus.AWAITING_INPUT: frozenset(
-        {
-            InteractionStatus.AWAITING_INPUT,
-            InteractionStatus.ANSWERED,
-            InteractionStatus.GRADED,
-            InteractionStatus.ABANDONED,
-        }
-    ),
-    InteractionStatus.ANSWERED: frozenset(
-        {
-            InteractionStatus.ANSWERED,
-            InteractionStatus.GRADED,
-            InteractionStatus.ABANDONED,
-        }
-    ),
-    InteractionStatus.GRADED: frozenset({InteractionStatus.GRADED}),
-    InteractionStatus.ABANDONED: frozenset({InteractionStatus.ABANDONED}),
-}
-
-
-class LearningStoreError(RuntimeError):
-    """Base error for durable mastery state operations."""
-
-
-class LearningConflictError(LearningStoreError):
-    """Raised when a stale aggregate revision attempts to overwrite a path."""
-
-    def __init__(self, path_id: str, expected: int, actual: int) -> None:
-        self.path_id = path_id
-        self.expected = expected
-        self.actual = actual
-        super().__init__(
-            f"Mastery path {path_id!r} changed concurrently "
-            f"(expected revision {expected}, current revision {actual})"
-        )
-
-
-class PathLeaseConflictError(LearningStoreError):
-    """Raised when another turn already owns a path's mutation lease."""
-
-    def __init__(self, lease: MasteryPathLease) -> None:
-        self.lease = lease
-        super().__init__(
-            f"Mastery path {lease.path_id!r} is active in session {lease.session_id!r} "
-            f"(turn {lease.turn_id!r})"
-        )
 
 
 class LearningTransaction:
@@ -120,8 +77,10 @@ class LearningTransaction:
         progress: LearningProgress,
         *,
         created: bool,
+        scope: SessionScope,
     ) -> None:
         self._conn = conn
+        self.scope = scope
         self.progress = progress
         self.base_revision = int(progress.version)
         self.changed = created
@@ -154,37 +113,32 @@ class LearningTransaction:
 
     def record_module_preview(self, payload: dict[str, Any], *, session_id: str) -> int:
         """Persist a draft without modifying progress or publishing a new revision."""
-        cursor = self._conn.execute(
-            """INSERT INTO mastery_events
-               (path_id, revision, event_type, payload_json, session_id, created_at)
-               VALUES (?, ?, 'path.modules_previewed', ?, ?, ?)""",
+        cursor = PathRepository(self._conn).path_record_module_preview_insert_events(
             (
                 self.progress.book_id,
                 self.base_revision,
                 json.dumps(payload, ensure_ascii=False, allow_nan=False),
                 session_id,
                 time.time(),
-            ),
+            )
         )
         return int(cursor.lastrowid)
 
     def module_preview(self, preview_id: int, *, session_id: str) -> dict[str, Any]:
         if type(preview_id) is not int or preview_id < 1:
             raise ValueError("Use the integer preview_id returned by a successful preview.")
-        row = self._conn.execute(
-            """SELECT payload_json, created_at FROM mastery_events
-               WHERE id = ? AND path_id = ? AND session_id = ?
-               AND event_type = 'path.modules_previewed'""",
-            (preview_id, self.progress.book_id, session_id),
-        ).fetchone()
+        row = (
+            PathRepository(self._conn)
+            .path_module_preview_select_events((preview_id, self.progress.book_id, session_id))
+            .fetchone()
+        )
         if row is None:
             raise ValueError("Preview is unavailable in this path/session. Create a fresh preview.")
-        applied = self._conn.execute(
-            """SELECT revision FROM mastery_events WHERE path_id = ?
-               AND event_type = 'path.modules_revision_committed'
-               AND json_extract(payload_json, '$.preview_id') = ? LIMIT 1""",
-            (self.progress.book_id, preview_id),
-        ).fetchone()
+        applied = (
+            PathRepository(self._conn)
+            .path_module_preview_select_events_2((self.progress.book_id, preview_id))
+            .fetchone()
+        )
         if applied is None and time.time() - float(row["created_at"]) > 3600:
             raise ValueError(
                 "Preview expired. Create and review a fresh preview before committing."
@@ -215,84 +169,39 @@ class LearningTransaction:
         )
 
     def get_interaction(self, interaction_id: str) -> MasteryInteraction | None:
-        row = self._conn.execute(
-            "SELECT * FROM mastery_interactions WHERE interaction_id = ? AND path_id = ?",
-            (str(interaction_id), self.progress.book_id),
-        ).fetchone()
+        row = (
+            PathRepository(self._conn)
+            .path_get_interaction_select_interactions((str(interaction_id), self.progress.book_id))
+            .fetchone()
+        )
         return self._interaction_from_row(row)
 
     def active_interaction(self) -> MasteryInteraction | None:
         placeholders = ",".join("?" for _ in _ACTIVE_INTERACTION_STATES)
-        row = self._conn.execute(
-            f"""
-            SELECT * FROM mastery_interactions
-            WHERE path_id = ? AND status IN ({placeholders})
-            ORDER BY created_at DESC LIMIT 1
-            """,  # nosec B608 - placeholders is a generated "?,?" list; every value is bound
-            (self.progress.book_id, *_ACTIVE_INTERACTION_STATES),
-        ).fetchone()
+        row = (
+            PathRepository(self._conn)
+            .path_active_interaction_select_interactions(
+                placeholders, (self.progress.book_id, *_ACTIVE_INTERACTION_STATES)
+            )
+            .fetchone()
+        )
         return self._interaction_from_row(row)
 
     def put_interaction(self, interaction: MasteryInteraction) -> None:
         if interaction.path_id != self.progress.book_id:
             raise ValueError("interaction path_id does not match transaction path")
-        existing = self._conn.execute(
-            "SELECT path_id, status FROM mastery_interactions WHERE interaction_id = ?",
-            (interaction.interaction_id,),
-        ).fetchone()
-        if existing is not None and str(existing["path_id"]) != interaction.path_id:
-            raise ValueError(
-                f"interaction_id {interaction.interaction_id!r} already belongs to another path"
-            )
-        if existing is not None:
-            current_status = InteractionStatus(existing["status"])
-            if interaction.status not in _ALLOWED_INTERACTION_TRANSITIONS[current_status]:
-                raise LearningStoreError(
-                    f"Invalid mastery interaction transition: "
-                    f"{current_status.value} -> {interaction.status.value}"
-                )
-        now = time.time()
-        interaction.updated_at = now
-        self._conn.execute(
-            """
-            INSERT INTO mastery_interactions (
-                interaction_id, path_id, status, question_json, session_id,
-                turn_id, user_answer, result_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(interaction_id) DO UPDATE SET
-                status = excluded.status,
-                question_json = excluded.question_json,
-                session_id = excluded.session_id,
-                turn_id = excluded.turn_id,
-                user_answer = excluded.user_answer,
-                result_json = excluded.result_json,
-                updated_at = excluded.updated_at
-            """,
-            (
-                interaction.interaction_id,
-                interaction.path_id,
-                interaction.status.value,
-                json.dumps(interaction.question.model_dump(mode="json"), ensure_ascii=False),
-                interaction.session_id,
-                interaction.turn_id,
-                json.dumps(interaction.answers, ensure_ascii=False)
-                if interaction.question.questions
-                else interaction.user_answer,
-                json.dumps(interaction.result, ensure_ascii=False),
-                interaction.created_at,
-                now,
-            ),
+        PathRepository(self._conn).put_interaction(interaction)
+        from deeptutor.learning.teaching_repository import TeachingRepository
+
+        TeachingRepository(self._conn).append_point_answer(
+            interaction, user_id=self.scope.user_id, workspace_id=self.scope.workspace_id
         )
         self.touch()
 
     def abandon_active_interactions(self) -> int:
         placeholders = ",".join("?" for _ in _ACTIVE_INTERACTION_STATES)
-        cursor = self._conn.execute(
-            f"""
-            UPDATE mastery_interactions
-            SET status = ?, updated_at = ?
-            WHERE path_id = ? AND status IN ({placeholders})
-            """,  # nosec B608 - placeholders is a generated "?,?" list; every value is bound
+        cursor = PathRepository(self._conn).path_abandon_active_interactions_update_interactions(
+            placeholders,
             (
                 InteractionStatus.ABANDONED.value,
                 time.time(),
@@ -304,79 +213,93 @@ class LearningTransaction:
             self.touch()
         return int(cursor.rowcount)
 
-    def put_topic(self, metadata: TopicMetadata, sources: list[TopicSource]) -> None:
-        """Persist product metadata and the ordered source set in this unit."""
+    @staticmethod
+    def posing_turn_id(interaction: MasteryInteraction) -> str:
+        """The turn that posed the card. ``turn_id`` moves to the answering turn, so it is only a fallback."""
+        question = interaction.question
+        for candidate in (question, *(question.questions or [])):
+            posed = str((candidate.assistance_context or {}).get("turn_id") or "")
+            if posed:
+                return posed
+        return str(interaction.turn_id or "")
 
+    def abandon_session_interactions(
+        self,
+        session_id: str,
+        turn_ids: Iterable[str] | None = None,
+        *,
+        include_unowned: bool = False,
+    ) -> list[str]:
+        """Abandon this chat's interactions that are not final, never scoring them.
+
+        Covers registered, awaiting and answered-but-not-final cards (pending, low confidence, under
+        review). Graded interactions stay. ``turn_ids`` narrows it to the cards those turns POSED (never
+        the answering turn). ``include_unowned`` also takes legacy cards with no session. A pending
+        question that is one of the abandoned cards is cleared. Returns their ids.
+        """
+        session_id = str(session_id or "").strip()
+        if not session_id:
+            return []
+        wanted = None if turn_ids is None else {str(t) for t in turn_ids if str(t)}
+        if wanted is not None and not wanted:
+            return []
+        placeholders = ",".join("?" for _ in _ACTIVE_INTERACTION_STATES)
+        rows = (
+            PathRepository(self._conn)
+            .path_abandon_session_interactions_select_interactions(
+                include_unowned,
+                placeholders,
+                (self.progress.book_id, *_ACTIVE_INTERACTION_STATES, session_id),
+            )
+            .fetchall()
+        )
+        reason = "conversation_removed" if wanted is None else "turn_removed"
+        ids: list[str] = []
+        for row in rows:
+            interaction = self._interaction_from_row(row)
+            posed = self.posing_turn_id(interaction)
+            if wanted is not None and posed not in wanted:
+                continue
+            PathRepository(self._conn).path_abandon_session_interactions_update_interactions(
+                (InteractionStatus.ABANDONED.value, time.time(), interaction.interaction_id)
+            )
+            ids.append(interaction.interaction_id)
+            pending = self.progress.pending_question
+            if pending is not None and pending.question_id == interaction.interaction_id:
+                self.progress.pending_question = None
+            self.emit(
+                "interaction.abandoned",
+                {"interaction_id": interaction.interaction_id, "reason": reason, "turn_id": posed},
+                session_id=session_id,
+            )
+        if ids:
+            self.touch()
+        return ids
+
+    def clear_orphan_pending_question(self) -> bool:
+        """A pending question with no interaction row behind it (legacy data) is dropped."""
+        pending = self.progress.pending_question
+        if pending is None or self.get_interaction(pending.question_id) is not None:
+            return False
+        self.progress.pending_question = None
+        self.touch()
+        return True
+
+    def put_topic(self, metadata: TopicMetadata, sources: list[TopicSource]) -> None:
         if metadata.path_id != self.progress.book_id:
             raise ValueError("topic metadata path_id does not match transaction path")
-        now = time.time()
-        metadata.updated_at = now
-        self._conn.execute(
-            """
-            INSERT INTO mastery_topic_meta (
-                path_id, goal, description, emoji, map_seed, status,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(path_id) DO UPDATE SET
-                goal = excluded.goal,
-                description = excluded.description,
-                emoji = excluded.emoji,
-                map_seed = excluded.map_seed,
-                status = excluded.status,
-                updated_at = excluded.updated_at
-            """,
-            (
-                metadata.path_id,
-                metadata.goal,
-                metadata.description,
-                metadata.emoji,
-                int(metadata.map_seed),
-                metadata.status,
-                metadata.created_at,
-                now,
-            ),
-        )
-        self._conn.execute(
-            "DELETE FROM mastery_topic_sources WHERE path_id = ?",
-            (metadata.path_id,),
-        )
-        for position, source in enumerate(sorted(sources, key=lambda item: item.position)):
-            self._conn.execute(
-                """
-                INSERT INTO mastery_topic_sources (
-                    source_id, path_id, kind, external_id, label, excerpt,
-                    position, available, metadata_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    source.id,
-                    metadata.path_id,
-                    source.kind.value,
-                    source.source_id,
-                    source.label,
-                    source.excerpt,
-                    position,
-                    int(source.available),
-                    json.dumps(source.metadata, ensure_ascii=False),
-                    source.created_at,
-                ),
-            )
+        PathRepository(self._conn).put_topic(metadata, sources)
         self.touch()
-        self.emit(
-            "topic.updated",
-            {"source_count": len(sources), "status": metadata.status},
-        )
+        self.emit("topic.updated", {"source_count": len(sources), "status": metadata.status})
 
     def topic_sources(self) -> list[TopicSource]:
         """Read this path's source set on the transaction connection."""
 
-        rows = self._conn.execute(
-            """
-            SELECT * FROM mastery_topic_sources
-            WHERE path_id = ? ORDER BY position ASC, created_at ASC
-            """,
-            (self.progress.book_id,),
-        ).fetchall()
+        rows = (
+            PathRepository(self._conn)
+            .path_topic_sources_select_topic_sources((self.progress.book_id,))
+            .fetchall()
+        )
         return [
             TopicSource(
                 id=row["source_id"],
@@ -397,469 +320,123 @@ class LearningStore:
     """Workspace-scoped transactional store for Mastery Path state."""
 
     _DB_FILENAME = "mastery.sqlite3"
+    #: Default SQLite lock wait. Read-only probes may ask ``_connect`` for a shorter one.
+    DEFAULT_BUSY_TIMEOUT_MS = 30000
 
-    def __init__(self, root: Path | None = None) -> None:
-        if root is None:
-            # Explicit roots are used by tests and SDK callers as direct store
-            # directories.  The app-owned default is the only location that
-            # participates in the one-way workspace V1 → V2 migration.
-            from deeptutor.learning.migration import prepare_mastery_v2_root
+    @property
+    def _application(self) -> LearningApplication:
+        from deeptutor.learning.application import LearningApplication
 
-            learning_root = get_path_service().get_workspace_dir() / "learning"
-            self._root = prepare_mastery_v2_root(learning_root)
-        else:
-            self._root = Path(root)
-        self._root.mkdir(parents=True, exist_ok=True)
-        self._initialized = False
-        self._ensure_initialized()
+        return LearningApplication(self._db, learning_store=self, scope=getattr(self, "_scope", None))
+
+    def __init__(self, root: Path | None = None, *, initialize: bool = True,
+                 scope: SessionScope | None = None) -> None:
+        self._scope = scope
+        self._database = LearningDatabase(root, initialize=initialize)
+
+    @property
+    def scope(self) -> SessionScope:
+        scope = getattr(self, "_scope", None)
+        if scope is None:
+            from deeptutor.access.account import get_current_user
+            from deeptutor.services.workspace.context import current_workspace_id
+
+            user = get_current_user()
+            scope = SessionScope(user.id, current_workspace_id())
+            self._storage_owner_id = user.scope.user_id
+            self._scope = scope
+        return scope
 
     @property
     def db_path(self) -> Path:
-        return Path(self._root) / self._DB_FILENAME
+        return self._db.db_path
 
     @property
     def event_scope(self) -> str:
         """Stable workspace identity used by the process-local wake-up hub."""
 
-        return str(Path(self._root).resolve())
+        return self._db.event_scope
+
+    @property
+    def _db(self) -> LearningDatabase:
+        # SDK subclasses sometimes bypass __init__; preserve their lazy connection behavior.
+        if not hasattr(self, "_database"):
+            self._database = LearningDatabase(initialize=False)
+            self._database._initialize_on_connect = True
+        return self._database
+
+    @property
+    def _root(self) -> Path:
+        return self._db._root
+
+    @_root.setter
+    def _root(self, value: Path) -> None:
+        if not hasattr(self, "_database"):
+            self._database = LearningDatabase(value, initialize=False)
+            self._database._initialize_on_connect = True
+        else:
+            self._database._root = Path(value)
+
+    @property
+    def _initialized(self) -> bool:
+        return self._db._initialized
+
+    @_initialized.setter
+    def _initialized(self, value: bool) -> None:
+        self._db._initialized = value
+
+    @property
+    def _initialize_on_connect(self) -> bool:
+        return self._db._initialize_on_connect
+
+    @_initialize_on_connect.setter
+    def _initialize_on_connect(self, value: bool) -> None:
+        self._db._initialize_on_connect = value
 
     def _path(self, book_id: str) -> Path:
         """Return the legacy JSON location after validating the public id."""
-        self._validate_id(book_id)
-        return Path(self._root) / f"{book_id}.json"
+        return self._application._path(book_id)
 
-    @staticmethod
-    def _validate_id(book_id: str) -> str:
-        value = str(book_id or "")
-        if not value or "/" in value or "\\" in value or ".." in value or ":" in value:
-            raise ValueError(f"Invalid book_id: {book_id!r}")
-        return value
+    _validate_id = staticmethod(PathRepository._validate_id)
 
     def _ensure_initialized(self) -> None:
-        db_path = self.db_path.resolve()
-        if self.db_path.exists() and (
-            getattr(self, "_initialized", False) or db_path in _initialized_db_paths
-        ):
-            self._initialized = True
-            return
-        with _schema_lock:
-            if self.db_path.exists() and db_path in _initialized_db_paths:
-                self._initialized = True
-                return
-            Path(self._root).mkdir(parents=True, exist_ok=True)
-            with self._connect(initialize=False) as conn:
-                conn.executescript(
-                    """
-                    PRAGMA journal_mode = WAL;
+        self._db.ensure_initialized()
 
-                    CREATE TABLE IF NOT EXISTS mastery_paths (
-                        path_id TEXT PRIMARY KEY,
-                        state_json TEXT NOT NULL,
-                        revision INTEGER NOT NULL,
-                        created_at REAL NOT NULL,
-                        updated_at REAL NOT NULL,
-                        owner_session_id TEXT NOT NULL DEFAULT ''
-                    );
-
-                    -- Membership, not history: at most one row per session.
-                    -- The unique index below is what makes a conversation
-                    -- claimed by two paths structurally impossible.
-                    CREATE TABLE IF NOT EXISTS mastery_path_sessions (
-                        path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
-                        session_id TEXT NOT NULL,
-                        created_at REAL NOT NULL,
-                        last_seen_at REAL NOT NULL,
-                        PRIMARY KEY(path_id, session_id)
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_mastery_sessions_session
-                        ON mastery_path_sessions(session_id, last_seen_at DESC);
-
-                    CREATE TABLE IF NOT EXISTS mastery_interactions (
-                        interaction_id TEXT PRIMARY KEY,
-                        path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
-                        status TEXT NOT NULL,
-                        question_json TEXT NOT NULL,
-                        session_id TEXT NOT NULL DEFAULT '',
-                        turn_id TEXT NOT NULL DEFAULT '',
-                        user_answer TEXT NOT NULL DEFAULT '',
-                        result_json TEXT NOT NULL DEFAULT '{}',
-                        created_at REAL NOT NULL,
-                        updated_at REAL NOT NULL
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_mastery_interactions_path
-                        ON mastery_interactions(path_id, created_at DESC);
-                    CREATE UNIQUE INDEX IF NOT EXISTS uq_mastery_one_active_interaction
-                        ON mastery_interactions(path_id)
-                        WHERE status IN ('registered', 'awaiting_input', 'answered');
-
-                    CREATE TABLE IF NOT EXISTS mastery_events (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
-                        revision INTEGER NOT NULL,
-                        event_type TEXT NOT NULL,
-                        payload_json TEXT NOT NULL DEFAULT '{}',
-                        session_id TEXT NOT NULL DEFAULT '',
-                        turn_id TEXT NOT NULL DEFAULT '',
-                        created_at REAL NOT NULL
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_mastery_events_path_revision
-                        ON mastery_events(path_id, revision, id);
-
-                    CREATE TABLE IF NOT EXISTS mastery_learning_evidence (
-                        path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
-                        ordinal INTEGER NOT NULL,
-                        knowledge_point_id TEXT NOT NULL,
-                        timestamp REAL NOT NULL,
-                        source TEXT NOT NULL,
-                        assessment_type TEXT NOT NULL,
-                        result TEXT NOT NULL,
-                        quality REAL,
-                        session_id TEXT NOT NULL DEFAULT '',
-                        turn_id TEXT NOT NULL DEFAULT '',
-                        evidence_json TEXT NOT NULL,
-                        PRIMARY KEY(path_id, ordinal)
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_mastery_evidence_kp_time
-                        ON mastery_learning_evidence(path_id, knowledge_point_id, timestamp DESC);
-
-                    CREATE TABLE IF NOT EXISTS mastery_schema_migrations (
-                        name TEXT PRIMARY KEY,
-                        applied_at REAL NOT NULL
-                    );
-
-                    CREATE TABLE IF NOT EXISTS mastery_path_leases (
-                        path_id TEXT PRIMARY KEY REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
-                        session_id TEXT NOT NULL,
-                        turn_id TEXT NOT NULL UNIQUE,
-                        acquired_at REAL NOT NULL
-                    );
-
-                    CREATE TABLE IF NOT EXISTS mastery_topic_meta (
-                        path_id TEXT PRIMARY KEY REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
-                        goal TEXT NOT NULL DEFAULT '',
-                        description TEXT NOT NULL DEFAULT '',
-                        emoji TEXT NOT NULL DEFAULT '🧭',
-                        map_seed INTEGER NOT NULL DEFAULT 0,
-                        status TEXT NOT NULL DEFAULT 'active',
-                        created_at REAL NOT NULL,
-                        updated_at REAL NOT NULL
-                    );
-
-                    CREATE TABLE IF NOT EXISTS mastery_topic_sources (
-                        source_id TEXT PRIMARY KEY,
-                        path_id TEXT NOT NULL REFERENCES mastery_paths(path_id) ON DELETE CASCADE,
-                        kind TEXT NOT NULL,
-                        external_id TEXT NOT NULL DEFAULT '',
-                        label TEXT NOT NULL,
-                        excerpt TEXT NOT NULL DEFAULT '',
-                        position INTEGER NOT NULL DEFAULT 0,
-                        available INTEGER NOT NULL DEFAULT 1,
-                        metadata_json TEXT NOT NULL DEFAULT '{}',
-                        created_at REAL NOT NULL
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_mastery_topic_sources_path
-                        ON mastery_topic_sources(path_id, position);
-
-                    CREATE TABLE IF NOT EXISTS reading_progress (
-                        material_id TEXT PRIMARY KEY,
-                        latest_locator INTEGER NOT NULL,
-                        latest_percentage REAL NOT NULL,
-                        furthest_locator INTEGER NOT NULL,
-                        furthest_percentage REAL NOT NULL,
-                        updated_at REAL NOT NULL
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_reading_progress_updated
-                        ON reading_progress(updated_at DESC);
-
-                    CREATE TABLE IF NOT EXISTS reading_activities (
-                        activity_id TEXT PRIMARY KEY,
-                        material_id TEXT NOT NULL,
-                        extension_id TEXT NOT NULL,
-                        action TEXT NOT NULL,
-                        locator INTEGER NOT NULL,
-                        result_type TEXT NOT NULL,
-                        created_at REAL NOT NULL
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_reading_activities_recent
-                        ON reading_activities(created_at DESC, activity_id DESC);
-
-                    -- Learner-created review interval strategies. Preset
-                    -- templates live in code and are never stored here; a
-                    -- path's binding snapshots whatever it needs, so deleting
-                    -- a row never corrupts existing scheduling.
-                    CREATE TABLE IF NOT EXISTS mastery_review_strategies (
-                        template_id TEXT PRIMARY KEY,
-                        strategy_json TEXT NOT NULL,
-                        created_at REAL NOT NULL,
-                        updated_at REAL NOT NULL
-                    );
-                    CREATE INDEX IF NOT EXISTS idx_mastery_review_strategies_created
-                        ON mastery_review_strategies(created_at DESC);
-                    """
-                )
-                self._converge_single_membership(conn)
-                # V2 metadata is a persisted part of every topic, not a
-                # runtime-only fallback. Existing V1 paths receive neutral,
-                # deterministic metadata during schema initialization; their
-                # learning state and session bindings remain untouched.
-                legacy_topics = conn.execute(
-                    """
-                    SELECT path_id, created_at, updated_at
-                    FROM mastery_paths
-                    WHERE path_id NOT IN (SELECT path_id FROM mastery_topic_meta)
-                    """
-                ).fetchall()
-                for row in legacy_topics:
-                    path_id = str(row["path_id"])
-                    conn.execute(
-                        """
-                        INSERT INTO mastery_topic_meta (
-                            path_id, goal, description, emoji, map_seed, status,
-                            created_at, updated_at
-                        ) VALUES (?, '', '', '🧭', ?, 'active', ?, ?)
-                        """,
-                        (
-                            path_id,
-                            self._default_map_seed(path_id),
-                            float(row["created_at"]),
-                            float(row["updated_at"]),
-                        ),
-                    )
-                migration = "learning_evidence_projection_v1"
-                already_applied = conn.execute(
-                    "SELECT 1 FROM mastery_schema_migrations WHERE name = ?",
-                    (migration,),
-                ).fetchone()
-                if already_applied is None:
-                    for row in conn.execute(
-                        "SELECT path_id, state_json, revision FROM mastery_paths"
-                    ).fetchall():
-                        try:
-                            progress = self._progress_from_row(row)
-                        except (TypeError, ValueError, ValidationError, json.JSONDecodeError):
-                            logger.warning(
-                                "Skipping evidence projection for invalid path %s", row["path_id"]
-                            )
-                            continue
-                        self._sync_evidence_projection(conn, str(row["path_id"]), progress)
-                    conn.execute(
-                        "INSERT INTO mastery_schema_migrations(name, applied_at) VALUES (?, ?)",
-                        (migration, time.time()),
-                    )
-                conn.commit()
-            self._initialized = True
-            _initialized_db_paths.add(db_path)
-
-    @staticmethod
-    def _converge_single_membership(conn: sqlite3.Connection) -> None:
-        """Bring an existing database onto the one-path-per-conversation rule.
-
-        Two things used to live in ``mastery_path_sessions``: which path a
-        conversation is *on*, and which conversation a scratch path belongs
-        *to*. Because the second one has to survive, nothing ever deleted a
-        row — so a conversation that moved to another path (``mastery_switch``,
-        or simply being reopened from another topic's screen) stayed listed
-        under the path it had left, and both topics went on claiming it.
-
-        The two are separated here: ownership moves onto the path it is a
-        property of, membership keeps only the most recent row per session,
-        and a unique index makes the old shape unrepresentable from now on.
-        Every step is idempotent, so this runs on each schema initialization.
-        """
-
-        columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info(mastery_paths)")}
-        if "owner_session_id" not in columns:
-            conn.execute(
-                "ALTER TABLE mastery_paths ADD COLUMN owner_session_id TEXT NOT NULL DEFAULT ''"
-            )
-        binding_columns = {
-            str(row["name"]) for row in conn.execute("PRAGMA table_info(mastery_path_sessions)")
-        }
-        if "owns_path" in binding_columns:
-            # The owning session is the one that created the scratch path, so
-            # the earliest claim wins if a database somehow carries several.
-            conn.execute(
-                """
-                UPDATE mastery_paths SET owner_session_id = (
-                    SELECT b.session_id FROM mastery_path_sessions b
-                    WHERE b.path_id = mastery_paths.path_id AND b.owns_path = 1
-                    ORDER BY b.created_at ASC LIMIT 1
-                )
-                WHERE owner_session_id = '' AND EXISTS (
-                    SELECT 1 FROM mastery_path_sessions b
-                    WHERE b.path_id = mastery_paths.path_id AND b.owns_path = 1
-                )
-                """
-            )
-        conn.execute(
-            """
-            DELETE FROM mastery_path_sessions
-            WHERE rowid NOT IN (
-                SELECT rowid FROM (
-                    SELECT rowid, ROW_NUMBER() OVER (
-                        PARTITION BY session_id ORDER BY last_seen_at DESC, rowid DESC
-                    ) AS rank FROM mastery_path_sessions
-                ) WHERE rank = 1
-            )
-            """
-        )
-        conn.execute(
-            """
-            CREATE UNIQUE INDEX IF NOT EXISTS idx_mastery_sessions_membership
-                ON mastery_path_sessions(session_id)
-            """
-        )
+    _converge_single_membership = staticmethod(LearningDatabase._converge_single_membership)
 
     @contextmanager
-    def _connect(self, *, initialize: bool = True) -> Iterator[sqlite3.Connection]:
-        if initialize:
-            self._ensure_initialized()
-        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA busy_timeout = 30000")
-        try:
+    def _connect(
+        self, *, initialize: bool = True, busy_timeout_ms: int | None = None
+    ) -> Iterator[sqlite3.Connection]:
+        with self._db.connect(initialize=initialize, busy_timeout_ms=busy_timeout_ms) as conn:
             yield conn
-        finally:
-            conn.close()
+
+    _progress_from_row = staticmethod(PathRepository._progress_from_row)
+
+    _mark_replan = staticmethod(PathRepository._mark_replan)
+
+    _progress_payload = staticmethod(PathRepository._progress_payload)
 
     @staticmethod
-    def _progress_from_row(row: sqlite3.Row) -> LearningProgress:
-        progress = LearningProgress.model_validate(json.loads(row["state_json"]))
-        progress.version = int(row["revision"])
-        return progress
+    def _sync_evidence_projection(conn, path_id, progress, *, previous_evidence=None):
+        from deeptutor.learning.application import LearningApplication
 
-    @staticmethod
-    def _progress_payload(progress: LearningProgress, revision: int, updated_at: float) -> str:
-        persisted = progress.model_copy(deep=True)
-        persisted.version = revision
-        persisted.updated_at = updated_at
-        return json.dumps(persisted.model_dump(mode="json"), ensure_ascii=False)
-
-    @staticmethod
-    def _sync_evidence_projection(
-        conn: sqlite3.Connection,
-        path_id: str,
-        progress: LearningProgress,
-        *,
-        previous_evidence: list[dict[str, Any]] | None = None,
-    ) -> None:
-        """Mirror aggregate evidence into the query/index table.
-
-        This helper is always called inside the caller's write transaction, so
-        a projection failure rolls back the aggregate and its public events.
-        The ordinal is deliberately stable within the aggregate and avoids
-        inventing a second evidence identity. Ordinary appends update only
-        new rows; shrinking or repairing history removes only the stale tail.
-        """
-        # Ordinary writes already loaded the previous aggregate. Compare that
-        # in-memory snapshot, not a second SELECT of every projection row on
-        # every unrelated path edit. Migration/explicit repair passes None and
-        # reconciles against the projection itself.
-        existing = (
-            {
-                int(row["ordinal"]): str(row["evidence_json"])
-                for row in conn.execute(
-                    "SELECT ordinal, evidence_json FROM mastery_learning_evidence WHERE path_id = ?",
-                    (path_id,),
-                ).fetchall()
-            }
-            if previous_evidence is None
-            else None
+        return LearningApplication._sync_evidence_projection(
+            conn, path_id, progress, previous_evidence=previous_evidence
         )
-        for ordinal, evidence in enumerate(progress.learning_evidence):
-            payload = evidence.model_dump(mode="json")
-            if previous_evidence is not None and ordinal < len(previous_evidence):
-                if previous_evidence[ordinal] == payload:
-                    continue
-            encoded = json.dumps(payload, ensure_ascii=False)
-            if existing is not None and existing.get(ordinal) == encoded:
-                continue
-            conn.execute(
-                """
-                INSERT INTO mastery_learning_evidence (
-                    path_id, ordinal, knowledge_point_id, timestamp, source,
-                    assessment_type, result, quality, session_id, turn_id,
-                    evidence_json
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(path_id, ordinal) DO UPDATE SET
-                    knowledge_point_id = excluded.knowledge_point_id,
-                    timestamp = excluded.timestamp,
-                    source = excluded.source,
-                    assessment_type = excluded.assessment_type,
-                    result = excluded.result,
-                    quality = excluded.quality,
-                    session_id = excluded.session_id,
-                    turn_id = excluded.turn_id,
-                    evidence_json = excluded.evidence_json
-                """,
-                (
-                    path_id,
-                    ordinal,
-                    evidence.knowledge_point_id,
-                    evidence.timestamp,
-                    evidence.source,
-                    evidence.assessment_type,
-                    evidence.result,
-                    evidence.quality,
-                    evidence.session_id,
-                    evidence.turn_id,
-                    encoded,
-                ),
-            )
-        previous_length = len(previous_evidence) if previous_evidence is not None else len(existing)
-        if previous_length > len(progress.learning_evidence):
-            conn.execute(
-                "DELETE FROM mastery_learning_evidence WHERE path_id = ? AND ordinal >= ?",
-                (path_id, len(progress.learning_evidence)),
-            )
 
     def rebuild_learning_evidence_projection(self, book_id: str) -> None:
         """Explicitly reconcile a path's query index from its durable aggregate."""
-        path_id = self._validate_id(book_id)
-        self._import_legacy_if_needed(path_id)
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                row = conn.execute(
-                    "SELECT state_json, revision FROM mastery_paths WHERE path_id = ?", (path_id,)
-                ).fetchone()
-                if row is None:
-                    raise KeyError(path_id)
-                self._sync_evidence_projection(conn, path_id, self._progress_from_row(row))
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
+        return self._application.rebuild_learning_evidence_projection(book_id)
 
     def _archive_legacy(self, path: Path) -> None:
-        if not path.exists():
-            return
-        archive_dir = Path(self._root) / ".legacy"
-        archive_dir.mkdir(parents=True, exist_ok=True)
-        target = archive_dir / path.name
-        if target.exists():
-            target = archive_dir / f"{path.stem}.{int(time.time() * 1000)}{path.suffix}"
-        try:
-            path.replace(target)
-        except OSError:
-            # The committed SQLite row remains authoritative.  A later delete
-            # removes any unarchived copy so it cannot resurrect the path.
-            pass
+        return self._application._archive_legacy(path)
 
     @staticmethod
     def _quarantine_failed_legacy(path: Path) -> Path | None:
-        failed_dir = path.parent / "archive" / "failed"
-        failed_dir.mkdir(parents=True, exist_ok=True)
-        target = failed_dir / path.name
-        if target.exists():
-            target = failed_dir / f"{path.stem}.{int(time.time() * 1000)}{path.suffix}"
-        try:
-            path.replace(target)
-        except OSError:
-            logger.exception("Could not quarantine corrupt legacy mastery file %s", path)
-            return None
-        return target
+        from deeptutor.learning.application import LearningApplication
+
+        return LearningApplication._quarantine_failed_legacy(path)
 
     def import_legacy_json(self, legacy_path: Path, *, archive: bool = True) -> bool:
         """Import one V1 JSON aggregate into this store exactly once.
@@ -873,399 +450,45 @@ class LearningStore:
 
         Returns ``True`` when this call inserted a new aggregate.
         """
-
-        legacy_path = Path(legacy_path)
-        if legacy_path.suffix != ".json":
-            raise ValueError(f"Legacy mastery path must be a JSON file: {legacy_path}")
-        try:
-            path_id = self._validate_id(legacy_path.stem)
-        except ValueError:
-            quarantined = self._quarantine_failed_legacy(legacy_path)
-            logger.exception(
-                "Rejected legacy mastery file with invalid id path=%s quarantine=%s",
-                legacy_path,
-                quarantined,
-            )
-            return False
-        if not legacy_path.exists():
-            return False
-        with self._connect() as conn:
-            if conn.execute("SELECT 1 FROM mastery_paths WHERE path_id = ?", (path_id,)).fetchone():
-                if archive:
-                    self._archive_legacy(legacy_path)
-                return False
-        try:
-            legacy_text = legacy_path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            # A concurrent process may have committed and archived the same
-            # legacy file after our existence check. Its SQLite row is already
-            # authoritative; only fail if neither representation now exists.
-            with self._connect() as conn:
-                imported = conn.execute(
-                    "SELECT 1 FROM mastery_paths WHERE path_id = ?", (path_id,)
-                ).fetchone()
-            if imported is not None:
-                return False
-            raise
-        except (OSError, UnicodeError):
-            quarantined = self._quarantine_failed_legacy(legacy_path)
-            logger.exception(
-                "Could not read legacy mastery file path=%s quarantine=%s",
-                legacy_path,
-                quarantined,
-            )
-            return False
-        try:
-            data = json.loads(legacy_text)
-            progress = LearningProgress.model_validate(data)
-            if progress.book_id != path_id:
-                raise ValueError(
-                    f"Legacy mastery path id mismatch: expected {path_id!r}, "
-                    f"got {progress.book_id!r}"
-                )
-        except (json.JSONDecodeError, ValidationError, TypeError, ValueError):
-            quarantined = self._quarantine_failed_legacy(legacy_path)
-            logger.exception(
-                "Quarantined corrupt legacy mastery file path=%s quarantine=%s",
-                legacy_path,
-                quarantined,
-            )
-            return False
-        now = time.time()
-        revision = max(1, int(progress.version or 0))
-        payload = self._progress_payload(progress, revision, now)
-        inserted = False
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                conn.execute(
-                    """
-                    INSERT OR IGNORE INTO mastery_paths (
-                        path_id, state_json, revision, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?)
-                    """,
-                    (path_id, payload, revision, progress.created_at, now),
-                )
-                if conn.execute("SELECT changes()").fetchone()[0]:
-                    inserted = True
-                    self._sync_evidence_projection(conn, path_id, progress)
-                    conn.execute(
-                        """
-                        INSERT INTO mastery_events (
-                            path_id, revision, event_type, payload_json, created_at
-                        ) VALUES (?, ?, 'path.migrated', '{}', ?)
-                        """,
-                        (path_id, revision, now),
-                    )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        if archive:
-            self._archive_legacy(legacy_path)
-        return inserted
+        return self._application.import_legacy_json(legacy_path, archive=archive)
 
     def _import_legacy_if_needed(self, book_id: str) -> None:
-        path_id = self._validate_id(book_id)
-        self.import_legacy_json(self._path(path_id))
+        return self._application._import_legacy_if_needed(book_id)
 
     def load(self, book_id: str) -> LearningProgress | None:
-        path_id = self._validate_id(book_id)
-        self._import_legacy_if_needed(path_id)
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM mastery_paths WHERE path_id = ?", (path_id,)
-            ).fetchone()
-        return self._progress_from_row(row) if row is not None else None
+        return self._application.load(book_id)
+
+    def path_requires_replan(self, book_id: str) -> bool:
+        return self._application.path_requires_replan(book_id)
 
     def list_learning_evidence(
-        self,
-        book_id: str,
-        knowledge_point_id: str | None = None,
-        *,
-        limit: int | None = None,
+        self, book_id: str, knowledge_point_id: str | None = None, *, limit: int | None = None
     ) -> list[LearningEvidence]:
-        """Read the indexed evidence projection without mutating progress."""
-        path_id = self._validate_id(book_id)
-        self._import_legacy_if_needed(path_id)
-        clauses = ["path_id = ?"]
-        params: list[Any] = [path_id]
-        if knowledge_point_id:
-            clauses.append("knowledge_point_id = ?")
-            params.append(str(knowledge_point_id))
-        bounded_limit = None if limit is None else max(1, min(int(limit), 1000))
-        limit_sql = " LIMIT ?" if bounded_limit is not None else ""
-        if bounded_limit is not None:
-            params.append(bounded_limit)
-        with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT evidence_json FROM mastery_learning_evidence "  # nosec B608 - fixed clauses; values bound
-                f"WHERE {' AND '.join(clauses)} ORDER BY ordinal DESC{limit_sql}",
-                tuple(params),
-            ).fetchall()
-        return [LearningEvidence.model_validate(json.loads(row["evidence_json"])) for row in rows]
+        return self._application.list_learning_evidence(book_id, knowledge_point_id, limit=limit)
 
     def load_with_learning_evidence(
-        self,
-        book_id: str,
-        knowledge_point_id: str,
-        *,
-        limit: int = 20,
+        self, book_id: str, knowledge_point_id: str, *, limit: int = 20
     ) -> tuple[LearningProgress | None, list[LearningEvidence], int]:
-        """Read an aggregate and its evidence from one SQLite snapshot."""
-        path_id = self._validate_id(book_id)
-        self._import_legacy_if_needed(path_id)
-        bounded_limit = max(1, min(int(limit), 1000))
-        with self._connect() as conn:
-            conn.execute("BEGIN")
-            row = conn.execute(
-                "SELECT * FROM mastery_paths WHERE path_id = ?", (path_id,)
-            ).fetchone()
-            if row is None:
-                return None, [], 0
-            evidence_rows = conn.execute(
-                """
-                SELECT evidence_json FROM mastery_learning_evidence
-                WHERE path_id = ? AND knowledge_point_id = ?
-                ORDER BY ordinal DESC LIMIT ?
-                """,
-                (path_id, str(knowledge_point_id), bounded_limit),
-            ).fetchall()
-            count_row = conn.execute(
-                """
-                SELECT COUNT(*) AS count FROM mastery_learning_evidence
-                WHERE path_id = ? AND knowledge_point_id = ?
-                """,
-                (path_id, str(knowledge_point_id)),
-            ).fetchone()
-        return (
-            self._progress_from_row(row),
-            [
-                LearningEvidence.model_validate(json.loads(item["evidence_json"]))
-                for item in evidence_rows
-            ],
-            int(count_row["count"] if count_row else 0),
+        return self._application.load_with_learning_evidence(
+            book_id, knowledge_point_id, limit=limit
         )
 
     def count_learning_evidence(self, book_id: str, knowledge_point_id: str | None = None) -> int:
-        path_id = self._validate_id(book_id)
-        self._import_legacy_if_needed(path_id)
-        args: tuple[str, ...]
-        if knowledge_point_id:
-            query = "SELECT COUNT(*) AS count FROM mastery_learning_evidence WHERE path_id = ? AND knowledge_point_id = ?"
-            args = (path_id, str(knowledge_point_id))
-        else:
-            query = "SELECT COUNT(*) AS count FROM mastery_learning_evidence WHERE path_id = ?"
-            args = (path_id,)
-        with self._connect() as conn:
-            row = conn.execute(query, args).fetchone()
-        return int(row["count"] if row else 0)
+        return self._application.count_learning_evidence(book_id, knowledge_point_id)
 
     def save(self, progress: LearningProgress) -> None:
-        path_id = self._validate_id(progress.book_id)
-        self._import_legacy_if_needed(path_id)
-        now = time.time()
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                row = conn.execute(
-                    "SELECT revision, created_at, state_json FROM mastery_paths WHERE path_id = ?",
-                    (path_id,),
-                ).fetchone()
-                if row is None:
-                    if int(progress.version) != 0:
-                        raise LearningConflictError(path_id, int(progress.version), 0)
-                    revision = 1
-                    conn.execute(
-                        """
-                        INSERT INTO mastery_paths (
-                            path_id, state_json, revision, created_at, updated_at
-                        ) VALUES (?, ?, ?, ?, ?)
-                        """,
-                        (
-                            path_id,
-                            self._progress_payload(progress, revision, now),
-                            revision,
-                            progress.created_at,
-                            now,
-                        ),
-                    )
-                    event_type = "path.created"
-                else:
-                    actual = int(row["revision"])
-                    expected = int(progress.version)
-                    if actual != expected:
-                        raise LearningConflictError(path_id, expected, actual)
-                    revision = actual + 1
-                    cursor = conn.execute(
-                        """
-                        UPDATE mastery_paths
-                        SET state_json = ?, revision = ?, updated_at = ?
-                        WHERE path_id = ? AND revision = ?
-                        """,
-                        (
-                            self._progress_payload(progress, revision, now),
-                            revision,
-                            now,
-                            path_id,
-                            expected,
-                        ),
-                    )
-                    if cursor.rowcount != 1:
-                        current = conn.execute(
-                            "SELECT revision FROM mastery_paths WHERE path_id = ?", (path_id,)
-                        ).fetchone()
-                        raise LearningConflictError(
-                            path_id, expected, int(current["revision"]) if current else 0
-                        )
-                    event_type = "path.saved"
-                previous_evidence = (
-                    json.loads(row["state_json"]).get("learning_evidence", [])
-                    if row is not None
-                    else []
-                )
-                self._sync_evidence_projection(
-                    conn, path_id, progress, previous_evidence=previous_evidence
-                )
-                conn.execute(
-                    """
-                    INSERT INTO mastery_events (
-                        path_id, revision, event_type, payload_json, created_at
-                    ) VALUES (?, ?, ?, '{}', ?)
-                    """,
-                    (path_id, revision, event_type, now),
-                )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        progress.version = revision
-        progress.updated_at = now
-        from deeptutor.learning.event_hub import publish_topic_signal
-
-        publish_topic_signal(
-            path_id,
-            revision,
-            event_type,
-            scope=self.event_scope,
-        )
+        return self._application.save(progress)
 
     @contextmanager
-    def transaction(
-        self,
-        book_id: str,
-        *,
-        create: bool = False,
-    ) -> Iterator[LearningTransaction]:
+    def transaction(self, book_id: str, *, create: bool = False) -> Iterator[LearningTransaction]:
         """Lock one path, run a unit of work, and commit one revision.
 
         ``BEGIN IMMEDIATE`` serializes writers before state is read.  The final
         update still carries a revision predicate so CAS remains an explicit,
         testable invariant rather than an incidental property of SQLite.
         """
-        path_id = self._validate_id(book_id)
-        self._import_legacy_if_needed(path_id)
-        committed_revision: int | None = None
-        committed_reason = "topic.changed"
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            tx: LearningTransaction | None = None
-            try:
-                row = conn.execute(
-                    "SELECT * FROM mastery_paths WHERE path_id = ?", (path_id,)
-                ).fetchone()
-                created = row is None
-                if created:
-                    if not create:
-                        raise KeyError(path_id)
-                    progress = LearningProgress(book_id=path_id)
-                    conn.execute(
-                        """
-                        INSERT INTO mastery_paths (
-                            path_id, state_json, revision, created_at, updated_at
-                        ) VALUES (?, ?, 0, ?, ?)
-                        """,
-                        (
-                            path_id,
-                            self._progress_payload(progress, 0, progress.updated_at),
-                            progress.created_at,
-                            progress.updated_at,
-                        ),
-                    )
-                else:
-                    progress = self._progress_from_row(row)
-                tx = LearningTransaction(conn, progress, created=created)
-                yield tx
-                if tx.changed:
-                    now = time.time()
-                    revision = tx.base_revision + 1
-                    cursor = conn.execute(
-                        """
-                        UPDATE mastery_paths
-                        SET state_json = ?, revision = ?, updated_at = ?
-                        WHERE path_id = ? AND revision = ?
-                        """,
-                        (
-                            self._progress_payload(tx.progress, revision, now),
-                            revision,
-                            now,
-                            path_id,
-                            tx.base_revision,
-                        ),
-                    )
-                    if cursor.rowcount != 1:
-                        current = conn.execute(
-                            "SELECT revision FROM mastery_paths WHERE path_id = ?", (path_id,)
-                        ).fetchone()
-                        raise LearningConflictError(
-                            path_id,
-                            tx.base_revision,
-                            int(current["revision"]) if current else 0,
-                        )
-                    previous_evidence = (
-                        json.loads(row["state_json"]).get("learning_evidence", [])
-                        if row is not None
-                        else []
-                    )
-                    self._sync_evidence_projection(
-                        conn, path_id, tx.progress, previous_evidence=previous_evidence
-                    )
-                    for event_type, payload, session_id, turn_id in tx.events:
-                        conn.execute(
-                            """
-                            INSERT INTO mastery_events (
-                                path_id, revision, event_type, payload_json,
-                                session_id, turn_id, created_at
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            (
-                                path_id,
-                                revision,
-                                event_type,
-                                json.dumps(payload, ensure_ascii=False),
-                                session_id,
-                                turn_id,
-                                now,
-                            ),
-                        )
-                    committed_revision = revision
-                    if tx.events:
-                        committed_reason = tx.events[-1][0]
-                    tx.progress.version = revision
-                    tx.progress.updated_at = now
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        if committed_revision is not None:
-            from deeptutor.learning.event_hub import publish_topic_signal
-
-            publish_topic_signal(
-                path_id,
-                committed_revision,
-                committed_reason,
-                scope=self.event_scope,
-            )
+        with self._application.transaction(book_id, create=create) as value:
+            yield value
 
     def mutate(
         self,
@@ -1274,526 +497,66 @@ class LearningStore:
         *,
         create: bool = False,
     ) -> tuple[LearningProgress, _T]:
-        with self.transaction(book_id, create=create) as tx:
-            result = mutation(tx)
-        return tx.progress, result
+        return self._application.mutate(book_id, mutation, create=create)
 
     def delete(self, book_id: str) -> None:
-        path_id = self._validate_id(book_id)
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                conn.execute("DELETE FROM mastery_paths WHERE path_id = ?", (path_id,))
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        legacy = self._path(path_id)
-        if legacy.exists():
-            legacy.unlink()
-        archive_dir = Path(self._root) / ".legacy"
-        if archive_dir.exists():
-            # ``abc`` must never delete an archived ``abcd`` path. Timestamped
-            # migration copies use the exact ``abc.<millis>.json`` prefix.
-            for archived in archive_dir.glob("*.json"):
-                if archived.stem == path_id or archived.stem.startswith(f"{path_id}."):
-                    archived.unlink(missing_ok=True)
-        from deeptutor.learning.event_hub import publish_topic_signal
-
-        publish_topic_signal(
-            path_id,
-            0,
-            "topic.deleted",
-            scope=self.event_scope,
-        )
+        return self._application.delete(book_id)
 
     def exists(self, book_id: str) -> bool:
-        path_id = self._validate_id(book_id)
-        with self._connect() as conn:
-            if conn.execute("SELECT 1 FROM mastery_paths WHERE path_id = ?", (path_id,)).fetchone():
-                return True
-        return self._path(path_id).exists()
+        return self._application.exists(book_id)
 
     def list_all(self) -> list[str]:
-        with self._connect() as conn:
-            stored = {
-                str(row["path_id"])
-                for row in conn.execute("SELECT path_id FROM mastery_paths").fetchall()
-            }
-        legacy = {
-            path.stem for path in Path(self._root).glob("*.json") if not path.name.startswith(".")
-        }
-        return sorted(stored | legacy)
+        return self._application.list_all()
 
     # ---- account review interval strategies -------------------------------
 
-    @staticmethod
-    def _strategy_from_row(row: sqlite3.Row) -> ReviewStrategyTemplate:
-        template = ReviewStrategyTemplate.model_validate(json.loads(row["strategy_json"]))
-        template.builtin = False
-        return template
+    _strategy_from_row = staticmethod(PathRepository._strategy_from_row)
 
     def list_review_strategies(self) -> list[ReviewStrategyTemplate]:
-        """Learner-created strategies, newest first. Presets live in code."""
-        with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM mastery_review_strategies
-                ORDER BY created_at DESC, template_id
-                """
-            ).fetchall()
-        return [self._strategy_from_row(row) for row in rows]
+        return self._application.list_review_strategies()
 
     def get_review_strategy(self, template_id: str) -> ReviewStrategyTemplate | None:
-        template_id = self._validate_id(template_id)
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM mastery_review_strategies WHERE template_id = ?",
-                (template_id,),
-            ).fetchone()
-        return self._strategy_from_row(row) if row is not None else None
+        return self._application.get_review_strategy(template_id)
 
     def save_review_strategy(self, template: ReviewStrategyTemplate) -> ReviewStrategyTemplate:
-        """Insert or update one custom strategy.
-
-        Preset templates cannot be shadowed or persisted: their ids are
-        reserved so a binding always resolves to the code-defined preset.
-        """
-        from deeptutor.learning.review_strategy import BUILTIN_TEMPLATE_IDS
-
-        if template.builtin or template.template_id in BUILTIN_TEMPLATE_IDS:
-            raise ValueError(
-                f"template_id {template.template_id!r} is reserved for a built-in preset"
-            )
-        now = time.time()
-        stored = template.model_copy(
-            update={"builtin": False, "updated_at": now},
-        )
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                conn.execute(
-                    """
-                    INSERT INTO mastery_review_strategies (
-                        template_id, strategy_json, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?)
-                    ON CONFLICT(template_id) DO UPDATE SET
-                        strategy_json = excluded.strategy_json,
-                        updated_at = excluded.updated_at
-                    """,
-                    (
-                        stored.template_id,
-                        json.dumps(stored.model_dump(mode="json"), ensure_ascii=False),
-                        stored.created_at,
-                        now,
-                    ),
-                )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        return stored
+        return self._application.save_review_strategy(template)
 
     def delete_review_strategy(self, template_id: str) -> bool:
-        """Remove one custom strategy. Paths bound to it keep their snapshot."""
-        template_id = self._validate_id(template_id)
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                cursor = conn.execute(
-                    "DELETE FROM mastery_review_strategies WHERE template_id = ?",
-                    (template_id,),
-                )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        return cursor.rowcount == 1
-
-    # ---- account Reading learning records --------------------------------
-
-    @staticmethod
-    def _reading_progress_from_row(row: sqlite3.Row) -> ReadingProgressRecord:
-        return ReadingProgressRecord(
-            material_id=str(row["material_id"]),
-            latest_locator=int(row["latest_locator"]),
-            latest_percentage=float(row["latest_percentage"]),
-            furthest_locator=int(row["furthest_locator"]),
-            furthest_percentage=float(row["furthest_percentage"]),
-            updated_at=float(row["updated_at"]),
-        )
-
-    @staticmethod
-    def _reading_activity_from_row(row: sqlite3.Row) -> ReadingActivityRecord:
-        return ReadingActivityRecord(
-            activity_id=str(row["activity_id"]),
-            material_id=str(row["material_id"]),
-            extension_id=str(row["extension_id"]),
-            action=str(row["action"]),
-            locator=int(row["locator"]),
-            result_type=str(row["result_type"]),
-            created_at=float(row["created_at"]),
-        )
-
-    def record_reading_position(
-        self,
-        material_id: str,
-        *,
-        locator: int,
-        percentage: float,
-    ) -> ReadingProgressRecord:
-        """Persist the latest viewport while preserving the furthest progress."""
-
-        material_id = self._validate_id(material_id)
-        locator = int(locator)
-        percentage = float(percentage)
-        record = ReadingProgressRecord(
-            material_id=material_id,
-            latest_locator=locator,
-            latest_percentage=percentage,
-            furthest_locator=locator,
-            furthest_percentage=percentage,
-        )
-        now = time.time()
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                row = conn.execute(
-                    """
-                    SELECT furthest_locator, furthest_percentage
-                    FROM reading_progress WHERE material_id = ?
-                    """,
-                    (material_id,),
-                ).fetchone()
-                if row is None:
-                    conn.execute(
-                        """
-                        INSERT INTO reading_progress (
-                            material_id, latest_locator, latest_percentage,
-                            furthest_locator, furthest_percentage, updated_at
-                        ) VALUES (?, ?, ?, ?, ?, ?)
-                        """,
-                        (
-                            material_id,
-                            record.latest_locator,
-                            record.latest_percentage,
-                            record.furthest_locator,
-                            record.furthest_percentage,
-                            now,
-                        ),
-                    )
-                else:
-                    record.furthest_locator = max(
-                        record.furthest_locator, int(row["furthest_locator"])
-                    )
-                    record.furthest_percentage = max(
-                        record.furthest_percentage,
-                        float(row["furthest_percentage"]),
-                    )
-                    conn.execute(
-                        """
-                        UPDATE reading_progress
-                        SET latest_locator = ?, latest_percentage = ?,
-                            furthest_locator = ?, furthest_percentage = ?,
-                            updated_at = ?
-                        WHERE material_id = ?
-                        """,
-                        (
-                            record.latest_locator,
-                            record.latest_percentage,
-                            record.furthest_locator,
-                            record.furthest_percentage,
-                            now,
-                            material_id,
-                        ),
-                    )
-                record.updated_at = now
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        return record
-
-    def record_reading_activity(
-        self,
-        material_id: str,
-        *,
-        extension_id: str,
-        action: str,
-        locator: int,
-        result_type: str,
-    ) -> ReadingActivityRecord:
-        """Record one successful Reading-extension action without source content."""
-
-        material_id = self._validate_id(material_id)
-        extension_id = str(extension_id or "").strip()
-        action = str(action or "").strip()
-        if not extension_id or len(extension_id) > 64:
-            raise ValueError("extension_id must contain 1 to 64 characters")
-        if not action or len(action) > 64:
-            raise ValueError("action must contain 1 to 64 characters")
-        record = ReadingActivityRecord(
-            activity_id=f"racc_{uuid.uuid4().hex}",
-            material_id=material_id,
-            extension_id=extension_id,
-            action=action,
-            locator=int(locator),
-            result_type=result_type,
-        )
-        now = time.time()
-        record.created_at = now
-        with self._connect() as conn:
-            conn.execute(
-                """
-                INSERT INTO reading_activities (
-                    activity_id, material_id, extension_id, action, locator,
-                    result_type, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    record.activity_id,
-                    record.material_id,
-                    record.extension_id,
-                    record.action,
-                    record.locator,
-                    record.result_type,
-                    now,
-                ),
-            )
-            conn.commit()
-        return record
-
-    def list_reading_records(self, *, activity_limit: int = 200) -> ReadingLearningRecords:
-        """Return this workspace's Reading progress and recent activity."""
-
-        limit = max(1, min(int(activity_limit), 500))
-        with self._connect() as conn:
-            progress_rows = conn.execute(
-                """
-                SELECT * FROM reading_progress
-                ORDER BY updated_at DESC, material_id ASC
-                """
-            ).fetchall()
-            activity_rows = conn.execute(
-                """
-                SELECT * FROM reading_activities
-                ORDER BY created_at DESC, activity_id DESC
-                LIMIT ?
-                """,
-                (limit,),
-            ).fetchall()
-        return ReadingLearningRecords(
-            progress=[self._reading_progress_from_row(row) for row in progress_rows],
-            activities=[self._reading_activity_from_row(row) for row in activity_rows],
-        )
+        return self._application.delete_review_strategy(template_id)
 
     # ---- product topic metadata -----------------------------------------
 
-    @staticmethod
-    def _default_map_seed(path_id: str) -> int:
-        return int.from_bytes(hashlib.sha256(path_id.encode("utf-8")).digest()[:4], "big")
+
+
+
+
+
+    _default_map_seed = staticmethod(PathRepository._default_map_seed)
 
     def put_topic(self, metadata: TopicMetadata, sources: list[TopicSource]) -> MasteryTopic:
-        path_id = self._validate_id(metadata.path_id)
-        normalized = metadata.model_copy(deep=True)
-        normalized.path_id = path_id
-        if normalized.map_seed == 0:
-            normalized.map_seed = self._default_map_seed(path_id)
-        ordered = [source.model_copy(deep=True) for source in sources]
-        for index, source in enumerate(ordered):
-            source.position = index
-
-        def apply(tx: LearningTransaction) -> None:
-            tx.put_topic(normalized, ordered)
-
-        self.mutate(path_id, apply)
-        topic = self.get_topic(path_id)
-        if topic is None:  # pragma: no cover - transaction guarantees the row
-            raise LearningStoreError(f"Failed to persist topic {path_id!r}")
-        return topic
+        return self._application.put_topic(metadata, sources)
 
     def get_topic(
-        self,
-        path_id: str,
-        *,
-        progress: LearningProgress | None = None,
+        self, path_id: str, *, progress: LearningProgress | None = None
     ) -> MasteryTopic | None:
-        path_id = self._validate_id(path_id)
-        if progress is None:
-            progress = self.load(path_id)
-        elif progress.book_id != path_id:
-            raise ValueError("progress does not belong to the requested topic")
-        if progress is None:
-            return None
-        with self._connect() as conn:
-            meta_row = conn.execute(
-                "SELECT * FROM mastery_topic_meta WHERE path_id = ?", (path_id,)
-            ).fetchone()
-            source_rows = conn.execute(
-                """
-                SELECT * FROM mastery_topic_sources
-                WHERE path_id = ? ORDER BY position ASC, created_at ASC
-                """,
-                (path_id,),
-            ).fetchall()
-        return self._topic_from_rows(path_id, progress, meta_row, source_rows)
+        return self._application.get_topic(path_id, progress=progress)
 
-    def _topic_from_rows(
-        self,
-        path_id: str,
-        progress: LearningProgress,
-        meta_row: sqlite3.Row | None,
-        source_rows: list[sqlite3.Row],
-    ) -> MasteryTopic:
-        if meta_row is None:
-            metadata = TopicMetadata(
-                path_id=path_id,
-                map_seed=self._default_map_seed(path_id),
-                created_at=progress.created_at,
-                updated_at=progress.updated_at,
-            )
-        else:
-            metadata = TopicMetadata(
-                path_id=path_id,
-                goal=meta_row["goal"] or "",
-                description=meta_row["description"] or "",
-                emoji=meta_row["emoji"] or "🧭",
-                map_seed=int(meta_row["map_seed"] or self._default_map_seed(path_id)),
-                status=meta_row["status"] or "active",
-                created_at=float(meta_row["created_at"]),
-                updated_at=float(meta_row["updated_at"]),
-            )
-        sources = [
-            TopicSource(
-                id=row["source_id"],
-                kind=row["kind"],
-                source_id=row["external_id"] or "",
-                label=row["label"],
-                excerpt=row["excerpt"] or "",
-                position=int(row["position"]),
-                available=bool(row["available"]),
-                metadata=json.loads(row["metadata_json"] or "{}"),
-                created_at=float(row["created_at"]),
-            )
-            for row in source_rows
-        ]
-        return MasteryTopic(metadata=metadata, sources=sources)
+    def _topic_from_rows(self, path_id, progress, meta_row, source_rows):
+        return self._application._topic_from_rows(path_id, progress, meta_row, source_rows)
 
     def list_topic_snapshots(
-        self,
-        *,
-        status: str = "active",
-    ) -> list[
-        tuple[
-            LearningProgress,
-            MasteryTopic,
-            int,
-            MasteryInteraction | None,
-        ]
-    ]:
-        """Read the atlas in a constant number of bounded SQLite queries."""
+        self, *, status: str = "active"
+    ) -> list[tuple[LearningProgress, MasteryTopic, int, MasteryInteraction | None]]:
+        return self._application.list_topic_snapshots(status=status)
 
-        with self._connect() as conn:
-            conn.execute("BEGIN")
-            progress_rows = conn.execute(
-                """
-                SELECT p.* FROM mastery_paths p
-                JOIN mastery_topic_meta m ON m.path_id = p.path_id
-                WHERE m.status = ?
-                ORDER BY p.updated_at DESC
-                """,
-                (status,),
-            ).fetchall()
-            meta_rows = {
-                str(row["path_id"]): row
-                for row in conn.execute(
-                    "SELECT * FROM mastery_topic_meta WHERE status = ?",
-                    (status,),
-                ).fetchall()
-            }
-            source_rows: dict[str, list[sqlite3.Row]] = {}
-            for row in conn.execute(
-                """
-                SELECT s.* FROM mastery_topic_sources s
-                JOIN mastery_topic_meta m ON m.path_id = s.path_id
-                WHERE m.status = ?
-                ORDER BY s.path_id, s.position ASC, s.created_at ASC
-                """,
-                (status,),
-            ).fetchall():
-                source_rows.setdefault(str(row["path_id"]), []).append(row)
-            session_counts = {
-                str(row["path_id"]): int(row["session_count"])
-                for row in conn.execute(
-                    """
-                    SELECT b.path_id, COUNT(*) AS session_count
-                    FROM mastery_path_sessions b
-                    JOIN mastery_topic_meta m ON m.path_id = b.path_id
-                    WHERE m.status = ?
-                    GROUP BY b.path_id
-                    """,
-                    (status,),
-                ).fetchall()
-            }
-            placeholders = ",".join("?" for _ in _ACTIVE_INTERACTION_STATES)
-            active_rows = {
-                str(row["path_id"]): row
-                for row in conn.execute(
-                    f"""
-                    SELECT i.* FROM mastery_interactions i
-                    JOIN mastery_topic_meta m ON m.path_id = i.path_id
-                    WHERE m.status = ? AND i.status IN ({placeholders})
-                    """,  # nosec B608 - generated placeholders; values remain bound
-                    (status, *_ACTIVE_INTERACTION_STATES),
-                ).fetchall()
-            }
+    @classmethod
+    def default_db_path(cls) -> Path:
+        from deeptutor.learning.application import LearningApplication
 
-        snapshots = []
-        for progress_row in progress_rows:
-            path_id = str(progress_row["path_id"])
-            progress = self._progress_from_row(progress_row)
-            snapshots.append(
-                (
-                    progress,
-                    self._topic_from_rows(
-                        path_id,
-                        progress,
-                        meta_rows.get(path_id),
-                        source_rows.get(path_id, []),
-                    ),
-                    session_counts.get(path_id, 0),
-                    LearningTransaction._interaction_from_row(active_rows.get(path_id)),
-                )
-            )
-        return snapshots
-
-    @staticmethod
-    def default_db_path() -> Path:
-        """Where the app-owned store's database is, creating nothing.
-
-        Constructing a store runs the V1 to V2 migration and writes the schema,
-        which is the right thing for anyone about to read or teach a path and
-        the wrong thing for a per-turn gate asking "does this learner have any
-        mastery topics at all?". That gate probes this path first, so a learner
-        who has never opened a topic never gets a store created for them.
-        """
-        from deeptutor.learning.migration import mastery_v2_root
-
-        learning_root = get_path_service().get_workspace_dir() / "learning"
-        return mastery_v2_root(learning_root) / LearningStore._DB_FILENAME
+        return LearningApplication.default_db_path()
 
     def has_active_topics(self) -> bool:
-        """Whether any named, unarchived topic exists.
-
-        Deliberately not ``len(list_topic_snapshots())``: that walk loads every
-        path's state, metadata, sources and open interaction to answer a
-        yes/no question a single indexed row settles.
-        """
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM mastery_topic_meta WHERE status = 'active' LIMIT 1"
-            ).fetchone()
-        return row is not None
+        return self._application.has_active_topics()
 
     # ---- explicit path/session ownership ---------------------------------
 
@@ -1807,155 +570,37 @@ class LearningStore:
         the path itself, so deleting the conversation still takes its scratch
         path with it after the conversation has moved on.
         """
-        path_id = self._validate_id(path_id)
-        self._import_legacy_if_needed(path_id)
-        session_id = str(session_id or "").strip()
-        if not session_id:
-            raise ValueError("session_id must not be empty")
-        now = time.time()
-        current_revision = 0
-        released_path_id = ""
-        released_revision = 0
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                previous = conn.execute(
-                    "SELECT path_id FROM mastery_path_sessions WHERE session_id = ?",
-                    (session_id,),
-                ).fetchone()
-                if previous is not None and str(previous["path_id"]) != path_id:
-                    released_path_id = str(previous["path_id"])
-                    conn.execute(
-                        "DELETE FROM mastery_path_sessions WHERE session_id = ?",
-                        (session_id,),
-                    )
-                    released_row = conn.execute(
-                        "SELECT revision FROM mastery_paths WHERE path_id = ?",
-                        (released_path_id,),
-                    ).fetchone()
-                    released_revision = int(released_row["revision"]) if released_row else 0
-                row = conn.execute(
-                    "SELECT 1 FROM mastery_paths WHERE path_id = ?", (path_id,)
-                ).fetchone()
-                if row is None:
-                    progress = LearningProgress(book_id=path_id)
-                    progress.version = 1
-                    progress.updated_at = now
-                    conn.execute(
-                        """
-                        INSERT INTO mastery_paths (
-                            path_id, state_json, revision, created_at, updated_at
-                        ) VALUES (?, ?, 1, ?, ?)
-                        """,
-                        (
-                            path_id,
-                            json.dumps(progress.model_dump(mode="json"), ensure_ascii=False),
-                            progress.created_at,
-                            now,
-                        ),
-                    )
-                    conn.execute(
-                        """
-                        INSERT INTO mastery_events (
-                            path_id, revision, event_type, payload_json, created_at
-                        ) VALUES (?, 1, 'path.created', '{}', ?)
-                        """,
-                        (path_id, now),
-                    )
-                conn.execute(
-                    """
-                    INSERT INTO mastery_path_sessions (
-                        path_id, session_id, created_at, last_seen_at
-                    ) VALUES (?, ?, ?, ?)
-                    ON CONFLICT(path_id, session_id) DO UPDATE SET
-                        last_seen_at = excluded.last_seen_at
-                    """,
-                    (path_id, session_id, now, now),
-                )
-                if owns_path:
-                    # Granted once and never transferred: a path has exactly
-                    # one creator, whatever conversations pass through later.
-                    conn.execute(
-                        """
-                        UPDATE mastery_paths SET owner_session_id = ?
-                        WHERE path_id = ? AND owner_session_id = ''
-                        """,
-                        (session_id, path_id),
-                    )
-                current_revision = int(
-                    conn.execute(
-                        "SELECT revision FROM mastery_paths WHERE path_id = ?", (path_id,)
-                    ).fetchone()["revision"]
-                )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        from deeptutor.learning.event_hub import publish_topic_signal
-
-        publish_topic_signal(
-            path_id,
-            current_revision,
-            "session.bound",
-            scope=self.event_scope,
-        )
-        if released_path_id:
-            # The path it left lost a conversation from its list; its screen
-            # is as stale as the one it joined.
-            publish_topic_signal(
-                released_path_id,
-                released_revision,
-                "session.released",
-                scope=self.event_scope,
-            )
+        return self._application.bind_session(path_id, session_id, owns_path=owns_path)
 
     def list_session_ids(self, path_id: str) -> list[str]:
-        path_id = self._validate_id(path_id)
-        self._import_legacy_if_needed(path_id)
-        with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT session_id FROM mastery_path_sessions
-                WHERE path_id = ? ORDER BY last_seen_at DESC
-                """,
-                (path_id,),
-            ).fetchall()
-        return [str(row["session_id"]) for row in rows]
+        return self._application.list_session_ids(path_id)
 
     def path_id_for_session(self, session_id: str) -> str:
-        """The one path this conversation is on, or ``""`` when it is on none."""
-        session_id = str(session_id or "").strip()
-        if not session_id:
-            return ""
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT path_id FROM mastery_path_sessions WHERE session_id = ?",
-                (session_id,),
-            ).fetchone()
-        return str(row["path_id"]) if row is not None else ""
+        return self._application.path_id_for_session(session_id)
 
-    @staticmethod
-    def _is_scratch_state(state_json: Any) -> bool:
-        """Whether a path never got a curriculum, and so is only a scratchpad.
+    _is_scratch_state = staticmethod(PathRepository._is_scratch_state)
 
-        A conversation that starts tutoring without naming a topic gets a path
-        of its own to write into. Until something is built there it is part of
-        the conversation and dies with it; once it holds objectives it is a
-        course the learner can return to from anywhere, and outlives whichever
-        conversation happened to create it.
-        """
-        try:
-            state = json.loads(str(state_json or "{}"))
-        except (TypeError, ValueError):
-            return False
-        modules = state.get("modules") if isinstance(state, dict) else None
-        if not isinstance(modules, list):
-            return True
-        return not any(
-            isinstance(module, dict) and module.get("knowledge_points") for module in modules
-        )
+    def abandon_session_interactions(
+        self, session_id: str, turn_ids: Iterable[str] | None = None
+    ) -> list[str]:
+        """Abandon the not-final cards the given turns posed in a conversation, on every path."""
+        return self._application.abandon_session_interactions(session_id, turn_ids)
 
-    def detach_session(self, session_id: str, *, delete_owned_orphans: bool = True) -> list[str]:
+    def abandon_for_deleted_session(self, session_id: str) -> list[str]:
+        """A deleted conversation's not-final cards go, and so do legacy unowned cards and
+        orphan pending questions on paths only this conversation was bound to."""
+        return self._application.abandon_for_deleted_session(session_id)
+
+    def _abandon(
+        self, session_id: str, turn_ids: Iterable[str] | None, *, deleting: bool
+    ) -> list[str]:
+        return self._application._abandon(session_id, turn_ids, deleting=deleting)
+
+    def detach_session(
+        self, session_id: str, *, delete_owned_orphans: bool = True, strict: bool = False,
+        user_id: str, workspace_id: str,
+        message_ids: Iterable[str] = (), change_event_id: str = "",
+    ) -> list[str]:
         """Forget this conversation, and delete the scratch path it created.
 
         Deleting a conversation deletes what only it could see. Its membership
@@ -1963,239 +608,46 @@ class LearningStore:
         created it, nothing was ever built there, and no other conversation has
         since moved onto it.
         """
-        session_id = str(session_id or "").strip()
-        if not session_id:
-            return []
-        # Pre-association ad-hoc paths used the session id as their JSON key.
-        # Import that exact legacy candidate before applying the fallback below.
-        try:
-            self._import_legacy_if_needed(session_id)
-        except ValueError:
-            pass
-        deleted_paths: list[str] = []
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                # Ownership is a property of the path. The second clause covers
-                # data written before it was: an ad-hoc path was then named
-                # after the conversation that opened it.
-                owned = conn.execute(
-                    """
-                    SELECT path_id, state_json FROM mastery_paths
-                    WHERE owner_session_id = ?
-                       OR (owner_session_id = '' AND path_id = ?)
-                    """,
-                    (session_id, session_id),
-                ).fetchall()
-                conn.execute("DELETE FROM mastery_path_leases WHERE session_id = ?", (session_id,))
-                conn.execute(
-                    "DELETE FROM mastery_path_sessions WHERE session_id = ?", (session_id,)
-                )
-                if delete_owned_orphans:
-                    for row in owned:
-                        path_id = str(row["path_id"])
-                        if not self._is_scratch_state(row["state_json"]):
-                            continue
-                        remaining = conn.execute(
-                            "SELECT 1 FROM mastery_path_sessions WHERE path_id = ? LIMIT 1",
-                            (path_id,),
-                        ).fetchone()
-                        if remaining is None:
-                            conn.execute("DELETE FROM mastery_paths WHERE path_id = ?", (path_id,))
-                            deleted_paths.append(path_id)
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        for path_id in deleted_paths:
-            legacy = self._path(path_id)
-            if legacy.exists():
-                legacy.unlink()
-        return deleted_paths
+        from deeptutor.learning.application import LearningApplication
+        from deeptutor.services.session.events import SessionScope
+
+        app = LearningApplication(
+            self._db, learning_store=self, scope=SessionScope(user_id, workspace_id)
+        )
+        return app.detach_session(
+            session_id, delete_owned_orphans=delete_owned_orphans, strict=strict,
+            user_id=user_id, workspace_id=workspace_id,
+            message_ids=message_ids, change_event_id=change_event_id,
+        )
+
+    def apply_session_deletion(self, event: SessionDeleted) -> None:
+        """Apply idempotent academic cleanup and record its durable receipt."""
+        from deeptutor.learning.application import LearningApplication
+        from deeptutor.services.session.events import SessionScope
+
+        LearningApplication(
+            self._db, learning_store=self, scope=SessionScope(event.user_id, event.workspace_id)
+        ).apply_session_deletion(event)
+
+    def session_cleanup_references(self, *, after: str, limit: int) -> tuple[str, ...]:
+        """Page removable references for scoped deletion reconciliation."""
+        return self._application.session_cleanup_references(after=after, limit=limit)
 
     # ---- one active mutating turn per path -------------------------------
-
-    @staticmethod
-    def _lease_from_row(row: sqlite3.Row | None) -> MasteryPathLease | None:
-        if row is None:
-            return None
-        return MasteryPathLease(
-            path_id=row["path_id"],
-            session_id=row["session_id"],
-            turn_id=row["turn_id"],
-            acquired_at=float(row["acquired_at"]),
-        )
-
-    def get_path_lease(self, path_id: str) -> MasteryPathLease | None:
-        path_id = self._validate_id(path_id)
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM mastery_path_leases WHERE path_id = ?", (path_id,)
-            ).fetchone()
-        return self._lease_from_row(row)
-
-    def acquire_path_lease(
-        self,
-        path_id: str,
-        session_id: str,
-        turn_id: str,
-        *,
-        bind_session: bool = True,
-    ) -> MasteryPathLease:
-        path_id = self._validate_id(path_id)
-        session_id = str(session_id or "").strip()
-        turn_id = str(turn_id or "").strip()
-        if not session_id or not turn_id:
-            raise ValueError("session_id and turn_id are required for a path lease")
-        if bind_session:
-            self.bind_session(path_id, session_id, owns_path=False)
-        else:
-            # Administrative mutations need exclusion without creating a fake
-            # conversation association.
-            with self.transaction(path_id, create=True):
-                pass
-        now = time.time()
-        with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            try:
-                row = conn.execute(
-                    "SELECT * FROM mastery_path_leases WHERE path_id = ?", (path_id,)
-                ).fetchone()
-                existing = self._lease_from_row(row)
-                if existing is not None and existing.turn_id != turn_id:
-                    raise PathLeaseConflictError(existing)
-                conn.execute(
-                    """
-                    INSERT INTO mastery_path_leases (path_id, session_id, turn_id, acquired_at)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(path_id) DO UPDATE SET
-                        session_id = excluded.session_id,
-                        turn_id = excluded.turn_id,
-                        acquired_at = excluded.acquired_at
-                    """,
-                    (path_id, session_id, turn_id, now),
-                )
-                conn.commit()
-            except Exception:
-                conn.rollback()
-                raise
-        return MasteryPathLease(
-            path_id=path_id, session_id=session_id, turn_id=turn_id, acquired_at=now
-        )
-
-    def release_leases_for_turn(self, turn_id: str) -> str:
-        """Release whatever path *turn_id* currently holds; return that path id.
-
-        ``turn_id`` is unique across the lease table, so a turn holds at most
-        one path — which makes this the only release that stays correct when a
-        turn changes paths mid-flight. Releasing by the path id the turn *began*
-        with would free the wrong one and leak the other.
-        """
-        turn_id = str(turn_id or "").strip()
-        if not turn_id:
-            return ""
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT path_id FROM mastery_path_leases WHERE turn_id = ?", (turn_id,)
-            ).fetchone()
-            if row is None:
-                return ""
-            conn.execute("DELETE FROM mastery_path_leases WHERE turn_id = ?", (turn_id,))
-            conn.commit()
-        return str(row["path_id"])
-
-    def release_path_lease(self, path_id: str, *, turn_id: str | None = None) -> bool:
-        path_id = self._validate_id(path_id)
-        with self._connect() as conn:
-            if turn_id:
-                cursor = conn.execute(
-                    "DELETE FROM mastery_path_leases WHERE path_id = ? AND turn_id = ?",
-                    (path_id, str(turn_id)),
-                )
-            else:
-                cursor = conn.execute(
-                    "DELETE FROM mastery_path_leases WHERE path_id = ?", (path_id,)
-                )
-            conn.commit()
-        return bool(cursor.rowcount)
 
     # ---- durable interaction/event reads --------------------------------
 
     def get_interaction(self, path_id: str, interaction_id: str) -> MasteryInteraction | None:
-        path_id = self._validate_id(path_id)
-        self._import_legacy_if_needed(path_id)
-        with self._connect() as conn:
-            row = conn.execute(
-                """
-                SELECT * FROM mastery_interactions
-                WHERE path_id = ? AND interaction_id = ?
-                """,
-                (path_id, str(interaction_id)),
-            ).fetchone()
-        return LearningTransaction._interaction_from_row(row)
+        return self._application.get_interaction(path_id, interaction_id)
 
     def get_active_interaction(self, path_id: str) -> MasteryInteraction | None:
-        path_id = self._validate_id(path_id)
-        self._import_legacy_if_needed(path_id)
-        placeholders = ",".join("?" for _ in _ACTIVE_INTERACTION_STATES)
-        with self._connect() as conn:
-            row = conn.execute(
-                f"""
-                SELECT * FROM mastery_interactions
-                WHERE path_id = ? AND status IN ({placeholders})
-                ORDER BY created_at DESC LIMIT 1
-                """,  # nosec B608 - placeholders is a generated "?,?" list; every value is bound
-                (path_id, *_ACTIVE_INTERACTION_STATES),
-            ).fetchone()
-        return LearningTransaction._interaction_from_row(row)
+        return self._application.get_active_interaction(path_id)
 
     def list_interactions(self, path_id: str, *, limit: int = 200) -> list[MasteryInteraction]:
-        """Question/answer transactions for a path, most recent first.
-
-        The aggregate keeps only the *current* question; the durable history of
-        what was asked lives here, which is what lets a review surface the
-        actual prompts behind an objective's attempts.
-        """
-        path_id = self._validate_id(path_id)
-        self._import_legacy_if_needed(path_id)
-        with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM mastery_interactions
-                WHERE path_id = ?
-                ORDER BY created_at DESC, rowid DESC
-                LIMIT ?
-                """,
-                (path_id, max(1, int(limit))),
-            ).fetchall()
-        interactions = (LearningTransaction._interaction_from_row(row) for row in rows)
-        return [interaction for interaction in interactions if interaction is not None]
+        return self._application.list_interactions(path_id, limit=limit)
 
     def list_events(self, path_id: str, *, after_revision: int = 0) -> list[MasteryEvent]:
-        path_id = self._validate_id(path_id)
-        self._import_legacy_if_needed(path_id)
-        with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM mastery_events
-                WHERE path_id = ? AND revision > ?
-                ORDER BY revision ASC, id ASC
-                """,
-                (path_id, max(0, int(after_revision))),
-            ).fetchall()
-        return [
-            MasteryEvent(
-                id=int(row["id"]),
-                path_id=row["path_id"],
-                revision=int(row["revision"]),
-                event_type=row["event_type"],
-                payload=json.loads(row["payload_json"] or "{}"),
-                session_id=row["session_id"] or "",
-                turn_id=row["turn_id"] or "",
-                created_at=float(row["created_at"]),
-            )
-            for row in rows
-        ]
+        return self._application.list_events(path_id, after_revision=after_revision)
 
 
 __all__ = [
@@ -2203,6 +655,5 @@ __all__ = [
     "LearningStore",
     "LearningStoreError",
     "LearningTransaction",
-    "PathLeaseConflictError",
     "_atomic_write_text",
 ]

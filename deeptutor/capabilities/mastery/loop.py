@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Mastery path loop-capability hooks.
 
 A posed question ends its turn (see
@@ -63,21 +64,11 @@ class MasteryLoopCapability:
     """
 
     name = "mastery"
-    owned_tools = (*MASTERY_TOOL_NAMES, "read_source")
-    # Declared to the dispatcher so a call that repoints the turn runs first
-    # and the rest of the round lands on the new target. Every call in a round
-    # is bound before any of them runs, so without this a ``mastery_switch`` +
-    # ``mastery_build`` round rebuilt the map of the path the conversation was
-    # leaving.
-    #
-    # ``mastery_mode`` belongs here for the same reason and was missing it. It
-    # repoints the turn's mode (``_bind_active_mode``, below), and every
-    # mode-gated tool reads ``_mastery_session_mode`` from the bind — so in the
-    # round the prompt explicitly asks for, "switch to study and get on with
-    # it", ``mastery_quiz`` still saw ``outline`` and was refused. The tutor
-    # had already written the lead-in, the card never appeared, and the turn
-    # carried on: one of the ways a question ends up answered in prose.
-    rebinding_tools = tuple(_PATH_BINDING_TOOLS | {"mastery_mode"})
+    owned_tools = (*MASTERY_TOOL_NAMES, "read_source", "book_toc")
+    # Declared to the dispatcher so a path switch runs before any remaining
+    # tools in the batch. Otherwise a ``mastery_switch`` + ``mastery_build``
+    # round would rebuild the map of the path the conversation was leaving.
+    rebinding_tools = tuple(_PATH_BINDING_TOOLS)
 
     def is_active(self, context: UnifiedContext) -> bool:
         return bool(context.metadata.get("mastery_mode"))
@@ -147,8 +138,6 @@ class MasteryLoopCapability:
                 ),
                 "_present_mastery_sources": present_sources,
             }
-        # ``ask_user`` is deliberately untouched here. It carries clarifying
-        # questions only; the graded ones are posed by ``mastery_quiz``.
         if tool_name == "read_source":
             # Deliberately a different key from chat's ``source_index``: that
             # one wakes the explore_context pre-pass (see the class docstring).
@@ -158,23 +147,17 @@ class MasteryLoopCapability:
             updated["_mastery_source_context"] = True
             updated[TOOL_EVENT_PROJECTION] = ToolEventProjection()
             return updated
+        if tool_name == "book_toc":
+            # Owned by MasteryLoopCapability and gated to outline mode; inject
+            # the session mode server-side so BookTocTool can enforce it.
+            return {
+                **kwargs,
+                "_mastery_session_mode": context.metadata.get("mastery_session_mode"),
+            }
         if tool_name in MASTERY_TOOL_NAMES:
             updated = dict(kwargs)
-            if tool_name == "mastery_quiz":
-                state["quiz_requested"] = True
-                state["quiz_awaiting_grade"] = True
-                # Only preparation after the latest failed attempt can earn a
-                # final delivery round; an old packet must not reopen the loop.
-                state.pop("quiz_recovery_receipt", None)
-                updated["_end_turn_on_card"] = _card_end_marker(context)
-            elif tool_name == "mastery_grade":
-                state["quiz_awaiting_grade"] = False
-                state["quiz_graded"] = True
             updated["_mastery_path_id"] = path_id
             updated["_attached_kb_names"] = list(context.knowledge_bases)
-            updated["_inspected_image_hashes"] = list(
-                context.extension("source_visual_evidence").get("image_hashes", [])
-            )
             # Raw, not normalised: "this conversation never recorded a mode"
             # has to survive down to the tools, or every pre-modes conversation
             # (and every CLI / SDK turn, which pass none) would be enforced as
@@ -182,6 +165,11 @@ class MasteryLoopCapability:
             updated["_mastery_session_mode"] = context.metadata.get("mastery_session_mode")
             updated["_session_id"] = str(context.session_id or "").strip()
             updated["_turn_id"] = str(context.metadata.get("turn_id") or "").strip()
+            if tool_name == "mastery_build":
+                def build_result(success: bool) -> None:
+                    state["last_build_success"] = bool(success)
+
+                updated["_mastery_build_result"] = build_result
             if tool_name == "mastery_profile":
                 updated["_learner_message"] = context.user_message or ""
                 selection = int(state.get("profile_selection", 0)) + 1
@@ -198,82 +186,24 @@ class MasteryLoopCapability:
 
                 updated["_profile_recorded"] = profile_recorded
 
-            if tool_name == "mastery_note_explained":
-                session_id = str(context.session_id or "").strip()
-                turn_id = str(context.metadata.get("turn_id") or "").strip()
-
-                def teaching_delivery():
-                    # A rebind must not let an earlier tool record teaching on
-                    # the new path or under another session/turn's provenance.
-                    if (
-                        str(context.metadata.get("mastery_path_id") or "").strip() != path_id
-                        or str(context.session_id or "").strip() != session_id
-                        or str(context.metadata.get("turn_id") or "").strip() != turn_id
-                    ):
-                        return None
-                    snapshot = context.extension("published_assistant_content").get("snapshot")
-                    return {
-                        "path_id": path_id,
-                        "session_id": session_id,
-                        "turn_id": turn_id,
-                        "segments": snapshot() if callable(snapshot) else (),
-                    }
-
-                # Always override model-supplied private kwargs.
-                updated["_teaching_delivery"] = teaching_delivery
-
             if tool_name == "mastery_revise":
                 updated["_revision_request_id"] = str(
                     context.extension("agent_loop").get("model_call_id") or ""
                 )
 
-            if tool_name in {
-                "mastery_quiz",
-                "mastery_grade",
-                "mastery_assess",
-                "mastery_prepare_lesson",
-            }:
-                # A replacement needs a quote from the actual current learner
-                # request, not a model-supplied claim about their intention.
+            if tool_name == "mastery_grade":
                 updated["_learner_message"] = context.user_message or ""
-            if tool_name == "mastery_prepare_lesson":
-                updated["_language"] = context.language
-                from deeptutor.learning.policy import next_objective
-                from deeptutor.learning.storage import LearningStore
-
-                def bind_lesson(kp_id):
-                    progress = LearningStore().load(path_id)
-                    context.metadata["mastery_lesson_objective"] = {
-                        "path_id": path_id,
-                        "kp_id": kp_id,
-                        "policy_id": next_objective(progress).knowledge_point_id
-                        if progress
-                        else "",
-                    }
-                    if (
-                        progress is not None
-                        and context.metadata.get("mastery_path_id") == path_id
-                        and state.get("quiz_requested")
-                        and not state.get("card_posted")
-                    ):
-                        state["quiz_recovery_receipt"] = {
-                            **context.metadata["mastery_lesson_objective"],
-                            "revision": progress.version,
-                        }
-
-                updated["_bind_lesson_objective"] = bind_lesson
-            if tool_name == "mastery_mode":
-                # The narrowest handle on the turn for a tool that changes what
-                # the rest of it may do — the same shape as ``_bind_active_path``
-                # below, and for the same reason: the tool must not have to know
-                # a turn context exists.
-                updated["_bind_active_mode"] = _mode_binder(context)
             if tool_name in _PATH_BINDING_TOOLS:
                 # The narrowest possible handle on the turn: "point it at this
                 # path". A tool that can switch paths has to change what the
                 # rest of the turn operates on, and this keeps the tool from
                 # needing to know a turn context exists.
                 updated["_bind_active_path"] = _path_binder(context)
+            if tool_name == "mastery_mode":
+                updated["_outline_only_turn"] = True
+                updated["_pending_mode_change"] = lambda mode: context.metadata.__setitem__(
+                    "pending_mastery_session_mode", mode
+                )
             return updated
         if tool_name in MASTERY_NAV_TOOL_NAMES:
             # The navigation tools stay mounted inside a mastery session —
@@ -285,45 +215,6 @@ class MasteryLoopCapability:
             updated["_tutoring_path_id"] = path_id
             return updated
         return kwargs
-
-    def settlement_recovery(self, context: UnifiedContext) -> tuple[str, tuple[str, ...]] | None:
-        """Spend one final card-only round when a failed quiz's source was repaired."""
-        if not self.is_active(context):
-            return None
-        state = context.extension("mastery")
-        receipt = state.pop("quiz_recovery_receipt", None)
-        if (
-            not receipt
-            or not state.get("quiz_requested")
-            or state.get("card_posted")
-            or state.get("quiz_recovery_used")
-        ):
-            return None
-        from deeptutor.learning.policy import next_objective
-        from deeptutor.learning.storage import LearningStore
-
-        path_id = context.metadata.get("mastery_path_id")
-        binding = context.metadata.get("mastery_lesson_objective") or {}
-        if receipt["path_id"] != path_id or any(
-            receipt[key] != binding.get(key) for key in ("path_id", "kp_id", "policy_id")
-        ):
-            return None
-        progress = LearningStore().load(path_id)
-        if (
-            progress is None
-            or progress.version != receipt["revision"]
-            or next_objective(progress).knowledge_point_id != receipt["policy_id"]
-        ):
-            return None
-        state["quiz_recovery_used"] = True
-        return (
-            "Source preparation for the quiz selected in this turn has now succeeded. "
-            "Use this single final delivery round to call mastery_quiz with a supported question "
-            "contract from the prepared evidence. Preserve the current pending question and "
-            "replacement rules. Do not search, prepare again, grade, or claim a card was delivered "
-            "in prose. If verification still fails, this turn cannot complete the delivery.",
-            ("mastery_quiz",),
-        )
 
     def finish_instruction(self, context: UnifiedContext, final_text: str) -> str | None:
         """Retry failed tool operations without classifying the learner-facing prose.
@@ -345,72 +236,38 @@ class MasteryLoopCapability:
                 "not saved for future sessions. Do not claim durable persistence without a "
                 "successful receipt. Do not delay teaching with repeated optional profile retries."
             )
-        if state.get("quiz_requested") and not state.get("card_posted"):
-            return (
-                "This turn selected mastery_quiz, but no question card was successfully "
-                "posted. Inspect the tool error and retry mastery_quiz with corrected "
-                "arguments. A prose reply or a grading call cannot complete the selected "
-                "question delivery. If delivery remains unsuccessful, this turn must "
-                "fail rather than report successful completion."
-            )
         return None
 
     def final_text_override(self, context: UnifiedContext, final_text: str) -> str | None:
-        """End the turn on the card once a question has been posed.
-
-        A posed question used to park the turn inside ``pause_for_user``: the
-        runtime moved it to ``waiting_input`` and waited on a reply queue, so
-        one conversation held a live turn — and the path's lease — for as long
-        as the learner took, which could be forever. Everything they might do
-        instead of answering (ask something, come back tomorrow, reload) had to
-        be handled as an interruption of that parked turn, and the composer had
-        no honest state to show while it was parked.
-
-        Ending here inverts it. The card is this turn's artefact; answering it
-        is the next message, exactly like typing one. So the learner may answer,
-        ask something else, or walk away, and each is just the next turn —
-        which is what makes the conversation feel continuous instead of gated.
-
-        Returning ``""`` and not a sentence is deliberate: the tutor's own prose
-        from this round is already published (mastery tool rounds keep their
-        learner-facing text), and the question is on the card. There is nothing
-        left for the turn to say.
-        """
+        """Append an unsaved-profile notice to a completed answer."""
         if not self.is_active(context):
             return None
+        from deeptutor.services.prompt import get_prompt_manager
+        from deeptutor.services.prompt.lookup import prompt_text
+
         state = context.extension("mastery")
         notice = ""
+        if state.get("last_build_success") is False and final_text.strip():
+            pack = get_prompt_manager().load_ui_strings("mastery", "mastery_loop", context.language)
+            notice = prompt_text(pack, ("notices", "outline_not_created"))
         if state.get("profile_write_pending"):
-            if not final_text.strip() and not state.get("card_posted"):
+            if not final_text.strip():
                 # This hook also runs after every tool batch. An optional
                 # storage notice cannot end work still in progress; append it
-                # only to a real final answer or an accepted question card.
+                # only to a real final answer.
                 return None
             # Optional memory failure must not deadlock otherwise valid tutoring.
             # The native status corrects any unsupported persistence promise;
             # it does not classify or discard the learner-facing explanation.
             state["profile_write_pending"] = False
             state["profile_receipt"] = {"status": "not_saved"}
-            from deeptutor.services.prompt import get_prompt_manager
-            from deeptutor.services.prompt.lookup import prompt_text
+            pack = get_prompt_manager().load_ui_strings("mastery", "mastery_loop", context.language)
+            profile_notice = prompt_text(pack, ("notices", "profile_not_saved"))
+            notice = "\n\n".join(part for part in (notice, profile_notice) if part)
 
-            pack = get_prompt_manager().load_prompts("mastery", "mastery_loop", context.language)
-            notice = prompt_text(pack, ("notices", "profile_not_saved"))
-
-        def with_notice(override):
-            if not notice:
-                return override
-            content = final_text if override is None else override
-            return notice + ("\n\n" + content if content.strip() else "")
-
-        if not state.get("card_posted"):
-            return with_notice(None)
-        if final_text.strip():
-            # A tool-less finish round already wrote the answer; the card was
-            # posed earlier in the turn and has nothing to override.
-            return with_notice(None)
-        state["card_posted"] = False
-        return with_notice("")
+        if notice:
+            return notice + ("\n\n" + final_text if final_text.strip() else "")
+        return None
 
     async def pre_loop(
         self, context: UnifiedContext, stream: Any, *, usage: Any = None
@@ -597,20 +454,12 @@ class MasteryLoopCapability:
         else:
             lines.append(
                 "The gate is not cleared yet. Say what the attempt showed, teach "
-                "the gap if there is one, and pose the next question with "
-                "mastery_quiz when you are ready — that call ends the turn, so "
-                "put it last."
+                "the gap if there is one, and continue with an explanation or a "
+                "follow-up question in prose. Do not write a practice question "
+                "yourself: practice questions come only from the question "
+                "bank via mastery_quiz."
             )
         return "\n".join(lines)
-
-
-def _card_end_marker(context: UnifiedContext) -> Callable[[], None]:
-    """Return the callback ``mastery_quiz`` calls once the card is posed."""
-
-    def mark() -> None:
-        context.extension("mastery")["card_posted"] = True
-
-    return mark
 
 
 def _path_binder(context: UnifiedContext) -> Callable[[str], None]:
@@ -618,23 +467,6 @@ def _path_binder(context: UnifiedContext) -> Callable[[str], None]:
 
     def bind(path_id: str) -> None:
         context.metadata["mastery_path_id"] = path_id
-
-    return bind
-
-
-def _mode_binder(context: UnifiedContext) -> Callable[[str], None]:
-    """Return the callback that puts ``context`` into another mode.
-
-    Only the rest of *this* turn is repointed. Persisting the change onto the
-    conversation is the runtime's job — a tool cannot reach the session store,
-    and a mode that survived only in memory would be forgotten on reload.
-    """
-
-    def bind(mode: str) -> None:
-        context.metadata["mastery_session_mode"] = mode
-        # Read back by the turn runtime after the turn, so the conversation
-        # resumes in the mode it ended in rather than the one it began in.
-        context.metadata["mastery_session_mode_changed"] = True
 
     return bind
 

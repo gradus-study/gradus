@@ -1,9 +1,10 @@
+# Modified by the Gradus project, 2026.
 """No model/network calls: actual history projection and memory failure seams."""
 
 from copy import deepcopy
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -15,6 +16,7 @@ from deeptutor.services.session.context_builder import (
     count_tokens,
 )
 from deeptutor.services.session.model_history import normalize_model_turn
+from deeptutor.services.session.ports import history_helpers
 
 
 @pytest.fixture(autouse=True)
@@ -74,8 +76,13 @@ def store_for(rows, summary="", watermark=0):
         return_value={"compressed_summary": summary, "summary_up_to_msg_id": watermark}
     )
     store.get_messages_for_context = AsyncMock(return_value=rows)
-    store.update_summary = AsyncMock()
+    store.history = history_helpers()
+    store.history.save_summary = AsyncMock(return_value=True)
     return store
+
+
+def memory_builder(store):
+    return MasteryContextBuilder(store, store.history)
 
 
 def memory(ids):
@@ -115,13 +122,13 @@ async def test_large_window_does_not_postpone_tutoring_compaction_and_recent_pai
     rows = records()
     original = deepcopy(rows)
     store = store_for(rows)
-    builder = MasteryContextBuilder(store)
+    builder = MasteryContextBuilder(store, getattr(store, "history", None))
     builder._summarize = AsyncMock(return_value=(memory(["hs-tutor-2"]), []))
     config = SimpleNamespace(model="gpt-6.1-sol", context_window=272000, max_tokens=8192)
     assert ContextBuilder(store)._history_budget(config) > 80000
     built = await builder.build(session_id="s", llm_config=config, language="hu")
     builder._summarize.assert_awaited_once()
-    store.update_summary.assert_awaited_once()
+    store.history.save_summary.assert_awaited_once()
     assert built.budget <= 20000
     assert rows[-1]["metadata"]["model_turn"]["messages"] == built.model_history[-4:]
     assert rows == original
@@ -134,23 +141,100 @@ async def test_large_window_does_not_postpone_tutoring_compaction_and_recent_pai
 async def test_summary_failure_bounds_inline_history_preserves_exact_recall_and_watermark():
     rows = records()
     store = store_for(rows)
-    builder = MasteryContextBuilder(store)
+    builder = MasteryContextBuilder(store, getattr(store, "history", None))
     builder._summarize = AsyncMock(side_effect=ValueError("invalid memory"))
     built = await builder.build(
         session_id="s",
         llm_config=SimpleNamespace(model="gpt-6.1-sol", context_window=272000, max_tokens=8192),
     )
-    store.update_summary.assert_not_awaited()
+    store.history.save_summary.assert_not_awaited()
     assert built.token_count <= built.budget
     assert all(f"example {i} failed" in json.dumps(built.history_sources) for i in range(8))
     assert "example 7 failed" in json.dumps(built.model_history)
 
 
 @pytest.mark.asyncio
+async def test_oversized_single_exchange_does_not_call_summarizer():
+    from deeptutor.services.session.ports import HistoryBudget
+
+    store = store_for(records(1, padding=2000))
+    builder = MasteryContextBuilder(store, store.history)
+    builder._summarize = AsyncMock()
+    await builder.build(session_id="s", budget=HistoryBudget(1000, 128, None))
+    builder._summarize.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("oversized", [False, True])
+async def test_summary_cas_retry_refreshes_archive_validation_and_sources(sqlite_store, oversized):
+    from deeptutor.services.session.port_adapters import ports_for_store
+    from deeptutor.services.session.ports import HistoryBudget
+
+    await sqlite_store.create_session(session_id="s")
+    for row in records(8):
+        await sqlite_store.add_message("s", row["role"], row["content"], metadata=row.get("metadata"))
+    ports = ports_for_store(sqlite_store)
+    builder = MasteryContextBuilder(ports.reader, ports.history)
+    fresh_id = None
+
+    async def summarize(**_kwargs):
+        nonlocal fresh_id
+        if fresh_id is None:
+            fresh_id = await sqlite_store.add_message(
+                "s", "user", "new exchange " * (2000 if oversized else 1)
+            )
+            assert sqlite_store.save_summary_guarded("s", "concurrent summary", 2, None, None)
+        else:
+            assert f"hs-tutor-{fresh_id}" in builder._archive_ids
+        ids = [f"hs-tutor-{group[-1]['id']}" for group in ports.history.groups(builder._summary_rows)]
+        return memory(ids), []
+
+    builder._summarize = summarize
+    with patch.object(ports.history, "save_summary", wraps=ports.history.save_summary) as save:
+        result = await builder.build(session_id="s", budget=HistoryBudget(1000, 128, None))
+    assert save.await_count == 2
+    assert f"hs-tutor-{fresh_id}" in result.history_sources
+    assert "new exchange" in result.history_sources[f"hs-tutor-{fresh_id}"]
+    if oversized:
+        assert len(result.model_history) == 1
+        assert f"source_id=hs-tutor-{fresh_id}" in result.model_history[0]["content"]
+        assert result.token_count <= result.budget
+
+
+@pytest.mark.asyncio
+async def test_condensation_failure_backoff_is_shared_by_store_across_builders():
+    from deeptutor.services.session.ports import HistoryBudget
+
+    store = store_for(records())
+    budget = HistoryBudget(1000, 128, None)
+    first = MasteryContextBuilder(store, store.history)
+    first._summarize = AsyncMock(side_effect=ValueError("failed"))
+    await first.build(session_id="s", budget=budget)
+    second = MasteryContextBuilder(store, store.history)
+    second._summarize = AsyncMock()
+    await second.build(session_id="s", budget=budget)
+    second._summarize.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_on_chain_compaction_folds_older_exchange_into_stored_memory():
+    from deeptutor.services.session.ports import HistoryBudget
+
+    rows = records()
+    store = store_for(rows, summary="retained prior learner note", watermark=2)
+    builder = MasteryContextBuilder(store, store.history)
+    builder._summarize = AsyncMock(return_value=(memory(["hs-tutor-8"]), []))
+    await builder.build(session_id="s", budget=HistoryBudget(1000, 128, None))
+    assert builder._summary_prior == "retained prior learner note"
+    assert builder._summary_rows
+    assert all(int(row["id"]) > 2 for row in builder._summary_rows)
+
+
+@pytest.mark.asyncio
 async def test_short_session_needs_no_extra_model_call_and_recall_stays_on_selected_branch():
     rows = records(1, 1)
     store = store_for(rows, summary="other branch", watermark=900)
-    builder = MasteryContextBuilder(store)
+    builder = MasteryContextBuilder(store, getattr(store, "history", None))
     builder._summarize = AsyncMock()
     built = await builder.build(
         session_id="s",
@@ -173,7 +257,7 @@ async def test_invalid_or_incomplete_memory_is_rejected(monkeypatch, invalid):
         yield invalid
 
     monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
-    builder = MasteryContextBuilder(store_for(records(1, 1)))
+    builder = memory_builder(store_for(records(1, 1)))
     with pytest.raises(ValueError):
         await builder._summarize(
             session_id="s",
@@ -193,7 +277,7 @@ async def test_memory_call_is_task_scoped_preserves_language_and_exact_archive_a
         yield memory(["hs-tutor-2"])
 
     monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
-    builder = MasteryContextBuilder(store_for(records(1, 1)))
+    builder = memory_builder(store_for(records(1, 1)))
     text, _ = await builder._summarize(
         session_id="s",
         language="fr",
@@ -225,7 +309,7 @@ async def test_complete_json_near_budget_is_not_cut_as_an_incomplete_sentence(mo
         yield response
 
     monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
-    builder = MasteryContextBuilder(store_for(records(1, 1)))
+    builder = memory_builder(store_for(records(1, 1)))
     text, _ = await builder._summarize(
         session_id="s",
         language="hu",
@@ -247,12 +331,12 @@ async def test_provider_truncated_memory_never_advances_watermark_even_if_json_p
 
     monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
     store = store_for(records())
-    builder = MasteryContextBuilder(store)
+    builder = MasteryContextBuilder(store, getattr(store, "history", None))
     result = await builder.build(
         session_id="s",
         llm_config=SimpleNamespace(model="gpt-6.1-sol", context_window=272000, max_tokens=8192),
     )
-    store.update_summary.assert_not_awaited()
+    store.history.save_summary.assert_not_awaited()
     assert result.token_count <= result.budget
     assert "example 0 failed" in json.dumps(result.history_sources)
 
@@ -267,7 +351,7 @@ async def test_complete_memory_still_has_a_hard_retained_size_limit(monkeypatch)
         yield json.dumps(data, ensure_ascii=False)
 
     monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
-    builder = MasteryContextBuilder(store_for(records(1, 1)))
+    builder = memory_builder(store_for(records(1, 1)))
     with pytest.raises(ValueError, match="exceeded its retained budget"):
         await builder._summarize(
             session_id="s",
@@ -299,10 +383,12 @@ def test_native_manifest_is_not_duplicated_but_deferred_discovery_and_kb_note_su
 
 
 def test_turn_factory_uses_tutoring_memory_only_for_tutoring():
+    from deeptutor.runtime.turn_composition import turn_composition_providers
     from deeptutor.services.session.turns.context_assembler import TurnContextAssembler
 
     assembler = TurnContextAssembler()
     assembler.store = MagicMock()
+    assembler._composition_providers = turn_composition_providers()
     assert type(assembler._create_context_builder()) is ContextBuilder
     assert isinstance(assembler._create_context_builder(tutoring=True), MasteryContextBuilder)
 
@@ -318,7 +404,7 @@ async def test_actual_store_recall_does_not_expose_sibling_branch(tmp_path):
     root = await store.add_message(sid, "user", "Root")
     first = await store.add_message(sid, "assistant", "Branch A", parent_message_id=root)
     other = await store.add_message(sid, "assistant", "Branch B private", parent_message_id=root)
-    result = await MasteryContextBuilder(store).build(
+    result = await MasteryContextBuilder(store, getattr(store, "history", None)).build(
         session_id=sid,
         leaf_message_id=first,
         llm_config=SimpleNamespace(model="gpt-test", context_window=128000, max_tokens=4096),
@@ -337,13 +423,13 @@ async def test_one_oversized_exchange_uses_exact_recall_without_cutting_tool_pai
     rows = records(n=1, padding=40000)
     original = deepcopy(rows)
     store = store_for(rows)
-    builder = MasteryContextBuilder(store)
+    builder = MasteryContextBuilder(store, getattr(store, "history", None))
     builder._summarize = AsyncMock(side_effect=ValueError("invalid memory"))
     result = await builder.build(
         session_id="s",
         llm_config=SimpleNamespace(model="gpt-6.1-sol", context_window=272000, max_tokens=8192),
     )
-    store.update_summary.assert_not_awaited()
+    store.history.save_summary.assert_not_awaited()
     assert result.token_count <= result.budget
     assert "hs-tutor-2" in json.dumps(result.model_history)
     assert "distinct-0 " * 40000 in result.history_sources["hs-tutor-2"]
@@ -361,7 +447,7 @@ async def test_trailing_memory_snapshot_counts_toward_tutoring_budget():
 
     rows = records(n=2, padding=1)
     summary = memory(["hs-tutor-2"])
-    builder = MasteryContextBuilder(store_for(rows, summary=summary, watermark=2))
+    builder = memory_builder(store_for(rows, summary=summary, watermark=2))
     result = await builder.build(
         session_id="s",
         llm_config=SimpleNamespace(model="gpt-6.1-sol", context_window=272000, max_tokens=8192),
@@ -378,28 +464,118 @@ async def test_trailing_memory_snapshot_counts_toward_tutoring_budget():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("configured_limit, saved", [(8192, True), (3000, False)])
-async def test_reasoning_allowance_does_not_replace_the_retained_memory_budget(
-    monkeypatch, configured_limit, saved
+@pytest.mark.parametrize("configured_limit", [8192, 4096, 3000])
+async def test_the_memory_output_limit_does_not_follow_the_chat_models_max_tokens(
+    monkeypatch, configured_limit
 ):
-    """A 4k combined reasoning/output cap repeatedly cut off live JSON memory."""
+    """A 4k chat limit left a reasoning model no room for the JSON, so the memory never saved."""
     from deeptutor.capabilities.mastery.memory import archive_id
     from deeptutor.services.session.model_history import history_groups
 
+    seen = {}
+
     async def stream(_self, **kwargs):
+        seen.update(kwargs)
         kwargs["outcome"].finish_reason = "stop" if kwargs["max_tokens"] >= 5000 else "max_tokens"
-        assert kwargs["max_tokens"] <= configured_limit
         yield memory([archive_id(g) for g in history_groups(builder._summary_rows)])
 
     monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
     store = store_for(records())
-    builder = MasteryContextBuilder(store)
+    builder = MasteryContextBuilder(store, getattr(store, "history", None))
     result = await builder.build(
         session_id="s",
         llm_config=SimpleNamespace(
             model="reasoning-model", context_window=272000, max_tokens=configured_limit
         ),
     )
-    assert store.update_summary.await_count == int(saved)
+    assert seen["max_tokens"] == 16384
+    assert seen["reasoning_effort"] == "low"
+    assert store.history.save_summary.await_count == 1
     assert result.token_count <= 20000
     assert "example 0 failed" in json.dumps(result.history_sources)
+
+
+def _tm_rows(focus=None):
+    """One learning-mode exchange: no model_turn on the reply, the saved turn_focus on its metadata."""
+    reply_metadata = {"tm_turn_focus": focus} if focus else {}
+    return [
+        {"id": 1, "role": "user", "content": "Why is the sky blue?", "metadata": {}},
+        {
+            "id": 2,
+            "role": "assistant",
+            "content": "Because of Rayleigh scattering. We can come back to polarization later.",
+            "capability": "tm_mastery",
+            "metadata": reply_metadata,
+        },
+    ]
+
+
+def test_a_learning_mode_reply_is_archived_with_its_question():
+    from deeptutor.capabilities.mastery.memory import archive_id
+    from deeptutor.services.session.model_history import history_groups
+
+    rows = [*_tm_rows(), {"id": 3, "role": "user", "content": "next", "metadata": {}}]
+    groups = history_groups(rows)
+    assert [[r["id"] for r in g] for g in groups] == [[1, 2], [3]]
+    assert archive_id(groups[0]) == "hs-tutor-2"
+
+
+def test_a_plain_reply_without_a_model_turn_still_gets_its_own_group():
+    rows = [
+        {"id": 1, "role": "user", "content": "q", "metadata": {}},
+        {"id": 2, "role": "assistant", "content": "a", "capability": "chat", "metadata": {}},
+    ]
+    from deeptutor.services.session.model_history import history_groups
+
+    assert [[r["id"] for r in g] for g in history_groups(rows)] == [[1], [2]]
+
+
+@pytest.mark.asyncio
+async def test_the_turns_focus_facts_reach_the_summary_material(monkeypatch):
+    captured = {}
+
+    async def stream(_self, **kwargs):
+        captured.update(kwargs)
+        data = json.loads(memory(["hs-tutor-2"]))
+        data["deferred"] = [{"note": "Polarization, offered for later.", "archive_ids": ["hs-tutor-2"]}]
+        yield json.dumps(data)
+
+    monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
+    focus = {"kp_id": "kp-sky", "kp_name": "Sky colour", "relation": "qa", "navigation": "continue"}
+    rows = _tm_rows(focus)
+    builder = memory_builder(store_for(rows))
+    text, _ = await builder._summarize(
+        session_id="s",
+        language="en",
+        source_text="original",
+        summary_budget=4096,
+        replay_request={"rows": rows, "messages": [], "tools": []},
+    )
+    assert json.loads(text)["deferred"][0]["archive_ids"] == ["hs-tutor-2"]
+    assert '"_turn_focus":{"kp_id":"kp-sky","kp_name":"Sky colour","relation":"qa"' in captured["user_prompt"]
+    for phrase in ("still unanswered", "explicitly offered to cover later", "off-topic interjection"):
+        assert phrase in captured["system_prompt"]
+
+
+@pytest.mark.asyncio
+async def test_an_off_syllabus_turn_is_flagged_and_a_malformed_deferred_is_rejected(monkeypatch):
+    captured = {}
+
+    async def stream(_self, **kwargs):
+        captured.update(kwargs)
+        data = json.loads(memory(["hs-tutor-2"]))
+        data["deferred"] = [{"note": "", "archive_ids": ["hs-tutor-2"]}]
+        yield json.dumps(data)
+
+    monkeypatch.setattr(_ContextSummaryAgent, "stream_llm", stream)
+    rows = _tm_rows({"kp_id": None, "relation": "off_syllabus", "navigation": "none"})
+    builder = memory_builder(store_for(rows))
+    with pytest.raises(ValueError):
+        await builder._summarize(
+            session_id="s",
+            language="en",
+            source_text="original",
+            summary_budget=4096,
+            replay_request={"rows": rows, "messages": [], "tools": []},
+        )
+    assert '"off_syllabus":true' in captured["user_prompt"]

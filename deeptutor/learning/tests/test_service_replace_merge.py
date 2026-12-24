@@ -1,14 +1,17 @@
+# Modified by the Gradus project, 2026.
 """Tests for the unified LearningService pipeline.
 
 Covers module replacement (replace_modules / init_modules both have replace
-semantics and purge stale per-KP state), the recency-weighted mastery policy
-with its low-confidence cap, and the fail-closed grade_and_record pipeline that
+semantics and purge stale per-KP state), the per-objective Elo mastery policy,
+and the fail-closed grade_and_record pipeline that
 records an attempt, recomputes mastery, advances the spaced-repetition state,
 rebuilds the review queue, and persists.
 """
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import pytest
 
 from deeptutor.learning.models import (
     ErrorRecord,
@@ -25,6 +28,25 @@ from deeptutor.learning.models import (
 from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
+
+
+class _StubJudge:
+    """Semantic-judge stand-in: a fixed verdict per learner answer."""
+
+    def __init__(self, verdicts: dict[str, str]) -> None:
+        self.verdicts = verdicts
+
+    def __call__(self, answer: str) -> dict:
+        from deeptutor.learning.semantic_assessment import Verdict
+
+        return Verdict(
+            result=self.verdicts[answer], confidence=1.0, feedback="stub judge"
+        ).receipt()
+
+
+# Short answers are credited only through a semantic verdict.
+_JUDGE = _StubJudge({'paris': 'correct', 'london': 'incorrect'})
+
 
 
 def _make_kp(kp_id: str, module_id: str = "m1") -> KnowledgePoint:
@@ -422,54 +444,83 @@ class TestReplaceModules:
         assert progress.mastery_levels["test_m0_kp1"] == 0.4
 
 
-# ── mastery policy (recency-weighted with low-confidence cap) ─────────────
+# ── mastery policy (Elo per knowledge point) ──────────────────────────────
 
 
 class TestMasteryPolicy:
     def _service_with_attempts(self, tmp_path: Path, kp_id: str, outcomes: list[bool]):
-        from deeptutor.learning.models import QuizAttempt
-
         store = LearningStore(root=tmp_path)
         service = LearningService(store)
-        progress = LearningProgress(book_id="test")
-        for correct in outcomes:
-            progress.quiz_attempts.append(
-                QuizAttempt(question_id="q", knowledge_point_id=kp_id, is_correct=correct)
+        progress = LearningProgress(book_id=f"test-{kp_id}")
+        service.replace_modules(progress, [_make_module("m1", [kp_id])])
+        for index, correct in enumerate(outcomes):
+            service.grade_and_record(
+                progress,
+                question_id=f"q{index}",
+                knowledge_point_id=kp_id,
+                module_id="m1",
+                user_answer="A" if correct else "B",
+                expected_answer="A",
+                question_type="choice",
             )
         return service, progress
 
-    def test_no_attempts_is_zero(self, tmp_path: Path):
+    def test_no_attempts_is_the_seed_baseline(self, tmp_path: Path):
         service, progress = self._service_with_attempts(tmp_path, "kp1", [])
-        assert service.calculate_mastery(progress, "kp1") == 0.0
+        assert service.calculate_mastery(progress, "kp1") == pytest.approx(
+            0.26666666666666666
+        )
+        assert progress.mastery_theta["kp1"] == pytest.approx(1000.0)
 
-    def test_single_correct_attempt_is_capped_at_half(self, tmp_path: Path):
-        """One lucky correct answer cannot declare a point mastered."""
+    def test_single_correct_attempt_moves_theta_by_the_elo_delta(self, tmp_path: Path):
+        """One correct level-3 answer is evidence, not instant mastery."""
         service, progress = self._service_with_attempts(tmp_path, "kp1", [True])
-        assert service.calculate_mastery(progress, "kp1") == 0.5
+        assert service.calculate_mastery(progress, "kp1") == pytest.approx(
+            0.3639142732776054
+        )
+        assert progress.mastery_theta["kp1"] == pytest.approx(1072.93570495820396)
 
-    def test_single_wrong_attempt_is_zero(self, tmp_path: Path):
+    def test_single_wrong_attempt_lowers_theta(self, tmp_path: Path):
         service, progress = self._service_with_attempts(tmp_path, "kp1", [False])
-        assert service.calculate_mastery(progress, "kp1") == 0.0
+        assert service.calculate_mastery(progress, "kp1") == pytest.approx(
+            0.23591427327760522
+        )
+        assert progress.mastery_theta["kp1"] == pytest.approx(976.9357049582039)
 
-    def test_two_correct_attempts_capped_at_point_eight(self, tmp_path: Path):
+    def test_two_correct_attempts_accumulate(self, tmp_path: Path):
         service, progress = self._service_with_attempts(tmp_path, "kp1", [True, True])
-        assert service.calculate_mastery(progress, "kp1") == 0.8
+        assert service.calculate_mastery(progress, "kp1") == pytest.approx(
+            0.4503298104160889
+        )
 
-    def test_three_plus_correct_can_reach_one(self, tmp_path: Path):
+    def test_three_correct_attempts_accumulate(self, tmp_path: Path):
         service, progress = self._service_with_attempts(tmp_path, "kp1", [True, True, True])
-        assert service.calculate_mastery(progress, "kp1") == 1.0
+        assert service.calculate_mastery(progress, "kp1") == pytest.approx(
+            0.5256760083390907
+        )
 
-    def test_more_correct_attempts_score_higher_once_uncapped(self, tmp_path: Path):
-        """With enough evidence (3+ attempts) the cap lifts, so a mostly-correct
-        history scores strictly higher than a mostly-wrong one."""
-        mostly_right, p_right = self._service_with_attempts(tmp_path, "kp1", [True, True, False])
-        mostly_wrong, p_wrong = self._service_with_attempts(tmp_path, "kp2", [False, False, True])
+    def test_more_correct_attempts_score_higher(self, tmp_path: Path):
+        """A mostly-correct mixed history rates strictly above a mostly-wrong one."""
+
+        def expected_theta(outcomes: list[bool]) -> float:
+            theta = 1000.0
+            for correct in outcomes:
+                p = 1 / (1 + 10 ** ((1200.0 - theta) / 400))
+                theta += 96 * ((1.0 if correct else 0.0) - p)
+            return theta
+
+        mostly_right, p_right = self._service_with_attempts(
+            tmp_path, "kp1", [True, True, False]
+        )
+        mostly_wrong, p_wrong = self._service_with_attempts(
+            tmp_path, "kp2", [False, False, True]
+        )
 
         right_score = mostly_right.calculate_mastery(p_right, "kp1")
         wrong_score = mostly_wrong.calculate_mastery(p_wrong, "kp2")
 
-        # Three attempts with two correct clears the single-attempt cap of 0.5.
-        assert right_score > 0.5
+        assert p_right.mastery_theta["kp1"] == pytest.approx(expected_theta([True, True, False]))
+        assert p_wrong.mastery_theta["kp2"] == pytest.approx(expected_theta([False, False, True]))
         assert right_score > wrong_score
 
 
@@ -494,13 +545,15 @@ class TestGradeAndRecord:
             module_id="m1",
             user_answer="paris",
             expected_answer="paris",
+            verdict=_JUDGE("paris"),
         )
 
         assert result is True
         assert len(progress.quiz_attempts) == 1
         assert progress.quiz_attempts[0].is_correct is True
-        # A single correct attempt is capped at 0.5 by the mastery policy.
-        assert progress.mastery_levels["kp1"] == 0.5
+        # One correct level-3 answer moves θ from 1000 to 1036.47.
+        assert progress.mastery_levels["kp1"] == pytest.approx(0.3639142732776054)
+        assert progress.mastery_theta["kp1"] == pytest.approx(1072.93570495820396)
         # Pipeline persists.
         loaded = store.load("book1")
         assert loaded is not None
@@ -516,6 +569,7 @@ class TestGradeAndRecord:
             module_id="m1",
             user_answer="london",
             expected_answer="paris",
+            verdict=_JUDGE("london"),
         )
 
         assert result is False
@@ -565,6 +619,7 @@ class TestGradeAndRecord:
             module_id="m1",
             user_answer="london",
             expected_answer="paris",
+            verdict=_JUDGE("london"),
         )
         assert progress.error_records[0].status == "active"
 
@@ -576,6 +631,7 @@ class TestGradeAndRecord:
             module_id="m1",
             user_answer="paris",
             expected_answer="paris",
+            verdict=_JUDGE("paris"),
         )
         assert progress.error_records[0].status == "graduated"
 
@@ -590,6 +646,7 @@ class TestGradeAndRecord:
             module_id="m1",
             user_answer="paris",
             expected_answer="paris",
+            verdict=_JUDGE("paris"),
             scheduler=scheduler,
         )
 
@@ -608,6 +665,7 @@ class TestGradeAndRecord:
             module_id="m1",
             user_answer="paris",
             expected_answer="paris",
+            verdict=_JUDGE("paris"),
         )
 
         assert progress.repetition_states == {}

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The data contract for multiple-choice mastery questions.
 
 A choice question crosses four boundaries with different shapes for the same
@@ -40,6 +41,7 @@ from deeptutor.learning.pending import (
     resolve_answer,
     resolve_choice_submission,
 )
+from deeptutor.services.session.ports import SessionReadPort, session_reader
 
 logger = logging.getLogger(__name__)
 
@@ -214,7 +216,9 @@ def _normalized_prompt(value: str) -> str:
     return "".join(char.casefold() for char in str(value or "") if char.isalnum())
 
 
-async def recover_options_from_turn(store: Any, turn_id: str, question: str) -> dict[str, str]:
+async def recover_options_from_turn(
+    store: SessionReadPort, turn_id: str, question: str
+) -> dict[str, str]:
     """Recover choice bodies from the most recent matching ``ask_user`` card.
 
     A compatibility fallback for questions registered by older versions, where
@@ -255,6 +259,22 @@ async def recover_options_from_turn(store: Any, turn_id: str, question: str) -> 
             if prompt == target or prompt.startswith(target) or target.startswith(prompt):
                 return recovered
     return {}
+
+
+async def resolve_pending_choice(pending, turn_id, sessions: SessionReadPort | None = None):
+    """Recover legacy option bodies through the scoped session read port."""
+    options = pending.choice_map
+    if not has_option_bodies(options):
+        try:
+            recovered = await recover_options_from_turn(
+                sessions or session_reader(), turn_id, pending.prompt
+            )
+        except Exception:
+            logger.warning("Failed to recover legacy mastery choice options", exc_info=True)
+            recovered = {}
+        if has_option_bodies(recovered):
+            options = recovered
+    return options, resolve_answer(pending.expected_answer, options) or pending.expected_answer
 
 
 __all__ = [

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The mastery loop is its own loop, assembled from the tutor's own prompt pack.
 
 What these lock down is the split the pipeline exists for: the *protocol* half
@@ -36,6 +37,7 @@ def _mastery_context() -> UnifiedContext:
         metadata={
             "mastery_mode": True,
             "mastery_path_id": "p1",
+            "mastery_session_mode": "outline",
             NATIVE_LOOP_FLAG: True,
         }
     )
@@ -44,8 +46,8 @@ def _mastery_context() -> UnifiedContext:
 @pytest.mark.parametrize(
     ("language", "tutor_phrase", "chat_phrase"),
     [
-        ("zh", "掌握式导师", "你是 DeepTutor"),
-        ("en", "mastery tutor", "You are DeepTutor"),
+        ("zh", "design a course outline", "You are DeepTutor"),
+        ("en", "design a course outline", "You are DeepTutor"),
     ],
 )
 def test_tutor_identity_replaces_chat_identity(
@@ -79,12 +81,14 @@ def test_playbook_is_stated_once() -> None:
 
 def test_playbook_still_reaches_a_mastery_turn_running_on_chat() -> None:
     """A non-tutor action inside a mastery workspace still knows it is in one."""
-    context = UnifiedContext(metadata={"mastery_mode": True, "mastery_path_id": "p1"})
+    context = UnifiedContext(
+        metadata={"mastery_mode": True, "mastery_path_id": "p1", "mastery_session_mode": "outline"}
+    )
     block = MasteryLoopCapability().system_block(context, language="en", prompts={})
 
     assert block is not None
-    assert "mastery tutor" in block.content
-    assert "mastery_quiz" in block.content
+    assert "design a course outline" in block.content
+    assert "mastery_revise" in block.content
 
 
 def test_tool_surface_matches_chat_plus_the_mastery_tools(

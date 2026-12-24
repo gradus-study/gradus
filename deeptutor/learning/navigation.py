@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Reading the mastery atlas from outside a tutoring turn.
 
 A mastery topic outlives every conversation held on it, so "what am I
@@ -278,13 +279,17 @@ async def topic_sessions(
     )
     pending_session_id = active_interaction.session_id if active_interaction else ""
 
-    from deeptutor.services.session import get_session_store
+    from deeptutor.services.session.ports import session_reader
 
-    summaries = await get_session_store().get_session_summaries(session_ids)
+    summaries = await session_reader().get_session_summaries(session_ids)
     rows: list[dict[str, Any]] = []
     for session in summaries:
         session_id = str(session.get("session_id") or session.get("id") or "")
         preferences = session.get("preferences") or {}
+        from deeptutor.services.session.ports import SessionPreferences
+
+        if isinstance(preferences, SessionPreferences):
+            preferences = preferences.values
         last_message = str(session.get("last_message") or "").strip()
         rows.append(
             {

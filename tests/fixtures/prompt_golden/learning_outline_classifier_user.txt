@@ -1,0 +1,6 @@
+For each node give kind (its role in the course: map, concept, theorem, model, program, region, mechanism, ebm) and weight (light, normal, heavy; light = a small notation-like node, heavy = a major one, otherwise normal).
+Return {"nodes": [{"id": "<id>", "kind": "...", "weight": "..."}]} with one entry per node and the ids unchanged.
+
+<nodes>
+[{"id": "kp1", "module": "特征值", "name": "特征值的定义", "type": "concept"}]
+</nodes>

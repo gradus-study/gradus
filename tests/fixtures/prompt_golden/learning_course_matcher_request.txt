@@ -1,0 +1,23 @@
+{
+  "model": "jev-fixture",
+  "state": "学习者消息（JSON 字符串）：\"线代里的特征值怎么算\"\n已有课程（JSON）：[{\"course_id\": \"c1\", \"discipline\": \"math\", \"canonical_name\": \"线性代数\", \"aliases\": [\"线代\"]}]",
+  "questions": {
+    "c1": {
+      "type": "noul",
+      "instructions": "这条消息是否在学习课程《线性代数》（课程 c1；学科：数学；别名（JSON 列表）：[\"线代\"]）？只看学习内容。"
+    },
+    "discipline": {
+      "type": "choice",
+      "instructions": "这条消息学习的内容属于哪个学科？只看学习内容。",
+      "criteria": {
+        "math": "数学",
+        "cs": "计算机科学",
+        "engineering": "工程",
+        "physics": "物理",
+        "chemistry": "化学",
+        "medical": "医学",
+        "other": "其他学科"
+      }
+    }
+  }
+}

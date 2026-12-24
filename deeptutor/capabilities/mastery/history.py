@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Lossless sharing of repeated mastery state inside one model request.
 
 This is a request projection, not session compaction. Raw history stays intact.
@@ -12,7 +13,13 @@ from copy import deepcopy
 import json
 from typing import Any
 
-from deeptutor.services.session.model_history import _MASTERY_SNAPSHOT_NOTICE
+_MASTERY_SNAPSHOT_NOTICE = (
+    "[Current-turn mastery_status snapshot]\n"
+    "The runtime has already read mastery_status for this turn and active path. "
+    "Use this result directly; do not call mastery_status again just to begin. "
+    "Refresh with mastery_status after changing the path, mode, outline, or progress "
+    "when updated state is needed. Earlier turns' snapshots are historical only.\n"
+)
 
 STATE_REFERENCE_NOTICE = (
     "\n\n[Historical mastery state sharing]\n"
@@ -31,7 +38,6 @@ _FIELDS = {
         "map",
         "learner_profile",
         "learning_stages",
-        "visual_requirements",
         "sources",
     ),
     "mastery_build": ("map",),

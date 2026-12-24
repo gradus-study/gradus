@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Validation and request-reference handling for mastery objective relations.
 
 Relations are structural metadata in this slice. They do not gate learning or
@@ -75,7 +76,7 @@ def validate_objective_relations(
     points = list(_knowledge_points(modules))
     point_ids = {point.id for point in points}
     if len(point_ids) != len(points):
-        raise ObjectiveRelationError("Knowledge point ids must be unique within a mastery path")
+        raise ObjectiveRelationError("Knowledge point ids must be unique within a course")
 
     source_ids = {source.id for source in sources if source.kind != TopicSourceKind.GOAL}
     names = {point.id: point.name for point in points}

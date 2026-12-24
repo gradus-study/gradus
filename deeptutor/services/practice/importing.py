@@ -1,19 +1,35 @@
+# Modified by the Gradus project, 2026.
 """Bounded, non-executing parsers for the learner's CSV, XLSX and JSON files."""
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import hashlib
 import io
 import json
+import logging
 from pathlib import Path
 import re
 import zipfile
+
+from deeptutor.runtime.isolated_worker import (
+    IsolatedWorkerCrashed,
+    IsolatedWorkerError,
+    IsolatedWorkerTimeout,
+    run_in_isolated_process,
+)
+from deeptutor.services.public_errors import new_reference, public_message
+
+logger = logging.getLogger(__name__)
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 500
 MAX_CELL = 20000
 MAX_COLUMNS = 64
+WORKBOOK_TIMEOUT_S = 30.0
+#: Errors of a damaged or unsuitable workbook, which the student can act on.
+WORKBOOK_ERRORS = {"ValueError", "BadZipFile", "KeyError", "ParseError"}
 ALIASES = {
     "question": ("question", "题目", "题干"),
     "question_type": ("question_type", "type", "题型"),
@@ -200,7 +216,26 @@ def normalize_question(raw: dict) -> dict:
     return result
 
 
+def _unexpected(exc: Exception) -> ValueError:
+    """The error to show for one whose text names a path on the server."""
+    reference = new_reference()
+    logger.error(
+        "Practice import failed (reference %s) %s",
+        reference,
+        getattr(exc, "remote_traceback", ""),
+        exc_info=exc,
+    )
+    return ValueError(public_message(reference))
+
+
 def preview(data: bytes, filename: str) -> dict:
+    try:
+        return _preview(data, filename)
+    except OSError as exc:
+        raise _unexpected(exc) from exc
+
+
+def _preview(data: bytes, filename: str) -> dict:
     questions, errors = [], []
     for number, row in parse_rows(data, filename):
         try:
@@ -210,3 +245,24 @@ def preview(data: bytes, filename: str) -> dict:
     if not questions and not errors:
         raise ValueError("The file contains no questions")
     return {"questions": questions, "errors": errors}
+
+
+async def preview_isolated(data: bytes, filename: str) -> dict:
+    """:func:`preview`; a workbook is unpacked in a process with time and memory limits."""
+    if Path(filename).suffix.lower() != ".xlsx" or len(data) > MAX_BYTES:
+        return await asyncio.to_thread(preview, data, filename)
+    try:
+        return await run_in_isolated_process(
+            f"{__name__}:_preview", data, filename, timeout=WORKBOOK_TIMEOUT_S
+        )
+    except IsolatedWorkerTimeout as exc:
+        raise ValueError("The workbook took too long to read") from exc
+    except IsolatedWorkerCrashed as exc:
+        raise ValueError("The workbook could not be read") from exc
+    except IsolatedWorkerError as exc:
+        if exc.remote_type == "MemoryError":
+            raise ValueError("The workbook needs too much memory to read") from exc
+        if exc.remote_type in WORKBOOK_ERRORS:
+            raise ValueError(str(exc)) from exc
+        # Logged here: the worker's own log is not kept.
+        raise _unexpected(exc) from exc

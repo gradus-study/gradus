@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 import time
 
 from deeptutor.learning.models import (
@@ -364,3 +365,40 @@ class TestSerializationRoundtrip:
         er2 = ErrorRecord.model_validate(data)
         assert er2.error_type == ErrorType.APPLICATION_ERROR
         assert er2.status == "active"
+
+
+# ── records written while visual practice existed ───────────────
+
+
+def test_records_with_removed_visual_fields_load_and_drop_them_on_save():
+    visual = {"page": 3, "input_sha256": "0" * 64}
+    point = KnowledgePoint.model_validate(
+        {
+            "id": "kp1",
+            "name": "Cell",
+            "type": "concept",
+            "module_id": "m1",
+            "required_visual_tasks": ["comparison"],
+        }
+    )
+    attempt = QuizAttempt.model_validate(
+        {
+            "question_id": "q1",
+            "knowledge_point_id": "kp1",
+            "is_correct": True,
+            "visual_context": visual,
+        }
+    )
+    evidence = LearningEvidence.model_validate(
+        {"knowledge_point_id": "kp1", "visual_context": visual}
+    )
+    pending = PendingQuestion.model_validate(
+        {"question_id": "q1", "knowledge_point_id": "kp1", "prompt": "?", "visual_context": visual}
+    )
+    for record, removed in (
+        (point, "required_visual_tasks"),
+        (attempt, "visual_context"),
+        (evidence, "visual_context"),
+        (pending, "visual_context"),
+    ):
+        assert removed not in record.model_dump()

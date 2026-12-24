@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Calendar-day practice metrics, counted from durable source and review records."""
 
 from datetime import datetime, timedelta
@@ -5,6 +6,26 @@ import sqlite3
 from zoneinfo import ZoneInfo
 
 from .scheduler import day_bounds
+
+
+def calendar_timestamps(start: float, end: float) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """Project due/review times through the existing notebook owner."""
+    from deeptutor.services.session import get_sqlite_session_store
+
+    from .storage import _DUE_AT_SQL, PracticeStore
+
+    store = PracticeStore(get_sqlite_session_store().db_path)
+    scope = "(n.session_id IS NULL OR s.deleted_at IS NULL)"
+    with store.connect() as db:
+        due = tuple(row[0] for row in db.execute(
+            f"SELECT {_DUE_AT_SQL} FROM notebook_entries n LEFT JOIN sessions s ON s.id=n.session_id LEFT JOIN practice_review_state r ON r.entry_id=n.id WHERE {scope} AND {_DUE_AT_SQL}>=? AND {_DUE_AT_SQL}<?",
+            (start, end),
+        ))
+        reviewed = tuple(row[0] for row in db.execute(
+            f"SELECT e.reviewed_at FROM practice_review_events e JOIN notebook_entries n ON n.id=e.entry_id LEFT JOIN sessions s ON s.id=n.session_id WHERE {scope} AND e.reviewed_at>=? AND e.reviewed_at<?",
+            (start, end),
+        ))
+    return due, reviewed
 
 
 def analytics(conn: sqlite3.Connection, timezone: str, days: int, now: float) -> dict:

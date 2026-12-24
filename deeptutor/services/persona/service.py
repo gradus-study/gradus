@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 PersonaService
 ==============
@@ -20,9 +21,9 @@ Each persona lives in its own directory:
 
     data/user/workspace/personas/<name>/PERSONA.md
 
-The file starts with a YAML frontmatter block holding ``name`` and
-``description``, followed by the Markdown body that becomes the system-prompt
-block when the persona is active.
+The file starts with a YAML frontmatter block holding ``name``,
+``description`` and an optional ``display_name``, followed by the Markdown body
+that becomes the system-prompt block when the persona is active.
 
 Legacy migration: persona-type entries that historically lived in the skills
 workspace (``peer`` / ``teacher`` / ``research-assistant``) are moved into the
@@ -32,6 +33,7 @@ personas root on first service access for a workspace.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from pathlib import Path
 import re
 import shutil
@@ -43,8 +45,14 @@ from deeptutor.multi_user.paths import get_account_path_service
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_SLUG_SEPARATORS_RE = re.compile(r"[^a-z0-9]+")
 
 PERSONA_FILE = "PERSONA.md"
+
+# The slug is an internal id: bounded so a long display name cannot push the
+# path past filesystem limits, and always safe on case-insensitive volumes.
+MAX_SLUG_LENGTH = 48
+MAX_DISPLAY_NAME_LENGTH = 64
 
 # Bundled default personas shipped inside the package (see
 # ``pyproject.toml`` package-data ``**/*.md``). Seeded into the admin workspace
@@ -62,11 +70,13 @@ class PersonaInfo:
     name: str
     description: str
     source: str = "user"  # "user" | "admin"
+    display_name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "description": self.description,
+            "display_name": self.display_name or self.name,
             "source": self.source,
             "read_only": self.source != "user",
         }
@@ -78,12 +88,14 @@ class PersonaDetail:
     description: str
     content: str
     source: str = "user"
+    display_name: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "description": self.description,
             "content": self.content,
+            "display_name": self.display_name or self.name,
             "source": self.source,
             "read_only": self.source != "user",
         }
@@ -119,6 +131,24 @@ class PersonaService:
             raise InvalidPersonaNameError("Persona name must match ^[a-z0-9][a-z0-9-]{0,63}$")
         return candidate
 
+    def _slug_base(self, display_name: str) -> str:
+        """A readable ASCII stem for *display_name*; opaque when it has none."""
+        stem = _SLUG_SEPARATORS_RE.sub("-", display_name.strip().lower()).strip("-")
+        if stem and _NAME_RE.match(stem[:MAX_SLUG_LENGTH].rstrip("-")):
+            return stem[:MAX_SLUG_LENGTH].rstrip("-")
+        digest = hashlib.sha1(display_name.strip().encode("utf-8")).hexdigest()
+        return f"persona-{digest[:10]}"
+
+    def _available_slug(self, display_name: str) -> str:
+        """Pick a free directory name so the system, not the user, owns the id."""
+        base = self._slug_base(display_name)
+        candidate = base
+        for suffix in range(2, 100):
+            if not self._persona_dir(candidate).exists():
+                return candidate
+            candidate = f"{base[: MAX_SLUG_LENGTH - len(str(suffix)) - 1]}-{suffix}"
+        raise PersonaExistsError(base)
+
     def _persona_dir(self, name: str) -> Path:
         return self._root / self._validate_name(name)
 
@@ -143,23 +173,34 @@ class PersonaService:
         return data, body
 
     @staticmethod
-    def _render_frontmatter(name: str, description: str) -> str:
+    def _render_frontmatter(name: str, description: str, display_name: str | None = None) -> str:
+        payload: dict[str, Any] = {"name": name}
+        resolved_display = (display_name or "").strip()
+        if resolved_display and resolved_display != name:
+            payload["display_name"] = resolved_display
+        payload["description"] = description.strip()
         header = yaml.safe_dump(
-            {"name": name, "description": description.strip()},
+            payload,
             sort_keys=False,
             allow_unicode=True,
         ).strip()
         return f"---\n{header}\n---"
 
-    def _normalize_content(self, name: str, description: str, content: str) -> str:
+    def _normalize_content(
+        self,
+        name: str,
+        description: str,
+        content: str,
+        display_name: str | None = None,
+    ) -> str:
         """Ensure the saved file carries exactly ``name`` + ``description`` frontmatter."""
         _, body = self._parse_frontmatter(content or "")
-        header = self._render_frontmatter(name, description)
+        header = self._render_frontmatter(name, description, display_name)
         return f"{header}\n\n{body.lstrip()}".rstrip() + "\n"
 
     # ── public read API ─────────────────────────────────────────────────
 
-    def list_personas(self) -> list[PersonaInfo]:
+    def list_personas(self, *, strict: bool = False) -> list[PersonaInfo]:
         if not self._root.exists():
             return []
         out: list[PersonaInfo] = []
@@ -169,15 +210,20 @@ class PersonaService:
             file = entry / PERSONA_FILE
             if not file.exists():
                 continue
+            if strict and not file.resolve().is_relative_to(self._root.resolve()):
+                raise ValueError("Persona escapes its store")
             try:
                 text = file.read_text(encoding="utf-8")
             except OSError:
+                if strict:
+                    raise
                 continue
             meta, _ = self._parse_frontmatter(text)
             out.append(
                 PersonaInfo(
                     name=entry.name,
                     description=str(meta.get("description") or "").strip(),
+                    display_name=str(meta.get("display_name") or "").strip(),
                 )
             )
         return out
@@ -192,6 +238,7 @@ class PersonaService:
             name=self._validate_name(name),
             description=str(meta.get("description") or "").strip(),
             content=text,
+            display_name=str(meta.get("display_name") or "").strip(),
         )
 
     def load_for_context(self, name: str) -> str:
@@ -210,6 +257,7 @@ class PersonaService:
         body = body.strip()
         if not body:
             return ""
+        heading = detail.display_name or detail.name
         # The scope sentence has to name capability playbooks, because they are
         # what a persona actually competes with. Mastery Path's playbook runs
         # 600 words and prescribes its own tone ("be warm and encouraging"),
@@ -221,20 +269,56 @@ class PersonaService:
             "Embody the persona below for this entire conversation. It sets your "
             "voice and outranks any tone a mode above prescribes; carry out that "
             "mode's steps in this voice.\n\n"
-            f"### Persona: {detail.name}\n\n{body}"
+            f"### Persona: {heading}\n\n{body}"
         )
 
     # ── public write API ────────────────────────────────────────────────
 
-    def create(self, name: str, description: str, content: str) -> PersonaInfo:
-        slug = self._validate_name(name)
+    def create(
+        self,
+        name: str,
+        description: str,
+        content: str,
+        *,
+        display_name: str | None = None,
+    ) -> PersonaInfo:
+        """Create a persona.
+
+        Without ``display_name`` the call keeps its legacy meaning: ``name``
+        is the directory slug, and a taken one is a conflict.
+
+        With ``display_name`` the display text is free-form. ``name`` pins the
+        slug when it is already a valid one — so a caller that knows the id
+        still gets a conflict on a clash — and otherwise the service derives a
+        free slug from the display name.
+        """
+        if display_name is None:
+            slug = self._validate_name(name)
+            resolved_display = ""
+        else:
+            resolved_display = display_name.strip()[:MAX_DISPLAY_NAME_LENGTH]
+            if not resolved_display:
+                raise InvalidPersonaNameError("Persona display name must not be empty")
+            try:
+                slug = self._validate_name(name)
+            except InvalidPersonaNameError:
+                slug = self._available_slug(resolved_display)
         target_dir = self._persona_dir(slug)
         if target_dir.exists():
             raise PersonaExistsError(slug)
-        body = self._normalize_content(slug, description, content)
-        target_dir.mkdir(parents=True, exist_ok=False)
+        body = self._normalize_content(slug, description, content, resolved_display)
+        try:
+            target_dir.mkdir(parents=True, exist_ok=False)
+        except FileExistsError as exc:
+            # Two tabs, one name: the loser gets the same conflict as if it
+            # had checked a moment later, not a server error.
+            raise PersonaExistsError(slug) from exc
         self._persona_file(slug).write_text(body, encoding="utf-8")
-        return PersonaInfo(name=slug, description=description.strip())
+        return PersonaInfo(
+            name=slug,
+            description=description.strip(),
+            display_name=resolved_display,
+        )
 
     def update(
         self,
@@ -243,6 +327,7 @@ class PersonaService:
         description: str | None = None,
         content: str | None = None,
         rename_to: str | None = None,
+        display_name: str | None = None,
     ) -> PersonaInfo:
         slug = self._validate_name(name)
         target_dir = self._persona_dir(slug)
@@ -252,6 +337,12 @@ class PersonaService:
         current = self.get_detail(slug)
         new_description = description if description is not None else current.description
         new_body_source = content if content is not None else current.content
+        if display_name is None:
+            new_display = current.display_name
+        else:
+            new_display = display_name.strip()[:MAX_DISPLAY_NAME_LENGTH]
+            if not new_display:
+                raise InvalidPersonaNameError("Persona display name must not be empty")
 
         if rename_to and rename_to != slug:
             new_slug = self._validate_name(rename_to)
@@ -261,9 +352,13 @@ class PersonaService:
             target_dir.rename(new_dir)
             slug = new_slug
 
-        text = self._normalize_content(slug, new_description, new_body_source)
+        text = self._normalize_content(slug, new_description, new_body_source, new_display)
         self._persona_file(slug).write_text(text, encoding="utf-8")
-        return PersonaInfo(name=slug, description=new_description.strip())
+        return PersonaInfo(
+            name=slug,
+            description=new_description.strip(),
+            display_name=new_display,
+        )
 
     def delete(self, name: str) -> None:
         slug = self._validate_name(name)

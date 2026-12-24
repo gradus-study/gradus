@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the grading module and the unified post-answer pipeline.
 
 ``grade_answer`` is the pure correctness check. ``classify_error`` is the
@@ -5,6 +6,8 @@ coarse wrong-answer tagger. ``LearningService.grade_and_record`` folds both of
 those through the full record -> mastery -> spaced-repetition pipeline and is
 fail-closed: with no stored expected answer the attempt is recorded wrong.
 """
+
+import pytest
 
 from deeptutor.learning.grading import classify_error, grade_answer
 from deeptutor.learning.models import (
@@ -17,6 +20,25 @@ from deeptutor.learning.models import (
 from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 from deeptutor.learning.service import LearningService
 from deeptutor.learning.storage import LearningStore
+
+
+class _StubJudge:
+    """Semantic-judge stand-in: a fixed verdict per learner answer."""
+
+    def __init__(self, verdicts: dict[str, str]) -> None:
+        self.verdicts = verdicts
+
+    def __call__(self, answer: str) -> dict:
+        from deeptutor.learning.semantic_assessment import Verdict
+
+        return Verdict(
+            result=self.verdicts[answer], confidence=1.0, feedback="stub judge"
+        ).receipt()
+
+
+# Short answers are credited only through a semantic verdict.
+_JUDGE = _StubJudge({'photosynthesis': 'correct', 'wrong guess': 'incorrect'})
+
 
 
 class TestChoiceGrading:
@@ -171,13 +193,15 @@ class TestGradeAndRecordFailClosed:
             module_id="m1",
             user_answer="photosynthesis",
             expected_answer="photosynthesis",
+            verdict=_JUDGE("photosynthesis"),
         )
 
         assert result is True
         assert progress.quiz_attempts[0].is_correct is True
         assert progress.quiz_attempts[0].error_type is None
-        # A single correct attempt is capped at low confidence (0.5), never 1.0.
-        assert progress.mastery_levels["kp1"] == 0.5
+        # One correct level-3 answer moves θ from 1000 to 1036.47.
+        assert progress.mastery_levels["kp1"] == pytest.approx(0.3639142732776054)
+        assert progress.mastery_theta["kp1"] == pytest.approx(1072.93570495820396)
         assert progress.error_records == []
 
     def test_correct_answer_graduates_existing_error_record(self, tmp_path):
@@ -192,6 +216,7 @@ class TestGradeAndRecordFailClosed:
             module_id="m1",
             user_answer="wrong guess",
             expected_answer="photosynthesis",
+            verdict=_JUDGE("wrong guess"),
         )
         assert progress.error_records[0].status == "active"
 
@@ -203,6 +228,7 @@ class TestGradeAndRecordFailClosed:
             module_id="m1",
             user_answer="photosynthesis",
             expected_answer="photosynthesis",
+            verdict=_JUDGE("photosynthesis"),
         )
 
         assert progress.error_records[0].status == "graduated"
@@ -219,12 +245,13 @@ class TestGradeAndRecordFailClosed:
             module_id="m1",
             user_answer="photosynthesis",
             expected_answer="photosynthesis",
+            verdict=_JUDGE("photosynthesis"),
         )
 
         loaded = store.load("book1")
         assert loaded is not None
         assert len(loaded.quiz_attempts) == 1
-        assert loaded.mastery_levels["kp1"] == 0.5
+        assert loaded.mastery_levels["kp1"] == pytest.approx(0.3639142732776054)
 
     def test_scheduler_advances_repetition_and_builds_queue(self, tmp_path):
         store = LearningStore(root=tmp_path)
@@ -239,6 +266,7 @@ class TestGradeAndRecordFailClosed:
             module_id="m1",
             user_answer="photosynthesis",
             expected_answer="photosynthesis",
+            verdict=_JUDGE("photosynthesis"),
             scheduler=scheduler,
         )
 

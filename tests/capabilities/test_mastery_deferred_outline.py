@@ -1,6 +1,5 @@
+# Modified by the Gradus project, 2026.
 """Outline schemas use the native loader while ordinary tutoring stays small."""
-
-import json
 
 import pytest
 
@@ -23,23 +22,17 @@ async def test_outline_tools_remain_discoverable_and_load_in_the_same_live_surfa
     pipeline = MasteryLoopPipeline(language="en")
     context = UnifiedContext(
         session_id="synthetic",
-        metadata={"mastery_mode": True, "mastery_path_id": "p", "mastery_session_mode": "study"},
+        metadata={"mastery_mode": True, "mastery_path_id": "p", "mastery_session_mode": "outline"},
     )
     await pipeline._prepare_deferred_tools(context)
     names = pipeline._compose_enabled_tools(context)
-    assert "mastery_build" not in names
-    assert "mastery_revise" not in names
-    assert "load_tools" in names and "mastery_profile" in names and "mastery_quiz" in names
-    manifest = pipeline._deferred_tools_manifest()
-    assert all(name in manifest for name in ("mastery_build", "mastery_revise"))
+    assert {"mastery_build", "mastery_revise", "mastery_profile"} <= set(names)
+    assert "mastery_quiz" not in names
     schemas = pipeline._build_llm_tool_schemas(names, context)
     pipeline._tool_view.attach(schemas)
-    initial_size = len(json.dumps(schemas))
-    loaded = pipeline._deferred_loader.load(["mastery_revise"])
-    assert loaded["loaded"] == ["mastery_revise"]
-    assert sum(s["function"]["name"] == "mastery_revise" for s in schemas) == 1
-    assert len(json.dumps(schemas)) > initial_size
-    assert pipeline._deferred_loader.load(["mastery_revise"])["already_loaded"]
+    for name in ("mastery_build", "mastery_revise", "mastery_sources"):
+        assert sum(s["function"]["name"] == name for s in schemas) == 1
+    assert pipeline._deferred_loader is None
     assert not getattr(pipeline.registry.get("mastery_build"), "deferred", False)
 
 

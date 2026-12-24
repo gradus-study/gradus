@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Bounded mixed-source route generation for Mastery Topics."""
 
 from __future__ import annotations
@@ -16,6 +17,12 @@ from deeptutor.learning.models import (
     TopicSource,
     TopicSourceKind,
 )
+from deeptutor.learning.objective_relations import (
+    ObjectiveRelationError,
+    validate_objective_relations,
+)
+from deeptutor.learning.outline_graph import OutlineFields
+from deeptutor.learning.point_objective import PointObjective
 from deeptutor.services.llm import complete
 from deeptutor.utils.json_parser import parse_json_response
 
@@ -50,6 +57,8 @@ def source_documents(source: TopicSource) -> list[str]:
     prompt payload and the coverage report, so "what the model was shown" and
     "what the route is measured against" are the same list.
     """
+    if source.kind in (TopicSourceKind.BOOK, TopicSourceKind.NOTEBOOK):
+        return []
     raw = (source.metadata or {}).get("documents")
     if not isinstance(raw, list):
         return []
@@ -60,6 +69,8 @@ def _source_payload(sources: list[TopicSource]) -> list[dict[str, Any]]:
     remaining = _MAX_SOURCE_TOTAL
     payload: list[dict[str, Any]] = []
     for source in sorted(sources, key=lambda item: item.position)[:_MAX_SOURCES]:
+        if source.kind in (TopicSourceKind.BOOK, TopicSourceKind.NOTEBOOK):
+            continue
         excerpt = str(source.excerpt or "")[: min(_MAX_SOURCE_EXCERPT, remaining)]
         remaining -= len(excerpt)
         entry: dict[str, Any] = {
@@ -116,19 +127,16 @@ async def _knowledge_base_inventory(kb_ref: str) -> tuple[list[str], int]:
     better than pretending the library is empty.
     """
     try:
-        from deeptutor.multi_user.knowledge_access import resolve_kb_manifest
+        from deeptutor.access.knowledge import resolve_kb
+        from deeptutor.evidence import catalog
 
-        manifest = await asyncio.to_thread(
-            resolve_kb_manifest,
-            kb_ref,
-            limit=_MAX_KB_DOCUMENTS,
-        )
+        resource = await asyncio.to_thread(resolve_kb, kb_ref)
+        books = await asyncio.to_thread(catalog.list_books)
+        documents = [book.document_key for book in books if book.knowledge_base == resource.id]
     except Exception:
         logger.exception("Knowledge-base inventory failed source_id=%s", kb_ref)
         return [], 0
-    if manifest is None or not manifest.enumerable:
-        return [], 0
-    return [document.name for document in manifest.documents], manifest.omitted
+    return documents[:_MAX_KB_DOCUMENTS], max(0, len(documents) - _MAX_KB_DOCUMENTS)
 
 
 def _inventory_metadata(inventory: tuple[list[str], int]) -> dict[str, Any]:
@@ -157,19 +165,13 @@ async def _ground_file_source(source: TopicSource) -> TopicSource:
     kb_ref = str(metadata.get("kb_name") or metadata.get("knowledge_base") or "").strip()
     rel_path = str(metadata.get("path") or grounded.source_id or "").strip()
     try:
-        from deeptutor.multi_user.knowledge_access import resolve_kb_document_path
-        from deeptutor.utils.document_extractor import extract_text_from_path_isolated
+        from deeptutor.evidence import catalog
 
-        path = await asyncio.to_thread(resolve_kb_document_path, kb_ref, rel_path)
-        if path is None:
-            raise ValueError(f"{rel_path!r} is not a readable document in {kb_ref!r}")
-        text = await extract_text_from_path_isolated(
-            path,
-            max_chars=_MAX_SOURCE_EXCERPT,
-            timeout=60.0,
+        # The reference goes through unchanged: the facade authorizes it exactly
+        # as it did for the direct path lookup, including explicit learning sources.
+        text = await asyncio.to_thread(
+            catalog.document_text, kb_ref, rel_path, max_chars=_MAX_SOURCE_EXCERPT
         )
-        if not str(text or "").strip():
-            raise ValueError(f"{rel_path!r} yielded no extractable text")
         grounded.excerpt = str(text)[:_MAX_SOURCE_EXCERPT]
         grounded.metadata = {
             **metadata,
@@ -208,9 +210,9 @@ async def _ground_knowledge_base_source(
         return grounded
     inventory = await _knowledge_base_inventory(grounded.source_id)
     try:
-        from deeptutor.tools.rag_tool import rag_search
+        from deeptutor.evidence import catalog
 
-        result = await rag_search(query, grounded.source_id, top_k=4)
+        result = await catalog.rag_search(query, grounded.source_id, top_k=4)
         context = _retrieved_context(result if isinstance(result, dict) else {})
         if not context and not inventory[0]:
             raise ValueError("knowledge base returned no retrievable context")
@@ -247,6 +249,8 @@ async def ground_topic_sources(
     query = f"{str(name or '').strip()}\n{str(goal or '').strip()}".strip()[:2_000]
 
     async def ground(source: TopicSource) -> TopicSource:
+        if source.kind == TopicSourceKind.BOOK:
+            return source
         from deeptutor.services.workspace.knowledge import learning_source_access
 
         refs = (
@@ -267,6 +271,7 @@ async def ground_topic_sources(
             *(
                 ground(source)
                 for source in sorted(sources, key=lambda item: item.position)[:_MAX_SOURCES]
+                if source.kind != TopicSourceKind.NOTEBOOK
             )
         )
     )
@@ -334,6 +339,9 @@ def materialize_modules(
 
     An existing region may retain its stored waypoint count when that exceeds
     the generation limit. This edit budget does not apply to new regions.
+
+    A strict caller's point may omit ``learning_objective`` (stored as null); a supplied
+    one must pass ``PointObjective.form_problem``, and a blank one is stored as null.
     """
     cap = max(1, min(int(module_limit or DEFAULT_MODULE_LIMIT), MAX_MODULE_LIMIT))
     if strict and len(raw_modules) > cap:
@@ -417,6 +425,14 @@ def materialize_modules(
                         f"Route region {module_index + 1} waypoint {kp_index + 1} has an invalid type"
                     )
                 kp_type = "concept"
+            # A missing field stays None (the learner's route is classified on save); a value outside the
+            # enum is refused, never normalised.
+            fields = OutlineFields.parse(raw_kp)
+            if fields.invalid:
+                raise TopicGenerationError(
+                    f"Route region {module_index + 1} waypoint {kp_index + 1} has an invalid "
+                    + ", ".join(fields.invalid)
+                )
             requested_objective_id = str(raw_kp.get("id") or "").strip()
             if (
                 requested_objective_id in allowed_objectives
@@ -429,12 +445,22 @@ def materialize_modules(
                 reserved_objectives.add(objective_id)
             else:
                 objective_id = _new_entity_id(f"{module_id}_kp", reserved_objectives)
+            # A hand-written point may omit its learning objective (stored as null, like a
+            # legacy point); one it does supply must be a single bounded sentence.
+            if strict:
+                problem = PointObjective.form_problem(name, raw_kp)
+                if problem:
+                    raise TopicGenerationError(
+                        f"Route region {module_index + 1} waypoint {kp_index + 1}: {problem}"
+                    )
             knowledge_points.append(
                 KnowledgePoint(
                     id=objective_id,
                     name=name,
                     type=KnowledgeType(kp_type),
                     module_id=module_id,
+                    learning_objective=PointObjective.stored(raw_kp),
+                    **fields.values,
                 )
             )
         if knowledge_points:
@@ -460,6 +486,147 @@ def materialize_modules(
     if not modules:
         raise TopicGenerationError("The generated route contains no usable objectives")
     return modules
+
+
+#: Model calls for one generated route when its structure fields are missing or wrong.
+GENERATION_ATTEMPTS = 2
+
+
+#: Problems quoted back to the model in one retry; the rest are only counted.
+_MAX_REPORTED_PROBLEMS = 6
+
+
+def _generated_points(raw_modules: list[Any]) -> list[dict[str, Any]]:
+    return [
+        kp
+        for module in raw_modules
+        if isinstance(module, dict)
+        for kp in (module.get("knowledge_points") or [])
+        if isinstance(kp, dict)
+    ]
+
+
+def _point_ref(raw_kp: dict[str, Any]) -> str:
+    return str(raw_kp.get("ref") or "").strip()
+
+
+def _point_prerequisites(raw_kp: dict[str, Any]) -> list[str]:
+    raw = raw_kp.get("prerequisites")
+    if not isinstance(raw, list):
+        return []
+    return list(dict.fromkeys(str(ref).strip() for ref in raw if str(ref or "").strip()))
+
+
+def generated_outline_problems(raw_modules: list[Any]) -> list[str]:
+    """Why a model-written route cannot be used, one sentence each; empty means it passes.
+
+    Every point states kind and weight, one learning objective and a name that is a
+    single teachable idea; no module holds more than 7 points or two points of the same name; each ``ref`` is unique and a point's
+    ``prerequisites`` name other refs of this route, never itself, with no cycle.
+    """
+    problems: list[str] = []
+    refs: dict[str, list[str]] = {}
+    seen_names: set[tuple[str, str]] = set()
+    for module_index, module in enumerate(raw_modules):
+        if not isinstance(module, dict):
+            continue
+        points = [kp for kp in (module.get("knowledge_points") or []) if isinstance(kp, dict)]
+        # An empty or malformed module is discarded by the forgiving draft; a crowded one would be cut.
+        if len(points) > _MAX_OBJECTIVES_PER_MODULE:
+            problems.append(
+                f"Module {module_index + 1} has {len(points)} knowledge points; give it at most "
+                f"{_MAX_OBJECTIVES_PER_MODULE}, splitting a crowded module into two."
+            )
+        for raw_kp in points:
+            name = str(raw_kp.get("name") or "").strip()
+            fields = OutlineFields.parse(raw_kp)
+            if not fields.complete:
+                problems.append(f"Knowledge point {name!r}: {fields.error()}.")
+            problem = PointObjective.problem(name, raw_kp)
+            if problem:
+                problems.append(problem)
+            # Prerequisites are linked to materialized points by (module, point) name.
+            key = (str(module.get("name") or "").strip()[:200], name[:200])
+            if key in seen_names:
+                problems.append(
+                    f"Knowledge point {name!r} appears twice in module {key[0]!r}; give each point "
+                    "a distinct name."
+                )
+            seen_names.add(key)
+            ref = _point_ref(raw_kp)
+            if not ref:
+                # A point without a ref cannot be named as a prerequisite, nor name one.
+                if _point_prerequisites(raw_kp):
+                    problems.append(f"Knowledge point {name!r} lists prerequisites but has no ref.")
+            elif ref in refs:
+                problems.append(
+                    f"The ref {ref!r} is used twice; give every knowledge point its own."
+                )
+            else:
+                refs[ref] = _point_prerequisites(raw_kp)
+    for ref, prerequisites in refs.items():
+        for prerequisite in prerequisites:
+            if prerequisite == ref:
+                problems.append(f"Knowledge point {ref!r} lists itself as a prerequisite.")
+            elif prerequisite not in refs:
+                problems.append(
+                    f"Knowledge point {ref!r} lists prerequisite {prerequisite!r}, which is not a ref "
+                    "in this route."
+                )
+    if not problems and _ref_cycle(refs):
+        problems.append(
+            "The prerequisites form a cycle; a prerequisite must be learnable before the point "
+            "that needs it."
+        )
+    return problems
+
+
+def _ref_cycle(graph: dict[str, list[str]]) -> bool:
+    state: dict[str, int] = {}
+
+    def visit(node: str) -> bool:
+        state[node] = 1
+        for nxt in graph.get(node, ()):
+            if state.get(nxt) == 1 or (state.get(nxt) is None and visit(nxt)):
+                return True
+        state[node] = 2
+        return False
+
+    return any(state.get(node) is None and visit(node) for node in graph)
+
+
+def link_prerequisites(raw_modules: list[Any], modules: list[LearningModule]) -> None:
+    """Turn the model's ``ref``/``prerequisites`` into ``prerequisite_ids`` on the materialized points.
+
+    Points are matched by name within their module, because materialization may skip malformed
+    siblings; a prerequisite whose point was skipped is dropped. The result is validated (no unknown
+    point, no self reference, no cycle) and raises ``TopicGenerationError`` otherwise.
+    """
+    by_name = {
+        (module.name, point.name): point for module in modules for point in module.knowledge_points
+    }
+    ids: dict[str, str] = {}
+    wanted: list[tuple[KnowledgePoint, list[str]]] = []
+    for raw_module in raw_modules:
+        if not isinstance(raw_module, dict):
+            continue
+        module_name = str(raw_module.get("name") or "").strip()[:200]
+        for raw_kp in raw_module.get("knowledge_points") or []:
+            if not isinstance(raw_kp, dict):
+                continue
+            point = by_name.get((module_name, str(raw_kp.get("name") or "").strip()[:200]))
+            if point is None:
+                continue
+            ref = _point_ref(raw_kp)
+            if ref:
+                ids.setdefault(ref, point.id)
+            wanted.append((point, _point_prerequisites(raw_kp)))
+    for point, prerequisites in wanted:
+        point.prerequisite_ids = [ids[ref] for ref in prerequisites if ref in ids]
+    try:
+        validate_objective_relations(modules, [])
+    except ObjectiveRelationError as exc:
+        raise TopicGenerationError(str(exc)) from exc
 
 
 def module_limit_for(sources: list[TopicSource]) -> int:
@@ -539,6 +706,13 @@ async def generate_topic_draft(
     language: str,
     must_cover: list[str] | None = None,
 ) -> dict[str, Any]:
+    """Generate one validated route draft; nothing is written.
+
+    The draft carries, per knowledge point, one learning objective and its prerequisite points.
+    Because it only reads the selected sources, it can also be called for a course that
+    already has an outline and learning records without touching either; replacing an outline is a
+    separate, confirmed step.
+    """
     grounded_sources = await ground_topic_sources(
         name=name,
         goal=goal,
@@ -554,13 +728,30 @@ async def generate_topic_draft(
         module_limit=module_limit,
         must_cover=[str(item).strip() for item in (must_cover or []) if str(item or "").strip()],
     )
-    response = await complete(prompt=prompt, system_prompt=system_prompt)
-    data = parse_json_response(response, fallback=None)
-    if not isinstance(data, dict):
-        raise TopicGenerationError("The model returned invalid route JSON")
-    raw_modules = data.get("modules")
-    if not isinstance(raw_modules, list):
-        raise TopicGenerationError("The generated route has no module list")
+    data: Any = None
+    raw_modules: Any = None
+    for attempt in range(GENERATION_ATTEMPTS):
+        response = await complete(prompt=prompt, system_prompt=system_prompt)
+        data = parse_json_response(response, fallback=None)
+        if not isinstance(data, dict):
+            raise TopicGenerationError("The model returned invalid route JSON")
+        raw_modules = data.get("modules")
+        if not isinstance(raw_modules, list):
+            raise TopicGenerationError("The generated route has no module list")
+        problems = generated_outline_problems(raw_modules)
+        if not problems:
+            break
+        if attempt + 1 == GENERATION_ATTEMPTS:
+            raise TopicGenerationError("The generated route failed validation: " + problems[0])
+        # Nothing is written for a route that fails validation: the model is asked again, told why.
+        listed = "\n".join(f"- {problem}" for problem in problems[:_MAX_REPORTED_PROBLEMS])
+        more = len(problems) - _MAX_REPORTED_PROBLEMS
+        prompt += (
+            "\n\nYour previous route could not be used:\n"
+            + listed
+            + (f"\n- and {more} more of the same kind" if more > 0 else "")
+            + "\nAnswer again with the whole route, fixing every problem."
+        )
     discarded_modules: list[dict[str, Any]] = []
     try:
         modules = materialize_modules(
@@ -569,6 +760,7 @@ async def generate_topic_draft(
             discarded_modules=discarded_modules,
             module_limit=module_limit,
         )
+        link_prerequisites(raw_modules, modules)
     finally:
         if discarded_modules:
             logger.warning(
@@ -594,7 +786,9 @@ __all__ = [
     "MAX_MODULE_LIMIT",
     "TopicGenerationError",
     "generate_topic_draft",
+    "generated_outline_problems",
     "ground_topic_sources",
+    "link_prerequisites",
     "materialize_modules",
     "module_limit_for",
     "source_documents",

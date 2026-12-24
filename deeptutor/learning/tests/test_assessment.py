@@ -1,7 +1,8 @@
+# Modified by the Gradus project, 2026.
 """Tests for the unified assessment adapter used to persist review records.
 
 These cover the normalization, identity, linkage and failure semantics that
-every surface (Mastery Path, Book, Immersive Reading) relies on when it
+every learning surface (Mastery Path and Book) relies on when it
 records a graded attempt into the Question Notebook.
 """
 

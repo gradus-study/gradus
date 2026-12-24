@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """HTTP calendar export: content type, disposition, filtering and isolation."""
 
 from fastapi import Depends, FastAPI
@@ -11,8 +12,9 @@ from tests.multi_user.conftest import mu_isolated_root as mu_isolated_root
 
 
 @pytest.fixture
-def client(mu_isolated_root, monkeypatch):
-    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+def client(mu_isolated_root, monkeypatch, make_user):
+    make_user("alice", username="alice")
+    make_user("bob", username="bob")
     monkeypatch.setattr(
         auth,
         "decode_token",
@@ -28,9 +30,7 @@ def client(mu_isolated_root, monkeypatch):
         (calendar.router, "/api/calendar"),
         (task_board.router, "/api/task-board"),
     ]:
-        app.include_router(
-            router, prefix=prefix, dependencies=[Depends(auth.require_learning_surface)]
-        )
+        app.include_router(router, prefix=prefix, dependencies=[Depends(auth.require_auth)])
     with TestClient(app) as item:
         yield item
 

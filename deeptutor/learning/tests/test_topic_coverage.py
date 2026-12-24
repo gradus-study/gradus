@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for a generated route accounting for every selected document.
 
 The failure these cover is specific: a knowledge base holding twenty PDFs was
@@ -13,11 +14,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
-from deeptutor.knowledge.manifest import KbDocument, KbManifest
+from deeptutor.evidence import catalog
 from deeptutor.learning.models import TopicSource, TopicSourceKind
 from deeptutor.learning.topic_generation import (
     DEFAULT_MODULE_LIMIT,
@@ -27,6 +29,18 @@ from deeptutor.learning.topic_generation import (
     materialize_modules,
     module_limit_for,
 )
+
+
+def _catalog_books(monkeypatch: pytest.MonkeyPatch, keys: list[str]) -> None:
+    monkeypatch.setattr(
+        "deeptutor.access.knowledge.resolve_kb",
+        lambda _kb: SimpleNamespace(id="admin:kb:course-kb"),
+    )
+    monkeypatch.setattr(
+        catalog,
+        "list_books",
+        lambda: [catalog.BookEntry("admin:kb:course-kb", key, key) for key in keys],
+    )
 
 
 def _kb_source(documents: list[str] | None = None) -> TopicSource:
@@ -46,7 +60,15 @@ def _draft_response(modules: list[dict]) -> str:
 def _region(name: str, materials: list[str] | None = None) -> dict:
     region: dict = {
         "name": name,
-        "knowledge_points": [{"name": f"{name} objective", "type": "concept"}],
+        "knowledge_points": [
+            {
+                "name": f"{name} objective",
+                "type": "concept",
+                "kind": "concept",
+                "weight": "normal",
+                "learning_objective": "Explain this idea in your own words.",
+            }
+        ],
     }
     if materials is not None:
         region["materials"] = materials
@@ -99,7 +121,14 @@ def test_a_strict_region_over_the_waypoint_cap_is_rejected() -> None:
         {
             "name": "Crowded",
             "knowledge_points": [
-                {"name": f"Objective {index}", "type": "concept"} for index in range(8)
+                {
+                    "name": f"Objective {index}",
+                    "type": "concept",
+                    "kind": "concept",
+                    "weight": "normal",
+                    "learning_objective": "Explain this idea in your own words.",
+                }
+                for index in range(8)
             ],
         }
     ]
@@ -125,18 +154,9 @@ def test_a_forgiving_draft_still_reports_what_the_cap_dropped() -> None:
 async def test_the_libraries_file_list_reaches_the_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    manifest = KbManifest(
-        name="course-kb",
-        total=11,
-        matched=11,
-        documents=tuple(KbDocument(name=f"week{i:02d}.pdf", size=1000) for i in range(11)),
-    )
+    _catalog_books(monkeypatch, [f"week{i:02d}.pdf" for i in range(11)])
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_manifest",
-        lambda *args, **kwargs: manifest,
-    )
-    monkeypatch.setattr(
-        "deeptutor.tools.rag_tool.rag_search",
+        "deeptutor.evidence.catalog.rag_search",
         AsyncMock(
             return_value={"provider": "p", "sources": [{"title": "t", "content": "c" * 600}]}
         ),
@@ -169,12 +189,9 @@ async def test_a_library_with_no_enumerable_documents_still_generates(
 ) -> None:
     # A connected external resource has no listable document set; grounding by
     # retrieval alone is the correct outcome, not an error.
+    _catalog_books(monkeypatch, [])
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_manifest",
-        lambda *args, **kwargs: KbManifest(name="remote", unavailable="missing"),
-    )
-    monkeypatch.setattr(
-        "deeptutor.tools.rag_tool.rag_search",
+        "deeptutor.evidence.catalog.rag_search",
         AsyncMock(
             return_value={"provider": "p", "sources": [{"title": "t", "content": "c" * 600}]}
         ),
@@ -203,11 +220,11 @@ async def test_a_single_selected_file_is_read_rather_than_retrieved(
     lesson = tmp_path / "lecture03.md"
     lesson.write_text("# Hypothesis testing\nType I and Type II error.", encoding="utf-8")
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_document_path",
+        "deeptutor.evidence.catalog.resolve_kb_document_path",
         lambda kb, rel: lesson,
     )
     rag_search = AsyncMock()
-    monkeypatch.setattr("deeptutor.tools.rag_tool.rag_search", rag_search)
+    monkeypatch.setattr("deeptutor.evidence.catalog.rag_search", rag_search)
     complete = AsyncMock(
         return_value=_draft_response([_region("Hypothesis testing", ["lecture03.md"])])
     )
@@ -242,7 +259,7 @@ async def test_a_file_outside_its_knowledge_base_is_marked_unavailable(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_document_path",
+        "deeptutor.evidence.catalog.resolve_kb_document_path",
         lambda kb, rel: None,
     )
     monkeypatch.setattr(
@@ -276,21 +293,9 @@ async def test_a_file_outside_its_knowledge_base_is_marked_unavailable(
 async def test_uncovered_documents_are_reported_back(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _catalog_books(monkeypatch, ["a.pdf", "slides/b.pdf", "c.pdf"])
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_manifest",
-        lambda *args, **kwargs: KbManifest(
-            name="course-kb",
-            total=3,
-            matched=3,
-            documents=(
-                KbDocument(name="a.pdf", size=1),
-                KbDocument(name="slides/b.pdf", size=1),
-                KbDocument(name="c.pdf", size=1),
-            ),
-        ),
-    )
-    monkeypatch.setattr(
-        "deeptutor.tools.rag_tool.rag_search",
+        "deeptutor.evidence.catalog.rag_search",
         AsyncMock(
             return_value={"provider": "p", "sources": [{"title": "t", "content": "c" * 600}]}
         ),
@@ -316,17 +321,9 @@ async def test_uncovered_documents_are_reported_back(
 async def test_a_model_that_names_nothing_reports_no_coverage_at_all(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    _catalog_books(monkeypatch, ["a.pdf", "b.pdf"])
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_manifest",
-        lambda *args, **kwargs: KbManifest(
-            name="course-kb",
-            total=2,
-            matched=2,
-            documents=(KbDocument(name="a.pdf", size=1), KbDocument(name="b.pdf", size=1)),
-        ),
-    )
-    monkeypatch.setattr(
-        "deeptutor.tools.rag_tool.rag_search",
+        "deeptutor.evidence.catalog.rag_search",
         AsyncMock(
             return_value={"provider": "p", "sources": [{"title": "t", "content": "c" * 600}]}
         ),

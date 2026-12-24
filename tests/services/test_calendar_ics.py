@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """iCalendar rendering of stored events, exceptions, reminders and folding."""
 
 from __future__ import annotations
@@ -70,7 +71,7 @@ def test_empty_calendar_is_valid_vcalendar(store):
     assert "\n" not in text.replace("\r\n", "")
     lines = unfold(text)
     assert "VERSION:2.0" in lines
-    assert "PRODID:-//HKUDS//DeepTutor//EN" in lines
+    assert "PRODID:-//Gradus//Gradus//EN" in lines
     assert "CALSCALE:GREGORIAN" in lines
     assert "X-WR-CALNAME:DeepTutor" in lines
     assert not vevents(text)

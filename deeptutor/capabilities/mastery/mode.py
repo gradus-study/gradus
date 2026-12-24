@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """What a mastery conversation is doing right now.
 
 Three things are deliberately separate here, and keeping them separate is the
@@ -71,13 +72,12 @@ DEFAULT_MODE = STUDY
 TOOL_MODES: dict[str, frozenset[str]] = {
     "mastery_build": frozenset({OUTLINE}),
     "mastery_revise": frozenset({OUTLINE}),
-    "mastery_quiz": frozenset({STUDY, REVIEW}),
+    # Which materials the course draws on is part of designing it.
+    "mastery_sources": frozenset({OUTLINE}),
+    # Reading a book's persisted TOC is outline evidence, never part of a lesson.
+    "book_toc": frozenset({OUTLINE}),
     "mastery_grade": frozenset({STUDY, REVIEW}),
-    "mastery_assess": frozenset({STUDY, REVIEW}),
     "mastery_skip_question": frozenset({STUDY, REVIEW}),
-    "mastery_repair_question": frozenset({STUDY, REVIEW}),
-    "mastery_defer_objective": frozenset({STUDY, REVIEW}),
-    "mastery_note_explained": frozenset({STUDY, REVIEW}),
 }
 
 

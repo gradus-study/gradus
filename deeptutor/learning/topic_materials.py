@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Expose a mastery topic's selected materials to the tutoring turn.
 
 A topic's sources are chosen once, in the create-topic wizard, and were until
@@ -20,7 +21,7 @@ up in :mod:`deeptutor.services.session.turn_runtime`.
 
 Granularity is per **chapter**, not per book: a whole book cannot be read into
 one tool result, and a chapter is the unit a tutor actually needs for one
-knowledge point. Notebooks stay whole — they are already record-sized.
+knowledge point.
 
 Knowledge bases are listed but carry no ``source_id``: they are searched with
 ``rag``, not read. Listing them anyway is the point — the tutor must be able to
@@ -35,17 +36,10 @@ from typing import Any, Iterable
 
 logger = logging.getLogger(__name__)
 
-# One chapter's serialized text. Matches the chat book-context page budget, so
-# a chapter read here costs the tutor what a page selection costs chat.
+# Per-material text limits bound the in-memory source index.
 MAX_CHAPTER_CHARS = 24_000
-# Whole-book and whole-notebook ceilings. These bound the in-memory index only
-# (the manifest itself lists identities, never full text), so they can be
-# generous without touching the prompt budget.
-MAX_BOOK_CHARS = 240_000
-MAX_NOTEBOOK_CHARS = 120_000
+MAX_MATERIAL_CHARS = 120_000
 MAX_TOTAL_CHARS = 600_000
-# A book with hundreds of chapters would otherwise bury the manifest.
-MAX_CHAPTERS_PER_BOOK = 40
 # Per-row hint length. Long enough to choose a chapter, short enough that a
 # 40-chapter book stays readable.
 MAX_OUTLINE_CHARS = 220
@@ -98,164 +92,6 @@ def _format_size(char_count: int) -> str:
     return f"~{char_count} chars"
 
 
-def _load_book_materials(source_id: str, label: str, budget: int) -> list[TopicMaterial]:
-    """One material per chapter, so the tutor can read the part it needs.
-
-    A chapter with no generated pages yet is still listed — as unreadable, with
-    the reason — because "this chapter exists but has not been written" is
-    something the tutor must be able to say instead of inventing its contents.
-    """
-    from deeptutor.modules.catalog import require_module
-
-    require_module("books")
-    from deeptutor.book.context import build_book_context
-    from deeptutor.book.storage import get_book_storage
-
-    storage = get_book_storage()
-    book = storage.load_book(source_id)
-    spine = storage.load_spine(source_id)
-    if book is None or spine is None or not spine.chapters:
-        return [
-            TopicMaterial(
-                sid="",
-                kind="book",
-                name=label,
-                available=False,
-                note="book has no generated chapters yet",
-            )
-        ]
-
-    title = str(getattr(book, "title", "") or label).strip() or label
-    materials: list[TopicMaterial] = []
-    spent = 0
-    chapters = sorted(spine.chapters, key=lambda chapter: chapter.order)
-    for index, chapter in enumerate(chapters[:MAX_CHAPTERS_PER_BOOK], start=1):
-        chapter_name = f"{title} · {index}. {_clean_name(chapter.title) or chapter.id}"
-        outline = _clip(
-            chapter.summary or "; ".join(chapter.learning_objectives),
-            MAX_OUTLINE_CHARS,
-        )
-        if not chapter.page_ids:
-            materials.append(
-                TopicMaterial(
-                    sid="",
-                    kind="book",
-                    name=chapter_name,
-                    outline=outline,
-                    available=False,
-                    note="not written yet",
-                )
-            )
-            continue
-        if spent >= budget:
-            materials.append(
-                TopicMaterial(
-                    sid="",
-                    kind="book",
-                    name=chapter_name,
-                    outline=outline,
-                    available=False,
-                    note="beyond this turn's material budget",
-                )
-            )
-            continue
-        result = build_book_context(
-            [{"book_id": source_id, "page_ids": list(chapter.page_ids)}],
-            storage=storage,
-            max_chars=min(MAX_CHAPTER_CHARS, budget - spent),
-        )
-        text = result.text.strip()
-        if not text:
-            materials.append(
-                TopicMaterial(
-                    sid="",
-                    kind="book",
-                    name=chapter_name,
-                    outline=outline,
-                    available=False,
-                    note="no readable content",
-                )
-            )
-            continue
-        spent += len(text)
-        materials.append(
-            TopicMaterial(
-                sid=f"bk-{source_id}-{chapter.id}",
-                kind="book",
-                name=chapter_name,
-                outline=outline,
-                full_text=text,
-            )
-        )
-    if len(chapters) > MAX_CHAPTERS_PER_BOOK:
-        materials.append(
-            TopicMaterial(
-                sid="",
-                kind="book",
-                name=f"{title} · +{len(chapters) - MAX_CHAPTERS_PER_BOOK} more chapters",
-                available=False,
-                note="not listed this turn",
-            )
-        )
-    return materials
-
-
-def _load_notebook_material(source_id: str, label: str, budget: int) -> TopicMaterial:
-    """A notebook stays one material: its records are already record-sized."""
-    from deeptutor.modules.catalog import require_module
-
-    require_module("notebook")
-    from deeptutor.services.notebook import get_notebook_manager
-
-    records = get_notebook_manager().get_records_by_references(
-        [{"notebook_id": source_id, "record_ids": []}]
-    )
-    if not records:
-        return TopicMaterial(
-            sid="",
-            kind="notebook",
-            name=label,
-            available=False,
-            note="notebook is empty or unreadable",
-        )
-    blocks: list[str] = []
-    spent = 0
-    limit = min(MAX_NOTEBOOK_CHARS, budget)
-    for record in records:
-        title = _clean_name(str(record.get("title") or record.get("name") or "")) or "Untitled"
-        body = str(record.get("output") or record.get("summary") or "").strip()
-        if not body:
-            continue
-        block = f"## {title}\n{body}"
-        if spent + len(block) > limit:
-            break
-        blocks.append(block)
-        spent += len(block)
-    if not blocks:
-        return TopicMaterial(
-            sid="",
-            kind="notebook",
-            name=label,
-            available=False,
-            note="records have no readable content",
-        )
-    outline = _clip(
-        "; ".join(
-            _clean_name(str(record.get("title") or ""))
-            for record in records[:8]
-            if record.get("title")
-        ),
-        MAX_OUTLINE_CHARS,
-    )
-    return TopicMaterial(
-        sid=f"nb-topic-{source_id}",
-        kind="notebook",
-        name=f"{label} ({len(blocks)} records)",
-        outline=outline,
-        full_text="\n\n".join(blocks),
-    )
-
-
 def _run_sync(coro: Any) -> Any:
     """Await *coro* from this synchronous loader.
 
@@ -286,13 +122,13 @@ def _load_chat_material(source_id: str, label: str, budget: int) -> TopicMateria
     """One conversation the learner pointed this goal at.
 
     Reuses chat's own reader, so a transcript attached to a mastery goal reads
-    exactly like one attached to a chat turn — including the ``partner:``
-    reference form, which resolves through the partner store.
+    exactly like one attached to a chat turn.
     """
-    from deeptutor.services.session.source_inventory import _load_history_session
+    from deeptutor.services.session.ports import session_reader_factory
+    from deeptutor.services.workspace.context import current_workspace_id
 
-    loaded = _run_sync(_load_history_session(_session_store(), source_id))
-    transcript, title = loaded if loaded else ("", "")
+    loaded = session_reader_factory().sync_reader(current_workspace_id()).read_source(source_id)
+    transcript, title = (loaded.transcript, loaded.title) if loaded else ("", "")
     if not transcript:
         return TopicMaterial(
             sid="",
@@ -301,7 +137,7 @@ def _load_chat_material(source_id: str, label: str, budget: int) -> TopicMateria
             available=False,
             note="this conversation could not be read",
         )
-    text = _clip(transcript, min(MAX_NOTEBOOK_CHARS, budget))
+    text = _clip(transcript, min(MAX_MATERIAL_CHARS, budget))
     return TopicMaterial(
         sid=f"tc-{source_id}",
         kind="chat",
@@ -349,76 +185,6 @@ def _load_question_bank_material(source_id: str, label: str, budget: int) -> Top
     )
 
 
-def _load_cowriter_material(source_id: str, label: str, budget: int) -> TopicMaterial:
-    """One Co-Writer draft, read as the learner's own writing on the subject."""
-    from deeptutor.modules.catalog import require_module
-
-    require_module("co-writer")
-    from deeptutor.co_writer.storage import get_co_writer_storage
-
-    document = get_co_writer_storage().load_document(source_id)
-    if document is None:
-        return TopicMaterial(
-            sid="",
-            kind="cowriter",
-            name=label,
-            available=False,
-            note="this draft no longer exists",
-        )
-    content = str(getattr(document, "content", "") or "")
-    if not content.strip():
-        return TopicMaterial(
-            sid="",
-            kind="cowriter",
-            name=_clean_name(str(getattr(document, "title", "") or "")) or label,
-            available=False,
-            note="this draft is empty",
-        )
-    text = _clip(content, min(MAX_NOTEBOOK_CHARS, budget))
-    return TopicMaterial(
-        sid=f"tw-{source_id}",
-        kind="cowriter",
-        name=_clean_name(str(getattr(document, "title", "") or "")) or label,
-        full_text=text,
-        outline=_clip(text, MAX_OUTLINE_CHARS),
-    )
-
-
-def _load_partner_group_material(source_id: str, label: str, budget: int) -> TopicMaterial:
-    """One partner-group conversation, addressed as ``{group_id}:{session_key}``."""
-    from deeptutor.services.session.source_inventory import _load_partner_group_reference
-
-    group_id, _, session_key = str(source_id).partition(":")
-    if not group_id.strip() or not session_key.strip():
-        return TopicMaterial(
-            sid="",
-            kind="partner_group",
-            name=label,
-            available=False,
-            note="this partner-group reference is malformed",
-        )
-    transcript, title = _load_partner_group_reference(
-        {"group_id": group_id.strip(), "session_key": session_key.strip()},
-        language="en",
-    )
-    if not transcript:
-        return TopicMaterial(
-            sid="",
-            kind="partner_group",
-            name=label,
-            available=False,
-            note="this partner-group conversation could not be read",
-        )
-    text = _clip(transcript, min(MAX_NOTEBOOK_CHARS, budget))
-    return TopicMaterial(
-        sid=f"tg-{group_id.strip()}-{session_key.strip()}",
-        kind="partner_group",
-        name=_clean_name(title) or label,
-        full_text=text,
-        outline=_clip(text, MAX_OUTLINE_CHARS),
-    )
-
-
 def _clean_name(value: str) -> str:
     return " ".join(str(value or "").split())
 
@@ -442,6 +208,20 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
         # The goal is already the topic's stated objective; repeating it as a
         # readable material would only invite the tutor to "read" it.
         if kind == "goal":
+            continue
+        if kind == "notebook":
+            continue
+        if kind in ("book", "partner_group", "cowriter"):
+            # Retired sources remain unavailable even when their workspace no longer exists.
+            result.materials.append(
+                TopicMaterial(
+                    sid="",
+                    kind=kind,
+                    name=label,
+                    available=False,
+                    note="removed material",
+                )
+            )
             continue
         if not available or not source_id:
             result.materials.append(
@@ -489,18 +269,10 @@ def build_topic_materials(sources: Iterable[Any]) -> TopicMaterials:
             # Explicit origin is account-validated by workspace_context. Legacy
             # sources without one continue to resolve in the topic's store.
             with workspace_context(origin) if origin is not None else nullcontext():
-                if kind == "book":
-                    loaded = _load_book_materials(source_id, label, budget)
-                elif kind == "notebook":
-                    loaded = [_load_notebook_material(source_id, label, budget)]
-                elif kind == "chat":
+                if kind == "chat":
                     loaded = [_load_chat_material(source_id, label, budget)]
                 elif kind == "question_bank":
                     loaded = [_load_question_bank_material(source_id, label, budget)]
-                elif kind == "cowriter":
-                    loaded = [_load_cowriter_material(source_id, label, budget)]
-                elif kind == "partner_group":
-                    loaded = [_load_partner_group_material(source_id, label, budget)]
                 else:
                     loaded = [
                         TopicMaterial(

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """PersonaService: CRUD, single-persona context rendering, legacy migration."""
 
 from __future__ import annotations
@@ -75,6 +76,23 @@ def test_list_personas(service: PersonaService) -> None:
     service.create("b", "second", "b")
     names = {p.name for p in service.list_personas()}
     assert names == {"a", "b"}
+
+
+def test_strict_metadata_preserves_legacy_overlay_and_read_failure(service, monkeypatch):
+    service.create("a", "first", "body")
+    service.create("b", "second", "body")
+    assert service.list_personas(strict=True) == service.list_personas()
+    original = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if path.name == "PERSONA.md" and path.parent.name == "b":
+            raise PermissionError("unavailable fixture")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    assert [item.name for item in service.list_personas()] == ["a"]
+    with pytest.raises(PermissionError):
+        service.list_personas(strict=True)
 
 
 def test_migrate_legacy_skills(tmp_path: Path) -> None:

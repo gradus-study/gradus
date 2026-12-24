@@ -1,21 +1,17 @@
+# Modified by the Gradus project, 2026.
 """Practice cards are allowed for qualitative objectives without opening their gate."""
 
 import pytest
 
 from deeptutor.capabilities.mastery.loop import MasteryLoopCapability
-from deeptutor.capabilities.mastery.tools import MasteryQuizTool
 from deeptutor.core.context import UnifiedContext
 from deeptutor.learning.models import KnowledgeType
 from deeptutor.learning.policy import is_mastered
+from deeptutor.learning.tests.quiz_registration import register_quiz
 
 pytest_plugins = ["tests.capabilities.test_mastery_question_groups"]
 
 
-def test_quiz_schema_allows_practice_cards_for_all_objective_types():
-    description = MasteryQuizTool().get_definition().description
-    assert "all objective types" in description
-    assert "qualitative gate" in description and "mastery_assess" in description
-    assert "use mastery_assess instead" not in description
 
 
 def test_practice_discussion_does_not_force_an_assessment():
@@ -28,7 +24,7 @@ def test_practice_discussion_does_not_force_an_assessment():
 
 
 @pytest.mark.asyncio
-async def test_grouped_concept_and_design_practice_cannot_open_qualitative_gate(
+async def test_grouped_concept_and_design_practice_is_gated_by_theta_not_a_qualitative_pass(
     service, monkeypatch
 ):
     from deeptutor.capabilities.mastery import tools
@@ -44,8 +40,21 @@ async def test_grouped_concept_and_design_practice_cannot_open_qualitative_gate(
         pass
 
     monkeypatch.setattr(tools, "_sync_mastery_attempt_to_question_bank", sync)
+    from deeptutor.learning import semantic_assessment as semantic
+
+    async def judge(_config, items):
+        # Short leaves reach the semantic judge; the stub rules the keyed answers correct.
+        assert all(item["answer"] in {"alpha", "beta"} for item in items)
+        return {
+            item["question_id"]: semantic.Verdict(
+                result="correct", confidence=1.0, feedback="stub judge"
+            )
+            for item in items
+        }
+
+    monkeypatch.setattr(semantic, "judge_answers", judge)
     for _ in range(3):
-        posed = await tools.MasteryQuizTool().execute(
+        posed = await register_quiz(
             _mastery_path_id="p",
             questions=[
                 {
@@ -77,4 +86,4 @@ async def test_grouped_concept_and_design_practice_cannot_open_qualitative_gate(
     assert len(final.quiz_attempts) == 6
     assert not any(is_mastered(final, point) for point in final.modules[0].knowledge_points)
     assert all(event.assessment_type != "qualitative" for event in final.learning_evidence)
-    assert "qualitative gate" in posed.content and "mastery_assess" in posed.content
+    assert "never opens the gate" in posed.content and "mastery_assess" in posed.content

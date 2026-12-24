@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import hashlib
@@ -204,13 +205,13 @@ def test_interrupted_finalization_resumes_from_staging(
     def interrupt(_archive_root: Path, _staging: Path) -> None:
         raise RuntimeError("simulated shutdown")
 
-    monkeypatch.setattr(migration_module, "_finish_staging_archive", interrupt)
-    with pytest.raises(RuntimeError, match="simulated shutdown"):
-        prepare_mastery_v2_root(learning_root)
+    with monkeypatch.context() as patch:
+        patch.setattr(migration_module, "_finish_staging_archive", interrupt)
+        with pytest.raises(RuntimeError, match="simulated shutdown"):
+            prepare_mastery_v2_root(learning_root)
 
     assert (learning_root / "archive" / ".v1-migration-in-progress").exists()
     assert not (learning_root / "mastery.sqlite3").exists()
-    monkeypatch.undo()
 
     v2_root = prepare_mastery_v2_root(learning_root)
     assert not (learning_root / "archive" / ".v1-migration-in-progress").exists()

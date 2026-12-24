@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Stable identity rules for Mastery Path aggregates.
 
 The path id used by the runtime, capability, tools, and persistence layer must
@@ -20,7 +21,8 @@ def sanitize_mastery_path_id(raw: str) -> str:
     return cleaned or "default"
 
 
-def _first_book_id(book_references: Any) -> str:
+def first_book_id(book_references: Any) -> str:
+    """The first referenced book id, or ``""`` (used only by the legacy book-reference pin)."""
     if not isinstance(book_references, (list, tuple)) or not book_references:
         return ""
     reference = book_references[0]
@@ -45,14 +47,15 @@ def resolve_mastery_path_binding(
     book_references: Any = None,
     session_id: str = "",
 ) -> MasteryPathBinding:
-    """Resolve explicit path -> selected book -> session-owned fallback."""
+    """Resolve explicit path -> session-owned fallback.
+
+    ``book_references`` is accepted for compatibility and ignored: paths are no longer keyed by the first
+    book. Conversations that relied on that key are pinned by ``bookref_pin_path``.
+    """
+    del book_references
     configured = str(configured_path_id or "").strip()
     if configured:
         return MasteryPathBinding(sanitize_mastery_path_id(configured), False)
-
-    book_id = _first_book_id(book_references)
-    if book_id:
-        return MasteryPathBinding(sanitize_mastery_path_id(book_id), False)
 
     return MasteryPathBinding(
         sanitize_mastery_path_id(str(session_id or "default")),
@@ -62,6 +65,7 @@ def resolve_mastery_path_binding(
 
 __all__ = [
     "MasteryPathBinding",
+    "first_book_id",
     "resolve_mastery_path_binding",
     "sanitize_mastery_path_id",
 ]

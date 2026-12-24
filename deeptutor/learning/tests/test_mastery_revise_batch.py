@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Focused regression tests for coordinated (multi-module) ``mastery_revise``.
 
 Upstream #1929: a coordinated outline adjustment used to need one
@@ -14,7 +15,7 @@ import json
 import pytest
 
 from deeptutor.learning.storage import LearningStore
-from deeptutor.tools.mastery_tool import MasteryAssessTool, MasteryBuildTool, MasteryReviseTool
+from deeptutor.tools.mastery_tool import MasteryBuildTool, MasteryReviseTool
 
 
 @pytest.fixture
@@ -28,6 +29,9 @@ def _store_init_factory(root):
     def _init(self, root_arg=None):  # mirrors LearningStore.__init__ signature
         from pathlib import Path
 
+        from tests.account_fixtures import current_learning_scope
+
+        self._scope = current_learning_scope()
         self._root = Path(root) / "learning"
         self._root.mkdir(parents=True, exist_ok=True)
 
@@ -45,21 +49,21 @@ async def _build_three_modules(path_id):
                 "name": "布尔基础",
                 "objective": "读懂一个真值表并判断两个命题是否等价",
                 "knowledge_points": [
-                    {"name": "真值表", "type": "memory"},
-                    {"name": "XOR 的意义", "type": "concept"},
+                    {"name": "真值表", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
+                    {"name": "XOR 的意义", "type": "concept", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
                 ],
             },
             {
                 "name": "联结词",
                 "objective": "用与或非改写日常语句",
-                "knowledge_points": [{"name": "合取与析取", "type": "concept"}],
+                "knowledge_points": [{"name": "合取与析取", "type": "concept", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
             },
             {
                 "name": "论证形式",
                 "objective": "识别常见的有效论证形式",
                 "knowledge_points": [
-                    {"name": "肯定前件", "type": "memory"},
-                    {"name": "否定后件", "type": "memory"},
+                    {"name": "肯定前件", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
+                    {"name": "否定后件", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."},
                 ],
             },
         ],
@@ -94,14 +98,14 @@ async def test_batch_revises_modules_in_one_revision_and_one_event(path_id):
                     {
                         "knowledge_point_id": "test_path_m0_kp1",
                         "name": "用 XOR 判断两个命题何时等价",
-                        "type": "procedure",
+                        "type": "procedure", "kind": "concept", "weight": "normal",
                     }
                 ],
             },
             {
                 "module_id": "test_path_m2",
                 "remove": ["test_path_m2_kp1"],
-                "add": [{"name": "假言三段论", "type": "memory"}],
+                "add": [{"name": "假言三段论", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
             },
         ],
     )
@@ -166,7 +170,7 @@ async def test_batch_unknown_module_refuses_the_whole_request(path_id):
             },
             {
                 "module_id": "test_path_m9",
-                "add": [{"name": "不存在的模块"}],
+                "add": [{"name": "不存在的模块", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
             },
         ],
     )
@@ -194,12 +198,12 @@ async def test_batch_cycle_rolls_back_to_untouched_state(path_id):
                 modules=[
                     {
                         "name": "Foundations",
-                        "knowledge_points": [{"name": "Sets"}],
+                        "knowledge_points": [{"name": "Sets", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
                     },
                     {
                         "name": "Relations",
                         "knowledge_points": [
-                            {"name": "Functions", "prerequisite_refs": ["test_path_m0_kp0"]}
+                            {"name": "Functions", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.", "prerequisite_refs": ["test_path_m0_kp0"]}
                         ],
                     },
                 ],
@@ -218,6 +222,7 @@ async def test_batch_cycle_rolls_back_to_untouched_state(path_id):
                     {
                         "knowledge_point_id": "test_path_m0_kp0",
                         "name": "Sets and subsets",
+                        "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.",
                         "prerequisite_ids": ["test_path_m1_kp0"],
                     }
                 ],
@@ -230,6 +235,7 @@ async def test_batch_cycle_rolls_back_to_untouched_state(path_id):
                     {
                         "knowledge_point_id": "test_path_m1_kp0",
                         "name": "Functions and maps",
+                        "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.",
                         "prerequisite_ids": ["test_path_m0_kp0"],
                     }
                 ],
@@ -263,11 +269,11 @@ async def test_batch_shares_id_space_and_remaps_cross_module_prereqs(path_id):
             await build.execute(
                 _mastery_path_id=path_id,
                 modules=[
-                    {"name": "Foundations", "knowledge_points": [{"name": "Sets"}]},
+                    {"name": "Foundations", "knowledge_points": [{"name": "Sets", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]},
                     {
                         "name": "Relations",
                         "knowledge_points": [
-                            {"name": "Functions", "prerequisite_refs": ["test_path_m0_kp0"]}
+                            {"name": "Functions", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words.", "prerequisite_refs": ["test_path_m0_kp0"]}
                         ],
                     },
                 ],
@@ -313,33 +319,13 @@ async def test_batch_shares_id_space_and_remaps_cross_module_prereqs(path_id):
 
 
 @pytest.mark.asyncio
-async def test_batch_refuses_when_any_module_touches_mastered_work(path_id, monkeypatch):
+async def test_batch_refuses_when_any_module_touches_mastered_work(path_id):
     """Proven work in ANY module of the batch refuses the whole request."""
-    from deeptutor.learning import semantic_assessment
-
-    learner_answer = (
-        "Conjunction requires both propositions to be true; disjunction requires at least one."
-    )
-
-    async def judge(_config, items):
-        assert all(item["answer"] == learner_answer for item in items)
-        return {
-            item["question_id"]: semantic_assessment.Verdict(
-                result="correct", confidence=0.99, feedback="The explanation meets the objective."
-            )
-            for item in items
-        }
-
-    monkeypatch.setattr(semantic_assessment, "judge_answers", judge)
     built = await _build_three_modules(path_id)
-    assessed = await MasteryAssessTool().execute(
-        _mastery_path_id=path_id,
-        knowledge_point_id="test_path_m1_kp0",
-        _learner_message=learner_answer,
-        feedback="学习者用自己的话说清了合取与析取的区别。",
-    )
-    assert assessed.success, assessed.content
-    assert json.loads(assessed.content)["mastered"] is True
+    stored, store = _stored_state(path_id)
+    stored.mastery_theta["test_path_m1_kp0"] = 1400.0
+    stored.mastery_levels["test_path_m1_kp0"] = 0.8
+    store.save(stored)
     _, store = _stored_state(path_id)
     post_assess_revision = store.load(path_id).version
     assert post_assess_revision > built["path_revision"]
@@ -349,7 +335,7 @@ async def test_batch_refuses_when_any_module_touches_mastered_work(path_id, monk
         modules=[
             {
                 "module_id": "test_path_m0",
-                "add": [{"name": "德摩根定律", "type": "memory"}],
+                "add": [{"name": "德摩根定律", "type": "memory", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}],
             },
             {
                 "module_id": "test_path_m1",
@@ -420,7 +406,7 @@ async def test_batch_rejects_malformed_requests(path_id):
         (
             {
                 "module_id": "test_path_m0",
-                "modules": [{"module_id": "test_path_m1", "add": [{"name": "冗余"}]}],
+                "modules": [{"module_id": "test_path_m1", "add": [{"name": "冗余", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}],
             },
             "not both",
         ),
@@ -428,7 +414,7 @@ async def test_batch_rejects_malformed_requests(path_id):
         (
             {
                 "modules": [
-                    {"module_id": "test_path_m0", "add": [{"name": "甲"}]},
+                    {"module_id": "test_path_m0", "add": [{"name": "甲", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]},
                     {"module_id": "test_path_m0", "remove": ["test_path_m0_kp0"]},
                 ]
             },
@@ -440,7 +426,7 @@ async def test_batch_rejects_malformed_requests(path_id):
             "at least one of rewrite, add or remove",
         ),
         # Without a module_id there is nothing to revise.
-        ({"modules": [{"add": [{"name": "无名模块"}]}]}, "module_id"),
+        ({"modules": [{"add": [{"name": "无名模块", "kind": "concept", "weight": "normal", "learning_objective": "Explain this idea in your own words."}]}]}, "module_id"),
         # And with neither form named at all.
         ({"rewrite": []}, "mastery_revise needs"),
     ]
