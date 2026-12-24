@@ -66,6 +66,7 @@ class BridgeRetrievalPort(Protocol):
         scope: Optional[Mapping[str, Any]] = None,
         discipline: Optional[Any] = None,
         exclude_chunk_ids: Sequence[str] = (),
+        exclude_asset_ids: Sequence[str] = (),
     ) -> Mapping[str, Any]:
         """Return endpoint JSON or raise :class:`BridgeError`.
 

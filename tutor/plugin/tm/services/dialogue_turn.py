@@ -17,15 +17,15 @@ import pathlib
 import re
 import time
 import traceback
-from typing import Any, Dict, List, Mapping, MutableMapping, NoReturn, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, MutableMapping, NoReturn, Optional, Sequence, Tuple, Union
 
 from ..host.ports import BridgeFatalError
 from ..infra.registry import model_has_vision
 from .citation_marks import citation_marks
 from .citation_sources import split_sources
 
-from . import citation_sources, presentation, turn_outcome
-from .bridge import (ALL_GIVEN_WHOLE, NO_FILE_SEARCHED, BridgeSource, BridgeSourceFormatter,
+from . import book_figures, citation_sources, presentation, turn_outcome
+from .bridge import (ALL_GIVEN_WHOLE, NO_FILE_SEARCHED, BridgeFigure, BridgeSource, BridgeSourceFormatter,
                      search_limits)
 from .conversation_context import ContextBudget, TokenEstimate, history_math
 from .dialogue_arms import EffectiveArm, resolve_arm
@@ -376,13 +376,13 @@ def handout_citations(reply: str, source_ids: Sequence[int], *, plan: str = "",
 
 
 def strip_citation_markup(text: str) -> str:
-    """A stored tutor reply without its rendered citations and reference list.
+    """A stored tutor reply without its rendered citations and reference list, its figures in words.
 
-    The app stores the tutor's reply as streamed, with ``:cite[N]`` directives and the
-    ``:::references[…]`` container; the dialogue prompts must neither read them as content
-    nor copy them into a new reply.
+    The app stores the tutor's reply as streamed, with ``:cite[N]`` directives, figures with their
+    addresses and the ``:::references[…]`` container; the dialogue prompts must neither read them
+    as content nor copy them into a new reply.
     """
-    text = _STORED_REFERENCES.sub("", text)
+    text = book_figures.figures_as_words(_STORED_REFERENCES.sub("", text))
     return _STORED_CITE.sub("", text).rstrip()
 
 
@@ -414,6 +414,8 @@ class _Turn:
         self.items: List[BridgeSource] = []
         # Ids of ``items`` whose whole text the planner has already been given this turn.
         self.shown: set[int] = set()
+        #: Book figures the searches of this turn returned, by the id the models know them by.
+        self.figures: Dict[str, BridgeFigure] = {}
         # Kinds of material of which nothing is left that the planner has not been given.
         #: Requests that a complete search had nothing more for.
         self.exhausted: set[str] = set()
@@ -494,6 +496,9 @@ class _Turn:
 
         notation = self._notation()
         from .about_me import student_information
+        # Only what the plan names reaches the writer, so whether a figure is shown is the planner's choice.
+        named = book_figures.figure_ids(plan.content_notes)
+        figures = {fid: self.figures[fid] for fid in named if fid in self.figures}
         request = build_writer_messages(
             plan, history, latest, items, notation, self.arm, prompts=self.prompts,
             reply_language=str(getattr(owner, "_turn_language", "") or ""),
@@ -503,21 +508,27 @@ class _Turn:
             student_information=student_information(
                 inputs.contract, str(getattr(self.valves, "runtime_dir", "") or "")),
             attachments=self.attachments,
-            picture_protocol=self._picture_protocol(self.arm.writer_model or self.writer_id))
+            picture_protocol=self._picture_protocol(self.arm.writer_model or self.writer_id),
+            figures=book_figures.figures_block(figures))
         self.record["sources_sent"] = request.source_count
         self.record["source_ids"] = len(request.source_ids)
         cited = {number for number in plan_source_ids(plan) if number <= len(items)}
         self.record["cited_omitted"] = len(cited - set(request.source_ids))
         self.record["cited_clipped"] = len(cited & set(request.clipped_ids))
 
-        reply = await self._write(request, "writer")
+        reply = await self._write(request, "writer", lambda text: not book_figures.place_figures(
+            text, figures, named=named).text.strip())
         reply = await self._post_write(plan, history, latest, request, notation, reply)
-        text, removed = handout_citations(reply, request.source_ids,
+        language = getattr(owner, "_turn_language", "")
+        placed = self._place_figures(reply, figures, named)
+        text, removed = handout_citations(placed.text, request.source_ids,
                                           plan=plan_text(plan), student=latest)
         if removed:
             self.record["citations_removed"] = removed
+        text = book_figures.cite_figures(text, self._number_figures(placed.captions))
         text = owner._render_citations(text, inputs.discipline)
-        language = getattr(owner, "_turn_language", "")
+        text = book_figures.render_figures(text, placed, figures, given=request.source_ids,
+                                           english=presentation.answer_english(language, text))
         text = presentation.localize_notes(text, presentation.answer_english(language, text))
         text = presentation.normalize(text)
         if not text.strip():
@@ -530,6 +541,24 @@ class _Turn:
         await turn_outcome.delivery_status(owner, {"ok": True}, self.emitter)
         return DialogueReply(text=text, arm=self.arm, focus=self._focus(),
                              attachment_notes=self._attachment_notes(text))
+
+    def _place_figures(self, reply: str, figures: Mapping[str, BridgeFigure],
+                       named: Sequence[str]) -> book_figures.PlacedFigures:
+        placed = book_figures.place_figures(reply, figures, named=named)
+        if self.figures or placed.removed:
+            self.record["figures"] = {"found": len(self.figures), "planned": len(named),
+                                      "shown": len(placed.captions), "removed": list(placed.removed)}
+        if placed.removed:
+            self.owner._log("warning", "reply_pictures_removed", reasons=list(placed.removed))
+        return placed
+
+    def _number_figures(self, shown: Iterable[str]) -> Dict[str, int]:
+        """Number the books of the shown figures after the turn's sources, so that they can be cited."""
+        bundle, numbers = self.owner._bundle_meta, {}
+        for fid in shown:
+            numbers[fid] = max(bundle, default=0) + 1
+            bundle[numbers[fid]] = book_figures.figure_source(self.figures[fid])
+        return numbers
 
     def _focus(self) -> Optional[Dict[str, Any]]:
         """This turn's ``turn_focus`` event data, from what the planner declared with its plan."""
@@ -722,6 +751,16 @@ class _Turn:
         return [chunk_id for i, item in enumerate(self.items, 1) if i in self.shown
                 for chunk_id in item.given_ids]
 
+    def _new_figures(self) -> Dict[str, BridgeFigure]:
+        """The figures of the search that just ended that this turn did not have, under their new ids."""
+        known = {figure.asset_id for figure in self.figures.values()}
+        fresh: Dict[str, BridgeFigure] = {}
+        for figure in self.inputs.contract.pop("_retrieval_figures", ()):
+            if figure.asset_id not in known:
+                fresh[f"fig-{len(self.figures) + len(fresh) + 1}"] = figure
+        self.figures.update(fresh)
+        return fresh
+
     async def _search_material(self, request: RetrievalRequest) -> Mapping[str, Any]:
         """Run one planner search and return the material that is new to the planner.
 
@@ -734,10 +773,14 @@ class _Turn:
         self.record_searches.append(entry)
         self.record.setdefault("retrieval", {"mode": self.arm.retrieval})
         self.inputs.contract.pop("_retrieval_limits", None)
+        self.inputs.contract.pop("_retrieval_figures", None)
         try:
             items = await self._retrieve_material(request)
             limits = self.inputs.contract.get("_retrieval_limits")
             noted: Dict[str, Any] = {"notes": limits} if limits else {}
+            if new_figures := self._new_figures():
+                entry["figures"] = len(new_figures)
+                noted["figures"] = book_figures.figures_block(new_figures)
             ids = {item.identity: i for i, item in enumerate(self.items, 1)}
             fresh: List[int] = []
             repeated: List[int] = []
@@ -840,7 +883,8 @@ class _Turn:
                 request, content=self.arm.unrelated_query.strip()[:MAX_QUERY_CHARS])
                 for request in requests)
         sources, note = await owner._bridge_retrieve(
-            request.content, self.emitter, contract, requests=requests, given_ids=self._given_ids())
+            request.content, self.emitter, contract, requests=requests, given_ids=self._given_ids(),
+            given_assets=[figure.asset_id for figure in self.figures.values()])
         await owner._emit(self.emitter, f"④ 检索 → {note}", stage="retrieval")
         owner._check_cancelled()
         main, inspire = split_sources(list(sources or []))
@@ -974,12 +1018,12 @@ class _Turn:
             self.writer_deadline = time.monotonic() + (min(total, left) if total > 0 else left)
         return max(0.0, self.writer_deadline - time.monotonic())
 
-    def _writer_context(self) -> WriterContext:
+    def _writer_context(self, shows_nothing: Callable[[str], bool]) -> WriterContext:
         valves = self.valves
         # At least a moment: write_turn takes 0 for "no budget", not for "spent".
         budget = max(1e-3, self._writer_budget())
         return WriterContext(
-            budget_seconds=budget,
+            budget_seconds=budget, shows_nothing=shows_nothing,
             gateway=self.gateway, default_model=self.writer_id,
             generation=self.owner._writer_gen(self.inputs.discipline),
             request_timeout=float(getattr(valves, "request_timeout", 240.0)),
@@ -987,7 +1031,8 @@ class _Turn:
             stall_timeout=float(getattr(valves, "writer_stall_timeout_seconds", 45.0)),
             call_timeout=float(getattr(valves, "writer_call_timeout_seconds", 240.0)))
 
-    async def _write(self, request: WriterMessages, key: str) -> str:
+    async def _write(self, request: WriterMessages, key: str,
+                     shows_nothing: Callable[[str], bool]) -> str:
         """Run the writer once; a failure ends the turn."""
         owner = self.owner
         owner._check_cancelled()
@@ -995,7 +1040,7 @@ class _Turn:
         await owner._emit(self.emitter, f"⑥ 写作器 {model}…", stage="writing")
         await owner._stage(self.emitter, "✍️ 正在撰写讲解内容…", "writing")
         result = await owner._await_with_progress(
-            write_turn(self.arm, request, self._writer_context()), self.emitter,
+            write_turn(self.arm, request, self._writer_context(shows_nothing)), self.emitter,
             "✍️ 正在撰写讲解内容", stage="writing")
         owner._check_cancelled()
         fields: Dict[str, Any] = {"model": result.model, "attempts": result.attempts,

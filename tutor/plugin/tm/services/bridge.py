@@ -7,7 +7,7 @@ import inspect
 import math
 import re
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote, urlsplit
@@ -22,6 +22,9 @@ WEB_UNVERIFIED_NOTE = (
     "已尝试联网检索，但没有找到可靠来源；所给材料可能已过时，时效性问题不能当作最新结论。"
     "回答须明确说明没有找到最新信息，不得把材料中出现的最新年份当作当前或最新答案"
 )
+
+
+_LOCAL_PICTURE = re.compile(r"!\[([^\]\n]*)\]\((?!https?://|data:)[^()\s]*\)")
 
 
 class TopKPolicy:
@@ -110,7 +113,9 @@ class BridgeSource:
         if not isinstance(row, Mapping):
             return None
         chunk_id = str(row.get("chunk_id") or "").strip()
-        text = str(row.get("text") or "").strip()
+        # A recognized page names its pictures by files that exist only where it was recognized. The
+        # writer copied such an address, and the student saw an empty place.
+        text = _LOCAL_PICTURE.sub(r"\1", str(row.get("text") or "")).strip()
         if not chunk_id or not text:
             return None
         page = row.get("page")
@@ -292,6 +297,46 @@ class BridgeSource:
         return None
 
 
+@dataclass(frozen=True)
+class BridgeFigure:
+    """A picture of a page of a book that a search returned next to its passages.
+
+    ``label`` is the number printed in the book; ``library_ref`` and ``asset_id`` address the image.
+    """
+
+    asset_id: str
+    library_ref: str
+    label: str = ""
+    caption: str = ""
+    page: int | str | None = None
+    document_key: str | None = None
+    source_identity: str | None = None
+    book_title: str = ""
+    bib: dict | None = field(default=None, compare=False, hash=False)
+
+    @classmethod
+    def from_row(cls, row: Any) -> BridgeFigure | None:
+        """Convert a wire row; ``None`` for one that has no address to show it by."""
+        if not isinstance(row, Mapping):
+            return None
+
+        def text(*names: str) -> str:
+            return next((value.strip() for name in names
+                         if isinstance(value := row.get(name), str) and value.strip()), "")
+
+        asset_id, library_ref = text("asset_id"), text("library_ref")
+        if not asset_id or not library_ref:
+            return None
+        page = row.get("page")
+        # The search names a figure's number and document unlike the figure endpoint does.
+        return cls(asset_id=asset_id, library_ref=library_ref, label=text("figure_label", "label"),
+                   caption=text("caption"),
+                   page=page if isinstance(page, (int, str)) and not isinstance(page, bool) else None,
+                   document_key=text("document_key", "source_document_key") or None,
+                   source_identity=text("source_identity") or None, book_title=text("book_title"),
+                   bib=BridgeSource._clean_bib(row.get("bib")))
+
+
 class BridgeSourceFormatter:
     """Render endpoint sources in the source-discipline wire format."""
 
@@ -389,6 +434,7 @@ class BridgeOutcome:
     notes: list[str] = field(default_factory=list)
     request_outcomes: list[tuple[str, str]] = field(default_factory=list)
     unavailable: bool = False
+    figures: list[BridgeFigure] = field(default_factory=list)
 
     @property
     def no_more(self) -> bool:
@@ -574,8 +620,9 @@ class BridgeRetrievalFlow:
                     notes.append("部分检索不可用:" + str(response.get("reason_code") or "unknown"))
                 elif status in {"weak", "no_results"}:
                     notes.append(f"部分检索{status}:{response.get('reason_code') or 'unknown'}")
+        figures = [figure for r in responses for figure in r.get("figures") or ()]
         return {**lead, "sources": rows, "notes": notes, "requested_top_k": limit,
-                "returned_count": len(rows)}
+                "returned_count": len(rows), "figures": figures}
 
     async def _search_one(self, **kwargs: Any) -> Mapping[str, Any]:
         # An explicitly supplied deadline belongs to the whole turn. Without one, bound
@@ -689,7 +736,8 @@ class BridgeRetrievalFlow:
     REQUEST_FORMING_INTENT_ID = "request_forming"
 
     async def retrieve_requests(
-        self, requests: Sequence[Any], *, given_ids: Sequence[str] = ()
+        self, requests: Sequence[Any], *, given_ids: Sequence[str] = (),
+        given_assets: Sequence[str] = ()
     ) -> BridgeOutcome:
         """One ``dt.retrieval_search.v5`` search per formed request, in parallel, merged by ``chunk_id``.
 
@@ -701,8 +749,8 @@ class BridgeRetrievalFlow:
         A request for what the student sent (``material_kind``) carries no criteria: they describe
         references only.
         ``given_ids`` are the chunk ids of what the turn already has; they are left out of the answer.
-        ``exclude_asset_ids`` is not sent: nothing reads the ``figures`` of a response, so no figure
-        has been given, and leaving one out would lose it.
+        ``given_assets`` are the figures it already has, left out in the same way; only a search for
+        a reference returns any.
         No requests means no search and an empty outcome.
         A contract-incompatibility error propagates; any other failure of one search is
         recorded in the note and the others still count; only when every search fails is the
@@ -713,7 +761,9 @@ class BridgeRetrievalFlow:
             held["exclude_chunk_ids"] = tuple(dict.fromkeys(given_ids))
         pairs = [(str(r.content or "")[:800],
                   tuple(dict.fromkeys(r.criteria.content_types)) if r.material_kind == "reference" else (),
-                  {"material_kind": r.material_kind, **self._wire_extras(r), **held})
+                  {"material_kind": r.material_kind, **self._wire_extras(r), **held,
+                   **({"exclude_asset_ids": tuple(given_assets)}
+                      if given_assets and r.material_kind == "reference" else {})})
                  for r in requests]
         if not pairs:
             # No search ran, so there is no failure to note.
@@ -843,6 +893,7 @@ class BridgeRetrievalFlow:
             notes=list(dict.fromkeys(n for o in all_outcomes for n in o.notes)),
             request_outcomes=[r for o in all_outcomes for r in o.request_outcomes],
             unavailable=aggregate_unavailable,
+            figures=_distinct_figures(f for o in outcomes for f in o.figures),
         )
 
     @staticmethod
@@ -930,6 +981,8 @@ class BridgeRetrievalFlow:
             request_outcomes=[(outcome, reason_code)],
             unavailable=outcome == "unavailable",
             error_code=reason_code if outcome == "unavailable" else None,
+            figures=[] if outcome == "unavailable" else _distinct_figures(
+                BridgeFigure.from_row(row) for row in response.get("figures") or ()),
         )
 
     @staticmethod
@@ -966,8 +1019,17 @@ class BridgeRetrievalFlow:
         return " | ".join(parts)
 
 
+def _distinct_figures(figures: Iterable[BridgeFigure | None]) -> list[BridgeFigure]:
+    """One entry per image, the first one; rows without an address are left out."""
+    found: dict[str, BridgeFigure] = {}
+    for figure in figures:
+        if figure is not None:
+            found.setdefault(figure.asset_id, figure)
+    return list(found.values())
+
+
 def record_search_state(contract: Any, outcome: "BridgeOutcome") -> None:
-    """Keep what the search could not look at, and whether it has anything more, for the planner."""
+    """Keep for the planner what the search could not look at, whether it has anything more, and its figures."""
     if not isinstance(contract, dict):
         return
     limits = search_limits(getattr(outcome, "notes", None))
@@ -980,11 +1042,13 @@ def record_search_state(contract: Any, outcome: "BridgeOutcome") -> None:
             "so_far" if search_incomplete(getattr(outcome, "notes", None)) else "for_the_turn")
     else:
         contract.pop("_no_more_sources", None)
+    contract["_retrieval_figures"] = tuple(getattr(outcome, "figures", None) or ())
 
 
 __all__ = [
     "DEGRADED_NOTE",
     "WEB_UNVERIFIED_NOTE",
+    "BridgeFigure",
     "BridgeOutcome",
     "BridgeRetrievalFlow",
     "BridgeSource",

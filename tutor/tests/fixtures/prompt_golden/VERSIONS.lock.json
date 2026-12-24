@@ -20,8 +20,8 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "7a4500c07a26dfeae6766a9df3037e6aaacda0907cd4776dda4b279025339035",
-    "version": 40
+    "sha256": "33aab08ee2c653f4275550cf3011b3754811672a26cb5fddb953c52abe809ab7",
+    "version": 41
   },
   "dialogue/planner/runtime/course_points": {
     "sha256": "374e34264a76d9dbc13af0f72b875a2f7a9fd9c6a35b7de8359a35a7fd61ef69",
@@ -152,8 +152,8 @@
     "version": 7
   },
   "dialogue/writer/core": {
-    "sha256": "2ddb3a640f135a0a4c292ba8d40fdb25ee1dce9784e642df50ba6c7345b036eb",
-    "version": 23
+    "sha256": "1400ff6e4dbba5e683289621406317ad50ac18948df7f6a2e1a22b02786c1dce",
+    "version": 24
   },
   "dialogue/writer/runtime/notation_context": {
     "sha256": "9733c1d4c3c7698f0835b7d9145b419da0e6651e86644443cccb57900ff35284",

@@ -7,7 +7,7 @@ import {
   preparePresentation,
 } from '@/lib/presentation/parse'
 import { PRESENTATION_DEMO } from '@/lib/presentation/demo'
-import type { PresentationNode } from '@/lib/presentation/types'
+import { nodeText, type PresentationNode } from '@/lib/presentation/types'
 import { INLINE_CODE_DIRECTIVE_CASE, TABLE_PIPE_CASES } from './presentation-review-cases'
 import { renderPresentationMath } from '@/lib/presentation/math'
 
@@ -126,6 +126,33 @@ c &= d
     const input = String.raw`参考 \[1\] 的结论。`
     expect(preparePresentation(input)).toBe(input)
     expect(nodes(parsePresentation(preparePresentation(input)), 'math')).toEqual([])
+  })
+
+  it.each([
+    [String.raw`区间 $\lbrack0,1)$ 与 $(0,a\rbrack$ 上`, ['区间 ', String.raw`\lbrack0,1)`, ' 与 ', String.raw`(0,a\rbrack`, ' 上']],
+    [String.raw`序列 $x[n]$，采样 x\[0\]`, ['序列 ', 'x[n]', '，采样 x[0]']],
+    [String.raw`比值 A\:B，北京\:科学，12\:30`, ['比值 A:B，北京:科学，12:30']],
+  ])('reads the whole caption of a book figure: %s', (label, expected) => {
+    const input = `前文。\n\n::figure[${label}]{n="1" label="图 1" src="/api/a" source="1" note="（资料来源：文献[1]）"}\n\n后文。`
+    const tree = parsePresentation(preparePresentation(input, 'zh'))
+    expect(tree.children?.map(node => node.type)).toEqual(['paragraph', 'leafDirective', 'paragraph'])
+    const figure = tree.children![1]
+    expect(figure.attributes).toMatchObject({ n: '1', label: '图 1', src: '/api/a', source: '1' })
+    expect(figure.children?.map(node => node.value)).toEqual(expected)
+    for (const formula of nodes(figure, 'inlineMath')) {
+      const html = renderPresentationMath(formula.value!)
+      expect(html).toContain('katex')
+      expect(html).not.toContain('katex-error')
+    }
+  })
+
+  it('shows the web address of a reference as it is', () => {
+    const urls = ['https://doi.org/10.1000/a:b', 'http://a.test:80/x', 'https://a.test/b_c', 'https://zh.a.test/File:X_y']
+    for (const url of urls) {
+      const tree = parsePresentation(preparePresentation(`::ref[张三. 北京\\:科学, 2024. ${url}]{n="1"}`, 'zh'))
+      expect(nodeText(tree.children![0])).toBe(`张三. 北京:科学, 2024. ${url}`)
+      expect(nodes(tree, 'link').map(node => nodeText(node))).toEqual([url])
+    }
   })
 
   it('is idempotent for the complete fixture', () => {
