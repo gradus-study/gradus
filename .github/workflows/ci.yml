@@ -91,9 +91,12 @@ jobs:
       - uses: ./.github/actions/setup-py315t
       - run: pip install -r docs/site/requirements.txt pytest pytest-asyncio
       - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_site_sources.py
-      # The OCR and visualization repositories are private and this token cannot read them, so what the site says
-      # about them is skipped and printed. Once they are public, check them out under repos/ and drop the flag.
-      - run: python docs/site/build.py --workspace . --allow-missing
+      # The site also describes the OCR and visualization repositories and reads their main branch under repos/.
+      - run: |
+          for name in gradus-ocr gradus-viz; do
+            git clone --quiet --depth 1 "https://github.com/gradus-study/$name.git" "repos/$name"
+          done
+          python docs/site/build.py --workspace .
       # Here because this job runs for every change: a document can lose its notice as easily as code can. The
       # checkout holds one commit, so the upstream release is fetched by its tag (about 7 MB); without it the
       # check fails.
