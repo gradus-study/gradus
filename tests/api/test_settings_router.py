@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import contextlib
@@ -6,6 +7,7 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import pytest
 
 from deeptutor.api.routers import settings as settings_router
@@ -33,6 +35,31 @@ def test_load_ui_settings_migrates_legacy_language_to_response_language(
 
     assert settings["language"] == "zh"
     assert settings["response_language"] == "zh"
+
+
+def test_load_ui_settings_uses_accept_language_only_when_account_is_unset(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    settings_file = tmp_path / "interface.json"
+    settings_file.write_text('{"theme": "dark"}', encoding="utf-8")
+    monkeypatch.setattr(settings_router, "_settings_file", lambda: settings_file)
+
+    locale_defaults = settings_router.load_ui_settings(accept_language="zh-TW")
+
+    assert locale_defaults["theme"] == "dark"
+    assert locale_defaults["language"] == "zh"
+    assert locale_defaults["response_language"] == "zh"
+    assert settings_router.language_preference_configured() is False
+
+    settings_file.write_text(
+        '{"language": "en", "response_language": "ja"}',
+        encoding="utf-8",
+    )
+    saved = settings_router.load_ui_settings(accept_language="zh-TW")
+
+    assert saved["language"] == "en"
+    assert saved["response_language"] == "ja"
+    assert settings_router.language_preference_configured() is True
 
 
 def test_both_readers_of_interface_json_agree_on_a_legacy_file(
@@ -76,7 +103,7 @@ async def test_ui_languages_are_persisted_independently(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("language", ["fr", "uk", "pl", "pt", "vi", "ja", "tr"])
+@pytest.mark.parametrize("language", ["en", "zh", "ja"])
 async def test_ui_settings_persist_supported_languages_independently(
     monkeypatch: pytest.MonkeyPatch, tmp_path, language: str
 ) -> None:
@@ -136,7 +163,7 @@ async def test_ui_accepts_extended_response_languages(
 
 
 @pytest.mark.asyncio
-async def test_changing_ui_language_to_vietnamese_keeps_an_existing_response_preference(
+async def test_changing_ui_language_to_chinese_keeps_an_existing_response_preference(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     settings_file = tmp_path / "interface.json"
@@ -146,23 +173,23 @@ async def test_changing_ui_language_to_vietnamese_keeps_an_existing_response_pre
         settings_router.UISettingsUpdate(language="en", response_language="ja")
     )
     response = await settings_router.update_ui_settings(
-        settings_router.UISettingsUpdate(language="vi")
+        settings_router.UISettingsUpdate(language="zh")
     )
 
-    assert response["language"] == "vi"
+    assert response["language"] == "zh"
     assert response["response_language"] == "ja"
 
     response = await settings_router.update_ui_settings(
-        settings_router.UISettingsUpdate(response_language="vi")
+        settings_router.UISettingsUpdate(response_language="zh")
     )
-    assert response["language"] == "vi"
-    assert response["response_language"] == "vi"
+    assert response["language"] == "zh"
+    assert response["response_language"] == "zh"
 
     response = await settings_router.update_ui_settings(
         settings_router.UISettingsUpdate(language="en")
     )
     assert response["language"] == "en"
-    assert response["response_language"] == "vi"
+    assert response["response_language"] == "zh"
 
 
 class _FakeEmbeddingAdapter:
@@ -425,8 +452,10 @@ async def test_chat_attachment_settings_roundtrip(
     monkeypatch.setattr(settings_router, "get_runtime_settings_service", lambda: service)
 
     initial = await settings_router.get_chat_attachment_settings()
-    assert initial["settings"]["max_file_mb"] == 20
-    assert initial["effective"]["max_file_bytes"] == 20 * 1024 * 1024
+    assert initial["settings"]["max_file_mb"] == 80
+    assert initial["settings"]["max_total_mb"] == 100
+    assert initial["effective"]["max_file_bytes"] == 80 * 1024 * 1024
+    assert initial["effective"]["max_total_bytes"] == 100 * 1024 * 1024
 
     payload = settings_router.ChatAttachmentSettingsUpdate(
         max_file_mb=100,
@@ -439,261 +468,10 @@ async def test_chat_attachment_settings_roundtrip(
     assert response["settings"]["max_file_mb"] == 100
     assert response["settings"]["max_total_mb"] == 200
     assert response["effective"]["max_total_bytes"] == 200 * 1024 * 1024
-    # WS frame ceiling covers the base64-inflated total.
-    assert response["effective"]["ws_max_size"] > (200 * 1024 * 1024 * 4) // 3
     # Other system.json keys survive the partial update.
     stored = service.load_system(include_process_overrides=False)
     assert stored["backend_port"] == 8001
     assert stored["chat_attachment_max_chars_per_doc"] == 400_000
-
-
-@pytest.mark.asyncio
-async def test_chat_starter_settings_keep_ask_hint_when_omitted(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    from deeptutor.services.settings import starter_settings
-
-    monkeypatch.setattr(
-        starter_settings,
-        "get_path_service",
-        lambda: SimpleNamespace(get_settings_file=lambda name: tmp_path / f"{name}.json"),
-    )
-
-    initial = await settings_router.get_chat_starter_settings()
-    assert initial["settings"]["ask_hint_enabled"] is True
-
-    turned_off = await settings_router.update_chat_starter_settings(
-        settings_router.ChatStarterSettingsUpdate(trace_count=20, ask_hint_enabled=False)
-    )
-    assert turned_off["settings"]["ask_hint_enabled"] is False
-
-    # A client that predates the switch only sends trace_count.
-    legacy = await settings_router.update_chat_starter_settings(
-        settings_router.ChatStarterSettingsUpdate(trace_count=30)
-    )
-    assert legacy["settings"] == {"version": 1, "trace_count": 30, "ask_hint_enabled": False}
-
-
-@pytest.mark.asyncio
-async def test_mineru_settings_roundtrip_redacts_token(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    monkeypatch.setattr(settings_router, "get_runtime_settings_service", lambda: service)
-
-    payload = settings_router.MinerUSettingsUpdate(
-        mode="cloud",
-        api_base_url="https://mineru.net/",
-        api_token="secret-token",
-        model_version="vlm",
-    )
-    response = await settings_router.update_mineru_settings(payload)
-
-    # The raw token never leaves the backend; only a boolean flag does.
-    assert response["api_token_set"] is True
-    assert "api_token" not in response["settings"]
-    assert response["settings"]["mode"] == "cloud"
-    assert response["settings"]["api_base_url"] == "https://mineru.net"
-    assert response["settings"]["model_version"] == "vlm"
-    # Persisted on disk under the canonical key.
-    assert service.load_mineru()["api_token"] == "secret-token"
-
-
-@pytest.mark.asyncio
-async def test_mineru_settings_accept_token_array(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    monkeypatch.setattr(settings_router, "get_runtime_settings_service", lambda: service)
-
-    response = await settings_router.update_mineru_settings(
-        settings_router.MinerUSettingsUpdate(
-            mode="cloud",
-            api_token=[" token-a ", "token-b"],
-        )
-    )
-
-    assert response["api_token_set"] is True
-    assert "api_token" not in response["settings"]
-    assert service.load_mineru()["api_token"] == ["token-a", "token-b"]
-
-
-@pytest.mark.asyncio
-async def test_mineru_token_tristate_keep_then_clear(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    monkeypatch.setattr(settings_router, "get_runtime_settings_service", lambda: service)
-    service.save_mineru({"mode": "cloud", "api_token": "keep-me"})
-
-    # api_token=None → keep the stored token.
-    await settings_router.update_mineru_settings(
-        settings_router.MinerUSettingsUpdate(mode="cloud", api_token=None)
-    )
-    assert service.load_mineru()["api_token"] == "keep-me"
-
-    # api_token="" → explicitly clear it.
-    await settings_router.update_mineru_settings(
-        settings_router.MinerUSettingsUpdate(mode="cloud", api_token="")
-    )
-    assert service.load_mineru()["api_token"] == ""
-
-
-@pytest.mark.asyncio
-async def test_mineru_test_connection_reports_missing_token(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    monkeypatch.setattr(settings_router, "get_runtime_settings_service", lambda: service)
-
-    result = await settings_router.test_mineru_connection(
-        settings_router.MinerUSettingsUpdate(mode="cloud", api_token="")
-    )
-    assert result["ok"] is False
-    assert "token" in result["message"].lower()
-
-
-@pytest.mark.asyncio
-async def test_mineru_payload_includes_local_cli_probe(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    from deeptutor.services.parsing.engines.mineru import backend as mineru_backend
-
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    monkeypatch.setattr(settings_router, "get_runtime_settings_service", lambda: service)
-    monkeypatch.setattr(
-        mineru_backend,
-        "local_cli_probe",
-        lambda *a: {"found": True, "command": "mineru", "path": "/env/bin/mineru"},
-    )
-
-    payload = await settings_router.get_mineru_settings()
-    assert payload["local_cli"] == {
-        "found": True,
-        "command": "mineru",
-        "path": "/env/bin/mineru",
-    }
-
-
-@pytest.mark.asyncio
-async def test_mineru_test_connection_local_mode(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
-    from deeptutor.services.parsing.engines.mineru import backend as mineru_backend
-
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    monkeypatch.setattr(settings_router, "get_runtime_settings_service", lambda: service)
-
-    # CLI present → ok with version detail.
-    monkeypatch.setattr(
-        mineru_backend,
-        "local_cli_probe",
-        lambda *a: {"found": True, "command": "mineru", "path": "/env/bin/mineru"},
-    )
-    monkeypatch.setattr(mineru_backend, "local_cli_version", lambda cmd: "mineru, version 3.4.5")
-    result = await settings_router.test_mineru_connection(
-        settings_router.MinerUSettingsUpdate(mode="local")
-    )
-    assert result["ok"] is True
-    assert "3.4.5" in result["message"]
-
-    # An old CLI is present but cannot provide the current format/API surface.
-    monkeypatch.setattr(mineru_backend, "local_cli_version", lambda cmd: "mineru, version 2.5.0")
-    result = await settings_router.test_mineru_connection(
-        settings_router.MinerUSettingsUpdate(mode="local")
-    )
-    assert result["ok"] is False
-    assert "3.4.5" in result["message"]
-
-    # CLI absent → actionable failure message.
-    monkeypatch.setattr(
-        mineru_backend, "local_cli_probe", lambda *a: {"found": False, "command": "", "path": ""}
-    )
-    result = await settings_router.test_mineru_connection(
-        settings_router.MinerUSettingsUpdate(mode="local")
-    )
-    assert result["ok"] is False
-    assert "not found" in result["message"].lower()
-
-    # Bad configured path → message points at the path, not at PATH install.
-    monkeypatch.setattr(
-        mineru_backend,
-        "local_cli_probe",
-        lambda *a: {"found": False, "command": "", "path": "/bad/mineru", "source": "configured"},
-    )
-    result = await settings_router.test_mineru_connection(
-        settings_router.MinerUSettingsUpdate(mode="local", local_cli_path="/bad/mineru")
-    )
-    assert result["ok"] is False
-    assert "/bad/mineru" in result["message"]
-
-
-@pytest.mark.asyncio
-async def test_mineru_models_download_start_requires_downloader(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from deeptutor.services.parsing.engines.mineru import models as mineru_models
-
-    monkeypatch.setattr(
-        mineru_models, "resolve_models_downloader", lambda p: {"found": False, "path": ""}
-    )
-    result = await settings_router.start_mineru_models_download(
-        settings_router.MinerUModelDownloadPayload()
-    )
-    assert result["ok"] is False
-    assert "not found" in result["message"].lower()
-
-    # Configured CLI without a sibling downloader → message names the path.
-    monkeypatch.setattr(
-        mineru_models,
-        "resolve_models_downloader",
-        lambda p: {"found": False, "path": "/env/bin/mineru-models-download"},
-    )
-    result = await settings_router.start_mineru_models_download(
-        settings_router.MinerUModelDownloadPayload(local_cli_path="/env/bin/mineru")
-    )
-    assert result["ok"] is False
-    assert "/env/bin/mineru-models-download" in result["message"]
-
-
-@pytest.mark.asyncio
-async def test_mineru_models_download_start_and_status_passthrough(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from deeptutor.services.parsing.engines.mineru import models as mineru_models
-
-    calls: dict[str, object] = {}
-
-    class _FakeManager:
-        def start(self, **kwargs):
-            calls.update(kwargs)
-            return {"ok": True, "message": ""}
-
-        def status(self, cursor=0):
-            return {"state": "running", "lines": ["l1"], "next_cursor": 1, "message": ""}
-
-        def cancel(self):
-            return {"ok": True, "message": ""}
-
-    monkeypatch.setattr(
-        mineru_models,
-        "resolve_models_downloader",
-        lambda p: {"found": True, "path": "/env/bin/mineru-models-download"},
-    )
-    monkeypatch.setattr(mineru_models, "get_model_download_manager", lambda: _FakeManager())
-
-    result = await settings_router.start_mineru_models_download(
-        settings_router.MinerUModelDownloadPayload(
-            model_type="all", source="modelscope", endpoint="https://hf-mirror.com"
-        )
-    )
-    assert result["ok"] is True
-    assert calls["downloader"] == "/env/bin/mineru-models-download"
-    assert calls["model_type"] == "all"
-    assert calls["source"] == "modelscope"
-
-    status = await settings_router.mineru_models_download_status(cursor=0)
-    assert status["lines"] == ["l1"]
-    cancel = await settings_router.cancel_mineru_models_download()
-    assert cancel["ok"] is True
 
 
 def test_embedding_provider_choices_use_full_endpoint_urls() -> None:
@@ -705,9 +483,9 @@ def test_embedding_provider_choices_use_full_endpoint_urls() -> None:
     assert "custom_openai_sdk" not in embedding
 
 
-def test_media_and_voice_provider_choices_include_dashscope() -> None:
+def test_voice_provider_choices_include_dashscope() -> None:
     choices = settings_router._provider_choices()
-    services = ("tts", "stt", "imagegen", "videogen")
+    services = ("tts", "stt")
     dashscope = {
         service: {item["value"]: item for item in choices[service]}["dashscope"]
         for service in services
@@ -722,8 +500,6 @@ def test_media_and_voice_provider_choices_include_dashscope() -> None:
     # Voice IDs are selected explicitly from provider discovery or entered by the user.
     assert dashscope["tts"]["default_voice"] == ""
     assert dashscope["stt"]["default_model"] == "paraformer-realtime-v2"
-    assert dashscope["imagegen"]["default_model"] == "wanx2.1-t2i-turbo"
-    assert dashscope["videogen"]["default_model"] == "wanx2.1-t2v-turbo"
 
 
 def test_llm_provider_choices_include_atlascloud() -> None:
@@ -921,59 +697,14 @@ async def test_update_catalog_invalidates_runtime_caches(monkeypatch: pytest.Mon
     assert new_embedding_client.config.base_url == "https://new-embedding.example/v1/embeddings"
 
 
-@pytest.mark.asyncio
-async def test_apply_catalog_invalidates_runtime_caches(monkeypatch: pytest.MonkeyPatch) -> None:
-    initial_catalog = _build_catalog(
-        llm_model="gpt-before-apply",
-        llm_base_url="https://before-apply-llm.example/v1",
-        llm_api_key="before-apply-llm-key",
-        embedding_model="text-embedding-before-apply",
-        embedding_base_url="https://before-apply-embedding.example/v1/embeddings",
-        embedding_api_key="before-apply-embedding-key",
-    )
-    applied_catalog = _build_catalog(
-        llm_model="gpt-after-apply",
-        llm_base_url="https://after-apply-llm.example/v1",
-        llm_api_key="after-apply-llm-key",
-        embedding_model="text-embedding-after-apply",
-        embedding_base_url="https://after-apply-embedding.example/v1/embeddings",
-        embedding_api_key="after-apply-embedding-key",
-    )
-    service = _FakeCatalogService(initial_catalog)
-    _patch_runtime(monkeypatch, service)
-
-    llm_config_module.get_llm_config()
-    old_llm_client = llm_client_module.get_llm_client()
-    old_embedding_client = embedding_client_module.get_embedding_client()
-
-    response = await settings_router.apply_catalog(
-        settings_router.CatalogPayload(catalog=applied_catalog)
-    )
-
-    new_llm_config = llm_config_module.get_llm_config()
-    new_llm_client = llm_client_module.get_llm_client()
-    new_embedding_client = embedding_client_module.get_embedding_client()
-
-    assert response["catalog"] == settings_router.redact_catalog_secrets(applied_catalog)
-    assert service.load() == applied_catalog
-    assert response["runtime"]["catalog_path"]
-    assert new_llm_config.model == "gpt-after-apply"
-    assert new_llm_client is not old_llm_client
-    assert new_llm_client.config.base_url == "https://after-apply-llm.example/v1"
-    assert new_embedding_client is not old_embedding_client
-    assert new_embedding_client.config.model == "text-embedding-after-apply"
-
-
-@pytest.mark.parametrize("endpoint", ["apply", "catalog"])
-def test_denied_catalog_replace_retains_settings_draft_and_runtime(
-    tmp_path, monkeypatch: pytest.MonkeyPatch, endpoint: str
+def test_denied_catalog_replace_retains_runtime(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """#1984: a denied atomic save returns useful HTTP feedback without losing edits."""
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from deeptutor.services.config import model_catalog
-    from deeptutor.services.config.settings_draft import SettingsDraftService
 
     service = model_catalog.ModelCatalogService(tmp_path / "model_catalog.json")
     current = service.save(
@@ -988,12 +719,8 @@ def test_denied_catalog_replace_retains_settings_draft_and_runtime(
     )
     proposed = deepcopy(current)
     proposed["services"]["llm"]["profiles"][0]["name"] = "Unapplied change"
-    draft = SettingsDraftService(tmp_path / "settings_draft.json")
-    draft.save({"catalog": proposed})
     saved_bytes = service.path.read_bytes()
-    saved_draft = draft.load()
     monkeypatch.setattr(settings_router, "get_model_catalog_service", lambda: service)
-    monkeypatch.setattr(settings_router, "get_settings_draft_service", lambda: draft)
     monkeypatch.setattr(settings_router, "_require_settings_admin", lambda: None)
     resets = []
     monkeypatch.setattr(llm_client_module, "reset_llm_client", lambda: resets.append("llm"))
@@ -1011,64 +738,21 @@ def test_denied_catalog_replace_retains_settings_draft_and_runtime(
     app = FastAPI()
     app.include_router(settings_router.router, prefix="/api/settings")
     client = TestClient(app, raise_server_exceptions=False)
-    response = (
-        client.post("/api/settings/apply")
-        if endpoint == "apply"
-        else client.put("/api/settings/catalog", json={"catalog": proposed})
-    )
+    response = client.put("/api/settings/catalog", json={"catalog": proposed})
 
     assert response.status_code == 503
     assert "service account" in response.json()["detail"]
     assert "private diagnostic" not in response.text
     assert str(tmp_path) not in response.text
     assert service.path.read_bytes() == saved_bytes
-    assert draft.load() == saved_draft
     assert resets == []
     assert not list(tmp_path.glob(".model_catalog.json.*.tmp"))
 
-    # The retained draft remains applicable after the external denial is removed.
+    # Retrying after the external denial is removed succeeds.
     monkeypatch.setattr(model_catalog.os, "replace", original_replace)
-    assert client.post("/api/settings/apply").status_code == 200
+    assert client.put("/api/settings/catalog", json={"catalog": proposed}).status_code == 200
     assert service.load()["services"]["llm"]["profiles"][0]["name"] == "Unapplied change"
     assert resets == ["llm", "embedding"]
-
-
-@pytest.mark.asyncio
-async def test_reapplying_an_unchanged_catalog_keeps_the_runtime_clients(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An apply that changes nothing must not reset the shared clients.
-
-    The clients are process-wide singletons; resetting them flips the client
-    out from under any turn that is mid-call and hangs that turn in the
-    provider retry ladder. A settings visit that re-applies the same
-    configuration — the shape a cold-start first message keeps meeting
-    (#1421) — has nothing to invalidate.
-    """
-    catalog = _build_catalog(
-        llm_model="gpt-same",
-        llm_base_url="https://same-llm.example/v1",
-        llm_api_key="same-llm-key",
-        embedding_model="text-embedding-same",
-        embedding_base_url="https://same-embedding.example/v1/embeddings",
-        embedding_api_key="same-embedding-key",
-    )
-    service = _FakeCatalogService(catalog)
-    _patch_runtime(monkeypatch, service)
-
-    llm_config_module.get_llm_config()
-    old_llm_client = llm_client_module.get_llm_client()
-    old_embedding_client = embedding_client_module.get_embedding_client()
-
-    response = await settings_router.apply_catalog(settings_router.CatalogPayload(catalog=catalog))
-
-    new_llm_client = llm_client_module.get_llm_client()
-    new_embedding_client = embedding_client_module.get_embedding_client()
-
-    assert response["catalog"] == settings_router.redact_catalog_secrets(catalog)
-    assert new_llm_client is old_llm_client
-    assert new_embedding_client is old_embedding_client
-    assert new_llm_client.config.model == "gpt-same"
 
 
 @pytest.mark.asyncio
@@ -1129,7 +813,7 @@ async def test_finishing_the_tour_without_edits_keeps_the_runtime_clients(
 
 @pytest.mark.asyncio
 async def test_reapplying_one_unchanged_service_keeps_the_runtime_clients(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Applying a single service that already holds that value resets nothing."""
     catalog = _build_catalog(
@@ -1140,12 +824,8 @@ async def test_reapplying_one_unchanged_service_keeps_the_runtime_clients(
         embedding_base_url="https://service-embedding.example/v1/embeddings",
         embedding_api_key="service-embedding-key",
     )
-    from deeptutor.services.config.settings_draft import SettingsDraftService
-
     service = _FakeCatalogService(catalog)
     _patch_runtime(monkeypatch, service)
-    draft_service = SettingsDraftService(tmp_path / "settings_draft.json")
-    monkeypatch.setattr(settings_router, "get_settings_draft_service", lambda: draft_service)
 
     old_llm_client = llm_client_module.get_llm_client()
     old_embedding_client = embedding_client_module.get_embedding_client()
@@ -1159,11 +839,9 @@ async def test_reapplying_one_unchanged_service_keeps_the_runtime_clients(
 
 
 @pytest.mark.asyncio
-async def test_apply_catalog_service_only_promotes_the_selected_service_and_updates_saved_draft(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
+async def test_apply_catalog_service_only_updates_the_selected_service(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from deeptutor.services.config.settings_draft import SettingsDraftService
-
     live = _build_catalog(
         llm_model="gpt-live",
         llm_base_url="https://llm.example/v1",
@@ -1188,34 +866,22 @@ async def test_apply_catalog_service_only_promotes_the_selected_service_and_upda
             }
         ],
     }
-    draft = deepcopy(live)
-    draft["services"]["stt"]["profiles"][0]["base_url"] = "https://new-stt.example/v1"
-    draft["services"]["stt"]["profiles"][0]["api_key"] = "new-stt-key"
-    draft["services"]["llm"]["profiles"][0]["name"] = "Unapplied LLM edit"
+    updated_stt = deepcopy(live["services"]["stt"])
+    updated_stt["profiles"][0]["base_url"] = "https://new-stt.example/v1"
+    updated_stt["profiles"][0]["api_key"] = "new-stt-key"
 
     catalog_service = _FakeCatalogService(live)
-    draft_service = SettingsDraftService(tmp_path / "settings_draft.json")
-    draft_service.save({"catalog": draft, "extensions": {"network": {"backend_port": 9000}}})
     monkeypatch.setattr(settings_router, "get_model_catalog_service", lambda: catalog_service)
-    monkeypatch.setattr(settings_router, "get_settings_draft_service", lambda: draft_service)
     monkeypatch.setattr(settings_router, "_runtime_catalog_write", contextlib.nullcontext)
 
     response = await settings_router.apply_catalog_service(
-        settings_router.CatalogServicePayload(service="stt", config=draft["services"]["stt"])
+        settings_router.CatalogServicePayload(service="stt", config=updated_stt)
     )
 
     applied = catalog_service.load()
     assert applied["services"]["stt"]["profiles"][0]["base_url"] == ("https://new-stt.example/v1")
     assert applied["services"]["stt"]["profiles"][0]["api_key"] == "new-stt-key"
     assert applied["services"]["llm"]["profiles"][0]["name"] == ("Default LLM Endpoint")
-
-    remaining_draft = draft_service.load()
-    assert remaining_draft["catalog"]["services"]["stt"] == applied["services"]["stt"]
-    assert remaining_draft["catalog"]["services"]["llm"]["profiles"][0]["name"] == (
-        "Unapplied LLM edit"
-    )
-    assert remaining_draft["extensions"] == {"network": {"backend_port": 9000}}
-    assert response["draft"] is not None
     assert response["catalog"]["services"]["stt"]["profiles"][0]["api_key"] == (
         settings_router.CATALOG_SECRET_MASK
     )
@@ -1248,7 +914,6 @@ async def test_update_catalog_restores_masked_secrets(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["save", "apply"])
 @pytest.mark.parametrize(
     ("supported", "requested", "expected"),
     [
@@ -1259,7 +924,6 @@ async def test_update_catalog_restores_masked_secrets(monkeypatch: pytest.Monkey
 )
 async def test_catalog_writes_preserve_current_managed_codex_metadata(
     monkeypatch: pytest.MonkeyPatch,
-    operation: str,
     supported: list[str],
     requested: str | None,
     expected: str | None,
@@ -1295,10 +959,7 @@ async def test_catalog_writes_preserve_current_managed_codex_metadata(
         stale_model.pop("reasoning_effort", None)
     payload = settings_router.CatalogPayload(catalog=stale_draft)
 
-    if operation == "save":
-        await settings_router.update_catalog(payload)
-    else:
-        await settings_router.apply_catalog(payload)
+    await settings_router.update_catalog(payload)
 
     stored = service.load()
     stored_model = stored["services"]["llm"]["profiles"][1]["models"][0]
@@ -1309,7 +970,6 @@ async def test_catalog_writes_preserve_current_managed_codex_metadata(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["save", "apply"])
 @pytest.mark.parametrize(
     ("current_binding", "proposed_binding"),
     [
@@ -1319,7 +979,6 @@ async def test_catalog_writes_preserve_current_managed_codex_metadata(
 )
 async def test_catalog_write_rejects_unbound_or_cross_account_codex_reasoning_changes(
     monkeypatch: pytest.MonkeyPatch,
-    operation: str,
     current_binding: str | None,
     proposed_binding: str | None,
 ) -> None:
@@ -1350,10 +1009,7 @@ async def test_catalog_write_rejects_unbound_or_cross_account_codex_reasoning_ch
     stale_profile["models"][0]["reasoning_effort"] = "high"
     payload = settings_router.CatalogPayload(catalog=stale_draft)
 
-    if operation == "save":
-        await settings_router.update_catalog(payload)
-    else:
-        await settings_router.apply_catalog(payload)
+    await settings_router.update_catalog(payload)
 
     stored_profile = service.load()["services"]["llm"]["profiles"][1]
     assert stored_profile.get("codex_account_binding") == current_binding
@@ -1396,10 +1052,8 @@ async def test_catalog_write_uses_current_managed_codex_profile_presence(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation", ["save", "apply"])
 async def test_incomplete_catalog_write_preserves_the_current_managed_codex_profile(
     monkeypatch: pytest.MonkeyPatch,
-    operation: str,
 ) -> None:
     current = _build_catalog(
         llm_model="gpt-standard",
@@ -1420,10 +1074,7 @@ async def test_incomplete_catalog_write_preserves_the_current_managed_codex_prof
     monkeypatch.setattr(settings_router, "_runtime_catalog_write", contextlib.nullcontext)
     payload = settings_router.CatalogPayload(catalog={"version": 1})
 
-    if operation == "save":
-        await settings_router.update_catalog(payload)
-    else:
-        await settings_router.apply_catalog(payload)
+    await settings_router.update_catalog(payload)
 
     stored_profiles = service.load()["services"]["llm"]["profiles"]
     assert stored_profiles == [managed_profile]
@@ -1454,6 +1105,30 @@ async def test_enabled_tools_roundtrip(monkeypatch: pytest.MonkeyPatch, tmp_path
     )
     assert response == {"enabled_optional_tools": []}
     assert settings_router.get_enabled_optional_tools() == []
+
+
+def test_load_ui_settings_ignores_retired_generation_tool_flags(monkeypatch, tmp_path):
+    settings_file = tmp_path / "interface.json"
+    settings_file.write_text(
+        '{"enabled_optional_tools":["web_search","imagegen","videogen"]}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_router, "_settings_file", lambda: settings_file)
+
+    assert settings_router.load_ui_settings()["enabled_optional_tools"] == ["web_search"]
+
+
+def test_load_ui_settings_ignores_legacy_memory_tool_flags(monkeypatch, tmp_path):
+    settings_file = tmp_path / "interface.json"
+    settings_file.write_text(
+        '{"enabled_optional_tools":["web_search","read_memory","write_memory"]}',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(settings_router, "_settings_file", lambda: settings_file)
+
+    settings = settings_router.load_ui_settings()
+
+    assert settings["enabled_optional_tools"] == ["web_search"]
 
 
 @pytest.mark.asyncio
@@ -1702,6 +1377,35 @@ async def test_get_ui_settings_returns_persisted_interface_preferences(
     assert response["language"] == "zh"
 
 
+@pytest.mark.asyncio
+async def test_public_ui_response_marks_whether_the_account_chose_a_language(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    settings_file = tmp_path / "interface.json"
+    settings_file.write_text('{"theme": "dark"}', encoding="utf-8")
+    monkeypatch.setattr(settings_router, "_settings_file", lambda: settings_file)
+
+    unconfigured = await settings_router.get_ui_settings(
+        accept_language="zh-TW",
+        payload=object(),
+    )
+
+    assert unconfigured["authenticated"] is True
+    assert unconfigured["language_configured"] is False
+    assert unconfigured["language"] == "zh"
+    assert unconfigured["response_language"] == "zh"
+
+    settings_file.write_text('{"language": "en"}', encoding="utf-8")
+    configured = await settings_router.get_ui_settings(
+        accept_language="zh-TW",
+        payload=object(),
+    )
+
+    assert configured["language_configured"] is True
+    assert configured["language"] == "en"
+    assert configured["response_language"] == "en"
+
+
 def test_codex_provider_choice_is_advertised_as_oauth() -> None:
     llm = {item["value"]: item for item in settings_router._provider_choices()["llm"]}
 
@@ -1882,7 +1586,10 @@ async def test_ui_updates_accept_system_theme(monkeypatch: pytest.MonkeyPatch, t
     assert stored["theme"] == "system"
 
 
-def test_get_ui_settings_is_public_without_auth(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+@pytest.mark.asyncio
+async def test_get_ui_settings_is_public_without_auth(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
     """Auth pages bootstrap the interface language *before* a session exists.
 
     Regression for #760: the app shell fetches GET /api/settings/ui on the
@@ -1890,11 +1597,16 @@ def test_get_ui_settings_is_public_without_auth(monkeypatch: pytest.MonkeyPatch,
     behind the ``_auth`` dependency it returned 401, the bootstrap silently
     bailed out, and the auth pages stayed English even with the persisted
     language set to zh. The read lives on ``public_router`` so it is reachable
-    anonymously (it only exposes non-sensitive UI preferences).
+    anonymously (it only exposes non-sensitive UI preferences). Without a
+    session there is no account preference to apply, so the page follows the
+    request's Accept-Language instead of the admin workspace's saved value.
     """
     from fastapi import FastAPI
-    from fastapi.testclient import TestClient
 
+    from deeptutor.api.routers import auth as auth_router
+
+    # Single-user mode has no anonymous caller; force the multi-user branch the
+    # login/registration pages actually take.
     settings_file = tmp_path / "interface.json"
     monkeypatch.setattr(settings_router, "_settings_file", lambda: settings_file)
     settings_router.save_ui_settings(
@@ -1908,19 +1620,23 @@ def test_get_ui_settings_is_public_without_auth(monkeypatch: pytest.MonkeyPatch,
     app = FastAPI()
     app.include_router(settings_router.public_router, prefix="/api/settings")
 
-    client = TestClient(app)
-    response = client.get("/api/settings/ui")
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/settings/ui", headers={"Accept-Language": "zh-CN"})
 
     assert response.status_code == 200
     payload = response.json()
     assert payload["language"] == "zh"
+    assert payload["response_language"] == "zh"
+    assert payload["authenticated"] is False
+    assert payload["language_configured"] is False
     assert payload["theme"] == "dark"
 
 
-def test_auth_disabled_settings_endpoint_does_not_expose_provider_secrets(
+def test_authenticated_settings_endpoint_does_not_expose_provider_secrets(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Regression for #857: local-admin mode is not a secret-viewing mode."""
+    """Authenticated settings responses redact provider secrets."""
     from fastapi import Depends, FastAPI
     from fastapi.testclient import TestClient
 
@@ -1934,7 +1650,6 @@ def test_auth_disabled_settings_endpoint_does_not_expose_provider_secrets(
         embedding_base_url="https://emb.example/v1/embeddings",
         embedding_api_key="emb-key",
     )
-    monkeypatch.setattr(auth_router, "AUTH_ENABLED", False)
     monkeypatch.setattr(
         settings_router,
         "get_model_catalog_service",
@@ -1948,7 +1663,8 @@ def test_auth_disabled_settings_endpoint_does_not_expose_provider_secrets(
         dependencies=[Depends(auth_router.require_auth)],
     )
 
-    response = TestClient(app).get("/api/settings")
+    from tests.account_fixtures import auth_headers
+    response = TestClient(app, headers=auth_headers()).get("/api/settings")
 
     assert response.status_code == 200
     serialized = response.text
@@ -1957,7 +1673,8 @@ def test_auth_disabled_settings_endpoint_does_not_expose_provider_secrets(
     assert settings_router.CATALOG_SECRET_MASK in serialized
 
 
-def test_public_ui_read_omits_deployment_configuration(
+@pytest.mark.asyncio
+async def test_public_ui_read_omits_deployment_configuration(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     """The anonymous read must not enumerate what the deployment turned on.
@@ -1968,7 +1685,6 @@ def test_public_ui_read_omits_deployment_configuration(
     rest stays behind auth on GET /settings.
     """
     from fastapi import FastAPI
-    from fastapi.testclient import TestClient
 
     settings_file = tmp_path / "interface.json"
     monkeypatch.setattr(settings_router, "_settings_file", lambda: settings_file)
@@ -1984,9 +1700,15 @@ def test_public_ui_read_omits_deployment_configuration(
     app = FastAPI()
     app.include_router(settings_router.public_router, prefix="/api/settings")
 
-    payload = TestClient(app).get("/api/settings/ui").json()
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        payload = (await client.get("/api/settings/ui")).json()
 
-    assert set(payload) == set(settings_router.PRESESSION_UI_FIELDS)
+    assert set(payload) == {
+        *settings_router.PRESESSION_UI_FIELDS,
+        "authenticated",
+        "language_configured",
+    }
     assert "enabled_optional_tools" not in payload
     assert "chat_response_timeout" not in payload
     assert "sidebar_nav_order" not in payload
@@ -2139,7 +1861,11 @@ async def test_learning_display_partial_updates_preserve_legacy_and_unrelated_fi
     assert saved["language"] == "zh"
     assert interface_settings.get_ui_settings()["content_font_scale"] == 150
     public = await settings_router.get_ui_settings()
-    assert set(public) == {"theme", "language", "response_language"}
+    assert set(public) == {
+        *settings_router.PRESESSION_UI_FIELDS,
+        "authenticated",
+        "language_configured",
+    }
 
 
 @pytest.mark.parametrize(
@@ -2182,12 +1908,11 @@ def test_display_read_requires_auth_and_returns_only_display_fields(monkeypatch,
         json.dumps({"content_font_scale": 125, "sidebar_description": "private"})
     )
     monkeypatch.setattr(settings_router, "_settings_file", lambda: settings_file)
-    monkeypatch.setattr(auth_router, "AUTH_ENABLED", True)
     app = FastAPI()
     app.include_router(
         settings_router.router,
         prefix="/api/settings",
-        dependencies=[Depends(auth_router.require_learning_surface)],
+        dependencies=[Depends(auth_router.require_auth)],
     )
     client = TestClient(app)
     assert client.get("/api/settings/display").status_code == 401
@@ -2197,8 +1922,8 @@ def test_display_read_requires_auth_and_returns_only_display_fields(monkeypatch,
         ).status_code
         == 401
     )
-    monkeypatch.setattr(auth_router, "AUTH_ENABLED", False)
-    response = client.get("/api/settings/display")
+    from tests.account_fixtures import auth_headers
+    response = client.get("/api/settings/display", headers=auth_headers())
     assert response.status_code == 200
     assert response.json() == {"content_font_scale": 125, "content_line_spacing": "normal"}
 

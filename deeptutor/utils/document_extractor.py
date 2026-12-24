@@ -1,10 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Document text extraction for chat attachments.
 
 Bytes-in, text-out. Used by the chat turn runtime to inline the text of
 user-dropped files into the ``effective_user_message`` sent to the LLM.
 
 Three format families:
-  * **Binary Office** (.pdf / .docx / .xlsx / .pptx) — parsed with pymupdf /
+  * **Binary Office** (.pdf / .docx / .xlsx / .pptx) — parsed with PDFium /
     python-docx / openpyxl / python-pptx.
   * **EPUB** (.epub) — ZIP of XHTML documents; text is pulled in the OPF
     spine reading order using only the standard library.
@@ -13,15 +14,17 @@ Three format families:
     the chat composer accepts every format the knowledge-base pipeline
     already ingests. Decoded with the same multi-encoding fallback chain.
 
-Design mirrors ``nanobot/nanobot/utils/document.py`` but works on bytes
-instead of file paths so the server never touches disk.
+Design mirrors ``nanobot/nanobot/utils/document.py`` but accepts attachment
+bytes directly.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from hashlib import file_digest
 from html.parser import HTMLParser
 import io
 import logging
@@ -32,6 +35,7 @@ from typing import Any
 from urllib.parse import unquote
 import zipfile
 
+from deeptutor.utils import pdf_backend
 from deeptutor.utils.document_images import (
     EmbeddedImage,
     build_marker,
@@ -50,7 +54,6 @@ logger = logging.getLogger(__name__)
 # names remain overrideable because downstream deployments and tests use
 # ``None`` to force the pure-OOXML fallback.
 _NOT_LOADED = object()
-fitz: Any = _NOT_LOADED
 PdfReader: Any = _NOT_LOADED
 _PypdfNotDecryptedError: Any = _NOT_LOADED
 DocxDocument: Any = _NOT_LOADED
@@ -68,10 +71,20 @@ SUPPORTED_DOC_EXTENSIONS: frozenset[str] = _OFFICE_EXTENSIONS | TEXT_LIKE_EXTENS
 # budgets (the KB text_only engine, tests). The chat turn path resolves the
 # effective values from system.json via ``_current_limits()`` on every call,
 # so the /settings/attachments page applies without a restart.
-MAX_DOC_BYTES = 20 * 1024 * 1024
-MAX_TOTAL_DOC_BYTES = 25 * 1024 * 1024
+MAX_DOC_BYTES = 80 * 1024 * 1024
+MAX_TOTAL_DOC_BYTES = 100 * 1024 * 1024
 MAX_EXTRACTED_CHARS_PER_DOC = 200_000
 MAX_EXTRACTED_CHARS_TOTAL = 150_000
+
+# A chat PDF past this many pages is not read at all: the text and image
+# passes are pure CPU work and a textbook-sized file once pinned the server.
+# OCR of chat attachments uses this limit too; KB indexing keeps its own policy.
+MAX_CHAT_PDF_PAGES = 150
+# Hard wall-clock cap for one turn's attachment extraction, queueing for a
+# worker slot included. Keep the 90 s deadline independent of upload size:
+# larger scans must not tie up a worker slot (shared with KB indexing) for
+# the 10 minutes upstream allows.
+CHAT_EXTRACTION_TIMEOUT_SECONDS = 90.0
 
 # Embedded images harvested from document attachments are emitted as extra
 # image-type records and injected into the LLM request. Per-document caps live
@@ -116,6 +129,24 @@ _EPUB_MAX_MEMBERS = 4096
 _EPUB_MAX_MEMBER_BYTES = 20 * 1024 * 1024
 _EPUB_MAX_TOTAL_UNCOMPRESSED_BYTES = 200 * 1024 * 1024
 _EPUB_MAX_COMPRESSION_RATIO = 200.0
+
+# Word, Excel and PowerPoint files are checked before anything is unpacked. Course files measured
+# for this stay far below: at most 3,000 parts, 3 MB in one text part and 4 MB of text in all.
+# Pictures and videos are already compressed, so an accepted 200 MB upload fits the total.
+_OFFICE_MAX_MEMBERS = 10_000
+_OFFICE_MAX_TEXT_MEMBER_BYTES = 40 * 1024 * 1024
+#: Sheets are read row by row: 60 MB (170,000 rows of 9 columns) needs 194 MB of memory, while
+#: 60 MB of slide text or of very short paragraphs does not fit the reading process.
+_OFFICE_MAX_SHEET_BYTES = 60 * 1024 * 1024
+_OFFICE_MAX_TEXT_BYTES = 100 * 1024 * 1024
+_OFFICE_MAX_TOTAL_BYTES = 300 * 1024 * 1024
+#: Real text parts shrink 5 to 30 times. Small parts are exempt: they are harmless at any ratio.
+_OFFICE_MAX_TEXT_RATIO = 200.0
+_OFFICE_RATIO_MIN_BYTES = 1024 * 1024
+_OFFICE_MEDIA_EXTENSIONS: frozenset[str] = frozenset(
+    ".avi .bmp .emf .fntdata .gif .jpeg .jpg .m4a .m4v .mov .mp3 .mp4 .odttf .png .svg .tif .tiff"
+    " .wav .wdp .webp .wma .wmf .wmv .aac .asf .glb .mkv .mpeg .mpg .webm".split()
+)
 _EPUB_BLOCK_TAGS: frozenset[str] = frozenset(
     {
         "p",
@@ -167,6 +198,18 @@ class EmptyDocumentError(DocumentExtractionError):
 
 class DocumentTooLargeError(DocumentExtractionError):
     pass
+
+
+class DocumentTimeoutError(DocumentExtractionError):
+    pass
+
+
+class DocumentReaderBusyError(DocumentTimeoutError):
+    """Other files used up the time; nothing is known about this one."""
+
+
+class DocumentReaderStoppedError(DocumentExtractionError):
+    """The reading process was killed or never started; the file itself may be fine."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,9 +292,57 @@ def extract_text_from_bytes(
     the same parsers with its larger upload policy while chat keeps the
     stricter per-turn limit.
     """
-    if not data:
+    text, _ = _extract_document(filename, data, max_bytes=max_bytes, max_chars=max_chars)
+    return text
+
+
+def _pypdf_source(source: bytes | Path) -> io.BytesIO | Path:
+    return io.BytesIO(source) if isinstance(source, bytes) else source
+
+
+def _pdf_page_count(source: bytes | Path) -> int | None:
+    """Page count from the PDF page tree, without reading page content."""
+    try:
+        return pdf_backend.page_count(source)
+    except Exception:
+        pass
+    try:
+        from pypdf import PdfReader as reader_type
+
+        return len(reader_type(_pypdf_source(source)).pages)
+    except Exception:
+        return None
+
+
+def _extract_document(
+    filename: str,
+    source: bytes | Path,
+    *,
+    max_bytes: int | None,
+    max_chars: int | None,
+    max_pdf_pages: int | None = None,
+) -> tuple[str, tuple[EmbeddedImage, ...] | None]:
+    data = _load_checked(filename, source, max_bytes)
+    ext = _ext(filename)
+    try:
+        if ext == ".pdf":
+            text, images = _read_pdf(filename, source, max_pdf_pages)
+        else:
+            text, images = _parse_document(ext, filename, data), None
+    except MemoryError as exc:
+        raise _needs_too_much_memory(filename) from exc
+
+    if not text.strip():
+        raise EmptyDocumentError(f"{filename}: no extractable text", filename=filename)
+    return (_truncate(text, max_chars) if max_chars is not None else text), images
+
+
+def _load_checked(filename: str, source: bytes | Path, max_bytes: int | None) -> bytes:
+    """The content after the checks every format passes; for a PDF on disk only its first bytes."""
+    size = source.stat().st_size if isinstance(source, Path) else len(source)
+    if not size:
         raise EmptyDocumentError(f"{filename} is empty", filename=filename)
-    if max_bytes is not None and len(data) > max_bytes:
+    if max_bytes is not None and size > max_bytes:
         raise DocumentTooLargeError(
             f"{filename} exceeds the {max_bytes // (1024 * 1024)} MB per-file limit",
             filename=filename,
@@ -263,11 +354,42 @@ def extract_text_from_bytes(
             f"{filename} has unsupported extension '{ext}'", filename=filename
         )
 
+    if isinstance(source, bytes):
+        data = source
+    elif ext == ".pdf":
+        # The PDF process opens the file itself; a scanned book must not be copied into this one.
+        with source.open("rb") as stream:
+            data = stream.read(len(_PDF_MAGIC))
+    else:
+        source = data = source.read_bytes()
     _check_magic(ext, data, filename)
+    if ext in {".docx", ".xlsx", ".pptx"}:
+        check_office_archive(data, filename)
+    return data
 
-    if ext == ".pdf":
-        text = _extract_pdf(data, filename)
-    elif ext == ".docx":
+
+def _needs_too_much_memory(filename: str) -> DocumentTooLargeError:
+    return DocumentTooLargeError(
+        f"{filename} needs too much memory to read; split it into smaller files",
+        filename=filename,
+    )
+
+
+def _read_pdf(
+    filename: str, source: bytes | Path, max_pages: int | None
+) -> tuple[str, tuple[EmbeddedImage, ...] | None]:
+    if max_pages is not None:
+        pages = _pdf_page_count(source)
+        if pages is not None and pages > max_pages:
+            raise DocumentTooLargeError(
+                f"{filename} has {pages} pages, over the {max_pages}-page limit",
+                filename=filename,
+            )
+    return _extract_pdf(source, filename)
+
+
+def _parse_document(ext: str, filename: str, data: bytes) -> str:
+    if ext == ".docx":
         text = _extract_docx(data, filename)
     elif ext == ".xlsx":
         text = _extract_xlsx(data, filename)
@@ -279,10 +401,54 @@ def extract_text_from_bytes(
         text = _extract_text_like(data, filename)
     else:  # pragma: no cover - guarded above
         raise UnsupportedDocumentError(f"{filename}: unreachable", filename=filename)
+    return text
 
-    if not text.strip():
+
+def extract_native_pages(
+    filename: str, source: bytes | Path, *, max_bytes: int
+) -> list[str] | None:
+    """Text by page, for the attachment parser; None for a PDF whose text cannot be read here.
+
+    PDF routing inspects the actual text, so no page or image markers are added.
+    """
+    if _ext(filename) == ".pptx":
+        return _native_slides(filename, source, max_bytes=max_bytes)
+    if _ext(filename) != ".pdf":
+        # Non-paginated local formats form one logical page, as in the legacy extractor.
+        return [_extract_document(filename, source, max_bytes=max_bytes, max_chars=None)[0]]
+    try:
+        return list(pdf_backend.page_texts(source))
+    except Exception:
+        # Match the local extractor's pypdf fallback when PDFium cannot read the file.
+        from pypdf import PdfReader as reader_type
+
+        try:
+            return [page.extract_text() or "" for page in reader_type(_pypdf_source(source)).pages]
+        except MemoryError as exc:
+            raise DocumentTooLargeError(
+                f"{filename} needs too much memory to read; split it into smaller files",
+                filename=filename,
+            ) from exc
+        except Exception:
+            return None
+
+
+def _native_slides(filename: str, source: bytes | Path, *, max_bytes: int) -> list[str]:
+    """One text per slide of the file, so that a position here is the slide's own number.
+
+    A slide without text, such as a blank one or a drawing, stays in its place as "".
+    """
+    data = _load_checked(filename, source, max_bytes)
+    try:
+        slides, note = _pptx_slides(data, filename)
+    except MemoryError as exc:
+        raise _needs_too_much_memory(filename) from exc
+    with_text = [index for index, slide in enumerate(slides) if slide]
+    if not with_text:
         raise EmptyDocumentError(f"{filename}: no extractable text", filename=filename)
-    return _truncate(text, max_chars) if max_chars is not None else text
+    if note:
+        slides[with_text[-1]] += f"\n\n{note}"
+    return slides
 
 
 def extract_text_from_path(
@@ -299,12 +465,9 @@ def extract_text_from_path(
     depends on that private storage detail.
     """
     path = Path(file_path)
-    return extract_text_from_bytes(
-        filename_hint or path.name,
-        path.read_bytes(),
-        max_bytes=max_bytes,
-        max_chars=max_chars,
-    )
+    return _extract_document(
+        filename_hint or path.name, path, max_bytes=max_bytes, max_chars=max_chars
+    )[0]
 
 
 async def extract_text_from_path_isolated(
@@ -317,23 +480,111 @@ async def extract_text_from_path_isolated(
 ) -> str:
     """Extract in a short-lived spawn process and preserve public errors."""
 
+    path = Path(file_path)
+    return await _extract_isolated(
+        "deeptutor.runtime.worker_tasks:extract_document_text",
+        str(path),
+        filename=filename_hint or path.name,
+        timeout=timeout,
+        kwargs={
+            "filename_hint": filename_hint,
+            "max_bytes": max_bytes,
+            "max_chars": max_chars,
+        },
+    )
+
+
+def needs_isolation(filename: str) -> bool:
+    """Whether reading the file runs a parser; plain text is only decoded."""
+    return _ext(filename) in _OFFICE_EXTENSIONS
+
+
+async def extract_text_from_bytes_isolated(
+    filename: str,
+    data: bytes,
+    *,
+    max_bytes: int | None = MAX_DOC_BYTES,
+    max_chars: int | None = MAX_EXTRACTED_CHARS_PER_DOC,
+    timeout: float = 120.0,
+) -> str:
+    """:func:`extract_text_from_bytes` that never parses inside the calling process."""
+    limits = {"max_bytes": max_bytes, "max_chars": max_chars}
+    if not needs_isolation(filename):
+        return await asyncio.to_thread(extract_text_from_bytes, filename, data, **limits)
+    return await _extract_isolated(
+        "deeptutor.utils.document_extractor:extract_text_from_bytes",
+        filename,
+        data,
+        filename=filename,
+        timeout=timeout,
+        kwargs=limits,
+    )
+
+
+async def extract_native_pages_isolated(
+    filename: str,
+    source: bytes | Path,
+    *,
+    max_bytes: int,
+    timeout: float,
+    wait: float | None = None,
+) -> list[str] | None:
+    """:func:`extract_native_pages` that never parses inside the calling process.
+
+    ``wait`` limits queueing and reading together, ``timeout`` the reading alone.
+    """
+    if not needs_isolation(filename):
+        return await asyncio.to_thread(extract_native_pages, filename, source, max_bytes=max_bytes)
+    return await _extract_isolated(
+        "deeptutor.utils.document_extractor:extract_native_pages",
+        filename,
+        source,
+        filename=filename,
+        timeout=timeout,
+        kwargs={"max_bytes": max_bytes},
+        wait=wait,
+    )
+
+
+async def _extract_isolated(
+    callable_path: str,
+    *args: Any,
+    filename: str,
+    timeout: float,
+    kwargs: dict[str, Any],
+    wait: float | None = None,
+) -> Any:
+    """Restore document errors. A stopped or crashed worker fails; nothing is retried here."""
     from deeptutor.runtime.isolated_worker import (
+        IsolatedWorkerBusy,
+        IsolatedWorkerCrashed,
         IsolatedWorkerError,
+        IsolatedWorkerTimeout,
         run_in_isolated_process,
     )
 
-    path = Path(file_path)
     try:
-        result = await run_in_isolated_process(
-            "deeptutor.runtime.worker_tasks:extract_document_text",
-            str(path),
-            timeout=timeout,
-            kwargs={
-                "filename_hint": filename_hint,
-                "max_bytes": max_bytes,
-                "max_chars": max_chars,
-            },
+        return await run_in_isolated_process(
+            callable_path, *args, timeout=timeout, kwargs=kwargs, wait=wait
         )
+    except IsolatedWorkerBusy as exc:
+        raise DocumentReaderBusyError(
+            f"{filename}: too many files are being read; try again later", filename=filename
+        ) from exc
+    except IsolatedWorkerTimeout as exc:
+        raise DocumentTimeoutError(
+            f"{filename}: reading took longer than {timeout:g} seconds", filename=filename
+        ) from exc
+    except IsolatedWorkerCrashed as exc:
+        logger.warning("Document worker stopped without a result: %s", exc)
+        raise DocumentReaderStoppedError(
+            f"{filename}: the reader stopped before it finished; try again", filename=filename
+        ) from exc
+    except OSError as exc:
+        logger.warning("Document worker could not start: %s", exc)
+        raise DocumentReaderStoppedError(
+            f"{filename}: the reader could not start; try again", filename=filename
+        ) from exc
     except IsolatedWorkerError as exc:
         error_types: dict[str, type[DocumentExtractionError]] = {
             cls.__name__: cls
@@ -347,8 +598,9 @@ async def extract_text_from_path_isolated(
         }
         error_type = error_types.get(exc.remote_type)
         if error_type is not None:
-            filename = str(exc.remote_attrs.get("filename") or filename_hint or path.name)
-            raise error_type(str(exc), filename=filename) from exc
+            raise error_type(
+                str(exc), filename=str(exc.remote_attrs.get("filename") or filename)
+            ) from exc
         if exc.remote_module == "builtins" and exc.remote_type in {
             "OSError",
             "FileNotFoundError",
@@ -356,53 +608,35 @@ async def extract_text_from_path_isolated(
         }:
             raise OSError(str(exc)) from exc
         raise
-    if not isinstance(result, str):
-        raise DocumentExtractionError(
-            f"{filename_hint or path.name}: isolated extractor returned invalid output",
-            filename=filename_hint or path.name,
-        )
-    return result
 
 
-def _extract_pdf(data: bytes, filename: str) -> str:
-    global fitz, PdfReader, _PypdfNotDecryptedError
-    if fitz is _NOT_LOADED:
-        try:
-            import fitz as fitz_module  # pymupdf
-
-            fitz = fitz_module
-        except ImportError:  # pragma: no cover
-            fitz = None
-
-    if fitz is not None:
-        try:
-            with fitz.open(stream=data, filetype="pdf") as doc:
-                if doc.is_encrypted and not doc.authenticate(""):
-                    raise CorruptDocumentError(
-                        f"{filename} is encrypted and cannot be read", filename=filename
-                    )
-                pages = [
-                    f"--- Page {i} ---\n{page.get_text() or ''}" for i, page in enumerate(doc, 1)
-                ]
-            pdf_images = extract_pdf_images(data)
-            if pdf_images.collection.images:
-                marker_by_page: dict[int, list[str]] = {}
-                for page_number, indices in pdf_images.page_map:
-                    marker_by_page[page_number] = [
-                        build_marker(pdf_images.collection.images[index]) for index in indices
-                    ]
-                pages = [
-                    page_text + ("\n" + "\n".join(marker_by_page[i]) if i in marker_by_page else "")
-                    for i, page_text in enumerate(pages, 1)
-                ]
-                note = pdf_images.collection.summary_note()
-                if note:
-                    pages.append(note)
-            return "\n\n".join(pages)
-        except CorruptDocumentError:
-            raise
-        except Exception as exc:
-            logger.warning("pymupdf failed on %s: %s — falling back to pypdf", filename, exc)
+def _extract_pdf(
+    source: bytes | Path, filename: str
+) -> tuple[str, tuple[EmbeddedImage, ...] | None]:
+    global PdfReader, _PypdfNotDecryptedError
+    try:
+        pages = [
+            f"--- Page {number} ---\n{text}"
+            for number, text in enumerate(pdf_backend.page_texts(source), 1)
+        ]
+        pdf_images = extract_pdf_images(source)
+        if pdf_images.collection.images:
+            for page_number, indices in pdf_images.page_map:
+                pages[page_number - 1] += "\n" + "\n".join(
+                    build_marker(pdf_images.collection.images[index]) for index in indices
+                )
+            note = pdf_images.collection.summary_note()
+            if note:
+                pages.append(note)
+        return "\n\n".join(pages), pdf_images.collection.images
+    except MemoryError:
+        raise
+    except pdf_backend.EncryptedPDFError as exc:
+        raise CorruptDocumentError(
+            f"{filename} is encrypted and cannot be read", filename=filename
+        ) from exc
+    except Exception as exc:
+        logger.warning("PDFium failed on %s: %s — falling back to pypdf", filename, exc)
 
     if PdfReader is _NOT_LOADED:
         try:
@@ -417,11 +651,11 @@ def _extract_pdf(data: bytes, filename: str) -> str:
 
     if PdfReader is None:
         raise CorruptDocumentError(
-            f"{filename}: no PDF reader available (install pymupdf or pypdf)",
+            f"{filename}: no PDF reader available (install pypdfium2 or pypdf)",
             filename=filename,
         )
     try:
-        reader = PdfReader(io.BytesIO(data))
+        reader = PdfReader(_pypdf_source(source))
         if getattr(reader, "is_encrypted", False):
             raise CorruptDocumentError(
                 f"{filename} is encrypted and cannot be read", filename=filename
@@ -430,8 +664,8 @@ def _extract_pdf(data: bytes, filename: str) -> str:
             f"--- Page {i} ---\n{page.extract_text() or ''}"
             for i, page in enumerate(reader.pages, 1)
         ]
-        return "\n\n".join(pages)
-    except CorruptDocumentError:
+        return "\n\n".join(pages), None
+    except (CorruptDocumentError, MemoryError):
         raise
     except _PypdfNotDecryptedError as exc:
         raise CorruptDocumentError(
@@ -453,6 +687,8 @@ def _extract_docx(data: bytes, filename: str) -> str:
     """
     try:
         rich = extract_docx_rich(data)
+    except MemoryError:
+        raise
     except Exception as exc:
         rich = None
         logger.info("docx rich extraction failed on %s; falling back: %s", filename, exc)
@@ -481,6 +717,8 @@ def _extract_docx(data: bytes, filename: str) -> str:
             doc = DocxDocument(io.BytesIO(data))
             paragraphs = [p.text for p in doc.paragraphs if p.text and p.text.strip()]
             primary_text = "\n\n".join(paragraphs)
+        except MemoryError:
+            raise
         except Exception as exc:
             primary_error = exc
             logger.info("python-docx failed on %s; falling back to raw OOXML: %s", filename, exc)
@@ -521,6 +759,8 @@ def _extract_xlsx(data: bytes, filename: str) -> str:
         return _extract_xlsx_ooxml(data, filename)
     try:
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except MemoryError:
+        raise
     except Exception as exc:
         logger.info("openpyxl failed on %s; falling back to raw OOXML: %s", filename, exc)
         fallback = _extract_xlsx_ooxml(data, filename)
@@ -541,29 +781,38 @@ def _extract_xlsx(data: bytes, filename: str) -> str:
             if rows:
                 sheets.append(f"--- Sheet: {sheet_name} ---\n" + "\n".join(rows))
         return "\n\n".join(sheets)
+    except MemoryError:
+        raise
+    except Exception as exc:  # Rows are parsed only now, so a damaged sheet shows up here.
+        raise CorruptDocumentError(
+            f"{filename}: failed to read XLSX ({exc})", filename=filename
+        ) from exc
     finally:
         wb.close()
 
 
 def _extract_pptx(data: bytes, filename: str) -> str:
-    """Slide text with image markers, then the legacy text-only paths."""
+    """The slides that have text, each under its own number."""
+    slides, note = _pptx_slides(data, filename)
+    parts = [f"--- Slide {index} ---\n{slide}" for index, slide in enumerate(slides, 1) if slide]
+    return "\n\n".join([*parts, note] if note else parts)
+
+
+def _pptx_slides(data: bytes, filename: str) -> tuple[list[str], str]:
+    """Text of every slide in order, "" where there is none, and a note on skipped pictures.
+
+    Slide text comes with image markers; the legacy text-only paths follow if that fails.
+    """
     try:
         rich = extract_pptx_rich(data)
+    except MemoryError:
+        raise
     except Exception as exc:
         rich = None
         logger.info("pptx rich extraction failed on %s; falling back: %s", filename, exc)
 
     if rich is not None and any(slide.strip() for slide in rich.slides):
-        rich_slides = [
-            f"--- Slide {index} ---\n{slide}".rstrip()
-            for index, slide in enumerate(rich.slides, 1)
-            if slide.strip()
-        ]
-        text = "\n\n".join(rich_slides)
-        note = rich.collection.summary_note()
-        if note:
-            text += f"\n\n{note}"
-        return text
+        return [slide.rstrip() for slide in rich.slides], rich.collection.summary_note()
 
     global PptxPresentation
     if PptxPresentation is _NOT_LOADED:
@@ -575,25 +824,26 @@ def _extract_pptx(data: bytes, filename: str) -> str:
             PptxPresentation = None
 
     if PptxPresentation is None:
-        return _extract_pptx_ooxml(data, filename)
+        return _pptx_slides_ooxml(data, filename), ""
     try:
         prs = PptxPresentation(io.BytesIO(data))
+    except MemoryError:
+        raise
     except Exception as exc:
         logger.info("python-pptx failed on %s; falling back to raw OOXML: %s", filename, exc)
-        fallback = _extract_pptx_ooxml(data, filename)
-        if fallback.strip():
-            return fallback
+        fallback = _pptx_slides_ooxml(data, filename)
+        if any(fallback):
+            return fallback, ""
         raise CorruptDocumentError(
             f"{filename}: failed to open PPTX ({exc})", filename=filename
         ) from exc
     slides: list[str] = []
-    for i, slide in enumerate(prs.slides, 1):
+    for slide in prs.slides:
         slide_text: list[str] = []
         for shape in slide.shapes:
             _collect_pptx_shape_text(shape, slide_text)
-        if slide_text:
-            slides.append(f"--- Slide {i} ---\n" + "\n".join(slide_text))
-    return "\n\n".join(slides)
+        slides.append("\n".join(slide_text).rstrip())
+    return slides, ""
 
 
 def _extract_text_like(data: bytes, filename: str) -> str:
@@ -1076,6 +1326,52 @@ def _validate_epub_archive(zf: zipfile.ZipFile, filename: str) -> None:
             )
 
 
+def check_office_archive(data: bytes, filename: str) -> None:
+    """Refuse an Office file that would unpack into far more than course material holds.
+
+    Only the archive's directory is read. A directory with false sizes gets past this check; the
+    memory limit of the reading process stops that file.
+    """
+
+    def refuse(reason: str) -> DocumentTooLargeError:
+        return DocumentTooLargeError(
+            f"{filename} {reason}; split it into smaller files", filename=filename
+        )
+
+    # zipfile builds an object per entry, so an oversized directory is refused before that.
+    # Entries average about 100 bytes. The size stands in the end record, which only a comment of
+    # up to 64 KB may follow. The format for archives over 4 GB puts a locator before that record
+    # and keeps the real size elsewhere; no file accepted here needs it.
+    tail = data[-(65_557 + 20) :]
+    sizes = [
+        int.from_bytes(tail[found.start() + 12 : found.start() + 16], "little")
+        for found in re.finditer(rb"PK\x05\x06", tail)
+    ]
+    if b"PK\x06\x07" in tail or any(size > _OFFICE_MAX_MEMBERS * 300 for size in sizes):
+        raise refuse("contains too many parts")
+    with _open_ooxml(data, filename) as zf:
+        members = [info for info in zf.infolist() if not info.is_dir()]
+    if len(members) > _OFFICE_MAX_MEMBERS:
+        raise refuse(f"contains too many parts ({len(members)})")
+    if sum(info.file_size for info in members) > _OFFICE_MAX_TOTAL_BYTES:
+        raise refuse(f"unpacks to more than {_OFFICE_MAX_TOTAL_BYTES // 1024**2} MB")
+    # Anything that is not a known picture, sound or font counts as text to be parsed.
+    text = [info for info in members if _ext(info.filename) not in _OFFICE_MEDIA_EXTENSIONS]
+    for info in text:
+        sheet = info.filename.startswith("xl/worksheets/")
+        limit = _OFFICE_MAX_SHEET_BYTES if sheet else _OFFICE_MAX_TEXT_MEMBER_BYTES
+        if info.file_size > limit:
+            raise refuse(f"has a sheet or text part over {limit // 1024**2} MB")
+    if sum(info.file_size for info in text) > _OFFICE_MAX_TEXT_BYTES:
+        raise refuse(f"has more than {_OFFICE_MAX_TEXT_BYTES // 1024**2} MB of text and tables")
+    if any(
+        info.file_size > _OFFICE_RATIO_MIN_BYTES
+        and info.file_size > info.compress_size * _OFFICE_MAX_TEXT_RATIO
+        for info in text
+    ):
+        raise refuse("is packed in an unusual way")
+
+
 def _open_ooxml(data: bytes, filename: str) -> zipfile.ZipFile:
     try:
         return zipfile.ZipFile(io.BytesIO(data))
@@ -1248,18 +1544,14 @@ def _extract_xlsx_ooxml(data: bytes, filename: str) -> str:
         return "\n\n".join(sheets)
 
 
-def _extract_pptx_ooxml(data: bytes, filename: str) -> str:
+def _pptx_slides_ooxml(data: bytes, filename: str) -> list[str]:
     with _open_ooxml(data, filename) as zf:
-        slide_members = ordered_pptx_slide_members(zf)
         slides: list[str] = []
-        for index, member in enumerate(slide_members, 1):
+        for member in ordered_pptx_slide_members(zf):
             root = _parse_xml_member(zf, member, filename)
-            if root is None:
-                continue
-            paragraphs = _extract_paragraph_text(root)
-            if paragraphs:
-                slides.append(f"--- Slide {index} ---\n" + "\n".join(paragraphs))
-        return "\n\n".join(slides)
+            paragraphs = _extract_paragraph_text(root) if root is not None else []
+            slides.append("\n".join(paragraphs).rstrip())
+        return slides
 
 
 def _collect_pptx_shape_text(shape, out: list[str]) -> None:
@@ -1303,25 +1595,125 @@ def _embedded_images_for_document(filename: str, data: bytes) -> tuple[EmbeddedI
     return ()
 
 
+def _file_digest(path: Path) -> str:
+    with path.open("rb") as source:
+        return file_digest(source, "sha256").hexdigest()
+
+
+def _unreadable_batch(records: list[dict], reason: str) -> tuple[list[str], list[dict]]:
+    """Per-document "could not be read" result for a batch that never ran."""
+    doc_texts: list[str] = []
+    failed: list[dict] = []
+    for record in records:
+        filename = str(record.get("filename") or "")
+        if is_document_extension(filename) and record.pop("path", ""):
+            doc_texts.append(f"[File: {filename} — could not be read: {reason}]")
+            record = {
+                **record,
+                "base64": "",
+                "extracted_chars": 0,
+                "extraction_error": reason,
+                "too_large": True,  # the configured parser must skip it too
+            }
+        failed.append(record)
+    return doc_texts, failed
+
+
+async def extract_chat_documents(
+    records: list[dict],
+    *,
+    timeout: float = CHAT_EXTRACTION_TIMEOUT_SECONDS,
+    retain_native_pdf_markdown: bool = True,
+) -> tuple[list[str], list[dict]]:
+    """Parse documents in an isolated process, off the API event loop.
+
+    ``retain_native_pdf_markdown`` must be False when the records will not go
+    through ``parse_chat_pdf_attachments``, the only consumer that pops the
+    retained Markdown; otherwise it is persisted with the records.
+
+    A timeout, a worker crash or a failure to start the worker degrades to a
+    per-document "could not be read" result so the turn still proceeds.
+    """
+    if not any(
+        needs_isolation(str(record.get("filename") or "")) and record.get("path")
+        for record in records
+    ):
+        return await asyncio.to_thread(
+            extract_documents_from_records, records, limits=_current_limits()
+        )
+
+    from deeptutor.runtime.isolated_worker import (
+        IsolatedWorkerBusy,
+        IsolatedWorkerCrashed,
+        IsolatedWorkerError,
+        IsolatedWorkerTimeout,
+        run_in_isolated_process,
+    )
+
+    # Keep the full batch together so quotas and embedded image ordering match
+    # the in-process extraction. Resolve the policy in the caller's workspace.
+    # Time spent queueing for a worker slot (shared with KB indexing) counts
+    # toward the deadline.
+    try:
+        return await run_in_isolated_process(
+            "deeptutor.utils.document_extractor:extract_documents_from_records",
+            records,
+            timeout=timeout,
+            wait=timeout,
+            kwargs={
+                "limits": _current_limits(),
+                "retain_native_pdf_markdown": retain_native_pdf_markdown,
+                "max_pdf_pages": MAX_CHAT_PDF_PAGES,
+            },
+        )
+    except IsolatedWorkerBusy:
+        reason = "many files are being read right now; the student can send it again later"
+        logger.warning("Chat attachment extraction waited %gs for a free reader", timeout)
+    except (IsolatedWorkerTimeout, TimeoutError):
+        reason = f"reading took longer than {timeout:g} seconds"
+        logger.warning("Chat attachment extraction timed out after %gs", timeout)
+    except IsolatedWorkerCrashed as exc:
+        reason = "the reader stopped before it finished; the student can send it again"
+        logger.warning("Chat attachment extraction worker stopped: %s", exc)
+    except IsolatedWorkerError as exc:
+        reason = "the reader failed on this file"
+        logger.warning("Chat attachment extraction worker failed: %s", exc)
+    except Exception as exc:  # worker could not start, request not picklable, ...
+        reason = "the reader could not be started"
+        logger.warning("Chat attachment extraction could not run: %s", exc, exc_info=True)
+    return _unreadable_batch(records, reason)
+
+
 def extract_documents_from_records(
     records: Iterable[dict],
+    *,
+    limits: tuple[int, int, int, int] | None = None,
+    retain_native_pdf_markdown: bool = False,
+    max_pdf_pages: int | None = None,
 ) -> tuple[list[str], list[dict]]:
     """Process a list of attachment records from the WS payload.
 
     Parameters
     ----------
     records:
-        Raw attachment records as parsed by the turn runtime
-        (``{"type", "url", "base64", "filename", "mime_type"}``).
+        Attachment records of the turn (``{"type", "url", "filename", "mime_type"}``);
+        ``path`` names the file of each document to read and is removed.
+    limits:
+        Optional caller-resolved per-file and total byte and text quotas,
+        in the same order as ``_current_limits()``.
+    retain_native_pdf_markdown:
+        Include the complete native Markdown and source digest for the chat
+        parser to consume before saving attachment records.
+    max_pdf_pages:
+        Refuse PDFs with more pages before any page is read; the record is
+        flagged ``too_large`` so the configured parser skips it too.
 
     Returns
     -------
     (doc_texts, updated_records)
         ``doc_texts`` is a list of strings formatted as
         ``"[File: <name>]\\n<text>"`` (one per processed or skipped doc).
-        ``updated_records`` is the input list with the ``base64`` field
-        cleared on successfully-extracted docs (to save DB space), an
-        ``extracted_chars`` field added, and the extracted plain text
+        ``updated_records`` is the input list with an ``extracted_chars`` field added, and the extracted plain text
         stored under ``extracted_text`` so the chat UI can preview office
         documents without re-running the parser. Image / non-document
         records are returned unchanged.
@@ -1334,7 +1726,9 @@ def extract_documents_from_records(
     """
     doc_texts: list[str] = []
     updated: list[dict] = []
-    max_file_bytes, max_total_bytes, max_chars_per_doc, max_chars_total = _current_limits()
+    max_file_bytes, max_total_bytes, max_chars_per_doc, max_chars_total = (
+        limits if limits is not None else _current_limits()
+    )
     total_bytes = 0
     total_chars = 0
     over_quota = False
@@ -1348,10 +1742,11 @@ def extract_documents_from_records(
             updated.append(record)
             continue
 
-        b64 = record.get("base64") or ""
-        if not b64:
+        path = record.pop("path", "")
+        if not path:
             updated.append(record)
             continue
+        source = Path(path)
 
         if over_quota:
             doc_texts.append(f"[File: {filename} — skipped: total attachment quota exceeded]")
@@ -1361,15 +1756,15 @@ def extract_documents_from_records(
             continue
 
         try:
-            data = base64.b64decode(b64, validate=False)
-        except Exception as exc:
-            doc_texts.append(f"[File: {filename} — could not be read: invalid base64 ({exc})]")
+            size = source.stat().st_size
+        except OSError:
+            doc_texts.append(f"[File: {filename} — could not be read: the file is gone]")
             record["base64"] = ""
             record["extracted_chars"] = 0
             updated.append(record)
             continue
 
-        if total_bytes + len(data) > max_total_bytes:
+        if total_bytes + size > max_total_bytes:
             over_quota = True
             doc_texts.append(f"[File: {filename} — skipped: total attachment quota exceeded]")
             record["base64"] = ""
@@ -1377,20 +1772,26 @@ def extract_documents_from_records(
             updated.append(record)
             continue
 
-        total_bytes += len(data)
+        total_bytes += size
+        retain_markdown = retain_native_pdf_markdown and _ext(filename) == ".pdf"
 
         try:
-            text = extract_text_from_bytes(
+            text, images = _extract_document(
                 filename,
-                data,
+                # Pictures of a PDF are only found in its bytes.
+                source.read_bytes() if size <= max_file_bytes else source,
                 max_bytes=max_file_bytes,
-                max_chars=max_chars_per_doc,
+                max_chars=None if retain_markdown else max_chars_per_doc,
+                max_pdf_pages=max_pdf_pages,
             )
         except DocumentExtractionError as exc:
             logger.info("Document extraction failed for %s: %s", filename, exc)
             doc_texts.append(f"[File: {filename} — could not be read: {exc}]")
             record["base64"] = ""
             record["extracted_chars"] = 0
+            if isinstance(exc, DocumentTooLargeError):
+                record["extraction_error"] = str(exc)
+                record["too_large"] = True
             updated.append(record)
             continue
 
@@ -1401,6 +1802,13 @@ def extract_documents_from_records(
             record["extracted_chars"] = 0
             updated.append(record)
             continue
+
+        if retain_markdown:
+            if len(text) <= max_chars_per_doc:
+                # Capture parser output before chat truncation and image notices.
+                record["_native_pdf_markdown"] = (_file_digest(source), text)
+            else:
+                text = _truncate(text, max_chars_per_doc)
 
         if len(text) > remaining_budget:
             text = (
@@ -1413,7 +1821,9 @@ def extract_documents_from_records(
         # the UI previews them like any pasted screenshot.
         doc_id = str(record.get("id") or "")
         stem = filename[: -len(_ext(filename))] or filename
-        images = _embedded_images_for_document(filename, data)
+        # The PDF text pass already harvested the pictures for its page markers.
+        if images is None:
+            images = _embedded_images_for_document(filename, source.read_bytes())
         emitted: list[EmbeddedImage] = []
         for image in images:
             if embedded_images >= MAX_EMBEDDED_IMAGES_PER_TURN:

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Curated MCP catalog: data integrity, credential targeting, search/pagination."""
 
 from __future__ import annotations
@@ -538,13 +539,14 @@ def test_the_catalog_is_parsed_once(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def system_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def system_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_user) -> Path:
     from deeptutor.multi_user import paths
 
     root = (tmp_path / "data" / "system").resolve()
     monkeypatch.setattr(paths, "SYSTEM_ROOT", root)
     monkeypatch.setattr(paths, "ADMIN_WORKSPACE_ROOT", (tmp_path / "data").resolve())
     monkeypatch.setattr(paths, "USERS_ROOT", (tmp_path / "data" / "users").resolve())
+    make_user("u_ada")
     return root
 
 

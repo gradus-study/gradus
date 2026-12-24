@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """AI-assisted frontier discovery for an existing knowledge base.
 
 ``rag`` answers questions about material the learner already collected.  This
@@ -8,12 +9,14 @@ read-only — adding a result to a KB remains an explicit user action.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 import json
 import re
 from typing import Any
 
-from deeptutor.tools.paper_search_tool import ArxivSearchTool
+from deeptutor.services.search.web_service import RESEARCH_TIMEOUT_S, WebServiceError
+from deeptutor.tools.paper_search import search_papers
 
 DEFAULT_MAX_PAPERS = 5
 MAX_PAPERS_LIMIT = 10
@@ -21,6 +24,8 @@ DEFAULT_YEARS_LIMIT = 3
 MAX_YEARS_LIMIT = 10
 MAX_SEARCH_QUERIES = 3
 _CONTEXT_CHARS = 3500
+_SEARCH_TIMEOUT_S = 2 * RESEARCH_TIMEOUT_S  # for all queries together
+_SEARCH_MIN_S = 1.0  # with less time left, arXiv could not answer anyway
 
 
 async def discover_frontier(
@@ -52,7 +57,11 @@ async def discover_frontier(
     ]
 
     rag_result = await _search_kb(kb_name=kb_name, focus=focus_text)
-    kb_summary = str(rag_result.get("answer") or rag_result.get("content") or "").strip()
+    # A failed search answers with its error text, which is no summary.
+    failed = bool(rag_result.get("error_type") or rag_result.get("needs_reindex"))
+    kb_summary = (
+        "" if failed else str(rag_result.get("answer") or rag_result.get("content") or "").strip()
+    )
     query_result, queries = await _derive_queries(
         kb_name=kb_name,
         focus=focus_text,
@@ -67,7 +76,10 @@ async def discover_frontier(
         years_limit=requested_years,
     )
     deduped = _deduplicate(papers)[:requested_papers]
-    status = "papers_found" if deduped else "papers_not_found"
+    if deduped:
+        status = "papers_found"
+    else:
+        status = "search_failed" if query_errors else "papers_not_found"
     content = _render_report(
         kb_name=kb_name,
         focus=focus_text,
@@ -149,7 +161,7 @@ async def _derive_queries(
         return {"source": "llm", "model": result.get("model", "")}, queries
     except Exception as exc:
         return (
-            {"source": "fallback", "error": str(exc)},
+            {"source": "fallback", "error": type(exc).__name__},
             _fallback_queries(focus=focus, document_names=document_names),
         )
 
@@ -201,19 +213,30 @@ def _clean_queries(raw_values: Iterable[Any]) -> list[str]:
 async def _search_papers(
     *, queries: list[str], max_results: int, years_limit: int | None
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    searcher = ArxivSearchTool()
     papers: list[dict[str, Any]] = []
     errors: list[str] = []
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _SEARCH_TIMEOUT_S
     for query in queries:
+        if deadline - loop.time() < _SEARCH_MIN_S:
+            errors.append(f"{query}: not searched, the time limit for this call was used up")
+            continue
         try:
-            results = await searcher.search_papers(
-                query=query,
-                max_results=max_results,
-                years_limit=years_limit,
-                sort_by="relevance",
-            )
+            async with asyncio.timeout_at(deadline):
+                results = await search_papers(
+                    query=query,
+                    max_results=max_results,
+                    years_limit=years_limit,
+                    sort_by="relevance",
+                    deadline=deadline,
+                )
         except Exception as exc:
-            errors.append(f"{query}: {exc}")
+            # Only the web service writes its failures for a reader.
+            if isinstance(exc, TimeoutError):
+                cause = "timeout"
+            else:
+                cause = str(exc) if isinstance(exc, WebServiceError) else type(exc).__name__
+            errors.append(f"{query}: {cause}")
             continue
         papers.extend({**paper, "source_query": query} for paper in results)
     return _deduplicate(papers), errors
@@ -278,7 +301,10 @@ def _render_report(
         lines.extend(
             [
                 "",
-                "No recent arXiv preprints were found for these queries. "
+                "arXiv could not be searched for the queries listed under Query errors, so "
+                "this does not show that no recent work exists. Try again later."
+                if query_errors
+                else "No recent arXiv preprints were found for these queries. "
                 "Try a narrower focus or a longer year range.",
             ]
         )

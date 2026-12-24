@@ -1,11 +1,14 @@
-"""Persistent storage for chat attachments.
+# Modified by the Gradus project, 2026.
+"""Session-owned original-file storage for chat attachments.
+
+This legacy module path remains for upstream consumers. Originals belong only
+to their conversation, never a library; session deletion owns their lifetime.
 
 The chat turn runtime writes the bytes of every uploaded attachment here
-*before* the document extractor runs. Once persisted, the URL is recorded on
-the message and the in-memory base64 is dropped (extractor still clears it
-for office docs to save DB space). The frontend later fetches the original
-file via the :mod:`deeptutor.api.routers.attachments` endpoint to render a
-preview.
+*before* requesting asynchronous evidence parsing. Once persisted, the URL
+is recorded on the message and document base64 is dropped to keep rows lean.
+The frontend fetches the original file through the
+:mod:`deeptutor.api.routers.attachments` endpoint to render a preview.
 
 Design goals
 ------------
@@ -29,12 +32,14 @@ uploaded twice in the same session.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 from pathlib import Path
+import re
 import shutil
 from typing import Protocol, runtime_checkable
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from deeptutor.services.config import load_system_settings
 from deeptutor.services.path_service import get_path_service
@@ -47,6 +52,15 @@ _LEGACY_SUBPATH = ("workspace", "chat", "attachments")
 _VISIBLE_SUBPATH = ("chat", "attachments")
 # Public route prefix served by deeptutor.api.routers.attachments
 _PUBLIC_URL_PREFIX = "/files/attachments"
+_PARSE_PRODUCT = re.compile(r"parsed-[0-9a-f]{64}")
+#: Directories of answer pictures for notebook entries that belong to no conversation.
+NOTEBOOK_OWNER_PREFIX = "question-notebook-"
+
+
+def attachment_url_ids(url: str) -> tuple[str, str] | None:
+    """Session directory and attachment ID named by one of this store's own URLs."""
+    match = re.search(rf"{_PUBLIC_URL_PREFIX}/([^/?#]+)/([^/?#]+)/[^/?#]+(?:[?#]|$)", url or "")
+    return (unquote(match[1]), unquote(match[2])) if match else None
 
 
 def _coerce_filename(filename: str) -> str:
@@ -87,11 +101,33 @@ class AttachmentStore(Protocol):
         fine — callers log the error and proceed without ``url``.
         """
 
+    def place(self, *, session_id: str, attachment_id: str, filename: str) -> tuple[Path, str]:
+        """Where a new original belongs, and its public URL; the caller moves it there."""
+
+    def find(self, *, session_id: str, attachment_id: str) -> tuple[str, str] | None:
+        """File name and public URL of an original known only by its ID."""
+
     async def delete_session(self, session_id: str) -> None:
         """Best-effort cleanup of all attachments for *session_id*."""
 
+    def delete_session_sync(self, session_id: str) -> None:
+        """Idempotent worker-side cleanup; propagate failures for durable retry."""
+
+    def session_references(self, *, after: str, limit: int) -> tuple[str, ...]:
+        """Return a bounded keyset page for scoped deletion reconciliation."""
+
     async def delete_attachment(self, session_id: str, attachment_id: str) -> None:
         """Best-effort cleanup of a single attachment identified by *attachment_id*."""
+
+    async def delete_parse_products(
+        self,
+        session_id: str,
+        attachment_id: str,
+        *,
+        original_filename: str = "",
+        request_id: str | None = None,
+    ) -> None:
+        """Delete one parse attempt's files while preserving the uploaded original."""
 
     def resolve_path(self, *, session_id: str, attachment_id: str, filename: str) -> Path | None:
         """Return the absolute path on disk for an attachment, or ``None``
@@ -128,8 +164,8 @@ class LocalDiskAttachmentStore:
         return self._root / sid
 
     def _safe_join(self, session_id: str, name: str) -> Path | None:
-        """Join *name* under the session dir and confirm the result stays
-        inside ``self._root``. Returns ``None`` if traversal is detected.
+        """Join *name* directly under the session dir. Returns ``None`` when the
+        result would be anywhere else, including another session's directory.
         """
         session_dir = self._session_dir(session_id)
         raw_candidate = session_dir / name
@@ -138,9 +174,10 @@ class LocalDiskAttachmentStore:
         # Resolve the candidate even if it doesn't exist yet — prevents a
         # symlink-based attack that would point outside the root once created.
         candidate = raw_candidate.resolve()
-        try:
-            candidate.relative_to(self._root.resolve())
-        except ValueError:
+        if (
+            raw_candidate.name != name
+            or candidate.parent != self._root.resolve() / session_dir.name
+        ):
             return None
         return candidate
 
@@ -154,14 +191,35 @@ class LocalDiskAttachmentStore:
         mime_type: str = "",
     ) -> str:
         del mime_type  # not needed for local disk
+        target, url = self.place(
+            session_id=session_id, attachment_id=attachment_id, filename=filename
+        )
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, self._write_sync, target, data)
+        return url
+
+    def place(self, *, session_id: str, attachment_id: str, filename: str) -> tuple[Path, str]:
         stored = self._stored_filename(attachment_id, filename)
         target = self._safe_join(session_id, stored)
         if target is None:
             raise ValueError(f"refusing to write attachment outside storage root: {stored!r}")
+        return target, self._public_url(session_id, attachment_id, filename)
 
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, self._write_sync, target, data)
+    def find(self, *, session_id: str, attachment_id: str) -> tuple[str, str] | None:
+        prefix = f"{attachment_id}_"
+        session_dir = self._session_dir(session_id)
+        if not session_dir.is_dir():
+            return None
+        for path in session_dir.iterdir():
+            name = path.name.removeprefix(prefix)
+            if name == path.name or _PARSE_PRODUCT.match(name):
+                continue
+            if self._safe_join(session_id, path.name) is not None and path.is_file():
+                return name, self._public_url(session_id, attachment_id, name)
+        return None
 
+    @staticmethod
+    def _public_url(session_id: str, attachment_id: str, filename: str) -> str:
         # The router uses the same _coerce_filename rules to look up the file,
         # so the public URL must use the sanitised pieces. Each path segment
         # is percent-encoded so spaces/Unicode/punctuation in filenames flow
@@ -198,6 +256,33 @@ class LocalDiskAttachmentStore:
             if session_dir.exists() and not session_dir.is_symlink():
                 await loop.run_in_executor(None, self._rmtree_sync, session_dir)
 
+    def delete_session_sync(self, session_id: str) -> None:
+        """Worker-side idempotent deletion; failure withholds the lifecycle ack."""
+        roots = (self._root, self._legacy_root) if self._legacy_root else (self._root,)
+        for root in roots:
+            session_dir = LocalDiskAttachmentStore(root)._session_dir(session_id)
+            if session_dir.exists() and not session_dir.is_symlink():
+                shutil.rmtree(session_dir)
+
+    def session_references(self, *, after: str, limit: int) -> tuple[str, ...]:
+        """Return a bounded detached page of attachment-owning session directories.
+
+        Reconciliation deletes the directories of missing sessions, so owners that
+        never were a session must not be listed.
+        """
+        roots = (self._root, self._legacy_root) if self._legacy_root else (self._root,)
+        ids = {
+            item.name
+            for root in roots
+            if root.exists()
+            for item in root.iterdir()
+            if item.is_dir()
+            and not item.is_symlink()
+            and item.name > after
+            and not item.name.startswith(NOTEBOOK_OWNER_PREFIX)
+        }
+        return tuple(sorted(ids)[:limit])
+
     async def delete_attachment(self, session_id: str, attachment_id: str) -> None:
         loop = asyncio.get_running_loop()
         roots = (self._root, self._legacy_root) if self._legacy_root else (self._root,)
@@ -206,6 +291,28 @@ class LocalDiskAttachmentStore:
             if session_dir.exists() and not session_dir.is_symlink():
                 await loop.run_in_executor(
                     None, self._delete_attachment_sync, session_dir, attachment_id
+                )
+
+    async def delete_parse_products(
+        self,
+        session_id: str,
+        attachment_id: str,
+        *,
+        original_filename: str = "",
+        request_id: str | None = None,
+    ) -> None:
+        loop = asyncio.get_running_loop()
+        roots = (self._root, self._legacy_root) if self._legacy_root else (self._root,)
+        for root in roots:
+            session_dir = LocalDiskAttachmentStore(root)._session_dir(session_id)
+            if session_dir.exists() and not session_dir.is_symlink():
+                await loop.run_in_executor(
+                    None,
+                    self._delete_parse_products_sync,
+                    session_dir,
+                    attachment_id,
+                    original_filename,
+                    request_id,
                 )
 
     @staticmethod
@@ -229,6 +336,27 @@ class LocalDiskAttachmentStore:
                 session_dir.rmdir()
         except OSError as exc:
             logger.warning("failed to remove empty attachment dir %s: %s", session_dir, exc)
+
+    @staticmethod
+    def _delete_parse_products_sync(
+        session_dir: Path,
+        attachment_id: str,
+        original_filename: str,
+        request_id: str | None,
+    ) -> None:
+        original = (
+            f"{attachment_id}_{_coerce_filename(original_filename)}" if original_filename else ""
+        )
+        parsed_prefix = "parsed-"
+        if request_id:
+            parsed_prefix += hashlib.sha256(request_id.encode()).hexdigest()
+        product_prefix = f"{attachment_id}_{parsed_prefix}"
+        for entry in session_dir.iterdir():
+            if entry.name == original or not entry.name.startswith(product_prefix):
+                continue
+            if entry.is_dir():
+                continue
+            entry.unlink(missing_ok=True)
 
     def resolve_path(self, *, session_id: str, attachment_id: str, filename: str) -> Path | None:
         stored = self._stored_filename(attachment_id, filename)

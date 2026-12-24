@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """HTTP and introspection contracts for managed plugin extensions."""
 
 from __future__ import annotations
@@ -176,10 +177,11 @@ class _ScriptSourceParser(HTMLParser):
 @pytest.fixture
 def client() -> TestClient:
     from deeptutor.api.routers import plugins
+    from tests.account_fixtures import auth_headers
 
     app = FastAPI()
     app.include_router(plugins.router, prefix="/api/plugins")
-    return TestClient(app)
+    return TestClient(app, headers=auth_headers())
 
 
 def _use_registry(monkeypatch: pytest.MonkeyPatch, registry: PluginRegistry) -> None:
@@ -368,7 +370,7 @@ def test_http_route_auth_is_enforced_by_host_without_forwarding_credentials(
             return PluginHttpResponse(status=200, body={"ok": True})
 
     monkeypatch.setattr(plugins, "PluginWorkerHttpRoute", StubRoute)
-    headers = {"Authorization": "Bearer secret", "Cookie": "session=secret"}
+    headers = {**dict(client.headers), "Cookie": "session=secret"}
 
     public = client.post(
         "/api/plugins/org.deeptutor.learning_echo/echo",
@@ -443,7 +445,7 @@ def test_real_wheel_http_flow_uses_managed_worker_subprocess(
     raw["permissions"]["ui"] = ["sandboxed-iframe"]
     raw["extensions"][1]["manifest"] = "frontend/page.json"
     wheel_path = tmp_path / "learning_echo-1.0.0-py3-none-any.whl"
-    source_root = Path(__file__).parents[2] / "docs-for-dev" / "examples" / "learning_echo"
+    source_root = Path(__file__).parents[1] / "fixtures" / "plugins" / "learning_echo"
     files = {
         "learning_echo/deeptutor.plugin.json": json.dumps(raw).encode("utf-8"),
         "learning_echo/__init__.py": (
@@ -491,7 +493,7 @@ def test_real_wheel_http_flow_uses_managed_worker_subprocess(
     response = client.post(
         "/api/plugins/org.deeptutor.learning_echo/echo?tag=math",
         json={"message": "hello"},
-        headers={"Authorization": "Bearer must-not-forward", "Cookie": "session=secret"},
+        headers={**dict(client.headers), "Cookie": "session=secret"},
     )
 
     assert response.status_code == 200

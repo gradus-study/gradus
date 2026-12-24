@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """What create mode can author, and how each kind validates and publishes.
 
 A ``CreationKind`` is the only place that knows the difference between a
@@ -132,6 +133,9 @@ class CreationKind:
     def normalize(self, fields: dict[str, Any]) -> dict[str, Any]:
         """Validate raw tool fields into ``{name, description, content, tags, references}``.
 
+        A kind may also return ``display_name``: the name as written, when it
+        differs from the slug the artifact is stored under.
+
         Raises ``ValueError`` with a message the model can act on.
         """
         raise NotImplementedError
@@ -218,9 +222,13 @@ class PersonaKind(CreationKind):
     def normalize(self, fields: dict[str, Any]) -> dict[str, Any]:
         # Tags and references are a Skill-only concept; a persona ignores them
         # rather than rejecting a payload that still carries empty defaults.
+        written = str(fields.get("name") or "").strip()
         name, description, content = _normalize_common(fields)
         return {
             "name": name,
+            # ``name`` is folded into an id; the card should say what the
+            # author called it ("Patient Tutor", not "patient-tutor").
+            "display_name": written if written != name else "",
             "description": description,
             "content": content,
             "tags": [],
@@ -256,10 +264,21 @@ class PersonaKind(CreationKind):
         from deeptutor.services.persona import get_persona_service
 
         service = get_persona_service()
+        display_name = draft.display_name or draft.name
         if replace:
-            info = service.update(draft.name, description=draft.description, content=draft.content)
+            info = service.update(
+                draft.name,
+                description=draft.description,
+                content=draft.content,
+                display_name=display_name,
+            )
         else:
-            info = service.create(draft.name, draft.description, draft.content)
+            info = service.create(
+                draft.name,
+                draft.description,
+                draft.content,
+                display_name=display_name,
+            )
         return info.name
 
 

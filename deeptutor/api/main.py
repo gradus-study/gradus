@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 import asyncio
 from contextlib import asynccontextmanager
 import logging
@@ -5,7 +6,7 @@ import sys
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse
 
 from deeptutor.api.security_guard import install_security_guard
 from deeptutor.logging import configure_logging
@@ -13,11 +14,10 @@ from deeptutor.modules.catalog import module_enabled
 from deeptutor.services.config import (
     ensure_runtime_settings_files,
     export_runtime_settings_to_env,
-    load_auth_settings,
     load_system_settings,
 )
-from deeptutor.services.config.origins import normalize_origins
-from deeptutor.services.path_service import get_path_service
+from deeptutor.services.config.origins import allowed_browser_origins
+from deeptutor.services.public_errors import new_reference, public_message
 
 ensure_runtime_settings_files()
 export_runtime_settings_to_env(overwrite=True)
@@ -76,37 +76,39 @@ def validate_tool_consistency():
 
 def _build_cors_settings() -> dict[str, object]:
     """Build CORS settings for both localhost and remote Docker deployments."""
-    system_settings = load_system_settings()
-    auth_settings = load_auth_settings()
-    frontend_port = str(system_settings["frontend_port"])
-    extra_origins = normalize_origins(
-        [system_settings["cors_origin"], system_settings["cors_origins"]]
-    )
-    origins = [
-        f"http://localhost:{frontend_port}",
-        f"http://127.0.0.1:{frontend_port}",
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ]
-    for origin in extra_origins:
-        if origin not in origins:
-            origins.append(origin)
-
-    # Auth is disabled by default. In that local/single-user mode, mirror the
-    # pre-v1.3.8 behavior and allow remote Docker/LAN origins out of the box.
-    # When auth is enabled, require explicit CORS_ORIGIN(S) for credentialed
-    # cross-origin requests.
-    allow_origin_regex = None if auth_settings["enabled"] else r"https?://.*"
-    mode = "explicit" if auth_settings["enabled"] else "permissive"
     return {
-        "allow_origins": origins,
-        "allow_origin_regex": allow_origin_regex,
-        "mode": mode,
+        "allow_origins": allowed_browser_origins(load_system_settings()),
+        "allow_origin_regex": None,
+        "mode": "explicit",
     }
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from deeptutor.runtime.isolated_worker import (
+        remove_abandoned_directories,
+        remove_abandoned_directories_later,
+    )
+    from deeptutor.runtime.loop_lag_watchdog import LoopLagWatchdog
+    from deeptutor.utils import pdf_backend
+
+    watchdog = LoopLagWatchdog(asyncio.get_running_loop())
+    app.state.loop_lag_watchdog = watchdog
+    watchdog.start()
+    # Copies of students' files that a killed process could not delete.
+    await asyncio.to_thread(remove_abandoned_directories)
+    second_cleanup = asyncio.create_task(remove_abandoned_directories_later())
+    try:
+        async with _application_lifespan(app):
+            yield
+    finally:
+        second_cleanup.cancel()
+        await asyncio.to_thread(pdf_backend.shutdown)
+        await asyncio.to_thread(watchdog.stop)
+
+
+@asynccontextmanager
+async def _application_lifespan(app: FastAPI):
     """
     Application lifecycle management
     Gracefully handle startup and shutdown events, avoid CancelledError
@@ -116,7 +118,17 @@ async def lifespan(app: FastAPI):
     app.state.ready = False
 
     # Validate configuration consistency
-    validate_tool_consistency()
+    from deeptutor.plugins.registry import system_plugin_context
+
+    with system_plugin_context():
+        validate_tool_consistency()
+
+    # The move vocabulary comes from the vendored tutor schema; log an error now if it is unreadable.
+    # Intentionally skipped when the mastery module is disabled, since move_vocab is mastery-owned.
+    if module_enabled("mastery"):
+        from deeptutor.learning.move_vocab import MoveVocabulary
+
+        MoveVocabulary.self_check()
 
     # Build one process-level dependency graph.  Every adapter resolves turns
     # through this container, so a WebSocket cannot accidentally construct a
@@ -125,7 +137,8 @@ async def lifespan(app: FastAPI):
 
     application_container = getattr(app.state, "application_container", None)
     if application_container is None:
-        application_container = get_application_container()
+        with system_plugin_context():
+            application_container = get_application_container()
         app.state.application_container = application_container
     await application_container.start()
     if module_enabled("knowledge"):
@@ -137,6 +150,10 @@ async def lifespan(app: FastAPI):
             broadcast=ProgressBroadcaster.get_instance().broadcast,
             emit_task_event=get_task_stream_manager().emit,
         )
+        from deeptutor.api.routers.knowledge import library_copy_ports
+        from deeptutor.services.rag import install_library_ports
+
+        install_library_ports(library_copy_ports())
     migration_reports = await application_container.run_startup_data_migrations()
     legacy_reports = migration_reports["legacy_chat"]
     migrated_reports = [report for report in legacy_reports if report.get("source_hash")]
@@ -159,9 +176,15 @@ async def lifespan(app: FastAPI):
 
     try:
         if module_enabled("mastery"):
+            from deeptutor.access.account import account_context, registered_users
             from deeptutor.learning.assessment import reconcile_linked_assessments
 
-            recovered, failed = await reconcile_linked_assessments()
+            recovered = failed = 0
+            for user in registered_users():
+                with account_context(user.id):
+                    user_recovered, user_failed = await reconcile_linked_assessments()
+                recovered += user_recovered
+                failed += user_failed
             if recovered or failed:
                 logger.info("Linked assessment recovery: recovered=%s failed=%s", recovered, failed)
     except Exception:
@@ -170,9 +193,35 @@ async def lifespan(app: FastAPI):
     # Initialize LLM client early so OPENAI_* env vars are available before
     # any downstream provider integrations start.
     try:
+        from deeptutor.multi_user.paths import get_admin_path_service
+        from deeptutor.services.config.model_catalog import ModelCatalogService
+        from deeptutor.services.config.provider_runtime import resolve_llm_runtime_config
         from deeptutor.services.llm import get_llm_client
+        from deeptutor.services.llm.config import LLMConfig
 
-        llm_client = get_llm_client()
+        catalog_service = ModelCatalogService.get_instance(
+            get_admin_path_service().get_settings_file("model_catalog")
+        )
+        resolved = resolve_llm_runtime_config(
+            catalog=catalog_service.load(), service=catalog_service
+        )
+        llm_client = get_llm_client(
+            LLMConfig(
+                model=resolved.model,
+                api_key=resolved.api_key,
+                base_url=resolved.base_url,
+                effective_url=resolved.effective_url,
+                binding=resolved.binding,
+                provider_name=resolved.provider_name,
+                provider_mode=resolved.provider_mode,
+                api_version=resolved.api_version,
+                extra_headers=resolved.extra_headers,
+                wire_api=resolved.wire_api,
+                api_format=resolved.api_format,
+                reasoning_effort=resolved.reasoning_effort,
+                context_window=resolved.context_window,
+            )
+        )
         logger.info(f"LLM client initialized: model={llm_client.config.model}")
     except Exception as e:
         logger.warning(f"Failed to initialize LLM client at startup: {e}")
@@ -199,36 +248,6 @@ async def lifespan(app: FastAPI):
             get_cron_service().reload()
             return
 
-        from deeptutor.modules.catalog import require_module
-
-        require_module("partners")
-        from deeptutor.services.partners import get_partner_manager
-
-        manager = get_partner_manager()
-        manager.configure_runtime_owner(application_container.worker_id)
-        partner_id = str(command.payload.get("partner_id") or "").strip()
-        if not partner_id:
-            raise ValueError(f"Background command {kind!r} needs partner_id")
-        if kind == BackgroundCommandKind.PARTNER_START:
-            instance = await manager.start_partner(partner_id)
-            if bool(command.payload.get("persist_auto_start", True)):
-                manager.save_config(partner_id, instance.config, auto_start=True)
-            return
-        if kind == BackgroundCommandKind.PARTNER_STOP:
-            await manager.stop_partner(
-                partner_id,
-                preserve_auto_start=bool(command.payload.get("preserve_auto_start", False)),
-            )
-            return
-        if kind == BackgroundCommandKind.PARTNER_RELOAD:
-            instance = manager.get_partner(partner_id)
-            if instance is None or not instance.running:
-                return
-            config = manager.load_config(partner_id)
-            if config is not None:
-                instance.config = config
-            await manager.reload_channels(partner_id)
-            return
         raise ValueError(f"Unknown background command kind: {kind}")
 
     cron_service = None
@@ -253,14 +272,37 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("Failed to configure cron change notifications")
 
+    # Every process owns a catalog scheduler so an ingest in
+    # that process pre-builds its book. Only the background leader owns the
+    # startup sweep.
+    catalog_prebuild = None
+    try:
+        if module_enabled("knowledge"):
+            from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
+
+            catalog_prebuild = BookCatalogPrebuild.start(app)
+    except Exception as e:
+        logger.warning(f"Book catalog prebuild failed to start: {e}")
+
     from deeptutor.modules.services import module_service_callbacks
     from deeptutor.runtime.background_leader import BackgroundLeaderSupervisor
+
+    start_callbacks = list(module_service_callbacks("start", application_container))
+    stop_callbacks = list(module_service_callbacks("stop", application_container))
+    from deeptutor.access.account_reconciliation import AccountReconciliation
+
+    account_reconciliation = AccountReconciliation()
+    start_callbacks.append(account_reconciliation.start)
+    stop_callbacks.append(account_reconciliation.stop)
+    if catalog_prebuild is not None:
+        start_callbacks.append(catalog_prebuild.start_leader_sweep)
+        stop_callbacks.append(catalog_prebuild.stop_leader_sweep)
 
     background_supervisor = BackgroundLeaderSupervisor(
         application_container.coordinator,
         application_container.worker_id,
-        start_callbacks=module_service_callbacks("start", application_container),
-        stop_callbacks=module_service_callbacks("stop", application_container),
+        start_callbacks=start_callbacks,
+        stop_callbacks=stop_callbacks,
         recovery_callback=application_container.recover_once,
         control_callback=_handle_background_command,
         renew_interval_seconds=application_container.settings.renew_interval_seconds,
@@ -269,33 +311,25 @@ async def lifespan(app: FastAPI):
     app.state.background_supervisor = background_supervisor
     await background_supervisor.start()
 
-    # Ping PocketBase if configured — logs a warning (not an error) if unreachable
+    # Incremental OCR queue ticker (system context, application-level state
+    # dir). Only the worker holding the leader lock dispatches; it also recovers rows
+    # left running by a previous process, so no new upload is needed after a restart.
+    ocr_ticker_started = False
     try:
-        from deeptutor.services.pocketbase_client import ping_pocketbase
+        if module_enabled("knowledge"):
+            from deeptutor.services.ocr_incremental import service as ocr_incremental_service
 
-        await ping_pocketbase()
+            # Engine chain + ingest runner from ocr_incremental.json (the
+            # placeholder stays when it is absent), credential expiry check.
+            try:
+                ocr_incremental_service.install_default_runner()
+            except Exception as e:
+                logger.warning(f"Incremental OCR runner not installed: {e}")
+            ocr_incremental_service.ensure_ticker()
+            ocr_ticker_started = True
+            ocr_incremental_service.ensure_credentials_timer()
     except Exception as e:
-        logger.warning(f"PocketBase startup check failed: {e}")
-
-    # Migrate any v1 memory files (PROFILE.md / SOUL.md / SUMMARY.md) into a
-    # backup folder so the v2 three-layer subsystem starts clean.
-    try:
-        if module_enabled("memory"):
-            from deeptutor.services.memory import (
-                migrate_partner_surface_if_needed,
-                migrate_v1_if_needed,
-            )
-            from deeptutor.services.path_service import get_path_service
-
-            get_path_service().migrate_legacy_memory_markdown()
-            backup = migrate_v1_if_needed()
-            if backup is not None:
-                logger.info("v1 memory archived to %s", backup)
-            # Rename the legacy ``tutorbot`` memory surface (footnote refs, L2
-            # doc, snapshot/trace dirs, L3 meta keys) to ``partner``.
-            migrate_partner_surface_if_needed()
-    except Exception as e:
-        logger.warning(f"v1 memory migration failed: {e}")
+        logger.warning(f"Incremental OCR ticker failed to start: {e}")
 
     app.state.ready = True
     yield
@@ -303,6 +337,19 @@ async def lifespan(app: FastAPI):
     # Execute on shutdown
     app.state.ready = False
     logger.info("Application shutdown")
+
+    if catalog_prebuild is not None:
+        try:
+            await catalog_prebuild.stop()
+        except Exception as e:
+            logger.warning(f"Book catalog prebuild failed to stop: {e}")
+
+    if ocr_ticker_started:
+        try:
+            await ocr_incremental_service.stop_ticker()
+            await ocr_incremental_service.stop_credentials_timer()
+        except Exception as e:
+            logger.warning(f"Incremental OCR ticker failed to stop: {e}")
 
     if module_enabled("knowledge"):
         install_progress_ports(broadcast=None, emit_task_event=None)
@@ -359,7 +406,9 @@ async def lifespan(app: FastAPI):
         logger.warning(f"Failed to stop EventBus: {e}")
 
 
-from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware
+from deeptutor.api.session_renewal import SessionRenewalMiddleware  # noqa: E402
+from deeptutor.api.stream_guard import StreamGuardMiddleware  # noqa: E402
+from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware  # noqa: E402
 
 app = FastAPI(
     title="DeepTutor API",
@@ -372,13 +421,30 @@ app = FastAPI(
     redirect_slashes=False,
 )
 
-from deeptutor.core.errors import AccessError
-from deeptutor.modules.catalog import ModuleUnavailable
+from deeptutor.access.entry import Busy, Forbidden  # noqa: E402
+from deeptutor.core.errors import AccessError  # noqa: E402
+from deeptutor.modules.catalog import ModuleUnavailable  # noqa: E402
 
 
 @app.exception_handler(AccessError)
 async def access_error_handler(request: Request, exc: AccessError):
-    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": exc.detail},
+        headers={"Retry-After": "1"} if exc.status_code == 503 else None,
+    )
+
+
+@app.exception_handler(Forbidden)
+async def forbidden_handler(request: Request, exc: Forbidden):
+    """A refusal no route translated: still refused, and retryable when undecided."""
+    if isinstance(exc, Busy):
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Access check is busy; retry shortly"},
+            headers={"Retry-After": "1"},
+        )
+    return JSONResponse(status_code=403, content={"detail": "Access denied"})
 
 
 @app.exception_handler(ModuleUnavailable)
@@ -387,6 +453,41 @@ async def module_unavailable_handler(request: Request, exc: ModuleUnavailable):
 
 
 app.add_middleware(WorkspaceActivityMiddleware)
+app.add_middleware(SessionRenewalMiddleware)
+app.add_middleware(StreamGuardMiddleware)
+
+from deeptutor.access import Unauthenticated
+
+
+@app.exception_handler(Unauthenticated)
+async def unauthenticated_handler(request: Request, exc: Unauthenticated):
+    return JSONResponse(
+        status_code=401,
+        content={"detail": str(exc)},
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+@app.middleware("http")
+async def request_language_context(request: Request, call_next):
+    """Expose Accept-Language to settings readers that have no request object.
+
+    Turn preparation, capability prompts and follow-up routers all ask
+    ``get_response_language()`` without carrying the HTTP request. A new
+    account has no saved language, so those readers need the caller's locale
+    available through the request-scoped context instead of defaulting to
+    English.
+    """
+    from deeptutor.services.settings.interface_settings import (
+        reset_request_accept_language,
+        set_request_accept_language,
+    )
+
+    token = set_request_accept_language(request.headers.get("accept-language"))
+    try:
+        return await call_next(request)
+    finally:
+        reset_request_accept_language(token)
 
 
 @app.middleware("http")
@@ -404,18 +505,25 @@ async def json_error_boundary(request: Request, call_next):
     try:
         return await call_next(request)
     except Exception as exc:
+        from deeptutor.services.settings.interface_settings import language_defaults_from_request
+
+        reference = new_reference()
         logger.error(
-            "Unhandled exception on %s %s: %s",
+            "Unhandled exception %s on %s %s: %s",
+            reference,
             request.method,
             request.url.path,
             exc,
             exc_info=True,
         )
+        # The account and its saved language are out of reach here: both are set
+        # further in, so the browser's language decides.
+        language = language_defaults_from_request(request.headers.get("accept-language"))
         return JSONResponse(
             status_code=500,
             content={
-                "detail": f"{type(exc).__name__}: {exc}",
-                "type": type(exc).__name__,
+                "detail": public_message(reference, language=language["language"]),
+                "correlation_id": reference,
             },
         )
 
@@ -452,17 +560,6 @@ if not any(getattr(h, "_deeptutor_access_handler", False) for h in _access_logge
 @app.middleware("http")
 async def selective_access_log(request, call_next):
     response = await call_next(request)
-    # An expired app login must not strand provider credentials in a callback URL.
-    # Authentication still runs normally; only its failure presentation changes.
-    if (
-        request.url.path == "/api/video-learning/invidious/account/callback"
-        and response.status_code in {401, 403}
-    ):
-        response = RedirectResponse(
-            "/reading?account=authorization_login_required",
-            status_code=303,
-            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
-        )
     if response.status_code != 200:
         _access_logger.info(
             '%s - "%s %s HTTP/%s" %d',
@@ -498,7 +595,9 @@ try:
     init_user_directories()
 except Exception:
     # Fallback: just create the main directory if it doesn't exist
-    user_dir = get_path_service().get_public_outputs_root()
+    from deeptutor.multi_user.paths import get_admin_path_service
+
+    user_dir = get_admin_path_service().get_public_outputs_root()
     if not user_dir.exists():
         user_dir.mkdir(parents=True)
 
@@ -512,9 +611,14 @@ _router_loader = RouterLoader(
     app, lazy=os.environ.get("DEEPTUTOR_CHAT_ENGINE") == "typescript-native"
 )
 
-from deeptutor.api.module_routes import mount_module_routes
+from deeptutor.api.module_routes import mount_module_routes  # noqa: E402
 
 mount_module_routes(app, _router_loader)
+# The bridge imports the question-bank adapter, which is mastery-owned code.
+if module_enabled("mastery"):
+    from deeptutor.adapters.tm_service.retrieval_endpoint import mount_tm_retrieval  # noqa: E402
+
+    mount_tm_retrieval(app)
 
 
 @app.get("/")

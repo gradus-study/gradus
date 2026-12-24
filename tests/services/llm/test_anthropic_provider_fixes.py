@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Regression tests for Anthropic provider support of newer Claude models.
 
 Covers three fixes:
@@ -12,7 +13,7 @@ from typing import Any
 
 import pytest
 
-# Constructing AnthropicProvider imports the optional `anthropic` SDK ([cli]
+# Constructing AnthropicProvider imports the optional `anthropic` SDK (an optional provider
 # extra) — skip cleanly where it isn't installed (e.g. the CI python-tests job).
 pytest.importorskip("anthropic")
 

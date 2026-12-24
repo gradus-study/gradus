@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """IMA loop capability — inventory, source reading and authoring over a live library.
 
 Active whenever one of the turn's selected knowledge bases is a connected Tencent
@@ -83,9 +84,9 @@ class ImaCapability:
         return ""
 
 
-def _load_system_prompt(language: str) -> str:
-    lang = "zh" if _is_zh(language) else "en"
-    prompt = resources.files(__package__).joinpath("prompts", lang, "system.md")
+def _load_system_prompt(language: str = "en") -> str:
+    _ = language
+    prompt = resources.files(__package__).joinpath("prompts", "en", "system.md")
     return prompt.read_text(encoding="utf-8").strip()
 
 

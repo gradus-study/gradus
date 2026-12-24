@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """One application service used by WebSocket, CLI, and Python SDK adapters."""
 
 from __future__ import annotations
@@ -11,7 +12,10 @@ import time
 from typing import Any
 
 from deeptutor.runtime.coordination import RuntimeCoordinator
+from deeptutor.services.public_errors import stored_error_text
 from deeptutor.services.session.protocol import ActiveTurnConflict, SessionStoreProtocol
+from deeptutor.services.session.raw_logs import blank_raw_log
+from deeptutor.services.session.stored_failures import with_shown_failure
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from deeptutor.services.workspace.activity import workspace_writer
 
@@ -24,7 +28,9 @@ class TurnApplicationService:
         identity = {
             key: value
             for key, value in payload.items()
-            if key not in {"session_id", "workspace_id"}
+            # What the page has seen is not part of the message: a refused edit
+            # is resent unchanged after the page has caught up.
+            if key not in {"session_id", "workspace_id", "newest_seen_message_id"}
         }
         return hashlib.sha256(
             json.dumps(identity, sort_keys=True, default=str).encode()
@@ -37,6 +43,10 @@ class TurnApplicationService:
         request = (
             payload if isinstance(payload, TurnRequest) else TurnRequest.model_validate(payload)
         )
+        from deeptutor.runtime.unsupported_options import validate_supported_options
+
+        validate_supported_options(request.to_payload())
+        validate_supported_options(request.config or {})
         if (
             not request.client_submission_id
             or not request.persist_user_message
@@ -84,7 +94,19 @@ class TurnApplicationService:
                 )
                 if original is None:
                     raise RuntimeError("The original message changed. Refresh before editing it.")
-                wire["parent_message_id"] = original.get("parent_message_id")
+                from deeptutor.services.session.turn_changes import went_on_elsewhere
+
+                # Decided here, once: the original's own rows are new to the page.
+                seen = wire.pop("newest_seen_message_id", None)
+                if went_on_elsewhere(messages, original["id"], seen):
+                    # The page thought this message was lost, but it arrived and
+                    # the conversation went on. Keep those turns: the new wording
+                    # is sent as the next message.
+                    wire["parent_message_id"] = original["id"]
+                    wire.pop("edited_message_id", None)
+                else:
+                    wire["parent_message_id"] = original.get("parent_message_id")
+                    wire["edited_message_id"] = original["id"]
             elif receipt["turn"]["status"] not in {"failed", "cancelled"}:
                 raise RuntimeError("The admitted message is not yet available for editing.")
         session, turn = await self.start_turn(wire)
@@ -117,6 +139,10 @@ class TurnApplicationService:
             payload if isinstance(payload, TurnRequest) else TurnRequest.model_validate(payload)
         )
         payload = request.to_payload()
+        from deeptutor.runtime.unsupported_options import validate_supported_options
+
+        validate_supported_options(payload)
+        validate_supported_options(payload.get("config") or {})
         from deeptutor.services.workspace.context import get_workspace_scope, workspace_context
 
         # SDK/CLI callers may specify the scope in the request instead of
@@ -163,16 +189,12 @@ class TurnApplicationService:
         await store.update_session_preferences(
             session["id"],
             {
-                "language": str(payload.get("language") or "en"),
-                "notebook_references": list(payload.get("notebook_references") or []),
                 "history_references": list(payload.get("history_references") or []),
                 "book_references": list(payload.get("book_references") or []),
-                "reading_references": list(payload.get("reading_references") or []),
                 "question_notebook_references": list(
                     payload.get("question_notebook_references") or []
                 ),
                 "knowledge_bases": list(payload.get("knowledge_bases") or []),
-                "partner_group_references": list(payload.get("partner_group_references") or []),
             },
         )
         # Keep historical source references even when the current turn no
@@ -180,10 +202,8 @@ class TurnApplicationService:
         previous = (session.get("preferences") or {}).get("workspace_dependencies", {})
         dependencies = {}
         for key in (
-            "notebook_references",
             "history_references",
             "book_references",
-            "reading_references",
             "question_notebook_references",
             "knowledge_bases",
         ):
@@ -203,16 +223,35 @@ class TurnApplicationService:
         self,
         session_id: str,
         overrides: dict[str, Any] | None = None,
+        *,
+        message_id: int | None = None,
+        newest_seen_message_id: int | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        from deeptutor.runtime.unsupported_options import validate_supported_options
+
+        options = overrides if overrides is not None else {}
+        validate_supported_options(options)
+        config = options.get("config")
+        validate_supported_options(config if config is not None else {})
         _store, runtime = self._resolve()
         try:
-            return await runtime.regenerate_last_turn(session_id, overrides=overrides)
+            return await runtime.regenerate_last_turn(
+                session_id,
+                overrides=overrides,
+                message_id=message_id,
+                newest_seen_message_id=newest_seen_message_id,
+            )
         except ActiveTurnConflict:
             if not await self._reclaim_unowned_active_turn(session_id):
                 raise
-            return await runtime.regenerate_last_turn(session_id, overrides=overrides)
+            return await runtime.regenerate_last_turn(
+                session_id,
+                overrides=overrides,
+                message_id=message_id,
+                newest_seen_message_id=newest_seen_message_id,
+            )
 
-    # How long to keep reading after DONE before closing the stream.
+    # How long to keep the stream open after DONE before closing it.
     #
     # DONE is not a turn's last event. The runtime deliberately publishes
     # post-turn metadata after it — notably the LLM-written session title,
@@ -267,7 +306,7 @@ class TurnApplicationService:
             if str(event.get("type") or "") == "done":
                 done = True
                 tail_possible = self._done_has_tail(event)
-            yield event
+            yield with_shown_failure(event)
         if done and not tail_possible:
             return
         # A completed row can still have an owned title tail. Drain it below,
@@ -292,7 +331,8 @@ class TurnApplicationService:
                     tail_possible = self._done_has_tail(event)
                     if first_done_at is None:
                         first_done_at = time.monotonic()
-                yield event
+                # The shared stream can outlive the version that wrote it.
+                yield with_shown_failure(blank_raw_log(event))
             if done and not tail_possible:
                 return
             if done:
@@ -337,7 +377,10 @@ class TurnApplicationService:
                         "type": "error",
                         "source": "turn_application",
                         "stage": "",
-                        "content": str(turn.get("error") or "Turn failed; retry to continue"),
+                        "content": stored_error_text(
+                            str(turn.get("error") or ""), str(turn.get("failure_code") or "")
+                        )
+                        or "Turn failed; retry to continue",
                         "metadata": {**metadata, "turn_terminal": True},
                         "session_id": turn.get("session_id", ""),
                         "turn_id": turn_id,

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -56,20 +57,6 @@ def _normalize_language(value: Any) -> str | None:
         return "en"
     if language == "chinese" or base in {"zh", "cn"}:
         return "zh"
-    if language in {"french", "français", "francais"} or base == "fr":
-        return "fr"
-    if language in {"german", "deutsch"} or base == "de":
-        return "de"
-    if language == "ukrainian" or base in {"uk", "ua"}:
-        return "uk"
-    if language in {"polish", "polski"} or base == "pl":
-        return "pl"
-    if language in {"portuguese", "português"} or base == "pt":
-        return "pt"
-    if language in {"vietnamese", "tiếng việt", "tieng viet"} or base == "vi":
-        return "vi"
-    if language in {"turkish", "türkçe"} or base == "tr":
-        return "tr"
     if language == "japanese" or base in {"ja", "jp"}:
         return "ja"
     return None

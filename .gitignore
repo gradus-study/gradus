@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 # ============================================
 # DeepTutor Project .gitignore
 # ============================================
@@ -8,13 +9,20 @@
 # Runtime data (knowledge bases, partner workspaces, memory, etc.)
 data/
 /multi-user/
-# Developer and agent documentation is tracked in docs-for-dev/.
-# Keep obsolete local notes and downloaded references out of the repository.
-/docs/
+# docs/ holds the current rules, the domain map, the developer site and the three guides; anything else there is a local note.
+/docs/*
+!/docs/rules/
+!/docs/domain/
+!/docs/site/
+!/docs/architecture.md
+!/docs/development.md
+!/docs/deployment.md
+!/docs/design-guidelines.md
 /docs-for-use/
 /docs-for-user/
 /design-qa.md
 # Local development screenshots, acceptance snapshots, and task reports.
+/.local/
 /artifacts/
 /.github/tdd/
 /site/

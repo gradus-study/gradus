@@ -1,4 +1,5 @@
 {
+  "_comment": "Modified by the Gradus project, 2026.",
   "schema_version": 1,
   "id": "mastery",
   "distribution": "deeptutor-mastery",
@@ -6,18 +7,18 @@
     "knowledge"
   ],
   "optional": [
-    "books",
-    "notebook",
-    "co-writer",
-    "reading"
+    "co-writer"
   ],
   "paths": [
     "deeptutor/capabilities/mastery",
+    "deeptutor/capabilities/academic",
     "deeptutor/learning",
     "deeptutor/api/routers/mastery_path.py",
+    "deeptutor/api/routers/courses.py",
+    "deeptutor/api/routers/course_map.py",
+    "deeptutor/api/routers/question_bank.py",
     "deeptutor/tools/mastery_nav.py",
-    "deeptutor/tools/mastery_tool.py",
-    "deeptutor/services/mastery_hints.py"
+    "deeptutor/tools/mastery_tool.py"
   ],
   "capabilities": {
     "mastery_path": {
@@ -25,33 +26,25 @@
       "config_model": "deeptutor.runtime.request_contracts:MasteryPathRequestConfig",
       "manifest": {
         "name": "mastery_path",
-        "description": "Mastery-based tutoring: a dedicated agent loop drives an adaptive mastery path with a hard, per-type mastery gate and spaced review.",
+        "description": "Course outline design through a dedicated agent loop.",
         "stages": [
           "responding"
         ],
         "tools_used": [
-          "mastery_prepare_lesson",
           "mastery_status",
-          "mastery_quiz",
-          "mastery_note_explained",
           "mastery_grade",
           "mastery_skip_question",
-          "mastery_repair_question",
-          "mastery_defer_objective",
-          "mastery_assess",
           "mastery_build",
           "mastery_mode",
           "mastery_profile",
           "mastery_revise",
+          "mastery_sources",
           "mastery_paths",
           "mastery_switch",
           "mastery_leave",
           "rag",
           "read_source",
           "ask_user"
-        ],
-        "cli_aliases": [
-          "mastery"
         ]
       },
       "order": 8
@@ -83,18 +76,6 @@
       "class_path": "deeptutor.capabilities.mastery.tools:MasteryStatusTool",
       "order": 44
     },
-    "mastery_prepare_lesson": {
-      "class_path": "deeptutor.capabilities.mastery.tools:MasteryPrepareLessonTool",
-      "order": 45
-    },
-    "mastery_quiz": {
-      "class_path": "deeptutor.capabilities.mastery.tools:MasteryQuizTool",
-      "order": 46
-    },
-    "mastery_note_explained": {
-      "class_path": "deeptutor.capabilities.mastery.tools:MasteryNoteExplainedTool",
-      "order": 47
-    },
     "mastery_grade": {
       "class_path": "deeptutor.capabilities.mastery.tools:MasteryGradeTool",
       "order": 48
@@ -102,18 +83,6 @@
     "mastery_skip_question": {
       "class_path": "deeptutor.capabilities.mastery.tools:MasterySkipQuestionTool",
       "order": 49
-    },
-    "mastery_repair_question": {
-      "class_path": "deeptutor.capabilities.mastery.tools:MasteryRepairQuestionTool",
-      "order": 50
-    },
-    "mastery_defer_objective": {
-      "class_path": "deeptutor.capabilities.mastery.tools:MasteryDeferObjectiveTool",
-      "order": 51
-    },
-    "mastery_assess": {
-      "class_path": "deeptutor.capabilities.mastery.tools:MasteryAssessTool",
-      "order": 52
     },
     "mastery_build": {
       "class_path": "deeptutor.capabilities.mastery.tools:MasteryBuildTool",
@@ -142,6 +111,10 @@
     "mastery_leave": {
       "class_path": "deeptutor.capabilities.mastery.tools:MasteryLeaveTool",
       "order": 59
+    },
+    "mastery_sources": {
+      "class_path": "deeptutor.capabilities.mastery.tools:MasterySourcesTool",
+      "order": 103
     }
   },
   "routes": [
@@ -155,6 +128,39 @@
       },
       "auth": "learning",
       "order": 602
+    },
+    {
+      "reference": "deeptutor.api.routers.courses:router",
+      "options": {
+        "prefix": "/api/courses",
+        "tags": [
+          "courses"
+        ]
+      },
+      "auth": "learning",
+      "order": 603
+    },
+    {
+      "reference": "deeptutor.api.routers.question_bank:router",
+      "options": {
+        "prefix": "/api/question-bank",
+        "tags": [
+          "question-bank"
+        ]
+      },
+      "auth": "admin",
+      "order": 604
+    },
+    {
+      "reference": "deeptutor.api.routers.course_map:router",
+      "options": {
+        "prefix": "/api/courses/session-map",
+        "tags": [
+          "courses"
+        ]
+      },
+      "auth": "learning",
+      "order": 605
     },
     {
       "reference": "deeptutor.api.routers.mastery_path:ws_router",
@@ -174,6 +180,8 @@
     "/learning/mastery"
   ],
   "services": [],
-  "requirements": [],
+  "requirements": [
+    "sympy>=1.14,<1.15"
+  ],
   "executables": []
 }

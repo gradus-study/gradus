@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """MarginNote 4 tools -- the seam between the chat loop and the synced store.
 
 Seven tools auto-mounted only when a MarginNote 4 library is the selected KB
@@ -20,6 +21,7 @@ from typing import Any
 from deeptutor.capabilities.marginnote4.models import ALL_TYPES
 from deeptutor.capabilities.marginnote4.store import MarginNoteStore
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
+from deeptutor.services.public_errors import failed_tool_result
 
 MARGINNOTE_TOOL_NAMES: tuple[str, ...] = (
     "marginnote_search",
@@ -89,7 +91,12 @@ class _MN4Tool(BaseTool):
         try:
             return await self._run(store, kwargs)
         except Exception as exc:
-            return _err(str(exc))
+            return failed_tool_result(
+                exc,
+                "tool.library_failed",
+                tool=self.get_definition().name,
+                library="MarginNote 4",
+            )
 
     async def _run(self, store: MarginNoteStore, kwargs: dict[str, Any]) -> ToolResult:
         raise NotImplementedError

@@ -1,4 +1,5 @@
-"""Public application facades for CLI, Web, and SDK adapters."""
+# Modified by the Gradus project, 2026.
+"""Public application facades for Web and SDK adapters."""
 
 from .container import ApplicationContainer, get_application_container
 from .engine import TurnEngine, get_turn_engine

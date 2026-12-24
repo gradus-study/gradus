@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Fixed, importable tasks executed through :mod:`isolated_worker`."""
 
 from __future__ import annotations
@@ -12,14 +13,18 @@ def extract_document_text(
     max_bytes: int | None,
     max_chars: int | None,
 ) -> str:
+    from deeptutor.utils import pdf_backend
     from deeptutor.utils.document_extractor import extract_text_from_path
 
-    return extract_text_from_path(
-        source_path,
-        filename_hint=filename_hint,
-        max_bytes=max_bytes,
-        max_chars=max_chars,
-    )
+    try:
+        return extract_text_from_path(
+            source_path,
+            filename_hint=filename_hint,
+            max_bytes=max_bytes,
+            max_chars=max_chars,
+        )
+    finally:
+        pdf_backend.shutdown()
 
 
 def extract_document_to_markdown(
@@ -40,6 +45,8 @@ def extract_document_to_markdown(
 
         text = bibtex_to_markdown(text, source.stem)
     Path(output_path).write_text(text, encoding="utf-8")
+
+
 
 
 def test_allocate_bytes(size: int) -> int:

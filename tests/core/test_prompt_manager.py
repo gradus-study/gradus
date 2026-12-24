@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 Unit tests for the unified PromptManager.
 """
@@ -47,34 +48,15 @@ class TestPromptManager:
             or prompts == {}
         )
 
-    def test_load_prompts_math_animator_concept_analysis(self):
-        """Math animator prompts must be available to the shared loader."""
-        pm = get_prompt_manager()
-        prompts = pm.reload_prompts("math_animator", "concept_analysis_agent", "zh")
-
-        assert prompts["system"]
-        assert prompts["user_template"]
-
-    def test_load_prompts_solve_module(self):
-        """Test loading prompts for solve module."""
+    def test_load_prompts_chat_module(self):
+        """Chat prompts must include the tool-routing system instructions."""
         pm = get_prompt_manager()
         prompts = pm.load_prompts(
-            module_name="solve",
-            agent_name="solve_agent",
+            module_name="chat",
+            agent_name="agentic_chat",
             language="en",
         )
-        assert isinstance(prompts, dict)
-
-    def test_load_prompts_with_subdirectory(self):
-        """Test loading prompts with subdirectory (e.g., solve_loop)."""
-        pm = get_prompt_manager()
-        prompts = pm.load_prompts(
-            module_name="solve",
-            agent_name="solve_agent",
-            language="en",
-            subdirectory="solve_loop",
-        )
-        assert isinstance(prompts, dict)
+        assert "tool-specific guidance" in prompts["loop"]["system"]
 
     def test_caching(self):
         """Test that prompts are cached after first load."""
@@ -87,34 +69,6 @@ class TestPromptManager:
         prompts2 = pm.load_prompts("research", "pipeline", "en")
 
         assert prompts1 is prompts2
-
-    def test_clear_cache_all(self):
-        """Test clearing all cache."""
-        pm = get_prompt_manager()
-
-        # Load some prompts
-        pm.load_prompts("research", "pipeline", "en")
-        pm.load_prompts("math_animator", "concept_analysis_agent", "en")
-
-        assert len(pm._cache) >= 2
-
-        pm.clear_cache()
-        assert len(pm._cache) == 0
-
-    def test_clear_cache_module_specific(self):
-        """Test clearing cache for specific module."""
-        pm = get_prompt_manager()
-
-        # Load prompts for multiple modules
-        pm.load_prompts("research", "pipeline", "en")
-        pm.load_prompts("math_animator", "concept_analysis_agent", "en")
-
-        # Clear only research cache
-        pm.clear_cache("research")
-
-        # Solve prompts should still be cached
-        assert any("math_animator" in k for k in pm._cache)
-        assert not any("research" in k for k in pm._cache)
 
     def test_get_prompt_helper(self):
         """Test the get_prompt helper method."""
@@ -173,16 +127,18 @@ class TestPromptManagerLanguages:
         PromptManager._cache = {}
 
     def test_english_prompts(self):
-        """Test loading English prompts."""
+        """English chat prompts contain the general and loop instructions."""
         pm = get_prompt_manager()
-        prompts = pm.load_prompts("solve", "solve_agent", "en")
-        assert isinstance(prompts, dict)
+        prompts = pm.load_prompts("chat", "agentic_chat", "en")
+        assert prompts["general"]
+        assert prompts["loop"]["system"]
 
     def test_chinese_prompts(self):
-        """Test loading Chinese prompts."""
+        """The compatibility language argument still loads chat instructions."""
         pm = get_prompt_manager()
-        prompts = pm.load_prompts("solve", "solve_agent", "zh")
-        assert isinstance(prompts, dict)
+        prompts = pm.load_prompts("chat", "agentic_chat", "zh")
+        assert prompts["general"]
+        assert prompts["loop"]["system"]
 
     def test_invalid_language_falls_back(self):
         """Test that invalid language code falls back gracefully."""

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for ChatOrchestrator routing and lifecycle."""
 
 from __future__ import annotations
@@ -239,7 +240,7 @@ class TestOrchestratorErrorHandling:
 
         error_events = [e for e in events if e.type == StreamEventType.ERROR]
         assert len(error_events) == 1
-        assert "intentional failure" in error_events[0].content
+        assert "Reference: " in error_events[0].content
         assert error_events[0].metadata == {
             "turn_terminal": True,
             "status": "failed",
@@ -432,7 +433,7 @@ class TestCompletionEventFields:
                 "event_metadata": {"room_id": "room-7"},
             },
         )
-        _, meta = completion_event_fields(ctx, "whisper")
+        _, meta = completion_event_fields(ctx, "example_capability")
         assert meta["room_id"] == "room-7"
         assert "wait_for_user_reply" not in meta
         assert "ask_user_answers" not in meta
@@ -475,3 +476,44 @@ class TestCompletionEventFields:
         output, meta = completion_event_fields(ctx, "chat")
         assert output == ""
         assert "agent_output" not in meta
+
+
+class TestFailureText:
+    @staticmethod
+    async def _terminal_error(error: Exception, language: str = "zh") -> StreamEvent:
+        class _Raising(TurnCapability):
+            manifest = CapabilityManifest(name="raising", description="Raises.")
+
+            async def run(self, context: UnifiedContext, stream: StreamBus) -> None:
+                raise error
+
+        orch = _make_orchestrator({"raising": _Raising()})
+        ctx = UnifiedContext(user_message="hi", active_capability="raising", language=language)
+        events = [event async for event in orch.handle(ctx)]
+        return next(event for event in events if event.type == StreamEventType.ERROR)
+
+    @pytest.mark.asyncio
+    async def test_a_provider_reply_is_not_shown_and_metadata_stays(self) -> None:
+        from deeptutor.services.llm.exceptions import LLMProviderTransportError
+
+        event = await self._terminal_error(
+            LLMProviderTransportError("refused by http://10.0.0.7:8080", partial_response=True)
+        )
+        assert event.content == "模型服务中断了本次回答，请重试。"
+        assert event.metadata == {
+            "turn_terminal": True,
+            "status": "failed",
+            "error_code": "provider_transport",
+            "retryable": True,
+            "partial_response": True,
+        }
+
+    @pytest.mark.asyncio
+    async def test_the_shown_reference_finds_the_cause_in_the_log(self, caplog) -> None:
+        event = await self._terminal_error(RuntimeError("/srv/data/secret.db is locked"))
+        assert "/srv" not in event.content
+        reference = event.content.split("编号：")[1].rstrip("）")
+        assert any(
+            reference in record.getMessage() and "/srv/data/secret.db" in record.getMessage()
+            for record in caplog.records
+        )

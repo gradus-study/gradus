@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """CodeBuddy Agent SDK provider."""
 
 from __future__ import annotations
@@ -547,7 +548,7 @@ def _friendly_error(exc: Exception) -> str:
     if "Authentication required" in message:
         return (
             "Error calling CodeBuddy: authentication required. Run "
-            "`deeptutor provider login codebuddy`, run `codebuddy` and enter `/login`, "
+            "`codebuddy` in the server environment and enter `/login`, "
             "or set CODEBUDDY_API_KEY."
         )
     if "cancel scope" in message.lower():

@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 Uvicorn Server Startup Script
 Uses Python API instead of command line to avoid Windows path parsing issues.
@@ -13,7 +14,7 @@ from deeptutor.runtime.home import get_runtime_home
 
 # Windows: uvicorn defaults to SelectorEventLoop which does not support
 # asyncio.create_subprocess_exec.  Switch to ProactorEventLoop so that
-# child-process APIs (used by Math Animator renderer, etc.) work correctly.
+# child-process APIs used by retained tools work correctly.
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 
@@ -37,7 +38,7 @@ def main() -> None:
     from deeptutor.runtime.mode import RunMode, set_mode
     from deeptutor.services.config import (
         HTTP_KEEP_ALIVE_TIMEOUT,
-        get_ws_max_size,
+        WS_MAX_SIZE,
         load_system_settings,
     )
     from deeptutor.services.setup import get_backend_port
@@ -63,8 +64,7 @@ def main() -> None:
     reload_excludes = [d for d in reload_excludes if Path(d).exists()]
 
     # Reload launches a supervisor plus a worker and retains file-watcher state,
-    # so keep it opt-in for local development. ws_max_size tracks the configured
-    # chat-attachment total so base64 uploads fit in one WS frame.
+    # so keep it opt-in for local development.
     dev_reload = os.environ.get("DEEPTUTOR_DEV_RELOAD", "").strip().lower() in {
         "1",
         "true",
@@ -79,7 +79,7 @@ def main() -> None:
         )
     uvicorn.run(
         "deeptutor.api.main:app",
-        host="0.0.0.0",
+        host=os.environ.get("BACKEND_HOST") or "0.0.0.0",
         port=backend_port,
         reload=dev_reload,
         workers=backend_workers,
@@ -89,7 +89,7 @@ def main() -> None:
         # XFF is client-controlled in this deployment. Keep request.client tied
         # to the actual backend peer for the selective access log.
         proxy_headers=False,
-        ws_max_size=get_ws_max_size(),
+        ws_max_size=WS_MAX_SIZE,
         timeout_keep_alive=HTTP_KEEP_ALIVE_TIMEOUT,
         timeout_graceful_shutdown=1,
     )

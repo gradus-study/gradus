@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Native Aliyun DashScope voice adapters."""
 
 from __future__ import annotations
@@ -13,13 +14,15 @@ import uuid
 import aiohttp
 import httpx
 
-from deeptutor.services.voice.audio import FFMPEG_STT_INSTALL_HINT
+from deeptutor.services.voice.audio import FFMPEG_MISSING, FFMPEG_STT_INSTALL_HINT
 from deeptutor.services.voice.base import (
     BaseSTTAdapter,
     BaseTTSAdapter,
     VoiceProviderError,
     VoiceProviderHTTPError,
     VoiceProviderTimeout,
+    VoiceSettingsError,
+    VoiceSetupError,
     build_auth_headers,
     join_audio_path,
 )
@@ -68,9 +71,9 @@ def _tts_url(config: TTSConfig) -> str:
     """Select the model's native route while preserving explicit endpoints."""
     parsed = urlsplit(config.base_url.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("Speech synthesis requires an HTTP or HTTPS provider URL.")
+        raise VoiceSettingsError("Speech synthesis requires an HTTP or HTTPS provider URL.")
     if config.model.startswith("qwen") and "realtime" in config.model:
-        raise ValueError(
+        raise VoiceSettingsError(
             "Realtime speech models are not supported here. Select a non-realtime TTS model."
         )
     native_audio = is_qwen_audio_tts(config.model)
@@ -87,7 +90,7 @@ def _tts_url(config: TTSConfig) -> str:
             and not host.endswith(".cn-beijing.maas.aliyuncs.com")
         )
     ):
-        raise ValueError(
+        raise VoiceSettingsError(
             "Qwen-Audio TTS is available only in Beijing. Use a Beijing API key and provider URL."
         )
     # Shared chat connections may carry DashScope's OpenAI-compatible base.
@@ -98,7 +101,7 @@ def _tts_url(config: TTSConfig) -> str:
     other = _TTS_PATH if native_audio else _QWEN_AUDIO_TTS_PATH
     if parsed.path.rstrip("/").endswith("/" + other):
         if official_host:
-            raise ValueError(
+            raise VoiceSettingsError(
                 "The configured speech endpoint does not match this model. Use the provider API base URL to select the endpoint automatically."
             )
         return parsed.geturl()
@@ -111,7 +114,7 @@ def _tts_input(text: str, config: TTSConfig) -> dict[str, Any]:
     if config.voice:
         inputs["voice"] = config.voice
     elif native_audio:
-        raise ValueError("Enter a voice ID supported by the selected Qwen-Audio TTS model.")
+        raise VoiceSettingsError("Enter a voice ID supported by the selected Qwen-Audio TTS model.")
     if config.language:
         if native_audio:
             language = {"Chinese": "zh", "English": "en", "Auto": ""}.get(
@@ -126,16 +129,18 @@ def _tts_input(text: str, config: TTSConfig) -> dict[str, Any]:
     if native_audio:
         audio_format = (config.response_format or "mp3").lower()
         if audio_format not in _AUDIO_CONTENT_TYPES:
-            raise ValueError("Qwen-Audio TTS supports MP3, WAV, Opus and PCM audio formats.")
+            raise VoiceSettingsError(
+                "Qwen-Audio TTS supports MP3, WAV, Opus and PCM audio formats."
+            )
         rates = {8000, 12000, 16000, 24000, 48000}
         if audio_format != "opus":
             rates |= {22050, 44100}
         if config.sample_rate not in rates:
-            raise ValueError(
+            raise VoiceSettingsError(
                 "The selected sample rate is not supported for this Qwen-Audio TTS audio format."
             )
         if config.speed is not None and not 0.5 <= config.speed <= 2:
-            raise ValueError("Qwen-Audio TTS speed must be between 0.5 and 2.")
+            raise VoiceSettingsError("Qwen-Audio TTS speed must be between 0.5 and 2.")
         inputs.update(format=audio_format, sample_rate=config.sample_rate)
         if config.speed is not None:
             inputs["rate"] = config.speed
@@ -251,7 +256,7 @@ class DashScopeSTTAdapter(BaseSTTAdapter):
         if not audio:
             raise VoiceProviderError("No audio data to transcribe.")
         if config.model in {"paraformer-realtime-8k-v1", "paraformer-realtime-8k-v2"}:
-            raise VoiceProviderError(
+            raise VoiceSetupError(
                 "DashScope 8k realtime models require 8000 Hz audio; "
                 "select paraformer-realtime-v2 for the 16000 Hz voice adapter."
             )
@@ -306,7 +311,8 @@ class DashScopeSTTAdapter(BaseSTTAdapter):
             except OSError as exc:
                 raise VoiceProviderError(
                     "ffmpeg is required to normalize audio for DashScope STT. "
-                    + FFMPEG_STT_INSTALL_HINT
+                    + FFMPEG_STT_INSTALL_HINT,
+                    public_message=FFMPEG_MISSING,
                 ) from exc
             _, stderr = await process.communicate()
             if process.returncode != 0:

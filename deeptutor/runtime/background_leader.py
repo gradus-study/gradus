@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Lease-controlled singleton ownership of process-level background services."""
 
 from __future__ import annotations
@@ -8,6 +9,7 @@ import contextlib
 import logging
 
 from deeptutor.runtime.coordination import BackgroundCommand, LeaderLease, RuntimeCoordinator
+from deeptutor.runtime.coordination.heartbeat import LeaseHeartbeat
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +19,18 @@ ControlCallback = Callable[[BackgroundCommand], Awaitable[None]]
 
 class _LeadershipLost(RuntimeError):
     """Internal control-flow signal raised when the leader lease is lost."""
+
+
+async def _cancel_and_wait(task: asyncio.Task) -> None:
+    """End ``task``; a cancellation of the caller meanwhile still reaches the caller.
+
+    Awaiting the task under ``suppress(CancelledError)`` would swallow that one too, and
+    ``close`` would wait forever for a loop that goes on.
+    """
+    task.cancel()
+    await asyncio.wait({task})
+    if not task.cancelled():
+        task.result()
 
 
 class BackgroundLeaderSupervisor:
@@ -44,7 +58,7 @@ class BackgroundLeaderSupervisor:
         self.election_interval_seconds = max(0.01, float(election_interval_seconds))
         self.lease: LeaderLease | None = None
         self._task: asyncio.Task[None] | None = None
-        self._heartbeat_task: asyncio.Task[None] | None = None
+        self._heartbeat: LeaseHeartbeat | None = None
         self._leadership_lost = asyncio.Event()
         self._services_running = False
         self._started_service_count = 0
@@ -124,35 +138,22 @@ class BackgroundLeaderSupervisor:
 
     def _start_heartbeat(self) -> None:
         self._leadership_lost.clear()
-        self._heartbeat_task = asyncio.create_task(
-            self._heartbeat_loop(), name=f"background-leader-heartbeat:{self.worker_id}"
+        assert self.lease is not None
+        # A to_thread call scheduled by an async timer still stops during loop
+        # stalls. Both the timer and fenced renewal run in a dedicated thread.
+        self._heartbeat = LeaseHeartbeat(
+            self.coordinator,
+            self.lease,
+            self.renew_interval_seconds,
+            self._leadership_lost.set,
         )
+        self._heartbeat.start()
 
     async def _stop_heartbeat(self) -> None:
-        task = self._heartbeat_task
-        self._heartbeat_task = None
-        if task is not None and not task.done():
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
-
-    async def _heartbeat_loop(self) -> None:
-        while True:
-            await asyncio.sleep(self.renew_interval_seconds)
-            lease = self.lease
-            if lease is None:
-                return
-            try:
-                renewed = await self.coordinator.renew_leader(lease)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("Background leader heartbeat failed on worker %s", self.worker_id)
-                renewed = None
-            if renewed is None:
-                self._leadership_lost.set()
-                return
-            self.lease = renewed
+        heartbeat = self._heartbeat
+        self._heartbeat = None
+        if heartbeat is not None:
+            await heartbeat.close()
 
     async def _while_leader(self, operation: Awaitable[None]) -> None:
         if self._leadership_lost.is_set():
@@ -166,19 +167,13 @@ class BackgroundLeaderSupervisor:
                 {operation_task, lost_task}, return_when=asyncio.FIRST_COMPLETED
             )
             if lost_task in done and self._leadership_lost.is_set():
-                operation_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await operation_task
+                await _cancel_and_wait(operation_task)
                 raise _LeadershipLost
             await operation_task
         finally:
             if not operation_task.done():
-                operation_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await operation_task
-            lost_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await lost_task
+                await _cancel_and_wait(operation_task)
+            await _cancel_and_wait(lost_task)
 
     async def _drain_background_commands(self) -> None:
         if self.control_callback is None:

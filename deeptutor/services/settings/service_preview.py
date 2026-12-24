@@ -1,8 +1,5 @@
-"""Draft-only functional checks, with real results and bounded lifetimes.
-
-The HTTP stream owns the operation: disconnecting cancels local polling and
-releases results. Remote generation may continue if a vendor has accepted it.
-"""
+# Modified by the Gradus project, 2026.
+"""Draft-only search and speech-recognition checks with bounded lifetimes."""
 
 from __future__ import annotations
 
@@ -14,7 +11,6 @@ from collections.abc import AsyncIterator
 from deeptutor.services.voice.discovery import selected_catalog
 
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
-MAX_RESULT_BYTES = 40 * 1024 * 1024
 AUDIO_TYPES = {
     "audio/wav": "sample.wav",
     "audio/x-wav": "sample.wav",
@@ -29,7 +25,7 @@ AUDIO_TYPES = {
 
 
 def validate_input(service: str, text: str, audio: str, content_type: str) -> bytes:
-    if service not in {"search", "stt", "imagegen", "videogen"}:
+    if service not in {"search", "stt"}:
         raise ValueError("Unsupported preview service.")
     if service != "stt":
         if not text.strip() or len(text) > 2000:
@@ -48,22 +44,6 @@ def validate_input(service: str, text: str, audio: str, content_type: str) -> by
     return raw
 
 
-def media_result(raw: bytes, content_type: str, kind: str) -> dict:
-    allowed = {
-        "image": {"image/png", "image/jpeg", "image/webp", "image/gif"},
-        "video": {"video/mp4", "video/webm", "video/quicktime"},
-    }
-    mime = content_type.split(";", 1)[0].strip().lower()
-    if not raw or len(raw) > MAX_RESULT_BYTES or mime not in allowed[kind]:
-        raise ValueError("Unsupported or oversized media result.")
-    return {
-        "type": "result",
-        "kind": kind,
-        "content_type": mime,
-        "data": base64.b64encode(raw).decode("ascii"),
-    }
-
-
 async def preview_events(
     catalog: dict,
     service: str,
@@ -75,11 +55,6 @@ async def preview_events(
 ) -> AsyncIterator[dict]:
     catalog = selected_catalog(catalog, service, profile_id, model_id)
     queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=16)
-
-    async def progress(_message: str):
-        # Upstream progress can contain signed URLs; expose only our own status.
-        if queue.empty():
-            queue.put_nowait({"type": "progress", "phase": "rendering"})
 
     async def execute() -> dict:
         if service == "search":
@@ -117,23 +92,11 @@ async def preview_events(
                 content_type=content_type,
             )
             return {"type": "result", "kind": "transcript", "text": transcript[:24000]}
-        if service == "imagegen":
-            from deeptutor.services.imagegen import generate_image
-
-            images = await generate_image(text, catalog=catalog, n=1)
-            if not images:
-                raise ValueError("No image returned.")
-            return media_result(*images[0], "image")
-        from deeptutor.services.videogen import generate_video
-
-        video = await generate_video(text, catalog=catalog, progress=progress)
-        return media_result(*video, "video")
-
     task = asyncio.create_task(execute())
     pending = None
     try:
         yield {"type": "progress", "phase": "requesting"}
-        async with asyncio.timeout(600 if service == "videogen" else 120):
+        async with asyncio.timeout(120):
             while not task.done():
                 pending = asyncio.create_task(queue.get())
                 done, _ = await asyncio.wait(

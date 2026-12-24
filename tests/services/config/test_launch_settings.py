@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import json
@@ -47,20 +48,6 @@ def test_launch_settings_reads_ports_from_system_json_and_ignores_env_json(
 @pytest.mark.parametrize(
     ("stored_language", "expected"),
     [
-        ("french", "fr"),
-        ("fr-FR", "fr"),
-        ("ukrainian", "uk"),
-        ("uk_UA", "uk"),
-        ("uk-UA", "uk"),
-        ("polish", "pl"),
-        ("polski", "pl"),
-        ("pl-PL", "pl"),
-        ("turkish", "tr"),
-        ("tr-TR", "tr"),
-        ("vietnamese", "vi"),
-        ("tiếng việt", "vi"),
-        ("vi-VN", "vi"),
-        ("vi_VN", "vi"),
         ("japanese", "ja"),
         ("ja-JP", "ja"),
     ],

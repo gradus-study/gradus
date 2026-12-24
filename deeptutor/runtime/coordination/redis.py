@@ -1,7 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Redis Streams coordinator for multiple Uvicorn worker processes."""
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import replace
 import json
 import time
 from typing import Any
@@ -207,6 +211,42 @@ class RedisCoordinator:
 
             client = Redis.from_url(redis_url, decode_responses=False)
         self.client = client
+        self._renewal_connection_class = None
+        self._renewal_connection_kwargs: dict[str, Any] = {}
+        if not redis_url:
+            from redis import connection as sync_connection
+            from redis.asyncio import connection as async_connection
+
+            pool = getattr(client, "connection_pool", None)
+            connection_class = getattr(pool, "connection_class", None)
+            connection_types = (
+                (async_connection.Connection, sync_connection.Connection),
+                (async_connection.SSLConnection, sync_connection.SSLConnection),
+                (
+                    async_connection.UnixDomainSocketConnection,
+                    sync_connection.UnixDomainSocketConnection,
+                ),
+            )
+            for async_class, sync_class in connection_types:
+                if connection_class in (async_class, sync_class):
+                    self._renewal_connection_class = sync_class
+                    break
+            else:
+                raise ValueError(
+                    "Injected Redis client without redis_url requires a standard "
+                    "TCP, TLS, or Unix socket connection pool for lease renewal"
+                )
+            self._renewal_connection_kwargs = dict(pool.connection_kwargs)
+            # Async parsers, retry objects and connect hooks cannot run in the
+            # sync client. Retain endpoint, credentials, database and TLS settings.
+            for key in (
+                "parser_class",
+                "retry",
+                "retry_on_error",
+                "redis_connect_func",
+                "encoder_class",
+            ):
+                self._renewal_connection_kwargs.pop(key, None)
 
     def _key(self, *parts: str) -> str:
         return ":".join((self.key_prefix, *parts))
@@ -214,6 +254,71 @@ class RedisCoordinator:
     @property
     def _ttl_ms(self) -> int:
         return max(1, round(self.lease_ttl_seconds * 1000))
+
+    @contextmanager
+    def lease_renewal(
+        self, lease: TurnLease | LeaderLease
+    ) -> Iterator[Callable[[], TurnLease | LeaderLease | None]]:
+        """Use the same atomic fencing scripts with a thread-owned connection."""
+        from redis import ConnectionPool, Redis
+        from redis.backoff import NoBackoff
+        from redis.retry import Retry
+
+        timeout = min(5.0, self.lease_ttl_seconds / 3)
+        options = dict(
+            decode_responses=False,
+            socket_connect_timeout=timeout,
+            socket_timeout=timeout,
+            retry=Retry(NoBackoff(), 0),
+            retry_on_timeout=False,
+            retry_on_error=[],
+        )
+        if self.redis_url:
+            pool = ConnectionPool.from_url(self.redis_url, **options)
+            # URL query parameters override from_url's keyword arguments.
+            # Clamp after parsing, retaining any shorter configured timeouts.
+            for key in ("socket_timeout", "socket_connect_timeout"):
+                configured = pool.connection_kwargs[key]
+                if configured is None or not 0 < configured <= timeout:
+                    pool.connection_kwargs[key] = timeout
+        else:
+            pool = ConnectionPool(
+                connection_class=self._renewal_connection_class,
+                **(self._renewal_connection_kwargs | options),
+            )
+        client = Redis(connection_pool=pool)
+        # This pool belongs exclusively to the heartbeat, not the injected
+        # client. Closing the heartbeat must also disconnect its sockets.
+        client.auto_close_connection_pool = True
+        with client:
+            if isinstance(lease, TurnLease):
+                args = (
+                    _RENEW_TURN_LUA,
+                    3,
+                    self._key("lease", "turn", lease.turn_id),
+                    self._key("lease", "session", lease.session_id),
+                    self._key("leases", "turns"),
+                    lease.turn_id,
+                    lease.session_id,
+                    lease.owner_id,
+                    lease.fencing_token,
+                    self._ttl_ms,
+                )
+            else:
+                args = (
+                    _RENEW_LEADER_LUA,
+                    1,
+                    self._key("lease", "leader"),
+                    lease.owner_id,
+                    lease.fencing_token,
+                    self._ttl_ms,
+                )
+
+            def renew() -> TurnLease | LeaderLease | None:
+                expires = client.eval(*args)
+                return replace(lease, expires_at=int(expires) / 1000) if expires else None
+
+            yield renew
 
     async def acquire_turn(self, turn_id: str, session_id: str, owner_id: str) -> TurnLease | None:
         try:

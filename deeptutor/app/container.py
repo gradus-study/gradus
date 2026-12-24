@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Process-level dependency container and scoped runtime registry."""
 
 from __future__ import annotations
@@ -50,11 +51,14 @@ class RuntimeRegistry:
         key = store_scope(store).cache_key
         runtime = self._runtimes.get(key)
         if runtime is None:
+            from deeptutor.runtime.turn_composition import turn_composition_providers
+
             runtime = TurnRuntimeManager(
                 store,
                 coordinator=self.coordinator,
                 owner_id=self.worker_id,
                 turn_engine=self.turn_engine,
+                composition_providers=turn_composition_providers(),
             )
             self._runtimes[key] = runtime
         return runtime
@@ -159,7 +163,7 @@ class ApplicationContainer:
                 lease.__exit__(None, None, None)
                 self._module_lease = None
 
-    async def recover_once(self) -> None:
+    async def recover_once(self, *, deletions_only: bool = False) -> None:
         """Recover expired turns across every registered user repository.
 
         Missing turns are deliberately not acknowledged by a repository's
@@ -179,11 +183,13 @@ class ApplicationContainer:
                 except WorkspaceError:
                     continue
                 try:
-                    await self._recover_user_workspaces(seen)
+                    await self._recover_user_workspaces(seen, deletions_only=deletions_only)
                 finally:
                     activity.close()
 
-    async def _recover_user_workspaces(self, seen: set[str]) -> None:
+    async def _recover_user_workspaces(
+        self, seen: set[str], *, deletions_only: bool = False
+    ) -> None:
         from deeptutor.services.workspace import get_content_workspace_service
         from deeptutor.services.workspace.context import workspace_context
         from deeptutor.services.workspace.models import WorkspaceError
@@ -201,6 +207,16 @@ class ApplicationContainer:
                     if scope_key in seen:
                         continue
                     seen.add(scope_key)
+                    lifecycle = getattr(store, "deletion_lifecycle", None)
+                    if lifecycle is not None:
+                        await asyncio.to_thread(lifecycle.maintain)
+                    from deeptutor.services.session.turn_change_lifecycle import (
+                        compose_turn_changes,
+                    )
+
+                    await asyncio.to_thread(compose_turn_changes(store).maintain)
+                    if deletions_only:
+                        continue
                     recovery = self._recovery_services.get(scope_key)
                     if recovery is None:
                         recovery = TurnRecoveryService(self.coordinator, store)
@@ -211,27 +227,10 @@ class ApplicationContainer:
 
     @staticmethod
     def _local_users() -> list[Any]:
-        """Return the admin plus every registered local user scope."""
+        """Return explicitly registered enabled account scopes."""
+        from deeptutor.access.account import registered_users
 
-        from deeptutor.multi_user.identity import list_user_info
-        from deeptutor.multi_user.models import CurrentUser
-        from deeptutor.multi_user.paths import local_admin_user, scope_for_user
-
-        users = [local_admin_user()]
-        for record in list_user_info():
-            user_id = str(record.get("id") or "").strip()
-            role = str(record.get("role") or "user")
-            if not user_id or role == "admin":
-                continue
-            users.append(
-                CurrentUser(
-                    id=user_id,
-                    username=str(record.get("username") or user_id),
-                    role="user",
-                    scope=scope_for_user(user_id, is_admin=False),
-                )
-            )
-        return users
+        return registered_users()
 
     async def migrate_legacy_chat(self, *, dry_run: bool = False) -> dict[str, Any]:
         """Migrate the current scope's removed v1 JSON chat store."""
@@ -259,26 +258,11 @@ class ApplicationContainer:
         return await migrate_all_legacy_chat_scopes(dry_run=dry_run)
 
     async def migrate_all_workspace_preferences(self) -> list[dict[str, Any]]:
-        """Upgrade legacy Reading/Mastery metadata in every account scope."""
+        """Upgrade legacy Mastery metadata in every account scope."""
 
-        from deeptutor.multi_user.identity import list_user_info
-        from deeptutor.multi_user.models import CurrentUser
-        from deeptutor.multi_user.paths import local_admin_user, scope_for_user, user_context
+        from deeptutor.multi_user.paths import user_context
 
-        users = [local_admin_user()]
-        users.extend(
-            CurrentUser(
-                id=str(record.get("id") or ""),
-                username=str(record.get("username") or record.get("id") or ""),
-                role="admin" if str(record.get("role") or "user") == "admin" else "user",
-                scope=scope_for_user(
-                    str(record.get("id") or ""),
-                    is_admin=str(record.get("role") or "user") == "admin",
-                ),
-            )
-            for record in list_user_info()
-            if str(record.get("id") or "").strip()
-        )
+        users = self._local_users()
 
         reports: list[dict[str, Any]] = []
         seen_users: set[str] = set()
@@ -308,48 +292,12 @@ class ApplicationContainer:
             )
         return reports
 
-    async def adopt_all_book_chat_sessions(self) -> list[dict[str, Any]]:
-        """Link page chats to their books in every account and workspace."""
-
-        from deeptutor.modules.catalog import module_enabled
-
-        if not module_enabled("books"):
-            return []
-        from deeptutor.book.chat_sessions import adopt_book_chat_sessions
-        from deeptutor.multi_user.paths import user_context
-        from deeptutor.services.workspace import get_content_workspace_service
-        from deeptutor.services.workspace.context import workspace_context
-        from deeptutor.services.workspace.models import WorkspaceError
-
-        reports: list[dict[str, Any]] = []
-        for user in self._local_users():
-            with user_context(user):
-                try:
-                    scopes = [""] + [
-                        row["workspace_id"]
-                        for row in get_content_workspace_service().list_workspaces()
-                        if row["kind"] == "workspace" and row["status"] == "ready"
-                    ]
-                except WorkspaceError as exc:
-                    reports.append({"user_id": user.id, "skipped": str(exc)})
-                    continue
-                tagged = 0
-                for scope in scopes:
-                    try:
-                        with workspace_context(scope):
-                            tagged += await adopt_book_chat_sessions()
-                    except WorkspaceError:
-                        continue
-                reports.append({"user_id": user.id, "tagged": tagged})
-        return reports
-
     async def run_startup_data_migrations(self) -> dict[str, list[dict[str, Any]]]:
         """Run every idempotent migration shared by all server launch modes."""
 
         result = {
             "legacy_chat": await self.migrate_all_legacy_chats(),
             "workspace_preferences": await self.migrate_all_workspace_preferences(),
-            "book_chats": await self.adopt_all_book_chat_sessions(),
         }
         from deeptutor.multi_user.paths import user_context
         from deeptutor.services.workspace.session_move import migrate_legacy_bindings
@@ -369,6 +317,7 @@ class ApplicationContainer:
                 except WorkspaceError as exc:
                     reports.append({"user_id": user.id, "skipped": str(exc)})
         result["workspace_data"] = reports
+        await self.recover_once(deletions_only=True)
         return result
 
     async def runtime_report(self) -> dict[str, Any]:

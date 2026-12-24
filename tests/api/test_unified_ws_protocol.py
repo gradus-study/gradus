@@ -1,12 +1,20 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
+from deeptutor.api.contracts.turn_protocol import PROTOCOL_VERSION
 from deeptutor.api.routers import auth, unified_ws
+from deeptutor.app.service import TurnApplicationService
+from deeptutor.services import i18n
+from deeptutor.services.session.message_files import AttachmentUnavailable
+from deeptutor.services.session.protocol import ActiveTurnConflict, ConversationChanged
 
 
 class _Turns:
@@ -35,37 +43,55 @@ def protocol_client(monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, _Turns
     return TestClient(app), turns
 
 
-def test_ws_rejects_missing_and_future_protocol_versions(protocol_client) -> None:
+def test_ws_asks_an_outdated_page_to_refresh_in_a_frame_it_can_read(protocol_client) -> None:
     client, _turns = protocol_client
+    refused = {
+        "type": "protocol_error",
+        "error_code": "unsupported_protocol_version",
+        "message": "This page has been updated. Please refresh.",
+        "retryable": False,
+        "session_id": "",
+        "turn_id": "",
+    }
     with client.websocket_connect("/ws") as socket:
-        socket.send_json({"type": "ping"})
-        missing = socket.receive_json()
-        socket.send_json({"type": "ping", "protocol_version": "3.0"})
-        future = socket.receive_json()
+        # A page drops frames of any version but its own, so it gets its own back.
+        for version in ("6.0", "7.0"):
+            socket.send_json({"type": "ping", "protocol_version": version})
+            assert socket.receive_json() == {**refused, "protocol_version": version}
+        # Nothing but a plain version number is repeated.
+        for command in ({}, {"protocol_version": 6}, {"protocol_version": "<b>"}):
+            socket.send_json({"type": "ping", **command})
+            assert socket.receive_json() == {**refused, "protocol_version": PROTOCOL_VERSION}
 
-    for frame in (missing, future):
-        assert frame == {
-            "type": "protocol_error",
-            "error_code": "unsupported_protocol_version",
-            "message": "Unsupported or missing protocol_version; expected 2.0.",
-            "retryable": False,
-            "session_id": "",
-            "turn_id": "",
-            "protocol_version": "2.0",
-        }
+
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [("zh", "页面已更新，请刷新"), ("ja", "ページが更新されました。再読み込みしてください。")],
+)
+def test_ws_refresh_notice_uses_the_interface_language(
+    protocol_client, monkeypatch, language, message
+) -> None:
+    client, _turns = protocol_client
+    monkeypatch.setattr(
+        "deeptutor.services.settings.interface_settings.get_ui_language",
+        lambda default="en": language,
+    )
+    with client.websocket_connect("/ws") as socket:
+        socket.send_json({"type": "ping", "protocol_version": "6.0"})
+        assert socket.receive_json()["message"] == message
 
 
 def test_ws_versions_heartbeats_active_state_and_command_ack(protocol_client) -> None:
     client, turns = protocol_client
     with client.websocket_connect("/ws") as socket:
-        socket.send_json({"type": "ping", "protocol_version": "2.0"})
-        assert socket.receive_json() == {"type": "pong", "protocol_version": "2.0"}
+        socket.send_json({"type": "ping", "protocol_version": "8.0"})
+        assert socket.receive_json() == {"type": "pong", "protocol_version": "8.0"}
 
         socket.send_json(
             {
                 "type": "check_active_turn",
                 "session_id": "session-1",
-                "protocol_version": "2.0",
+                "protocol_version": "8.0",
             }
         )
         assert socket.receive_json() == {
@@ -73,7 +99,7 @@ def test_ws_versions_heartbeats_active_state_and_command_ack(protocol_client) ->
             "turn_id": "turn-1",
             "status": "recovering",
             "owner_id": "worker-b",
-            "protocol_version": "2.0",
+            "protocol_version": "8.0",
         }
 
         socket.send_json(
@@ -81,7 +107,7 @@ def test_ws_versions_heartbeats_active_state_and_command_ack(protocol_client) ->
                 "type": "cancel_turn",
                 "turn_id": "turn-1",
                 "command_id": "cancel-1",
-                "protocol_version": "2.0",
+                "protocol_version": "8.0",
             }
         )
         assert socket.receive_json() == {
@@ -92,7 +118,7 @@ def test_ws_versions_heartbeats_active_state_and_command_ack(protocol_client) ->
             "turn_id": "turn-1",
             "error_code": "",
             "message": "",
-            "protocol_version": "2.0",
+            "protocol_version": "8.0",
         }
 
     assert turns.cancelled == [("turn-1", "cancel-1")]
@@ -105,12 +131,206 @@ def test_ws_requires_command_ids_for_retryable_mutations(protocol_client) -> Non
             {
                 "type": "cancel_turn",
                 "turn_id": "turn-1",
-                "protocol_version": "2.0",
+                "protocol_version": "8.0",
             }
         )
         frame = socket.receive_json()
 
     assert frame["type"] == "protocol_error"
     assert frame["error_code"] == "invalid_command"
-    assert frame["protocol_version"] == "2.0"
+    assert frame["protocol_version"] == "8.0"
     assert turns.cancelled == []
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"config": "bad"},
+        {"config": []},
+        {"config": False},
+        {"history_references": "partner:p1:s1"},
+        {"config": {"history_references": "partner:p1:s1"}},
+        {"answer_by": "  partner:p1  "},
+        {"config": {"answer_by": "  partner:p1  "}},
+    ],
+)
+def test_ws_regenerate_rejects_malformed_or_retired_overrides(protocol_client, overrides) -> None:
+    client, _turns = protocol_client
+    turns = object.__new__(TurnApplicationService)
+    turns._resolve = Mock(side_effect=AssertionError("must reject before admission"))
+    client.app.state.application_container.turns = turns
+
+    with client.websocket_connect("/ws") as socket:
+        socket.send_json(
+            {
+                "type": "regenerate",
+                "protocol_version": "8.0",
+                "session_id": "sess-1",
+                "message_id": 2,
+                "newest_seen_message_id": 2,
+                "overrides": overrides,
+            }
+        )
+        frame = socket.receive_json()
+        assert frame["type"] == "protocol_error"
+        assert frame["error_code"] == "regenerate_rejected"
+        assert frame["message"].startswith("Unsupported option:")
+        assert frame["session_id"] == "sess-1"
+        socket.send_json({"type": "ping", "protocol_version": "8.0"})
+        assert socket.receive_json()["type"] == "pong"
+
+    turns._resolve.assert_not_called()
+
+
+def test_ws_regenerate_must_name_the_message_it_replaces(protocol_client) -> None:
+    client, _turns = protocol_client
+    with client.websocket_connect("/ws") as socket:
+        for named in ({}, {"message_id": 2}, {"newest_seen_message_id": 2}):
+            socket.send_json(
+                {"type": "regenerate", "protocol_version": "8.0", "session_id": "s", **named}
+            )
+            assert socket.receive_json()["error_code"] == "invalid_command"
+
+
+def test_ws_edit_must_say_how_far_the_page_has_seen(protocol_client) -> None:
+    client, _turns = protocol_client
+    with client.websocket_connect("/ws") as socket:
+        socket.send_json(
+            {
+                "type": "start_turn",
+                "protocol_version": "8.0",
+                "content": "hi",
+                "session_id": "s",
+                "edited_message_id": 1,
+            }
+        )
+        assert socket.receive_json()["error_code"] == "invalid_command"
+
+
+def test_ws_names_the_files_a_message_cannot_have(protocol_client) -> None:
+    client, turns = protocol_client
+    item = {"type": "upload", "upload_id": "0" * 32}
+
+    async def start_turn(payload):
+        raise AttachmentUnavailable(payload["attachments"])
+
+    turns.start_turn = start_turn
+    command = {"type": "start_turn", "protocol_version": "8.0", "content": "hi"}
+    with client.websocket_connect("/ws") as socket:
+        socket.send_json({**command, "attachments": [item]})
+        frame = socket.receive_json()
+        assert frame["type"] == "protocol_error"
+        assert frame["error_code"] == "attachment_unavailable"
+        assert frame["metadata"] == {"attachments": [item]}
+        # Contents and addresses belong to earlier versions.
+        for old in ({"type": "image", "base64": "eA=="}, {**item, "url": "/x"}, {"type": "upload"}):
+            socket.send_json({**command, "attachments": [old]})
+            assert socket.receive_json()["error_code"] == "invalid_command"
+
+
+@pytest.mark.parametrize("language", ["en", "zh", "ja"])
+def test_ws_says_in_the_learners_language_why_a_turn_was_refused(
+    protocol_client, monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    client, turns = protocol_client
+    monkeypatch.setattr(
+        "deeptutor.services.settings.interface_settings.get_ui_language",
+        lambda default="en": language,
+    )
+    busy, changed = (
+        i18n._MESSAGES[language][f"api.conversation_{reason}"] for reason in ("busy", "changed")
+    )
+    named: list[tuple[int, int]] = []
+    refusal: list[RuntimeError] = []
+
+    async def start_turn(payload):
+        if payload.get("edited_message_id"):
+            raise ConversationChanged("The page has not seen every turn.")
+        raise ActiveTurnConflict("Session already has an active turn: turn-1")
+
+    async def regenerate_last_turn(_session_id, *, overrides, message_id, newest_seen_message_id):
+        named.append((message_id, newest_seen_message_id))
+        raise refusal.pop()
+
+    turns.start_turn = start_turn
+    turns.regenerate_last_turn = regenerate_last_turn
+    regenerate = {
+        "type": "regenerate",
+        "protocol_version": "8.0",
+        "session_id": "sess-1",
+        "message_id": 2,
+        "newest_seen_message_id": 3,
+    }
+    with client.websocket_connect("/ws") as socket:
+        socket.send_json(
+            {
+                "type": "start_turn",
+                "protocol_version": "8.0",
+                "content": "hi",
+                "session_id": "sess-1",
+            }
+        )
+        frame = socket.receive_json()
+        assert (frame["error_code"], frame["message"]) == ("start_turn_rejected", busy)
+
+        socket.send_json(
+            {
+                "type": "start_turn",
+                "protocol_version": "8.0",
+                "content": "hi",
+                "session_id": "sess-1",
+                "edited_message_id": 1,
+                "newest_seen_message_id": 2,
+            }
+        )
+        frame = socket.receive_json()
+        assert (frame["error_code"], frame["message"]) == ("conversation_changed", changed)
+
+        refusal.append(ActiveTurnConflict("regenerate_busy"))
+        socket.send_json(regenerate)
+        frame = socket.receive_json()
+        assert (frame["error_code"], frame["message"]) == ("regenerate_busy", busy)
+
+        refusal.append(ConversationChanged("The message to regenerate is no longer the newest."))
+        socket.send_json(regenerate)
+        frame = socket.receive_json()
+        assert (frame["error_code"], frame["message"]) == ("conversation_changed", changed)
+        assert frame["session_id"] == "sess-1"
+    assert named == [(2, 3), (2, 3)]
+
+
+@pytest.mark.parametrize(
+    "command, error_code",
+    [
+        ({"type": "subscribe_turn", "turn_id": "turn-1"}, "subscription_failed"),
+        ({"type": "subscribe_session", "session_id": "sess-1"}, "subscription_failed"),
+        ({"type": "check_active_turn", "session_id": "sess-1"}, "internal_error"),
+    ],
+)
+def test_ws_failures_carry_a_reference_instead_of_the_exception_text(
+    protocol_client, monkeypatch, caplog, command, error_code
+) -> None:
+    client, turns = protocol_client
+    cause = "unable to open database file: /app/data/admin/chat.db"
+
+    async def broken_stream(_id, after_seq=0):
+        raise OSError(cause)
+        yield
+
+    async def broken(_id):
+        raise OSError(cause)
+
+    turns.subscribe_turn = turns.subscribe_session = broken_stream
+    turns.check_active_turn = broken
+    monkeypatch.setattr(i18n, "current_language", lambda default="en": "en")
+
+    with caplog.at_level(logging.ERROR, logger=unified_ws.__name__):
+        with client.websocket_connect("/ws") as socket:
+            socket.send_json({**command, "protocol_version": "8.0"})
+            frame = socket.receive_json()
+
+    assert (frame["error_code"], frame["retryable"]) == (error_code, True)
+    assert frame["message"].startswith("Something went wrong on the server.")
+    reference = frame["message"].rsplit(" ", 1)[1].rstrip(")")
+    logged = "".join(logging.Formatter().format(record) for record in caplog.records)
+    assert cause in logged and reference in logged

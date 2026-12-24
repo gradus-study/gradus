@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Upgrade compatibility and provider-scoped saves on real catalog files."""
 
 from copy import deepcopy
@@ -131,58 +132,40 @@ def test_task_reference_reuses_credentials_and_keeps_legacy_models(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_provider_api_preserves_other_saved_drafts_and_restores_draft_secret(
+async def test_provider_api_preserves_other_services_and_restores_live_secret(
     tmp_path, monkeypatch
 ):
     import contextlib
 
     from deeptutor.api.routers import settings as router
-    from deeptutor.services.config.settings_draft import SettingsDraftService
 
     store, current = legacy(tmp_path)
-    drafts = SettingsDraftService(tmp_path / "draft.json")
-    parked = deepcopy(current)
-    parked["services"]["llm"]["profiles"][0]["api_key"] = "test-draft-key"
-    parked["services"]["embedding"]["profiles"][0]["models"][0]["model"] = "unsaved-embedding"
-    drafts.save({"catalog": parked, "extensions": {"appearance": {"preserved": True}}})
     monkeypatch.setattr(router, "_require_settings_admin", lambda: None)
     monkeypatch.setattr(router, "get_model_catalog_service", lambda: store)
-    monkeypatch.setattr(router, "get_settings_draft_service", lambda: drafts)
     monkeypatch.setattr(router, "_runtime_catalog_write", contextlib.nullcontext)
     monkeypatch.setattr(
         router, "reconcile_codex_catalog_update", lambda current, proposed: proposed
     )
-    profile = redact_catalog_secrets(parked)["services"]["llm"]["profiles"][0]
+    profile = redact_catalog_secrets(current)["services"]["llm"]["profiles"][0]
     profile["models"][0]["model"] = "edited-model"
     result = await router.apply_provider_edit(
         router.ProviderEditPayload(service="llm", profile=profile)
     )
     assert result["catalog"]["services"]["llm"]["profiles"][0]["api_key"] == "***"
-    assert store.load()["services"]["llm"]["profiles"][0]["api_key"] == "test-draft-key"
+    assert store.load()["services"]["llm"]["profiles"][0]["api_key"] == "test-old-key"
     assert store.load()["services"]["embedding"] == current["services"]["embedding"]
-    assert (
-        drafts.load()["catalog"]["services"]["embedding"]["profiles"][0]["models"][0]["model"]
-        == "unsaved-embedding"
-    )
-    assert drafts.load()["extensions"] == {"appearance": {"preserved": True}}
 
 
 @pytest.mark.asyncio
-async def test_model_probe_uses_draft_key_without_saving_or_changing_default(tmp_path, monkeypatch):
+async def test_model_probe_uses_live_key_without_saving_or_changing_default(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from deeptutor.api.routers import settings as router
-    from deeptutor.services.config.settings_draft import SettingsDraftService
 
     store, current = legacy(tmp_path)
-    drafts = SettingsDraftService(tmp_path / "draft.json")
-    parked = deepcopy(current)
-    parked["services"]["task"]["profiles"][0]["api_key"] = "test-new-task-key"
-    drafts.save({"catalog": parked})
     received = []
     monkeypatch.setattr(router, "_require_settings_admin", lambda: None)
     monkeypatch.setattr(router, "get_model_catalog_service", lambda: store)
-    monkeypatch.setattr(router, "get_settings_draft_service", lambda: drafts)
     monkeypatch.setattr(
         router,
         "get_config_test_runner",
@@ -193,10 +176,10 @@ async def test_model_probe_uses_draft_key_without_saving_or_changing_default(tmp
         ),
     )
     await router.start_service_test(
-        "task", router.CatalogPayload(catalog=redact_catalog_secrets(parked))
+        "task", router.CatalogPayload(catalog=redact_catalog_secrets(current))
     )
     assert received[0][0] == "task"
-    assert received[0][1]["services"]["task"]["profiles"][0]["api_key"] == "test-new-task-key"
+    assert received[0][1]["services"]["task"]["profiles"][0]["api_key"] == "test-old-key"
     assert store.load() == current
 
 
@@ -205,13 +188,10 @@ async def test_task_choice_rejects_missing_reference_without_writing(tmp_path, m
     from fastapi import HTTPException
 
     from deeptutor.api.routers import settings as router
-    from deeptutor.services.config.settings_draft import SettingsDraftService
 
     store, current = legacy(tmp_path)
-    drafts = SettingsDraftService(tmp_path / "draft.json")
     monkeypatch.setattr(router, "_require_settings_admin", lambda: None)
     monkeypatch.setattr(router, "get_model_catalog_service", lambda: store)
-    monkeypatch.setattr(router, "get_settings_draft_service", lambda: drafts)
     task = deepcopy(current["services"]["task"])
     task.update(mode="reference", selection={"profile_id": "not-saved", "model_id": "missing"})
     with pytest.raises(HTTPException) as error:

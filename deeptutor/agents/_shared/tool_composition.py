@@ -1,9 +1,9 @@
-"""Per-turn tool composition policy shared by chat / quiz pipelines.
+# Modified by the Gradus project, 2026.
+"""Per-turn tool composition policy for capability pipelines.
 
 Owns the rule "given the user's composer toggles + the turn's context
 flags, what tools should be enabled?". Lives outside any single pipeline
-so chat and quiz can't disagree about which tools the user controls vs.
-which the pipeline auto-mounts.
+so capabilities share the same rules for user toggles and mounted tools.
 
 Two pieces:
 
@@ -14,8 +14,7 @@ Two pieces:
   toggled list + a :class:`ToolMountFlags` and returns the final, ordered
   enabled-tool list for one turn.
 
-Callers resolve their own flags (chat checks selected KBs / source index
-/ memory / notebooks; quiz reuses chat's policy verbatim).
+Callers resolve their own flags from selected KBs, source index and enabled modules.
 """
 
 from __future__ import annotations
@@ -25,6 +24,7 @@ from dataclasses import dataclass
 import json
 from typing import Any
 
+from deeptutor.access.account import get_current_user_or_none
 from deeptutor.modules.catalog import module_enabled
 from deeptutor.tools.builtin import (
     BUILTIN_TOOL_NAMES,
@@ -36,7 +36,7 @@ from deeptutor.tools.builtin import (
 # context conditions), not by the user's composer toggles. Membership here
 # hides the tool from ``{tool_list}`` until its corresponding condition fires
 # in :func:`compose_enabled_tools`. Derived from
-# ``CONFIGURABLE_BUILTIN_TOOL_NAMES`` so the partner config surface and the
+# ``CONFIGURABLE_BUILTIN_TOOL_NAMES`` so the grant editor and the
 # auto-mount set can never drift apart.
 AUTO_MOUNTED_TOOLS: frozenset[str] = frozenset(CONFIGURABLE_BUILTIN_TOOL_NAMES)
 
@@ -53,9 +53,6 @@ _CONDITIONAL_MOUNT_FLAGS: dict[str, str] = {
     "kb_files": "has_kb",
     "knowledge_frontier": "has_kb",
     "read_source": "has_sources",
-    "read_memory": "has_memory",
-    "list_favorites": "has_notebooks",
-    "save_favorite": "has_notebooks",
     "question_bank": "has_question_bank",
     "read_skill": "has_skills",
     "load_tools": "has_deferred_tools",
@@ -73,14 +70,12 @@ _KB_COEXISTING_TOOLS: tuple[str, ...] = ("rag", "kb_files", "knowledge_frontier"
 
 # The workspace is the user's shared content surface, not a capability or an
 # optional enhancement.  These tools therefore survive exclusive capability
-# surfaces and per-partner built-in filters.
+# surfaces and caller built-in filters.
 WORKSPACE_BASELINE_TOOLS: tuple[str, ...] = (
     "workspace_list",
     "workspace_read",
     "workspace_search",
     "workspace_present",
-    "write_note",
-    "search_notes",
 )
 
 
@@ -102,24 +97,9 @@ def default_optional_tools(excluded: Iterable[str] = ()) -> list[str]:
 
 
 def admin_enabled_optional_tools() -> list[str]:
-    """The admin's globally-enabled user-toggleable tools.
+    """Read the administrator's enabled user-toggleable tools.
 
-    Partners are admin-scoped artifacts (their config and workspace live under
-    the admin workspace root), so a partner's tool surface mirrors the admin's
-    Settings → Chat → Tools toggles — the very file that page writes. The
-    partner runtime executes inside a *synthetic* partner scope, not the
-    admin's, so reading the current-user path service there would resolve to
-    the partner's own (empty) settings; this reader goes straight to the admin
-    workspace's ``interface.json`` instead.
-
-    This is the single source both the partner tool picker
-    (``build_tool_options``) and the partner runtime
-    (``_resolved_enabled_tools``) intersect against, keeping them in lock-step
-    with the admin's global chat toggles: a tool the admin disabled globally
-    can neither be picked for a partner nor run inside one, regardless of what
-    a partner config saved. Fails open to the full toggleable set (mirroring
-    ``DEFAULT_UI_SETTINGS``) so a missing or unreadable settings file never
-    silently strips tools.
+    Missing or unreadable settings retain the default toggleable set.
     """
     from deeptutor.multi_user.paths import get_admin_path_service
 
@@ -150,14 +130,11 @@ class ToolMountFlags:
     """Per-turn flags that drive the auto-mount policy.
 
     Each capability resolves these from its own context (chat inspects
-    ``UnifiedContext.knowledge_bases``, the source index, the memory
-    service, the notebook manager; quiz reuses the same checks).
+    ``UnifiedContext.knowledge_bases``, the source index and enabled modules).
     """
 
     has_kb: bool = False
     has_sources: bool = False
-    has_memory: bool = False
-    has_notebooks: bool = False
     has_question_bank: bool = False
     has_skills: bool = False
     has_deferred_tools: bool = False
@@ -197,8 +174,9 @@ def compose_enabled_tools(
        KB is attached, ``read_source`` if a source index exists, …).
     3. Active loop capabilities' *owned* tools (``capability_owned``) — the
        capability's own tools, added on top.
-    4. Always-on auto-mounts (``write_memory`` / ``learning_status`` / ``learning_update`` / ``web_fetch`` / ``github`` /
-       ``ask_user`` / ``cron``).
+    4. Always-on auto-mounts (``web_fetch`` / ``github`` / ``ask_user`` /
+       ``cron``). ``github`` runs with the server's own login, so only an
+       administrator's turn has it.
 
     A loop capability (solve, mastery) reuses the *full* chat surface and only
     *adds* its owned tools — it never curates or suppresses the reused
@@ -210,25 +188,22 @@ def compose_enabled_tools(
     runs on ``capability_owned`` plus the ``ask_user`` floor — no other
     built-ins, no composer toggles. The one exception is ``rag`` when
     ``mount_flags.has_kb`` is set: it serves co-selected KBs the capability does
-    not own (e.g. LlamaIndex KBs alongside an Obsidian vault), so it coexists
+    not own (e.g. cheap_first KBs alongside an Obsidian vault), so it coexists
     with the owned surface instead of being dropped (issue #650). The capability
     otherwise owns the surface.
 
     ``builtin_whitelist`` gates the *built-in* auto-mounts (steps 2 and 4 —
     the :data:`AUTO_MOUNTED_TOOLS` members). ``None`` (the product-chat default)
     means "no gating": every built-in mounts under its usual context condition,
-    exactly as before. A set restricts which built-ins may mount — partners use
-    this so an owner can deny e.g. ``read_memory`` to an IM-facing companion.
+    exactly as before. A set restricts which built-ins may mount.
     It never *adds* tools (a built-in still needs its context gate); it only
     subtracts. User-toggled tools (step 1) and capability-owned tools (step 3)
     are unaffected — they have their own gates.
 
     ``forced`` tools are appended unconditionally — they bypass both the
-    ``builtin_whitelist`` and the context gates (used by the partner runtime to
-    mandate ``partner_read`` / ``partner_memorize`` / ``partner_search``).
+    ``builtin_whitelist`` and the context gates.
     ``suppressed`` tools are removed from the final list regardless of how they
-    got there (the partner runtime suppresses chat's ``read_memory`` /
-    ``write_memory`` in favour of the partner variants). Both apply in the
+    got there. Both apply in the
     ``exclusive`` branch too.
 
     The result is ordered and deduplicated. ``optional_whitelist`` is still
@@ -238,7 +213,7 @@ def compose_enabled_tools(
         owned = [str(name) for name in capability_owned if str(name).strip()]
         # The KB built-ins are the ones that coexist with an exclusive knowledge
         # capability: they serve co-selected KBs the capability's own tools don't
-        # touch (e.g. LlamaIndex KBs alongside an Obsidian vault). The caller
+        # touch (e.g. cheap_first KBs alongside an Obsidian vault). The caller
         # sets ``has_kb`` only for those coexisting KBs, so a pure-capability
         # turn still mounts nothing but ``owned`` + the ``ask_user`` floor (#650).
         extra = (
@@ -266,15 +241,15 @@ def compose_enabled_tools(
         if getattr(mount_flags, flag) and _builtin_allowed(tool_name):
             composed.append(tool_name)
     composed.extend(str(name) for name in capability_owned if str(name).strip())
+    is_admin = getattr(get_current_user_or_none(), "is_admin", False)
     for always_on in (
-        "write_memory",
-        "learning_status",
-        "learning_update",
         "web_fetch",
         "github",
         "ask_user",
         "cron",
     ):
+        if always_on == "github" and not is_admin:
+            continue
         if _builtin_allowed(always_on):
             composed.append(always_on)
     return _finalize([*WORKSPACE_BASELINE_TOOLS, *composed], forced, suppressed)
@@ -299,52 +274,11 @@ def _ordered_unique(names: Iterable[str]) -> list[str]:
     return result
 
 
-def user_has_memory() -> bool:
-    """Whether the active user has any L3 memory content.
-
-    Drives the auto-mount of ``read_memory``. Per-user paths resolve via
-    the multi-user ContextVars the runtime sets up. Fails closed (returns
-    ``False``) on any error so a broken memory directory doesn't surface
-    a tool with no payload to read.
-    """
-    try:
-        if not module_enabled("memory"):
-            return False
-        from deeptutor.services.memory import get_memory_store
-
-        store = get_memory_store()
-        return any(
-            store.read_raw("L3", slot).strip()
-            for slot in ("recent", "profile", "scope", "preferences")
-        )
-    except Exception:
-        return False
-
-
-def user_has_notebooks() -> bool:
-    """Whether the active user has at least one notebook.
-
-    Auto-mount gate for ``list_favorites`` + ``save_favorite``. Same
-    fail-closed posture as :func:`user_has_memory`.
-    """
-    try:
-        if not module_enabled("notebook"):
-            return False
-        from deeptutor.services.notebook import get_notebook_manager
-
-        notebooks = get_notebook_manager().list_notebooks()
-        return isinstance(notebooks, list) and any(
-            nb for nb in notebooks if str(nb.get("id") or "").strip()
-        )
-    except Exception:
-        return False
-
-
 def user_has_mastery_topics() -> bool:
     """Whether the learner has any mastery topic worth navigating to.
 
     Auto-mount gate for the four ``mastery_*`` navigation tools. Same
-    fail-closed posture as :func:`user_has_memory`; the probe itself avoids
+    fail-closed posture as the other context probes; the probe itself avoids
     creating a store for a learner who has never opened one (see
     ``LearningStore.default_db_path``).
     """
@@ -361,32 +295,13 @@ def user_has_mastery_topics() -> bool:
 def user_has_question_bank() -> bool:
     """Whether the learner has any saved quiz questions.
 
-    Auto-mount gate for ``question_bank``. Separate from
-    :func:`user_has_notebooks` on purpose — the bank and the notebooks are
-    different stores, and a learner routinely has one without the other.
+    Auto-mount gate for ``question_bank``.
     Same fail-closed posture as its siblings.
     """
     try:
         from deeptutor.services.session import get_sqlite_session_store
 
         return get_sqlite_session_store().has_question_bank_entries()
-    except Exception:
-        return False
-
-
-def partner_can_record_questions() -> bool:
-    """Whether this turn runs inside a partner conversation.
-
-    Partner turns mount ``question_bank`` even when the bank is still empty:
-    recording the first wrong question is exactly the point (#1244) — the
-    tool's ``record`` action files the mistake the learner just owned up to
-    into the bank their family reviews. The partner context is read lazily
-    (import-time this would be a cycle through the partners package).
-    """
-    try:
-        from deeptutor.services.partners.interaction import get_partner_turn_context
-
-        return get_partner_turn_context() is not None
     except Exception:
         return False
 
@@ -398,9 +313,6 @@ __all__ = [
     "admin_enabled_optional_tools",
     "compose_enabled_tools",
     "default_optional_tools",
-    "partner_can_record_questions",
     "user_has_mastery_topics",
-    "user_has_memory",
-    "user_has_notebooks",
     "user_has_question_bank",
 ]

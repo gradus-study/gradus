@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A turn stopped while parked on ``ask_user`` must not block its session.
 
 Two halves of the same report (#1297, #1359):
@@ -38,7 +39,9 @@ async def test_terminal_write_settles_a_turn_parked_on_ask_user(tmp_path) -> Non
     manager = TurnRuntimeManager(store)
 
     settled = await manager._transition_execution(
-        SimpleNamespace(turn_id=turn_id, lease=None), "cancelled", "Turn cancelled"
+        SimpleNamespace(turn_id=turn_id, lease=None, lease_heartbeat=None, lease_lost=False),
+        "cancelled",
+        "Turn cancelled",
     )
 
     assert settled is True, "a waiting_input row must be a valid predecessor of a terminal state"
@@ -59,7 +62,9 @@ async def test_a_running_turn_still_settles(tmp_path) -> None:
     manager = TurnRuntimeManager(store)
 
     settled = await manager._transition_execution(
-        SimpleNamespace(turn_id=turn["id"], lease=None), "failed", "boom"
+        SimpleNamespace(turn_id=turn["id"], lease=None, lease_heartbeat=None, lease_lost=False),
+        "failed",
+        "boom",
     )
 
     assert settled is True
@@ -78,7 +83,9 @@ async def test_an_already_terminal_turn_is_left_alone(tmp_path) -> None:
     manager = TurnRuntimeManager(store)
 
     settled = await manager._transition_execution(
-        SimpleNamespace(turn_id=turn["id"], lease=None), "cancelled", "Turn cancelled"
+        SimpleNamespace(turn_id=turn["id"], lease=None, lease_heartbeat=None, lease_lost=False),
+        "cancelled",
+        "Turn cancelled",
     )
 
     assert settled is False

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Download and install reviewed catalog artifact pins."""
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 import httpx
 from packaging.utils import parse_wheel_filename
 
+from deeptutor.gradus_version import USER_AGENT
 from deeptutor.plugins.catalog import (
     CatalogArtifact,
     CatalogResolutionError,
@@ -205,5 +207,5 @@ def _default_client(timeout_seconds: float) -> _DownloadClient:
     return httpx.Client(
         timeout=timeout_seconds,
         follow_redirects=False,
-        headers={"User-Agent": "DeepTutor-plugin-catalog/2"},
+        headers={"User-Agent": USER_AGENT},
     )

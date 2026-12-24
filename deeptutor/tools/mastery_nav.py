@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Navigating the learner's mastery topics from an ordinary chat.
 
 A mastery topic and the conversations held on it are long-lived, named things
@@ -210,7 +211,7 @@ class MasteryTopicsTool(_NavTool):
         return ToolDefinition(
             name="mastery_topics",
             description=(
-                "List the learner's Mastery Path topics — each one's name, how "
+                "List the learner's courses — each one's name, how "
                 "many objectives are mastered vs still being learned, reviews "
                 "due, how many study conversations it has, and its lesson "
                 "(module) outline. Use it whenever the learner refers to "
@@ -240,7 +241,7 @@ class MasteryTopicsTool(_NavTool):
                 "query to see everything the learner has."
                 if payload.get("query")
                 else "This learner has no mastery topics yet. One is built on "
-                "the Mastery Path screen, or inside a mastery study session."
+                "the Course screen, or inside a mastery study session."
             )
             return _result({**payload, "instruction": hint}, meta_key="mastery_topics")
         payload["instruction"] = (
@@ -259,7 +260,7 @@ class MasterySessionsTool(_NavTool):
         return ToolDefinition(
             name="mastery_sessions",
             description=(
-                "List the study conversations that exist on one Mastery Path "
+                "List the study conversations that exist on one course "
                 "topic — title, how many messages, when it was last active, "
                 "whether the tutor is mid-answer, whether a question is "
                 "waiting to be answered there, and the last thing said. Use it "
@@ -311,7 +312,7 @@ class MasteryOpenSessionTool(_NavTool):
             name="mastery_open_session",
             description=(
                 "Hand the learner a card that reopens one existing study "
-                "conversation on a Mastery Path topic, with an opening message "
+                "conversation on a course topic, with an opening message "
                 "already written. Use it when they want to continue something "
                 "they were doing. Call mastery_sessions first for the "
                 "session_id. This does not navigate anywhere by itself — the "
@@ -410,7 +411,7 @@ class MasteryNewSessionTool(_NavTool):
             name="mastery_new_session",
             description=(
                 "Hand the learner a card that starts a NEW study conversation "
-                "on a Mastery Path topic, with an opening message already "
+                "on a course topic, with an opening message already "
                 "written. Use it when they want to work on a topic and no "
                 "existing conversation fits — a new angle, a review of one "
                 "lesson, or a topic with no conversations yet. The topic keeps "

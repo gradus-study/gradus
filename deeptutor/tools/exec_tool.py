@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The single sandboxed execution tool exposed to DeepTutor agents."""
 
 from __future__ import annotations
@@ -361,25 +362,36 @@ class ExecTool(BaseTool):
                 "artifacts_truncated": batch.truncated if batch is not None else False,
             }
         )
+        sources = (
+            []
+            if workspace_id
+            else [
+                {
+                    "type": "artifact",
+                    "filename": row["filename"],
+                    "url": row["url"],
+                    "path": row["path"],
+                    "mime_type": row["mime_type"],
+                    "size_bytes": row["size_bytes"],
+                }
+                for row in artifact_rows
+            ]
+        )
+        public_result = None
+        if result.error:
+            shown = result.shown_error or t("sandbox.unavailable")
+            public_result = {
+                "content": "\n\n".join([shown, *(content_parts[1:] if artifacts else [])]),
+                "metadata": {**result_metadata, "sandbox_error": shown},
+                "sources": sources,
+            }
         return ToolResult(
             content="\n\n".join(content_parts),
             success=result.ok and result.exit_code == 0,
-            sources=(
-                []
-                if workspace_id
-                else [
-                    {
-                        "type": "artifact",
-                        "filename": row["filename"],
-                        "url": row["url"],
-                        "path": row["path"],
-                        "mime_type": row["mime_type"],
-                        "size_bytes": row["size_bytes"],
-                    }
-                    for row in artifact_rows
-                ]
-            ),
+            sources=sources,
             metadata=result_metadata,
+            public_result=public_result,
+            keep_content=not result.error,
         )
 
 

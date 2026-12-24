@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Copy, verify and activate workspace locations without deleting source data."""
 
 from __future__ import annotations
@@ -9,6 +10,10 @@ from pathlib import Path
 import shutil
 from typing import Any
 import uuid
+
+DESTINATION_EXISTS = (
+    "The destination already exists. Choose a new folder to avoid overwriting files."
+)
 
 
 def _manifest(root: Path) -> dict[str, tuple[str, str]]:
@@ -36,9 +41,9 @@ def migrate_locations(
     service: Any, moves: list[tuple[dict, Path]], *, new_root: Path | None = None
 ) -> None:
     from deeptutor.services.workspace.models import WorkspaceError
+    from deeptutor.services.workspace.ownership import registration_lock
 
-    prepared: list[tuple[dict, Path]] = []
-    owned_destinations: list[Path] = []
+    copied: list[tuple[dict, Path, Path]] = []
     staging: list[Path] = []
     try:
         for row, destination in moves:
@@ -46,15 +51,16 @@ def migrate_locations(
             destination = destination.expanduser().resolve()
             if source == destination:
                 continue
-            service._assert_allowed_root(destination)
+            # An old record may point into another account's folder; copying it
+            # would hand over the files.
+            service._assert_usable_root(source)
+            service._assert_usable_root(destination, registering=True)
             if not source.is_dir():
                 raise WorkspaceError("The source workspace folder does not exist.")
             if destination.is_relative_to(source) or source.is_relative_to(destination):
                 raise WorkspaceError("Source and destination folders cannot contain one another.")
             if destination.exists():
-                raise WorkspaceError(
-                    "The destination already exists. Choose a new folder to avoid overwriting files."
-                )
+                raise WorkspaceError(DESTINATION_EXISTS)
             destination.parent.mkdir(parents=True, exist_ok=True)
             temporary = destination.parent / f".{destination.name}.migrate-{uuid.uuid4().hex}"
             staging.append(temporary)
@@ -64,9 +70,32 @@ def migrate_locations(
                 raise WorkspaceError(
                     "Workspace files changed during migration. Retry when file writes have stopped."
                 )
+            copied.append((row, temporary, destination))
+        # The copies take long, so another account may have claimed a destination
+        # meanwhile. The switch checks again and holds off other registrations.
+        with registration_lock():
+            _activate(service, copied, new_root=new_root)
+    except Exception:
+        for path in staging:
+            if path.exists():
+                shutil.rmtree(path)
+        raise
+
+
+def _activate(
+    service: Any, copied: list[tuple[dict, Path, Path]], *, new_root: Path | None
+) -> None:
+    from deeptutor.services.workspace.models import WorkspaceError
+
+    prepared: list[tuple[dict, Path]] = []
+    owned_destinations: list[Path] = []
+    try:
+        for row, temporary, destination in copied:
+            service._assert_usable_root(destination, registering=True)
+            if destination.exists():
+                raise WorkspaceError(DESTINATION_EXISTS)
             # Renaming a fresh sibling directory activates the complete copy.
             temporary.rename(destination)
-            staging.remove(temporary)
             owned_destinations.append(destination)
             prepared.append((row, destination))
         # All paths switch together. A failure before commit leaves every old
@@ -98,7 +127,7 @@ def migrate_locations(
                     (json.dumps(str(new_root)),),
                 )
     except Exception:
-        for path in staging + owned_destinations:
+        for path in owned_destinations:
             if path.exists():
                 shutil.rmtree(path)
         raise

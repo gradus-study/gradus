@@ -1,10 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Capabilities settings endpoint.
 
 Surfaces the per-capability tunables (temperature, max_tokens, stage
 budgets, iteration limits) currently scattered across
 ``data/user/settings/agents.yaml`` and ``data/user/settings/main.yaml``.
 
-Mirrors the pattern used by ``/api/memory/settings``:
+Stores capability-specific settings in the shared settings files:
 
 * ``GET  /settings``  → returns the full schema with defaults merged in.
 * ``PUT  /settings``  → merges payload back into both YAML files and
@@ -19,7 +20,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+
+from deeptutor.api.routers.auth import require_admin
 
 router = APIRouter()
 
@@ -31,7 +34,7 @@ async def get_capabilities_settings_endpoint() -> dict[str, Any]:
     return capabilities_settings_dict()
 
 
-@router.put("/settings")
+@router.put("/settings", dependencies=[Depends(require_admin)])
 async def put_capabilities_settings(payload: dict[str, Any]) -> dict[str, Any]:
     from deeptutor.services.config.capabilities_settings import save_capabilities_settings
 

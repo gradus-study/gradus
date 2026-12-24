@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Protocol shared by the chat loop and its loop capabilities."""
 
 from __future__ import annotations
@@ -156,7 +157,7 @@ class KnowledgeCapability:
         """Selected KB refs this capability consumes through its own tools.
 
         Returned refs are excluded from the ``rag`` surface so that co-selected
-        KBs the capability does NOT own (e.g. plain LlamaIndex KBs alongside an
+        KBs the capability does NOT own (e.g. plain cheap_first KBs alongside an
         Obsidian vault) stay reachable via ``rag`` instead of being silently
         dropped when the capability owns the turn (issue #650). Default: none.
         """

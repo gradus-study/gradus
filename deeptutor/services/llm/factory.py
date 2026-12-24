@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Unified services-layer LLM factory."""
 
 from __future__ import annotations
@@ -92,7 +93,7 @@ def _resolve_provider_spec(
         api_key=primary_api_key(api_key),
         api_base=base_url or None,
     )
-    if explicit and gateway and explicit.name == "openai":
+    if explicit and gateway and gateway.is_gateway and explicit.name == "openai":
         return gateway
     if explicit:
         return explicit
@@ -360,6 +361,7 @@ async def _complete_with_resolved_config(
     image_filename: str,
     kwargs: dict[str, Any],
     provider: LLMProvider | None = None,
+    usage_sink: dict[str, Any] | None = None,
 ) -> str:
     """Execute one completion from an already resolved configuration."""
     provider = provider or get_runtime_provider(config)
@@ -399,6 +401,11 @@ async def _complete_with_resolved_config(
         raise map_error(
             RuntimeError(response.content or "LLM request failed"), provider=config.provider_name
         )
+    if usage_sink is not None:
+        usage_sink.clear()
+        usage = getattr(response, "usage", None)
+        if isinstance(usage, Mapping):
+            usage_sink.update(usage)
     # Provider adapters keep hidden reasoning in ``reasoning_content``.  A
     # few gateways duplicate that field into ``content`` when no visible
     # answer is present; never let that duplicate become user-facing text.
@@ -421,6 +428,7 @@ async def complete(
     retry_delay: float = DEFAULT_RETRY_DELAY,
     exponential_backoff: bool = DEFAULT_EXPONENTIAL_BACKOFF,
     allow_image_fallback: bool | None = None,
+    usage_sink: dict[str, Any] | None = None,
     **kwargs: Any,
 ) -> str:
     caller_extra_headers = kwargs.pop("extra_headers", None)
@@ -452,6 +460,7 @@ async def complete(
         image_mime_type=str(image_mime_type or "image/png"),
         image_filename=str(image_filename or "image.png"),
         kwargs=kwargs,
+        usage_sink=usage_sink,
     )
 
 

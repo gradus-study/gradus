@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Model selection shared by the existing document image-description passes."""
 
 from typing import Any
@@ -75,3 +76,13 @@ def get_image_description_client() -> LLMClient:
     if not selection:
         return get_llm_client()
     return _ImageDescriptionClient(resolve_image_description_config(selection), configure_env=False)
+
+
+# Preserve the production caption limits from the retired llamaindex.json settings.
+IMAGE_DESCRIPTION_CONCURRENCY = 4
+IMAGE_DESCRIPTION_TIMEOUT_SECONDS = 60.0
+
+
+def image_description_limits() -> tuple[int, float]:
+    """Bound concurrent caption work and each vision request."""
+    return IMAGE_DESCRIPTION_CONCURRENCY, IMAGE_DESCRIPTION_TIMEOUT_SECONDS

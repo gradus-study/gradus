@@ -1,4 +1,4 @@
-import asyncio
+# Modified by the Gradus project, 2026.
 import base64
 from copy import deepcopy
 from types import SimpleNamespace
@@ -216,81 +216,13 @@ async def test_stt_transcribes_actual_audio_against_draft_selection(monkeypatch)
     ] == "Recognized words"
 
 
-@pytest.mark.asyncio
-async def test_image_returns_only_completed_media(monkeypatch):
-    from deeptutor.services import imagegen
-
-    async def generate(*args, **kwargs):
-        assert kwargs["n"] == 1
-        return [(b"image", "image/png")]
-
-    monkeypatch.setattr(imagegen, "generate_image", generate)
-    result = (await collect("imagegen"))[-1]
-    assert result["kind"] == "image" and base64.b64decode(result["data"]) == b"image"
-
-
-@pytest.mark.asyncio
-async def test_video_does_not_succeed_when_task_is_only_submitted(monkeypatch):
-    from deeptutor.services import videogen
-
-    accepted = asyncio.Event()
-    finish = asyncio.Event()
-
-    async def generate(*args, progress, **kwargs):
-        await progress("submitted with secret-url")
-        accepted.set()
-        await finish.wait()
-        return b"video", "video/mp4"
-
-    monkeypatch.setattr(videogen, "generate_video", generate)
-    stream = preview.preview_events(catalog("videogen"), "videogen", "p", "edited", "prompt")
-    assert (await anext(stream))["phase"] == "requesting"
-    event = await anext(stream)
-    assert event == {"type": "progress", "phase": "rendering"}
-    finish.set()
-    assert (await anext(stream))["kind"] == "video"
-    await stream.aclose()
-
-
-@pytest.mark.asyncio
-async def test_disconnect_cancels_video_polling(monkeypatch):
-    from deeptutor.services import videogen
-
-    stopped = asyncio.Event()
-
-    async def generate(*args, progress, **kwargs):
-        try:
-            await progress("submitted")
-            await asyncio.Event().wait()
-        finally:
-            stopped.set()
-
-    monkeypatch.setattr(videogen, "generate_video", generate)
-    stream = preview.preview_events(catalog("videogen"), "videogen", "p", "edited", "prompt")
-    await anext(stream)
-    await anext(stream)
-    await stream.aclose()
-    assert stopped.is_set()
-
-
-@pytest.mark.asyncio
-async def test_preview_failure_redacts_provider_errors(monkeypatch):
-    from deeptutor.services import imagegen
-
-    async def generate(*args, **kwargs):
-        raise ValueError("secret-key, upstream request body")
-
-    monkeypatch.setattr(imagegen, "generate_image", generate)
-    assert (await collect("imagegen"))[-1] == {"type": "error", "code": "failed"}
-
-
 def test_input_limits_and_non_media_results():
     with pytest.raises(ValueError):
         preview.validate_input("stt", "", "bad!", "audio/wav")
     with pytest.raises(ValueError):
         preview.validate_input("search", " ", "", "")
     with pytest.raises(ValueError):
-        preview.media_result(b"<script>", "text/html", "image")
+        preview.validate_input("imagegen", "a cat", "", "")
     assert (
         preview.validate_input("stt", "", base64.b64encode(b"sample").decode(), "audio/wav")
         == b"sample"

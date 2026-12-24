@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Unified WebSocket adapter for turn execution and replayable streaming.
 
 All mutating operations are commands on :class:`TurnApplicationService`.
@@ -10,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -20,6 +22,10 @@ from deeptutor.api.contracts.turn_protocol import (
     ClientCommand,
     StartTurnCommand,
 )
+from deeptutor.services.i18n import t
+from deeptutor.services.public_errors import new_reference, public_message
+from deeptutor.services.session.message_files import AttachmentRefused
+from deeptutor.services.session.protocol import ActiveTurnConflict, ConversationChanged
 from deeptutor.services.workspace.models import WorkspaceError
 
 router = APIRouter()
@@ -42,9 +48,9 @@ def _clean_answers(value: Any) -> list[dict[str, Any]] | None:
 
 @router.websocket("/ws")
 async def unified_websocket(ws: WebSocket) -> None:
+    from deeptutor.access.account import reset_current_user
     from deeptutor.api.routers.auth import ws_auth_failed, ws_require_auth
     from deeptutor.app.container import get_application_container
-    from deeptutor.multi_user.context import reset_current_user
 
     user_token = await ws_require_auth(ws)
     if user_token is ws_auth_failed:
@@ -62,12 +68,12 @@ async def unified_websocket(ws: WebSocket) -> None:
         await container.start()
     turns = container.turns
 
-    async def safe_send(data: dict[str, Any]) -> None:
+    async def safe_send(data: dict[str, Any], *, protocol_version: str = PROTOCOL_VERSION) -> None:
         nonlocal closed
         if closed:
             return
         try:
-            payload = {**data, "protocol_version": PROTOCOL_VERSION}
+            payload = {**data, "protocol_version": protocol_version}
             await ws.send_text(json.dumps(payload, ensure_ascii=False, default=str))
         except Exception:
             closed = True
@@ -79,6 +85,8 @@ async def unified_websocket(ws: WebSocket) -> None:
         session_id: str = "",
         turn_id: str = "",
         retryable: bool = False,
+        metadata: dict[str, Any] | None = None,
+        protocol_version: str = PROTOCOL_VERSION,
     ) -> None:
         await safe_send(
             {
@@ -88,7 +96,10 @@ async def unified_websocket(ws: WebSocket) -> None:
                 "retryable": retryable,
                 "session_id": session_id,
                 "turn_id": turn_id,
-            }
+                # Left out when empty: a page of an earlier version must still read its refusal.
+                **({"metadata": metadata} if metadata else {}),
+            },
+            protocol_version=protocol_version,
         )
 
     async def send_error(
@@ -99,6 +110,7 @@ async def unified_websocket(ws: WebSocket) -> None:
         turn_id: str = "",
         retryable: bool = False,
         terminal: bool = False,
+        metadata: dict[str, Any] | None = None,
     ) -> None:
         await send_protocol_error(
             content,
@@ -106,6 +118,26 @@ async def unified_websocket(ws: WebSocket) -> None:
             session_id=session_id,
             turn_id=turn_id,
             retryable=retryable or terminal,
+            metadata=metadata,
+        )
+
+    async def send_turn_refusal(
+        exc: Exception, *, error_code: str, busy_code: str, session_id: str
+    ) -> None:
+        """Say why a turn did not start, in words when another page is the reason."""
+        message, metadata = str(exc), None
+        if isinstance(exc, ActiveTurnConflict):
+            error_code, message = busy_code, t("api.conversation_busy")
+        elif isinstance(exc, ConversationChanged):
+            error_code, message = "conversation_changed", t("api.conversation_changed")
+        elif isinstance(exc, AttachmentRefused):
+            error_code, metadata = exc.error_code, {"attachments": exc.items}
+        await send_error(
+            message,
+            error_code=error_code,
+            session_id=session_id,
+            terminal=True,
+            metadata=metadata,
         )
 
     async def send_command_ack(
@@ -144,10 +176,11 @@ async def unified_websocket(ws: WebSocket) -> None:
                     await safe_send(event)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
-                logger.exception("Turn subscription failed: %s", turn_id)
+            except Exception:
+                reference = new_reference()
+                logger.exception("Turn subscription failed (%s): %s", reference, turn_id)
                 await send_error(
-                    str(exc),
+                    public_message(reference),
                     error_code="subscription_failed",
                     turn_id=turn_id,
                     retryable=True,
@@ -163,10 +196,11 @@ async def unified_websocket(ws: WebSocket) -> None:
                     await safe_send(event)
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:
-                logger.exception("Session subscription failed: %s", session_id)
+            except Exception:
+                reference = new_reference()
+                logger.exception("Session subscription failed (%s): %s", reference, session_id)
                 await send_error(
-                    str(exc),
+                    public_message(reference),
                     error_code="subscription_failed",
                     session_id=session_id,
                     retryable=True,
@@ -191,10 +225,18 @@ async def unified_websocket(ws: WebSocket) -> None:
                     error_code="invalid_command",
                 )
                 continue
-            if decoded.get("protocol_version") != PROTOCOL_VERSION:
+            requested_version = decoded.get("protocol_version")
+            if requested_version != PROTOCOL_VERSION:
+                # A page drops every frame that does not carry its own version,
+                # so this refusal is stamped with the version the page speaks.
+                # Otherwise a page loaded before an update would wait forever.
+                readable = isinstance(requested_version, str) and re.fullmatch(
+                    r"\d{1,3}\.\d{1,3}", requested_version
+                )
                 await send_protocol_error(
-                    f"Unsupported or missing protocol_version; expected {PROTOCOL_VERSION}.",
+                    t("api.page_outdated"),
                     error_code="unsupported_protocol_version",
+                    protocol_version=requested_version if readable else PROTOCOL_VERSION,
                 )
                 continue
             try:
@@ -227,11 +269,11 @@ async def unified_websocket(ws: WebSocket) -> None:
                         }
                     )
                 except (RuntimeError, WorkspaceError) as exc:
-                    await send_error(
-                        str(exc),
+                    await send_turn_refusal(
+                        exc,
                         error_code="start_turn_rejected",
+                        busy_code="start_turn_rejected",
                         session_id=str(msg.get("session_id") or ""),
-                        terminal=True,
                     )
                     continue
                 await subscribe_turn(turn["id"])
@@ -332,13 +374,18 @@ async def unified_websocket(ws: WebSocket) -> None:
                     continue
                 overrides = msg.get("overrides") if isinstance(msg.get("overrides"), dict) else None
                 try:
-                    _, turn = await turns.regenerate_last_turn(session_id, overrides=overrides)
+                    _, turn = await turns.regenerate_last_turn(
+                        session_id,
+                        overrides=overrides,
+                        message_id=msg["message_id"],
+                        newest_seen_message_id=msg["newest_seen_message_id"],
+                    )
                 except (RuntimeError, WorkspaceError) as exc:
-                    await send_error(
-                        str(exc),
+                    await send_turn_refusal(
+                        exc,
                         error_code="regenerate_rejected",
+                        busy_code="regenerate_busy",
                         session_id=session_id,
-                        terminal=True,
                     )
                     continue
                 await subscribe_turn(turn["id"])
@@ -375,8 +422,9 @@ async def unified_websocket(ws: WebSocket) -> None:
     except WebSocketDisconnect:
         logger.debug("Client disconnected from /ws")
     except Exception as exc:
-        logger.error("Unified WS error: %s", exc, exc_info=True)
-        await send_error(str(exc), error_code="internal_error", retryable=True)
+        reference = new_reference()
+        logger.error("Unified WS error (%s): %s", reference, exc, exc_info=True)
+        await send_error(public_message(reference), error_code="internal_error", retryable=True)
     finally:
         closed = True
         for key in list(subscription_tasks):

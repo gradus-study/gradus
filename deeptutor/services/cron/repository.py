@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Process-safe SQLite persistence for scheduled jobs."""
 
 from __future__ import annotations
@@ -156,9 +157,10 @@ class SQLiteCronRepository:
     @staticmethod
     def _owner_key(payload: dict[str, Any]) -> str:
         owner = payload.get("owner") or {}
-        if owner.get("kind") == "partner":
-            return f"partner:{owner.get('partner_id') or ''}"
-        return f"chat:{owner.get('user_id') or 'local-admin'}"
+        if owner.get("kind", "chat") != "chat":
+            # Retain unsupported legacy records without assigning them to a live account.
+            return f"retired:{owner.get('kind')}:{payload.get('id')}"
+        return f"chat:{owner.get('user_id') or ''}"
 
     @classmethod
     def _upsert_row(cls, connection: sqlite3.Connection, payload: dict[str, Any]) -> None:

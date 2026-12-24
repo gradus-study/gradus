@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import mimetypes
@@ -68,14 +69,13 @@ def test_validate_upload_safety_kb_policy_allows_epub() -> None:
     assert safe_name == "Textbook.epub"
 
 
-def test_validate_upload_safety_preserves_compound_docling_extension() -> None:
-    safe_name = DocumentValidator.validate_upload_safety(
-        "METS Export.TAR.GZ",
-        1024,
-        allowed_extensions=FileTypeRouter.get_supported_extensions(),
-    )
-
-    assert safe_name == "METS Export.tar.gz"
+def test_validate_upload_safety_rejects_retired_archive_format() -> None:
+    with pytest.raises(ValueError):
+        DocumentValidator.validate_upload_safety(
+            "METS Export.TAR.GZ",
+            1024,
+            allowed_extensions=FileTypeRouter.get_supported_extensions(),
+        )
 
 
 def test_validate_upload_safety_default_policy_allows_epub() -> None:

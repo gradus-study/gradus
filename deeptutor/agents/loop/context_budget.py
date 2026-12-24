@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Per-turn accounting of what the chat loop put in the model's context window.
 
 The composer surfaces "how full is the window, and what is filling it". Those
@@ -40,15 +41,11 @@ _BLOCK_SEGMENTS: dict[str, str] = {
     "loop": "system_prompt",
     "runtime_snapshot_policy": "system_prompt",
     "persona_style": "persona_style",
-    "partner_turn_policy": "partner_turn_policy",
-    "memory": "memory",
-    "learning_journal": "learning_journal",
     "tools": "tool_manifest",
     "knowledge_base_note": "knowledge_base_note",
     "skills": "skills",
     "sources": "sources",
     "extended_tools": "extended_tools",
-    "notebooks": "notebooks",
     "workspace": "workspace",
     "workspace_instructions": "workspace_instructions",
 }
@@ -109,17 +106,13 @@ def resolve_window_info(
 def detect_counter_name() -> str:
     """Name of the tokenizer ``count_tokens`` will actually use in this process.
 
-    ``count_tokens`` swallows a missing or broken tiktoken and silently drops to
-    a chars/4 estimate; probing the same import keeps the reported counter from
-    claiming an accuracy the numbers do not have.
+    ``count_tokens`` silently drops to a chars/4 estimate without a local
+    vocabulary; asking the same source keeps the reported counter from claiming
+    an accuracy the numbers do not have.
     """
-    try:
-        import tiktoken
+    from deeptutor.utils.token_vocabulary import ENCODING, local_encoding
 
-        tiktoken.get_encoding("cl100k_base")
-    except Exception:
-        return "heuristic"
-    return "cl100k_base"
+    return "heuristic" if local_encoding() is None else ENCODING
 
 
 def count_conversation_tokens(

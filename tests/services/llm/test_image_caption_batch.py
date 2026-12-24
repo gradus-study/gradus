@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Batch alignment, call budgets, and provider-failure boundaries."""
 
 import asyncio
@@ -134,47 +135,19 @@ async def test_cancellation_propagates():
         await batcher(Client(asyncio.CancelledError())).describe(images(2))
 
 
-@pytest.mark.asyncio
-async def test_settings_roundtrip_clamps_and_preserves_omitted_fields(tmp_path, monkeypatch):
-    from deeptutor.services import config
-
-    monkeypatch.setattr(config, "load_config_with_main", lambda *args, **kwargs: {})
-    from deeptutor.api.routers import knowledge
-    from deeptutor.services.config.runtime_settings import RuntimeSettingsService
-    from deeptutor.services.rag.pipelines.llamaindex import config as rag_config
-
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    monkeypatch.setattr(config, "get_runtime_settings_service", lambda: service)
-    monkeypatch.setattr(rag_config, "_load_runtime_settings", service.load_llamaindex)
-    assert rag_config.image_description_batch_size() == 1
-    await knowledge.update_llamaindex_pipeline_config(
-        knowledge.LlamaIndexConfigUpdate(image_description_batch_size=4)
-    )
-    assert rag_config.image_description_batch_size() == 4
-    await knowledge.update_llamaindex_pipeline_config(knowledge.LlamaIndexConfigUpdate(top_k=6))
-    assert rag_config.image_description_batch_size() == 4
-    await knowledge.update_llamaindex_pipeline_config(
-        knowledge.LlamaIndexConfigUpdate(image_description_batch_size=99)
-    )
-    assert rag_config.image_description_batch_size() == 8
-    await knowledge.update_llamaindex_pipeline_config(
-        knowledge.LlamaIndexConfigUpdate(image_description_batch_size=0)
-    )
-    assert rag_config.image_description_batch_size() == 1
-
-
 @pytest.fixture
 def batch_cache(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from deeptutor.services.llm import image_caption_cache
 
+    cache_root = tmp_path / "captions"
     monkeypatch.setattr(
         image_caption_cache,
         "get_path_service",
-        lambda: SimpleNamespace(get_parse_cache_root=lambda: tmp_path),
+        lambda: SimpleNamespace(get_parse_cache_root=lambda: cache_root),
     )
-    return tmp_path
+    return cache_root
 
 
 def cached_client(mode="valid"):

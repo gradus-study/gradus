@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Assemble installed modules without changing their authentication policies."""
 
 from fastapi import Depends, FastAPI
@@ -7,12 +8,12 @@ from deeptutor.modules.catalog import manifests, module_enabled
 
 
 def mount_module_routes(app: FastAPI, loader: RouterLoader) -> None:
-    from deeptutor.api.routers.auth import require_admin, require_auth, require_learning_surface
+    from deeptutor.api.routers.auth import require_admin, require_auth
 
     policies = {
         "public": [],
         "authenticated": [Depends(require_auth)],
-        "learning": [Depends(require_learning_surface)],
+        "learning": [Depends(require_auth)],
         "admin": [Depends(require_admin)],
     }
     routes = [

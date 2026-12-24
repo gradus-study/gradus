@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for OpenAICompatibleEmbeddingAdapter._extract_embeddings_from_response."""
 
 from __future__ import annotations
@@ -163,7 +164,7 @@ class TestErrorHandling:
     def test_none_embedding_value_replaced_with_empty_list(self) -> None:
         """When a provider returns {"embedding": null}, use [] instead of None.
 
-        Prevents TypeError in LlamaIndex similarity computation (issue #346).
+        Prevents TypeError in CheapFirst similarity computation (issue #346).
         """
         data = {
             "data": [

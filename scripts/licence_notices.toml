@@ -1,0 +1,64 @@
+# What licence_notices.py cannot work out from the files themselves.
+# Every path that is left out of the rules states why; "*" also matches "/".
+
+[[third_party]]
+paths = ["web/vendor/*", "web/lib/editor/latexSuite/*", "contracts/vendor/*"]
+reason = "They come from other projects and keep the headers that name those; see THIRD_PARTY_NOTICES.md."
+
+[[content]]
+paths = ["deeptutor/skills/*.md"]
+reason = "The file is given to the model as it is, so a comment would become part of the instructions."
+
+[[content]]
+paths = [".github/pull_request_template.md"]
+reason = "GitHub copies the file into every pull request."
+
+# Files whose code came from DeepTutor and now stands at another path, with the file it came from.
+# The script adds the ones it recognises; add others by hand. Keep an entry when the file drifts away from its origin.
+[derived]
+"deeptutor/learning/application.py" = "deeptutor/learning/storage.py"
+"deeptutor/learning/db.py" = "deeptutor/learning/storage.py"
+"deeptutor/learning/path_repository.py" = "deeptutor/learning/storage.py"
+"deeptutor/learning/tests/quiz_registration.py" = "deeptutor/capabilities/mastery/tools.py"
+"deeptutor/learning/turn_adapter.py" = "deeptutor/services/session/turns/learning_adapter.py"
+"deeptutor/learning/turn_context.py" = "deeptutor/services/session/_turn_runtime_shared.py"
+"deeptutor/multi_user/notes/api.py" = "deeptutor/api/routers/co_writer.py"
+"deeptutor/multi_user/notes/blocks.py" = "deeptutor/notes/blocks.py"
+"deeptutor/multi_user/notes/docx_converter.py" = "deeptutor/co_writer/docx_converter.py"
+"deeptutor/multi_user/notes/storage.py" = "deeptutor/co_writer/storage.py"
+"deeptutor/services/rag/tm_blocks/markdown_sections.py" = "deeptutor/reading/extract.py"
+"deeptutor/services/search/page_reader.py" = "deeptutor/tools/web_fetch.py"
+"deeptutor/services/session/transfer.py" = "deeptutor/services/workspace/session_transfer.py"
+"deeptutor/services/session/workspace_io.py" = "deeptutor/services/workspace/data_migration.py"
+"deeptutor/visualizers/validation.py" = "deeptutor/agents/visualize/utils.py"
+"tests/fixtures/plugins/learning_echo/learning_echo/worker.py" = "docs-for-dev/examples/learning_echo/learning_echo/worker.py"
+"tests/scripts/test_dockerfile.py" = "tests/scripts/test_docker_compose.py"
+"tests/services/rag/test_visual_assets_index.py" = "deeptutor/services/rag/visual_assets.py"
+"tests/services/session/runtime_test_helpers.py" = "tests/services/session/test_capability_routing.py"
+"tests/services/session/test_persistence_emphasis_insertions.py" = "deeptutor/services/session/_turn_runtime_shared.py"
+"tests/services/skill/test_install_tree.py" = "tests/services/skill/test_skill_hub.py"
+"tests/visualizers/test_validation.py" = "tests/agents/visualize/test_validate_visualization.py"
+"web/app/themes/tokens.css" = "web/app/globals.css"
+"web/components/admin/AdminPanelContent.tsx" = "web/components/settings/SettingsPageContent.tsx"
+"web/components/admin/AdminPanelMain.tsx" = "web/components/settings/SettingsMain.tsx"
+"web/components/settings/upstream-pages.tsx" = "web/components/settings/SettingsPageContent.tsx"
+"web/components/space/ArchiveRows.tsx" = "web/components/space/ArchivedConversations.tsx"
+"web/features/chat/model/attachments.ts" = "web/features/chat/ChatStateAdapter.tsx"
+"web/features/notes/model/learning-blocks.ts" = "web/lib/book-types.ts"
+"web/features/profile/components/AvatarDialog.tsx" = "web/app/(utility)/profile/page.tsx"
+"web/features/profile/components/PasswordDialog.tsx" = "web/app/(utility)/profile/page.tsx"
+"web/features/settings/sections/GeneralSettingsSection.tsx" = "web/components/settings/SettingsOverview.tsx"
+"web/features/settings/sections/use-archive-data.ts" = "web/features/settings/sections/ArchivedChatsSettingsSection.tsx"
+"web/features/ui-layout/tm/reader/AnnotationLayer.tsx" = "web/components/reading/AnnotationLayer.tsx"
+"web/features/ui-layout/tm/reader/PdfDocumentView.tsx" = "web/components/reading/PdfDocumentView.tsx"
+"web/features/ui-layout/tm/reader/PdfPage.tsx" = "web/components/reading/PdfPage.tsx"
+"web/features/ui-layout/tm/reader/pdf-types.ts" = "web/lib/reading-api.ts"
+"web/features/ui-layout/tm/reader/quote-locator.ts" = "web/lib/reading-quote-locator.ts"
+"web/features/ui-layout/tm/reader/selection.ts" = "web/lib/reading-selection.ts"
+"web/lib/avatar-crop.ts" = "web/app/(utility)/profile/page.tsx"
+"web/locales/ja/common.json" = "web/locales/en/common.json"
+"web/tests/archive-settings.spec.tsx" = "web/tests/archived-chats-settings.spec.tsx"
+"web/tests/chat-jump-to-latest.spec.tsx" = "web/tests/chat-autoscroll-layout.spec.tsx"
+"web/tests/chat-resume-running-turn.spec.tsx" = "web/tests/chat-failed-submission-recovery.spec.tsx"
+"web/tests/composer-persona-command.spec.tsx" = "web/tests/composer-language-command.spec.tsx"
+"web/tests/practice-shortcuts.spec.tsx" = "web/tests/practice-workflow.spec.tsx"

@@ -1,10 +1,8 @@
-"""Configurable-tool surface shared by the partners and multi-user admin APIs.
+# Modified by the Gradus project, 2026.
+"""Configurable-tool catalogs for the multi-user admin API.
 
-``tools`` mirrors the user-toggleable system tools (the same pool the chat
-composer / settings expose); ``builtin_tools`` lists the auto-mounted built-in
-tools (rag / read_memory / web_fetch / …) a partner owner can selectively
-allow or deny; ``mcp_tools`` lists every configured MCP tool that a whitelist
-(partner config or user grant) could allow.
+``tools`` lists user-toggleable tools; ``builtin_tools`` lists context-gated
+built-ins; ``mcp_tools`` lists configured MCP tools assignable through grants.
 
 Each ``mcp_tools`` row carries its provider identity — ``kind`` (``"mcp"``
 today) and ``provider_id`` (the server name) — so the pickers can fold
@@ -31,15 +29,9 @@ async def build_tool_options(
 ) -> dict[str, list[dict[str, Any]]]:
     """Build the configurable-tool surface.
 
-    ``exclude_builtin`` drops built-in tools from the ``builtin_tools`` list —
-    the partners API passes ``{"read_memory", "write_memory"}`` because partners
-    use the mandatory ``partner_*`` memory tools instead and cannot configure
-    chat's memory tools.
-
-    ``optional_tools`` is an optional allow-list for the user-toggleable
-    surface.  The generic builder intentionally owns no admin or partner
-    policy: callers that need a restricted view pass it explicitly, while the
-    multi-user grant editor keeps seeing the complete assignable catalog.
+    ``exclude_builtin`` removes built-ins from the returned catalog.
+    ``optional_tools`` restricts the toggleable catalog when supplied.
+    Callers own policy; the grant editor requests the complete catalog.
     """
     from deeptutor.agents._shared.tool_composition import (
         default_optional_tools,
@@ -85,7 +77,7 @@ async def build_tool_options(
     ]
 
     # Only MCP rows belong in ``mcp_tools``: that list is written into
-    # ``grant.mcp_tools`` / a partner's ``mcp_tools``, and per
+    # ``grant.mcp_tools``, and per
     # ``runtime.providers.authorize`` a CLI app must be governed by its own grant
     # field instead — collapsing the two is exactly how a CLI app ends up
     # authorised by an MCP whitelist. CLI providers get their own list when they

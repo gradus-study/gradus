@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A failed package replacement must preserve the installed skill."""
 
 from pathlib import Path
@@ -7,7 +8,7 @@ import pytest
 from deeptutor.services.skill.service import SkillService
 
 
-def test_failed_replacement_preserves_package_and_origin(tmp_path: Path, monkeypatch) -> None:
+def test_failed_replacement_preserves_package(tmp_path: Path, monkeypatch) -> None:
     """Exercise the public installer with a filesystem publication failure."""
     service = SkillService(root=tmp_path / "skills", builtin_root=None)
     old = tmp_path / "old"
@@ -18,8 +19,7 @@ def test_failed_replacement_preserves_package_and_origin(tmp_path: Path, monkeyp
     )
     (old / "references").mkdir()
     (old / "references" / "guide.md").write_text("Original reference", encoding="utf-8")
-    origin = {"hub": "eduhub", "version": "1.0.0"}
-    service.install_tree(old, origin=origin)
+    service.install_tree(old)
     target = service.root / "demo"
     original = {p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()}
     new = tmp_path / "new"
@@ -37,12 +37,11 @@ def test_failed_replacement_preserves_package_and_origin(tmp_path: Path, monkeyp
 
     monkeypatch.setattr(Path, "rename", fail_publication)
     with pytest.raises(PermissionError, match="publication denied"):
-        service.install_tree(new, force=True, origin={"hub": "eduhub", "version": "2.0.0"})
+        service.install_tree(new, force=True)
 
     assert target.is_dir()
     assert {
         p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()
     } == original
-    assert service.hub_origin("demo") == origin
     assert service.get_detail("demo").description == "Old version"
     assert service.read_skill_file("demo", "references/guide.md") == "Original reference"

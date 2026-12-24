@@ -1,16 +1,26 @@
+# Modified by the Gradus project, 2026.
 """Defer unrelated API schemas in the experimental native-engine profile.
 
 The generated index contains only routing patterns. Authentication, dependency
-injection and handlers always come from the original FastAPI router. A stale
-index disables deferral; OpenAPI expands every router before schema generation.
+injection and handlers always come from the original FastAPI router.
+OpenAPI expands every router before schema generation.
+
+The index is JSON Lines, one route per line, routers sorted by reference and
+routes in declaration order (matching order matters). It carries no global
+fingerprint, so branches that add different routes merge without conflicts.
+Freshness is enforced by CI (``build_router_index.py --check`` and the
+repository-index test). At startup a cheap guard also requires the index to
+account for exactly the router modules on disk (indexed or listed as
+``unindexed``); otherwise it warns and loads eagerly. An unreadable index
+also disables deferral.
 """
 
 from __future__ import annotations
 
 from copy import copy
-import hashlib
 from importlib import import_module
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -19,16 +29,56 @@ from starlette.routing import BaseRoute, Match, Route, WebSocketRoute
 
 from deeptutor.services.file_io import read_text
 
-INDEX_PATH = Path(__file__).with_name("router_index.json")
+logger = logging.getLogger(__name__)
+
+INDEX_PATH = Path(__file__).with_name("router_index.jsonl")
 
 
-def source_fingerprint() -> str:
-    digest = hashlib.sha256()
+def router_modules() -> set[str]:
+    """Dotted names of the router modules on disk (private modules excluded)."""
     root = Path(__file__).with_name("routers")
-    for path in sorted(root.rglob("*.py")):
-        digest.update(str(path.relative_to(root)).encode())
-        digest.update(path.read_bytes())
-    return digest.hexdigest()
+    return {
+        ".".join(("deeptutor.api.routers", *path.relative_to(root).with_suffix("").parts))
+        for path in root.rglob("*.py")
+        if not any(part.startswith("_") for part in path.relative_to(root).parts)
+    }
+
+
+def unindexed_modules(routers: dict[str, list[dict]]) -> list[str]:
+    """Router modules on disk that have no deferred entry (helpers, lifecycle routers)."""
+    indexed = {reference.split(":", 1)[0] for reference in routers}
+    return sorted(router_modules() - indexed)
+
+
+def render_index(routers: dict[str, list[dict]], unindexed: list[str] | None = None) -> str:
+    """Serialize as JSON Lines: sorted ``unindexed`` module lines, then one line per route."""
+    lines = [json.dumps({"unindexed": name}) for name in sorted(unindexed or [])]
+    for reference in sorted(routers):
+        for pattern in routers[reference]:
+            record = {"router": reference, **pattern}
+            lines.append(json.dumps(record, ensure_ascii=False, separators=(", ", ": ")))
+    return "\n".join(lines) + "\n"
+
+
+def parse_index(text: str) -> tuple[dict[str, list[dict]], list[str]]:
+    routers: dict[str, list[dict]] = {}
+    unindexed: list[str] = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        if "unindexed" in record:
+            unindexed.append(record["unindexed"])
+            continue
+        reference = record.pop("router")
+        routers.setdefault(reference, []).append(record)
+    return routers, unindexed
+
+
+def index_is_current(routers: dict[str, list[dict]], unindexed: list[str]) -> bool:
+    """Cheap staleness guard: the index must account for exactly the modules on disk."""
+    accounted = {reference.split(":", 1)[0] for reference in routers} | set(unindexed)
+    return accounted == router_modules()
 
 
 async def _unreachable(*_args: Any) -> None:
@@ -96,9 +146,14 @@ class RouterLoader:
         self.index: dict[str, list[dict]] = {}
         if lazy:
             try:
-                index = json.loads(read_text(INDEX_PATH))
-                if index["fingerprint"] == source_fingerprint():
-                    self.index = index["routers"]
+                routers, unindexed = parse_index(read_text(INDEX_PATH))
+                if index_is_current(routers, unindexed):
+                    self.index = routers
+                else:
+                    logger.warning(
+                        "router_index.jsonl does not match deeptutor/api/routers; "
+                        "loading routers eagerly. Run scripts/build_router_index.py"
+                    )
             except (OSError, ValueError, KeyError):
                 pass
         original_openapi = app.openapi

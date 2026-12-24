@@ -1,11 +1,14 @@
+# Modified by the Gradus project, 2026.
 """
 Root conftest — shared fixtures for the entire test suite.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
+import threading
 from unittest.mock import MagicMock
 
 import pytest
@@ -13,6 +16,123 @@ import pytest
 from deeptutor.core.capability_protocol import CapabilityManifest, TurnCapability
 from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.runtime.stream_bus import StreamBus
+from tests.multi_user.conftest import (
+    make_user as make_user,
+)
+from tests.multi_user.conftest import (
+    mu_isolated_root as mu_isolated_root,
+)
+from tests.multi_user.conftest import (
+    seed_user as seed_user,
+)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _pdf_workers():
+    from deeptutor.utils import pdf_backend
+
+    yield
+    pdf_backend.shutdown()
+
+
+@pytest.fixture
+def explicit_account(make_user, monkeypatch):
+    """An explicit stored account for account-owned service and SDK tests."""
+    from deeptutor.access.account import account_context
+
+    user = make_user("test-admin", role="admin")
+    monkeypatch.setenv("DEEPTUTOR_ACCOUNT_ID", user.id)
+    with account_context(user.id):
+        from deeptutor.multi_user.paths import get_account_path_service
+
+        paths = get_account_path_service()
+        paths.ensure_workspace_dir()
+        yield user
+
+
+@pytest.fixture
+def casdoor_kbs(explicit_account, synthetic_casdoor):
+    """Register only the synthetic libraries requested by a feature test."""
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+    from deeptutor.multi_user import paths
+    from tests.casdoor_fake import load_grant, save_grant
+
+    def register(*names):
+        root = paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
+        manager = KnowledgeBaseManager(base_dir=str(root))
+        for name in names:
+            (root / name).mkdir(parents=True, exist_ok=True)
+            manager.register_knowledge_base(name)
+        grant = load_grant(explicit_account.id)
+        grant["knowledge_bases"] += [{"resource_id": f"admin:kb:{name}"} for name in names]
+        save_grant(explicit_account.id, grant)
+
+    return register
+
+
+@pytest.fixture
+def casdoor_models(synthetic_casdoor, mu_isolated_root):
+    """Publish the model metadata a test explicitly authorizes through Casdoor."""
+    import json
+
+    from deeptutor.multi_user import paths
+
+    def publish(catalog):
+        path = paths.ADMIN_WORKSPACE_ROOT / "user" / "settings" / "model_catalog.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(catalog), encoding="utf-8")
+
+    return publish
+
+
+@pytest.fixture(autouse=True)
+def _fresh_jev_cooldowns(monkeypatch):
+    """The cooldown is shared by the process; one test's failing JEV must not silence the next."""
+    from deeptutor.services.jev import cooldown
+
+    monkeypatch.setattr(cooldown, "_SHARED", {})
+
+
+@pytest.fixture(autouse=True)
+def service_account_context(request):
+    """Service tests use a stored account; identity suites manage their own contexts."""
+    relative = Path(os.path.relpath(request.node.path, Path(__file__).parent))
+    if relative.parts[0] in {"access", "multi_user", "api"} or request.node.get_closest_marker(
+        "no_account"
+    ):
+        yield
+        return
+    request.getfixturevalue("explicit_account")
+    yield
+
+
+@pytest.fixture(autouse=True)
+def synthetic_casdoor(request, monkeypatch):
+    """Service callers use the Casdoor boundary with synthetic policy and transport."""
+    relative = Path(os.path.relpath(request.node.path, Path(__file__).parent))
+    if (
+        relative.parts[0] == "access"
+        or relative.name in {
+            "test_oidc.py", "test_account_reconciliation.py",
+        }
+    ):
+        yield
+        return
+    from tests.casdoor_fake import install
+
+    client = install(monkeypatch)
+    from contextlib import contextmanager
+
+    from deeptutor.access import provisioning
+
+    @contextmanager
+    def synthetic_publication(*_args, **_kwargs):
+        yield
+
+    monkeypatch.setattr(provisioning, "library_publication", synthetic_publication)
+    yield
+    client.close()
+
 
 # ---------------------------------------------------------------------------
 # Multi-user legacy migration guard
@@ -29,28 +149,32 @@ def _tree_snapshot(root: Path) -> frozenset[str]:
 #: guard below always watches the developer's real tree, whatever a test does.
 _REAL_OWNER_SECRET_TREES: tuple[Path, ...] = ()
 try:  # pragma: no cover - import-time wiring
-    from deeptutor.multi_user.paths import ADMIN_WORKSPACE_ROOT as _REAL_ADMIN_ROOT
     from deeptutor.multi_user.paths import SYSTEM_ROOT as _REAL_SYSTEM_ROOT
 
     _REAL_OWNER_SECRET_TREES = (
         _REAL_SYSTEM_ROOT / "user-secrets",
         _REAL_SYSTEM_ROOT / "user-mcp",
-        _REAL_SYSTEM_ROOT / "user-cli-apps",
-        # Not per-owner, but the same failure: a test that forgets to redirect
-        # the roots would record installs the developer's running instance then
-        # offers to a chat turn, for apps that are not on disk.
-        _REAL_ADMIN_ROOT / "cli-apps",
     )
 except Exception:  # pragma: no cover
     pass
+
+
+@pytest.fixture
+def http_log_levels():
+    """Undo the quieter HTTP logging that a script's ``main`` sets for its process."""
+    loggers = [logging.getLogger(name) for name in ("httpx", "httpcore")]
+    levels = [logger.level for logger in loggers]
+    yield
+    for logger, level in zip(loggers, levels, strict=True):
+        logger.setLevel(level)
 
 
 @pytest.fixture(autouse=True)
 def _guard_real_owner_secrets():
     """A test must never write into the real per-account state trees.
 
-    These hold OAuth refresh tokens, MCP credentials, and which CLI apps are
-    installed. A test that redirects ``ADMIN_WORKSPACE_ROOT`` but forgets
+    These hold OAuth refresh tokens and MCP credentials.
+    A test that redirects ``ADMIN_WORKSPACE_ROOT`` but forgets
     ``SYSTEM_ROOT`` — or that calls ``monkeypatch.undo()`` and so reverts a
     fixture's redirection — lands here, and without this guard the failure is
     silent: the test passes while the developer's tree quietly grows files named
@@ -71,23 +195,7 @@ def _guard_real_owner_secrets():
             )
 
 
-@pytest.fixture(autouse=True)
-def _guard_legacy_multi_user_migration(monkeypatch):
-    """Tests must never migrate the developer's real ``multi-user/`` tree.
 
-    ``migrate_legacy_multi_user_tree`` runs on the auth/grants/workspace read
-    paths, so any test that exercises those without full path isolation would
-    otherwise move a real sibling ``multi-user/`` into ``data/``. Point the
-    legacy root at a path that cannot exist and reset the once-flag;
-    migration tests opt back in by patching the constants themselves.
-    """
-    from deeptutor.multi_user import paths
-
-    monkeypatch.setattr(
-        paths, "LEGACY_MULTI_USER_ROOT", Path("/nonexistent/deeptutor-legacy-multi-user")
-    )
-    monkeypatch.setattr(paths, "_legacy_migration_done", False)
-    yield
 
 
 @pytest.fixture(autouse=True)
@@ -153,7 +261,7 @@ def rich_context() -> UnifiedContext:
             {"role": "assistant", "content": "AI is..."},
         ],
         enabled_tools=["rag", "web_search"],
-        active_capability="deep_solve",
+        active_capability="chat",
         knowledge_bases=["my-kb"],
         attachments=[Attachment(type="image", url="https://img.png")],
         config_overrides={"temperature": 0.7},
@@ -288,7 +396,7 @@ def _restore_process_env():
     """Undo environment a test left behind outside monkeypatch's reach.
 
     ``monkeypatch.setenv`` is restored for you; a production code path that
-    assigns ``os.environ`` directly is not. ``runtime.launcher`` exports
+    assigns ``os.environ`` directly is not. Deployment scripts may export
     ``DEEPTUTOR_HOME`` that way to hand the runtime home to its children, so
     every launcher test left the variable pointing at its own ``tmp_path``.
     The directory is deleted at teardown but the variable is not, and each of
@@ -309,3 +417,30 @@ def _isolate_usage_ledger(monkeypatch, tmp_path):
     from deeptutor.services.llm import usage_ledger
 
     monkeypatch.setattr(usage_ledger, "ledger_path", lambda: tmp_path / "usage.sqlite3")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_web_search_quota(monkeypatch, tmp_path):
+    """No test may spend the developer's search quota, count into it, or inherit a pause."""
+    from deeptutor.services.search import quota
+
+    monkeypatch.delenv("EXA_API_KEY", raising=False)
+    monkeypatch.delenv("TAVILY_API_KEY", raising=False)
+    monkeypatch.setattr(quota, "usage_file", lambda: tmp_path / "search_usage.json")
+    monkeypatch.setattr(quota, "PAUSES", quota.Pauses())
+    yield
+    # A search that was given up is counted when it ends: before the next test, in this file.
+    for thread in threading.enumerate():
+        if thread.name == "web-search":
+            thread.join(timeout=10)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_ocr_secret_store(monkeypatch, tmp_path):
+    """A test must never read (or write) the developer's stored OCR cloud keys.
+
+    The cloud engines resolve ``MINERU_API_KEY`` / ``PADDLE_OCR_TOKEN`` from
+    ``ocr_secrets.json`` before the environment, so a file left by a local admin
+    session would make env-only tests call a real vendor with a real key.
+    """
+    monkeypatch.setenv("DEEPTUTOR_OCR_SECRETS_FILE", str(tmp_path / "ocr_secrets.json"))

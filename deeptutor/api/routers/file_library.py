@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """HTTP endpoints for the Persistent File Library (issue #1437).
 
 URL shape::
@@ -17,7 +18,6 @@ each user sees only their own files.
 from __future__ import annotations
 
 import logging
-import mimetypes
 
 from fastapi import (
     APIRouter,
@@ -32,6 +32,7 @@ from fastapi.responses import FileResponse
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.services.auth import TokenPayload
 from deeptutor.services.storage import file_library as _fl
+from deeptutor.utils.file_types import FileTypeRouter
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +45,7 @@ def _get_store():
 
 
 def _mime_type(filename: str) -> str:
-    mt, _ = mimetypes.guess_type(filename)
-    return mt or "application/octet-stream"
+    return FileTypeRouter.mime_type_for(filename)
 
 
 # ── endpoints ──────────────────────────────────────────────────────────────

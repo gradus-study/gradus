@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """GitHub device login and Copilot token exchange."""
 
 from __future__ import annotations
@@ -163,7 +164,7 @@ async def exchange_copilot_token(github_token: str | None = None) -> CopilotAcce
         github_token = str(getattr(stored, "access", "") or "")
     if not github_token:
         raise RuntimeError(
-            "GitHub Copilot is not logged in. Run: deeptutor provider login github-copilot"
+            "GitHub Copilot is not logged in. Ask your Gradus administrator to configure GitHub Copilot access for this account"
         )
 
     async with httpx.AsyncClient(

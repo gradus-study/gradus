@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Shared i18n helper for capability status / UI strings.
 
 Capability ``run()`` methods stream short status messages to the chat UI
@@ -38,7 +39,7 @@ class StatusI18n:
         # request time, so the deferral is free.
         from deeptutor.services.prompt import get_prompt_manager
 
-        prompts = get_prompt_manager().load_prompts(
+        prompts = get_prompt_manager().load_ui_strings(
             module_name=module,
             agent_name=name,
             language=language,

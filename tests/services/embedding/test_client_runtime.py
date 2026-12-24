@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for embedding client provider-backed execution path."""
 
 from __future__ import annotations
@@ -142,8 +143,6 @@ async def test_embedding_client_overlaps_calls_when_batch_delay_is_zero(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("multimodal", [False, True])
 async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, multimodal):
-    from time import monotonic
-
     entered = asyncio.Event()
     release = asyncio.Event()
     starts = []
@@ -153,7 +152,9 @@ async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, m
             return {"multimodal": True}
 
         async def embed(self, request):
-            starts.append(monotonic())
+            # The time the client gave this request. The clock here would add the work between that
+            # moment and this call, which differs between the two requests.
+            starts.append(EmbeddingClient._last_request_monotonic)
             if len(starts) == 2:
                 entered.set()
             await release.wait()
@@ -178,7 +179,9 @@ async def test_embedding_requests_are_spaced_but_http_can_overlap(monkeypatch, m
     try:
         # Both requests must start before either HTTP response is released.
         await asyncio.wait_for(entered.wait(), timeout=1)
-        assert starts[1] - starts[0] >= config.batch_delay
+        assert starts[0] > 0  # a request that did not wait for its turn has no time
+        # The event loop may wake a sleeper up to one clock tick early.
+        assert starts[1] - starts[0] >= config.batch_delay - 0.0001
     finally:
         release.set()
         await asyncio.gather(first, second)

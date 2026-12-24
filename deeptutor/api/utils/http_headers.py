@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Shared HTTP header builders.
 
 Small, boring, and easy to get wrong in ways that only show up for non-English
@@ -31,4 +32,26 @@ def content_disposition(filename: str, *, disposition: str = "inline") -> str:
     return f"{disposition}; filename=\"{ascii_fallback}\"; filename*=UTF-8''{encoded}"
 
 
-__all__ = ["content_disposition"]
+def inline_file_headers(media_type: str, *, allow_scripts: bool = False) -> dict[str, str]:
+    """Headers for a user- or model-supplied file served inline from the app origin.
+
+    HTML, SVG and other XML can carry scripts. ``sandbox`` gives such a page an
+    opaque origin when it is opened directly, so it cannot act with the reader's
+    login. ``<img>`` previews and previews that fetch the text are unaffected,
+    and other types get no policy because browsers refuse to show a sandboxed PDF.
+
+    Args:
+        media_type: The type the file is served as; ``nosniff`` holds browsers to it.
+        allow_scripts: Let the page run its own scripts inside the opaque origin.
+    """
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if any(kind in media_type.lower() for kind in ("html", "xml")):
+        headers["Content-Security-Policy"] = (
+            "sandbox allow-scripts"
+            if allow_scripts
+            else "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'"
+        )
+    return headers
+
+
+__all__ = ["content_disposition", "inline_file_headers"]

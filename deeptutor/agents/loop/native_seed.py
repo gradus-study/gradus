@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Admit a scoped native turn without constructing a Python model client.
 
 The existing application still resolves identity, tool grants, and domain prompt
@@ -7,6 +8,7 @@ seed, including runtime snapshots, request projection, and per-round budgets.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from deeptutor.runtime.ts_engine.config import provider_config
@@ -22,8 +24,6 @@ NATIVE_TOOLS = frozenset(
         "reason",
         "brainstorm",
         "read_source",
-        "read_memory",
-        "partner_read",
     }
 )
 
@@ -40,7 +40,6 @@ def tool_specs(pipeline: Any, schemas: list[dict[str, Any]]) -> list[dict[str, A
         native = name in NATIVE_TOOLS and type(tool).__module__ in {
             "deeptutor.tools.workspace",
             "deeptutor.tools.builtin",
-            "deeptutor.tools.partner_memory",
         }
         result.append(
             {
@@ -61,9 +60,8 @@ async def native_seed(
     )
     briefing = await pipeline._capability_pre_loop_briefings(context, stream)
     kb = await pipeline._retrieve_kb_seed_block(context, stream)
-    seed = "\n\n".join(
-        x.strip() for x in [kb, pipeline._capability_pre_loop_seed(context), briefing] if x.strip()
-    )
+    capability_seed = await asyncio.to_thread(pipeline._capability_pre_loop_seed, context)
+    seed = "\n\n".join(x.strip() for x in [kb, capability_seed, briefing] if x.strip())
     system = pipeline._build_system_prompt(enabled, context, include_tool_manifest=bool(schemas))
     user = pipeline._prompt_assembler.user_message(context=context, kb_seed=seed)
     user_message = pipeline._prepare_messages_with_attachments(
@@ -83,7 +81,7 @@ async def native_seed(
 
     skill_roots = {}
     if any(s["function"]["name"] == "read_skill" for s in schemas):
-        for name, service in runtime_skills().items():
+        for name, service in (await asyncio.to_thread(runtime_skills)).items():
             resolved = service._resolve_skill_dir(name)
             if resolved:
                 skill_roots[name] = str(resolved[0].resolve())

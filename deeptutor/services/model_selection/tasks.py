@@ -1,11 +1,12 @@
+# Modified by the Gradus project, 2026.
 """The task model — what DeepTutor runs on when nobody asked it to run.
 
 A dozen calls happen without anyone requesting them: naming a conversation once
-it has its first exchange, naming a mastery goal, writing the lines under a
-composer, answering a lookup in the margin of a reading. All of them are short,
-frequent and latency-visible, and none benefits from the model a learner picked
-for their actual reasoning — a small fast model writes a four-word title just as
-well and costs a fraction as much.
+it has its first exchange, naming a mastery goal, answering a lookup in the
+margin of a reading. All of them are short, frequent and latency-visible, and
+none benefits from the model a learner picked for their actual reasoning — a
+small fast model writes a four-word title just as well and costs a fraction as
+much.
 
 So the catalog carries a ``task`` service, shaped exactly like ``llm``:
 providers with credentials, models under them, one of each in use. Configuring
@@ -20,9 +21,9 @@ common case and means *follow the global task model*.
 
 Leaving the whole thing empty is the default. Then the scope below is a no-op
 and every call resolves what it always did — for the title, the model the turn
-itself is running on; for the starters, the active default. Failure inherits
-too: a task profile pointing at nothing, a catalog that will not load, a
-provider that no longer works — none of that is worth failing a title over.
+itself is running on. Failure inherits too: a task profile pointing at nothing,
+a catalog that will not load, a provider that no longer works — none of that is
+worth failing a title over.
 """
 
 from __future__ import annotations
@@ -61,15 +62,19 @@ class TaskKind(StrEnum):
     """
 
     SESSION_TITLE = "session_title"
-    CHAT_STARTERS = "chat_starters"
-    CHAT_ASK_HINT = "chat_ask_hint"
-    MASTERY_ASK_HINT = "mastery_ask_hint"
+    #: Condenses older turns of a long conversation into its rolling summary. It runs on the
+    #: conversation's own model unless pinned, with its own output limit and a low reasoning level.
+    SESSION_SUMMARY = "session_summary"
     MASTERY_GOAL_NAME = "mastery_goal_name"
-    READING_ASK_HINT = "reading_ask_hint"
-    READING_QUIZ = "reading_quiz"
-    READING_VOCABULARY = "reading_vocabulary"
-    READING_TRANSLATION = "reading_translation"
-    READING_GUIDANCE = "reading_guidance"
+    #: The academic affairs agent, and the outline conversation that designs a course.
+    #: Unlike the other kinds it inherits the *main* model, not the global task model.
+    #: The value keeps the kind's first name: saved overrides use it as their key, and under another
+    #: one an administrator's choice would silently stop applying.
+    ACADEMIC_AFFAIRS = "mastery_outline"
+    #: Writes the regex rules that cut a registered question source into exercises, once per book.
+    EXERCISE_RULES = "exercise_rules"
+    #: Writes cheap-first retrieval queries. Unconfigured, its call site keeps the legacy DeepSeek writer.
+    RETRIEVAL_QUERY_WRITER = "retrieval_query_writer"
 
 
 @dataclass(frozen=True)
@@ -84,15 +89,11 @@ class TaskKindSpec:
 # first, then within it the call that runs most often.
 TASK_KINDS: tuple[TaskKindSpec, ...] = (
     TaskKindSpec(TaskKind.SESSION_TITLE, "chat"),
-    TaskKindSpec(TaskKind.CHAT_STARTERS, "chat"),
-    TaskKindSpec(TaskKind.CHAT_ASK_HINT, "chat"),
+    TaskKindSpec(TaskKind.SESSION_SUMMARY, "chat"),
     TaskKindSpec(TaskKind.MASTERY_GOAL_NAME, "mastery"),
-    TaskKindSpec(TaskKind.MASTERY_ASK_HINT, "mastery"),
-    TaskKindSpec(TaskKind.READING_ASK_HINT, "reading"),
-    TaskKindSpec(TaskKind.READING_VOCABULARY, "reading"),
-    TaskKindSpec(TaskKind.READING_TRANSLATION, "reading"),
-    TaskKindSpec(TaskKind.READING_GUIDANCE, "reading"),
-    TaskKindSpec(TaskKind.READING_QUIZ, "reading"),
+    TaskKindSpec(TaskKind.ACADEMIC_AFFAIRS, "mastery"),
+    TaskKindSpec(TaskKind.EXERCISE_RULES, "mastery"),
+    TaskKindSpec(TaskKind.RETRIEVAL_QUERY_WRITER, "mastery"),
 )
 
 # The three ways a task model can be chosen, global or per kind. A fourth state
@@ -100,10 +101,29 @@ TASK_KINDS: tuple[TaskKindSpec, ...] = (
 # whatever the global task model is.
 TASK_MODES: frozenset[str] = frozenset({"inherit", "reference", "profiles"})
 
+#: Kinds whose default (no override) is the main model the turn runs on, not the global task
+#: model. Only an explicit per-kind override moves them.
+MAIN_MODEL_KINDS: frozenset[TaskKind] = frozenset(
+    {TaskKind.ACADEMIC_AFFAIRS, TaskKind.SESSION_SUMMARY}
+)
+
+#: Kinds whose unpinned default is the call site's own model, not the global
+#: task choice. Retrieval queries keep the writer configuration they have
+#: always used until an administrator pins this row.
+LEGACY_DEFAULT_KINDS: frozenset[TaskKind] = frozenset({TaskKind.RETRIEVAL_QUERY_WRITER})
+
 
 def task_kind_payload() -> list[dict[str, str]]:
     """The kind list as the settings page consumes it."""
-    return [{"id": str(spec.kind), "group": spec.group} for spec in TASK_KINDS]
+    payload: list[dict[str, str]] = []
+    for spec in TASK_KINDS:
+        row = {"id": str(spec.kind), "group": spec.group}
+        if spec.kind in MAIN_MODEL_KINDS:
+            row["default"] = "main"
+        elif spec.kind in LEGACY_DEFAULT_KINDS:
+            row["default"] = "legacy"
+        payload.append(row)
+    return payload
 
 
 def _task_service(catalog: dict[str, Any]) -> dict[str, Any]:
@@ -175,6 +195,10 @@ def task_service_configured(
     """Whether *kind* (or the global choice) names a model of its own."""
     try:
         loaded = catalog if catalog is not None else get_model_catalog_service().load()
+        # A legacy-default kind with no pin does not name a model: its call
+        # site keeps running on its own historical configuration.
+        if kind is not None and kind in LEGACY_DEFAULT_KINDS and task_override(loaded, kind) is None:
+            return False
         loaded = catalog_for_task(loaded, kind)
         service = _task_service(loaded)
         if service.get("mode") == "inherit":
@@ -220,9 +244,19 @@ def task_llm_scope(kind: TaskKind) -> Iterator[LLMConfig | None]:
     call site with no kind to name is a new :class:`TaskKind` member.
     """
     try:
-        catalog = catalog_for_task(get_model_catalog_service().load(), kind)
+        loaded = get_model_catalog_service().load()
+        # A main-model kind with no pin of its own runs on the main model, never the global task model.
+        main_model = kind in MAIN_MODEL_KINDS and task_override(loaded, kind) is None
+        # A legacy-default kind with no pin of its own keeps its own caller-side
+        # model, so adding the slot does not change existing installs.
+        legacy_default = kind in LEGACY_DEFAULT_KINDS and task_override(loaded, kind) is None
+        catalog = catalog_for_task(loaded, kind)
     except Exception:
         logger.debug("Task catalog unreadable — inheriting", exc_info=True)
+        yield None
+        return
+
+    if main_model or legacy_default:
         yield None
         return
 
@@ -253,6 +287,8 @@ def task_llm_scope(kind: TaskKind) -> Iterator[LLMConfig | None]:
 
 
 __all__ = [
+    "LEGACY_DEFAULT_KINDS",
+    "MAIN_MODEL_KINDS",
     "TASK_KINDS",
     "TASK_MODES",
     "TASK_OVERRIDES_KEY",

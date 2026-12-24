@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Hermes Agent backend — drive ``hermes chat`` through its quiet contract.
 
 ``hermes chat --quiet --query`` is the project's machine-readable one-shot
@@ -15,6 +16,7 @@ from typing import Any
 
 from deeptutor.services.subagent.base import OnEvent, SubagentBackend
 from deeptutor.services.subagent.config import BackendConfig
+from deeptutor.services.subagent.failures import record_failure
 from deeptutor.services.subagent.process import (
     not_found_detail,
     probe_version,
@@ -91,7 +93,6 @@ class HermesBackend(SubagentBackend):
         session_id: str | None = None,
         config: BackendConfig | None = None,
         images: list[str] | None = None,
-        partner_id: str | None = None,  # noqa: ARG002 — partner-only
     ) -> ConsultResult:
         config = config or BackendConfig()
         cmd = self._build_command(question, session_id=session_id, config=config, images=images)
@@ -127,10 +128,7 @@ class HermesBackend(SubagentBackend):
                         {"merge_id": "hermes:final"},
                     )
         except Exception as exc:  # pragma: no cover - defensive process boundary
-            logger.warning("hermes consult failed: %s", exc, exc_info=True)
-            result.success = False
-            result.error = str(exc)
-            await emit(EVENT_ERROR, result.error, {})
+            await emit(EVENT_ERROR, record_failure(result, exc, kind="hermes"), {})
 
         result.final_text = "\n".join(answer_lines).strip()
         if returncode != "0" and result.success:

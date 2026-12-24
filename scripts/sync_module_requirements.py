@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Generate source/Docker dependency files from the same module manifests."""
 
 from __future__ import annotations
@@ -7,6 +8,8 @@ import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# licence_notices.py puts this line first in the files that differ from upstream; it is kept as it stands.
+NOTICE = "# Modified by the Gradus project, 2026.\n"
 
 
 def generated():
@@ -25,18 +28,25 @@ def generated():
             ]
         filename = "core.txt" if name == "core" else f"modules/{name}.txt"
         result[filename] = header + "\n".join(prefix + dependencies) + "\n"
-    result["cli.txt"] = header + "-r core.txt\n"
     result["server.txt"] = header + "-r modules/server.txt\n"
     result["full.txt"] = (
         header
         + "\n".join(
             f"-r modules/{name}.txt"
             for name in sorted(modules)
-            if name not in {"core", "renderer-manim"} and not name.startswith("parser-")
+            if name not in {"core"} and not name.startswith("parser-")
         )
         + "\n"
     )
-    return result
+    return {
+        filename: NOTICE + content if _has_notice(filename) else content
+        for filename, content in result.items()
+    }
+
+
+def _has_notice(filename):
+    path = ROOT / "requirements" / filename
+    return path.exists() and path.read_text().startswith(NOTICE)
 
 
 def main():

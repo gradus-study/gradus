@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Native Gemini speech synthesis through ``generateContent`` audio output.
 
 Gemini TTS models are not reachable through the OpenAI-compatible
@@ -19,7 +20,7 @@ import httpx
 
 from deeptutor.services.voice.adapters.openai_compat import _raise_for_provider
 from deeptutor.services.voice.audio import pcm_to_wav
-from deeptutor.services.voice.base import BaseTTSAdapter, VoiceProviderError
+from deeptutor.services.voice.base import BaseTTSAdapter, VoiceProviderError, VoiceSetupError
 from deeptutor.services.voice.config import TTSConfig
 
 # Gemini speech uses mono PCM16 at this rate, either raw or WAV-contained.
@@ -34,7 +35,7 @@ def _model_id(model: str) -> str:
         if stripped.startswith(prefix):
             stripped = stripped[len(prefix) :]
     if not stripped:
-        raise VoiceProviderError("Enter a Gemini TTS model such as gemini-2.5-flash-preview-tts.")
+        raise VoiceSetupError("Enter a Gemini TTS model such as gemini-2.5-flash-preview-tts.")
     return stripped
 
 
@@ -57,16 +58,16 @@ class GeminiTTSAdapter(BaseTTSAdapter):
         model_id = _model_id(config.model)
         voice = (config.voice or "").strip()
         if not voice:
-            raise VoiceProviderError(
+            raise VoiceSetupError(
                 "Choose a Google prebuilt voice name such as Kore or Puck for Gemini TTS."
             )
         audio_format = (config.response_format or "wav").strip().lower()
         if audio_format == "pcm16":
             audio_format = "pcm"
         if audio_format not in {"wav", "pcm"}:
-            raise VoiceProviderError("Gemini TTS supports WAV or PCM in this adapter.")
+            raise VoiceSetupError("Gemini TTS supports WAV or PCM in this adapter.")
         if config.speed is not None:
-            raise VoiceProviderError("Gemini TTS has no speed parameter; use voice instructions.")
+            raise VoiceSetupError("Gemini TTS has no speed parameter; use voice instructions.")
         # Style control is prompt-level: the documented way to steer delivery is
         # to lead the input text with a natural-language direction.
         spoken = f"{config.instructions}: {text}" if config.instructions else text

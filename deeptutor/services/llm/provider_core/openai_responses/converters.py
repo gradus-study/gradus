@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Convert Chat Completions messages/tools to Responses API format."""
 
 from __future__ import annotations
@@ -145,9 +146,8 @@ def convert_tool_choice(tool_choice: Any) -> Any:
     it — ``{"type": "function", "function": {"name": "ask_user"}}`` — while the
     Responses API puts the name at the top level. Sending the nested shape to a
     Responses endpoint is rejected outright ("tool_choice: missing field
-    `name`"), which killed every Ask Questions turn on a Responses-wire
-    provider: that mode forces ``ask_user`` on its first round, so the whole
-    capability failed before the model was ever called.
+    `name`"). Forced ``ask_user`` calls must use the Responses shape or the
+    provider rejects them before the model is called.
 
     Mode strings (``"auto"``, ``"none"``, ``"required"``) and shapes that
     already name the tool at the top level pass through unchanged, as does

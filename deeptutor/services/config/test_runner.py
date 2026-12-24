@@ -1,6 +1,9 @@
+# Modified by the Gradus project, 2026.
+
 from __future__ import annotations
 
 import asyncio
+from contextvars import copy_context
 from dataclasses import dataclass, field
 import json
 import threading
@@ -91,7 +94,9 @@ class ConfigTestRunner:
         with self._lock:
             self._runs[run.id] = run
         resolved = catalog or get_model_catalog_service().load()
-        thread = threading.Thread(target=self._run_sync, args=(run, resolved), daemon=True)
+        thread = threading.Thread(
+            target=copy_context().run, args=(self._run_sync, run, resolved), daemon=True
+        )
         thread.start()
         return run
 
@@ -134,17 +139,12 @@ class ConfigTestRunner:
                 asyncio.run(self._test_tts(run, catalog))
             elif service == "stt":
                 asyncio.run(self._test_stt(run, catalog))
-            elif service == "imagegen":
-                asyncio.run(self._test_imagegen(run, catalog))
-            elif service == "videogen":
-                asyncio.run(self._test_videogen(run, catalog))
             else:
                 raise ValueError(f"Unsupported service: {service}")
             if not run.cancelled and run.status == "running":
                 run.status = "completed"
                 message = {
                     "stt": "Speech endpoint responded to a silent connection probe. Recognition quality was not tested.",
-                    "videogen": "Video task submitted. Generation and playback were not verified.",
                 }.get(service, f"{service.upper()} test completed successfully.")
                 run.emit("completed", message)
         except Exception as exc:
@@ -322,8 +322,8 @@ class ConfigTestRunner:
             f"Resolved task model `{llm_config.model}` with binding `{llm_config.binding}`.",
         )
         run.emit("info", f"Request target: {llm_config.base_url}")
-        # Mirror the production calls (conversation titles, composer starting
-        # points): short prompt, tiny token budget, no context-window probe.
+        # Mirror the production calls (conversation titles): short prompt,
+        # tiny token budget, no context-window probe.
         run.emit("info", "Generating a title-style probe response (short, bounded).")
         token_kwargs: dict[str, Any] = get_token_limit_kwargs(llm_config.model, max_tokens=80)
         response = await complete_with_config(
@@ -341,8 +341,8 @@ class ConfigTestRunner:
             raise ValueError("Task model returned an empty response.")
         run.emit(
             "info",
-            "Task model completion succeeded. Conversation titles and composer "
-            "starting points use this same path at runtime.",
+            "Task model completion succeeded. Conversation titles use this "
+            "same path at runtime.",
         )
 
     async def _test_embedding(
@@ -564,62 +564,6 @@ class ConfigTestRunner:
             "Transcription endpoint responded successfully.",
             snippet=(transcript or "(empty — expected for a silent clip)")[:200],
         )
-
-    async def _test_imagegen(self, run: TestRun, catalog: dict[str, Any]) -> None:
-        import base64
-
-        from deeptutor.services.config.provider_runtime import resolve_imagegen_runtime_config
-        from deeptutor.services.imagegen import generate_image
-
-        run.emit("info", "Loading image-generation config from the active catalog selection.")
-        resolved = resolve_imagegen_runtime_config(catalog=catalog)
-        run.emit(
-            "info",
-            f"Resolved model `{resolved.model}` (provider `{resolved.provider_name}`, "
-            f"size `{resolved.size or '(default)'}`).",
-        )
-        run.emit("info", f"Request target: {resolved.base_url}")
-        run.emit("info", "Generating a single test image (this is a billable call).")
-        images = await generate_image(
-            "A small minimalist test icon of a blue book on a white background.",
-            catalog=catalog,
-            n=1,
-        )
-        if not images:
-            raise ValueError("Image provider returned no images.")
-        image_bytes, content_type = images[0]
-        run.emit(
-            "response",
-            f"Received {len(image_bytes)} bytes of {content_type}.",
-            image_base64=base64.b64encode(image_bytes).decode("ascii"),
-            content_type=content_type,
-            bytes=len(image_bytes),
-        )
-
-    async def _test_videogen(self, run: TestRun, catalog: dict[str, Any]) -> None:
-        from deeptutor.services.config.provider_runtime import resolve_videogen_runtime_config
-        from deeptutor.services.videogen import probe_video
-
-        run.emit("info", "Loading video-generation config from the active catalog selection.")
-        resolved = resolve_videogen_runtime_config(catalog=catalog)
-        run.emit(
-            "info",
-            f"Resolved model `{resolved.model}` (provider `{resolved.provider_name}`, "
-            f"adapter `{resolved.adapter}`).",
-        )
-        run.emit("info", f"Request target: {resolved.base_url}")
-        run.emit(
-            "info",
-            "Submitting a probe task to validate endpoint + auth + model. "
-            "The render is not awaited (it is slow and billable).",
-        )
-        task_id = await probe_video("A short test clip of a calm ocean wave.", catalog=catalog)
-        run.emit(
-            "response",
-            "Video task accepted — connection is valid.",
-            task_id=task_id,
-        )
-
 
 def get_config_test_runner() -> ConfigTestRunner:
     return ConfigTestRunner.get_instance()

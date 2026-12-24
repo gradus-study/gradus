@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Value-free capability readiness matrix for the Settings overview.
 
 The matrix deliberately exposes identities, booleans, and stable reason codes
@@ -72,7 +73,6 @@ DETAIL_CODES: frozenset[str] = frozenset(
         "knowledge_base_ready",
         "visualizer_ready",
         "tool_ready",
-        "video_provider_ready",
         "coordination_ready",
         # Catalog services
         "active_profile_not_selected",
@@ -103,17 +103,12 @@ DETAIL_CODES: frozenset[str] = frozenset(
         # Visualizers
         "visualizer_disabled",
         "visualizer_not_installed",
-        "visualizer_runtime_missing",
         # Chat tools
         "tool_disabled",
         "tool_backend_not_configured",
         "enabled_tool_backend_failing",
         "tool_backend_unavailable",
         # Video learning
-        "video_provider_not_selected",
-        "video_provider_not_configured",
-        "selected_video_provider_not_configured",
-        "selected_video_provider_unknown",
         # Runtime coordination
         "coordination_not_selected",
         "redis_url_missing",
@@ -129,8 +124,8 @@ PARSER_REPORT_REASONS: frozenset[str] = frozenset(
     {"not_configured", "update_required", "models_missing", "cli_missing"}
 )
 
-#: Catalog services the install cannot do without.  Everything else -- speech,
-#: image and video generation, even web search -- is opt-in, and reporting it
+#: Catalog services the install cannot do without.  Everything else -- speech
+#: and web search -- is opt-in, and reporting it
 #: as a fault for being unset is how a readiness view turns into noise.
 #: ``embedding`` joins this set only once a knowledge base exists to need it.
 REQUIRED_CATALOG_SERVICES: frozenset[str] = frozenset({"llm"})
@@ -142,19 +137,13 @@ _SERVICE_LABELS = {
     "search": "Web search",
     "tts": "Text to speech",
     "stt": "Speech to text",
-    "imagegen": "Image generation",
-    "videogen": "Video generation",
 }
 
 _TOOL_LABELS = {
     "brainstorm": "Brainstorm tool",
     "web_search": "Web search tool",
     "paper_search": "Paper search tool",
-    "zotero_search": "Zotero search tool",
     "reason": "Reason tool",
-    "geogebra_analysis": "GeoGebra tool",
-    "imagegen": "Image generation tool",
-    "videogen": "Video generation tool",
 }
 
 #: Row labels this module writes itself, as opposed to names that come from
@@ -170,21 +159,12 @@ TRANSLATABLE_ROW_LABELS: frozenset[str] = frozenset(
         "Web search",
         "Text to speech",
         "Speech to text",
-        "Image generation",
-        "Video generation",
         "Brainstorm tool",
         "Web search tool",
         "Paper search tool",
-        "Zotero search tool",
         "Reason tool",
-        "GeoGebra tool",
-        "Image generation tool",
-        "Video generation tool",
         "Selected parser",
         "Knowledge bases",
-        "Native YouTube",
-        "Invidious",
-        "Selected video provider",
         "In-memory turn coordination",
         "Redis turn coordination",
     }
@@ -194,9 +174,6 @@ TRANSLATABLE_ROW_LABELS: frozenset[str] = frozenset(
 _TOOL_DEPENDENCIES = {
     "web_search": "catalog.search",
     "reason": "catalog.task",
-    "geogebra_analysis": "visualizer.geogebra",
-    "imagegen": "catalog.imagegen",
-    "videogen": "catalog.videogen",
 }
 
 
@@ -254,6 +231,13 @@ def catalog_service_rows(
                 "profiles": chat_service.get("profiles"),
             }
             profiles = service["profiles"] if isinstance(service["profiles"], list) else []
+
+        if name == "search" and not service.get("active_profile_id"):
+            from deeptutor.services.config.provider_runtime import default_search_chain
+
+            if default_search_chain():
+                service = {"active_profile_id": "default"}
+                profiles = [{"id": "default", "provider": "auto"}]
 
         active_profile_id = service.get("active_profile_id")
         if not active_profile_id:
@@ -541,9 +525,7 @@ def knowledge_base_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
-def visualizer_rows(
-    entries: list[dict[str, Any]], *, manim_available: bool
-) -> list[dict[str, Any]]:
+def visualizer_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for entry in entries:
         visualizer_id = str(entry.get("id") or "")
@@ -551,19 +533,12 @@ def visualizer_rows(
             continue
         installed = bool(entry.get("installed"))
         enabled = bool(entry.get("enabled"))
-        runtime_available = not visualizer_id.startswith("manim_") or manim_available
-        # Installed visualizers are enabled by default, so "on but missing its
-        # runtime package" is the shape of a fresh install rather than a choice
-        # anyone made -- it reports as unavailable, not as a fault.
-        if enabled and installed and runtime_available:
+        if enabled and installed:
             state: ReadinessState = "enabled_verified"
             detail_code = "visualizer_ready"
         elif not installed:
             state = "unavailable"
             detail_code = "visualizer_not_installed"
-        elif not runtime_available:
-            state = "unavailable"
-            detail_code = "visualizer_runtime_missing"
         else:
             state = "available_disabled"
             detail_code = "visualizer_disabled"
@@ -575,7 +550,7 @@ def visualizer_rows(
                 state,
                 detail_code,
                 enabled=enabled,
-                available=installed and runtime_available,
+                available=installed,
                 configured=installed,
                 verified=state == "enabled_verified",
             )
@@ -631,65 +606,6 @@ def tool_rows(
                 available=dependency_ready,
                 configured=dependency_ready,
                 verified=state == "enabled_verified",
-            )
-        )
-    return rows
-
-
-def video_learning_rows(settings: dict[str, Any]) -> list[dict[str, Any]]:
-    selected = str(settings.get("default_provider") or "youtube")
-    invidious = settings.get("invidious") if isinstance(settings.get("invidious"), dict) else {}
-    invidious_configured = bool(str(invidious.get("api_base_url") or "").strip())
-    rows = [
-        readiness_row(
-            "video.youtube",
-            "video_learning",
-            "Native YouTube",
-            "enabled_verified" if selected == "youtube" else "available_disabled",
-            "video_provider_ready" if selected == "youtube" else "video_provider_not_selected",
-            enabled=selected == "youtube",
-            available=True,
-            configured=True,
-            verified=selected == "youtube",
-        )
-    ]
-    if selected == "invidious" and not invidious_configured:
-        state: ReadinessState = "misconfigured"
-        detail_code = "selected_video_provider_not_configured"
-    elif selected == "invidious":
-        state = "enabled_verified"
-        detail_code = "configuration_verified"
-    elif invidious_configured:
-        state = "available_disabled"
-        detail_code = "video_provider_not_selected"
-    else:
-        state = "not_selected"
-        detail_code = "video_provider_not_configured"
-    rows.append(
-        readiness_row(
-            "video.invidious",
-            "video_learning",
-            "Invidious",
-            state,
-            detail_code,
-            enabled=selected == "invidious",
-            available=invidious_configured,
-            configured=invidious_configured,
-            verified=state == "enabled_verified",
-        )
-    )
-    if selected not in {"youtube", "invidious"}:
-        rows.append(
-            readiness_row(
-                "video.selected",
-                "video_learning",
-                "Selected video provider",
-                "misconfigured",
-                "selected_video_provider_unknown",
-                enabled=True,
-                available=False,
-                configured=False,
-                verified=False,
             )
         )
     return rows
@@ -824,39 +740,6 @@ def readiness_snapshot(
     }
 
 
-async def _selected_remote_parser_reachable(
-    engine_id: str, parser: Any, config: Any
-) -> bool | None:
-    try:
-        if engine_id == "tika":
-            from deeptutor.services.parsing.engines.tika.remote import (
-                verify_remote as verify_tika_remote,
-            )
-
-            ok, _ = await asyncio.wait_for(
-                asyncio.to_thread(verify_tika_remote, config, 2.0), timeout=3.0
-            )
-            return bool(ok)
-        if engine_id == "docling" and bool(getattr(config, "is_remote", False)):
-            from deeptutor.services.parsing.engines.docling.remote import (
-                verify_remote as verify_docling_remote,
-            )
-
-            ok, _ = await asyncio.wait_for(
-                asyncio.to_thread(verify_docling_remote, config, 2.0), timeout=3.0
-            )
-            return bool(ok)
-        if engine_id == "mineru" and bool(getattr(config, "is_cloud", False)):
-            import httpx
-
-            async with httpx.AsyncClient(timeout=2.0, follow_redirects=True) as client:
-                response = await client.get(str(getattr(config, "api_base_url", "") or ""))
-            return response.status_code < 500
-    except Exception:
-        return False
-    return None
-
-
 async def _redis_reachable(redis_url: str) -> bool:
     if not redis_url:
         return False
@@ -886,12 +769,12 @@ def _module_available(name: str) -> bool:
 async def build_settings_readiness() -> dict[str, Any]:
     """Build the current admin-scoped readiness matrix."""
 
+    from deeptutor.access.knowledge import acurrent_kb_manager
     from deeptutor.modules.catalog import module_enabled
-    from deeptutor.multi_user.knowledge_access import current_kb_manager
     from deeptutor.services.config import get_model_catalog_service, get_runtime_settings_service
-    from deeptutor.services.settings.interface_settings import get_enabled_optional_tools
+    from deeptutor.services.settings.interface_settings import aget_enabled_optional_tools
 
-    manager = current_kb_manager() if module_enabled("knowledge") else None
+    manager = await acurrent_kb_manager() if module_enabled("knowledge") else None
     kb_names = manager.list_knowledge_bases() if manager else []
 
     rows: list[dict[str, Any]] = []
@@ -920,21 +803,11 @@ async def build_settings_readiness() -> dict[str, Any]:
         try:
             parser = get_parser(engine_id)
             config = parser.resolve_config()
-            # Docling Serve is a complete backend in remote mode and does not
-            # require the local ``docling`` package.  The static engine catalog
-            # reports local-package availability, so refine the selected row
-            # with its effective mode before classifying it.
-            if engine_id == selected_engine and bool(getattr(config, "is_remote", False)):
-                entry["available"] = True
             report = parser.is_ready(config)
             parser_readiness[engine_id] = {
                 "ready": bool(report.ready),
                 "reason": str(report.reason or ""),
             }
-            if engine_id == selected_engine and report.ready:
-                selected_remote_reachable = await _selected_remote_parser_reachable(
-                    engine_id, parser, config
-                )
         except Exception:
             # Keep the row fail-closed, but leave a trail: without this the
             # UI only ever says "parser_probe_failed" and the real cause
@@ -957,7 +830,9 @@ async def build_settings_readiness() -> dict[str, Any]:
     knowledge_entries: list[dict[str, Any]] = []
     for name in kb_names:
         try:
-            info = manager.get_info(name, refresh_config=False, default_name=default_kb)
+            info = await asyncio.to_thread(
+                manager.get_info, name, refresh_config=False, default_name=default_kb
+            )
             metadata = info.get("metadata") if isinstance(info.get("metadata"), dict) else {}
             provider = str(metadata.get("rag_provider") or "")
             try:
@@ -998,21 +873,15 @@ async def build_settings_readiness() -> dict[str, Any]:
     rows.extend(knowledge_base_rows(knowledge_entries))
 
     visualizers = []
-    if module_enabled("visualize"):
+    if module_enabled("core"):
         from deeptutor.visualizers.registry import get_visualizer_registry
 
         visualizers = visualizer_rows(
             get_visualizer_registry().public_catalog(),
-            manim_available=module_enabled("renderer-manim") and _module_available("manim"),
         )
     rows.extend(visualizers)
     dependency_rows = {str(row["id"]): row for row in (*catalog_rows, *visualizers)}
-    rows.extend(tool_rows(get_enabled_optional_tools(), dependency_rows))
-    if module_enabled("reading"):
-        from deeptutor.video_learning import load_video_learning_settings
-
-        rows.extend(video_learning_rows(load_video_learning_settings()))
-
+    rows.extend(tool_rows(await aget_enabled_optional_tools(), dependency_rows))
     integrations = runtime_service.load_integrations(include_process_overrides=True)
     system = runtime_service.load_system(include_process_overrides=True)
     coordination = (
@@ -1049,6 +918,5 @@ __all__ = [
     "readiness_snapshot",
     "row_severity",
     "tool_rows",
-    "video_learning_rows",
     "visualizer_rows",
 ]

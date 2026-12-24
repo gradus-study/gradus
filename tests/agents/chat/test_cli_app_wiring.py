@@ -1,10 +1,11 @@
-"""The pipeline's half of a CLI app call: where it runs, and where its files land.
+# Modified by the Gradus project, 2026.
+"""The pipeline's half of an exec tool call: where it runs, and where its files land.
 
 A CLI app is given its working directory by the pipeline, exactly as ``exec`` is.
 That is not a stylistic choice — the directory has to be one ``/files/outputs`` will
-serve from, so the file an app produced becomes a link the reader can open. These
-tests pin that the injection happens for a ``cli_*`` name and that the directory
-it picks is one the path policy actually publishes.
+serve from, so the file the tool produced becomes a link the reader can open. These
+tests pin that the injection happens for ``exec`` and that the directory it picks
+is one the path policy actually publishes.
 """
 
 from __future__ import annotations
@@ -32,10 +33,10 @@ def _augment(tool_name: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
 def test_a_cli_app_call_is_given_a_workdir_and_a_writable_mount(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    kwargs = _augment("cli_blender", monkeypatch, tmp_path)
+    kwargs = _augment("exec", monkeypatch, tmp_path)
 
     workdir = kwargs["_sandbox_workdir"]
-    assert Path(workdir).as_posix().endswith("/cli")
+    assert Path(workdir).as_posix().endswith("/exec")
     assert Path(workdir).is_dir(), "the app cannot write into a directory nobody created"
     assert kwargs["_sandbox_user_id"] == "u_ada"
     mount = kwargs["_sandbox_mounts"][0]
@@ -47,20 +48,9 @@ def test_every_app_shares_one_directory_per_turn(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """So the model can render with one app and post-process with another."""
-    first = _augment("cli_blender", monkeypatch, tmp_path)["_sandbox_workdir"]
-    second = _augment("cli_imagemagick", monkeypatch, tmp_path)["_sandbox_workdir"]
+    first = _augment("exec", monkeypatch, tmp_path)["_sandbox_workdir"]
+    second = _augment("exec", monkeypatch, tmp_path)["_sandbox_workdir"]
     assert first == second
-
-
-def test_a_cli_app_does_not_get_the_exec_directory(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Separate directories keep an app's output distinguishable from a shell
-    session's, which matters because both are published."""
-    assert (
-        _augment("cli_blender", monkeypatch, tmp_path)["_sandbox_workdir"]
-        != _augment("exec", monkeypatch, tmp_path)["_sandbox_workdir"]
-    )
 
 
 def test_a_file_written_there_is_publicly_servable(
@@ -68,7 +58,7 @@ def test_a_file_written_there_is_publicly_servable(
 ) -> None:
     """The injection and the path policy have to agree. If they drift, an app
     writes a file that renders as a broken link."""
-    kwargs = _augment("cli_blender", monkeypatch, tmp_path)
+    kwargs = _augment("exec", monkeypatch, tmp_path)
     produced = Path(kwargs["_sandbox_workdir"]) / "out.png"
     produced.write_bytes(b"\x89PNG\r\n\x1a\n")
 
@@ -79,7 +69,7 @@ def test_a_file_written_there_is_publicly_servable(
 def test_a_private_suffix_in_that_directory_is_still_not_served(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    kwargs = _augment("cli_blender", monkeypatch, tmp_path)
+    kwargs = _augment("exec", monkeypatch, tmp_path)
     secret = Path(kwargs["_sandbox_workdir"]) / "notes.db"
     secret.write_bytes(b"sqlite")
 

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """build_tool_view: what a turn actually ends up with, end to end."""
 
 from __future__ import annotations
@@ -65,12 +66,15 @@ def _stub_providers(monkeypatch) -> _FakeManager:
     manager = _FakeManager()
     monkeypatch.setattr("deeptutor.services.mcp.get_mcp_manager", lambda: manager)
     monkeypatch.setattr("deeptutor.services.mcp.load_loaded_tools", lambda session_id: set())
-    monkeypatch.setattr("deeptutor.multi_user.tool_access.allowed_mcp_tools", lambda: None)
+    _grant(monkeypatch, None)
     return manager
 
 
 def _grant(monkeypatch, value: set[str] | None) -> None:
-    monkeypatch.setattr("deeptutor.multi_user.tool_access.allowed_mcp_tools", lambda: value)
+    async def allowed():
+        return value
+
+    monkeypatch.setattr("deeptutor.access.tools.aallowed_mcp_tools", allowed)
 
 
 @pytest.mark.asyncio
@@ -113,36 +117,6 @@ async def test_exclusive_capability_suppresses_configured_mcp_tools(registry, mo
     assert view.manifest == ""
     assert view.pool == ()
     assert view.loader is None
-
-
-@pytest.mark.asyncio
-async def test_partner_uses_its_own_filter(registry, monkeypatch) -> None:
-    _grant(monkeypatch, set())  # would deny everything if it were consulted
-    view = await build_tool_view(
-        base_registry=registry,
-        scope=ToolScope(
-            session_id="s",
-            is_partner=True,
-            caller_whitelist=frozenset({"mcp_gh_search"}),
-        ),
-    )
-    assert {t.name for t in view.pool} == {"mcp_gh_search"}
-
-
-@pytest.mark.asyncio
-async def test_partner_can_select_an_ordinarily_configured_pageindex_mcp(
-    registry, monkeypatch
-) -> None:
-    _grant(monkeypatch, set())
-    view = await build_tool_view(
-        base_registry=registry,
-        scope=ToolScope(
-            session_id="s",
-            is_partner=True,
-            caller_whitelist=frozenset({"mcp_pageindex_search"}),
-        ),
-    )
-    assert {tool.name for tool in view.pool} == {"mcp_pageindex_search"}
 
 
 @pytest.mark.asyncio
@@ -232,32 +206,6 @@ async def test_owned_tools_live_in_the_overlay_not_the_process_registry(
 
     assert view.registry.get("mcp_mynotion_search") is owned
     assert registry.get("mcp_mynotion_search") is None
-
-
-@pytest.mark.asyncio
-async def test_a_partner_does_not_inherit_its_owners_own_servers(
-    registry, monkeypatch, _stub_providers
-) -> None:
-    """A self-configured server carries the owner's personal API key.
-
-    An IM-facing companion must not spend it; its surface is the deployment's,
-    filtered by the whitelist its owner set for it.
-    """
-    _grant(monkeypatch, set())
-    _stub_providers.scopes["owner"] = [_McpTool("mcp_mynotion_search", "mynotion")]
-
-    view = await build_tool_view(
-        base_registry=registry,
-        scope=ToolScope(
-            owner_id="owner",
-            is_partner=True,
-            caller_whitelist=frozenset({"mcp_gh_search"}),
-            session_id="s",
-        ),
-    )
-
-    assert {t.name for t in view.pool} == {"mcp_gh_search"}
-    assert _stub_providers.scope_calls == []
 
 
 @pytest.mark.asyncio

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Provider-error classifiers used by retry and graceful-degradation paths."""
 
 from __future__ import annotations
@@ -108,8 +109,7 @@ def is_forced_tool_choice_unsupported(exc: Exception) -> bool:
     Distinct from :func:`is_tool_schema_unsupported`: the provider is happy to
     receive tools, it just will not be told which one to use. DeepSeek V4 with
     thinking enabled answers ``"Thinking mode does not support this
-    tool_choice"`` — so Ask Questions, whose whole first round is a forced
-    ``ask_user``, failed the turn outright. Downgrading to ``"required"``
+    tool_choice"`` when the loop forces ``ask_user``. Downgrading to ``"required"``
     keeps "you must call a tool" and lets the loop's own fallback wrap the
     model's question into a local card if it still writes prose.
 

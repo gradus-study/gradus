@@ -1,4 +1,5 @@
-"""Run a due cron job for its owner (chat session or partner conversation)."""
+# Modified by the Gradus project, 2026.
+"""Run a due cron job for its owner (chat session)."""
 
 from __future__ import annotations
 
@@ -15,8 +16,8 @@ logger = logging.getLogger(__name__)
 
 async def execute_job(job: CronJob) -> tuple[str, str | None]:
     """Returns ``(status, error)`` — status is ok/error/skipped."""
-    if job.owner.kind == "partner":
-        return await _execute_partner_job(job)
+    if job.owner.kind != "chat":
+        return "skipped", "unsupported job owner"
     return await _execute_chat_job(job)
 
 
@@ -39,7 +40,7 @@ def _notification_text(text: str, *, limit: int = 240) -> str:
 async def _maybe_send_desktop_notification(job: CronJob, text: str) -> None:
     """Best-effort local desktop notification for interactive reminders.
 
-    DeepTutor still persists/delivers through its normal chat or partner
+    DeepTutor still persists/delivers through its normal chat
     channel. This is only a convenience for local macOS runs; failures are
     deliberately non-fatal because launchd/headless servers often cannot
     show notifications.
@@ -47,8 +48,6 @@ async def _maybe_send_desktop_notification(job: CronJob, text: str) -> None:
     if sys.platform != "darwin":
         return
     if not text.strip():
-        return
-    if job.owner.kind == "partner" and (job.owner.channel or "web") != "web":
         return
 
     title = f"DeepTutor: {job.name or 'Reminder'}"
@@ -74,82 +73,27 @@ async def _maybe_send_desktop_notification(job: CronJob, text: str) -> None:
         logger.debug("macOS notification failed", exc_info=True)
 
 
-async def _execute_partner_job(job: CronJob) -> tuple[str, str | None]:
-    """Run the partner turn and publish the reply through the original channel."""
-    from deeptutor.modules.catalog import require_module
-
-    require_module("partners")
-    from deeptutor.partners.bus.events import InboundMessage
-    from deeptutor.services.partners import get_partner_manager
-
-    instance = get_partner_manager().get_partner(job.owner.partner_id)
-    if not instance or not instance.running or not instance.runner:
-        return "skipped", "partner not running"
-
-    metadata = dict(job.owner.channel_meta or {})
-    metadata["_cron_job_id"] = job.id
-    msg = InboundMessage(
-        channel=job.owner.channel or "web",
-        sender_id="cron",
-        chat_id=job.owner.chat_id or "cron",
-        content=_reminder_prompt(job),
-        metadata=metadata,
-        session_key_override=job.owner.session_key or None,
-    )
-    delivery_meta: dict[str, Any] = dict(job.owner.channel_meta or {})
-    try:
-        final = await instance.runner.process_message(msg, delivery_meta=delivery_meta)
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("Partner cron job %s failed", job.id)
-        return "error", f"{type(exc).__name__}: {exc}"
-
-    final = final.strip()
-    if not final:
-        return "error", "turn produced no answer"
-
-    if not delivery_meta.get("_streamed"):
-        from deeptutor.partners.bus.events import OutboundMessage
-
-        delivery_meta["_cron_job_id"] = job.id
-        await instance.runner.bus.publish_outbound(
-            OutboundMessage(
-                channel=msg.channel,
-                chat_id=msg.chat_id,
-                content=final,
-                metadata=delivery_meta,
-            )
-        )
-    await _maybe_send_desktop_notification(job, final)
-    return "ok", None
-
-
 async def _execute_chat_job(job: CronJob) -> tuple[str, str | None]:
     """Run one chat turn in the owner's scope and append the exchange to the
     originating session, so the result is waiting in their chat history."""
-    from deeptutor.multi_user.models import CurrentUser
-    from deeptutor.multi_user.paths import local_admin_user, scope_for_user, user_context
+    from deeptutor.access.account import account_context
+    from deeptutor.services.model_selection.granted import LLMNotGranted, granted_llm_scope
     from deeptutor.services.workspace.context import resolve_workspace_scope, workspace_context
     from deeptutor.services.workspace.models import WorkspaceError
 
-    if job.owner.is_admin:
-        user = local_admin_user()
-    else:
-        user = CurrentUser(
-            id=job.owner.user_id,
-            username=job.owner.user_id,
-            role="user",
-            scope=scope_for_user(job.owner.user_id, is_admin=False),
-        )
-
     prompt = _reminder_prompt(job)
-    with user_context(user):
+    with account_context(job.owner.user_id):
         # The session lives in the store of the workspace it was scheduled from.
         try:
             scope = resolve_workspace_scope(job.owner.workspace_id)
         except WorkspaceError:
             return "error", "workspace no longer exists"
         with workspace_context(scope):
-            return await _run_chat_turn(job, prompt)
+            try:
+                async with granted_llm_scope():
+                    return await _run_chat_turn(job, prompt)
+            except LLMNotGranted as exc:
+                return "error", str(exc)
 
 
 async def _run_chat_turn(job: CronJob, prompt: str) -> tuple[str, str | None]:
@@ -157,6 +101,7 @@ async def _run_chat_turn(job: CronJob, prompt: str) -> tuple[str, str | None]:
     from deeptutor.core.stream import StreamEventType
     from deeptutor.runtime.turn_engine import get_turn_engine
     from deeptutor.services.session import get_sqlite_session_store
+    from deeptutor.services.settings.interface_settings import get_turn_response_language
 
     store = get_sqlite_session_store()
     session = await store.get_session(job.owner.session_id)
@@ -173,7 +118,7 @@ async def _run_chat_turn(job: CronJob, prompt: str) -> tuple[str, str | None]:
             if m.get("role") in {"user", "assistant"} and m.get("content")
         ],
         active_capability="chat",
-        language=job.owner.language or "en",
+        language=get_turn_response_language(),
         metadata={
             "turn_id": f"cron-{job.id}-{uuid.uuid4().hex[:8]}",
             "source": "cron",

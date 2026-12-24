@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Language codes must survive parsing.
 
 ``parse_language`` used to be a binary zh/en classifier whose final statement
@@ -14,9 +15,9 @@ from deeptutor.services.config import parse_language
 from deeptutor.services.prompt import get_prompt_manager
 
 
-def prompt_file_chain(code: str) -> list[str]:
-    """The order ``PromptManager`` tries language-specific prompt files in."""
-    return get_prompt_manager()._fallback_chain(code)
+def _write_prompt_ui(path, label: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f'labels:\n  locale: "{label}"\n', encoding="utf-8")
 
 
 @pytest.mark.parametrize("code", ["ja", "ko", "fr", "de", "es", "ru", "ar", "pt", "it"])
@@ -45,17 +46,41 @@ def test_an_unconfigured_language_still_defaults_to_chinese(value: object) -> No
     assert parse_language(value) == "zh"
 
 
-def test_prompt_files_fall_back_to_english_not_chinese() -> None:
-    """Only zh/en ship prompt YAML; a language without files must not land on zh,
-    or the model is handed Chinese scaffolding for a Japanese answer."""
-    assert prompt_file_chain("ja") == ["ja", "en"]
-    assert prompt_file_chain("ko") == ["ko", "en"]
+def test_prompt_ui_strings_fall_back_to_english_not_chinese(tmp_path, monkeypatch):
+    """A language without a UI file uses English labels instead of Chinese ones."""
+    manager = get_prompt_manager()
+    _write_prompt_ui(tmp_path / "en" / "fixture.yaml", "English")
+    _write_prompt_ui(tmp_path / "zh" / "fixture.yaml", "Chinese")
+    monkeypatch.setattr(manager, "_candidate_prompt_dirs", lambda _module: [tmp_path])
+
+    assert manager._load_ui_strings_with_fallback("fixture", "fixture", "ja", None) == {
+        "labels": {"locale": "English"}
+    }
+    assert manager._load_ui_strings_with_fallback("fixture", "fixture", "ko", None) == {
+        "labels": {"locale": "English"}
+    }
 
 
-def test_prompt_files_reuse_the_base_locale_for_a_regional_code() -> None:
-    assert prompt_file_chain("zh-tw") == ["zh-tw", "zh", "cn", "en"]
+def test_prompt_ui_strings_reuse_the_base_locale_for_a_regional_code(tmp_path, monkeypatch):
+    manager = get_prompt_manager()
+    _write_prompt_ui(tmp_path / "zh" / "fixture.yaml", "Chinese")
+    _write_prompt_ui(tmp_path / "en" / "fixture.yaml", "English")
+    monkeypatch.setattr(manager, "_candidate_prompt_dirs", lambda _module: [tmp_path])
+
+    assert manager._load_ui_strings_with_fallback("fixture", "fixture", "zh-tw", None) == {
+        "labels": {"locale": "Chinese"}
+    }
 
 
-def test_prompt_file_fallbacks_are_unchanged_for_the_two_shipped_locales() -> None:
-    assert prompt_file_chain("zh") == ["zh", "cn", "en"]
-    assert prompt_file_chain("en") == ["en", "zh", "cn"]
+def test_prompt_ui_strings_use_the_requested_shipped_locale(tmp_path, monkeypatch):
+    manager = get_prompt_manager()
+    _write_prompt_ui(tmp_path / "zh" / "fixture.yaml", "Chinese")
+    _write_prompt_ui(tmp_path / "en" / "fixture.yaml", "English")
+    monkeypatch.setattr(manager, "_candidate_prompt_dirs", lambda _module: [tmp_path])
+
+    assert manager._load_ui_strings_with_fallback("fixture", "fixture", "zh", None) == {
+        "labels": {"locale": "Chinese"}
+    }
+    assert manager._load_ui_strings_with_fallback("fixture", "fixture", "en", None) == {
+        "labels": {"locale": "English"}
+    }

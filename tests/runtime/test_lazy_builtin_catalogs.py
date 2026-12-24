@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Regression gates for the import-cheap built-in descriptors."""
 
 from __future__ import annotations
@@ -45,7 +46,6 @@ import deeptutor.runtime.registry.tool_registry
 
 forbidden = (
     "deeptutor.agents.chat.agentic_pipeline",
-    "deeptutor.capabilities.solve.loop",
     "deeptutor.capabilities.mastery.loop",
     "deeptutor.visualizers.loop_capability",
 )

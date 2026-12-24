@@ -1,12 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Tests for create mode: the ``creator`` loop capability, its tool, and kinds.
 
-Covers activation (kind present / unknown / partner source), the
+Covers activation (kind present / unknown), the
 kind-specific prompt plus its dynamic names-in-use/latest-draft tail,
 ``propose_creation`` normalization (frontmatter stripping, references
 validation, tags) and its name-collision vs same-session-revision logic.
-Filesystem access (SkillService/PersonaService/CreationDraftStore) is
-isolated per test the same way ``test_partners_router.py`` isolates
-``PartnerDraftStore``.
+Filesystem access is isolated per test.
 """
 
 from __future__ import annotations
@@ -16,10 +15,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from deeptutor.access.account import reset_current_user, set_current_user
 from deeptutor.capabilities.creator.capability import CreatorCapability
 from deeptutor.capabilities.creator.tools import ProposeCreationTool
 from deeptutor.core.context import UnifiedContext
-from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser, UserScope
 from deeptutor.services.creations import drafts as drafts_module
 from deeptutor.services.creations.drafts import CreationDraftStore
@@ -29,16 +28,11 @@ from deeptutor.services.skill.service import SkillService
 
 
 @pytest.fixture
-def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_user):
     """Isolate every filesystem-backed service this feature touches."""
     import deeptutor.multi_user.paths as paths_module
 
-    user = CurrentUser(
-        id="learner-1",
-        username="learner-1",
-        role="user",
-        scope=UserScope(kind="user", user_id="learner-1", root=tmp_path / "learner-1"),
-    )
+    user = make_user("learner-1")
     token = set_current_user(user)
 
     user_root = tmp_path / "learner-1-root"
@@ -91,11 +85,6 @@ class TestActivation:
         cap = CreatorCapability()
         assert cap.is_active(_context(create_target="skill")) is True
         assert cap.is_active(_context(create_target="persona")) is True
-
-    def test_inactive_on_partner_turns_even_with_a_known_kind(self, isolated) -> None:
-        cap = CreatorCapability()
-        context = _context(create_target="skill", source="partner")
-        assert cap.is_active(context) is False
 
 
 class TestSystemBlock:

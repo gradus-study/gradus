@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Shutdown cancels active work while still awaiting its resource cleanup."""
 
 from __future__ import annotations
@@ -16,7 +17,9 @@ from deeptutor.services.session.turns.lifecycle import TurnLifecycle
 async def test_container_cancels_turn_and_waits_for_cleanup(monkeypatch):
     events = []
     ready = asyncio.Event()
-    execution = SimpleNamespace(task=None, subscribers=[], shutdown_requested=False)
+    execution = SimpleNamespace(
+        task=None, subscribers=[], shutdown_requested=False, cleanup_task=None
+    )
 
     async def run_turn():
         try:
@@ -32,7 +35,6 @@ async def test_container_cancels_turn_and_waits_for_cleanup(monkeypatch):
 
     runtime = object.__new__(TurnLifecycle)
     runtime._lock = asyncio.Lock()
-    runtime._accepting_turns = True
     runtime._reply_queues = {}
     runtime._inboxes = {}
     runtime.store = SimpleNamespace(close=close_store)
@@ -52,6 +54,5 @@ async def test_container_cancels_turn_and_waits_for_cleanup(monkeypatch):
 
     assert events == ["turn cleaned", "store closed"]
     assert execution.task.done()
-    assert not runtime._accepting_turns
     assert not container._started
     container.coordinator.close.assert_awaited_once()

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Prompt Service
 ==============
@@ -11,10 +12,10 @@ Usage:
     pm = get_prompt_manager()
 
     # Load prompts for an agent
-    prompts = pm.load_prompts("solve", "solve_agent", language="en")
+    prompts = pm.load_prompts("chat", "agentic_chat", language="en")
 
     # Get specific prompt
-    system_prompt = pm.get_prompt(prompts, "system", "base")
+    system_prompt = pm.get_prompt(prompts, "loop", "system")
 """
 
 from .language import (
@@ -25,10 +26,11 @@ from .language import (
     normalize_language,
 )
 from .lookup import prompt_text
-from .manager import PromptManager, get_prompt_manager
+from .manager import PromptManager, PromptPackError, get_prompt_manager
 
 __all__ = [
     "PromptManager",
+    "PromptPackError",
     "append_language_directive",
     "get_prompt_manager",
     "is_chinese",

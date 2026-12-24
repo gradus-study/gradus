@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Provider/model separation keeps existing catalog identities and runtime behavior."""
 
 from contextlib import nullcontext
@@ -19,7 +20,7 @@ from deeptutor.services.settings.registry_edit import merge_registry_edit
 def fixture(tmp_path):
     store = ModelCatalogService(tmp_path / "catalog.json")
     catalog = store.load()
-    for service in ("llm", "task", "embedding", "search", "tts", "stt", "imagegen", "videogen"):
+    for service in ("llm", "task", "embedding", "search", "tts", "stt"):
         catalog["services"][service] = {
             "active_profile_id": service,
             "active_model_id": service + "-one",
@@ -264,21 +265,14 @@ def test_model_save_does_not_promote_parked_credentials_or_sibling_drafts(tmp_pa
 
 
 @pytest.mark.asyncio
-async def test_registry_api_preserves_sibling_drafts_extensions_and_secret_masks(
+async def test_registry_api_preserves_sibling_models_and_secret_masks(
     tmp_path, monkeypatch
 ):
     from deeptutor.api.routers import settings as router
-    from deeptutor.services.config.settings_draft import SettingsDraftService
 
     store, current = fixture(tmp_path)
-    drafts = SettingsDraftService(tmp_path / "draft.json")
-    parked = deepcopy(current)
-    parked["services"]["llm"]["profiles"][0]["models"][1]["model"] = "unsaved-sibling"
-    parked["services"]["llm"]["profiles"][0]["api_key"] = "unsaved-key"
-    drafts.save({"catalog": parked, "extensions": {"appearance": {"keep": True}}})
     monkeypatch.setattr(router, "_require_settings_admin", lambda: None)
     monkeypatch.setattr(router, "get_model_catalog_service", lambda: store)
-    monkeypatch.setattr(router, "get_settings_draft_service", lambda: drafts)
     monkeypatch.setattr(router, "_runtime_catalog_write", nullcontext)
     model = deepcopy(current["services"]["llm"]["profiles"][0]["models"][0])
     model["name"] = "Saved name"
@@ -288,11 +282,9 @@ async def test_registry_api_preserves_sibling_drafts_extensions_and_secret_masks
     assert response["catalog"]["services"]["llm"]["profiles"][0]["api_key"] == "***"
     assert store.load()["services"]["llm"]["profiles"][0]["api_key"] == "old-secret"
     assert (
-        drafts.load()["catalog"]["services"]["llm"]["profiles"][0]["models"][1]["model"]
-        == "unsaved-sibling"
+        store.load()["services"]["llm"]["profiles"][0]["models"][1]
+        == current["services"]["llm"]["profiles"][0]["models"][1]
     )
-    assert drafts.load()["catalog"]["services"]["llm"]["profiles"][0]["api_key"] == "unsaved-key"
-    assert drafts.load()["extensions"] == {"appearance": {"keep": True}}
 
 
 def test_search_reference_preserves_source_and_uses_saved_credentials(tmp_path):
@@ -450,17 +442,6 @@ def test_capability_detection_uses_metadata_not_names():
     from deeptutor.services.settings.provider_probe import detect_capabilities
 
     assert detect_capabilities([{"id": "gpt-embedding-search-video"}]) == []
-    assert detect_capabilities(
-        [
-            {
-                "id": "image",
-                "architecture": {"input_modalities": ["text"], "output_modalities": ["image"]},
-            }
-        ]
-    ) == [
-        {"category": "generation", "evidence": "metadata"},
-        {"category": "imagegen", "evidence": "metadata"},
-    ]
     assert detect_capabilities(
         [
             {"supportedGenerationMethods": ["embedContent"]},

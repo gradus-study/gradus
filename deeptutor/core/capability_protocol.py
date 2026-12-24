@@ -1,10 +1,11 @@
+# Modified by the Gradus project, 2026.
 """
 Capability Protocol
 ===================
 
 Base class for the Capability layer (Level 2).
 Capabilities are multi-step agent pipelines invoked when the user selects
-a deep mode (e.g. Deep Solve, Deep Question).
+a deep mode (e.g. Deep Research).
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from .stream import StreamEvent
 
 class CapabilityPrerequisiteError(ValueError):
     """A required capability precondition failed; never bypass it by forced finish."""
+
+    public_text = property(str)
 
 
 class StreamBusProtocol(Protocol):
@@ -53,7 +56,7 @@ class TurnCapability(ABC):
 
         class MySolverCapability(TurnCapability):
             manifest = CapabilityManifest(
-                name="deep_solve",
+                name="my_solver",
                 description="Multi-agent problem solving.",
                 stages=["planning", "reasoning", "writing"],
                 tools_used=["rag", "web_search", "exec"],

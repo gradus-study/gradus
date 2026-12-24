@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The four tools through which DeepTutor configures itself.
 
 They are deliberately generic: each one walks
@@ -106,7 +107,7 @@ class InspectSetupTool(BaseTool):
                 current = spec.read()
                 choices = spec.choices()
             except Exception as exc:  # noqa: BLE001 - one bad row must not hide the rest
-                rows.append({"key": spec.key, "label": spec.label, "error": str(exc)[:200]})
+                rows.append({"key": spec.key, "label": spec.label, "error": type(exc).__name__})
                 continue
             rows.append(
                 {

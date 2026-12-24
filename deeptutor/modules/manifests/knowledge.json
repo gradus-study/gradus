@@ -1,25 +1,24 @@
 {
+  "_comment": "Modified by the Gradus project, 2026.",
   "schema_version": 1,
   "id": "knowledge",
   "distribution": "deeptutor-knowledge",
   "requires": [
     "parsing"
   ],
-  "optional": [
-    "memory"
-  ],
+  "optional": [],
   "paths": [
     "deeptutor/services/rag",
     "deeptutor/services/embedding",
     "deeptutor/capabilities/obsidian",
     "deeptutor/capabilities/marginnote4",
     "deeptutor/capabilities/ima",
-    "deeptutor_cli/kb.py",
     "deeptutor/api/routers/knowledge.py",
+    "deeptutor/api/routers/kb_catalog.py",
     "deeptutor/api/routers/marginnote4.py",
     "deeptutor/knowledge",
+    "deeptutor/services/kb_catalog",
     "deeptutor/services/github_source",
-    "deeptutor/services/web_source",
     "deeptutor/services/config/knowledge_base_config.py",
     "deeptutor/services/workspace/kb_move.py",
     "deeptutor/tools/rag_tool.py"
@@ -44,6 +43,10 @@
     "kb_files": {
       "class_path": "deeptutor.tools.builtin:KbFilesTool",
       "order": 6
+    },
+    "book_toc": {
+      "class_path": "deeptutor.tools.builtin:BookTocTool",
+      "order": 7
     },
     "obsidian_search": {
       "class_path": "deeptutor.capabilities.obsidian.tools:ObsidianSearchTool",
@@ -143,6 +146,61 @@
       "order": 578
     },
     {
+      "reference": "deeptutor.api.routers.ocr_queue:router",
+      "options": {
+        "prefix": "/api",
+        "tags": [
+          "knowledge-bases"
+        ]
+      },
+      "auth": "learning",
+      "order": 579
+    },
+    {
+      "reference": "deeptutor.api.routers.ocr_review:router",
+      "options": {
+        "prefix": "/api",
+        "tags": [
+          "knowledge-bases"
+        ]
+      },
+      "auth": "learning",
+      "order": 580
+    },
+    {
+      "reference": "deeptutor.api.routers.ocr_credentials:router",
+      "options": {
+        "prefix": "/api",
+        "tags": [
+          "knowledge-bases"
+        ]
+      },
+      "auth": "admin",
+      "order": 581
+    },
+    {
+      "reference": "deeptutor.api.routers.ocr_engines:router",
+      "options": {
+        "prefix": "/api",
+        "tags": [
+          "knowledge-bases"
+        ]
+      },
+      "auth": "admin",
+      "order": 582
+    },
+    {
+      "reference": "deeptutor.api.routers.kb_catalog:router",
+      "options": {
+        "prefix": "/api/kb-catalog",
+        "tags": [
+          "knowledge-bases"
+        ]
+      },
+      "auth": "learning",
+      "order": 583
+    },
+    {
       "reference": "deeptutor.api.routers.knowledge:ws_router",
       "options": {
         "prefix": "/ws",
@@ -165,13 +223,7 @@
       "order": 830
     }
   ],
-  "commands": [
-    {
-      "name": "kb",
-      "register": "deeptutor_cli.kb:register",
-      "help": "Manage kb."
-    }
-  ],
+  "commands": [],
   "navigation": [
     "/knowledge-bases"
   ],
@@ -182,24 +234,19 @@
       "stop": "deeptutor.knowledge.module_service:stop_github_sync"
     },
     {
-      "id": "web_source_sync",
-      "start": "deeptutor.knowledge.module_service:start_web_source_sync",
-      "stop": "deeptutor.knowledge.module_service:stop_web_source_sync"
+      "id": "attachment_cleanup",
+      "start": "deeptutor.knowledge.module_service:start_attachment_cleanup",
+      "stop": "deeptutor.knowledge.module_service:stop_attachment_cleanup"
     }
   ],
   "requirements": [
-    "pageindex>=0.2.10,<0.3.0",
-    "llama-index>=0.14.12",
     "bm25s>=0.3.14,<0.4.0",
-    "llama-index-retrievers-bm25>=0.7.1,<0.8.0; python_version < '3.14'",
-    "llama-index-vector-stores-faiss>=0.4.0,<1.0.0",
-    "faiss-cpu>=1.8.0,<2.0.0; python_version < '3.14'",
-    "faiss-cpu>=1.12.0,<2.0.0; python_version >= '3.14'",
     "numpy>=1.24.0,<3.0.0"
   ],
   "executables": [],
   "http_paths": [
     "/api/subagents/connections",
+    "/api/kb-catalog",
     "/api/settings/workspace/knowledge-bases"
   ]
 }

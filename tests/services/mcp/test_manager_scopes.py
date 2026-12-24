@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Owner-scoped MCP connections: routing, containment, and bounds.
 
 Connections are keyed ``(owner, server_name)`` because two accounts may
@@ -21,6 +22,7 @@ from deeptutor.services.mcp.manager import (
     MCPConnectionManager,
     MCPToolAdapter,
 )
+from tests._support.timing import HANG_GUARD_S
 
 
 class _FakeSession:
@@ -62,11 +64,13 @@ def manager(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MCPConnectionMan
     registry = ToolRegistry()
     monkeypatch.setattr(MCPConnectionManager, "_registry", staticmethod(lambda: registry))
 
-    connect_delay = {"seconds": 0.0}
+    async def _connect_at_once() -> None:
+        return None
+
+    before_connect = {"wait": _connect_at_once}
 
     async def _fake_run_server(self, conn, ready) -> None:  # type: ignore[no-untyped-def]
-        if connect_delay["seconds"]:
-            await asyncio.sleep(connect_delay["seconds"])
+        await before_connect["wait"]()
         conn.session = _FakeSession(conn.owner, conn.name)
         conn.adapters = [
             MCPToolAdapter(
@@ -87,7 +91,7 @@ def manager(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> MCPConnectionMan
 
     instance = MCPConnectionManager()
     instance._test_registry = registry  # type: ignore[attr-defined]
-    instance._test_delay = connect_delay  # type: ignore[attr-defined]
+    instance._test_before_connect = before_connect  # type: ignore[attr-defined]
     return instance
 
 
@@ -249,18 +253,21 @@ async def test_one_owners_slow_connect_does_not_serialise_another(
     ``ensure_scope`` runs before the turn's first stream event, so a shared lock
     turns one slow third-party host into a hang for every account at once.
     """
-    manager._test_delay["seconds"] = 0.25  # type: ignore[attr-defined]
+    # Each connect waits for the other one to start; serialised, both give up alone.
+    both_connecting = asyncio.Barrier(2)
+
+    async def wait_for_the_other() -> None:
+        async with asyncio.timeout(HANG_GUARD_S / 3):
+            await both_connecting.wait()
+
+    manager._test_before_connect["wait"] = wait_for_the_other  # type: ignore[attr-defined]
     _write_user_servers("u_ada", one="https://one.example/mcp")
     _write_user_servers("u_bob", two="https://two.example/mcp")
 
-    loop = asyncio.get_running_loop()
-    started = loop.time()
     await asyncio.gather(manager.ensure_scope("u_ada"), manager.ensure_scope("u_bob"))
-    elapsed = loop.time() - started
 
-    # Serialised would be ~0.50s; concurrent ~0.25s. The midpoint keeps this
-    # meaningful without being flaky on a loaded machine.
-    assert elapsed < 0.40, f"per-owner connects serialised ({elapsed:.3f}s)"
+    connected = {owner: len(manager.adapters_for(owner)) for owner in ("u_ada", "u_bob")}
+    assert connected == {"u_ada": 1, "u_bob": 1}, "per-owner connects serialised"
     await manager.shutdown()
 
 

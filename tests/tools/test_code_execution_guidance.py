@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from pathlib import Path
@@ -34,37 +35,16 @@ def test_unified_exec_guidance_is_bilingual() -> None:
 
 def test_chat_prompts_delegate_tool_syntax_to_tool_guidance() -> None:
     root = Path(__file__).parents[2] / "deeptutor" / "agents" / "chat" / "prompts"
-    scope_rules = {
-        "en": "Preserve explicit user quantities and other scope constraints exactly",
-        "zh": "必须完整保留用户明确给出的数量和其他范围约束",
-    }
-    retry_rules = {
-        "en": "never resubmit an identical failing call",
-        "zh": "绝不原样重复提交同一个失败调用",
-    }
-
-    for language in ("en", "zh"):
-        data = yaml.safe_load((root / language / "agentic_chat.yaml").read_text())
-        prompt = data["loop"]["system"]
-        assert "code_execution" not in prompt
-        assert "language: python" not in prompt
-        assert "language: shell" not in prompt
-        assert "python -c" not in prompt
-        assert "heredoc" not in prompt
-        assert "tool-specific guidance" in prompt or "工具专属说明" in prompt
-        assert scope_rules[language] in prompt
-        assert retry_rules[language] in prompt
-
-
-def test_solve_prompts_delegate_tool_routing_to_shared_guidance() -> None:
-    root = Path(__file__).parents[2] / "deeptutor" / "capabilities" / "solve" / "prompts"
-
-    for language in ("en", "zh"):
-        prompt = (root / language / "system.md").read_text()
-        assert "code_execution" not in prompt
-        assert "language: python" not in prompt
-        assert "language: shell" not in prompt
-        assert "tool-specific guidance" in prompt or "工具专属说明" in prompt
+    data = yaml.safe_load((root / "en" / "agentic_chat.yaml").read_text())
+    prompt = data["loop"]["system"]
+    assert "code_execution" not in prompt
+    assert "language: python" not in prompt
+    assert "language: shell" not in prompt
+    assert "python -c" not in prompt
+    assert "heredoc" not in prompt
+    assert "tool-specific guidance" in prompt
+    assert "Preserve explicit user quantities and other scope constraints exactly" in prompt
+    assert "never resubmit an identical failing call" in prompt
 
 
 def test_office_skills_use_unified_exec_for_python_deliverables() -> None:

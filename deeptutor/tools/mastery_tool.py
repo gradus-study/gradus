@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Compatibility exports for mastery path tools.
 
 The mastery loop capability owns the implementation under
@@ -9,19 +10,15 @@ external users.
 from deeptutor.capabilities.mastery.tools import (
     MASTERY_TOOL_NAMES,
     MASTERY_TOOL_TYPES,
-    MasteryAssessTool,
     MasteryBuildTool,
-    MasteryDeferObjectiveTool,
     MasteryGradeTool,
     MasteryLeaveTool,
     MasteryModeTool,
-    MasteryNoteExplainedTool,
     MasteryPathsTool,
     MasteryProfileTool,
-    MasteryQuizTool,
-    MasteryRepairQuestionTool,
     MasteryReviseTool,
     MasterySkipQuestionTool,
+    MasterySourcesTool,
     MasteryStatusTool,
     MasterySwitchTool,
 )
@@ -29,19 +26,15 @@ from deeptutor.capabilities.mastery.tools import (
 __all__ = [
     "MASTERY_TOOL_NAMES",
     "MASTERY_TOOL_TYPES",
-    "MasteryAssessTool",
     "MasteryBuildTool",
-    "MasteryDeferObjectiveTool",
     "MasteryGradeTool",
     "MasteryLeaveTool",
     "MasteryModeTool",
-    "MasteryNoteExplainedTool",
     "MasteryPathsTool",
     "MasteryProfileTool",
-    "MasteryQuizTool",
-    "MasteryRepairQuestionTool",
     "MasteryReviseTool",
     "MasterySkipQuestionTool",
+    "MasterySourcesTool",
     "MasteryStatusTool",
     "MasterySwitchTool",
 ]

@@ -1,12 +1,12 @@
+# Modified by the Gradus project, 2026.
 """API surface tests for ``/api/creations`` (GET draft, POST approve).
 
 Covers: create / 409 conflict / same-session update / already_created
 idempotence / owner isolation / ``always: true`` never reaching the saved
 SKILL.md / reference files landing in the skill dir. Filesystem access is
-isolated the same way ``test_partners_router.py`` isolates
-``PartnerDraftStore`` — plus a direct monkeypatch of
-``get_skill_service``/``get_persona_service`` (mirroring
-``test_capability_routing.py``) so Approve's real publish path never touches
+isolated per test with a direct monkeypatch of
+``get_skill_service``/``get_persona_service`` so Approve's real publish path
+never touches
 the real workspace machinery.
 """
 
@@ -16,6 +16,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from deeptutor.services.creations import drafts as drafts_module
+from deeptutor.services.persona.service import PersonaService
+from deeptutor.services.skill.service import SkillService
+from tests.account_fixtures import persist_account
 
 try:
     from fastapi import FastAPI
@@ -27,10 +32,6 @@ except Exception:  # pragma: no cover
 pytestmark = pytest.mark.skipif(
     FastAPI is None or TestClient is None, reason="fastapi not installed"
 )
-
-from deeptutor.services.creations import drafts as drafts_module
-from deeptutor.services.persona.service import PersonaService
-from deeptutor.services.skill.service import SkillService
 
 
 @pytest.fixture
@@ -56,19 +57,18 @@ def services(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace
 
 @pytest.fixture
 def client(services, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    from deeptutor.access.account import reset_current_user, set_current_user
     from deeptutor.api.routers import auth as auth_module
     import deeptutor.api.routers.creations as creations_router_mod
-    from deeptutor.multi_user.context import reset_current_user, set_current_user
     from deeptutor.multi_user.models import CurrentUser, UserScope
 
-    monkeypatch.setattr(auth_module, "AUTH_ENABLED", False)
     token = set_current_user(
-        CurrentUser(
+        persist_account(CurrentUser(
             id="learner-1",
             username="learner-1",
             role="user",
             scope=UserScope(kind="user", user_id="learner-1", root=Path("/tmp/learner-1")),
-        )
+        ))
     )
     creations_router_mod._approve_locks.clear()
 
@@ -206,20 +206,20 @@ class TestApprove:
     def test_owner_isolation_returns_404_for_another_users_draft(
         self, client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        from deeptutor.multi_user.context import reset_current_user, set_current_user
+        from deeptutor.access.account import reset_current_user, set_current_user
         from deeptutor.multi_user.models import CurrentUser, UserScope
 
         draft = _make_draft()
 
         other_token = set_current_user(
-            CurrentUser(
+            persist_account(CurrentUser(
                 id="someone-else",
                 username="someone-else",
                 role="user",
                 scope=UserScope(
                     kind="user", user_id="someone-else", root=Path("/tmp/someone-else")
                 ),
-            )
+            ))
         )
         try:
             assert client.get(f"/api/creations/drafts/{draft.draft_id}").status_code == 404

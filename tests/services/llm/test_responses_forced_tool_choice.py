@@ -1,7 +1,8 @@
+# Modified by the Gradus project, 2026.
 """A forced tool must reach a Responses endpoint in the shape it accepts.
 
-Ask Questions forces ``ask_user`` on its first round. The agent loop composes
-that choice in the Chat Completions shape (``{"type": "function", "function":
+The agent loop composes a forced ``ask_user`` call in the Chat Completions
+shape (``{"type": "function", "function":
 {"name": ...}}``), which every Responses endpoint rejects outright —
 "tool_choice: missing field `name`" — so the capability failed before the
 model was ever called. Each provider that builds a Responses body is covered
@@ -123,8 +124,7 @@ class TestForcedToolChoiceDowngrade:
     """Some providers accept tools but refuse to be told which one to call.
 
     DeepSeek V4 with thinking enabled answers "Thinking mode does not support
-    this tool_choice", which failed the whole Ask Questions turn — its first
-    round forces ``ask_user``. Recording the refusal and asking for
+    this tool_choice" when the loop forces ``ask_user``. Recording the refusal and asking for
     ``"required"`` instead keeps the round alive; if the model then answers in
     prose, the loop already wraps that question into a local card.
     """

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """HTTP client helpers for OpenAI-compatible SDK providers."""
 
 from __future__ import annotations
@@ -18,11 +19,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# OpenRouter attributes traffic to an app by these headers; sent whenever the
-# endpoint is theirs, whatever binding the profile was typed under.
+# The app name OpenRouter shows for our traffic; sent whenever the endpoint is
+# theirs, whatever binding the profile was typed under. Without ``HTTP-Referer``
+# OpenRouter creates no public app page and does not rank the app.
 OPENROUTER_ATTRIBUTION_HEADERS: dict[str, str] = {
-    "HTTP-Referer": "https://github.com/HKUDS/DeepTutor",
-    "X-OpenRouter-Title": "DeepTutor",
+    "X-OpenRouter-Title": "Gradus",
 }
 
 _warning_lock = threading.Lock()

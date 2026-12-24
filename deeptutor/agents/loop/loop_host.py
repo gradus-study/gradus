@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Provider/tool/capability effects shared by both scheduler implementations.
 
 This migration adapter owns conversation data, never loop scheduling decisions.
@@ -6,6 +7,7 @@ It runs inside the originating Python task to preserve account/workspace scopes.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from deeptutor.runtime.agentic.messages import (
@@ -14,8 +16,11 @@ from deeptutor.runtime.agentic.messages import (
 )
 from deeptutor.runtime.agentic.tool_dispatch import DispatchOutcome
 from deeptutor.services.llm import LLMReasoningBudgetExhausted, finish_was_truncated
+from deeptutor.services.public_errors import error_text
 
 from . import loop_state as values
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from .agent_loop import AgentLoop
@@ -40,6 +45,7 @@ class AgentLoopHost:
         self.result: values.LLMCallResult | None = None
         self.dispatch: DispatchOutcome | None = None
         self.outcome: values.LoopOutcome | None = None
+        self.round_error: Exception | None = None
         self.redirect = ""
         self.override: str | None = None
         self.override_after_tools = False
@@ -67,7 +73,11 @@ class AgentLoopHost:
         if operation not in operations or not isinstance(args, dict):
             raise ValueError("Unknown chat host operation")
         self.sync_state(state)
-        return await operations[operation](**args)
+        try:
+            return await operations[operation](**args)
+        except Exception as exc:
+            self.round_error = exc
+            raise
 
     def sync_state(self, state: dict[str, Any]) -> None:
         for name in (
@@ -359,9 +369,17 @@ class AgentLoopHost:
             stream=self.stream,
             iteration_index=self.state.tool_steps,
             stage=self.loop.stage,
+            citation_ledger=self.state.citations,
         )
         self.state.sources.extend(self.dispatch.sources)
         self.messages.extend(self.dispatch.tool_messages)
+        self.loop._failed_tool_call_ids.update(self.dispatch.failed_tool_call_ids)
+        recent_ids = [
+            str(message.get("tool_call_id") or "")
+            for message in self.messages
+            if message.get("role") == "tool"
+        ][-8:]
+        self.loop._protected_tool_call_ids = set(recent_ids) | self.loop._failed_tool_call_ids
         extend_transient_model_messages(
             self.loop._transient_model_messages, self.dispatch.model_messages
         )
@@ -398,6 +416,16 @@ class AgentLoopHost:
 
     async def forced_finish(self, *, reason: str, error: str) -> dict[str, int]:
         before = self.state.rounds
+        if reason == "error" and self.round_error is not None:
+            # The schedulers carry only the exception's text, which may be a
+            # provider's reply; the reader gets the kind of failure.
+            error = error_text(self.round_error, language=self.pipeline.language)
+            logger.warning(
+                "A model round failed, shown as %r; finishing early",
+                error,
+                exc_info=self.round_error,
+            )
+            self.round_error = None
         self.outcome = await self.loop._forced_finish(
             self.messages,
             self.state,

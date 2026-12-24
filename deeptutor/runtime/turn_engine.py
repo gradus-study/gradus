@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Shared lower-level execution engine used by every application adapter."""
 
 from __future__ import annotations
@@ -12,7 +13,10 @@ class TurnEngine:
     """Execute an assembled context through the canonical orchestrator."""
 
     def __init__(self, capability_registry=None) -> None:  # noqa: ANN001
+        from deeptutor.runtime.turn_composition import turn_composition_providers
+
         self.capability_registry = capability_registry
+        self.composition_providers = turn_composition_providers()
 
     async def execute(self, context: UnifiedContext) -> AsyncIterator[StreamEvent]:
         # Lazy loading avoids provider/plugin import side effects at process

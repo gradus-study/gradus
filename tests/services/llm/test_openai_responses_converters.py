@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the Responses API converter helpers."""
 
 from __future__ import annotations
@@ -89,7 +90,7 @@ class TestConvertMessages:
 class TestConvertToolChoice:
     """The two endpoints name a forced tool differently.
 
-    Ask Questions forces ``ask_user`` on its first round. Sent in the Chat
+    Forced questioning forces ``ask_user`` on its first round. Sent in the Chat
     Completions shape, a Responses endpoint rejects the whole request with
     "tool_choice: missing field `name`", so the capability failed before the
     model was ever called.

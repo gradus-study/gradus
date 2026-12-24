@@ -1,4 +1,5 @@
-"""Pluggable visualization types used by chat and the visualize capability."""
+# Modified by the Gradus project, 2026.
+"""Pluggable visualization types and historical output compatibility."""
 
 from .protocol import (
     VISUALIZATION_RESULT_KEY,

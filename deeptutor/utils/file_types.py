@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 File Type Router
 ================
@@ -10,8 +11,9 @@ import codecs
 from dataclasses import dataclass
 from enum import Enum
 import logging
+import mimetypes
 from pathlib import Path
-from typing import List
+from typing import ClassVar, List
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,8 @@ class FileTypeRouter:
 
     PDF_EXTENSIONS = {".pdf"}
     OFFICE_EXTENSIONS = {".docx", ".xlsx", ".pptx"}
+    #: Read through a converted PDF; the text extractor itself cannot open them.
+    CONVERTED_EXTENSIONS = {".ppt"}
     EPUB_EXTENSIONS = {".epub"}
     PARSER_EXTENSIONS = PDF_EXTENSIONS | OFFICE_EXTENSIONS | EPUB_EXTENSIONS
 
@@ -179,6 +183,55 @@ class FileTypeRouter:
     }
 
     IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tiff", ".tif"}
+
+    #: Media types for the document, office and browser media files the app
+    #: serves back. ``mimetypes`` learns several of these only from the host's
+    #: MIME database, so a minimal host (no ``/etc/mime.types``) would label
+    #: Office files ``application/octet-stream``. The media entries stay
+    #: explicit because registry names such as ``audio/mp4a-latm`` for ``.m4a``
+    #: are not what media elements accept.
+    MIME_BY_EXTENSION: ClassVar[dict[str, str]] = {
+        ".pdf": "application/pdf",
+        ".doc": "application/msword",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ".xls": "application/vnd.ms-excel",
+        ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ".ppt": "application/vnd.ms-powerpoint",
+        ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        ".odt": "application/vnd.oasis.opendocument.text",
+        ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+        ".odp": "application/vnd.oasis.opendocument.presentation",
+        ".rtf": "application/rtf",
+        ".epub": "application/epub+zip",
+        ".csv": "text/csv",
+        ".txt": "text/plain",
+        ".md": "text/markdown",
+        ".html": "text/html",
+        ".htm": "text/html",
+        ".json": "application/json",
+        ".xml": "text/xml",
+        ".webp": "image/webp",
+        ".mp4": "video/mp4",
+        ".m4v": "video/mp4",
+        ".mov": "video/quicktime",
+        ".webm": "video/webm",
+        ".mkv": "video/x-matroska",
+        ".mp3": "audio/mpeg",
+        ".m4a": "audio/mp4",
+        ".aac": "audio/aac",
+        ".wav": "audio/wav",
+        ".ogg": "audio/ogg",
+        ".flac": "audio/flac",
+    }
+
+    @classmethod
+    def mime_type_for(cls, file_path: str | Path) -> str:
+        """Media type for a served file: the explicit table first, then the host map."""
+        explicit = cls.MIME_BY_EXTENSION.get(Path(file_path).suffix.lower())
+        if explicit is not None:
+            return explicit
+        guessed, _ = mimetypes.guess_type(str(file_path))
+        return guessed or "application/octet-stream"
 
     @classmethod
     def get_document_type(cls, file_path: str) -> DocumentType:
@@ -342,13 +395,11 @@ class FileTypeRouter:
     def get_parser_extensions(cls) -> set[str]:
         """Parser-backed formats accepted by the knowledge-base pipeline.
 
-        The built-in set remains separate because ``document_extractor`` uses
-        it for text-only parsing. Lightweight format helpers contribute every
-        adapter's current upstream list without importing optional engines.
+        Use the built-in extractor's format list without loading a parser.
         """
-        from deeptutor.services.parsing.engines.formats import known_parser_formats
+        from deeptutor.utils.document_extractor import SUPPORTED_DOC_EXTENSIONS
 
-        return cls.PARSER_EXTENSIONS | set(known_parser_formats())
+        return cls.PARSER_EXTENSIONS | cls.CONVERTED_EXTENSIONS | set(SUPPORTED_DOC_EXTENSIONS)
 
     @classmethod
     def active_parser_accepts_any_format(cls) -> bool:

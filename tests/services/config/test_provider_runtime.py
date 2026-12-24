@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for TutorBot-style runtime config adapter."""
 
 from __future__ import annotations
@@ -1053,7 +1054,7 @@ def test_llm_selection_reasoning_effort_applies_even_without_catalog_default() -
     assert resolved.reasoning_effort == "xhigh"
 
 
-def test_search_fallback_to_duckduckgo_without_key() -> None:
+def test_search_missing_key_is_not_configured() -> None:
     catalog = _build_catalog(
         search_profile={
             "id": "search-p",
@@ -1066,9 +1067,10 @@ def test_search_fallback_to_duckduckgo_without_key() -> None:
         }
     )
     resolved = resolve_search_runtime_config(catalog=catalog)
-    assert resolved.provider == "duckduckgo"
+    assert resolved.provider == "brave"
     assert resolved.requested_provider == "brave"
-    assert resolved.fallback_reason is not None
+    assert resolved.status == "missing_credentials"
+    assert resolved.missing_credentials is True
     assert resolved.proxy == "http://127.0.0.1:7890"
 
 
@@ -1146,7 +1148,7 @@ def test_search_serper_missing_credentials() -> None:
     assert resolved.missing_credentials is True
 
 
-def test_search_searxng_without_url_fallback() -> None:
+def test_search_searxng_without_url_is_not_configured() -> None:
     catalog = _build_catalog(
         search_profile={
             "id": "search-p",
@@ -1159,8 +1161,17 @@ def test_search_searxng_without_url_fallback() -> None:
         }
     )
     resolved = resolve_search_runtime_config(catalog=catalog)
-    assert resolved.provider == "duckduckgo"
-    assert resolved.fallback_reason is not None
+    assert resolved.provider == "searxng"
+    assert resolved.status == "missing_credentials"
+    assert resolved.missing_credentials is True
+
+
+def test_removed_duckduckgo_setting_is_deprecated() -> None:
+    resolved = resolve_search_runtime_config(
+        catalog=_build_catalog(search_profile=_search_profile("search-p", "duckduckgo"))
+    )
+    assert resolved.deprecated_provider
+    assert resolved.requested_provider == "duckduckgo"
 
 
 def _search_profile(pid: str, provider: str, **overrides) -> dict:
@@ -1181,7 +1192,6 @@ def test_search_missing_credential_names_the_field() -> None:
     assert search_missing_credential("brave", "", "") == "api_key"
     assert search_missing_credential("searxng", "", "") == "base_url"
     assert search_missing_credential("searxng", "", "https://searx.example.com") is None
-    assert search_missing_credential("duckduckgo", "", "") is None
     assert search_missing_credential("exa", "", "") is None
 
 
@@ -1215,10 +1225,7 @@ def test_search_fallback_candidates_skip_unconfigured_providers() -> None:
             _search_profile("p-none", "none"),  # explicit off -> never a candidate
         ],
     )
-    assert search_fallback_candidates("brave", catalog=catalog) == ["tavily", "duckduckgo"]
-    # The credential-free fallback is not appended when it is the requested
-    # provider itself — the remaining configured providers are the chain.
-    assert search_fallback_candidates("duckduckgo", catalog=catalog) == ["brave", "tavily"]
+    assert search_fallback_candidates("brave", catalog=catalog) == ["tavily"]
 
 
 def test_every_search_provider_has_a_registered_implementation() -> None:

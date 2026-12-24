@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -6,11 +7,23 @@ import pytest
 
 from deeptutor.runtime.background_leader import BackgroundLeaderSupervisor
 from deeptutor.runtime.coordination import MemoryCoordinator
+from tests._support.timing import HANG_GUARD_S, ObservedCoordinator, eventually
+
+
+class _ElectionCoordinator(MemoryCoordinator):
+    """Counts refused elections: proof that the other supervisor tried and lost."""
+
+    refused = 0
+
+    async def acquire_leader(self, owner_id):
+        lease = await super().acquire_leader(owner_id)
+        self.refused += lease is None
+        return lease
 
 
 @pytest.mark.asyncio
 async def test_only_one_supervisor_runs_services_and_successor_takes_over() -> None:
-    coordinator = MemoryCoordinator(lease_ttl_seconds=0.08)
+    coordinator = _ElectionCoordinator()
     running: set[str] = set()
     max_running = 0
 
@@ -45,14 +58,13 @@ async def test_only_one_supervisor_runs_services_and_successor_takes_over() -> N
     )
     await first.start()
     await second.start()
-    await asyncio.sleep(0.05)
+    await eventually(lambda: bool(running) and coordinator.refused >= 3)
     assert len(running) == 1
     assert max_running == 1
 
     leader = next(iter(running))
     await (first if leader == "a" else second).close()
-    await asyncio.sleep(0.05)
-    assert running == ({"b"} if leader == "a" else {"a"})
+    await eventually(lambda: running == ({"b"} if leader == "a" else {"a"}))
     assert max_running == 1
 
     await first.close()
@@ -61,7 +73,7 @@ async def test_only_one_supervisor_runs_services_and_successor_takes_over() -> N
 
 @pytest.mark.asyncio
 async def test_background_commands_run_once_and_continue_after_leader_transfer() -> None:
-    coordinator = MemoryCoordinator(lease_ttl_seconds=0.08)
+    coordinator = _ElectionCoordinator()
     handled: list[tuple[str, str]] = []
 
     def callback(worker_id: str):
@@ -87,15 +99,16 @@ async def test_background_commands_run_once_and_continue_after_leader_transfer()
     await coordinator.submit_background_command("cron_reload", command_id="before")
     await first.start()
     await second.start()
-    await asyncio.sleep(0.05)
+    await eventually(lambda: bool(handled) and coordinator.refused >= 3)
     assert [command_id for _, command_id in handled] == ["before"]
 
     leader = await coordinator.leader_id()
     assert leader in {"a", "b"}
     await (first if leader == "a" else second).close()
-    await asyncio.sleep(0.05)
+    await eventually(lambda: coordinator._leader is not None)
     await coordinator.submit_background_command("cron_reload", command_id="after")
-    await asyncio.sleep(0.05)
+    await eventually(lambda: len(handled) > 1)
+    await asyncio.sleep(0.05)  # room for a second delivery, which must not happen
 
     assert [command_id for _, command_id in handled] == ["before", "after"]
     assert handled[-1][0] != leader
@@ -105,7 +118,7 @@ async def test_background_commands_run_once_and_continue_after_leader_transfer()
 
 @pytest.mark.asyncio
 async def test_slow_service_start_keeps_leader_lease_alive() -> None:
-    coordinator = MemoryCoordinator(lease_ttl_seconds=0.05)
+    coordinator = ObservedCoordinator(lease_ttl_seconds=0.05)
     started = asyncio.Event()
     release_start = asyncio.Event()
     contenders: list[str] = []
@@ -123,8 +136,10 @@ async def test_slow_service_start_keeps_leader_lease_alive() -> None:
         election_interval_seconds=0.005,
     )
     await supervisor.start()
-    await asyncio.wait_for(started.wait(), timeout=0.1)
-    await asyncio.sleep(0.08)
+    await asyncio.wait_for(started.wait(), HANG_GUARD_S)
+    for _ in range(4):  # the start outlasts the lease several times over
+        coordinator.advance(0.04)
+        coordinator.wait_until_renewed()
     contender = await coordinator.acquire_leader("contender")
     if contender is not None:
         contenders.append(contender.owner_id)
@@ -134,3 +149,78 @@ async def test_slow_service_start_keeps_leader_lease_alive() -> None:
 
     release_start.set()
     await supervisor.close()
+
+
+@pytest.mark.asyncio
+async def test_blocked_loop_keeps_leader_lease_alive() -> None:
+    coordinator = ObservedCoordinator()
+    started = asyncio.Event()
+
+    async def start() -> None:
+        started.set()
+
+    supervisor = BackgroundLeaderSupervisor(
+        coordinator, "leader", start_callbacks=[start], renew_interval_seconds=0.02
+    )
+    await supervisor.start()
+    try:
+        await asyncio.wait_for(started.wait(), HANG_GUARD_S)
+        heartbeat = supervisor._heartbeat
+        for _ in range(4):  # nothing here yields to the loop
+            coordinator.advance(0.1)
+            coordinator.wait_until_renewed()
+        assert await coordinator.acquire_leader("contender") is None
+        assert await coordinator.leader_id() == "leader"
+        assert heartbeat is not None and not heartbeat.lost.is_set()
+    finally:
+        await supervisor.close()
+    assert not heartbeat._thread.is_alive()
+    successor = await coordinator.acquire_leader("contender")
+    assert successor is not None
+
+
+@pytest.mark.asyncio
+async def test_heartbeat_loss_stops_services_and_does_not_release_successor() -> None:
+    coordinator = MemoryCoordinator()
+    started, stopped = asyncio.Event(), asyncio.Event()
+
+    async def start() -> None:
+        started.set()
+
+    async def stop() -> None:
+        stopped.set()
+
+    supervisor = BackgroundLeaderSupervisor(
+        coordinator,
+        "old",
+        start_callbacks=[start],
+        stop_callbacks=[stop],
+        renew_interval_seconds=0.01,
+    )
+    await supervisor.start()
+    try:
+        await asyncio.wait_for(started.wait(), HANG_GUARD_S)
+        assert supervisor.lease is not None
+        await coordinator.release_leader(supervisor.lease)
+        successor = await coordinator.acquire_leader("new")
+        assert successor is not None
+        await asyncio.wait_for(stopped.wait(), HANG_GUARD_S)
+        assert await coordinator.leader_id() == "new"
+    finally:
+        await supervisor.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("steps", range(20))
+async def test_closing_ends_the_loop_whatever_it_is_doing(steps: int) -> None:
+    supervisor = BackgroundLeaderSupervisor(MemoryCoordinator(), "a")
+    await supervisor.start()
+    for _ in range(steps):
+        await asyncio.sleep(0)
+    loop_task = supervisor._task
+    closing = asyncio.create_task(supervisor.close())
+    done, _ = await asyncio.wait({closing}, timeout=HANG_GUARD_S / 10)
+    if not done:
+        loop_task.cancel()
+        await closing
+    assert done, "the loop went on after it was cancelled"

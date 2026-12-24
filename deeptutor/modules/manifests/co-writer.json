@@ -1,4 +1,5 @@
 {
+  "_comment": "Modified by the Gradus project, 2026.",
   "schema_version": 1,
   "id": "co-writer",
   "distribution": "deeptutor-co-writer",
@@ -7,38 +8,15 @@
   ],
   "optional": [],
   "paths": [
-    "deeptutor/co_writer",
-    "deeptutor/api/routers/co_writer.py",
-    "deeptutor/capabilities/notes",
-    "deeptutor/notes"
+    "deeptutor/multi_user/notes",
+    "deeptutor/api/routers/notes.py"
   ],
   "capabilities": {},
-  "loops": {
-    "notes": {
-      "class_path": "deeptutor.capabilities.notes.capability:NotesCapability"
-    }
-  },
-  "tools": {
-    "write_note": {
-      "class_path": "deeptutor.capabilities.notes.tools:WriteNoteTool",
-      "order": 0
-    },
-    "search_notes": {
-      "class_path": "deeptutor.capabilities.notes.tools:SearchNotesTool",
-      "order": 1
-    },
-    "note_read": {
-      "class_path": "deeptutor.capabilities.notes.tools:NoteReadTool",
-      "order": 2
-    },
-    "note_suggest": {
-      "class_path": "deeptutor.capabilities.notes.tools:NoteSuggestTool",
-      "order": 3
-    }
-  },
+  "loops": {},
+  "tools": {},
   "routes": [
     {
-      "reference": "deeptutor.api.routers.co_writer:router",
+      "reference": "deeptutor.api.routers.notes:router",
       "options": {
         "prefix": "/api",
         "tags": [

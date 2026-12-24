@@ -1,9 +1,8 @@
-"""Single source of truth for the DeepTutor version.
+# Modified by the Gradus project, 2026.
+"""Version of the DeepTutor code that Gradus is built on.
 
-To cut a release, bump ``__version__`` here, commit, and tag the commit with
-``v<__version__>`` (e.g. ``v1.4.0``). CI verifies the tag matches this value
-before publishing to PyPI; the web sidebar badge and CLI banner read from this
-file directly.
+The module wheels pin their dependencies to it. The version of Gradus itself is in
+``gradus_version.py``.
 """
 
 __version__ = "1.7.1"

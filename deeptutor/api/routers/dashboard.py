@@ -1,7 +1,7 @@
+# Modified by the Gradus project, 2026.
 """Dashboard API — what the home screen shows before a conversation starts.
 
-Recent activity comes from the unified SQLite session store; the starter lines
-come from :mod:`deeptutor.services.suggestions`, which reads memory.
+Recent activity comes from the unified SQLite session store.
 
 Route order matters here: ``/{entry_id}`` at the bottom of this module matches
 any single segment, so every literal path must be declared above it or it will
@@ -11,9 +11,9 @@ never be reached.
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 
-from deeptutor.services.session import get_session_store
+from deeptutor.services.session.ports import session_reader, session_snapshots
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -37,6 +37,9 @@ async def _workspace_rows(reader) -> list[dict[str, Any]]:
     return [
         {
             **row,
+            **({"preferences": dict(row["preferences"].values)}
+               if hasattr(row.get("preferences"), "values")
+               and not isinstance(row["preferences"], dict) else {}),
             "content_workspace_id": workspace_id,
             "content_workspace_name": names.get(workspace_id, ""),
         }
@@ -45,8 +48,8 @@ async def _workspace_rows(reader) -> list[dict[str, Any]]:
 
 
 @router.get("/recent")
-async def get_recent_activities(limit: int = 50, type: str | None = None):
-    store = get_session_store()
+async def get_recent_activities(limit: int = Query(50, ge=1, le=1000), type: str | None = None):
+    store = session_reader()
     sessions = await store.list_sessions(limit=limit, offset=0)
     activities: list[dict[str, Any]] = []
 
@@ -73,90 +76,28 @@ async def get_recent_activities(limit: int = 50, type: str | None = None):
     return activities[:limit]
 
 
-@router.get("/suggestions")
-async def get_starter_suggestions():
-    """The three starting points for the home composer.
-
-    Returns immediately, even when the set is stale — regeneration happens
-    behind the response. An empty ``suggestions`` list means there is nothing
-    in memory to ground a suggestion in, and the client renders nothing.
-
-    No language parameter: the output language is the learner's own
-    model-output setting, resolved server-side. See
-    :mod:`deeptutor.services.suggestions`.
-    """
-    from deeptutor.services.suggestions import get_suggestions
-
-    return await get_suggestions()
-
-
-@router.post("/suggestions/refresh")
-async def refresh_starter_suggestions():
-    """Generate a new set now. Backs the reroll control.
-
-    Synchronous, unlike the read: a human clicked and is waiting for a
-    different set.
-    """
-    from deeptutor.services.suggestions import refresh_suggestions
-
-    result = await refresh_suggestions()
-    return {**result.to_dict(), "stale": False}
-
-
 @router.get("/learning-index")
 async def get_learning_index():
     """Read-only entry points into the request's workspace."""
     from deeptutor.modules.catalog import module_enabled
-    from deeptutor.multi_user.learning_access import learning_surface_allowed
-
-    async def books():
-        from deeptutor.api.routers.book import list_books
-
-        return (await list_books())["books"]
 
     async def mastery():
         from deeptutor.api.routers.mastery_path import list_topics
 
         return (await list_topics())["topics"]
 
-    async def reading():
-        from deeptutor.api.routers.reading import list_workspaces
-
-        return (await list_workspaces(search=""))["workspaces"]
-
-    async def watching():
-        from deeptutor.services.session.organization import list_all_sessions_snapshot
-
-        rows = await list_all_sessions_snapshot(get_session_store())
-        return [
-            row
-            for row in rows
-            if not (row.get("preferences") or {}).get("archived")
-            and (
-                (row.get("preferences") or {}).get("workspace_mode") == "immersive_watching"
-                or (row.get("preferences") or {}).get("capability") == "immersive_watching"
-            )
-        ]
-
     async def practice():
-        from deeptutor.services.session import get_sqlite_session_store
+        from deeptutor.learning.notebook_library import NotebookLibrary
 
-        return await get_sqlite_session_store().list_notebook_navigation()
+        return await NotebookLibrary().notebook_navigation()
 
     result = {}
     failed = []
-    for kind, surface, reader in (
-        ("books", "books", books),
-        ("mastery", "chat", mastery),
-        ("reading", "reading", reading),
-        ("watching", "reading", watching),
-        ("practice", "chat", practice),
-    ):
+    for kind, reader in (("mastery", mastery), ("practice", practice)):
         # Calling a route function directly bypasses its HTTP dependencies.
-        # Never load a source that the learner could not open individually.
         result[kind] = []
-        owner = {"watching": "reading", "practice": "notebook"}.get(kind, kind)
-        if not module_enabled(owner) or not learning_surface_allowed(surface):
+        owner = {"practice": "questions"}.get(kind, kind)
+        if not module_enabled(owner):
             continue
         try:
             result[kind] = await _workspace_rows(reader)
@@ -168,31 +109,21 @@ async def get_learning_index():
 
 @router.get("/source-library/{kind}")
 async def get_source_library(kind: str):
-    """Source indexes of the request's workspace, for the topic and book pickers."""
+    """Source indexes of the request's workspace, for the topic pickers."""
 
     async def read():
-        if kind == "notebooks":
-            from deeptutor.services.notebook import notebook_manager
-
-            return notebook_manager.list_notebooks()
         if kind == "chats":
-            from deeptutor.services.session.organization import list_all_sessions_snapshot
-
-            return await list_all_sessions_snapshot(get_session_store())
-        if kind == "drafts":
-            from deeptutor.api.routers.co_writer import list_documents
-
-            return [row.model_dump() for row in (await list_documents())["documents"]]
+            return await session_snapshots()
         raise HTTPException(404, "Unknown source library")
 
     if kind == "knowledge":
         # The workspace's own knowledge bases plus the ones assigned to it.
-        from deeptutor.multi_user.knowledge_access import list_visible_knowledge_bases
+        from deeptutor.access.knowledge import alist_visible_knowledge_bases
         from deeptutor.services.workspace.context import current_workspace_id
         from deeptutor.services.workspace.knowledge import parse_kb_id
 
         items = []
-        for row in list_visible_knowledge_bases():
+        for row in await alist_visible_knowledge_bases():
             # Own bases carry a local id; assigned ones name their home store.
             parsed = parse_kb_id(str(row.get("id") or ""))
             origin = parsed[0] if parsed is not None else current_workspace_id()
@@ -204,9 +135,9 @@ async def get_source_library(kind: str):
                 }
             )
         return {"items": items, "unavailable_workspaces": []}
-    if kind in {"books", "practice"}:
+    if kind == "practice":
         return await get_learning_library(kind)
-    if kind not in {"notebooks", "chats", "drafts"}:
+    if kind != "chats":
         raise HTTPException(404, "Unknown source library")
     return {"items": await _workspace_rows(read), "unavailable_workspaces": []}
 
@@ -218,52 +149,16 @@ async def get_learning_library(kind: str):
 
     async def read():
         nonlocal can_create
-        if kind == "books":
-            from deeptutor.api.routers.book import list_books
-
-            result = await list_books()
-            can_create = result["can_create"]
-            return result["books"]
         if kind == "mastery":
             from deeptutor.api.routers.mastery_path import list_topics
 
             return (await list_topics())["topics"]
-        if kind == "reading":
-            from deeptutor.api.routers.reading import list_workspaces
-
-            return (await list_workspaces(search=""))["workspaces"]
-        if kind == "materials":
-            from deeptutor.api.routers.reading import list_library_materials
-
-            return (await list_library_materials(search="", status=None, library_filter="all"))[
-                "materials"
-            ]
         if kind == "practice":
-            from deeptutor.services.session import get_sqlite_session_store
+            from deeptutor.learning.notebook_library import NotebookLibrary
 
-            store = get_sqlite_session_store()
-            items = []
-            offset = 0
-            while True:
-                result = await store.list_notebook_entries(limit=200, offset=offset)
-                items.extend(result["items"])
-                offset += len(result["items"])
-                if not result["items"] or offset >= result["total"]:
-                    return items
-        from deeptutor.services.session.organization import list_all_sessions_snapshot
+            return await NotebookLibrary().notebook_entries()
 
-        rows = await list_all_sessions_snapshot(get_session_store())
-        return [
-            row
-            for row in rows
-            if not (row.get("preferences") or {}).get("archived")
-            and (
-                (row.get("preferences") or {}).get("workspace_mode") == "immersive_watching"
-                or (row.get("preferences") or {}).get("capability") == "immersive_watching"
-            )
-        ]
-
-    if kind not in {"books", "mastery", "reading", "materials", "practice", "watching"}:
+    if kind not in {"mastery", "practice"}:
         raise HTTPException(status_code=404, detail="Unknown learning library")
     rows = await _workspace_rows(read)
     return {"items": rows, "unavailable_workspaces": [], "can_create": can_create}
@@ -271,8 +166,8 @@ async def get_learning_library(kind: str):
 
 @router.get("/{entry_id}")
 async def get_activity_entry(entry_id: str):
-    store = get_session_store()
-    session = await store.get_session_with_messages(entry_id)
+    store = session_reader()
+    session = await store.get_session(entry_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Entry not found")
 
@@ -284,8 +179,8 @@ async def get_activity_entry(entry_id: str):
         "title": session.get("title"),
         "timestamp": session.get("updated_at", session.get("created_at")),
         "content": {
-            "messages": session.get("messages", []),
-            "active_turns": session.get("active_turns", []),
+            "messages": await store.get_messages(entry_id),
+            "active_turns": await store.list_active_turns(entry_id),
             "status": session.get("status", "idle"),
             "summary": session.get("compressed_summary", ""),
         },

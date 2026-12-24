@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """OpenAI Codex Responses provider backed by DeepTutor's private OAuth service."""
 
 from __future__ import annotations
@@ -198,7 +199,7 @@ def _strip_model_prefix(model: str) -> str:
 def _build_headers(account_id: str, token: str, session_id: str | None = None) -> dict[str, str]:
     if not token:
         raise RuntimeError(
-            "OpenAI Codex is not logged in. Run `deeptutor provider login openai-codex`."
+            "OpenAI Codex is not logged in. Sign in through Settings → Providers → OpenAI Codex."
         )
     headers = {
         "Authorization": f"Bearer {token}",

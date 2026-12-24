@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Retry decisions must not interpret digits embedded in request IDs as HTTP statuses."""
 
 from __future__ import annotations
@@ -71,6 +72,28 @@ async def test_transient_errors_still_retry(error: str | Exception) -> None:
     expected_content = error if isinstance(error, str) else f"Error calling LLM: {error}"
     assert response.content == expected_content
     assert provider.calls == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raised", [True, False])
+@pytest.mark.parametrize(
+    ("message", "expected_calls"),
+    [
+        ("Error code: 429 - {'error': {'code': 'insufficient_quota'}}", 1),
+        ("Error code: 429 - Allocated quota exceeded, code: insufficient_quota", 2),
+        ("Error code: 429 - rate limit exceeded", 2),
+    ],
+)
+async def test_a_used_up_quota_is_not_retried(message, expected_calls, raised) -> None:
+    class Limited(Exception):
+        status_code = 429
+
+    provider = _FailingProvider(Limited(message) if raised else message)
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+    await provider.chat_with_retry(
+        messages=[{"role": "user", "content": [image]}], retry_delays=(0.001,)
+    )
+    assert provider.calls == expected_calls
 
 
 @pytest.mark.asyncio

@@ -1,4 +1,5 @@
-"""Built-in cron — scheduled tasks for chat and partners."""
+# Modified by the Gradus project, 2026.
+"""Built-in cron — scheduled tasks for chat sessions."""
 
 from deeptutor.services.cron.repository import CronRepository, SQLiteCronRepository
 from deeptutor.services.cron.service import (

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import pytest
@@ -71,7 +72,6 @@ async def test_sqlite_store_persists_message_metadata(tmp_path) -> None:
             "request_snapshot": {
                 "content": "hello",
                 "skills": ["proof-checker"],
-                "memoryReferences": ["summary"],
             }
         },
     )
@@ -81,5 +81,4 @@ async def test_sqlite_store_persists_message_metadata(tmp_path) -> None:
     assert detail["messages"][0]["metadata"]["request_snapshot"] == {
         "content": "hello",
         "skills": ["proof-checker"],
-        "memoryReferences": ["summary"],
     }

@@ -1,0 +1,6 @@
+short_description: "Read one book's persisted table of contents from an attached knowledge base."
+when_to_use: "Use before proposing or revising a course outline, to ground module coverage, prerequisite order and chapter references in the actual book. Use kb_files first when you do not yet know the document identifier."
+input_format: "{\"kb_name\": \"one of the attached knowledge base names\", \"doc\": \"document identifier exactly as kb_files lists it\"}."
+guideline: "The TOC comes from the reader's persisted catalogue; it is not rebuilt here. Read chapter titles, levels and starting pages, then use rag to sample the key chapters you plan to assign. If the tool reports no TOC or truncation, say so and fill the gap with rag sampling. Do not copy one book's chapter order into the course outline."
+note: "Read-only. If the document has no persisted catalogue yet, the result tells you to confirm the identifier with kb_files and sample key chapters with rag."
+phase: "exploration"

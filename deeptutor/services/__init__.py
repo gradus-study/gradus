@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Services Layer
 ==============
@@ -28,13 +29,13 @@ Usage:
     embed = get_embedding_client()
     vectors = await embed.embed(["text1", "text2"])
 
-    # RAG (LlamaIndex backend)
+    # RAG (cheap_first backend)
     rag = RAGService()
     result = await rag.search("query", kb_name="my_kb")
 
     # Prompt
     pm = get_prompt_manager()
-    prompts = pm.load_prompts("solve", "solve_agent")
+    prompts = pm.load_prompts("chat", "agentic_chat")
 
     # Search
     result = web_search("What is AI?")

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Base LLM provider interface."""
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ import re
 from typing import Any
 
 from loguru import logger
+
+from deeptutor.services.llm.error_mapping import names_used_up_quota
 
 
 @dataclass
@@ -321,6 +324,8 @@ class LLMProvider(ABC):
         status_code: int | None = None,
         exception: Exception | None = None,
     ) -> bool:
+        if names_used_up_quota(content or ""):
+            return False
         if status_code is not None:
             return status_code in cls._RETRYABLE_HTTP_STATUS_CODES
         err = (content or "").lower()
@@ -403,7 +408,11 @@ class LLMProvider(ABC):
                 # caller opted in (model is *not* in the known-vision
                 # allowlist). For allowlisted models we trust the images and
                 # let the real error surface rather than masking it.
-                if allow_image_fallback and has_image_parts(messages):
+                if (
+                    allow_image_fallback
+                    and has_image_parts(messages)
+                    and not names_used_up_quota(response.content or "")
+                ):
                     logger.warning(
                         "Non-transient LLM error with image content; model is not"
                         " known vision-capable, retrying once without images"

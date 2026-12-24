@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Read-only GitHub queries via the ``gh`` CLI.
 
 Pure-function shape on top of an injectable ``run_command`` callback so
@@ -126,7 +127,7 @@ async def run_github_query(
             ok=False,
             query_type=q,
             target=t,
-            error=f"`gh` invocation failed: {exc}",
+            error=f"`gh` invocation failed: {type(exc).__name__}",
         )
 
     if rc != 0:

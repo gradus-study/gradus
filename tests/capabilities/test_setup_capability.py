@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the setup capability: what it may change, and what it must refuse.
 
 Four properties are pinned here because each one fails silently if it breaks:
@@ -202,15 +203,10 @@ async def test_apply_rejects_an_unknown_key(isolated_settings: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_apply_rejects_an_engine_that_is_not_installed(
+async def test_apply_rejects_a_removed_engine(
     isolated_settings: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A selectable-but-missing engine must not be committed.
-
-    ``list_engines`` deliberately reports engines that are not installed so the
-    agent can offer to install them; committing one anyway would leave document
-    parsing pointed at an engine that raises on first use.
-    """
+    """Removed engines cannot be selected through setup."""
     from deeptutor.services.config.runtime_settings import get_runtime_settings_service
     from deeptutor.services.parsing.engines import factory
 
@@ -296,7 +292,6 @@ async def test_a_non_admin_cannot_write_a_global_row(
     from deeptutor.capabilities.setup import access
 
     monkeypatch.setattr(access, "_is_admin", lambda: False)
-    monkeypatch.setattr(access, "_is_partner_turn", lambda: False)
 
     outcome = await apply_setting("document_parsing.engine", "markitdown")
 
@@ -311,28 +306,10 @@ async def test_a_non_admin_can_still_write_a_personal_row(
     from deeptutor.capabilities.setup import access
 
     monkeypatch.setattr(access, "_is_admin", lambda: False)
-    monkeypatch.setattr(access, "_is_partner_turn", lambda: False)
 
     outcome = await apply_setting("interface.theme", "dark")
 
     assert outcome.ok
-
-
-@pytest.mark.asyncio
-async def test_a_partner_turn_is_refused_for_every_scope(
-    isolated_settings: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A partner acts under its owner's identity — it must not reconfigure them."""
-    from deeptutor.capabilities.setup import access
-
-    monkeypatch.setattr(access, "_is_partner_turn", lambda: True)
-
-    personal = await apply_setting("interface.theme", "dark")
-    global_row = await apply_setting("document_parsing.engine", "markitdown")
-
-    assert not personal.ok
-    assert not global_row.ok
-    assert "partner" in personal.error.lower()
 
 
 @pytest.mark.asyncio
@@ -343,7 +320,6 @@ async def test_run_setup_job_is_refused_for_a_non_admin(
     from deeptutor.capabilities.setup import access
 
     monkeypatch.setattr(access, "_is_admin", lambda: False)
-    monkeypatch.setattr(access, "_is_partner_turn", lambda: False)
 
     result = await RunSetupJobTool().execute(action="install_engine", engine="docling")
 
@@ -651,49 +627,10 @@ def test_unresolvable_identity_refuses_global_writes(
     def _explode() -> Any:
         raise RuntimeError("identity backend down")
 
-    monkeypatch.setattr(access, "_is_partner_turn", lambda: False)
     monkeypatch.setattr("deeptutor.multi_user.context.get_current_user", _explode)
 
     assert access.can_write("global").allowed is False
     assert access.can_write("personal").allowed is True, "personal rows stay reachable"
-
-
-@pytest.mark.asyncio
-async def test_a_silent_job_still_emits_progress(
-    isolated_settings: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A quiet install must not look dead to the chat client.
-
-    The client times out on time since the last event, and pip can download a
-    large wheel for minutes without printing anything — so a job that only
-    relays real output would have its turn declared dead while healthy.
-    """
-    from deeptutor.capabilities.setup import jobs
-
-    class _SilentManager:
-        def __init__(self) -> None:
-            self.polls = 0
-
-        def status(self, cursor: int = 0) -> dict[str, Any]:
-            self.polls += 1
-            state = "running" if self.polls < 8 else "done"
-            return {"state": state, "lines": [], "next_cursor": 0, "message": "Finished."}
-
-    manager = _SilentManager()
-    monkeypatch.setattr(jobs, "_start_install", lambda engine: (True, "", manager))
-    monkeypatch.setattr(jobs, "_POLL_INTERVAL_SECONDS", 0.01)
-    monkeypatch.setattr(jobs, "_HEARTBEAT_SECONDS", 0.02)
-
-    beats: list[str] = []
-
-    async def _on_line(line: str) -> None:
-        beats.append(line)
-
-    outcome = await jobs.run_job("install_engine", "docling", on_line=_on_line)
-
-    assert outcome.ok
-    assert beats, "a silent job must still emit keep-alives"
-    assert all("still working" in beat for beat in beats)
 
 
 def test_setup_jobs_are_never_listed_twice(isolated_settings: Path) -> None:

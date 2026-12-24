@@ -1,13 +1,12 @@
-"""Built-in cron service — scheduled tasks for chat and partners.
+# Modified by the Gradus project, 2026.
+"""Built-in cron service — scheduled tasks for chat sessions.
 
 A trimmed-down take on nanobot's CronService (docs/ref/nanobot): same job
 semantics (``at`` / ``every`` / ``cron`` schedules) with a WAL SQLite
 repository shared by every backend worker. Only the elected background leader
 runs the scheduler; any worker may safely create, inspect, or cancel jobs.
 
-Jobs carry an *owner*: a chat session (the reply is appended to that
-session) or a partner conversation (the prompt is injected into the
-partner's message bus and the reply rides the original IM channel). The
+Jobs carry an *owner*: a chat session to which the reply is appended. The
 executor lives in :mod:`deeptutor.services.cron.executor`.
 """
 
@@ -51,23 +50,16 @@ class CronSchedule:
 class CronOwner:
     """Who scheduled the job and where its output goes."""
 
-    kind: str  # "chat" | "partner"
+    kind: str  # "chat"
     user_id: str = ""  # chat: owning user
-    is_admin: bool = True  # chat: scope restore
+    is_admin: bool = False  # legacy metadata; execution resolves the stored account
     session_id: str = ""  # chat: reply lands in this session
     workspace_id: str = ""  # chat: the content workspace that stores the session
     language: str = "en"
-    partner_id: str = ""  # partner: owning partner
-    channel: str = ""  # partner: originating channel
-    chat_id: str = ""  # partner: originating chat
-    session_key: str = ""  # partner: conversation key
-    channel_meta: dict[str, Any] = field(default_factory=dict)  # partner: thread/reply metadata
 
     @property
     def key(self) -> str:
-        if self.kind == "partner":
-            return f"partner:{self.partner_id}"
-        return f"chat:{self.user_id or 'local-admin'}"
+        return f"chat:{self.user_id}"
 
 
 @dataclass
@@ -108,7 +100,11 @@ class CronJob:
             name=str(data.get("name") or ""),
             message=str(data.get("message") or ""),
             schedule=CronSchedule(**(data.get("schedule") or {"kind": "every"})),
-            owner=CronOwner(**(data.get("owner") or {"kind": "chat"})),
+            owner=CronOwner(**{
+                key: value
+                for key, value in (data.get("owner") or {"kind": "chat"}).items()
+                if key in CronOwner.__dataclass_fields__
+            }),
             enabled=bool(data.get("enabled", True)),
             delete_after_run=bool(data.get("delete_after_run", False)),
             created_at_ms=int(data.get("created_at_ms", 0)),
@@ -215,7 +211,10 @@ class CronService:
         self._loaded = True
         self._jobs = {
             job.id: job
-            for job in (CronJob.from_dict(raw) for raw in self.repository.list_payloads())
+            for job in (
+                CronJob.from_dict(raw) for raw in self.repository.list_payloads()
+                if (raw.get("owner") or {}).get("kind", "chat") == "chat"
+            )
         }
         self._loaded_revision = revision
 
@@ -242,6 +241,14 @@ class CronService:
         delete_after_run: bool | None = None,
     ) -> CronJob:
         self._load()
+        if owner.kind != "chat":
+            raise ValueError("Unsupported job owner")
+        from deeptutor.access.account import capture_user_context, current_principal, resolve_user
+
+        capture_user_context()
+        if current_principal().user_id != owner.user_id:
+            raise ValueError("Cron owner must be the initiating account.")
+        resolve_user(owner.user_id)
         validate_schedule(schedule)
         if not message.strip():
             raise ValueError("message is required")
@@ -289,7 +296,7 @@ class CronService:
         return removed
 
     def remove_owner_jobs(self, owner_key: str) -> int:
-        """Drop every job belonging to *owner_key* (e.g. a destroyed partner)."""
+        """Drop every job belonging to *owner_key*."""
         self._load()
         doomed = [job_id for job_id, job in self._jobs.items() if job.owner.key == owner_key]
         removed = self.repository.delete_owner(owner_key)

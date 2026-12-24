@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Per-user MCP API
 ================
@@ -192,6 +193,7 @@ async def authorize_server(name: str, request: Request) -> dict[str, Any]:
             # The origin the person is actually browsing, so the redirect comes
             # back somewhere their browser can reach without any configuration.
             redirect_uri=oauth.oauth_redirect_uri(_request_origin(request)),
+            allow_private_network=cfg.allow_private_network,
         )
     except Exception as exc:
         logger.warning("could not start MCP OAuth for %s/%s", owner, name, exc_info=True)

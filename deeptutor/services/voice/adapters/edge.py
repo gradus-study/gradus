@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Microsoft Edge read-aloud voices through the ``edge-tts`` package.
 
 Edge's online voices need no account or API key, which makes them a usable
@@ -10,7 +11,7 @@ from __future__ import annotations
 
 import math
 
-from deeptutor.services.voice.base import BaseTTSAdapter, VoiceProviderError
+from deeptutor.services.voice.base import BaseTTSAdapter, VoiceProviderError, VoiceSetupError
 from deeptutor.services.voice.config import TTSConfig
 
 EDGE_DEFAULT_VOICE = "zh-CN-XiaoxiaoNeural"
@@ -21,7 +22,7 @@ def edge_rate(speed: float | None) -> str:
     if speed is None:
         return "+0%"
     if not math.isfinite(speed) or not 0.5 <= speed <= 2:
-        raise VoiceProviderError("Edge speech speed must be between 0.5 and 2.")
+        raise VoiceSetupError("Edge speech speed must be between 0.5 and 2.")
     return f"{round((speed - 1) * 100):+d}%"
 
 
@@ -33,10 +34,13 @@ class EdgeTTSAdapter(BaseTTSAdapter):
             import edge_tts
         except ImportError as exc:
             raise VoiceProviderError(
-                "Edge speech needs the edge-tts package: pip install 'deeptutor[edge-tts]'."
+                "Edge speech needs the edge-tts package: pip install 'deeptutor[edge-tts]'.",
+                public_message=(
+                    "Edge speech is not installed on this server. Ask an administrator."
+                ),
             ) from exc
         if (config.response_format or "mp3") != "mp3":
-            raise VoiceProviderError("Edge TTS only produces mp3 audio.")
+            raise VoiceSetupError("Edge TTS only produces mp3 audio.")
         communicate = edge_tts.Communicate(
             text, config.voice or EDGE_DEFAULT_VOICE, rate=edge_rate(config.speed)
         )

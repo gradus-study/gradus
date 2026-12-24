@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Contract tests for the unified plugin root manifest."""
 
 from __future__ import annotations
@@ -20,10 +21,9 @@ def _manifest() -> dict:
         "source_url": "https://github.com/author/example",
         "compatibility": {
             "deeptutor": ">=1.6.0,<2",
-            "api": {"reading_extension": "1", "visualizer": "1"},
+            "api": {"visualizer": "1"},
         },
         "permissions": {
-            "reading": ["selection", "visible_text"],
             "learning_events": [],
             "network": ["https://api.example.com"],
             "models": [],
@@ -32,7 +32,6 @@ def _manifest() -> dict:
         },
         "dependencies": ["requests>=2.32,<3"],
         "extensions": [
-            {"type": "reading_extension", "id": "translation", "entry_point": "translation"},
             {
                 "type": "visualizer",
                 "id": "fraction_tiles",
@@ -48,10 +47,9 @@ def test_parse_manifest_normalizes_typed_extensions() -> None:
     assert manifest.id == "org.author.example"
     assert str(manifest.version) == "1.0.0"
     assert [extension.id for extension in manifest.extensions] == [
-        "translation",
         "fraction_tiles",
     ]
-    assert manifest.permissions.scopes["reading"] == ("selection", "visible_text")
+    assert manifest.permissions.scopes["ui"] == ("sandboxed-iframe",)
     assert manifest.dependencies == ("requests<3,>=2.32",)
 
 

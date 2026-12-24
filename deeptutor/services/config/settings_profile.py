@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Value-free Settings profile export and review-only import diff.
 
 Profiles carry selections, model anchors, and non-secret configuration
@@ -17,7 +18,6 @@ from .runtime_settings import (
     DEFAULT_DOCUMENT_PARSING_SETTINGS,
     DEFAULT_GRAPHRAG_SETTINGS,
     DEFAULT_LIGHTRAG_SETTINGS,
-    DEFAULT_LLAMAINDEX_SETTINGS,
     RuntimeSettingsService,
     get_runtime_settings_service,
 )
@@ -43,18 +43,16 @@ _DEPLOYMENT_FIELD_HINTS = (
 )
 _DEPLOYMENT_FIELD_PREFIXES = ("cors_",)
 _SYSTEM_FIELDS = (
-    "version_check_enabled",
     "backend_workers",
     "disable_ssl_verify",
     "sandbox_allow_subprocess",
-    "capability_routing_enabled",
     "web_search_source_filtering",
     "chat_attachment_max_file_mb",
     "chat_attachment_max_total_mb",
     "chat_attachment_max_chars_per_doc",
     "chat_attachment_max_chars_total",
 )
-_AUTH_FIELDS = ("enabled", "token_expire_hours", "cookie_secure")
+_AUTH_FIELDS = ("token_expire_hours", "cookie_secure")
 _COORDINATION_FIELDS = (
     "backend",
     "key_prefix",
@@ -191,9 +189,6 @@ def _document_parsing_profile(settings: dict[str, Any]) -> dict[str, Any]:
     for name, engine in engines.items():
         if not isinstance(engine, dict):
             continue
-        if name == "tika":
-            public_engines[name] = {"server_url_present": _value_presence(engine.get("server_url"))}
-            continue
         known = DEFAULT_DOCUMENT_PARSING_SETTINGS["engines"].get(name, {})
         public = {
             key: deepcopy(engine[key])
@@ -233,10 +228,6 @@ def _effective_profile(
             ),
             "document_parsing": _document_parsing_profile(
                 service.load_document_parsing(include_process_overrides=True)
-            ),
-            "llamaindex": _selected_fields(
-                service.load_llamaindex(include_process_overrides=True),
-                tuple(DEFAULT_LLAMAINDEX_SETTINGS),
             ),
             "graphrag": _selected_fields(service.load_graphrag(), tuple(DEFAULT_GRAPHRAG_SETTINGS)),
             "lightrag": _selected_fields(service.load_lightrag(), tuple(DEFAULT_LIGHTRAG_SETTINGS)),

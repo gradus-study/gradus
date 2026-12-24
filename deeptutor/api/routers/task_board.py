@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Each workspace's task board, kept in one account store.
 
 The router sits outside request scope installation (see ``auth.py``) so its
@@ -105,7 +106,7 @@ def update_colors(payload: StatusColors, request: Request) -> TaskBoard:
 
 
 async def require_session(session_id: str, workspace_id: str, board_workspace_id: str) -> str:
-    from deeptutor.services.session import get_session_store
+    from deeptutor.services.session.ports import session_reader
 
     try:
         with workspace_context(workspace_id) as scope:
@@ -113,7 +114,7 @@ async def require_session(session_id: str, workspace_id: str, board_workspace_id
                 raise HTTPException(status_code=404, detail="Conversation not found.")
             if scope.archived:
                 raise WorkspaceError("Restore this workspace before changing its conversations.")
-            if await get_session_store().get_session(session_id) is None:
+            if await session_reader().get_session(session_id) is None:
                 raise HTTPException(status_code=404, detail="Conversation not found.")
             return scope.workspace_id
     except WorkspaceError as exc:

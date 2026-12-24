@@ -1,9 +1,10 @@
+# Modified by the Gradus project, 2026.
 """Content-workspace settings and authenticated presentation delivery."""
 
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path
+import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import FileResponse
@@ -11,12 +12,10 @@ from pydantic import BaseModel, Field
 
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.api.routers.render_storage import router as render_storage_router
-from deeptutor.multi_user.partner_access import visible_partners
-from deeptutor.multi_user.paths import user_context
 from deeptutor.services.auth import TokenPayload
+from deeptutor.services.public_errors import error_text
 from deeptutor.services.workspace import (
     WorkspaceError,
-    WorkspaceItem,
     get_content_workspace_service,
 )
 from deeptutor.services.workspace.models import MAX_WORKSPACE_INSTRUCTIONS_CHARS
@@ -25,6 +24,14 @@ from deeptutor.services.workspace.resources import WorkspaceResources
 settings_router = APIRouter()
 files_router = APIRouter()
 files_router.include_router(render_storage_router)
+logger = logging.getLogger(__name__)
+
+
+def _refusal(exc: Exception) -> str:
+    shown_error = error_text(exc)
+    if not isinstance(exc, WorkspaceError):  # its text can name a path on the server
+        logger.error("Workspace operation failed, shown as %r", shown_error, exc_info=exc)
+    return shown_error
 
 
 @settings_router.get("/folders")
@@ -69,13 +76,12 @@ class KnowledgeMovePayload(BaseModel):
 
 
 async def _data_operation(function, *args, **kwargs):
-    _assert_migration_access()
     task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
     task.add_done_callback(lambda done: done.exception() if not done.cancelled() else None)
     try:
         return await asyncio.shield(task)
     except (WorkspaceError, OSError, ValueError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=_refusal(exc)) from exc
 
 
 @settings_router.post("/knowledge-bases/preview-move")
@@ -90,16 +96,6 @@ async def move_knowledge_base(payload: KnowledgeMovePayload) -> dict:
     from deeptutor.services.workspace.kb_move import move_kb
 
     return await _data_operation(move_kb, payload.source_id, payload.target_workspace_id)
-
-
-def _assert_migration_access():
-    from deeptutor.multi_user.learning_access import current_learning_policy
-
-    if current_learning_policy() is not None:
-        raise HTTPException(
-            status_code=403,
-            detail="Data migration and export are managed by the guardian for this learning account.",
-        )
 
 
 @settings_router.get("/data/discover")
@@ -141,7 +137,6 @@ async def export_workspace_data(payload: DataMigrationPayload) -> dict:
 
 @settings_router.get("/data/operations")
 async def workspace_data_operations() -> dict:
-    _assert_migration_access()
     from deeptutor.services.workspace.data_migration import operations
 
     return {"operations": await asyncio.to_thread(operations)}
@@ -156,7 +151,6 @@ async def recover_workspace_migration(operation_id: str) -> dict:
 
 @settings_router.get("/data/exports/{operation_id}")
 async def download_workspace_export(operation_id: str) -> FileResponse:
-    _assert_migration_access()
     from deeptutor.services.workspace.data_migration import export_path
 
     try:
@@ -171,7 +165,7 @@ async def download_workspace_export(operation_id: str) -> FileResponse:
 
 @settings_router.get("/registrations")
 async def list_workspaces() -> dict:
-    return get_content_workspace_service().describe_catalog()
+    return await asyncio.to_thread(get_content_workspace_service().describe_catalog)
 
 
 class WorkspaceMigrationPayload(BaseModel):
@@ -210,7 +204,7 @@ async def _migrate_workspaces(path: str, workspace_id: str | None = None) -> dic
     try:
         return await asyncio.shield(task)
     except (WorkspaceError, OSError, ValueError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=_refusal(exc)) from exc
 
 
 @settings_router.post("/registrations/migrate-root")
@@ -231,7 +225,7 @@ async def system_workspace_snapshot() -> dict:
     try:
         return get_content_workspace_service().refresh_system_snapshot()
     except (WorkspaceError, OSError, ValueError) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
+        raise HTTPException(status_code=409, detail=_refusal(exc)) from exc
 
 
 @settings_router.get("/resource-usage")
@@ -257,7 +251,8 @@ async def workspace_resource_catalog(workspace_id: str = "") -> dict:
 @settings_router.post("/registrations")
 async def create_workspace(payload: CreateWorkspacePayload) -> dict:
     try:
-        workspace = get_content_workspace_service().create_workspace(
+        workspace = await asyncio.to_thread(
+            get_content_workspace_service().create_workspace,
             payload.name,
             payload.path,
             resources=payload.resources.model_dump() if payload.resources else None,
@@ -279,7 +274,9 @@ async def update_registered_workspace(workspace_id: str, payload: UpdateWorkspac
         changes = payload.model_dump(exclude_unset=True)
         with data_activity(exclusive=set(changes) != {"instructions"}):
             assert_no_pending_recovery(reject_unreadable=True)
-            workspace = get_content_workspace_service().update_workspace(workspace_id, **changes)
+            workspace = await asyncio.to_thread(
+                get_content_workspace_service().update_workspace, workspace_id, **changes
+            )
     except WorkspaceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"workspace": workspace}
@@ -287,60 +284,25 @@ async def update_registered_workspace(workspace_id: str, payload: UpdateWorkspac
 
 @settings_router.get("")
 async def get_workspace_settings() -> dict:
-    return get_content_workspace_service().describe_current()
+    return await asyncio.to_thread(get_content_workspace_service().describe_current)
 
 
 @settings_router.post("/validate")
 async def validate_workspace(payload: WorkspacePathPayload) -> dict:
-    return get_content_workspace_service().validate(payload.path)
+    try:
+        return await asyncio.to_thread(get_content_workspace_service().validate, payload.path)
+    except WorkspaceError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @settings_router.put("")
 async def update_workspace(payload: WorkspacePathPayload) -> dict:
     service = get_content_workspace_service()
     try:
-        service.set_workspace(payload.path)
+        await asyncio.to_thread(service.set_workspace, payload.path)
     except WorkspaceError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    return service.describe_current()
-
-
-def _resolve_partner_item(
-    workspace_id: str, workspace_item_id: str
-) -> tuple[Path, WorkspaceItem] | None:
-    """Resolve a presentation one of the caller's partners published.
-
-    A partner web chat runs inside a synthetic workspace under
-    ``data/partners/<id>/workspace``, so ``workspace_present`` writes its
-    manifest to that scope's private presentation store. The human caller's own
-    bindings never name that workspace, ``binding_by_id`` refuses it, and the
-    attachment sitting in the transcript 404s on click (#1267).
-
-    ``/files/outputs`` grew the same reach in #1012 — see
-    ``_resolve_partner_output`` — and this is the other artifact URL shape. It
-    does not need that endpoint's unique-match rule: a workspace id is derived
-    from the owning user id together with the physical root and re-derived
-    before a stored row is trusted, so a hit inside a partner scope belongs to
-    that partner by construction, where a relative output path can collide.
-    """
-    from deeptutor.services.workspace.context import current_workspace_id
-
-    if current_workspace_id():
-        return None
-    for partner in visible_partners():
-        partner_id = str(partner.get("partner_id") or "").strip()
-        if not partner_id:
-            continue
-        from deeptutor.services.partners.scope import partner_user
-
-        with user_context(partner_user(partner_id)):
-            try:
-                return get_content_workspace_service().resolve_published_item(
-                    workspace_id, workspace_item_id
-                )
-            except WorkspaceError:
-                continue
-    return None
+    return await asyncio.to_thread(service.describe_current)
 
 
 @files_router.get("/{workspace_id}/{workspace_item_id}", operation_id="read_workspace_item_get")
@@ -355,12 +317,9 @@ async def read_workspace_item(
             workspace_id, workspace_item_id
         )
     except WorkspaceError as exc:
-        resolved = _resolve_partner_item(workspace_id, workspace_item_id)
-        if resolved is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail="File not found"
-            ) from exc
-        path, item = resolved
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="File not found"
+        ) from exc
     return FileResponse(
         path,
         media_type=item.mime_type,

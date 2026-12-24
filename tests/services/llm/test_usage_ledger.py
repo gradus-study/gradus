@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 import asyncio
 from datetime import datetime, timezone
 import json
@@ -82,9 +83,10 @@ async def test_ledger_and_saved_turn_merge_once_with_partial_write_recovery():
 async def test_owner_is_captured_before_async_work_and_nested_calls_count_once(
     monkeypatch, tmp_path
 ):
-    from deeptutor.multi_user.context import reset_current_user, set_current_user
-    from deeptutor.multi_user.models import CurrentUser, UserScope
+    from deeptutor.access.account import reset_current_user, set_current_user
+    from deeptutor.multi_user.models import UserScope
     from deeptutor.multi_user.paths import get_owner_path_service
+    from tests.account_fixtures import stored_user
 
     monkeypatch.setattr(
         usage_ledger,
@@ -93,7 +95,7 @@ async def test_owner_is_captured_before_async_work_and_nested_calls_count_once(
     )
 
     async def user_call(name):
-        user = CurrentUser(name, name, "user", UserScope("user", name, tmp_path / name))
+        user = stored_user(name, name, "user", UserScope("user", name, tmp_path / name))
         token = set_current_user(user)
         try:
 

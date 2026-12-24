@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Resolve which connected Tencent IMA libraries the current turn can reach.
 
 The binding is derived once per turn from the user's selected knowledge bases:
@@ -18,12 +19,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from deeptutor.capabilities.turn_kb_metadata import selected_kb_metadata
 from deeptutor.core.context import UnifiedContext
 from deeptutor.knowledge.kb_types import IMA_KB_TYPE
-
-# Cached per extension: a tuple of bindings, empty once we have looked and
-# found none. Absence of the key means "not resolved yet".
-_CACHE_KEY = "_ima_bindings"
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,13 +40,7 @@ class ImaBinding:
 
 def ima_bindings(context: UnifiedContext) -> tuple[ImaBinding, ...]:
     """Every connected IMA library among this turn's selected knowledge bases."""
-    state = context.extension("ima")
-    cached = state.get(_CACHE_KEY)
-    if cached is not None:
-        return tuple(cached)
-    resolved = _resolve(context)
-    state[_CACHE_KEY] = resolved
-    return resolved
+    return _resolve(context)
 
 
 def select_binding(
@@ -82,19 +74,17 @@ def resolve_client(kb_ref: str, *, for_write: bool = False):
     is not accessible to the current user — writes require write access, since
     they modify the user's own IMA library.
     """
-    from deeptutor.multi_user.knowledge_access import resolve_kb
+    from deeptutor.access.knowledge import resolve_kb
     from deeptutor.services.rag.pipelines.ima.client import ImaClient
     from deeptutor.services.rag.pipelines.ima.config import resolve_kb_config
     from deeptutor.services.rag.provider_binding import load_kb_config_entry
 
     resource = resolve_kb(str(kb_ref), require_write=for_write)
     entry = load_kb_config_entry(resource.base_dir, resource.name)
-    return ImaClient(resolve_kb_config(entry))
+    return ImaClient(resolve_kb_config(entry, resource.base_dir))
 
 
 def _resolve(context: UnifiedContext) -> tuple[ImaBinding, ...]:
-    from deeptutor.multi_user.knowledge_access import resolve_kb_metadata
-
     bindings: list[ImaBinding] = []
     seen: set[str] = set()
     for raw in context.knowledge_bases or []:
@@ -102,7 +92,7 @@ def _resolve(context: UnifiedContext) -> tuple[ImaBinding, ...]:
         if not ref or ref in seen:
             continue
         seen.add(ref)
-        meta = resolve_kb_metadata(ref)
+        meta = selected_kb_metadata(context, ref)
         if not meta or meta.get("type") != IMA_KB_TYPE:
             continue
         bindings.append(

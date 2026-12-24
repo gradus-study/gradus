@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the MarginNote 4 capability: binding, hooks, exclusivity."""
 
 from __future__ import annotations
@@ -12,13 +13,14 @@ from deeptutor.capabilities.marginnote4 import (
     MarginNoteCapability,
 )
 from deeptutor.capabilities.marginnote4 import binding as mn4_binding
+from deeptutor.capabilities.marginnote4.store import resolve_db_path
 from deeptutor.core.context import UnifiedContext
 
 
 def _bind(monkeypatch, db_path: str, name: str = "mylibrary") -> None:
     """Make resolve_kb_metadata report ``name`` as a marginnote4 KB."""
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+        "deeptutor.access.knowledge.resolve_kb_metadata",
         lambda ref: (
             {"name": ref, "type": "marginnote4", "db_path": db_path}
             if ref == name
@@ -36,11 +38,13 @@ def test_capability_inactive_without_mn4_kb(monkeypatch, tmp_path: Path) -> None
 
 
 def test_capability_active_injects_db_path(monkeypatch, tmp_path: Path) -> None:
-    db_path = str(tmp_path / "test.db")
-    _bind(monkeypatch, db_path)
+    _bind(monkeypatch, str(tmp_path / "recorded.db"))
     cap = MarginNoteCapability()
     ctx = UnifiedContext(user_message="hi", knowledge_bases=["mylibrary"])
     assert cap.is_active(ctx) is True
+    # The store devices sync into, never the path in the library's record.
+    db_path = str(resolve_db_path("mylibrary"))
+    assert Path(db_path).name == "mylibrary.db"
     assert tuple(cap.owned_tools) == MARGINNOTE_TOOL_NAMES
     # db_path injected for marginnote tools, even overwriting a forged value
     assert cap.augment_kwargs("marginnote_read", {}, ctx)["_db_path"] == db_path
@@ -73,7 +77,7 @@ def test_binding_resolved_once_and_cached(monkeypatch, tmp_path: Path) -> None:
         calls["n"] += 1
         return {"name": ref, "type": "marginnote4", "db_path": str(tmp_path / "x.db")}
 
-    monkeypatch.setattr("deeptutor.multi_user.knowledge_access.resolve_kb_metadata", fake)
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_kb_metadata", fake)
     ctx = UnifiedContext(user_message="hi", knowledge_bases=["lib"])
     mn4_binding.marginnote_binding(ctx)
     mn4_binding.marginnote_binding(ctx)
@@ -93,7 +97,7 @@ def test_kb_refs_enumerates_every_selected_library(monkeypatch, tmp_path: Path) 
             return {"name": ref, "type": "marginnote4", "db_path": str(tmp_path / "x.db")}
         return {"name": ref, "type": None}
 
-    monkeypatch.setattr("deeptutor.multi_user.knowledge_access.resolve_kb_metadata", fake)
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_kb_metadata", fake)
     ctx = UnifiedContext(user_message="hi", knowledge_bases=["libA", "kb1", "libB"])
     assert mn4_binding.marginnote_kb_refs(ctx) == {"libA", "libB"}
 

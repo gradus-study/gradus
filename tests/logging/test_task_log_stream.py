@@ -1,6 +1,9 @@
+# Modified by the Gradus project, 2026.
 import asyncio
+from contextvars import copy_context
 import json
 import logging
+import threading
 
 import pytest
 
@@ -9,7 +12,7 @@ from deeptutor.api.utils.task_log_stream import (
     capture_task_logs,
     get_task_stream_manager,
 )
-from deeptutor.logging import PROCESS_LOG_PRIVATE_ATTR
+from deeptutor.logging import PROCESS_LOG_PRIVATE_ATTR, bind_log_context
 
 
 @pytest.mark.asyncio
@@ -228,3 +231,29 @@ def test_task_buffer_has_approximate_byte_ceiling():
 
     assert manager._buffer_bytes["large-task"] <= manager._MAX_BYTES_PER_TASK
     assert len(manager._buffers["large-task"]) < 20
+
+
+@pytest.mark.parametrize("context", [{}, {"task_id": "task-other"}])
+def test_library_log_outside_the_task_never_reaches_it(monkeypatch, caplog, context):
+    """Another account's search runs the same library loggers at the same time."""
+    monkeypatch.setattr(KnowledgeTaskStreamManager, "_instance", KnowledgeTaskStreamManager())
+    source = logging.getLogger("graphrag")
+    monkeypatch.setattr(source, "propagate", False)
+    caplog.set_level(logging.INFO, logger="graphrag")
+
+    def elsewhere() -> None:
+        with bind_log_context(**context):
+            source.warning("another account's question")
+
+    with capture_task_logs("task-mine"):
+        # A plain thread starts without the task's context, as a request does.
+        thread = threading.Thread(target=elsewhere)
+        thread.start()
+        thread.join()
+        source.info("my own line")
+        copied = threading.Thread(target=copy_context().run, args=(source.info, "my worker line"))
+        copied.start()
+        copied.join()
+
+    events = list(get_task_stream_manager()._buffers["task-mine"])
+    assert [event["payload"]["message"] for event in events] == ["my own line", "my worker line"]

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -84,11 +85,7 @@ async def test_list_builtin_tools_marks_toggleable_set(
         "brainstorm",
         "web_search",
         "paper_search",
-        "zotero_search",
         "reason",
-        "geogebra_analysis",
-        "imagegen",
-        "videogen",
     }
 
     # Locked-on (non-toggleable, non-coming-soon) tools always report
@@ -107,7 +104,7 @@ async def test_list_builtin_tools_marks_toggleable_set(
 async def test_list_builtin_tools_marks_capability_owned_tools(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
-    """Capability-owned tools (solve_*, mastery_*) report their owning
+    """Capability-owned tools (mastery_*) report their owning
     capability so the /settings/tools UI groups them below the built-ins;
     plain system built-ins report ``capability=None``."""
     settings_file = tmp_path / "interface.json"
@@ -116,12 +113,11 @@ async def test_list_builtin_tools_marks_capability_owned_tools(
     response = await tools_router.list_builtin_tools()
     by_name = {tool.name: tool for tool in response.tools}
 
-    assert by_name["solve_plan"].capability == "solve"
     assert by_name["mastery_status"].capability == "mastery"
     assert by_name["web_fetch"].capability is None
     # Capability tools stay locked-on (not user-toggleable).
-    assert by_name["solve_plan"].toggleable is False
-    assert by_name["solve_plan"].enabled is True
+    assert by_name["mastery_status"].toggleable is False
+    assert by_name["mastery_status"].enabled is True
 
 
 @pytest.mark.asyncio

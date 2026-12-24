@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The per-user MCP surface: isolation, refusals, and secret hygiene.
 
 This router is auth-gated rather than admin-gated, which is only defensible
@@ -30,7 +31,7 @@ def _offline_dns(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+def owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_user) -> dict[str, str]:
     """Redirect the data roots and make the acting owner switchable."""
     from deeptutor.multi_user import paths
 
@@ -39,6 +40,8 @@ def owner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     monkeypatch.setattr(paths, "USERS_ROOT", admin_root / "users")
     monkeypatch.setattr(paths, "SYSTEM_ROOT", admin_root / "system")
     monkeypatch.setattr(paths, "_path_services", {})
+    make_user("u_ada")
+    make_user("u_bob")
 
     acting = {"id": "u_ada"}
     monkeypatch.setattr(space_mcp, "current_owner_id", lambda: acting["id"])

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for deeptutor.utils.document_images — embedded-image extraction.
 
 Fixtures generate real DOCX/PPTX archives on the fly (same pattern as
@@ -26,7 +27,6 @@ from deeptutor.utils.document_images import (
     find_markers,
     fit_inline_image,
     image_index_from_name,
-    reading_image_budget,
 )
 from tests.docx_math_fixture import (
     EXPECTED_CHAIN_PARAGRAPHS,
@@ -203,16 +203,15 @@ def test_pptx_rich_extracts_image_and_slide_text(png: bytes) -> None:
 
 
 def test_pdf_images_extracts_and_maps_pages(tmp_path) -> None:
-    pymupdf = pytest.importorskip("pymupdf")
     from PIL import Image as PILImage
+
+    from tests._support.pdf_fixtures import PDFBuilder
 
     png_data = _png_bytes((300, 200))
     pdf_path = tmp_path / "figures.pdf"
-    doc = pymupdf.open()
-    page = doc.new_page(width=612, height=792)
-    page.insert_image(pymupdf.Rect(72, 72, 300, 220), stream=png_data)
-    doc.save(str(pdf_path))
-    doc.close()
+    doc = PDFBuilder()
+    doc.add_page(width=612, height=792).image((72, 572, 300, 720), stream=png_data)
+    doc.write(pdf_path)
     del PILImage
 
     result = extract_pdf_images(pdf_path.read_bytes())
@@ -224,15 +223,14 @@ def test_pdf_images_extracts_and_maps_pages(tmp_path) -> None:
 
 
 def test_pdf_images_deduplicates_repeated_xref(tmp_path) -> None:
-    pytest.importorskip("pymupdf")
+    from tests._support.pdf_fixtures import PDFBuilder
+
     png_data = _png_bytes((300, 200))
     pdf_path = tmp_path / "banner.pdf"
-    doc = __import__("pymupdf").open()
+    doc = PDFBuilder()
     for _ in range(3):
-        page = doc.new_page(width=612, height=792)
-        page.insert_image(__import__("pymupdf").Rect(72, 72, 300, 160), stream=png_data)
-    doc.save(str(pdf_path))
-    doc.close()
+        doc.add_page(width=612, height=792).image((72, 632, 300, 720), stream=png_data)
+    doc.write(pdf_path)
 
     result = extract_pdf_images(pdf_path.read_bytes())
     assert len(result.collection.images) == 1
@@ -246,15 +244,15 @@ def _png_for_index(index: int) -> bytes:
 
 def _pdf_with_images(tmp_path, count: int) -> bytes:
     """One page carrying *count* distinct embedded images."""
-    pymupdf = pytest.importorskip("pymupdf")
-    doc = pymupdf.open()
-    page = doc.new_page(width=612, height=792)
+    from tests._support.pdf_fixtures import PDFBuilder
+
+    doc = PDFBuilder()
+    page = doc.add_page(width=612, height=792)
     for index in range(count):
-        rect = pymupdf.Rect(72, 72 + index * 40, 180, 108 + index * 40)
-        page.insert_image(rect, stream=_png_for_index(index))
+        top = 72 + index * 40
+        page.image((72, top, 180, top + 36), stream=_png_for_index(index))
     pdf_path = tmp_path / f"many-{count}.pdf"
-    doc.save(str(pdf_path))
-    doc.close()
+    doc.write(pdf_path)
     return pdf_path.read_bytes()
 
 
@@ -287,6 +285,37 @@ def test_pdf_images_default_budget_caps_at_twelve(tmp_path) -> None:
     assert len(result.collection.images) == 12
     assert result.collection.skipped_budget == 2
     assert result.collection.skipped_page_budget == 0
+
+
+def test_pdf_image_cap_skips_decode_but_maps_repeated_images(monkeypatch) -> None:
+    from tests._support.pdf_fixtures import PDFBuilder
+
+    pdf = PDFBuilder()
+    for index in range(12):
+        pdf.add_page().image((72, 572, 300, 720), stream=_png_for_index(index))
+    skipped_image = _png_for_index(12)
+    pdf.add_page().image((72, 572, 300, 720), stream=skipped_image)
+    last_page = pdf.add_page()
+    last_page.image((72, 572, 300, 720), stream=_png_for_index(0))
+    last_page.image((72, 572, 300, 720), stream=skipped_image)
+    data = pdf.to_bytes()
+
+    import pikepdf
+
+    decoded = []
+    extract_image = pikepdf.PdfImage.extract_to
+
+    def track_decode(image, **kwargs):
+        decoded.append(image.obj.objgen[0])
+        return extract_image(image, **kwargs)
+
+    monkeypatch.setattr(pikepdf.PdfImage, "extract_to", track_decode)
+    result = extract_pdf_images(data)
+
+    assert len(decoded) == 12
+    assert len(result.collection.images) == 12
+    assert result.collection.skipped_budget == 1
+    assert result.page_map == tuple((i + 1, (i,)) for i in range(12)) + ((14, (0,)),)
 
 
 # ---------------------------------------------------------------------------
@@ -324,10 +353,10 @@ def test_inline_budget_fits_a_page_sized_raster() -> None:
     assert budget.total_bytes == len(admitted.data)
 
 
-def test_reading_budget_keeps_source_resolution() -> None:
-    """Images stored for the reader pane are written as-is, never refitted."""
+def test_unfitted_budget_keeps_source_resolution() -> None:
+    """A caller can retain source-resolution images when storing them separately."""
     source = _noise_jpeg((2000, 1200))
-    admitted = reading_image_budget().try_admit(".jpg", source)
+    admitted = ImageBudget(max_inline_edge=0).try_admit(".jpg", source)
 
     assert admitted is not None
     assert admitted.data == source
@@ -388,19 +417,19 @@ def test_fit_composites_transparency_onto_white() -> None:
 
 def test_scanned_page_rides_bounded_but_reads_whole(tmp_path) -> None:
     """The reported case: a whole-page scan, inline vs on-disk resolution."""
-    pymupdf = pytest.importorskip("pymupdf")
     from PIL import Image as PILImage
 
-    doc = pymupdf.open()
-    page = doc.new_page(width=612, height=792)
-    page.insert_image(pymupdf.Rect(0, 0, 612, 792), stream=_noise_jpeg((2000, 1200)))
+    from tests._support.pdf_fixtures import PDFBuilder
+
+    doc = PDFBuilder()
+    page = doc.add_page(width=612, height=792)
+    page.image((0, 0, 612, 792), stream=_noise_jpeg((2000, 1200)))
     pdf_path = tmp_path / "scan.pdf"
-    doc.save(str(pdf_path))
-    doc.close()
+    doc.write(pdf_path)
     data = pdf_path.read_bytes()
 
     inline = extract_pdf_images(data).collection.images
-    stored = extract_pdf_images(data, budget=reading_image_budget()).collection.images
+    stored = extract_pdf_images(data, budget=ImageBudget(max_inline_edge=0)).collection.images
 
     assert inline and stored
     with PILImage.open(io.BytesIO(inline[0].data)) as fitted:

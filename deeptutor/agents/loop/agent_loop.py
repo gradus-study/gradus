@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Single-loop chat agent.
 
 One chat turn = ONE agent loop over a single growing conversation:
@@ -41,6 +42,7 @@ from typing import TYPE_CHECKING, Any
 
 from deeptutor.agents._shared.capability_result import emit_capability_result
 from deeptutor.agents.loop.ask_user_drafts import AskUserDraftEmitter
+from deeptutor.agents.loop.citation_numbers import TurnCitationLedger
 from deeptutor.agents.loop.context_budget import LLMRequestSnapshot
 from deeptutor.agents.loop.dsml_tool_calls import DSMLStreamFilter, extract_dsml_tool_calls
 from deeptutor.agents.loop.loop_state import (
@@ -63,6 +65,7 @@ from deeptutor.runtime.agentic.tool_call_stream import ToolCallAccumulator
 from deeptutor.runtime.agentic.tool_dispatch import DispatchOutcome
 from deeptutor.runtime.agentic.usage import message_content_chars, record_streamed_usage
 from deeptutor.runtime.stream_bus import StreamBus
+from deeptutor.services.i18n import t
 from deeptutor.services.llm import (
     LLMProviderTransportError,
     LLMReasoningBudgetExhausted,
@@ -92,6 +95,17 @@ if TYPE_CHECKING:  # pragma: no cover
     from deeptutor.agents.loop.pipeline import AgenticLoopPipeline
 
 logger = logging.getLogger(__name__)
+
+
+class ModelGaveNoAnswer(Exception):
+    """The turn ended without an answer, in a loop that does not answer with a notice instead."""
+
+    retryable = True
+
+    def __init__(self, language: str) -> None:
+        self.public_text = t("turn.failed", language=language)
+        super().__init__(self.public_text)
+
 
 # The loop runs over a single conversation. Its configured round budget covers
 # exploration; bounded settlement and the emergency hard finish are separate.
@@ -198,6 +212,8 @@ class AgentLoop:
         # #1611: retrieved pixels belong to this turn's requests, never to
         # durable history. Both loop engines share the same ordering/budget.
         self._transient_model_messages: list[dict[str, Any]] = []
+        self._protected_tool_call_ids: set[str] = set()
+        self._failed_tool_call_ids: set[str] = set()
         context.extension("source_visual_evidence")["image_hashes"] = []
         self._request_fingerprint = (context.runtime.previous_model_turn or {}).get(
             "request_fingerprint"
@@ -206,7 +222,13 @@ class AgentLoop:
         self.stage = pipeline.event_stage
 
     async def run(self) -> dict[str, Any]:
-        state = AgentLoopState()
+        state = AgentLoopState(
+            citations=(
+                TurnCitationLedger()
+                if self.pipeline._uses_turn_citation_numbers(self.context)
+                else None
+            )
+        )
         # Optional async pre-pass briefings (e.g. explore_context) run BEFORE
         # the answer stage so they form their own preceding activity group and
         # their grounding can ride in the loop's user-message seed.
@@ -214,8 +236,14 @@ class AgentLoop:
             self.context, self.stream
         )
         async with self.stream.stage(self.stage, source=self.source):
-            seed_block = await self.pipeline._retrieve_kb_seed_block(self.context, self.stream)
-            capability_seed = self.pipeline._capability_pre_loop_seed(self.context)
+            seed_block = await self.pipeline._retrieve_kb_seed_block(
+                self.context,
+                self.stream,
+                citation_ledger=state.citations,
+            )
+            capability_seed = await asyncio.to_thread(
+                self.pipeline._capability_pre_loop_seed, self.context
+            )
             seed_block = "\n\n".join(
                 block
                 for block in (
@@ -465,6 +493,8 @@ class AgentLoop:
 
             if isinstance(exc, CapabilityPrerequisiteError):
                 raise
+            if not self.pipeline.notice_when_unanswered:
+                raise
             # The salvage call itself failed (e.g. the provider is still
             # returning unusable data). Don't bubble up and lose the turn —
             # emit the graceful fallback answer instead.
@@ -534,6 +564,8 @@ class AgentLoop:
         else:
             final_text = cleaned_text
         if not final_text and not allow_empty:
+            if not self.pipeline.notice_when_unanswered:
+                raise ModelGaveNoAnswer(self.pipeline.language)
             # The finish round produced no usable text; nothing streamed to
             # the user, so emit a fallback answer here.
             if empty_response_kind == "reasoning_only":
@@ -648,13 +680,7 @@ class AgentLoop:
         defer_visible_output: bool = False,
         tool_choice: str | None = None,
     ) -> LLMCallResult:
-        prepare = getattr(self.pipeline, "prepare_model_request", None)
-        lesson_messages = await prepare(self.context, self.stream, messages) if prepare else []
         request_messages = with_transient_model_messages(messages, self._transient_model_messages)
-        # Current tool pixels take precedence over cached lesson pages. Neither
-        # belongs in the durable dialogue; the hook runs again on forced finish.
-        if lesson_messages and not has_image_parts(self._transient_model_messages):
-            request_messages = [*request_messages, *lesson_messages]
         project = getattr(self.pipeline, "project_model_request", None)
         if project is not None:
             request_messages = project(request_messages)
@@ -666,10 +692,16 @@ class AgentLoop:
                     if key not in {"_context_snapshot", "_lesson_packet"}
                 }
                 for message in request_messages
+                # Lesson packets from retired lesson preparation may survive in
+                # stored history; they never reach the model again.
+                if not message.get("_lesson_packet")
             ]
         )
         await self.pipeline._guard_context_window(
-            projected_messages, self.stream, tool_schemas=tool_schemas
+            projected_messages,
+            self.stream,
+            tool_schemas=tool_schemas,
+            protected_tool_call_ids=self._protected_tool_call_ids,
         )
         stage = self.stage
         call_id = new_call_id(f"{self.source}-{stage}")
@@ -873,8 +905,11 @@ class AgentLoop:
                 if task is None or task.done():
                     return
                 task.cancel()
-                with suppress(asyncio.CancelledError):
-                    await task
+                # Awaiting the task under ``suppress(CancelledError)`` would also swallow a
+                # stop of the turn that arrives now, and the answer would go on.
+                await asyncio.wait({task})
+                if not task.cancelled():
+                    task.result()
 
             response_stream = None
             try:
@@ -1131,11 +1166,13 @@ class AgentLoop:
                     partial_response=partial_response,
                 ) from exc
             finally:
-                await _stop_reasoning_progress_task()
-                close = getattr(response_stream, "close", None)
-                if callable(close):
-                    with suppress(Exception):
-                        await close()
+                try:
+                    await _stop_reasoning_progress_task()
+                finally:
+                    close = getattr(response_stream, "close", None)
+                    if callable(close):
+                        with suppress(Exception):
+                            await close()
             break
 
         dsml_tail = dsml_filter.flush()
@@ -1171,14 +1208,13 @@ class AgentLoop:
 
         if forced_tool_choice and tool_choice == "ask_user" and not tool_calls:
             # A few OpenAI-compatible providers either reject tool schemas or
-            # accept ``tool_choice`` and then ignore it. Ask Questions is an
-            # explicit UI mode, so preserve its contract by turning the
-            # model's buffered question into a local ask_user card instead of
-            # silently degrading to an ordinary prose answer.
+            # accept ``tool_choice`` and then ignore it. Preserve a forced
+            # ask_user call by turning the model's buffered question into a
+            # local ask_user card instead of an ordinary prose answer.
             question = clean_thinking_tags(text, self.pipeline.binding, self.pipeline.model).strip()
             if not question:
                 question = self.pipeline._t(
-                    "notices.ask_questions_fallback_prompt",
+                    "notices.ask_user_fallback_prompt",
                     default="What is the most important goal or constraint I should account for?",
                 )
             tool_calls = [

@@ -1,13 +1,15 @@
+# Modified by the Gradus project, 2026.
 import os
 from pathlib import Path
 
 import pytest
 
-from deeptutor.multi_user.context import reset_current_user, set_current_user
+from deeptutor.access.account import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser, UserScope
 from deeptutor.services.workspace.folders import browse_folders
 from deeptutor.services.workspace.models import WorkspaceError
 from deeptutor.services.workspace.service import ContentWorkspaceService
+from tests.account_fixtures import stored_user
 
 
 @pytest.fixture
@@ -89,7 +91,7 @@ def test_multiple_roots_do_not_expand_a_normal_users_access(tmp_path, monkeypatc
     service = ContentWorkspaceService()
     monkeypatch.setattr(service, "_allowed_roots", lambda: (allowed,))
     token = set_current_user(
-        CurrentUser("learner", "learner", "user", UserScope("user", "learner", allowed))
+        stored_user("learner", "learner", "user", UserScope("user", "learner", allowed))
     )
     try:
         assert browse_folders(service)["roots"] == [{"name": "allowed", "path": str(allowed)}]

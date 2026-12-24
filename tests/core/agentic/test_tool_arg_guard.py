@@ -1,9 +1,10 @@
+# Modified by the Gradus project, 2026.
 """Required-argument guard in front of tool dispatch (issue #779).
 
 Under a large tool surface and long history, providers intermittently emit a
 function call whose ``arguments`` is ``{}`` even though the schema marks
 fields required. The tool used to be the one to reject it — ``exec`` raised
-``exec requires a non-empty command``, ``write_note`` answered ``Unknown mode
+``exec requires a non-empty command``, ``record_item`` answered ``Unknown mode
 ''`` — neither of which reads as "an argument is missing", so the model
 re-emitted the same empty call until the loop budget ran out.
 
@@ -38,10 +39,10 @@ from deeptutor.runtime.agentic.tool_dispatch import dispatch_tool_calls
 from deeptutor.runtime.stream_bus import StreamBus
 
 
-def _write_note_definition() -> ToolDefinition:
-    """``write_note``'s shape, reduced to what the guard reads."""
+def _record_item_definition() -> ToolDefinition:
+    """``record_item``'s shape, reduced to what the guard reads."""
     return ToolDefinition(
-        name="write_note",
+        name="record_item",
         description="Save or edit a notebook record.",
         parameters=[
             ToolParameter(name="mode", type="string", enum=["append", "edit"]),
@@ -52,12 +53,12 @@ def _write_note_definition() -> ToolDefinition:
 
 
 def test_empty_arguments_report_every_required_param() -> None:
-    missing = missing_required_args(_write_note_definition(), {})
+    missing = missing_required_args(_record_item_definition(), {})
     assert [arg.name for arg in missing] == ["mode", "notebook_id"]
 
 
 def test_optional_params_are_never_reported() -> None:
-    definition = _write_note_definition()
+    definition = _record_item_definition()
     missing = missing_required_args(definition, {"mode": "append", "notebook_id": "nb1"})
     assert missing == []
 
@@ -148,7 +149,7 @@ def test_server_injected_argument_counts_as_supplied() -> None:
     """The guard runs on the *prepared* kwargs, so anything the pipeline
     injects on the model's behalf satisfies the schema."""
     definition = ToolDefinition(
-        name="write_note",
+        name="record_item",
         description="",
         parameters=[ToolParameter(name="conversation_history", type="string")],
     )
@@ -302,7 +303,7 @@ def test_non_nullable_parameter_row_still_rejects_explicit_null() -> None:
     assert [
         arg.name
         for arg in missing_required_args(
-            _write_note_definition(), {"mode": "append", "notebook_id": None}
+            _record_item_definition(), {"mode": "append", "notebook_id": None}
         )
     ] == ["notebook_id"]
 
@@ -343,8 +344,8 @@ def test_schema_without_required_list_reports_nothing() -> None:
 
 
 def test_message_names_the_missing_args_and_their_accepted_values() -> None:
-    missing = missing_required_args(_write_note_definition(), {})
-    message = missing_args_message("write_note", missing)
+    missing = missing_required_args(_record_item_definition(), {})
+    message = missing_args_message("record_item", missing)
     assert "`mode`" in message and "`notebook_id`" in message
     # The enum is what turns "Unknown mode ''" into a one-round fix.
     assert "one of: append | edit" in message
@@ -359,7 +360,7 @@ class _WriteNote(BaseTool):
         self.calls: list[dict[str, Any]] = []
 
     def get_definition(self) -> ToolDefinition:
-        return _write_note_definition()
+        return _record_item_definition()
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         self.calls.append(kwargs)
@@ -373,7 +374,7 @@ class _Registry:
         self._tool = tool
 
     def get(self, name: str) -> BaseTool | None:
-        return self._tool if name == "write_note" else None
+        return self._tool if name == "record_item" else None
 
     async def execute(self, name: str, **kwargs: Any) -> ToolResult:
         kwargs.pop("event_sink", None)
@@ -422,7 +423,7 @@ def _call_states(events: list[StreamEvent]) -> list[str]:
 async def test_call_with_empty_arguments_never_reaches_the_tool() -> None:
     tool = _WriteNote()
     events = await _run_dispatch(
-        [{"id": "c1", "name": "write_note", "arguments": "{}"}],
+        [{"id": "c1", "name": "record_item", "arguments": "{}"}],
         _Registry(tool),
     )
 
@@ -444,7 +445,7 @@ async def test_call_with_empty_string_arg_names_blank_not_missing() -> None:
         [
             {
                 "id": "c1",
-                "name": "write_note",
+                "name": "record_item",
                 "arguments": json.dumps({"mode": "", "notebook_id": "nb1"}),
             }
         ],
@@ -466,7 +467,7 @@ async def test_well_formed_call_is_dispatched_untouched() -> None:
         [
             {
                 "id": "c1",
-                "name": "write_note",
+                "name": "record_item",
                 "arguments": json.dumps({"mode": "append", "notebook_id": "nb1"}),
             }
         ],
@@ -480,7 +481,7 @@ async def test_well_formed_call_is_dispatched_untouched() -> None:
 class _NullableWriteNote(_WriteNote):
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
-            name="write_note",
+            name="record_item",
             description="",
             raw_parameters={
                 "type": "object",
@@ -497,7 +498,7 @@ class _NullableWriteNote(_WriteNote):
 async def test_nullable_argument_is_dispatched_once_and_preserved() -> None:
     tool = _NullableWriteNote()
     events = await _run_dispatch(
-        [{"id": "c1", "name": "write_note", "arguments": '{"mode":"append","notebook_id":null}'}],
+        [{"id": "c1", "name": "record_item", "arguments": '{"mode":"append","notebook_id":null}'}],
         _Registry(tool),
     )
     assert [(call["mode"], call["notebook_id"]) for call in tool.calls] == [("append", None)]
@@ -508,7 +509,7 @@ async def test_nullable_argument_is_dispatched_once_and_preserved() -> None:
 async def test_runtime_injected_nullable_argument_counts_as_supplied() -> None:
     tool = _NullableWriteNote()
     events = await _run_dispatch(
-        [{"id": "c1", "name": "write_note", "arguments": '{"mode":"append"}'}],
+        [{"id": "c1", "name": "record_item", "arguments": '{"mode":"append"}'}],
         _Registry(tool),
         kwarg_augmenter=lambda _name, args, _context: {**args, "notebook_id": None},
     )

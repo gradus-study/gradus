@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Reviewed catalog artifact download and install handoff tests."""
 
 from __future__ import annotations
@@ -8,6 +9,8 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.no_account
 
 from deeptutor.plugins.distribution import (
     CatalogArtifactDownloader,

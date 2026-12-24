@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Read-only server folder navigation for the workspace picker."""
 
 from __future__ import annotations
@@ -5,7 +6,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from deeptutor.access.account import get_current_user
+
 from .models import WorkspaceError
+from .ownership import ForeignFolders, acting_account
 from .service import ContentWorkspaceService
 
 
@@ -17,10 +21,18 @@ def browse_folders(service: ContentWorkspaceService, path: str = "") -> dict:
         if configured
         else list(service._allowed_roots())
     )
+    # Names of other accounts' folders must not show up in a student's picker.
+    foreign = (
+        None
+        if get_current_user().is_admin
+        else ForeignFolders(service, acting_account(), fresh=True)
+    )
     roots = []
     for root in candidates:
         try:
             service._assert_allowed_root(root)
+            if foreign is not None and foreign.holds(root):
+                continue
             if root.is_dir() and os.access(root, os.R_OK | os.X_OK) and root not in roots:
                 roots.append(root)
         except (WorkspaceError, OSError):
@@ -41,6 +53,9 @@ def browse_folders(service: ContentWorkspaceService, path: str = "") -> dict:
     folders = []
     scanned = 0
     try:
+        if foreign is not None and foreign.holds(current):
+            # The answer for a folder that does not exist.
+            raise FileNotFoundError(current)
         with os.scandir(current) as entries:
             for entry in entries:
                 scanned += 1
@@ -55,6 +70,7 @@ def browse_folders(service: ContentWorkspaceService, path: str = "") -> dict:
                         and target != current
                         and target.is_relative_to(root)
                         and os.access(target, os.R_OK | os.X_OK)
+                        and not (foreign is not None and foreign.holds(target))
                     ):
                         folders.append({"name": entry.name, "path": str(target)})
                 except (OSError, RuntimeError):

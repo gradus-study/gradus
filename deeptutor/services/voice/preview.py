@@ -1,13 +1,19 @@
+# Modified by the Gradus project, 2026.
 """A transient TTS audition: explicit draft selection and no runtime writes."""
 
 from copy import deepcopy
+from typing import Callable
 
 from .adapters import get_tts_adapter
 from .audio import _parse_pcm_content_type, _pcm16_to_wav
 from .base import VoiceProviderError, VoiceProviderHTTPError, synthesize_with_timeout
 
+PREVIEW_FAILED = (
+    "Voice preview failed. Check the provider credentials, model, voice, language and format."
+)
 
-def preview_failure_message(error: VoiceProviderError) -> str:
+
+def preview_failure_message(error: VoiceProviderError, fallback: str = PREVIEW_FAILED) -> str:
     """Give an actionable diagnosis without echoing upstream text or secrets."""
     if error.public_message:
         return error.public_message
@@ -24,12 +30,17 @@ def preview_failure_message(error: VoiceProviderError) -> str:
             return "Speech quota or rate limit was reached. Check your balance and quota, or retry later."
         if error.status_code >= 500:
             return "The speech provider is temporarily unavailable. Try again later."
-    return (
-        "Voice preview failed. Check the provider credentials, model, voice, language and format."
-    )
+    return fallback
 
 
-async def synthesize_preview(catalog: dict, profile_id: str, model_id: str, text: str):
+async def synthesize_preview(
+    catalog: dict,
+    profile_id: str,
+    model_id: str,
+    text: str,
+    *,
+    on_usage: Callable[[str, str, int, str], None] | None = None,
+):
     from deeptutor.services.config.provider_runtime import resolve_tts_runtime_config
 
     text = text.strip()
@@ -55,4 +66,6 @@ async def synthesize_preview(catalog: dict, profile_id: str, model_id: str, text
     if pcm:
         audio = _pcm16_to_wav(audio, sample_rate=pcm[0], channels=pcm[1])
         content_type = "audio/wav"
+    if on_usage is not None:
+        on_usage(config.provider_name, config.model, len(text), "char")
     return audio, content_type

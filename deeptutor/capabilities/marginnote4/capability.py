@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """MarginNote 4 loop capability -- agentic retrieval over a synced MN4 library.
 
 Active whenever the user's selected knowledge base is a connected MarginNote 4
@@ -71,9 +72,9 @@ class MarginNoteCapability(KnowledgeCapability):
         return ""
 
 
-def _load_system_prompt(language: str) -> str:
-    lang = "zh" if language.lower().startswith("zh") else "en"
-    prompt = resources.files(__package__).joinpath("prompts", lang, "system.md")
+def _load_system_prompt(language: str = "en") -> str:
+    _ = language
+    prompt = resources.files(__package__).joinpath("prompts", "en", "system.md")
     return prompt.read_text(encoding="utf-8").strip()
 
 

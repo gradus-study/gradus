@@ -1,7 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Small runtime i18n helper for backend-facing user messages."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 
@@ -9,102 +13,108 @@ def _parse_language(language: str | None) -> str:
     raw = (language or "en").strip().lower()
     if raw.startswith("zh") or raw in {"cn", "chinese"}:
         return "zh"
-    if raw.startswith("pt") or raw in {"pt-br", "portuguese", "português"}:
-        return "pt"
-    if raw.startswith("fr") or raw in {"french", "francais", "français"}:
-        return "fr"
-    if raw.replace("_", "-").split("-", 1)[0] == "tr" or raw in {"turkish", "türkçe"}:
-        return "tr"
+    if raw.replace("_", "-").split("-", 1)[0] in {"ja", "jp", "japanese"}:
+        return "ja"
     return "en"
 
 
 _MESSAGES: dict[str, dict[str, str]] = {
-    "tr": {
-        "api.content_required": "İçerik gereklidir",
-        "api.invalid_channels_config": "Geçersiz kanal yapılandırması",
-        "api.partner_already_exists": "'{name}' adlı partner zaten var",
-        "api.partner_not_found": "Partner bulunamadı",
-        "api.partner_not_found_or_not_running": "Partner bulunamadı veya çalışmıyor",
-        "api.partner_not_running": "Partner çalışmıyor",
-        "api.partner_stopped_start_required": "Partner durdurulmuş. Sohbete başlamadan önce başlatın.",
-        "api.persona_already_exists": "Kişilik zaten var: {name}",
-        "api.persona_name_required": "Kişilik adı gereklidir",
-        "api.persona_not_found": "Kişilik bulunamadı: {name}",
-        "api.soul_already_exists": "'{name}' adlı kişilik zaten var",
-        "api.soul_content_empty": "Özel kişilik içeriği boş",
-        "api.soul_library_not_found": "'{name}' adlı kişilik kitaplıkta bulunamadı",
-        "api.soul_not_found": "Kişilik bulunamadı",
-        "api.tool_not_found": "'{name}' aracı bulunamadı",
-        "cli_apps.abi_mismatch": "{app!r} CLI uygulaması {installed} için kurulmuş, ancak bu çalışma zamanı {current} kullanıyor. Bir yöneticinin uygulamayı yeniden kurması gerekiyor.",
-        "cli_apps.args_required": "{tool} bir 'args' dizisi gerektirir — her öğede bir komut satırı argümanı olmalıdır.",
-        "cli_apps.entry_admin_only": "CLI uygulamalarını bir yönetici kurar; bu uygulamayı eklemesini yöneticinizden isteyin.",
-        "cli_apps.install_in_progress": "Bu uygulama zaten kuruluyor.",
-        "cli_apps.not_in_catalog": "Katalogda {id!r} adlı CLI uygulaması yok.",
-        "cli_apps.not_installed": "{app!r} CLI uygulaması artık bu dağıtımda kurulu değil.",
-        "cli_apps.still_running": "{app} hâlâ çalışıyor ({seconds} sn)",
-        "mcp.configure_command_or_url": "{name!r} sunucusu: bir komut (stdio) veya URL yapılandırın.",
-        "mcp.configure_before_testing": "Test etmeden önce bir komut (stdio) veya URL yapılandırın.",
-        "mcp.server_error": "{name!r} sunucusu: {error}",
-        "mcp.server_missing": "Listenizde {name!r} adlı sunucu yok.",
-        "mcp.not_oauth": "Bu sunucu OAuth kullanmıyor; bunun yerine kimlik bilgisi girin.",
-        "mcp.oauth_callback_incomplete": "Yetkilendirme yanıtı eksikti.",
-        "mcp.oauth_callback_unknown": "Bu yetkilendirmenin süresi dolmuş veya zaten tamamlanmış. Yeniden başlatın.",
-        "mcp.oauth_done": "Yetkilendirme tamamlandı. Bu sekmeyi kapatabilirsiniz.",
-        "mcp.oauth_failed": "Yetkilendirme başarısız oldu.",
-        "mcp.catalog_entry_missing": "Katalogda {id!r} adlı MCP hizmeti yok.",
-        "mcp.entry_admin_only": "Bu hizmet yerel bir komut olarak çalışır ve yalnızca bir yönetici tarafından eklenebilir.",
-        "mcp.tool_not_available": "Bu araç bu sohbette kullanılamıyor. Yalnızca prompt içinde listelenen araçlar çağrılabilir.",
-        "sandbox.command_blocked": "Hata: komut güvenlik denetimi tarafından engellendi (tehlikeli kalıp).",
-        "sandbox.disabled_for_account": "Hesabınız için kod çalıştırma devre dışı bırakılmış.",
-        "sandbox.no_backend": "Kullanılabilir sandbox arka ucu yok",
-    },
-    "pt": {
-        "api.content_required": "o conteúdo é obrigatório",
-        "api.invalid_channels_config": "Configuração de canais inválida",
-        "api.partner_already_exists": "O parceiro '{name}' já existe",
-        "api.partner_not_found": "Parceiro não encontrado",
-        "api.partner_not_found_or_not_running": "Parceiro não encontrado ou não está em execução",
-        "api.partner_not_running": "Parceiro não está em execução",
-        "api.partner_stopped_start_required": "O parceiro está parado. Inicie-o antes de conversar.",
-        "api.persona_already_exists": "A persona já existe: {name}",
-        "api.persona_name_required": "O nome da persona é obrigatório",
-        "api.persona_not_found": "Persona não encontrada: {name}",
-        "api.soul_already_exists": "A personalidade '{name}' já existe",
-        "api.soul_content_empty": "O conteúdo da personalidade personalizada está vazio",
-        "api.soul_library_not_found": "A personalidade '{name}' não foi encontrada na biblioteca",
-        "api.soul_not_found": "Personalidade não encontrada",
-        "api.tool_not_found": "Ferramenta '{name}' não encontrada",
-        "cli_apps.abi_mismatch": "O app de CLI {app!r} foi instalado para {installed}, mas este ambiente é {current}. Um administrador precisa reinstalá-lo.",
-        "cli_apps.args_required": "{tool} precisa de uma lista 'args' — um argumento de linha de comando por elemento.",
-        "cli_apps.entry_admin_only": "Os aplicativos de linha de comando são instalados por um administrador; peça ao seu administrador para adicionar este.",
-        "cli_apps.install_in_progress": "Esse app já está sendo instalado.",
-        "cli_apps.not_in_catalog": "Nenhum app de CLI chamado {id!r} no catálogo.",
-        "cli_apps.not_installed": "O app de CLI {app!r} não está mais instalado nesta implantação.",
-        "cli_apps.still_running": "{app} ainda está em execução ({seconds}s)",
-        "mcp.configure_command_or_url": "Servidor {name!r}: configure um comando (stdio) ou uma URL.",
-        "mcp.configure_before_testing": "Configure um comando (stdio) ou uma URL antes de testar.",
-        "mcp.server_error": "Servidor {name!r}: {error}",
-        "mcp.server_missing": "Nenhum servidor chamado {name!r} na sua lista.",
-        "mcp.not_oauth": "Este servidor não usa OAuth; forneça uma credencial.",
-        "mcp.oauth_callback_incomplete": "A resposta de autorização está incompleta.",
-        "mcp.oauth_callback_unknown": "Essa autorização expirou ou já foi concluída. Inicie-a novamente.",
-        "mcp.oauth_done": "Autorizado. Você pode fechar esta aba.",
-        "mcp.oauth_failed": "Falha na autorização.",
-        "mcp.catalog_entry_missing": "Nenhum serviço MCP chamado {id!r} no catálogo.",
-        "mcp.entry_admin_only": "Este serviço é executado como um comando local e só pode ser adicionado por um administrador.",
-        "mcp.tool_not_available": "Esta ferramenta não está disponível nesta conversa. Apenas as ferramentas listadas no prompt podem ser chamadas.",
-        "sandbox.command_blocked": "Erro: comando bloqueado pela proteção de segurança (padrão perigoso).",
-        "sandbox.disabled_for_account": "A execução de código está desativada para a sua conta.",
-        "sandbox.no_backend": "nenhum backend de ambiente isolado disponível",
+    "ja": {
+        "api.content_required": "内容は必須です",
+        "api.page_outdated": "ページが更新されました。再読み込みしてください。",
+        "api.conversation_busy": "この会話では回答を生成中です。終わってからもう一度お試しください。",
+        "api.conversation_changed": "この会話には別の画面で追加された内容があります。最新の内容を表示しましたので、確認してからもう一度お試しください。",
+        "api.connection_failed": "接続に失敗しました。もう一度お試しください。（番号：{reference}）",
+        "api.internal_error": "サーバーでエラーが発生しました。もう一度お試しください。（番号：{reference}）",
+        "api.invalid_channels_config": "チャンネル設定が無効です",
+        "api.persona_already_exists": "ペルソナは既に存在します：{name}",
+        "api.persona_name_required": "ペルソナ名は必須です",
+        "api.persona_not_found": "ペルソナが見つかりません：{name}",
+        "api.soul_already_exists": "Soul '{name}' は既に存在します",
+        "api.soul_content_empty": "カスタム soul の内容が空です",
+        "api.soul_library_not_found": "ライブラリに soul '{name}' が見つかりません",
+        "api.soul_not_found": "Soul が見つかりません",
+        "api.tool_not_found": "ツール '{name}' が見つかりません",
+        "api.turn_not_started": "回答を開始できませんでした。しばらくしてからもう一度お試しください。",
+        "api.upload_invalid": "ファイルを受け取れませんでした。もう一度追加してください。",
+        "api.upload_too_large": "ファイルが大きすぎます。この形式の上限は {limit} MB です。",
+        "api.upload_quota_exceeded": "未送信のファイルが上限（{limit} MB または 200 件）に達しました。送信するか削除してからもう一度お試しください。",
+        "api.upload_storage_full": "サーバーの空き容量が不足しています。しばらくしてからもう一度お試しください。",
+        "api.attachment_unavailable": "このファイルは使えなくなりました。もう一度追加してください。",
+        "api.attachment_size_exceeded": "1 件のメッセージに添付できる新しいファイルは合計 {limit} MB までです。",
+        "file.edit_failed": "{path} を変更できませんでした。もう一度お試しください。（番号：{reference}）",
+        "file.list_failed": "{path} の一覧を取得できませんでした。もう一度お試しください。（番号：{reference}）",
+        "file.not_found": "{path} が見つかりません。名前を確認するか、ファイルをもう一度追加してください。",
+        "file.outside": "この会話のワークスペース内のファイルだけを使えます。ファイルを会話に追加してからもう一度お試しください。",
+        "file.read_failed": "{path} を読み取れませんでした。もう一度お試しください。（番号：{reference}）",
+        "file.write_failed": "{path} を保存できませんでした。もう一度お試しください。（番号：{reference}）",
+        "lesson.empty": "解説サービスから回答が返りませんでした。もう一度お試しください。",
+        "lesson.interrupted": "解説が途中で中断されました。もう一度お試しください。",
+        "lesson.not_configured": "解説サービスを利用できません。管理者に連絡してください。",
+        "lesson.timeout": "解説の応答がタイムアウトしました。しばらくしてからもう一度お試しください。",
+        "lesson.unreachable": "解説サービスに接続できません。しばらくしてからもう一度お試しください。",
+        "mcp.call_failed": "外部ツール「{server}」の実行に失敗しました。もう一度お試しください。（番号：{reference}）",
+        "mcp.connection_lost": "外部ツール「{server}」との接続が切れました。もう一度試すか、設定で接続を確認してください。",
+        "mcp.not_connected": "外部ツール「{server}」に接続されていません。設定で接続を確認してください。",
+        "mcp.call_cancelled": "外部ツール「{server}」の実行が中断されました。もう一度お試しください。",
+        "mcp.call_disabled": "外部ツール「{server}」のこの機能は無効になっています。必要な場合は設定を確認してください。",
+        "mcp.call_timeout": "外部ツール「{server}」の応答がタイムアウトしました。しばらくしてからもう一度お試しください。",
+        "mcp.configure_command_or_url": "サーバー {name!r}：コマンド（stdio）か URL を設定してください。",
+        "mcp.configure_before_testing": "テスト前にコマンド（stdio）か URL を設定してください。",
+        "mcp.server_error": "サーバー {name!r}：{error}",
+        "mcp.server_missing": "リストにサーバー {name!r} がありません。",
+        "mcp.not_oauth": "このサーバーは OAuth を使用しません。認証情報を入力してください。",
+        "mcp.oauth_callback_incomplete": "認証応答が不完全です。",
+        "mcp.oauth_callback_unknown": "この認証は期限切れか完了済みです。やり直してください。",
+        "mcp.oauth_done": "認証が完了しました。このタブを閉じてください。",
+        "mcp.oauth_failed": "認証に失敗しました。",
+        "mcp.catalog_entry_missing": "カタログに MCP サービス {id!r} がありません。",
+        "mcp.entry_admin_only": "このサービスはローカルコマンドで実行され、管理者のみ追加できます。",
+        "mcp.tool_not_available": (
+            "このツールは現在の会話では使用できません。"
+            "プロンプトに記載されたツールのみ呼び出せます。"
+        ),
+        "model.not_configured": "利用できるモデルがまだ設定されていません。管理者に連絡してください。",
+        "model.auth": "モデルサービスにアクセスを拒否されました。別のモデルを選ぶか、管理者に連絡してください。",
+        "model.quota": "モデルサービスの利用枠を使い切りました。別のモデルを選ぶか、管理者に連絡してください。",
+        "model.rate_limited": "モデルサービスがリクエストを制限しています。しばらくしてからもう一度お試しください。",
+        "model.timeout": "応答がタイムアウトしました。しばらくしてからもう一度お試しください。",
+        "model.not_found": "このモデルは利用できません。別のモデルを選ぶか、管理者に連絡してください。",
+        "model.too_long": "内容がモデルで処理できる長さを超えています。短くするか、新しい会話でもう一度お試しください。",
+        "model.filtered": "内容がモデルサービスの審査を通りませんでした。修正してからもう一度お試しください。",
+        "model.unavailable": "モデルサービスに接続できません。もう一度お試しください。",
+        "model.interrupted": "モデルサービスが今回の回答を中断しました。もう一度お試しください。",
+        "model.other": "モデルサービスがエラーを返しました。もう一度試すか、別のモデルを選んでください。（番号：{reference}）",
+        "tool.github_failed": "GitHub から情報を取得できませんでした。リポジトリ名や番号を確認するか、しばらくしてからもう一度お試しください。",
+        "tool.library_needs_reindex": "この資料は索引を作り直すまで検索できません。ナレッジベースで索引を再作成してください。",
+        "tool.library_search_failed": "資料を検索できませんでした。もう一度お試しください。（番号：{reference}）",
+        "tool.library_failed": "接続中のライブラリ「{library}」の操作に失敗しました。もう一度お試しください。（番号：{reference}）",
+        "tool.library_limited": "ライブラリ「{library}」がリクエストを制限しています。しばらくしてからもう一度お試しください。",
+        "tool.library_rejected": "ライブラリ「{library}」にアクセスを拒否されました。ナレッジベースで認証情報を確認してください。",
+        "tool.question_bank_failed": "問題集の操作に失敗しました。もう一度お試しください。（番号：{reference}）",
+        "tool.research_failed": "論文またはコードの資料を取得できませんでした。しばらくしてからもう一度お試しください。（番号：{reference}）",
+        "tool.setting_failed": "設定を保存できませんでした。もう一度お試しください。（番号：{reference}）",
+        "tool.source_page_failed": "資料のページや図を開けませんでした。もう一度試すか、別のページを指定してください。（番号：{reference}）",
+        "tool.failed": "{tool} 実行に失敗しました（番号：{reference}）",
+        "tool.timeout": "{tool} タイムアウトしました",
+        "turn.academic_rounds_spent": "今回の作業はステップ数の上限に達しました。終わっていない部分があれば、「続けて」と送ってください。",
+        "turn.academic_time_limit": "今回の作業は時間の上限に達したため、途中で止まりました。もう一度お試しください。",
+        "turn.failed": "今回の回答は完了しませんでした。もう一度お試しください。",
+        "turn.step_failed": "このステップは完了しませんでした。",
+        "sandbox.quota": "コードの実行が多すぎます。しばらくしてからもう一度お試しください。",
+        "sandbox.unavailable": "コードを実行できませんでした。しばらくしてからもう一度お試しください。",
+        "sandbox.command_blocked": "エラー：危険なパターンのためコマンドをブロックしました。",
+        "sandbox.disabled_for_account": "このアカウントではコードの実行が無効です。",
+        "sandbox.no_backend": "利用可能なサンドボックスバックエンドがありません",
     },
     "en": {
         "api.content_required": "content is required",
+        "api.page_outdated": "This page has been updated. Please refresh.",
+        "api.conversation_busy": "This conversation is still generating an answer. Please try again when it finishes.",
+        "api.conversation_changed": "This conversation was changed on another page. It now shows the latest messages. Please check them before trying again.",
+        "api.connection_failed": "The connection failed. Please try again. (Reference: {reference})",
+        "api.internal_error": "Something went wrong on the server. Please try again. (Reference: {reference})",
         "api.invalid_channels_config": "Invalid channels config",
-        "api.partner_already_exists": "Partner '{name}' already exists",
-        "api.partner_not_found": "Partner not found",
-        "api.partner_not_found_or_not_running": "Partner not found or not running",
-        "api.partner_not_running": "Partner not running",
-        "api.partner_stopped_start_required": "Partner is stopped. Start it before chatting.",
         "api.persona_already_exists": "Persona already exists: {name}",
         "api.persona_name_required": "Persona name is required",
         "api.persona_not_found": "Persona not found: {name}",
@@ -113,22 +123,30 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "api.soul_library_not_found": "Soul '{name}' not found in library",
         "api.soul_not_found": "Soul not found",
         "api.tool_not_found": "Tool '{name}' not found",
-        "cli_apps.abi_mismatch": (
-            "The CLI app {app!r} was installed for {installed} but this runtime is "
-            "{current}. An administrator needs to reinstall it."
-        ),
-        "cli_apps.args_required": (
-            "{tool} needs an 'args' array — one command-line argument per element."
-        ),
-        "cli_apps.entry_admin_only": (
-            "CLI apps are installed by an administrator; ask yours to add this one."
-        ),
-        "cli_apps.install_in_progress": "That app is already being installed.",
-        "cli_apps.not_in_catalog": "No CLI app named {id!r} in the catalog.",
-        "cli_apps.not_installed": (
-            "The CLI app {app!r} is not installed on this deployment any more."
-        ),
-        "cli_apps.still_running": "{app} is still running ({seconds}s)",
+        "api.turn_not_started": "The answer could not be started. Please try again in a moment.",
+        "api.upload_invalid": "The file did not arrive complete. Please add it again.",
+        "api.upload_too_large": "The file is too large. The limit for this format is {limit} MB.",
+        "api.upload_quota_exceeded": "You have too many files that are not sent yet (at most {limit} MB or 200 files). Send or remove some, then try again.",
+        "api.upload_storage_full": "The server has no room for this file. Please try again later.",
+        "api.attachment_unavailable": "These files can no longer be used. Please add them again.",
+        "api.attachment_size_exceeded": "The new files of one message can be {limit} MB together.",
+        "file.edit_failed": "{path} could not be changed. Please try again. (Reference: {reference})",
+        "file.list_failed": "The contents of {path} could not be listed. Please try again. (Reference: {reference})",
+        "file.not_found": "{path} was not found. Please check the name or add the file again.",
+        "file.outside": "Only files in this conversation's workspace can be used. Please add the file to the conversation and try again.",
+        "file.read_failed": "{path} could not be read. Please try again. (Reference: {reference})",
+        "file.write_failed": "{path} could not be saved. Please try again. (Reference: {reference})",
+        "lesson.empty": "The lesson service returned no answer. Please try again.",
+        "lesson.interrupted": "The explanation was interrupted. Please try again.",
+        "lesson.not_configured": "The lesson service is not available. Please contact an administrator.",
+        "lesson.timeout": "The explanation took too long. Please try again later.",
+        "lesson.unreachable": "Unable to reach the lesson service. Please try again later.",
+        "mcp.call_failed": "The external tool {server} failed. Please try again. (Reference: {reference})",
+        "mcp.connection_lost": "The connection to the external tool {server} was lost. Please try again, or check it in Settings.",
+        "mcp.not_connected": "The external tool {server} is not connected. Please check it in Settings.",
+        "mcp.call_cancelled": "The call to the external tool {server} was interrupted. Please try again.",
+        "mcp.call_disabled": "This function of the external tool {server} is turned off. Please check it in Settings if you need it.",
+        "mcp.call_timeout": "The external tool {server} took too long to respond. Please try again later.",
         "mcp.configure_command_or_url": "Server {name!r}: configure either a command (stdio) or a url.",
         "mcp.configure_before_testing": "Configure either a command (stdio) or a url before testing.",
         "mcp.server_error": "Server {name!r}: {error}",
@@ -146,18 +164,47 @@ _MESSAGES: dict[str, dict[str, str]] = {
             "This tool is not available in this conversation. "
             "Only the tools listed in the prompt can be called."
         ),
+        "model.not_configured": "No usable model has been set up. Please contact an administrator.",
+        "model.auth": "The model provider refused access. Please choose another model or contact an administrator.",
+        "model.quota": "The model provider's quota is used up. Please choose another model or contact an administrator.",
+        "model.rate_limited": "The model provider is limiting requests. Please try again later.",
+        "model.timeout": "The response timed out. Please try again later.",
+        "model.not_found": "This model is not available. Please choose another model or contact an administrator.",
+        "model.too_long": "The content is longer than the model can handle. Please shorten it, or start a new conversation and try again.",
+        "model.filtered": "The content did not pass the model provider's review. Please change it and try again.",
+        "model.unavailable": "Unable to reach the model provider. Please retry.",
+        "model.interrupted": "The model provider interrupted this response. Please retry.",
+        "model.other": "The model provider returned an error. Please retry or choose another model. (Reference: {reference})",
+        "tool.github_failed": "GitHub could not be read. Please check the repository or number, or try again later.",
+        "tool.library_needs_reindex": "This material cannot be searched until its index is rebuilt. Please rebuild it under Knowledge.",
+        "tool.library_search_failed": "The material could not be searched. Please try again. (Reference: {reference})",
+        "tool.library_failed": "The connected library {library} could not complete this. Please try again. (Reference: {reference})",
+        "tool.library_limited": "The library {library} is limiting requests. Please try again later.",
+        "tool.library_rejected": "The library {library} refused access. Please check its credentials under Knowledge.",
+        "tool.question_bank_failed": "The question bank could not complete this. Please try again. (Reference: {reference})",
+        "tool.research_failed": "The paper or code could not be retrieved. Please try again later. (Reference: {reference})",
+        "tool.setting_failed": "The setting could not be saved. Please try again. (Reference: {reference})",
+        "tool.source_page_failed": "This page or figure of the material could not be opened. Please try again or name another page. (Reference: {reference})",
+        "tool.failed": "{tool} failed (Reference: {reference})",
+        "tool.timeout": "{tool} timed out",
+        "turn.academic_rounds_spent": 'This turn reached its step limit. If something is still open, reply "continue".',
+        "turn.academic_time_limit": "This turn reached its time limit and stopped before it was finished. Please try again.",
+        "turn.failed": "This answer was not completed. Please try again.",
+        "turn.step_failed": "This step was not completed.",
+        "sandbox.quota": "Code is being run too often. Please try again in a moment.",
+        "sandbox.unavailable": "The code could not be run. Please try again later.",
         "sandbox.command_blocked": "Error: command blocked by safety guard (dangerous pattern).",
         "sandbox.disabled_for_account": "Code execution is disabled for your account.",
         "sandbox.no_backend": "no sandbox backend available",
     },
     "zh": {
         "api.content_required": "content 不能为空",
+        "api.page_outdated": "页面已更新，请刷新",
+        "api.conversation_busy": "这个对话正在生成回答，请等它完成后再试",
+        "api.conversation_changed": "这个对话在别的页面上有了更新，已为你显示最新内容，请看过后再操作",
+        "api.connection_failed": "连接失败，请重试。（编号：{reference}）",
+        "api.internal_error": "服务器出错了，请重试。（编号：{reference}）",
         "api.invalid_channels_config": "渠道配置无效",
-        "api.partner_already_exists": "伙伴 '{name}' 已存在",
-        "api.partner_not_found": "未找到伙伴",
-        "api.partner_not_found_or_not_running": "未找到伙伴或伙伴未运行",
-        "api.partner_not_running": "伙伴未运行",
-        "api.partner_stopped_start_required": "伙伴已停止。请先启动后再聊天。",
         "api.persona_already_exists": "Persona 已存在：{name}",
         "api.persona_name_required": "Persona 名称不能为空",
         "api.persona_not_found": "未找到 Persona：{name}",
@@ -166,15 +213,30 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "api.soul_library_not_found": "素材库中未找到 soul '{name}'",
         "api.soul_not_found": "未找到 soul",
         "api.tool_not_found": "未找到工具 '{name}'",
-        "cli_apps.abi_mismatch": (
-            "CLI 应用 {app!r} 是为 {installed} 安装的，当前运行环境是 {current}，需要管理员重新安装。"
-        ),
-        "cli_apps.args_required": "{tool} 需要 args 数组：每个命令行参数占一个元素。",
-        "cli_apps.entry_admin_only": "CLI 应用由管理员安装，请联系管理员添加。",
-        "cli_apps.install_in_progress": "该应用正在安装中。",
-        "cli_apps.not_in_catalog": "目录中没有名为 {id!r} 的 CLI 应用。",
-        "cli_apps.not_installed": "CLI 应用 {app!r} 已不在本部署中。",
-        "cli_apps.still_running": "{app} 仍在运行（已 {seconds} 秒）",
+        "api.turn_not_started": "这次没能开始回答，请稍后再试一次。",
+        "api.upload_invalid": "文件没有完整收到，请重新添加。",
+        "api.upload_too_large": "文件太大，这种格式最大 {limit} MB。",
+        "api.upload_quota_exceeded": "还没发送的文件太多了（最多 {limit} MB 或 200 个），请先发送或移除一些再试。",
+        "api.upload_storage_full": "服务器空间不足，暂时收不下这个文件，请稍后再试。",
+        "api.attachment_unavailable": "有文件已经不能用了，请重新添加。",
+        "api.attachment_size_exceeded": "一条消息里新添加的文件合计最多 {limit} MB。",
+        "file.edit_failed": "没能修改 {path}，请重试。（编号：{reference}）",
+        "file.list_failed": "没能列出 {path} 里的内容，请重试。（编号：{reference}）",
+        "file.not_found": "没有找到 {path}，请确认名称，或重新添加这个文件。",
+        "file.outside": "只能使用这次对话工作区里的文件，请先把文件添加到对话再试。",
+        "file.read_failed": "没能读取 {path}，请重试。（编号：{reference}）",
+        "file.write_failed": "没能保存 {path}，请重试。（编号：{reference}）",
+        "lesson.empty": "讲解服务没有返回内容，请重试。",
+        "lesson.interrupted": "讲解中断了，请重试。",
+        "lesson.not_configured": "讲解服务暂时不能用，请联系管理员。",
+        "lesson.timeout": "讲解等待超时，请稍后重试。",
+        "lesson.unreachable": "无法连接讲解服务，请稍后重试。",
+        "mcp.call_failed": "外部工具 {server} 运行失败，请重试。（编号：{reference}）",
+        "mcp.connection_lost": "和外部工具 {server} 的连接断开了，请重试，或到设置里检查连接。",
+        "mcp.not_connected": "外部工具 {server} 没有连接，请到设置里检查。",
+        "mcp.call_cancelled": "外部工具 {server} 的运行被中断，请重试。",
+        "mcp.call_disabled": "外部工具 {server} 的这项功能已关闭，需要时请到设置里检查。",
+        "mcp.call_timeout": "外部工具 {server} 响应超时，请稍后重试。",
         "mcp.configure_command_or_url": "服务器 {name!r}：请配置 command（stdio）或 url。",
         "mcp.configure_before_testing": "测试前请先配置 command（stdio）或 url。",
         "mcp.server_error": "服务器 {name!r}：{error}",
@@ -187,79 +249,63 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "mcp.catalog_entry_missing": "目录中没有名为 {id!r} 的 MCP 服务。",
         "mcp.entry_admin_only": "该服务以本地命令方式运行，只能由管理员添加。",
         "mcp.tool_not_available": "该工具在本次对话中不可用，只能调用提示中列出的工具。",
+        "model.not_configured": "还没有配置好可用的模型，请联系管理员。",
+        "model.auth": "模型服务拒绝了访问，请换一个模型，或联系管理员。",
+        "model.quota": "模型服务的额度已用完，请换一个模型，或联系管理员。",
+        "model.rate_limited": "模型服务正在限制请求频率，请稍后重试。",
+        "model.timeout": "响应超时，请稍后重试。",
+        "model.not_found": "当前模型不可用，请换一个模型，或联系管理员。",
+        "model.too_long": "内容超出了模型能处理的长度，请缩短内容，或新建对话后重试。",
+        "model.filtered": "内容未通过模型服务的审核，请修改后再试。",
+        "model.unavailable": "无法连接模型服务，请重试。",
+        "model.interrupted": "模型服务中断了本次回答，请重试。",
+        "model.other": "模型服务返回了错误，请重试，或换一个模型。（编号：{reference}）",
+        "tool.github_failed": "没能从 GitHub 读到内容，请核对仓库名或编号，或稍后重试。",
+        "tool.library_needs_reindex": "这份资料要重新建立索引才能检索，请到知识库里重建索引。",
+        "tool.library_search_failed": "没能检索这份资料，请重试。（编号：{reference}）",
+        "tool.library_failed": "已连接的资料库 {library} 没能完成这次操作，请重试。（编号：{reference}）",
+        "tool.library_limited": "资料库 {library} 正在限制请求频率，请稍后重试。",
+        "tool.library_rejected": "资料库 {library} 拒绝了访问，请到知识库里检查它的凭据。",
+        "tool.question_bank_failed": "题库没能完成这次操作，请重试。（编号：{reference}）",
+        "tool.research_failed": "没能取到论文或代码资料，请稍后重试。（编号：{reference}）",
+        "tool.setting_failed": "设置没能保存，请重试。（编号：{reference}）",
+        "tool.source_page_failed": "没能打开资料里的这一页或这张图，请重试，或换一页。（编号：{reference}）",
+        "tool.failed": "{tool} 运行失败（编号：{reference}）",
+        "tool.timeout": "{tool} 运行超时",
+        "turn.academic_rounds_spent": "这一轮能用的步数已经用完。如果还有没办完的，回复“继续”就行。",
+        "turn.academic_time_limit": "这一轮用时到了上限，没有办完就停了，请重试。",
+        "turn.failed": "这次回答没有完成，请重试。",
+        "turn.step_failed": "这一步没有完成。",
+        "sandbox.quota": "代码运行得太频繁，请稍后再试。",
+        "sandbox.unavailable": "代码没能运行，请稍后重试。",
         "sandbox.command_blocked": "错误：命令被安全防护拦截（匹配危险模式）。",
         "sandbox.disabled_for_account": "你的账号已禁用代码执行。",
         "sandbox.no_backend": "没有可用的沙箱后端",
     },
-    "fr": {
-        "api.content_required": "le contenu est requis",
-        "api.invalid_channels_config": "Configuration des canaux invalide",
-        "api.partner_already_exists": "Le partenaire « {name} » existe déjà",
-        "api.partner_not_found": "Partenaire introuvable",
-        "api.partner_not_found_or_not_running": "Partenaire introuvable ou non démarré",
-        "api.partner_not_running": "Le partenaire n’est pas démarré",
-        "api.partner_stopped_start_required": (
-            "Le partenaire est arrêté. Démarrez-le avant de discuter."
-        ),
-        "api.persona_already_exists": "Le persona existe déjà : {name}",
-        "api.persona_name_required": "Le nom du persona est requis",
-        "api.persona_not_found": "Persona introuvable : {name}",
-        "api.soul_already_exists": "Le soul « {name} » existe déjà",
-        "api.soul_content_empty": "Le contenu personnalisé du soul est vide",
-        "api.soul_library_not_found": "Soul « {name} » introuvable dans la bibliothèque",
-        "api.soul_not_found": "Soul introuvable",
-        "api.tool_not_found": "Outil « {name} » introuvable",
-        "cli_apps.abi_mismatch": (
-            "L’application CLI {app!r} a été installée pour {installed}, mais ce runtime "
-            "est {current}. Un administrateur doit la réinstaller."
-        ),
-        "cli_apps.args_required": (
-            "{tool} nécessite un tableau « args » — un argument de ligne de commande par élément."
-        ),
-        "cli_apps.entry_admin_only": (
-            "Les applications CLI sont installées par un administrateur ; "
-            "demandez-lui d’ajouter celle-ci."
-        ),
-        "cli_apps.install_in_progress": "Cette application est déjà en cours d’installation.",
-        "cli_apps.not_in_catalog": "Aucune application CLI nommée {id!r} dans le catalogue.",
-        "cli_apps.not_installed": (
-            "L’application CLI {app!r} n’est plus installée sur ce déploiement."
-        ),
-        "cli_apps.still_running": "{app} est toujours en cours d’exécution ({seconds} s)",
-        "mcp.configure_command_or_url": (
-            "Serveur {name!r} : configurez soit une command (stdio), soit une url."
-        ),
-        "mcp.configure_before_testing": (
-            "Configurez une command (stdio) ou une url avant de tester."
-        ),
-        "mcp.server_error": "Serveur {name!r} : {error}",
-        "mcp.server_missing": "Aucun serveur nommé {name!r} dans votre liste.",
-        "mcp.not_oauth": ("Ce serveur n’utilise pas OAuth ; fournissez-lui plutôt un identifiant."),
-        "mcp.oauth_callback_incomplete": "La réponse d’autorisation est incomplète.",
-        "mcp.oauth_callback_unknown": (
-            "Cette autorisation a expiré ou est déjà terminée. Recommencez."
-        ),
-        "mcp.oauth_done": "Autorisé. Vous pouvez fermer cet onglet.",
-        "mcp.oauth_failed": "L’autorisation a échoué.",
-        "mcp.catalog_entry_missing": "Aucun service MCP nommé {id!r} dans le catalogue.",
-        "mcp.entry_admin_only": (
-            "Ce service s’exécute comme commande locale et ne peut être ajouté que "
-            "par un administrateur."
-        ),
-        "mcp.tool_not_available": (
-            "Cet outil n’est pas disponible dans cette conversation. Seuls les outils "
-            "listés dans l’invite peuvent être appelés."
-        ),
-        "sandbox.command_blocked": (
-            "Erreur : commande bloquée par le garde-fou de sécurité (motif dangereux)."
-        ),
-        "sandbox.disabled_for_account": "L’exécution de code est désactivée pour votre compte.",
-        "sandbox.no_backend": "aucun backend de bac à sable disponible",
-    },
 }
 
 
+#: The language of the conversation being answered; it can differ from the interface's.
+_TURN_LANGUAGE: ContextVar[str | None] = ContextVar("turn_language", default=None)
+
+
+@contextmanager
+def turn_language(language: str | None) -> Iterator[None]:
+    """Write the notices of this task in ``language``; None keeps the current choice."""
+    if not language:
+        yield
+        return
+    token = _TURN_LANGUAGE.set(language)
+    try:
+        yield
+    finally:
+        _TURN_LANGUAGE.reset(token)
+
+
 def current_language(default: str = "en") -> str:
+    """The conversation's language while one is being answered, else the interface's."""
+    if language := _TURN_LANGUAGE.get():
+        return _parse_language(language)
     try:
         from deeptutor.services.settings.interface_settings import get_ui_language
 
@@ -279,4 +325,10 @@ def t(key: str, default: str = "", *, language: str | None = None, **kwargs: Any
     return text
 
 
-__all__ = ["current_language", "t"]
+def messages() -> Iterator[tuple[str, str]]:
+    """Every key with its text, once for each language."""
+    for texts in _MESSAGES.values():
+        yield from texts.items()
+
+
+__all__ = ["current_language", "messages", "t", "turn_language"]

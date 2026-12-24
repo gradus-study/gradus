@@ -1,9 +1,12 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+pytestmark = pytest.mark.no_account
 
 from deeptutor.api import run_server
 
@@ -18,11 +21,12 @@ def uvicorn_kwargs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str,
 
     from deeptutor import logging as deeptutor_logging
     from deeptutor.runtime import mode
-    from deeptutor.services import setup
+    from deeptutor.services import config, setup
 
     monkeypatch.setattr(deeptutor_logging, "configure_logging", lambda: None)
     monkeypatch.setattr(mode, "set_mode", lambda _mode: None)
     monkeypatch.setattr(setup, "get_backend_port", lambda _root: 8001)
+    monkeypatch.setattr(config, "load_system_settings", lambda: {"backend_workers": 1})
     return captured
 
 
@@ -44,6 +48,12 @@ def test_run_server_preserves_actual_proxy_peer(
     run_server.main()
 
     assert uvicorn_kwargs["proxy_headers"] is False
+
+
+def test_a_websocket_message_has_no_room_for_attached_files(uvicorn_kwargs: dict[str, Any]) -> None:
+    run_server.main()
+
+    assert uvicorn_kwargs["ws_max_size"] == 16 * 1024 * 1024
 
 
 def test_run_server_reload_remains_available_for_development(

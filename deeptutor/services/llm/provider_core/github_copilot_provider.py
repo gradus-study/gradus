@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """GitHub Copilot provider backed by a persisted GitHub device login."""
 
 from __future__ import annotations
@@ -60,7 +61,7 @@ class GitHubCopilotProvider(OpenAICompatProvider):
         if stored is None:
             raise RuntimeError(
                 "GitHub Copilot is not logged in for this owner. "
-                "Run: deeptutor provider login github-copilot"
+                "Ask your Gradus administrator to configure GitHub Copilot access for this account"
             )
         access = await exchange_copilot_token(stored.access)
         models = await fetch_github_copilot_models(access)

@@ -1,8 +1,11 @@
+# Modified by the Gradus project, 2026.
 """One resolution order for skill manifests and on-demand reads."""
 
 from __future__ import annotations
 
 from contextvars import ContextVar
+from pathlib import Path
+from typing import Iterator
 
 from deeptutor.services.skill.service import (
     SkillNotFoundError,
@@ -21,9 +24,23 @@ def workspace_skill_service(workspace_id: str) -> SkillService:
     return SkillService(root=binding.root / "skills", builtin_root=None)
 
 
+def skill_metadata_sources(
+    *, account_root: Path, admin_root: Path, workspace_root: Path | None = None
+) -> Iterator[tuple[SkillService, str]]:
+    """Yield metadata sources in runtime order without assignment filtering."""
+    from deeptutor.services.skill.service import BUILTIN_SKILLS_ROOT
+
+    if workspace_root is not None:
+        yield SkillService(root=workspace_root / "skills", builtin_root=None), "workspace"
+    yield SkillService(root=account_root / "skills", builtin_root=None), "account"
+    if admin_root != account_root:
+        yield SkillService(root=admin_root / "skills", builtin_root=None), "admin"
+    yield SkillService(root=BUILTIN_SKILLS_ROOT, builtin_root=None), "builtin"
+
+
 def skill_sources(*, workspace_id: str = ""):
-    from deeptutor.multi_user.context import get_current_user
-    from deeptutor.multi_user.skill_access import assigned_skill_ids
+    from deeptutor.access.account import get_current_user
+    from deeptutor.access.skills import assigned_skill_ids
 
     if workspace_id:
         yield workspace_skill_service(workspace_id), None, "workspace"

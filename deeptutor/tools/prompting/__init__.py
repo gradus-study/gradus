@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Prompt hint loading and rendering helpers for tools."""
 
 from __future__ import annotations
@@ -18,7 +19,6 @@ _GUIDELINE_HEADER = {
         "**Autonomously decide which tool to use** based on the current sub-goal "
         "and the evidence gathered so far. Consider all available options:"
     ),
-    "zh": ("**根据当前子目标和已收集的证据，自主决定使用哪个工具**。请综合考虑所有可用选项："),
 }
 
 _PHASE_LABELS = {
@@ -29,25 +29,14 @@ _PHASE_LABELS = {
         "verification": "Phase 4: Verification",
         "other": "Other Tools",
     },
-    "zh": {
-        "exploration": "阶段 1：基础探索",
-        "expansion": "阶段 2：扩展补充",
-        "synthesis": "阶段 3：综合推理",
-        "verification": "阶段 4：验证核查",
-        "other": "其他工具",
-    },
 }
 
 _PHASE_ORDER = ["exploration", "expansion", "synthesis", "verification", "other"]
 
 
 def _normalize_language(language: str) -> str:
-    normalized = language.lower()
-    if normalized.startswith("zh"):
-        return "zh"
-    if normalized.startswith("en"):
-        return "en"
-    return normalized
+    _ = language
+    return "en"
 
 
 @lru_cache(maxsize=256)
@@ -62,16 +51,10 @@ def _read_hint_data(path: Path, mtime_ns: int, size: int) -> dict[str, Any]:
 
 
 def load_prompt_hints(tool_name: str, language: str = "en") -> ToolPromptHints:
-    """Load per-tool prompt hints from YAML with zh/en fallback."""
-    normalized_language = _normalize_language(language)
-    base_dir = Path(__file__).parent / "hints"
-    candidates = [base_dir / normalized_language / f"{tool_name}.yaml"]
-    if normalized_language != "en":
-        candidates.append(base_dir / "en" / f"{tool_name}.yaml")
-
-    for path in candidates:
-        if not path.is_file():
-            continue
+    """Load per-tool prompt hints from English YAML."""
+    _ = language
+    path = Path(__file__).parent / "hints" / "en" / f"{tool_name}.yaml"
+    if path.is_file():
         revision = path.stat()
         data = _read_hint_data(path, revision.st_mtime_ns, revision.st_size)
         aliases = [
@@ -119,8 +102,8 @@ class ToolPromptComposer:
         Tools without a ``short_description`` are skipped entirely so the
         block never carries empty bullets.
         """
-        when_label = "When to use" if self.language != "zh" else "适用场景"
-        input_label = "Input" if self.language != "zh" else "参数格式"
+        when_label = "When to use"
+        input_label = "Input"
         blocks: list[str] = []
         for name, hint in hints:
             if not hint.short_description:

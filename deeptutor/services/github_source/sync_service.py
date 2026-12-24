@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Background service that periodically syncs GitHub sources into KBs."""
 
 from __future__ import annotations
@@ -5,8 +6,11 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from deeptutor.multi_user.context import reset_current_user, set_current_user
-from deeptutor.multi_user.paths import local_admin_user
+from deeptutor.access.account import (
+    reset_current_user,
+    resolve_user,
+    set_current_user,
+)
 from deeptutor.services.base_sync import BaseSourceSyncService, default_base_dir, is_stale
 from deeptutor.services.github_source.sync import SYNC_INTERVAL_HOURS, redact_sync_error
 
@@ -22,44 +26,55 @@ class GitHubSourceSyncService(BaseSourceSyncService):
                 raise ValueError("A custom GitHub sync base_dir requires an explicit owner.")
         super().__init__(base_dir=base_dir, check_interval_s=check_interval_s)
         self._client = client
-        self._owner = owner or local_admin_user()
+        self._owner = resolve_user(owner.id) if owner is not None else None
 
     @property
     def task_name(self) -> str:
         return "github-source-sync"
 
     async def _sync_one_cycle(self) -> None:
+        if self._owner is None:
+            from deeptutor.access.account import account_context, registered_users
+
+            for user in registered_users():
+                with account_context(user.id):
+                    await self._sync_current_account()
+            return
+
+        token = set_current_user(resolve_user(self._owner.id))
+        try:
+            await self._sync_current_account()
+        finally:
+            reset_current_user(token)
+
+    async def _sync_current_account(self) -> None:
         from deeptutor.knowledge.manager import KnowledgeBaseManager
         from deeptutor.services.github_source.sync import sync_source
 
-        token = set_current_user(self._owner)
-        try:
-            base_dir = self.effective_base_dir
-            manager = KnowledgeBaseManager(base_dir=base_dir)
+        base_dir = self.effective_base_dir
+        manager = KnowledgeBaseManager(base_dir=base_dir)
 
-            all_sources = manager.get_all_github_sources()
-            for kb_name, source in all_sources:
-                if not source.get("enabled", True):
-                    continue
-                if not is_stale(source, stale_hours=SYNC_INTERVAL_HOURS):
-                    continue
-                sid = source.get("id", "?")
-                try:
-                    await sync_source(
-                        kb_name=kb_name,
-                        source=source,
-                        base_dir=base_dir,
-                        client=self._client,
-                    )
-                except Exception as exc:
-                    manager.update_github_source_state(
-                        kb_name=kb_name,
-                        source_id=sid,
-                        last_sync_status="error",
-                        last_sync_error=redact_sync_error(exc),
-                    )
-        finally:
-            reset_current_user(token)
+        all_sources = manager.get_all_github_sources()
+        for kb_name, source in all_sources:
+            if not source.get("enabled", True):
+                continue
+            if not is_stale(source, stale_hours=SYNC_INTERVAL_HOURS):
+                continue
+            sid = source.get("id", "?")
+            try:
+                await sync_source(
+                    kb_name=kb_name,
+                    source=source,
+                    base_dir=base_dir,
+                    client=self._client,
+                )
+            except Exception as exc:
+                manager.update_github_source_state(
+                    kb_name=kb_name,
+                    source_id=sid,
+                    last_sync_status="error",
+                    last_sync_error=redact_sync_error(exc),
+                )
 
 
 _sync_service = None

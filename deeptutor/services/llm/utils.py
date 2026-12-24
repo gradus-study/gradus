@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 LLM Utilities
 =============
@@ -7,7 +8,7 @@ Shared helpers for URL handling, response parsing, and content cleanup.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 import ipaddress
 import os
 from pathlib import Path
@@ -178,6 +179,34 @@ def sanitize_url(base_url: str, model: str = "") -> str:
     return url
 
 
+_THINK_OPEN_PREFIX_RE = re.compile(r"`?<\s*(?P<tag>think(?:ing)?)\b", re.IGNORECASE)
+_THINK_CLOSE_PATTERNS = {
+    tag: re.compile(
+        r"`?<\s*/\s*" + tag.replace("i", "(?-i:[iIİ])").replace("ı", "(?-i:ı)") + r"\s*>`?",
+        re.IGNORECASE,
+    )
+    for tag in ("think", "thınk", "thinking", "thınking", "thinkıng", "thınkıng")
+}
+_THINK_ORPHAN_CLOSE_RE = re.compile(r"`?<\s*/\s*think(?:ing)?\s*>`?", re.IGNORECASE)
+
+
+def _thinking_openings(content: str) -> Iterator[tuple[int, int, str]]:
+    """Yield opening tag bounds without rescanning unterminated attributes."""
+    next_angle = -1
+    for match in _THINK_OPEN_PREFIX_RE.finditer(content):
+        if next_angle < match.end():
+            next_angle = content.find(">", match.end())
+            if next_angle == -1:
+                return
+        end = next_angle + 1
+        if content.startswith("`", end):
+            end += 1
+        # IGNORECASE backreferences use simple lowercase: İ becomes i, but ı
+        # stays distinct. A literal IGNORECASE pattern would merge all three.
+        tag = match["tag"].replace("İ", "i").lower()
+        yield match.start(), end, tag
+
+
 def clean_thinking_tags(
     content: str,
     binding: str | None = None,
@@ -187,20 +216,32 @@ def clean_thinking_tags(
     if not content:
         return ""
 
-    closed_pattern = re.compile(
-        r"`?<\s*(?P<tag>think(?:ing)?)\b[^>]*>`?.*?`?<\s*/\s*(?P=tag)\s*>`?",
-        re.DOTALL | re.IGNORECASE,
-    )
-    cleaned = re.sub(closed_pattern, "", content)
+    # Each alias has an independent, monotonic search for its next closing tag.
+    # An absent closer is cached so repeated unclosed openers remain O(n).
+    closers: dict[str, re.Match[str] | None] = {}
+    pieces: list[str] = []
+    cursor = 0
+    for start, end, tag in _thinking_openings(content):
+        if start < cursor:
+            # The previous closer may have consumed this opener's optional `.
+            if start + 1 != cursor or content[start] != "`":
+                continue
+            start = cursor
+        closer = closers.get(tag)
+        if tag not in closers or (closer is not None and closer.start() < end):
+            closer = _THINK_CLOSE_PATTERNS[tag].search(content, end)
+            closers[tag] = closer
+        if closer is not None:
+            pieces.append(content[cursor:start])
+            cursor = closer.end()
+    pieces.append(content[cursor:])
+    cleaned = "".join(pieces)
     # Streaming providers can surface a final partial block if the request is
     # interrupted after reasoning has started. Never expose that scratchpad.
-    unclosed_pattern = re.compile(
-        r"`?<\s*think(?:ing)?\b[^>]*>`?.*$",
-        re.DOTALL | re.IGNORECASE,
-    )
-    cleaned = re.sub(unclosed_pattern, "", cleaned)
-    cleaned = re.sub(r"`?<\s*/\s*think(?:ing)?\s*>`?", "", cleaned, flags=re.IGNORECASE)
-    return cleaned.strip()
+    opening = next(_thinking_openings(cleaned), None)
+    if opening is not None:
+        cleaned = cleaned[: opening[0]]
+    return _THINK_ORPHAN_CLOSE_RE.sub("", cleaned).strip()
 
 
 def build_chat_url(

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import json
@@ -14,7 +15,6 @@ from deeptutor.services.config.runtime_settings import (
 )
 
 RUNTIME_ENV_KEYS = (
-    "DEEPTUTOR_VERSION_CHECK_ENABLED",
     "BACKEND_PORT",
     "FRONTEND_PORT",
     "NEXT_PUBLIC_API_BASE_EXTERNAL",
@@ -30,11 +30,6 @@ RUNTIME_ENV_KEYS = (
     "AUTH_PASSWORD_HASH",
     "AUTH_TOKEN_EXPIRE_HOURS",
     "AUTH_COOKIE_SECURE",
-    "POCKETBASE_URL",
-    "POCKETBASE_PORT",
-    "POCKETBASE_EXTERNAL_URL",
-    "POCKETBASE_ADMIN_EMAIL",
-    "POCKETBASE_ADMIN_PASSWORD",
 )
 
 
@@ -50,24 +45,54 @@ def _clear_runtime_env(monkeypatch) -> None:
 def test_runtime_settings_creates_defaults_without_reading_dotenv(tmp_path: Path) -> None:
     legacy_env = tmp_path / ".env"
     legacy_env.write_text(
-        "BACKEND_PORT=9001\nAUTH_ENABLED=true\nPOCKETBASE_URL=http://legacy.invalid\n",
+        "BACKEND_PORT=9001\nAUTH_ENABLED=true\n",
         encoding="utf-8",
     )
     service = RuntimeSettingsService(tmp_path / "settings")
 
     assert service.load_system(include_process_overrides=False)["backend_port"] == 8001
-    assert service.load_system(include_process_overrides=False)["version_check_enabled"] is True
-    assert service.load_auth(include_process_overrides=False)["enabled"] is False
-    assert service.load_integrations(include_process_overrides=False)["pocketbase_url"] == ""
+    assert "enabled" not in service.load_auth(include_process_overrides=False)
+    assert service.load_integrations(include_process_overrides=False)["turn_coordination"]["backend"] == "memory"
 
     assert _read_json(service.path_for("system"))["backend_port"] == 8001
-    assert _read_json(service.path_for("auth"))["enabled"] is False
+    assert "enabled" not in _read_json(service.path_for("auth"))
 
 
-def test_capability_routing_defaults_to_disabled(tmp_path) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings")
+def test_legacy_question_key_in_runtime_json_loads_without_error(tmp_path: Path) -> None:
+    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
+    path = service.path_for("system")
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        json.dumps({"backend_port": 8100, "deep_question": {"num_questions": 3}}),
+        encoding="utf-8",
+    )
 
-    assert service.load_system()["capability_routing_enabled"] is False
+    settings = service.load_system()
+
+    assert settings["backend_port"] == 8100
+    assert "deep_question" not in settings
+    assert service.load_system() == settings
+
+
+def test_unsupported_integrations_are_ignored_with_one_warning(tmp_path, caplog) -> None:
+    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
+    path = service.path_for("integrations")
+    path.parent.mkdir(parents=True)
+    legacy = {"retired_backend_url": "https://private.example", "version": 2}
+    path.write_text(json.dumps(legacy), encoding="utf-8")
+
+    first = service.load_integrations()
+    assert set(first) == {"version", "turn_coordination"}
+    assert first["turn_coordination"]["backend"] == "memory"
+    assert service.load_integrations() == first
+    assert _read_json(path) == first
+    service.save_integrations(legacy)
+    warnings = [record for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert warnings[0].message == (
+        "Unsupported integration settings ignored; local accounts and SQLite are used."
+    )
+    assert "private.example" not in caplog.text
 
 
 def test_web_search_source_filter_defaults_to_safe_runtime_json(tmp_path) -> None:
@@ -108,23 +133,20 @@ def test_runtime_process_env_is_explicit_override(tmp_path: Path) -> None:
     service = RuntimeSettingsService(
         tmp_path / "settings",
         process_env={
-            "DEEPTUTOR_VERSION_CHECK_ENABLED": "false",
+            "DISABLE_SSL_VERIFY": "true",
             "BACKEND_PORT": "9100",
             "AUTH_ENABLED": "true",
-            "POCKETBASE_PORT": "9090",
         },
     )
     service.save_system({"backend_port": 8001, "frontend_port": 3782})
     service.save_auth({"enabled": False, "username": "admin"})
-    service.save_integrations({"pocketbase_port": 8090})
+    service.save_integrations({"turn_coordination": {"backend": "memory"}})
 
     assert service.load_system()["backend_port"] == 9100
-    assert service.load_system()["version_check_enabled"] is False
-    assert service.load_auth()["enabled"] is True
-    assert service.load_integrations()["pocketbase_port"] == 9090
+    assert service.load_system()["disable_ssl_verify"] is True
+    assert "enabled" not in service.load_auth()
     assert _read_json(service.path_for("system"))["backend_port"] == 8001
-    assert _read_json(service.path_for("auth"))["enabled"] is False
-    assert _read_json(service.path_for("integrations"))["pocketbase_port"] == 8090
+    assert "enabled" not in _read_json(service.path_for("auth"))
 
 
 def test_render_environment_uses_json_backed_runtime_names(monkeypatch, tmp_path: Path) -> None:
@@ -139,31 +161,23 @@ def test_render_environment_uses_json_backed_runtime_names(monkeypatch, tmp_path
         }
     )
     service.save_auth({"enabled": True, "username": "admin", "token_expire_hours": 12})
-    service.save_integrations(
-        {
-            "pocketbase_url": "http://pocketbase:8090",
-            "pocketbase_admin_email": "admin@example.com",
-        }
-    )
 
     env = service.render_environment()
 
     assert env["BACKEND_PORT"] == "8010"
-    assert env["DEEPTUTOR_VERSION_CHECK_ENABLED"] == "true"
     assert env["FRONTEND_PORT"] == "3790"
     assert env["CORS_ORIGINS"] == "https://app.example"
     assert env["DISABLE_SSL_VERIFY"] == "true"
-    assert env["AUTH_ENABLED"] == "true"
-    assert env["NEXT_PUBLIC_AUTH_ENABLED"] == "true"
+    assert "AUTH_ENABLED" not in env
+    assert "NEXT_PUBLIC_AUTH_ENABLED" not in env
     # Server-side proxy contract consumed by web/proxy.ts (the Next.js
-    # middleware). DEEPTUTOR_AUTH_ENABLED gates the login redirect;
+    # middleware). Login is mandatory;
     # DEEPTUTOR_API_BASE_URL is where the frontend server reaches the backend
     # (falls back to the IPv4 loopback on <backend_port> when no in-network /
     # external base is configured — see the dedicated test below for why).
-    assert env["DEEPTUTOR_AUTH_ENABLED"] == "true"
+    assert "DEEPTUTOR_AUTH_ENABLED" not in env
     assert env["DEEPTUTOR_API_BASE_URL"] == "http://127.0.0.1:8010"
     assert env["AUTH_TOKEN_EXPIRE_HOURS"] == "12"
-    assert env["POCKETBASE_URL"] == "http://pocketbase:8090"
     assert "AUTH_SECRET" not in env
 
 
@@ -232,13 +246,13 @@ def test_exported_environment_does_not_become_runtime_override(monkeypatch, tmp_
 
     service.export_environment(overwrite=True)
     assert service.load_system()["backend_port"] == 8010
-    assert service.load_auth()["enabled"] is False
+    assert "enabled" not in service.load_auth()
 
     service.save_system({"backend_port": 8020})
     service.save_auth({"enabled": True})
 
     assert service.load_system()["backend_port"] == 8020
-    assert service.load_auth()["enabled"] is True
+    assert "enabled" not in service.load_auth()
 
 
 def test_existing_process_environment_remains_deployment_override(
@@ -255,7 +269,7 @@ def test_existing_process_environment_remains_deployment_override(
 
 
 def test_startup_ensure_creates_missing_runtime_jsons_with_defaults(
-    monkeypatch, tmp_path: Path
+    monkeypatch, tmp_path: Path, explicit_account
 ) -> None:
     _clear_runtime_env(monkeypatch)
     settings_dir = tmp_path / "settings"
@@ -281,234 +295,51 @@ def test_startup_ensure_creates_missing_runtime_jsons_with_defaults(
     assert (settings_dir / "model_catalog.json").exists()
     _parsing_file = _read_json(settings_dir / "document_parsing.json")
     assert _parsing_file["version"] == 2
-    assert _parsing_file["engines"]["mineru"]["mode"] == "local"
+    assert _parsing_file["engines"] == {"text_only": {}}
     assert _read_json(settings_dir / "system.json")["backend_port"] == 8001
-    assert _read_json(settings_dir / "auth.json")["enabled"] is False
-    assert _read_json(settings_dir / "integrations.json")["pocketbase_url"] == ""
+    assert "enabled" not in _read_json(settings_dir / "auth.json")
+    assert _read_json(settings_dir / "integrations.json")["turn_coordination"]["backend"] == "memory"
     assert set(_read_json(settings_dir / "model_catalog.json")["services"]) == set(SERVICE_NAMES)
 
 
-def test_mineru_defaults_and_normalization(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-
-    defaults = service.load_mineru(include_process_overrides=False)
-    assert defaults["mode"] == "local"
-    assert defaults["model_version"] == "pipeline"
-    assert defaults["api_token"] == ""
-
-    saved = service.save_mineru(
-        {
-            "mode": "CLOUD",  # case-insensitive
-            "api_base_url": "https://mineru.net/",  # trailing slash stripped
-            "api_token": "  tok-123  ",  # trimmed
-            "model_version": "bogus",  # invalid → pipeline
-            "language": "",  # empty → auto
-            "enable_formula": "no",  # coerced to bool
-            "is_ocr": 1,
-        }
-    )
-    assert saved["mode"] == "cloud"
-    assert saved["api_base_url"] == "https://mineru.net"
-    assert saved["api_token"] == "tok-123"
-    assert saved["model_version"] == "pipeline"
-    assert saved["language"] == "auto"
-    assert saved["enable_formula"] is False
-    assert saved["is_ocr"] is True
-    # Unknown mode falls back to local.
-    assert service.save_mineru({"mode": "weird"})["mode"] == "local"
-
-    pooled = service.save_mineru({"mode": "cloud", "api_token": [" tok-a ", "tok-b"]})
-    assert pooled["api_token"] == ["tok-a", "tok-b"]
-
-    # Model-download fields: source whitelisted, endpoint trimmed.
-    saved = service.save_mineru(
-        {
-            "model_download_source": "ModelScope",
-            "model_download_endpoint": " https://hf-mirror.com/ ",
-        }
-    )
-    assert saved["model_download_source"] == "modelscope"
-    assert saved["model_download_endpoint"] == "https://hf-mirror.com"
-    assert service.save_mineru({"model_download_source": "weird"})["model_download_source"] == (
-        "huggingface"
+@pytest.mark.parametrize(
+    "engine",
+    ["mineru", "ovisocr", "paddlevl", "docling", "liteparse", "markitdown", "tika", "pymupdf4llm"],
+)
+def test_retired_document_parsing_engine_maps_to_default_with_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, engine: str
+) -> None:
+    from deeptutor.services.config.runtime_settings import (
+        _WARNED_RETIRED_ENGINES,
+        DEFAULT_DOCUMENT_PARSING_SETTINGS,
+        _atomic_write_json,
     )
 
-
-def test_mineru_local_cli_path_roundtrip(tmp_path: Path) -> None:
+    _WARNED_RETIRED_ENGINES.discard(engine)  # the warning is emitted once per process
     service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    saved = service.save_mineru({"local_cli_path": "  /envs/mineru/bin/mineru  "})
-    assert saved["local_cli_path"] == "/envs/mineru/bin/mineru"
-    assert service.load_mineru()["local_cli_path"] == "/envs/mineru/bin/mineru"
-    # Default is empty (auto-detect from PATH).
-    assert service.save_mineru({})["local_cli_path"] == ""
-
-
-def test_docling_defaults_and_normalization(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-
-    full = service.load_document_parsing(include_process_overrides=False)
-    defaults = full["engines"]["docling"]
-    assert defaults["mode"] == "local"
-    assert defaults["api_base_url"] == "http://localhost:5001"
-    assert defaults["api_token"] == ""
-    assert defaults["do_ocr"] is False
-    assert defaults["do_table_structure"] is True
-    assert defaults["allow_local_model_download"] is False
-
-    saved = service.save_document_parsing(
+    _atomic_write_json(
+        service.path_for("document_parsing"),
         {
+            "version": 2,
+            "engine": engine,
             "engines": {
-                "docling": {
-                    "mode": "REMOTE",  # case-insensitive
-                    "api_base_url": "http://192.168.2.162:5001/",  # trailing slash stripped
-                    "api_token": "  key-123  ",  # trimmed
-                    "do_ocr": "yes",  # coerced to bool
+                "pymupdf4llm": {
+                    "write_images": True,
+                    "image_format": "webp",
+                    "image_dpi": 300,
                 }
-            }
-        }
-    )["engines"]["docling"]
-    assert saved["mode"] == "remote"
-    assert saved["api_base_url"] == "http://192.168.2.162:5001"
-    assert saved["api_token"] == "key-123"
-    assert saved["do_ocr"] is True
-    # Unknown mode falls back to local; invalid URL falls back to the default.
-    assert (
-        service.save_document_parsing({"engines": {"docling": {"mode": "weird"}}})["engines"][
-            "docling"
-        ]["mode"]
-        == "local"
-    )
-    assert (
-        service.save_document_parsing({"engines": {"docling": {"api_base_url": ""}}})["engines"][
-            "docling"
-        ]["api_base_url"]
-        == "http://localhost:5001"
-    )
-
-
-def test_docling_process_env_override(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(
-        tmp_path / "settings",
-        process_env={
-            "DOCLING_MODE": "remote",
-            "DOCLING_API_BASE_URL": "http://docling:5001",
-            "DOCLING_API_TOKEN": "env-key",
+            },
         },
     )
-    service.save_document_parsing(
-        {"engines": {"docling": {"mode": "local", "api_token": "file-key"}}}
-    )
 
-    full = service.load_document_parsing()
-    docling = full["engines"]["docling"]
-    assert docling["mode"] == "remote"
-    assert docling["api_base_url"] == "http://docling:5001"
-    assert docling["api_token"] == "env-key"
-    # Persisted file keeps on-disk values, not the env overrides.
-    persisted = _read_json(service.path_for("document_parsing"))["engines"]["docling"]
-    assert persisted["mode"] == "local"
-    assert persisted["api_token"] == "file-key"
+    with caplog.at_level("WARNING"):
+        loaded = service.load_document_parsing(include_process_overrides=False)
 
-    # Without env, the file value is returned.
-    plain = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    assert plain.load_document_parsing()["engines"]["docling"]["api_token"] == "file-key"
-
-
-def test_tika_defaults_and_normalization(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-
-    defaults = service.load_document_parsing(include_process_overrides=False)["engines"]["tika"]
-    assert defaults["server_url"] == "http://localhost:9998"
-
-    saved = service.save_document_parsing(
-        {"engines": {"tika": {"server_url": "http://192.168.2.162:9998/"}}}
-    )["engines"]["tika"]
-    assert saved["server_url"] == "http://192.168.2.162:9998"
-    assert (
-        service.save_document_parsing({"engines": {"tika": {"server_url": ""}}})["engines"]["tika"][
-            "server_url"
-        ]
-        == "http://localhost:9998"
-    )
-
-
-def test_tika_process_env_override(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(
-        tmp_path / "settings",
-        process_env={"TIKA_SERVER_URL": "http://tika:9998"},
-    )
-    service.save_document_parsing({"engines": {"tika": {"server_url": "http://localhost:9998"}}})
-
-    assert service.load_document_parsing()["engines"]["tika"]["server_url"] == "http://tika:9998"
-    persisted = _read_json(service.path_for("document_parsing"))["engines"]["tika"]
-    assert persisted["server_url"] == "http://localhost:9998"
-
-    plain = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    assert plain.load_document_parsing()["engines"]["tika"]["server_url"] == "http://localhost:9998"
-
-
-def test_mineru_process_env_override(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(
-        tmp_path / "settings",
-        process_env={
-            "MINERU_MODE": "cloud",
-            "MINERU_API_TOKEN": "env-token",
-            "MINERU_LOCAL_CLI_PATH": "/env/bin/mineru",
-        },
-    )
-    service.save_mineru({"mode": "local", "api_token": "file-token"})
-
-    effective = service.load_mineru()
-    assert effective["mode"] == "cloud"
-    assert effective["api_token"] == "env-token"
-    assert effective["local_cli_path"] == "/env/bin/mineru"
-    # The persisted file keeps the on-disk values (nested under engines.mineru),
-    # not the env overrides.
-    persisted = _read_json(service.path_for("document_parsing"))["engines"]["mineru"]
-    assert persisted["mode"] == "local"
-    assert persisted["api_token"] == "file-token"
-
-
-def test_document_parsing_v1_to_v2_migration(tmp_path: Path) -> None:
-    """A legacy flat mineru.json is folded into engines.mineru on first load,
-    with the active engine pinned to MinerU (preserve existing behavior)."""
-    from deeptutor.services.config.runtime_settings import _atomic_write_json
-
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    legacy = {
-        "version": 1,
-        "mode": "cloud",
-        "api_token": "legacy-tok",
-        "model_version": "vlm",
-        "language": "ch",
-    }
-    _atomic_write_json(service.path_for("mineru"), legacy)
-
-    full = service.load_document_parsing(include_process_overrides=False)
-    assert full["version"] == 2
-    assert full["engine"] == "mineru"  # migrated installs keep MinerU
-    mineru = full["engines"]["mineru"]
-    assert mineru["mode"] == "cloud"
-    assert mineru["api_token"] == "legacy-tok"
-    assert mineru["model_version"] == "vlm"
-    assert mineru["language"] == "ch"
-    assert mineru["allow_local_model_download"] is False
-    # All engines are always present after normalization.
-    assert set(full["engines"]) == {
-        "text_only",
-        "mineru",
-        "docling",
-        "markitdown",
-        "pymupdf4llm",
-        "liteparse",
-        "tika",
-    }
-    # Migration is persisted to the renamed file (v2, no top-level flat keys);
-    # the legacy mineru.json is gone.
-    assert not service.path_for("mineru").exists()
-    on_disk = _read_json(service.path_for("document_parsing"))
-    assert on_disk["version"] == 2
-    assert "mode" not in on_disk
+    assert loaded["engine"] == DEFAULT_DOCUMENT_PARSING_SETTINGS["engine"] == "text_only"
+    assert loaded["engines"] == {"text_only": {}}
+    assert "is unavailable" in caplog.text
+    warnings = [record for record in caplog.records if record.levelname == "WARNING"]
+    assert len(warnings) == 1
 
 
 def test_document_parsing_legacy_filename_rename(tmp_path: Path) -> None:
@@ -517,7 +348,7 @@ def test_document_parsing_legacy_filename_rename(tmp_path: Path) -> None:
     from deeptutor.services.config.runtime_settings import _atomic_write_json
 
     service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    existing = service.save_document_parsing({"engine": "docling"})
+    existing = service.save_document_parsing({"engine": "text_only"})
     # save_document_parsing already writes the new filename; simulate an old
     # install by moving it back to the legacy name.
     service.path_for("document_parsing").rename(service.path_for("mineru"))
@@ -525,8 +356,8 @@ def test_document_parsing_legacy_filename_rename(tmp_path: Path) -> None:
     assert not service.path_for("document_parsing").exists()
 
     full = service.load_document_parsing(include_process_overrides=False)
-    assert full["engine"] == "docling"
-    assert full["engines"]["mineru"] == existing["engines"]["mineru"]
+    assert full["engine"] == "text_only"
+    assert full["engines"] == existing["engines"]
     # File was renamed in place, not duplicated.
     assert service.path_for("document_parsing").exists()
     assert not service.path_for("mineru").exists()
@@ -537,21 +368,6 @@ def test_document_parsing_fresh_default_engine_is_text_only(tmp_path: Path) -> N
     full = service.load_document_parsing(include_process_overrides=False)
     assert full["engine"] == "text_only"
     assert full["engines"]["text_only"] == {}
-
-
-def test_mineru_allow_local_model_download_default_off_and_env(tmp_path: Path) -> None:
-    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    assert service.load_mineru()["allow_local_model_download"] is False
-    assert (
-        service.save_mineru({"allow_local_model_download": True})["allow_local_model_download"]
-        is True
-    )
-
-    env_service = RuntimeSettingsService(
-        tmp_path / "settings2",
-        process_env={"MINERU_ALLOW_LOCAL_MODEL_DOWNLOAD": "1"},
-    )
-    assert env_service.load_mineru()["allow_local_model_download"] is True
 
 
 def test_runtime_settings_can_ignore_process_overrides(tmp_path: Path) -> None:
@@ -567,27 +383,25 @@ def test_runtime_settings_can_ignore_process_overrides(tmp_path: Path) -> None:
     service.save_auth({"enabled": False})
 
     assert service.load_system()["backend_port"] == 8001
-    assert service.load_auth()["enabled"] is False
+    assert "enabled" not in service.load_auth()
 
 
-def test_update_check_toggle_takes_effect_while_the_launcher_managed_backend_runs(
+def test_a_saved_setting_takes_effect_while_the_launcher_managed_backend_runs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Saving the toggle must change what the live backend reports (#1536).
+    """Saving a setting must change what the live backend reports.
 
-    ``deeptutor start`` renders system.json into the backend child's
-    environment, so ``DEEPTUTOR_VERSION_CHECK_ENABLED`` used to reach it
-    indistinguishable from an operator-set deployment override — and an
-    override outranks the file forever. Turning "check for updates" off wrote
-    the file while the live API kept answering with the startup value
-    (``AFTER_FALSE LIVE=True FILE=False``).
+    The deployment settings exporter renders system.json into the backend child's
+    environment. Taken for an override by the operator, such a value would outrank
+    the file forever: saving would write the file while the live API kept answering
+    with the startup value.
     """
-    # ``deeptutor start`` exports with ``overwrite=True`` into its own process
+    # The deployment settings exporter exports with ``overwrite=True`` into its own process
     # environment; the dict keeps this test's export out of the real one.
     monkeypatch.setattr(os, "environ", {})
     launcher = RuntimeSettingsService(tmp_path / "settings", process_env={})
-    launcher.save_system({"version_check_enabled": True, "backend_port": 8001})
+    launcher.save_system({"disable_ssl_verify": True, "backend_port": 8001})
     rendered = launcher.export_environment(overwrite=True)
 
     # What the launcher hands its children: the rendered settings, plus the port
@@ -603,12 +417,12 @@ def test_update_check_toggle_takes_effect_while_the_launcher_managed_backend_run
     )
     backend = RuntimeSettingsService(tmp_path / "settings", process_env=child_env)
 
-    assert backend.load_system()["version_check_enabled"] is True
-    backend.save_system({**backend.load_system(), "version_check_enabled": False})
-    assert backend.load_system()["version_check_enabled"] is False
-    assert _read_json(backend.path_for("system"))["version_check_enabled"] is False
-    backend.save_system({**backend.load_system(), "version_check_enabled": True})
-    assert backend.load_system()["version_check_enabled"] is True
+    assert backend.load_system()["disable_ssl_verify"] is True
+    backend.save_system({**backend.load_system(), "disable_ssl_verify": False})
+    assert backend.load_system()["disable_ssl_verify"] is False
+    assert _read_json(backend.path_for("system"))["disable_ssl_verify"] is False
+    backend.save_system({**backend.load_system(), "disable_ssl_verify": True})
+    assert backend.load_system()["disable_ssl_verify"] is True
 
     # The port the launcher resolved is not a settings-derived value, so the
     # environment still outranks the file for it.
@@ -619,13 +433,13 @@ def test_operator_env_still_outranks_the_file_in_a_launcher_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A variable the operator set is passed through, not relabelled (#1536)."""
-    operator_env = {"DEEPTUTOR_VERSION_CHECK_ENABLED": "false"}
+    operator_env = {"DISABLE_SSL_VERIFY": "false"}
     monkeypatch.setattr(os, "environ", dict(operator_env))
     launcher = RuntimeSettingsService(tmp_path / "settings", process_env=operator_env)
-    launcher.save_system({"version_check_enabled": True})
+    launcher.save_system({"disable_ssl_verify": True})
 
     launcher.export_environment(overwrite=True)
-    assert "DEEPTUTOR_VERSION_CHECK_ENABLED" not in launcher.settings_derived_keys()
+    assert "DISABLE_SSL_VERIFY" not in launcher.settings_derived_keys()
 
     backend = RuntimeSettingsService(
         tmp_path / "settings",
@@ -634,7 +448,7 @@ def test_operator_env_still_outranks_the_file_in_a_launcher_child(
             SETTINGS_DERIVED_ENV_KEYS: ",".join(sorted(launcher.settings_derived_keys())),
         },
     )
-    assert backend.load_system()["version_check_enabled"] is False
+    assert backend.load_system()["disable_ssl_verify"] is False
 
 
 def test_auth_private_login_hosts_process_env_override(tmp_path: Path) -> None:
@@ -654,8 +468,8 @@ def test_auth_private_login_hosts_process_env_override(tmp_path: Path) -> None:
 def test_chat_attachment_limits_defaults_and_clamping(tmp_path: Path) -> None:
     service = RuntimeSettingsService(tmp_path / "settings", process_env={})
     system = service.load_system()
-    assert system["chat_attachment_max_file_mb"] == 20
-    assert system["chat_attachment_max_total_mb"] == 25
+    assert system["chat_attachment_max_file_mb"] == 80
+    assert system["chat_attachment_max_total_mb"] == 100
     assert system["chat_attachment_max_chars_per_doc"] == 200_000
     assert system["chat_attachment_max_chars_total"] == 150_000
 
@@ -699,16 +513,4 @@ def test_chat_attachment_limits_env_overrides(tmp_path: Path) -> None:
     assert effective["chat_attachment_max_chars_per_doc"] == 400_000
     assert effective["chat_attachment_max_chars_total"] == 300_000
     # The file keeps the stored (default) values — env is a process override.
-    assert _read_json(service.path_for("system"))["chat_attachment_max_file_mb"] == 20
-
-
-def test_compute_ws_max_size_floor_and_inflation() -> None:
-    from deeptutor.services.config.runtime_settings import compute_ws_max_size
-
-    # Small totals never drop below uvicorn's 16MB default.
-    assert compute_ws_max_size(1 * 1024 * 1024) == 16 * 1024 * 1024
-    # Large totals get base64 inflation (×4/3) plus envelope slack.
-    total = 100 * 1024 * 1024
-    derived = compute_ws_max_size(total)
-    assert derived > (total * 4) // 3
-    assert derived == (total * 4) // 3 + 8 * 1024 * 1024
+    assert _read_json(service.path_for("system"))["chat_attachment_max_file_mb"] == 80

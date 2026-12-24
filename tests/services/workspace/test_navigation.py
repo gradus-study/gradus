@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Navigation reads one workspace; only the account index (Settings) spans them."""
 
 from __future__ import annotations
@@ -127,57 +128,7 @@ def test_move_rejects_combined_changes_before_mutating_either_store(account, sco
     assert scoped_client.get(f"/api/sessions/{row['id']}?dt_workspace={target}").status_code == 404
 
 
-def test_learning_index_reads_only_the_request_workspace(account, scoped_client):
-    from deeptutor.api.routers.dashboard import router
-    from deeptutor.book.models import Book
-    from deeptutor.book.storage import get_book_storage
-
-    scoped_client.app.include_router(router, prefix="/api/dashboard")
-    a = account.create_workspace("A")["workspace_id"]
-    for scope, book_id in (("", "bk_default"), (a, "bk_custom")):
-        with workspace_context(scope):
-            get_book_storage().save_book(Book(id=book_id, title=book_id))
-    for scope, book_id in (("", "bk_default"), (a, "bk_custom")):
-        result = scoped_client.get(
-            "/api/dashboard/learning-index", params={"dt_workspace": scope}
-        ).json()
-        assert result["failed"] == []
-        assert [(row["id"], row["content_workspace_id"]) for row in result["sources"]["books"]] == [
-            (book_id, scope)
-        ]
-
-
-def test_learning_library_lists_its_own_workspace_and_mutations_stay_bound(account, scoped_client):
-    from deeptutor.api.routers.dashboard import router
-    from deeptutor.book.models import Book
-    from deeptutor.book.storage import get_book_storage
-
-    scoped_client.app.include_router(router, prefix="/api/dashboard")
-    custom = account.create_workspace("Custom")["workspace_id"]
-    for origin, title in (("", "Original book"), (custom, "Custom book")):
-        with workspace_context(origin):
-            get_book_storage().save_book(Book(id="same-id", title=title))
-    result = scoped_client.get(
-        "/api/dashboard/learning-library/books", params={"dt_workspace": custom}
-    )
-    assert result.status_code == 200
-    rows = result.json()["items"]
-    assert [(row["title"], row["content_workspace_id"]) for row in rows] == [
-        ("Custom book", custom)
-    ]
-    assert (
-        scoped_client.delete("/api/book/books/same-id", params={"dt_workspace": custom}).status_code
-        == 200
-    )
-    assert (
-        scoped_client.get("/api/book/books/same-id", params={"dt_workspace": ""}).json()["book"][
-            "title"
-        ]
-        == "Original book"
-    )
-
-
-def test_learning_library_mastery_and_reading_stay_in_their_workspace(account, scoped_client):
+def test_learning_library_mastery_stays_in_its_workspace(account, scoped_client):
     from deeptutor.api.routers.dashboard import router
 
     scoped_client.app.include_router(router, prefix="/api/dashboard")
@@ -187,34 +138,12 @@ def test_learning_library_mastery_and_reading_stay_in_their_workspace(account, s
         json={"name": "Original topic", "goal": "Learn vectors"},
     )
     assert topic.status_code == 200
-    collection = scoped_client.post(
-        "/api/reading/workspaces?dt_workspace=", json={"title": "Original collection"}
+    elsewhere = scoped_client.get(
+        "/api/dashboard/learning-library/mastery", params={"dt_workspace": target}
     )
-    assert collection.status_code == 201
-    for kind in ("mastery", "reading"):
-        elsewhere = scoped_client.get(
-            f"/api/dashboard/learning-library/{kind}", params={"dt_workspace": target}
-        )
-        assert elsewhere.status_code == 200
-        assert elsewhere.json()["items"] == []
-        home = scoped_client.get(
-            f"/api/dashboard/learning-library/{kind}", params={"dt_workspace": ""}
-        ).json()["items"]
-        assert [row["content_workspace_id"] for row in home] == [""]
-
-
-@pytest.mark.asyncio
-async def test_learning_library_is_unaffected_by_another_offline_folder(account):
-    from pathlib import Path
-
-    from deeptutor.api.routers.dashboard import get_learning_library
-    from deeptutor.book.models import Book
-    from deeptutor.book.storage import get_book_storage
-
-    missing = account.create_workspace("Missing")
-    Path(missing["path"]).rename(Path(missing["path"]).with_name("moved"))
-    with workspace_context(""):
-        get_book_storage().save_book(Book(id="still-here", title="Still here"))
-        result = await get_learning_library("books")
-    assert [row["id"] for row in result["items"]] == ["still-here"]
-    assert result["unavailable_workspaces"] == []
+    assert elsewhere.status_code == 200
+    assert elsewhere.json()["items"] == []
+    home = scoped_client.get(
+        "/api/dashboard/learning-library/mastery", params={"dt_workspace": ""}
+    ).json()["items"]
+    assert [row["content_workspace_id"] for row in home] == [""]

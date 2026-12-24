@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the DeepSeek DSML text-format tool-call fallback parser (issue #666)."""
 
 from __future__ import annotations
@@ -27,6 +28,19 @@ def test_extracts_issue_payload_into_tool_call() -> None:
     assert args["command"].startswith("python -c")
     # All markup consumed — nothing left to masquerade as the answer.
     assert cleaned == ""
+
+
+def test_strips_outer_dsml_tool_calls_wrapper() -> None:
+    text = (
+        "Visible "
+        '<｜｜DSML｜｜tool_calls><｜｜DSML｜｜invoke name="run">'
+        "</｜｜DSML｜｜invoke></｜｜DSML｜｜tool_calls>"
+        " text"
+    )
+    calls, cleaned = extract_dsml_tool_calls(text)
+    assert len(calls) == 1
+    assert cleaned == "Visible  text"
+    assert "DSML" not in cleaned
 
 
 def test_extracts_mastery_grade_payload_from_issue_672() -> None:

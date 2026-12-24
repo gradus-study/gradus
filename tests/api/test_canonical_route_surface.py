@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from types import SimpleNamespace
 
 import pytest
@@ -10,18 +11,15 @@ def test_only_canonical_transport_and_resource_routes_are_registered() -> None:
     paths = set(iter_effective_route_paths(app))
 
     required = {
-        "/api/books",
         "/api/documents",
         "/api/knowledge-bases",
         "/api/mastery-paths/topics",
-        "/api/notebooks",
         "/api/personas",
         "/api/sessions",
         "/api/system/runtime",
         "/files/attachments/{session_id}/{attachment_id}/{filename:path}",
         "/files/outputs/{output_path:path}",
         "/ws",
-        "/ws/books",
     }
     assert required <= paths
 
@@ -29,11 +27,13 @@ def test_only_canonical_transport_and_resource_routes_are_registered() -> None:
         "/api/v1",
         "/api/attachments",
         "/api/book",
+        "/api/books",
         "/api/chat",
         "/api/co_writer",
         "/api/knowledge",
         "/api/learning",
         "/api/notebook",
+        "/api/notebooks",
         "/api/outputs",
     )
     assert not {

@@ -1,13 +1,12 @@
+# Modified by the Gradus project, 2026.
 """Typed turn request value object shared by application and runtime layers."""
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 import warnings
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, model_validator
-
-from deeptutor.core.response_languages import validate_reply_language_override
 
 _LEGACY_RUNTIME_CONFIG_KEYS: dict[str, str] = {
     "_persist_user_message": "persist_user_message",
@@ -17,8 +16,6 @@ _LEGACY_RUNTIME_CONFIG_KEYS: dict[str, str] = {
     "followup_question_context": "followup_question_context",
     "selection_tutor_context": "selection_tutor_context",
     "subagent_consult_budget": "subagent_consult_budget",
-    "consult_partner_id": "consult_partner_id",
-    "partner_discussion_group_id": "partner_discussion_group_id",
     "answer_by": "answer_by",
     "auto_route": "auto_route",
 }
@@ -31,22 +28,48 @@ class LLMSelection(BaseModel):
     model_id: str
 
 
-class OutgoingAttachment(BaseModel):
+#: A longer passage is refused here; the page clips it before sending.
+QUOTE_MAX_CHARS = 12_000
+
+UploadId = Annotated[
+    str,
+    Field(
+        pattern=r"^[0-9a-f]{32}$",
+        description="Opaque name of an uploaded file, valid only for the account that sent it.",
+    ),
+]
+
+
+class NewAttachment(BaseModel):
+    """A file uploaded for this message, whatever its size or kind."""
+
     model_config = ConfigDict(extra="forbid")
 
-    type: str
-    url: str | None = None
-    base64: str | None = None
-    filename: str | None = None
-    mime_type: str | None = None
-    id: str | None = None
+    type: Literal["upload"]
+    upload_id: UploadId
 
 
-class NotebookReference(BaseModel):
+class SentAttachment(BaseModel):
+    """A file this conversation already has, sent again by an edit or a resend."""
+
     model_config = ConfigDict(extra="forbid")
 
-    notebook_id: str
-    record_ids: list[str] = Field(default_factory=list)
+    type: Literal["sent"]
+    id: str = Field(min_length=1, max_length=128)
+
+
+class QuotedPassage(BaseModel):
+    """Text the student selected. It is no file and is never uploaded."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["quote"]
+    text: str = Field(min_length=1, max_length=QUOTE_MAX_CHARS)
+
+
+TurnAttachment = Annotated[
+    NewAttachment | SentAttachment | QuotedPassage, Field(discriminator="type")
+]
 
 
 class BookReference(BaseModel):
@@ -54,29 +77,6 @@ class BookReference(BaseModel):
 
     book_id: str
     page_ids: list[str] = Field(default_factory=list)
-
-
-class ReadingReference(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    material_id: str
-    revision: int = Field(ge=1)
-    locators: list[int] = Field(default_factory=list)
-
-
-class ReadingViewport(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    locator: int | None = Field(default=None, ge=0)
-    selection: str | None = None
-    # Playback position of a video material, reported by the reader on each turn.
-    time_seconds: float | None = Field(default=None, ge=0)
-
-
-class TimedMediaViewport(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    time_seconds: float = Field(ge=0)
 
 
 class MasteryCardAnswer(BaseModel):
@@ -105,20 +105,6 @@ class MasteryCardAnswer(BaseModel):
                 if not answer.strip() or len(answer) > 8000:
                     raise ValueError("group answers require bounded nonempty answer text")
         return value
-
-
-class NoteGeneration(BaseModel):
-    """The learning block on the open note page this turn fills in.
-
-    Sent by the note companion when a block's own "Generate" runs. The server
-    owns the instructions that follow from it, so the learner's message stays
-    exactly what they see in the conversation.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    block_id: str = Field(min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
-    kind: str = Field(default="", max_length=32)
 
 
 class MasteryCardSkip(BaseModel):
@@ -158,19 +144,14 @@ class TurnRequest(BaseModel):
     tools: list[str] | None = None
     knowledge_bases: list[str] = Field(default_factory=list)
     language: str | None = None
-    # Only an explicit session selector sets this. Omitted means keep the
-    # conversation's override; null returns it to the account default.
-    reply_language_override: str | None = None
     config: dict[str, Any] = Field(default_factory=dict)
 
-    notebook_references: list[NotebookReference] = Field(default_factory=list)
     history_references: list[str] = Field(default_factory=list)
-    partner_group_references: list[dict[str, Any]] = Field(default_factory=list)
     question_notebook_references: list[int] = Field(default_factory=list)
     book_references: list[BookReference] = Field(default_factory=list)
-    reading_references: list[ReadingReference] = Field(default_factory=list)
+    # Retained for older clients; memory references are ignored at runtime.
     memory_references: list[MemoryReference] = Field(default_factory=list)
-    attachments: list[OutgoingAttachment] = Field(default_factory=list)
+    attachments: list[TurnAttachment] = Field(default_factory=list)
     # Per-conversation narrowing of the workspace's skill and MCP selections.
     # Empty means inherit — everything the workspace allows — so a client that
     # never picks behaves exactly as it did before the pickers existed. A
@@ -198,15 +179,15 @@ class TurnRequest(BaseModel):
     mastery_path_lease_managed: bool = False
     mastery_answer: MasteryCardAnswer | None = None
     mastery_skip: MasteryCardSkip | None = None
-    note_document_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{8,32}$")
-    note_generation: NoteGeneration | None = None
-    reading_material_id: str | None = None
-    reading_material_revision: int | None = Field(default=None, ge=1)
-    reading_workspace_id: str | None = None
-    reading_viewport: ReadingViewport | None = None
-    timed_media_id: str | None = None
-    timed_media_viewport: TimedMediaViewport | None = None
+    # The last message the sender had on screen. A send whose parent already has
+    # later turns continues after the newest of them; it never discards any.
     parent_message_id: int | None = None
+    # The user message this one replaces. Only this field, or ``regenerate``,
+    # discards later turns; the parent is then read from the replaced row.
+    edited_message_id: int | None = None
+    # The newest saved message the page holds; with ``edited_message_id``, among
+    # those the edit discards, in any version. Anything newer refuses the edit.
+    newest_seen_message_id: int | None = None
 
     # Runtime options are explicit and never passed to a capability schema.
     persist_user_message: bool = True
@@ -214,28 +195,19 @@ class TurnRequest(BaseModel):
     # A saved failed-turn Resend repeats the old request without changing the
     # conversation's current settings for future turns.
     preserve_session_preferences: bool = False
-    # This turn runs in `capability` without making it the conversation's mode
-    # (a reading "Quiz me" asks the quiz engine once; the next message is chat).
+    # This turn runs in `capability` without making it the conversation's mode.
     capability_once: bool = False
-    # SQLite message rowids are integers; PocketBase message record ids are
-    # opaque strings. Preserve either form in the SESSION event for clients.
+    # Preserve the saved message ID in the SESSION event for clients.
     regenerated_from_message_id: int | str | None = None
     superseded_turn_id: str | None = None
     followup_question_context: dict[str, Any] | None = None
     selection_tutor_context: dict[str, Any] | None = None
     subagent_consult_budget: int | None = Field(default=None, ge=0)
-    consult_partner_id: str | None = None
-    partner_discussion_group_id: str | None = None
-    # Who answers this turn when it is not DeepTutor: ``partner:<id>`` or
-    # ``subagent:<connection>``. The turn is handed over whole — see
+    # Who answers this turn: ``subagent:<connection>``.
+    # The turn is handed over whole — see
     # ``deeptutor.capabilities.handoff``.
-    answer_by: str | None = Field(default=None, pattern=r"^(partner|subagent):\S.*$")
+    answer_by: str | None = Field(default=None, pattern=r"^subagent:\S.*$")
     auto_route: bool | None = None
-
-    @field_validator("reply_language_override")
-    @classmethod
-    def _validate_reply_language_override(cls, value: str | None) -> str | None:
-        return validate_reply_language_override(value)
 
     @field_validator("answer_by", mode="before")
     @classmethod
@@ -286,10 +258,11 @@ __all__ = [
     "MasteryCardAnswer",
     "MasteryCardSkip",
     "MemoryReference",
-    "NotebookReference",
-    "OutgoingAttachment",
-    "ReadingReference",
-    "ReadingViewport",
-    "TimedMediaViewport",
+    "NewAttachment",
+    "QUOTE_MAX_CHARS",
+    "QuotedPassage",
+    "SentAttachment",
+    "TurnAttachment",
+    "UploadId",
     "TurnRequest",
 ]

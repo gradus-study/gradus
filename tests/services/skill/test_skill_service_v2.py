@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """SkillService v2: builtin/user layers, manifest, requires gating, read_skill, always."""
 
 from __future__ import annotations
@@ -34,6 +35,23 @@ def test_list_merges_layers(layered: SkillService) -> None:
     by_name = {s.name: s for s in layered.list_skills()}
     assert by_name["my-skill"].source == "user"
     assert by_name["skill-creator"].source == "builtin"
+
+
+def test_strict_metadata_matches_legacy_and_read_failure_is_not_partial(layered, monkeypatch):
+    expected = layered.list_skills()
+    (layered.root / "non-skill").mkdir()
+    assert layered.list_skills(strict=True) == expected
+    original = Path.read_text
+
+    def read(path, *args, **kwargs):
+        if path == layered.root / "my-skill" / "SKILL.md":
+            raise PermissionError("unavailable fixture")
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    assert [item.name for item in layered.list_skills()] == ["skill-creator"]
+    with pytest.raises(PermissionError):
+        layered.list_skills(strict=True)
 
 
 def test_user_shadows_builtin(tmp_path: Path) -> None:

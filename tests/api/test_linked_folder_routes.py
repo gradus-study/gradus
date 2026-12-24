@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -6,6 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from deeptutor.access.account import get_current_user
+from deeptutor.knowledge.add_documents import DocumentIndexFailure
 
 try:
     from fastapi import FastAPI
@@ -35,7 +39,7 @@ class _FolderManager:
             "knowledge_bases": {
                 "kb": {
                     "path": "kb",
-                    "rag_provider": "llamaindex",
+                    "rag_provider": "cheap_first",
                     "needs_reindex": False,
                     "status": "ready",
                 }
@@ -125,6 +129,7 @@ def test_linked_folder_routes_return_explicit_contract(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     manager = _FolderManager(tmp_path)
+    (tmp_path / "notes").mkdir()
     _patch_manager(monkeypatch, manager)
 
     with TestClient(_build_app()) as client:
@@ -230,6 +235,7 @@ def test_completed_folder_task_records_source_paths(
 ) -> None:
     manager = _FolderManager(tmp_path)
     _patch_manager(monkeypatch, manager)
+    (tmp_path / "kb").mkdir()
     source_root = tmp_path / "notes"
     source_path = source_root / "nested" / "note.md"
     source_path.parent.mkdir(parents=True)
@@ -237,6 +243,8 @@ def test_completed_folder_task_records_source_paths(
     staged_path = tmp_path / "kb" / "raw" / "nested" / "note.md"
 
     class _SuccessfulAdder:
+        rag_provider = "cheap_first"
+
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
@@ -248,6 +256,8 @@ def test_completed_folder_task_records_source_paths(
                 processed_files=[staged_path],
                 processed_count=1,
                 has_failures=False,
+                failures=[],
+                textless=[],
             )
 
         def update_metadata(self, _count) -> None:
@@ -257,11 +267,12 @@ def test_completed_folder_task_records_source_paths(
 
     asyncio.run(
         knowledge_router_module.run_upload_processing_task(
+            owner=get_current_user(),
             kb_name="kb",
             base_dir=str(tmp_path),
             uploaded_file_paths=[str(source_path)],
             task_id="folder-success-test",
-            rag_provider="llamaindex",
+            rag_provider="cheap_first",
             folder_id="folder-1",
             folder_root=str(source_root),
         )
@@ -278,11 +289,14 @@ def test_empty_completed_folder_task_advances_sync_state(
 ) -> None:
     manager = _FolderManager(tmp_path)
     _patch_manager(monkeypatch, manager)
+    (tmp_path / "kb").mkdir()
     source_path = tmp_path / "notes" / "note.md"
     source_path.parent.mkdir(parents=True)
     source_path.write_text("note", encoding="utf-8")
 
     class _EmptyAdder:
+        rag_provider = "cheap_first"
+
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
@@ -296,11 +310,12 @@ def test_empty_completed_folder_task_advances_sync_state(
 
     asyncio.run(
         knowledge_router_module.run_upload_processing_task(
+            owner=get_current_user(),
             kb_name="kb",
             base_dir=str(tmp_path),
             uploaded_file_paths=[str(source_path)],
             task_id="folder-empty-test",
-            rag_provider="llamaindex",
+            rag_provider="cheap_first",
             folder_id="folder-1",
             folder_root=str(tmp_path / "notes"),
         )
@@ -318,9 +333,12 @@ def test_failed_folder_task_does_not_advance_sync_state(
     manager = _FolderManager(tmp_path)
     manager.folder["last_sync"] = "previous-success"
     _patch_manager(monkeypatch, manager)
+    (tmp_path / "kb").mkdir()
     staged_path = tmp_path / "kb" / "raw" / "note.md"
 
     class _FailingAdder:
+        rag_provider = "cheap_first"
+
         def __init__(self, *_args, **_kwargs) -> None:
             pass
 
@@ -332,9 +350,10 @@ def test_failed_folder_task_does_not_advance_sync_state(
                 processed_files=[],
                 processed_count=0,
                 has_failures=True,
+                textless=[],
                 failed_count=1,
                 failure_summary=lambda: "note.md: indexing failed",
-                failures=[SimpleNamespace(file_path=staged_path, error="indexing failed")],
+                failures=[DocumentIndexFailure(staged_path, "indexing failed")],
             )
 
         def update_metadata(self, _count) -> None:
@@ -344,11 +363,12 @@ def test_failed_folder_task_does_not_advance_sync_state(
 
     asyncio.run(
         knowledge_router_module.run_upload_processing_task(
+            owner=get_current_user(),
             kb_name="kb",
             base_dir=str(tmp_path),
             uploaded_file_paths=[str(tmp_path / "notes" / "note.md")],
             task_id="folder-failure-test",
-            rag_provider="llamaindex",
+            rag_provider="cheap_first",
             folder_id="folder-1",
             folder_root=str(tmp_path / "notes"),
         )

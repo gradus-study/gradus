@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Unified embedding client backed by normalized provider runtime config."""
 
 from __future__ import annotations
@@ -39,9 +40,8 @@ def _resolve_adapter_class(binding: str) -> type[BaseEmbeddingAdapter]:
 class EmbeddingClient:
     """Unified embedding client for RAG and retrieval services."""
 
-    # 全局发帖节流：KB reindex 时 LlamaIndex 用线程池并发调 embedding，
-    # 每个线程经 _run_in_new_loop 跑独立 event loop——asyncio.Lock 绑定
-    # 创建时的 loop，跨 loop 既不互斥还会挂死。必须用线程级锁。
+    # Embedding callers may run on different threads and event loops.
+    # A thread lock keeps request spacing global without binding to one loop.
     _spacing_lock: Any = None
     _last_request_monotonic: float = 0.0
     _thread_guard = threading.Lock()
@@ -298,9 +298,10 @@ class EmbeddingClient:
             return asyncio.run(self.embed(texts))
 
         import concurrent.futures
+        from contextvars import copy_context
 
         with concurrent.futures.ThreadPoolExecutor() as executor:
-            future = executor.submit(asyncio.run, self.embed(texts))
+            future = executor.submit(copy_context().run, asyncio.run, self.embed(texts))
             return future.result()
 
 

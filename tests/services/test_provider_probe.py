@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Provider-only probes must be truthful, read-only, and keep credentials private."""
 
 from copy import deepcopy
@@ -99,9 +100,6 @@ async def test_provider_probe_uses_the_form_search_proxy(monkeypatch):
     monkeypatch.setattr(router, "_require_settings_admin", lambda: None)
     monkeypatch.setattr(
         router, "get_model_catalog_service", lambda: SimpleNamespace(load=lambda: {})
-    )
-    monkeypatch.setattr(
-        router, "get_settings_draft_service", lambda: SimpleNamespace(load=lambda: {})
     )
     response = requests.Response()
     response.status_code = 200
@@ -258,24 +256,15 @@ async def test_network_errors_do_not_leak_credentials(monkeypatch, error, status
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("connection", [False, True])
-async def test_route_resolves_draft_secrets_by_id_without_writes(monkeypatch, connection):
+async def test_route_resolves_live_secrets_by_id_without_writes(monkeypatch, connection):
     from deeptutor.api.routers import settings as router
 
     entry = {"id": "saved", "api_key": "live-key", "extra_headers": {"X-Key": "live-header"}}
     live = {"connections": [entry], "services": {"llm": {"profiles": [entry]}}}
-    draft = deepcopy(live)
-    for item in [draft["connections"][0], draft["services"]["llm"]["profiles"][0]]:
-        item["api_key"] = "draft-key"
-        item["extra_headers"]["X-Key"] = "draft-header"
-    original = deepcopy((live, draft))
+    original = deepcopy(live)
     monkeypatch.setattr(router, "_require_settings_admin", lambda: None)
     monkeypatch.setattr(
         router, "get_model_catalog_service", lambda: SimpleNamespace(load=lambda: live)
-    )
-    monkeypatch.setattr(
-        router,
-        "get_settings_draft_service",
-        lambda: SimpleNamespace(load=lambda: {"catalog": draft}),
     )
     calls = []
 
@@ -292,12 +281,12 @@ async def test_route_resolves_draft_secrets_by_id_without_writes(monkeypatch, co
         profile_id=None if connection else "saved",
     )
     assert await router.test_provider_connection(payload) == {"status": "connected", "models": []}
-    assert calls[0][2] == "draft-key"
-    assert calls[0][4] == {"X-Key": "draft-header"}
+    assert calls[0][2] == "live-key"
+    assert calls[0][4] == {"X-Key": "live-header"}
     payload.api_key = "just-typed-key"
     await router.test_provider_connection(payload)
     assert calls[1][2] == "just-typed-key"
-    assert (live, draft) == original
+    assert live == original
 
 
 @pytest.mark.asyncio
@@ -316,8 +305,8 @@ async def test_probe_keeps_admin_boundary(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("suffix", ["/embeddings", "/audio/speech", "/images/generations"])
-async def test_full_service_endpoint_discovers_sibling_models(monkeypatch, suffix):
+@pytest.mark.parametrize("suffix", ["/embeddings", "/audio/speech"])
+async def test_supported_service_endpoint_discovers_sibling_models(monkeypatch, suffix):
     session = install(monkeypatch, Response(payload={"data": []}))
     await provider_probe.probe_provider("openai", "https://example.test/v1" + suffix, "key")
     assert session.requests[0][0] == "https://example.test/v1/models"
@@ -343,12 +332,10 @@ async def test_invalid_addresses_are_actionable_without_network_requests(monkeyp
         (["image", "video"], ["text"], {"llm"}),
         (["text"], ["audio"], {"tts", "voice"}),
         (["audio"], ["text"], {"llm"}),
-        (["text"], ["image"], {"generation", "imagegen"}),
-        (["image"], ["video", "audio"], {"generation", "videogen", "tts", "voice"}),
         (["IMAGE"], ["TEXT"], {"llm"}),
     ],
 )
-def test_voice_and_visual_generation_detection_are_independent(inputs, outputs, expected):
+def test_supported_capability_detection(inputs, outputs, expected):
     result = provider_probe.detect_capabilities(
         [{"architecture": {"input_modalities": inputs, "output_modalities": outputs}}]
     )
@@ -356,14 +343,14 @@ def test_voice_and_visual_generation_detection_are_independent(inputs, outputs, 
 
 
 @pytest.mark.asyncio
-async def test_openrouter_requests_all_output_types_without_guessing_model_names(monkeypatch):
+async def test_openrouter_model_discovery_keeps_only_supported_services(monkeypatch):
     session = install(
         monkeypatch,
         Response(
             payload={
                 "data": [
                     {"id": "image-looking-name"},
-                    {"id": "actual-image", "architecture": {"output_modalities": ["image"]}},
+                    {"id": "voice", "capabilities": ["TTS"]},
                 ]
             }
         ),
@@ -374,7 +361,7 @@ async def test_openrouter_requests_all_output_types_without_guessing_model_names
     assert session.requests[0][1]["params"] == {"output_modalities": "all"}
     assert result["models"] == [
         {"id": "image-looking-name"},
-        {"id": "actual-image", "services": ["imagegen"]},
+        {"id": "voice", "services": ["tts"]},
     ]
 
 

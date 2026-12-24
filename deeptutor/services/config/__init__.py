@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Configuration helpers backed by runtime files under data/user/settings."""
 
 import importlib
@@ -24,6 +25,7 @@ from .model_catalog import (
 from .runtime_settings import (
     HTTP_KEEP_ALIVE_TIMEOUT,
     SETTINGS_DERIVED_ENV_KEYS,
+    WS_MAX_SIZE,
     ChatAttachmentLimits,
     RuntimeSettingsService,
     ensure_runtime_settings_files,
@@ -31,14 +33,11 @@ from .runtime_settings import (
     get_chat_attachment_limits,
     get_prior_image_reinject_limit,
     get_runtime_settings_service,
-    get_ws_max_size,
     load_auth_settings,
     load_graphrag_settings,
     load_integrations_settings,
     load_lightrag_server_settings,
     load_lightrag_settings,
-    load_llamaindex_settings,
-    load_mineru_settings,
     load_query_rewrite_settings,
     load_system_settings,
 )
@@ -48,6 +47,7 @@ from .runtime_settings import (
 loader = importlib.import_module(f"{__name__}.loader")
 
 __all__ = [
+    "WS_MAX_SIZE",
     "LaunchSettings",
     "load_launch_settings",
     # From loader.py
@@ -69,14 +69,17 @@ __all__ = [
     "search_provider_state",
     "NANOBOT_LLM_PROVIDERS",
     "SUPPORTED_SEARCH_PROVIDERS",
+    "NONE_SEARCH_PROVIDER",
     "DEPRECATED_SEARCH_PROVIDERS",
     "SEARCH_PROVIDERS",
-    "SEARCH_FALLBACK_PROVIDER",
     "SearchProviderSpec",
     "search_provider_spec",
     "search_provider_credentials",
     "search_missing_credential",
     "search_fallback_candidates",
+    "DEFAULT_SEARCH_PROVIDER",
+    "SearchChainStep",
+    "default_search_chain",
     "supported_search_providers_hint",
     # From knowledge_base_config.py
     "KnowledgeBaseConfigService",
@@ -98,14 +101,11 @@ __all__ = [
     "get_chat_attachment_limits",
     "get_runtime_settings_service",
     "get_prior_image_reinject_limit",
-    "get_ws_max_size",
     "load_auth_settings",
     "load_graphrag_settings",
     "load_integrations_settings",
     "load_lightrag_settings",
     "load_lightrag_server_settings",
-    "load_llamaindex_settings",
-    "load_mineru_settings",
     "load_query_rewrite_settings",
     "load_system_settings",
 ]
@@ -114,15 +114,18 @@ __all__ = [
 def __getattr__(name: str):
     """Lazy-load provider_runtime exports to avoid circular imports."""
     if name in {
+        "DEFAULT_SEARCH_PROVIDER",
         "DEPRECATED_SEARCH_PROVIDERS",
         "NANOBOT_LLM_PROVIDERS",
-        "SEARCH_FALLBACK_PROVIDER",
+        "NONE_SEARCH_PROVIDER",
         "SEARCH_PROVIDERS",
         "SUPPORTED_SEARCH_PROVIDERS",
         "ResolvedLLMConfig",
         "ResolvedEmbeddingConfig",
         "ResolvedSearchConfig",
+        "SearchChainStep",
         "SearchProviderSpec",
+        "default_search_chain",
         "resolve_embedding_runtime_config",
         "resolve_llm_runtime_config",
         "resolve_search_runtime_config",

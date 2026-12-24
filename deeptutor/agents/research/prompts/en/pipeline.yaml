@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 # Unified prompt manifest for the new ResearchPipeline.
 #
 # Loaded via ``get_prompt_manager().load_prompts("research", "pipeline",
@@ -255,7 +256,7 @@ report:
       - Do not merely restate the outline. Extract a clear central claim or analytical frame so the reader knows what the report will answer.
       - You may use a few bullet points to preview the dimensions covered, but do not turn the introduction into a mechanical list.
       - If the topic involves technical, business, or quantitative relationships, introduce the key terms, variables, or evaluation dimensions naturally; do not invent specific facts that are not grounded in the provided context.
-      - **The introduction body MUST start with a single H2 heading**: ``## {section_number}. Introduction`` (i.e. section number {section_number}, title "Introduction"). Emit the heading exactly once. Never produce ``## ## ...`` and never drop the leading ``{section_number}.`` number.
+      - **The introduction body MUST start with a single H2 heading**: ``## {section_number}. <the word for "Introduction" in {language}>`` (i.e. section number {section_number}, followed by the word for "Introduction" in {language}). Emit the heading exactly once. Never produce ``## ## ...`` and never drop the leading ``{section_number}.`` number.
       - **Do NOT use any H3 sub-headings inside the introduction** (no ``### {section_number}.1 ...``, no ``### ...``). Write the introduction as flowing paragraphs; a few bullet points are fine, but do not slice it into numbered sub-sections.
 
       Emit exactly one ``INTRO`` label on the first line; everything below is the introduction body in markdown.
@@ -311,7 +312,7 @@ report:
       - Answer the most important question posed by the research topic. If evidence is incomplete, distinguish reliable conclusions from claims that still need validation.
       - When useful, add follow-up research directions, decision criteria, implementation recommendations, or a risk checklist. Use sparse bullets when they improve scanability; avoid a templated ending.
       - You may include a compact table such as "Known conclusion / evidence strength / still to validate", but only if it genuinely improves readability.
-      - **The conclusion body MUST start with a single H2 heading**: ``## {section_number}. Conclusion`` (i.e. this is the last section, number {section_number}). Emit the heading exactly once.
+      - **The conclusion body MUST start with a single H2 heading**: ``## {section_number}. <the word for "Conclusion" in {language}>`` (i.e. this is the last section, number {section_number}, followed by the word for "Conclusion" in {language}). Emit the heading exactly once.
       - **Do NOT use any H3 sub-headings inside the conclusion** (no ``### {section_number}.1 ...``, no ``### ...``). Write the conclusion as flowing paragraphs; a few bullets or one compact table are fine, but do not slice it into numbered sub-sections.
 
       Emit exactly one ``CONCLUSION`` label on the first line; everything below is the conclusion body in markdown.

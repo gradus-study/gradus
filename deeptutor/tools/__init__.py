@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Public entry points for the tool layer."""
 
 from __future__ import annotations
@@ -9,12 +10,10 @@ _LAZY_EXPORTS = {
     "rag_search": (".rag_tool", "rag_search"),
     "reason": (".reason", "reason"),
     "web_search": (".web_search", "web_search"),
-    "PaperSearchTool": (".paper_search_tool", "PaperSearchTool"),
     "TexChunker": (".tex_chunker", "TexChunker"),
     "TexDownloader": (".tex_downloader", "TexDownloader"),
     "read_tex_file": (".tex_downloader", "read_tex_file"),
     "BrainstormTool": (".builtin", "BrainstormTool"),
-    "GeoGebraAnalysisTool": (".builtin", "GeoGebraAnalysisTool"),
     "PaperSearchToolWrapper": (".builtin", "PaperSearchToolWrapper"),
     "RAGTool": (".builtin", "RAGTool"),
     "ReasonTool": (".builtin", "ReasonTool"),
@@ -38,4 +37,3 @@ def __getattr__(name: str):
 
 
 # Question generation tools (lazy import to avoid circular dependencies)
-# Access via: from deeptutor.tools.question import parse_pdf_with_mineru, etc.

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """SQLite-backed storage for synced MarginNote 4 objects.
 
 This is the *only* module that knows the on-disk schema. Every other layer --
@@ -109,39 +110,24 @@ def default_db_path(kb_name: str, *, path_service: Any = None) -> Path:
     return path_service.user_data_dir / "marginnote4" / f"{safe}.db"
 
 
-def resolve_db_path(
-    kb_name: str,
-    *,
-    metadata: dict[str, Any] | None = None,
-    path_service: Any = None,
-) -> Path:
-    """The store a connected MN4 library actually uses.
+def resolve_db_path(kb_name: str, *, path_service: Any = None) -> Path:
+    """The store a connected MN4 library uses, derived from its reference alone.
 
-    A KB entry may pin ``db_path``; otherwise the path is derived from the name.
-    That rule has three readers — the capability binding, the session endpoints
-    that pair and list devices, and the device endpoints that sync — and a token
-    issued against one store is invisible to a sync resolved against another, so
-    it lives here rather than at each of them.
+    The capability binding, the session endpoints that pair and list devices,
+    and the device endpoints that sync must all open the same file: a token
+    issued against one store is unknown in another. Device requests carry no
+    session and cannot read the library's record, so nothing in the record may
+    choose the store: older records may still hold a ``db_path``, and
+    honouring it would pair devices whose every sync is refused.
 
-    Pass ``metadata`` when the caller already resolved the KB entry. Otherwise
-    it is looked up, and a failure (no such KB, no request context) falls
-    through to the derived path.
+    An ``account:kb:`` reference means the account's library from any
+    workspace, so its store does not follow the active workspace.
     """
-    if metadata is None:
-        metadata = _kb_metadata(kb_name)
-    pinned = str((metadata or {}).get("db_path") or "").strip()
-    if pinned:
-        return Path(pinned)
+    if path_service is None and kb_name.startswith("account:kb:"):
+        from deeptutor.multi_user.paths import get_account_path_service
+
+        path_service = get_account_path_service()
     return default_db_path(kb_name, path_service=path_service)
-
-
-def _kb_metadata(kb_name: str) -> dict[str, Any] | None:
-    try:
-        from deeptutor.multi_user.knowledge_access import resolve_kb_metadata
-
-        return resolve_kb_metadata(kb_name)
-    except Exception:  # noqa: BLE001 - unresolvable KB → derive from the name
-        return None
 
 
 class MarginNoteStore:

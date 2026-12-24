@@ -1,8 +1,10 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from collections.abc import Callable
 from copy import deepcopy
 import json
+import logging
 import os
 from pathlib import Path
 import tempfile
@@ -10,6 +12,7 @@ import threading
 from typing import Any
 from uuid import uuid4
 
+from deeptutor.runtime.home import get_runtime_data_root
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.provider_registry import (
     api_format_for_provider,
@@ -27,7 +30,8 @@ from .embedding_endpoint import (
 # Fallback only — frozen at admin scope at import time. Production code should
 # enter through ``get_model_catalog_service()`` so the path is resolved from the
 # current user's PathService on every call.
-CATALOG_PATH = get_path_service().get_settings_file("model_catalog")
+CATALOG_PATH = get_runtime_data_root() / "user" / "settings" / "model_catalog.json"
+logger = logging.getLogger(__name__)
 
 # A fixed placeholder is returned to settings clients instead of provider
 # credentials. It is also accepted on write as "keep the stored value", so a
@@ -155,9 +159,9 @@ SERVICE_NAMES: tuple[str, ...] = (
     "search",
     "tts",
     "stt",
-    "imagegen",
-    "videogen",
 )
+
+RETIRED_SERVICE_NAMES: tuple[str, ...] = ("imagegen", "videogen")
 
 # Services whose profiles a connection can supply credentials to. ``search``
 # is excluded: its providers are a different namespace (Brave, Tavily, ...)
@@ -168,8 +172,6 @@ CONNECTABLE_SERVICES: tuple[str, ...] = (
     "embedding",
     "tts",
     "stt",
-    "imagegen",
-    "videogen",
 )
 
 # Where a connection's API base has to grow a path before a service's adapter
@@ -257,6 +259,41 @@ class ModelCatalogService:
     def __init__(self, path: Path | None = None):
         self.path = path or CATALOG_PATH
         self._lock = threading.RLock()
+
+    def read_metadata(self) -> dict[str, Any]:
+        """Read existing owner metadata without migrations or default writes.
+
+        Failed catalog reads raise instead of becoming defaults. Invalid profiles
+        are omitted with a warning and never become authorization candidates.
+        """
+        if not self.path.exists():
+            return {"services": {}}
+        catalog = json.loads(self.path.read_text(encoding="utf-8"))
+        if not isinstance(catalog, dict) or not isinstance(catalog.get("services"), dict):
+            raise ValueError("Invalid model catalog")
+        for service_name, service in catalog["services"].items():
+            if not isinstance(service, dict) or not isinstance(service.get("profiles", []), list):
+                raise ValueError("Invalid model service")
+            profiles = []
+            for index, profile in enumerate(service.get("profiles", [])):
+                if (
+                    not isinstance(profile, dict)
+                    or not isinstance(profile.get("id"), str) or not profile["id"]
+                    or not isinstance(profile.get("models", []), list)
+                    or any(
+                        not isinstance(model, dict)
+                        or not isinstance(model.get("id"), str) or not model["id"]
+                        for model in profile.get("models", [])
+                    )
+                ):
+                    logger.warning(
+                        "Skipping malformed model profile in %s at index %d", service_name, index
+                    )
+                    continue
+                profiles.append(profile)
+            if "profiles" in service:
+                service["profiles"] = profiles
+        return catalog
 
     @classmethod
     def get_instance(cls, path: Path | None = None) -> "ModelCatalogService":
@@ -472,6 +509,11 @@ class ModelCatalogService:
     def _normalize(self, catalog: dict[str, Any]) -> bool:
         services = catalog.setdefault("services", {})
         changed = False
+        # Image and video generation were removed; their saved
+        # configuration is dropped on load. Other unknown keys are left alone.
+        for name in RETIRED_SERVICE_NAMES:
+            if services.pop(name, None) is not None:
+                changed = True
         connections = self._normalize_connections(catalog)
         for name in SERVICE_NAMES:
             services.setdefault(name, _search_shell() if name == "search" else _service_shell())
@@ -560,16 +602,6 @@ class ModelCatalogService:
                             # (e.g. "alloy", "autumn", "model:voice").
                             model.setdefault("voice", "")
                             model.setdefault("response_format", "")  # Resolve per provider/model.
-                        elif service_name == "imagegen":
-                            # Generation knobs; empty → provider default.
-                            model.setdefault("size", "")
-                            model.setdefault("quality", "")
-                            model.setdefault("style", "")
-                            model.setdefault("response_format", "")
-                        elif service_name == "videogen":
-                            model.setdefault("aspect_ratio", "")
-                            model.setdefault("duration", "")
-                            model.setdefault("resolution", "")
             selectable = [
                 p
                 for p in profiles
@@ -651,7 +683,7 @@ class ModelCatalogService:
 
 def get_model_catalog_service() -> ModelCatalogService:
     try:
-        from deeptutor.multi_user.context import get_current_user
+        from deeptutor.access.account import get_current_user
         from deeptutor.multi_user.paths import get_admin_path_service
 
         if not get_current_user().is_admin:

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Run independent feature paths with unrelated module imports prohibited.
 
 A full developer environment hides missing wheel dependencies. Each subprocess
@@ -23,7 +24,7 @@ catalog.selection = lambda: {}
 root = Path.cwd()
 class Isolate(importlib.abc.MetaPathFinder):
     def find_spec(self, fullname, path=None, target=None):
-        if not fullname.startswith(("deeptutor.", "deeptutor_cli.")):
+        if not fullname.startswith("deeptutor."):
             return
         relative = fullname.replace(".", "/")
         candidate = relative + ".py"
@@ -41,6 +42,10 @@ class Isolate(importlib.abc.MetaPathFinder):
 sys.meta_path.insert(0, Isolate())
 from deeptutor.services.setup import init_user_directories
 init_user_directories()
+from deeptutor.multi_user.identity import save_user
+from deeptutor.access.account import resolve_user, set_current_user
+record = save_user("module-test", "unused-fixture-hash", role="admin")
+set_current_user(resolve_user(record["id"]))
 """
 ASSEMBLY = """
 from importlib import import_module
@@ -61,8 +66,8 @@ for owner in sorted(allowed):
 """
 CASES = {
     "core": """
-from deeptutor.services.suggestions import _collect_material
-assert not _collect_material(5)
+import importlib.util
+assert importlib.util.find_spec("deeptutor.services.suggestions") is None
 from deeptutor.services.doctor import run_diagnostics
 report = asyncio.run(run_diagnostics())
 assert next(row for row in report.checks if row.key == "rag").status == "skip"
@@ -71,6 +76,9 @@ registry = ToolRegistry(); registry.load_builtins()
 assert registry.get("paper_search") is None
 assert registry.get("partner_read") is None
 assert registry.get("web_search") is not None
+# Core tools read the web through this service, so it needs no optional module.
+from deeptutor.services.search.web_service_impl import WebServiceFacade
+assert set(WebServiceFacade().specs) == {"web", "arxiv", "zotero", "github"}
 """,
     "parsing": """
 from deeptutor.services.parsing import get_parse_service
@@ -85,23 +93,20 @@ assert first.markdown == second.markdown
 """,
     "research": """
 from deeptutor.agents.research.pipeline import ResearchPipeline
-from deeptutor.tools.research_tools import _client
-assert _client() is not None
+from deeptutor.tools.research_tools import ResearchAuditTool
+assert ResearchAuditTool().get_definition().name == "research_audit"
 pipeline = ResearchPipeline.__new__(ResearchPipeline)
 pipeline.kb_name = None
-asyncio.run(pipeline._prepare_pageindex_tools())
-assert pipeline._pageindex_tool_context is None
+assert pipeline._kb_system_note() == ""
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
 registry = ToolRegistry(); registry.load_builtins()
 assert registry.get("paper_search") is not None
 assert registry.get("knowledge_frontier") is None
 """,
     "questions": """
-from deeptutor.agents.question.pipeline import QuestionPipeline
-pipeline = QuestionPipeline.__new__(QuestionPipeline)
-pipeline.kb_name = None
-asyncio.run(pipeline._prepare_pageindex_tools())
-assert pipeline._pageindex_tool_context is None
+from deeptutor.runtime.registry.tool_registry import ToolRegistry
+registry = ToolRegistry(); registry.load_builtins()
+assert registry.get("question_bank") is not None
 """,
     "calendar": """
 from datetime import datetime, timezone, timedelta
@@ -111,18 +116,26 @@ from types import SimpleNamespace
 service.get_cron_service = lambda: SimpleNamespace(list_jobs=lambda owner: [])
 layers.owner_key = lambda: "fixture"
 start = datetime.now(timezone.utc)
-result = layers.read_layers("fixture", start, start + timedelta(days=7), "UTC")
+result = layers.read_layers("", start, start + timedelta(days=7), "UTC")
 assert not result.automations
 assert not result.reviews
 """,
     "server": """
 from fastapi.testclient import TestClient
 from deeptutor.api.main import app
-with TestClient(app) as client:
+from deeptutor.services.auth import create_token
+headers = {"Authorization": f"Bearer {create_token('module-test', 'admin', record['id'])}"}
+with TestClient(app, headers=headers) as client:
     for path in ("/", "/api/modules", "/api/sessions", "/api/settings/readiness", "/api/dashboard/learning-index"):
         response = client.get(path)
         assert response.status_code == 200, (path, response.status_code, response.text)
     assert client.get("/api/settings/document-parsing").status_code == 404
+    # mastery is not installed in this isolation, so its bridge must neither
+    # import mastery code at startup nor mount its internal routes.
+    assert "deeptutor.adapters.tm_service" not in sys.modules
+    for path in ("/internal/tm/retrieval/search", "/internal/tm/retrieval/figures"):
+        response = client.post(path, json={})
+        assert response.status_code == 404, (path, response.status_code, response.text)
 """,
 }
 

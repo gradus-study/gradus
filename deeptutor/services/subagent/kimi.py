@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Kimi CLI backend — drive the local ``kimi`` CLI in headless print mode.
 
 Uses ``kimi --print --output-format stream-json``: a JSONL stream of chat-shaped
@@ -33,6 +34,7 @@ import uuid
 
 from deeptutor.services.subagent.base import OnEvent, SubagentBackend
 from deeptutor.services.subagent.config import BackendConfig
+from deeptutor.services.subagent.failures import record_failure
 from deeptutor.services.subagent.process import (
     compact_field as _compact,
 )
@@ -128,7 +130,6 @@ class KimiBackend(SubagentBackend):
         session_id: str | None = None,
         config: BackendConfig | None = None,
         images: list[str] | None = None,  # noqa: ARG002 — no headless image input
-        partner_id: str | None = None,  # noqa: ARG002 — partner-only; ignored here
     ) -> ConsultResult:
         config = config or BackendConfig()
         # Mint the session id ourselves (a nonexistent --session id creates the
@@ -166,10 +167,7 @@ class KimiBackend(SubagentBackend):
                     continue
                 await self._handle_event(event, result, emit)
         except Exception as exc:  # pragma: no cover - defensive: surface, don't crash the turn
-            logger.warning("kimi consult failed: %s", exc, exc_info=True)
-            result.success = False
-            result.error = str(exc)
-            await emit(EVENT_ERROR, str(exc), {})
+            await emit(EVENT_ERROR, record_failure(result, exc, kind="kimi"), {})
 
         return result
 

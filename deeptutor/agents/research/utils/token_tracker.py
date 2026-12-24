@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 Token Tracker - LLM Token usage and cost tracking system (DR-in-KG version)
 References student_TA/solve_agents/utils/token_tracker.py, with minor trimming and added global singleton getter method.
@@ -9,14 +10,7 @@ from datetime import datetime
 import json
 from typing import Any
 
-# Try importing tiktoken (if available)
-try:
-    import tiktoken  # type: ignore
-
-    TIKTOKEN_AVAILABLE = True
-except ImportError:
-    TIKTOKEN_AVAILABLE = False
-    tiktoken = None  # type: ignore
+from deeptutor.utils.token_vocabulary import local_encoding
 
 LITELLM_AVAILABLE = False
 
@@ -34,23 +28,8 @@ MODEL_PRICING = {
 }
 
 
-def get_tiktoken_encoding(model_name: str):
-    if not TIKTOKEN_AVAILABLE:
-        return None
-    try:
-        if "gpt-4" in model_name.lower() or "gpt-3.5" in model_name.lower():
-            return tiktoken.encoding_for_model(model_name)
-        if "gpt-4o" in model_name.lower():
-            return tiktoken.encoding_for_model("gpt-4o")
-        return tiktoken.get_encoding("cl100k_base")
-    except Exception:
-        return tiktoken.get_encoding("cl100k_base") if TIKTOKEN_AVAILABLE else None
-
-
 def count_tokens_with_tiktoken(text: str, model_name: str) -> int:
-    if not TIKTOKEN_AVAILABLE:
-        return 0
-    enc = get_tiktoken_encoding(model_name)
+    enc = local_encoding()
     if enc is None:
         return 0
     return len(enc.encode(text))
@@ -58,8 +37,6 @@ def count_tokens_with_tiktoken(text: str, model_name: str) -> int:
 
 def count_tokens_with_litellm(messages: list[dict], model_name: str) -> dict[str, int]:
     """Count tokens from messages using tiktoken (litellm removed)."""
-    if not TIKTOKEN_AVAILABLE:
-        return {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     try:
         text = "\n".join(str(m.get("content", "")) for m in messages)
         count = count_tokens_with_tiktoken(text, model_name)
@@ -109,7 +86,7 @@ class TokenTracker:
         self.total_completion_tokens = 0
         self.total_tokens = 0
         self.total_cost_usd = 0.0
-        self.prefer_tiktoken = prefer_tiktoken and TIKTOKEN_AVAILABLE
+        self.prefer_tiktoken = prefer_tiktoken
         self.prefer_litellm = prefer_litellm and LITELLM_AVAILABLE
 
     def add_usage(
@@ -130,7 +107,9 @@ class TokenTracker:
             prompt_tokens = token_counts.get("prompt_tokens", prompt_tokens)
             completion_tokens = token_counts.get("completion_tokens", completion_tokens)
             method = "api"
-        elif self.prefer_tiktoken and (system_prompt or user_prompt):
+        elif (
+            self.prefer_tiktoken and (system_prompt or user_prompt) and local_encoding() is not None
+        ):
             prompt_text = (system_prompt or "") + "\n" + (user_prompt or "")
             prompt_tokens = count_tokens_with_tiktoken(prompt_text, model)
             completion_tokens = count_tokens_with_tiktoken(response_text or "", model)
@@ -218,7 +197,7 @@ class TokenTracker:
             "by_agent": by_agent,
             "by_model": by_model,
             "by_method": by_method,
-            "tiktoken_available": TIKTOKEN_AVAILABLE,
+            "tiktoken_available": local_encoding() is not None,
             "litellm_available": LITELLM_AVAILABLE,
         }
 

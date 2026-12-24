@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Built-in tool implementations and metadata."""
 
 from __future__ import annotations
@@ -6,6 +7,7 @@ import asyncio
 import json
 import logging
 import math
+import re
 from typing import Any
 
 from deeptutor.core.tool_protocol import (
@@ -16,10 +18,12 @@ from deeptutor.core.tool_protocol import (
     ToolResult,
 )
 from deeptutor.knowledge.manifest import KB_FILES_DEFAULT_LIMIT, KB_FILES_MAX_LIMIT
+from deeptutor.logging.redaction import redact_text
+from deeptutor.services.i18n import t
+from deeptutor.services.public_errors import failed_tool_result, model_cause, new_reference
 from deeptutor.tools.builtin_specs import (
     BUILTIN_TOOL_NAMES,
     BUILTIN_TOOL_SPECS,
-    PARTNER_BUILTIN_TOOL_NAMES,
     TOOL_ALIASES,
     LazyBuiltinToolTypes,
 )
@@ -107,6 +111,80 @@ def _rag_sources(result: dict[str, Any], *, query: str, kb_name: str) -> list[di
             )
         sources.append(source)
     return sources
+
+
+def _rag_category(error_type: Any, other: str = "retrieval_error") -> str:
+    """``error_type`` when it is a code; a pipeline may put other text there."""
+    text = str(error_type or "")
+    return text if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", text) else other
+
+
+def _rewrite_without_cause(details: dict[str, Any], key: str) -> dict[str, Any]:
+    """``details`` without the text of a failed query rewrite, which the search outlived."""
+    rewrite = details.get(key)
+    if not isinstance(rewrite, dict) or not rewrite.get("error"):
+        return details
+    return {
+        **details,
+        key: {**rewrite, "error": _rag_category(rewrite["error"], "rewrite_failed")},
+    }
+
+
+#: The failures an engine names that the learner can act on.
+_RAG_FAILURE_KEYS = {
+    "not_configured": "tool.library_rejected",
+    "authentication_error": "tool.library_rejected",
+    "rate_limited": "tool.library_limited",
+}
+
+
+def _rag_failure_key(details: dict[str, Any]) -> str:
+    if details.get("evidence_kind") == "exact_source_visual":
+        return "tool.source_page_failed"
+    kind = str(details.get("error_type") or "")
+    if kind == "not_configured" and details.get("provider") in {"graphrag", "lightrag"}:
+        # The server lacks the engine; no credentials of the learner are involved.
+        return "tool.library_search_failed"
+    return _RAG_FAILURE_KEYS.get(kind, "tool.library_search_failed")
+
+
+def _rag_failure_text(details: dict[str, Any], kb_name: str) -> str:
+    """The learner's sentence for a failed search; the engine's own may hold server paths."""
+    if details.get("needs_reindex") or details.get("error_type") == "needs_reindex":
+        return t("tool.library_needs_reindex")
+    reference = new_reference()
+    category = _rag_category(details.get("error_type"))
+    logger.warning("RAG search failed: %s (reference %s)", category, reference)
+    from deeptutor.access.knowledge import split_kb_reference
+
+    return t(_rag_failure_key(details), reference=reference, library=split_kb_reference(kb_name)[1])
+
+
+def _project_rag_failure(result: ToolResult, kb_name: str) -> ToolResult:
+    """Keep what an engine said about its failure from the learner."""
+    details = result.metadata = _rewrite_without_cause(result.metadata, "query_rewrite")
+    if result.success or result.public_result is not None:
+        return result
+    public = {key: details[key] for key in ("evidence_kind", "needs_reindex") if details.get(key)}
+    public["error_type"] = _rag_category(details.get("error_type"))
+    result.public_result = {"content": _rag_failure_text(details, kb_name), "metadata": public}
+    return result
+
+
+def _rag_event_sink(sink: Any, kb_name: str) -> Any:
+    """``sink`` with the learner's sentence in place of an engine's failure."""
+
+    async def publish(
+        event_type: str, message: str = "", metadata: dict[str, Any] | None = None
+    ) -> None:
+        details = _rewrite_without_cause(metadata or {}, "rewrite_outcome")
+        if details.get("call_state") == "error":
+            message = _rag_failure_text(details, kb_name)
+            if details.get("error_type"):
+                details = {**details, "error_type": _rag_category(details["error_type"])}
+        await sink(event_type, message, details)
+
+    return publish
 
 
 def _rag_selector_error(message: str) -> ToolResult:
@@ -242,7 +320,11 @@ class RAGTool(_PromptHintsMixin, BaseTool):
         return definition
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        result = await self._retrieve(**kwargs)
+        event_sink = kwargs.get("event_sink")
+        kb_name = str(kwargs.get("kb_name") or "")
+        if event_sink is not None:
+            kwargs["event_sink"] = _rag_event_sink(event_sink, kb_name)
+        result = _project_rag_failure(await self._retrieve(**kwargs), kb_name)
         if kwargs.get("_mastery_source_context"):
             result.public_result = {"content": "Source evidence inspected privately."}
             presentation = kwargs.get("presentation") or "inspect"
@@ -293,6 +375,8 @@ class RAGTool(_PromptHintsMixin, BaseTool):
     async def _retrieve(self, **kwargs: Any) -> ToolResult:
         from deeptutor.tools.rag_tool import rag_search
 
+        citation_numberer = kwargs.pop("_citation_numberer", None)
+        kwargs.pop("citation_numberer", None)
         query = str(kwargs.get("query") or "").strip()
         if not query:
             raise ValueError("RAG query must be a non-empty string.")
@@ -310,10 +394,10 @@ class RAGTool(_PromptHintsMixin, BaseTool):
         if any(
             selectors.get(key) is not None and selectors.get(key) != "" for key in exact_keys
         ) or figure_labels(query):
-            from deeptutor.multi_user.knowledge_access import resolve_for_rag
+            from deeptutor.access.knowledge import aresolve_for_rag
             from deeptutor.services.rag.kb_paths import resolve_kb_dir
 
-            resource = resolve_for_rag(kb_name)
+            resource = await aresolve_for_rag(kb_name)
             if resource is None:
                 return ToolResult(
                     content=f"Knowledge base '{kb_name}' is not accessible.", success=False
@@ -327,7 +411,13 @@ class RAGTool(_PromptHintsMixin, BaseTool):
                     **{key: selectors[key] for key in exact_keys if selectors.get(key) is not None},
                 )
             except (OSError, ValueError, TypeError) as exc:
-                return ToolResult(content=f"Source visual inspection failed: {exc}", success=False)
+                reason = getattr(exc, "strerror", None) or model_cause(exc)
+                return failed_tool_result(
+                    exc,
+                    "tool.source_page_failed",
+                    tool="rag",
+                    content=f"Source visual inspection failed: {reason}",
+                )
             content = (
                 (evidence.private_content or evidence.content)
                 if kwargs.get("_mastery_source_context")
@@ -380,16 +470,21 @@ class RAGTool(_PromptHintsMixin, BaseTool):
                 "_vision_supported",
                 "presentation",
                 "_mastery_source_context",
+                "_mastery_path_id",
                 "_present_mastery_sources",
+                "citation_numberer",
                 TOOL_EVENT_PROJECTION,
             }
             and key not in normalized_away
         }
 
+        from deeptutor.services.rag.pipelines.cheap_first.coverage import unread_note
+
         result = await rag_search(
             query=query,
             kb_name=kb_name,
             event_sink=event_sink,
+            citation_numberer=citation_numberer,
             **extra_kwargs,
         )
         content = result.get("answer") or result.get("content", "")
@@ -403,6 +498,8 @@ class RAGTool(_PromptHintsMixin, BaseTool):
                 f"No matching content was found in knowledge base '{kb_name}'. "
                 "The search completed successfully."
             )
+        if not failed and (unread := unread_note(result)):
+            content = f"{content}\n\n{unread}".strip()
         visual_sources = [
             source
             for source in (result.get("sources") or [])
@@ -410,7 +507,10 @@ class RAGTool(_PromptHintsMixin, BaseTool):
         ]
         model_message = None
         if visual_sources and vision_supported:
-            model_message = _rag_visual_model_message(kb_name, visual_sources)
+            # Resolves the KB again; keep that access check off the event loop.
+            model_message = await asyncio.to_thread(
+                _rag_visual_model_message, kb_name, visual_sources
+            )
             if model_message is None:
                 content += "\nRetrieved source visuals were unavailable for pixel inspection."
         elif visual_sources:
@@ -431,9 +531,10 @@ def _rag_visual_model_message(kb_name: str, sources: list[dict[str, Any]]) -> di
     """Hydrate retrieved source pixels only after resolving this user's KB scope."""
     import base64
 
-    from deeptutor.multi_user.knowledge_access import resolve_for_rag
+    from deeptutor.access.knowledge import resolve_for_rag
     from deeptutor.services.rag.kb_paths import resolve_kb_dir
     from deeptutor.services.rag.source_visuals import source_state
+    from deeptutor.services.rag.visual_asset_index import VisualAssetStatus
     from deeptutor.services.rag.visual_assets import MAX_MODEL_IMAGES, VisualAssetStore
 
     resource = resolve_for_rag(kb_name)
@@ -442,15 +543,22 @@ def _rag_visual_model_message(kb_name: str, sources: list[dict[str, Any]]) -> di
     store = VisualAssetStore(resolve_kb_dir(resource.base_dir, resource.name))
     parts: list[dict[str, Any]] = []
     seen: set[str] = set()
+    degraded = False
     for source in sources:
         asset_id = str(source.get("visual_asset_id") or "")
         if asset_id in seen:
             continue
         seen.add(asset_id)
-        loaded = store.read(asset_id)
-        if loaded is None:
+        resolved = store.resolve(asset_id)
+        if not resolved.ok or resolved.record is None or resolved.data is None:
+            # A transient storage failure skips this image; the answer keeps its
+            # text evidence and the chat turn does not fail.
+            degraded = degraded or resolved.status in {
+                VisualAssetStatus.UNAVAILABLE,
+                VisualAssetStatus.CORRUPT,
+            }
             continue
-        record, data = loaded
+        record, data = resolved.record, resolved.data
         if source_state(store.kb_dir, record) in {"changed", "missing"}:
             continue
         parts.append(
@@ -472,6 +580,11 @@ def _rag_visual_model_message(kb_name: str, sources: list[dict[str, Any]]) -> di
         )
         if len(parts) // 2 >= MAX_MODEL_IMAGES:
             break
+    if degraded:
+        logger.info(
+            "Source visual storage was temporarily unavailable for KB '%s'; pixels skipped",
+            store.kb_dir.name,
+        )
     return {"role": "user", "content": parts} if parts else None
 
 
@@ -521,8 +634,8 @@ class KbFilesTool(_PromptHintsMixin, BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
+        from deeptutor.access.knowledge import resolve_kb_manifest
         from deeptutor.knowledge.manifest import render_manifest_report
-        from deeptutor.multi_user.knowledge_access import resolve_kb_manifest
 
         kb_name = str(kwargs.get("kb_name") or "").strip()
         if not kb_name:
@@ -552,6 +665,108 @@ class KbFilesTool(_PromptHintsMixin, BaseTool):
                 "unavailable": manifest.unavailable,
             },
         )
+
+
+class BookTocTool(_PromptHintsMixin, BaseTool):
+    """Read one document's persisted reader TOC for outline design.
+
+    The model needs the book's actual chapter structure when it decides what a
+    course should cover and in what order. This tool serves the catalogue the
+    reader already persisted, through the same access gate as ``kb_files``,
+    without parsing or rebuilding anything.
+    """
+
+    @staticmethod
+    def _mastery_mode_refusal(tool_name: str, kwargs: dict[str, Any]) -> ToolResult | None:
+        """Refuse ``book_toc`` outside mastery ``outline`` mode.
+
+        Mastery mode is injected server-side as ``_mastery_session_mode``.
+        Unlike legacy mastery tools, ``book_toc`` is strictly limited to
+        ``outline`` mode: any other mode (including ``None`` from non-mastery
+        callers) is refused before touching any knowledge base.
+        """
+        from deeptutor.capabilities.mastery.mode import OUTLINE, enforced_mode, wrong_mode_message
+
+        raw = kwargs.get("_mastery_session_mode")
+        if enforced_mode(raw) == OUTLINE:
+            return None
+        return ToolResult(content=wrong_mode_message(tool_name, raw), success=False)
+
+    def get_definition(self) -> ToolDefinition:
+        return ToolDefinition(
+            name="book_toc",
+            description=(
+                "Read the persisted reader table of contents for one document in "
+                "an attached knowledge base: chapter/section titles, nesting level "
+                "and starting page. Use this before proposing a course outline, "
+                "to ground coverage, prerequisite order and module-to-chapter "
+                "mapping in the actual books. `doc` must be the document "
+                "identifier reported by kb_files. Read-only; it never rebuilds "
+                "the catalogue. In mastery outline mode, confirm key chapters "
+                "with rag after reading the TOC."
+            ),
+            parameters=[
+                ToolParameter(
+                    name="kb_name",
+                    type="string",
+                    description="Knowledge base to inspect. Must be one of the attached knowledge bases.",
+                ),
+                ToolParameter(
+                    name="doc",
+                    type="string",
+                    description=(
+                        "Document identifier exactly as kb_files lists it, relative "
+                        "to the knowledge base's document root."
+                    ),
+                ),
+            ],
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        from deeptutor.knowledge.toc import BookTocRenderer
+        from deeptutor.multi_user.knowledge_access import KbDocumentToc
+
+        refusal = self._mastery_mode_refusal("book_toc", kwargs)
+        if refusal is not None:
+            return refusal
+
+        kb_name = str(kwargs.get("kb_name") or "").strip()
+        if not kb_name:
+            raise ValueError("book_toc requires an explicit kb_name.")
+        document = str(kwargs.get("doc") or "").strip()
+        if not document:
+            raise ValueError("book_toc requires an explicit doc from kb_files.")
+        language = str(kwargs.get("language") or "en")
+
+        lookup = await asyncio.to_thread(KbDocumentToc.resolve, kb_name, document)
+        if lookup is None:
+            raise ValueError(f"Knowledge base '{kb_name}' is not accessible.")
+
+        catalog = lookup.catalog
+        if catalog is None or not getattr(catalog, "sections", ()):
+            return ToolResult(
+                content=BookTocRenderer.render_no_book_toc(
+                    kb_name=lookup.kb_name,
+                    document=lookup.document,
+                    language=language,
+                ),
+                metadata={
+                    "kb_name": lookup.kb_name,
+                    "doc": lookup.document,
+                    "status": "no_toc",
+                    "sections": 0,
+                    "shown": 0,
+                    "truncated": False,
+                },
+            )
+
+        content, metadata = BookTocRenderer.render_book_toc(
+            catalog,
+            kb_name=lookup.kb_name,
+            document=lookup.document,
+            language=language,
+        )
+        return ToolResult(content=content, metadata=metadata)
 
 
 # How many of a skill's files a not-found message names before it truncates.
@@ -616,7 +831,7 @@ class KnowledgeFrontierTool(_PromptHintsMixin, BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.multi_user.knowledge_access import resolve_kb_manifest
+        from deeptutor.access.knowledge import resolve_kb_manifest
         from deeptutor.tools.knowledge_frontier import discover_frontier
 
         kb_name = str(kwargs.get("kb_name") or "").strip()
@@ -667,30 +882,16 @@ class WebSearchTool(_PromptHintsMixin, BaseTool):
     async def execute(self, **kwargs: Any) -> ToolResult:
         from deeptutor.tools.web_search import web_search
 
-        query = kwargs.get("query", "")
-        output_dir = kwargs.get("output_dir")
-        verbose = kwargs.get("verbose", False)
-        result = await asyncio.to_thread(
-            web_search,
-            query=query,
-            output_dir=output_dir,
-            verbose=verbose,
+        result = await web_search(
+            query=kwargs.get("query", ""), output_dir=kwargs.get("output_dir")
         )
-
-        if isinstance(result, dict):
-            answer = result.get("answer", "")
-            citations = result.get("citations", [])
-        else:
-            answer = str(result)
-            citations = []
-
         return ToolResult(
-            content=answer,
+            content=result.get("answer", ""),
             sources=[
                 {"type": "web", "url": citation.get("url", ""), "title": citation.get("title", "")}
-                for citation in citations
+                for citation in result.get("citations", [])
             ],
-            metadata=result if isinstance(result, dict) else {"raw": answer},
+            metadata=result,
         )
 
 
@@ -765,16 +966,23 @@ class PaperSearchToolWrapper(_PromptHintsMixin, BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.tools.paper_search_tool import ArxivSearchTool
+        from deeptutor.tools.paper_search import search_papers
 
         try:
-            papers = await ArxivSearchTool().search_papers(
+            papers = await search_papers(
                 query=kwargs.get("query", ""),
                 max_results=kwargs.get("max_results", 3),
                 years_limit=kwargs.get("years_limit", 3),
                 sort_by=kwargs.get("sort_by", "relevance"),
             )
-        except Exception:
+        except Exception as exc:
+            status = getattr(exc, "source_status", None)
+            if status is not None and status.error_code == "bad_request":
+                return ToolResult(
+                    content="arXiv rejected this query. Use a simpler query of at most 1000 characters.",
+                    sources=[],
+                    metadata={"provider": "arxiv", "papers": [], "error": True},
+                )
             return ToolResult(
                 content="arXiv search is temporarily unavailable (rate-limited or network error). Please try again later.",
                 sources=[],
@@ -812,269 +1020,12 @@ class PaperSearchToolWrapper(_PromptHintsMixin, BaseTool):
         )
 
 
-class ZoteroSearchToolWrapper(_PromptHintsMixin, BaseTool):
-    """Search the user-supplied Zotero library through the public Web API."""
-
-    _ERROR_MESSAGES = {
-        "invalid_api_key": "The Zotero API key is invalid or cannot access this private library.",
-        "library_not_found": "No Zotero library was found for that user ID.",
-        "rate_limited": "Zotero rate-limited the search. Please try again later.",
-        "network_unavailable": "Zotero is temporarily unavailable. Check the network and try again.",
-        "invalid_response": "Zotero returned an unexpected response.",
-    }
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="zotero_search",
-            description=(
-                "Search a Zotero user library by title, creator, or year. Requires the "
-                "numeric Zotero user ID; an API key is needed only for private libraries."
-            ),
-            parameters=[
-                ToolParameter(name="query", type="string", description="Search query."),
-                ToolParameter(
-                    name="user_id",
-                    type="string",
-                    description="Numeric Zotero user ID from the Zotero account settings page.",
-                ),
-                ToolParameter(
-                    name="api_key",
-                    type="string",
-                    description="Zotero API key, required only for a private library.",
-                    required=False,
-                    default="",
-                    sensitive=True,
-                ),
-                ToolParameter(
-                    name="max_results",
-                    type="integer",
-                    description="Maximum references to return (1-25).",
-                    required=False,
-                    default=5,
-                ),
-            ],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.tools.zotero_search import ZoteroSearchClient, ZoteroSearchError
-
-        query = str(kwargs.get("query") or "").strip()
-        user_id = str(kwargs.get("user_id") or "").strip()
-        if not query:
-            return ToolResult(content="Error: query is required.", success=False)
-        if not user_id:
-            return ToolResult(
-                content="Error: user_id is required. It is available in Zotero account settings.",
-                success=False,
-            )
-
-        try:
-            items = await ZoteroSearchClient().search(
-                query=query,
-                user_id=user_id,
-                api_key=str(kwargs.get("api_key") or ""),
-                max_results=kwargs.get("max_results", 5),
-            )
-        except ZoteroSearchError as exc:
-            message = self._ERROR_MESSAGES.get(
-                exc.code, "Zotero search failed. Check the user ID and try again."
-            )
-            return ToolResult(
-                content=message,
-                sources=[],
-                metadata={
-                    "provider": "zotero",
-                    "items": [],
-                    "error": exc.code,
-                    "status_code": exc.status_code,
-                },
-                success=False,
-            )
-        except ValueError:
-            return ToolResult(
-                content="Error: Zotero user_id and max_results are invalid.",
-                success=False,
-                metadata={"provider": "zotero", "items": []},
-            )
-
-        if not items:
-            return ToolResult(
-                content="No Zotero references matched this query.",
-                sources=[],
-                metadata={"provider": "zotero", "items": []},
-            )
-
-        lines: list[str] = []
-        for item in items:
-            year = item.get("year") or "undated"
-            lines.append(f"**{item['title']}** ({year})")
-            if item.get("authors"):
-                lines.append(f"Authors: {', '.join(item['authors'])}")
-            if item.get("doi"):
-                lines.append(f"DOI: {item['doi']}")
-            if item.get("url"):
-                lines.append(f"URL: {item['url']}")
-            if item.get("abstract"):
-                lines.append(f"Abstract: {item['abstract'][:400]}")
-            lines.append("")
-
-        return ToolResult(
-            content="\n".join(lines),
-            sources=[
-                {
-                    "type": "reference",
-                    "provider": "zotero",
-                    "title": item.get("title", ""),
-                    "url": item.get("zotero_url") or item.get("url", ""),
-                    "doi": item.get("doi", ""),
-                    "zotero_key": item.get("zotero_key", ""),
-                }
-                for item in items
-            ],
-            metadata={"provider": "zotero", "items": items},
-        )
-
-
-class GeoGebraAnalysisTool(_PromptHintsMixin, BaseTool):
-    """Analyze a math-problem image and generate GeoGebra visualization commands."""
-
-    # Ceiling on a single vision analysis call (see the timeout branch in
-    # ``execute``). Reasoning VL models legitimately take minutes on hard
-    # figures; this only guards against provider stalls.
-    _VISION_ANALYSIS_TIMEOUT_S = 240
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="geogebra_analysis",
-            description=(
-                "Analyze a math problem image, detect geometric elements, "
-                "and generate validated GeoGebra commands for visualization. "
-                "Requires an attached image."
-            ),
-            parameters=[
-                ToolParameter(
-                    name="question",
-                    type="string",
-                    description="The math problem text to analyze.",
-                ),
-                ToolParameter(
-                    name="image_base64",
-                    type="string",
-                    description="Base64-encoded image (data URI or raw). Injected from attachments when called via function-calling.",
-                    required=False,
-                    default="",
-                ),
-            ],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.agents.vision_solver.vision_solver_agent import VisionSolverAgent
-        from deeptutor.services.llm.config import get_llm_config
-
-        question = kwargs.get("question", "")
-        image_base64 = kwargs.get("image_base64", "")
-        # language is server-injected from the user's session setting by the
-        # chat pipeline; never accept an LLM-provided override.
-        language = kwargs.get("language") or "zh"
-
-        if not image_base64:
-            return ToolResult(
-                content="No image provided. This tool requires an image attachment.",
-                success=False,
-            )
-
-        # VisionSolverAgent expects a fully-qualified ``data:image/<fmt>;base64,…``
-        # URI for the OpenAI image_url shape. The chat pipeline injects this
-        # form already, but defensively normalize for any other caller (or a
-        # hallucinated kwarg) so we don't silently fall through 4 empty stages.
-        if not image_base64.startswith("data:"):
-            image_base64 = f"data:image/png;base64,{image_base64}"
-
-        llm_config = get_llm_config()
-        agent = VisionSolverAgent(
-            api_key=llm_config.api_key,
-            base_url=llm_config.base_url,
-            language=language,
-        )
-
-        try:
-            # Bound the vision call: reasoning models (e.g. Qwen3-VL-*-Thinking)
-            # can take minutes on hard figures, but an unbounded await would
-            # hang the whole turn if the provider stalls. 240s covers long
-            # thinking while still failing loudly instead of silently.
-            result = await asyncio.wait_for(
-                agent.process(
-                    question_text=question,
-                    image_base64=image_base64,
-                ),
-                timeout=self._VISION_ANALYSIS_TIMEOUT_S,
-            )
-        except asyncio.TimeoutError:
-            logger.warning(
-                "geogebra analysis timed out after %ss",
-                self._VISION_ANALYSIS_TIMEOUT_S,
-            )
-            return ToolResult(
-                content=(
-                    f"Vision analysis timed out after {self._VISION_ANALYSIS_TIMEOUT_S}s "
-                    "(the multimodal model is slow or unresponsive). "
-                    "Tell the user to retry, or describe the figure in text."
-                ),
-                success=False,
-            )
-        except Exception as exc:
-            logger.exception("GeoGebra analysis pipeline failed")
-            return ToolResult(content=f"Analysis pipeline error: {exc}", success=False)
-
-        if not result.get("has_image"):
-            return ToolResult(content="No image was processed.", success=False)
-
-        final_commands = result.get("final_ggb_commands", [])
-        ggb_block = agent.format_ggb_block(final_commands)
-
-        analysis = result.get("analysis_output") or {}
-        constraints = analysis.get("constraints", [])
-        relations = analysis.get("geometric_relations", [])
-        summary_parts: list[str] = []
-        if constraints:
-            summary_parts.append(
-                f"Constraints ({len(constraints)}): {json.dumps(constraints[:5], ensure_ascii=False)}"
-            )
-        if relations:
-            relation_descriptions = [
-                relation.get("description", str(relation))
-                if isinstance(relation, dict)
-                else str(relation)
-                for relation in relations[:5]
-            ]
-            summary_parts.append(
-                f"Relations ({len(relations)}): {json.dumps(relation_descriptions, ensure_ascii=False)}"
-            )
-
-        content_parts: list[str] = []
-        if summary_parts:
-            content_parts.append("\n".join(summary_parts))
-        content_parts.append(ggb_block or "(No GeoGebra commands generated.)")
-
-        return ToolResult(
-            content="\n\n".join(content_parts),
-            metadata={
-                "has_image": True,
-                "commands_count": len(final_commands),
-                "final_ggb_commands": final_commands,
-                "image_is_reference": result.get("image_is_reference", False),
-                "constraints_count": len(constraints),
-                "relations_count": len(relations),
-            },
-        )
-
-
 class ReadSourceTool(_PromptHintsMixin, BaseTool):
     """Load the full text of an attached Space source by its manifest id.
 
     The chat pipeline auto-enables this tool whenever a turn has any non-image
-    attached source (notebook record, book reference, reading unit, history
-    session, question-bank entry, or document attachment). The per-turn full-text
+    attached source (book reference, history session,
+    question-bank entry, or document attachment). The per-turn full-text
     payload is carried in ``context.metadata["source_index"]`` as
     ``{source_id: str}`` and injected into the tool call by
     ``_augment_tool_kwargs``. The tool itself stays stateless.
@@ -1099,9 +1050,9 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
                     type="string",
                     description=(
                         "The source identifier from the Attached Sources "
-                        "manifest. Begins with one of: nb- (notebook record), "
-                        "bk- (book reference), rd- (reading unit), hs- (history "
-                        "session), qb- (question-bank entry), at- (document attachment)."
+                        "manifest. Begins with one of: "
+                        "bk- (book reference), hs- (history session), qb- "
+                        "(question-bank entry), at- (document attachment)."
                     ),
                 ),
                 ToolParameter(
@@ -1173,148 +1124,11 @@ class ReadSourceTool(_PromptHintsMixin, BaseTool):
         )
 
 
-class ReadMemoryTool(_PromptHintsMixin, BaseTool):
-    """Read the current user's L3 cross-surface Memory.
-
-    Returns the concatenation of the four L3 markdown documents
-    (recent / profile / scope / preferences). Multi-user-safe: paths
-    resolve to the active user via the runtime's ContextVars.
-    """
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="read_memory",
-            description=(
-                "Read the user's persistent memory: recent learning summary, "
-                "user profile, knowledge scope, and explicit preferences. "
-                "Use to personalise tone, depth, and examples — not on "
-                "every turn, not for purely factual questions."
-            ),
-            parameters=[],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.services.memory import get_memory_store
-
-        text = get_memory_store().read_l3_concat()
-        return ToolResult(
-            content=text,
-            metadata={"char_count": len(text)},
-        )
-
-
-class WriteMemoryTool(_PromptHintsMixin, BaseTool):
-    """Persist an explicit user preference into the L3 ``preferences.md``.
-
-    The only chat-mode write into memory. Other memory docs are updated
-    through the Memory workbench by the user manually. This tool is for
-    moments when the user *explicitly* states a preference — speak it
-    back to them only if natural, then call this with the substance.
-    """
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="write_memory",
-            description=(
-                "Save an explicit user preference (writing style, language "
-                "choice, depth, format) to long-term memory. Call ONLY when "
-                "the user clearly states a preference — never speculate."
-            ),
-            parameters=[
-                ToolParameter(
-                    name="op",
-                    type="string",
-                    description="`add` for a new preference, `edit` to revise an existing one.",
-                    enum=["add", "edit"],
-                    required=True,
-                ),
-                ToolParameter(
-                    name="text",
-                    type="string",
-                    description="The preference, in the user's own words where possible. ≤ 240 chars.",
-                    required=True,
-                ),
-                ToolParameter(
-                    name="target_id",
-                    type="string",
-                    description="Existing entry id (form `m_xxx`). Required for `edit`.",
-                    required=False,
-                ),
-                ToolParameter(
-                    name="reason",
-                    type="string",
-                    description="Optional one-line note shown in the Memory workbench.",
-                    required=False,
-                ),
-            ],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.services.memory import get_memory_store
-        from deeptutor.services.memory.trace import TraceEvent
-
-        op = str(kwargs.get("op") or "").strip().lower()
-        text = str(kwargs.get("text") or "").strip()
-        target_id = kwargs.get("target_id")
-        reason = kwargs.get("reason")
-
-        if op not in {"add", "edit"}:
-            return ToolResult(
-                content=f"Error: op must be 'add' or 'edit', got {op!r}.", success=False
-            )
-        if not text:
-            return ToolResult(
-                content="Error: text is required and must be non-empty.", success=False
-            )
-
-        store = get_memory_store()
-        # Emit an L1 trace so the preference's footnote points at a real event.
-        event = TraceEvent.new(
-            "chat",
-            "preference_stated",
-            {"op": op, "text": text, "target_id": target_id, "reason": reason},
-        )
-        await store.emit(event)
-
-        report = await store.write_preference(
-            op=op,  # type: ignore[arg-type]
-            text=text,
-            target_id=str(target_id).strip() if target_id else None,
-            reason=str(reason).strip() if reason else None,
-            trace_id=event.id,
-        )
-        if not report.accepted:
-            return ToolResult(
-                content=f"write_memory rejected: {report.reason}",
-                success=False,
-                metadata={"op": op},
-            )
-        result0 = report.results[0] if report.results else None
-        entry_id = result0.entry_id if result0 else None
-        deduplicated = bool(result0 and result0.detail == "duplicate")
-        if deduplicated:
-            # Give the model an explicit "already saved" signal so it stops
-            # re-issuing the same write_memory in later turns (issue #647).
-            content = f"preference already saved (entry={entry_id}); skipped duplicate."
-        else:
-            content = f"preference {op}ed (entry={entry_id or target_id})."
-        return ToolResult(
-            content=content,
-            metadata={
-                "op": op,
-                "entry_id": entry_id or target_id,
-                "deduplicated": deduplicated,
-            },
-        )
-
-
 class WebFetchTool(_PromptHintsMixin, BaseTool):
     """Fetch a specific URL and return readable markdown.
 
-    The actual fetch / extract / safety logic lives in
-    ``deeptutor.tools.web_fetch`` so this wrapper stays free of network
-    code — easier to unit-test the BaseTool boilerplate without spinning
-    up an httpx mock.
+    Fetching, extraction and host safety belong to the web service; this
+    wrapper only shapes its page for the model.
     """
 
     def get_definition(self) -> ToolDefinition:
@@ -1341,10 +1155,7 @@ class WebFetchTool(_PromptHintsMixin, BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.tools.web_fetch import (
-            DEFAULT_MAX_CHARS,
-            fetch_url_as_markdown,
-        )
+        from deeptutor.tools.web_fetch import DEFAULT_MAX_CHARS, fetch_page
 
         url = str(kwargs.get("url") or "").strip()
         if not url:
@@ -1353,7 +1164,7 @@ class WebFetchTool(_PromptHintsMixin, BaseTool):
             max_chars = int(kwargs.get("max_chars") or DEFAULT_MAX_CHARS)
         except (TypeError, ValueError):
             max_chars = DEFAULT_MAX_CHARS
-        outcome = await fetch_url_as_markdown(url, max_chars=max_chars)
+        outcome = await fetch_page(url, max_chars=max_chars)
         if not outcome.ok:
             return ToolResult(
                 content=outcome.error or "Fetch failed.",
@@ -1372,70 +1183,12 @@ class WebFetchTool(_PromptHintsMixin, BaseTool):
         )
 
 
-class ListNotebookTool(_PromptHintsMixin, BaseTool):
-    """List the user's notebooks, or list the records inside one notebook.
-
-    Two-mode discovery tool. Auto-mounted by the chat pipeline iff the
-    user has at least one notebook. The tool itself is stateless; the
-    chat pipeline supplies no extra context — list calls go straight
-    against the per-user notebook manager.
-    """
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="list_notebook",
-            description=(
-                "Discover the user's favorites collections and the records inside "
-                "them. Call with no arguments to list every notebook "
-                "the user owns (id + name + record count). Call with a "
-                "specific `notebook_id` to drill in and list its "
-                "records (record_id + title + summary + timestamp). "
-                "Use this BEFORE `save_favorite` in edit mode so you have "
-                "valid record ids."
-            ),
-            parameters=[
-                ToolParameter(
-                    name="notebook_id",
-                    type="string",
-                    description=(
-                        "Optional. When omitted, returns the notebook "
-                        "index. When supplied, returns the records in "
-                        "that notebook. Must be a valid id from the "
-                        "notebook index — do not invent ids."
-                    ),
-                    required=False,
-                ),
-            ],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.tools.list_notebook import list_notebooks_or_records
-
-        outcome = list_notebooks_or_records(
-            notebook_id=str(kwargs.get("notebook_id") or ""),
-        )
-        if not outcome.ok:
-            return ToolResult(content=outcome.error, success=False)
-        return ToolResult(
-            content=outcome.text,
-            metadata=outcome.summary or {},
-        )
-
-
-class ListFavoritesTool(ListNotebookTool):
-    def get_definition(self) -> ToolDefinition:
-        definition = super().get_definition()
-        definition.name = "list_favorites"
-        definition.description = "List favorites collections and archived original records. Use notebook_id to open a collection. These are saved sources; authored pages are found with search_notes."
-        return definition
-
-
 class QuestionBankTool(_PromptHintsMixin, BaseTool):
     """Read and organise the learner's question bank.
 
     The bank (Learning Space → Question Bank) holds every graded quiz
     question the learner has answered. It is a different store from the
-    notebooks ``write_note`` writes to; without this tool the agent had
+    user-owned notes; without this tool the agent had
     no writable handle on it, so "file my wrong answers into my mistakes
     set" silently became a note. Auto-mounted iff the bank has entries.
 
@@ -1451,7 +1204,7 @@ class QuestionBankTool(_PromptHintsMixin, BaseTool):
                 "Read, organise, and record the learner's question bank — the "
                 "graded quiz questions saved under Learning Space → Question "
                 "Bank. This is where wrong answers and quiz history live; it is "
-                "NOT the notebook (`write_note`). Use it whenever the learner "
+                "NOT user-owned notes. Use it whenever the learner "
                 "asks to review, group, file, or tidy their questions or "
                 "mistakes, or when they own up to a mistake worth keeping. "
                 "action='overview' for counts + existing categories; "
@@ -1589,143 +1342,18 @@ class QuestionBankTool(_PromptHintsMixin, BaseTool):
             bookmarked=bool(kwargs.get("bookmarked", True)),
             limit=int(kwargs.get("limit") or 20),
         )
+        if outcome.failure is not None:
+            return failed_tool_result(
+                outcome.failure,
+                "tool.question_bank_failed",
+                tool="question_bank",
+                content=outcome.error,
+            )
         if not outcome.ok:
             return ToolResult(content=outcome.error, success=False)
         return ToolResult(
             content=outcome.text,
             metadata={"question_bank": outcome.summary or {}},
-        )
-
-
-class SaveFavoriteTool(_PromptHintsMixin, BaseTool):
-    """Create OR edit a favorite record from the chat agent.
-
-    Two modes mirror what a human sees in the notebook UI:
-
-    * ``append`` — create a new record in a notebook (the model picks
-      a title; the body defaults to the actual chat transcript built
-      from injected conversation history, or to an agent-authored
-      markdown body if ``content`` is explicitly provided).
-    * ``edit`` — update an existing record's title or note, preserving its body.
-      Requires a known ``record_id`` (obtained via ``list_favorites``).
-
-    Auto-mounted only when the user has at least one notebook. The
-    pipeline injects ``conversation_history`` + ``current_user_message``
-    so the model never has to fabricate the saved chat.
-    """
-
-    def get_definition(self) -> ToolDefinition:
-        return ToolDefinition(
-            name="save_favorite",
-            description=(
-                "Save or edit a favorite record. mode='append' creates "
-                "a NEW record (default body = the actual recent chat "
-                "transcript built by the tool; pass `content` instead "
-                "to save an agent-authored markdown body). "
-                "mode='edit' updates an existing record's title or note "
-                "/ summary — `record_id` is required (call `list_favorites` "
-                "first to discover valid ids)."
-            ),
-            parameters=[
-                ToolParameter(
-                    name="mode",
-                    type="string",
-                    description="'append' (new record) or 'edit' (patch existing).",
-                    enum=["append", "edit"],
-                ),
-                ToolParameter(
-                    name="notebook_id",
-                    type="string",
-                    description=(
-                        "Id of the target favorites collection from the schema enum (do not invent ids)."
-                    ),
-                ),
-                ToolParameter(
-                    name="record_id",
-                    type="string",
-                    description=("Required for mode='edit'. Discover with `list_favorites` first."),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="title",
-                    type="string",
-                    description=(
-                        "For append: required, short descriptive title. "
-                        "For edit: optional new title (leave empty to "
-                        "keep the existing one)."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="content",
-                    type="string",
-                    description=(
-                        "For append: optional agent-authored markdown body "
-                        "(when omitted the tool inserts the real Q&A "
-                        "transcript itself, the recommended default). "
-                        "For edit: must be omitted; favorites preserve "
-                        "the existing body)."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="turns_to_include",
-                    type="string",
-                    description=(
-                        "Append mode only. Number of recent user+assistant "
-                        "turns to render into the transcript body. Pass an "
-                        "integer as a string (e.g. '3') or 'all' to include "
-                        "every turn currently in scope. Ignored when "
-                        "`content` is provided. Default '3'."
-                    ),
-                    required=False,
-                ),
-                ToolParameter(
-                    name="note",
-                    type="string",
-                    description=(
-                        "Optional one-paragraph commentary. In append "
-                        "mode it's prepended above the transcript; in "
-                        "edit mode it replaces the record's summary."
-                    ),
-                    required=False,
-                ),
-            ],
-        )
-
-    async def execute(self, **kwargs: Any) -> ToolResult:
-        from deeptutor.tools.write_note import write_note
-
-        if kwargs.get("mode") == "edit" and kwargs.get("content"):
-            return ToolResult(
-                content="Favorites preserve original content; add to a notebook page to edit.",
-                success=False,
-            )
-
-        outcome = write_note(
-            mode=str(kwargs.get("mode") or ""),
-            notebook_id=str(kwargs.get("notebook_id") or ""),
-            record_id=str(kwargs.get("record_id") or ""),
-            title=str(kwargs.get("title") or ""),
-            content=str(kwargs.get("content") or ""),
-            turns_to_include=kwargs.get("turns_to_include") or 3,
-            note=str(kwargs.get("note") or ""),
-            conversation_history=kwargs.get("conversation_history") or [],
-            current_user_message=str(kwargs.get("current_user_message") or ""),
-        )
-        if not outcome.ok:
-            return ToolResult(content=outcome.error, success=False)
-        action = "Saved new record" if outcome.mode == "append" else "Updated record"
-        return ToolResult(
-            content=(
-                f"{action} in favorites collection {outcome.notebook_name!r} (record id: {outcome.record_id})."
-            ),
-            metadata={
-                "mode": outcome.mode,
-                "record_id": outcome.record_id,
-                "notebook_id": outcome.notebook_id,
-                "notebook_name": outcome.notebook_name,
-            },
         )
 
 
@@ -1764,17 +1392,26 @@ class GithubTool(_PromptHintsMixin, BaseTool):
         )
 
     async def execute(self, **kwargs: Any) -> ToolResult:
+        from deeptutor.access.account import get_current_user_or_none
         from deeptutor.tools.github_query import run_github_query
 
+        # ``gh`` acts with the server's own GitHub login.
+        if not getattr(get_current_user_or_none(), "is_admin", False):
+            return ToolResult(
+                content="GitHub queries are available to administrators only.", success=False
+            )
         outcome = await run_github_query(
             query_type=str(kwargs.get("query_type") or ""),
             target=str(kwargs.get("target") or ""),
         )
         if not outcome.ok:
+            metadata = {"query_type": outcome.query_type, "target": outcome.target}
+            # ``error`` can be what ``gh`` printed.
             return ToolResult(
-                content=outcome.error,
+                content=redact_text(outcome.error),
                 success=False,
-                metadata={"query_type": outcome.query_type, "target": outcome.target},
+                metadata=metadata,
+                public_result={"content": t("tool.github_failed"), "metadata": metadata},
             )
         return ToolResult(
             content=outcome.output,
@@ -1988,7 +1625,7 @@ class ReadSkillTool(_PromptHintsMixin, BaseTool):
 
         from deeptutor.services.skill.runtime import runtime_skills
 
-        visible = runtime_skills()
+        visible = await asyncio.to_thread(runtime_skills)
         services = [visible[name]] if name in visible else []
         for service in services:
             try:
@@ -2092,9 +1729,7 @@ class CronTool(_PromptHintsMixin, BaseTool):
     """Schedule, list, and cancel timed tasks for the current conversation.
 
     Mirrors nanobot's cron tool. Jobs belong to the conversation that
-    created them: a chat job re-runs as a turn appended to that session; a
-    partner job is injected into the partner's message bus so the reply
-    rides the original IM channel. The owner routing context arrives via
+    created them: a chat job re-runs as a turn appended to that session. The owner routing context arrives via
     the pipeline-injected ``_cron_owner`` kwarg — never from the model.
     """
 
@@ -2210,21 +1845,15 @@ USER_TOGGLEABLE_TOOL_NAMES: tuple[str, ...] = (
     "brainstorm",
     "web_search",
     "paper_search",
-    "zotero_search",
     "reason",
-    "geogebra_analysis",
-    "imagegen",
-    "videogen",
 )
 
 # Built-in tools the chat agent loop auto-mounts under context gates (a KB
-# attached, the sandbox enabled, the user having memory/notebooks, …) rather
-# than user toggles — "locked-on" in the product chat composer. Partners,
-# however, can selectively allow/deny these per companion (default: all
-# allowed) so an IM-facing partner can be denied e.g. memory access.
+# attached, the sandbox enabled, the user having notebooks, …) rather
+# than user toggles — "locked-on" in the product chat composer.
 # ``tool_composition.AUTO_MOUNTED_TOOLS`` is derived from this tuple, so the
 # two stay in lockstep; this ordering is the canonical display order for the
-# partner config UI. Capability-owned tools (the mastery *tutoring* tools,
+# tool configuration UI. Capability-owned tools (the mastery *tutoring* tools,
 # solve/obsidian/subagent) are intentionally absent — they are gated by
 # capability activation, never by this surface. The four ``mastery_*``
 # navigation tools listed here are the exception that proves the rule: they
@@ -2239,16 +1868,7 @@ CONFIGURABLE_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
     "kb_files",
     "knowledge_frontier",
     "read_source",
-    "read_memory",
-    "write_memory",
-    "learning_status",
-    "learning_update",
     "read_skill",
-    "list_notebook",
-    "list_favorites",
-    "write_note",
-    "save_favorite",
-    "search_notes",
     "question_bank",
     "web_fetch",
     "github",
@@ -2264,11 +1884,6 @@ CONFIGURABLE_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
 
 _LAZY_CLASS_EXPORTS = {
     "ExecTool": "deeptutor.tools.exec_tool:ExecTool",
-    "ImagegenTool": "deeptutor.tools.media_gen_tool:ImagegenTool",
-    "VideogenTool": "deeptutor.tools.media_gen_tool:VideogenTool",
-    "PartnerReadTool": "deeptutor.tools.partner_memory:PartnerReadTool",
-    "PartnerMemorizeTool": "deeptutor.tools.partner_memory:PartnerMemorizeTool",
-    "PartnerSearchTool": "deeptutor.tools.partner_memory:PartnerSearchTool",
     "SubmitVisualizationTool": "deeptutor.visualizers.tool:SubmitVisualizationTool",
 }
 
@@ -2291,33 +1906,23 @@ __all__ = [
     "COMING_SOON_TOOL_NAMES",
     "COMING_SOON_TOOL_TYPES",
     "CONFIGURABLE_BUILTIN_TOOL_NAMES",
-    "PARTNER_BUILTIN_TOOL_NAMES",
     "TOOL_ALIASES",
     "USER_TOGGLEABLE_TOOL_NAMES",
     "AskUserTool",
+    "BookTocTool",
     "BrainstormTool",
     "ExecTool",
-    "GeoGebraAnalysisTool",
     "GithubTool",
     "KbFilesTool",
-    "ImagegenTool",
     "KnowledgeFrontierTool",
-    "VideogenTool",
-    "ListNotebookTool",
     "PaperSearchToolWrapper",
     "QuestionBankTool",
-    "ZoteroSearchToolWrapper",
-    "PartnerMemorizeTool",
-    "PartnerReadTool",
-    "PartnerSearchTool",
     "RAGTool",
     "LoadToolsTool",
-    "ReadMemoryTool",
     "ReadSkillTool",
     "ReadSourceTool",
     "ReasonTool",
     "WebFetchTool",
     "WebSearchTool",
-    "WriteMemoryTool",
     "WriteNoteTool",
 ]

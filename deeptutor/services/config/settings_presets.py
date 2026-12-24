@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Value-free named Settings presets.
 
 A preset describes a reviewable starting point. It carries stable identifiers
@@ -71,11 +72,11 @@ _PRESETS: tuple[SettingsPreset, ...] = (
         label="settings.presets.local_multimodal.name",
         description="settings.presets.local_multimodal.description",
         resource_cost="medium",
-        credentials=("llm", "imagegen", "videogen"),
-        prerequisites=("llm_profile", "markdown_parser", "media_profiles"),
-        unlocked_features=("document_parsing", "image_generation", "video_generation"),
-        parser_engine="markitdown",
-        tools=("brainstorm", "reason", "imagegen", "videogen"),
+        credentials=("llm",),
+        prerequisites=("llm_profile", "markdown_parser"),
+        unlocked_features=("document_parsing",),
+        parser_engine="text_only",
+        tools=("brainstorm", "reason"),
     ),
     SettingsPreset(
         id="university_study",
@@ -85,32 +86,8 @@ _PRESETS: tuple[SettingsPreset, ...] = (
         credentials=("llm",),
         prerequisites=("llm_profile", "markdown_parser", "search_profile"),
         unlocked_features=("document_parsing", "web_search", "paper_search", "reasoning"),
-        parser_engine="markitdown",
+        parser_engine="text_only",
         tools=("brainstorm", "web_search", "paper_search", "reason"),
-    ),
-    SettingsPreset(
-        id="full_generation",
-        label="settings.presets.full_generation.name",
-        description="settings.presets.full_generation.description",
-        resource_cost="high",
-        credentials=("llm", "imagegen", "videogen"),
-        prerequisites=("llm_profile", "markdown_parser", "media_profiles", "search_profile"),
-        unlocked_features=(
-            "document_parsing",
-            "web_search",
-            "paper_search",
-            "image_generation",
-            "video_generation",
-        ),
-        parser_engine="markitdown",
-        tools=(
-            "brainstorm",
-            "web_search",
-            "paper_search",
-            "reason",
-            "imagegen",
-            "videogen",
-        ),
     ),
 )
 

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """OpenClaw backend — run one persistent Gateway-backed agent turn.
 
 The official ``openclaw agent --json`` command reserves stdout for one final
@@ -15,6 +16,7 @@ import uuid
 
 from deeptutor.services.subagent.base import OnEvent, SubagentBackend
 from deeptutor.services.subagent.config import BackendConfig
+from deeptutor.services.subagent.failures import record_failure
 from deeptutor.services.subagent.process import (
     not_found_detail,
     probe_version,
@@ -87,7 +89,6 @@ class OpenClawBackend(SubagentBackend):
         session_id: str | None = None,
         config: BackendConfig | None = None,
         images: list[str] | None = None,
-        partner_id: str | None = None,  # noqa: ARG002 — partner-only
     ) -> ConsultResult:
         config = config or BackendConfig()
         fresh_session = not session_id
@@ -117,10 +118,7 @@ class OpenClawBackend(SubagentBackend):
                 else:
                     stdout_lines.append(line)
         except Exception as exc:  # pragma: no cover - defensive process boundary
-            logger.warning("openclaw consult failed: %s", exc, exc_info=True)
-            result.success = False
-            result.error = str(exc)
-            await emit(EVENT_ERROR, result.error, {})
+            await emit(EVENT_ERROR, record_failure(result, exc, kind="openclaw"), {})
             return result
 
         raw_stdout = "\n".join(stdout_lines).strip()

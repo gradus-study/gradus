@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -76,9 +77,6 @@ def submission_service(monkeypatch, tmp_path):
     monkeypatch.setattr("deeptutor.services.llm.config.get_llm_config", lambda: SimpleNamespace())
     monkeypatch.setattr("deeptutor.services.session.context_builder.ContextBuilder", Builder)
     monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", Orchestrator)
-    monkeypatch.setattr(
-        "deeptutor.services.memory.get_memory_store", lambda: SimpleNamespace(emit=noop)
-    )
     monkeypatch.setattr(SessionTitleService, "_maybe_generate_session_title", noop)
     store = SQLiteSessionStore(tmp_path / "submissions.db")
     coordinator = MemoryCoordinator(lease_ttl_seconds=30)
@@ -453,6 +451,24 @@ async def test_legacy_terminal_row_synthesizes_protocol_valid_done(tmp_path) -> 
     assert events[0]["seq"] == 1
     assert isinstance(events[0]["timestamp"], float)
     assert events[0]["metadata"]["synthesized"] is True
+
+
+@pytest.mark.asyncio
+async def test_a_raw_failure_stored_by_an_older_version_is_not_replayed(tmp_path) -> None:
+    store = SQLiteSessionStore(tmp_path / "chat_history.db")
+    service, _registry = _service(store, MemoryCoordinator(lease_ttl_seconds=30), "worker-a")
+    session = await store.ensure_session("legacy-failed")
+    turn = await store.begin_turn(session["id"], capability="chat")
+    raw = "refused http://10.0.0.7:8080"
+    assert await store.transition_turn(
+        turn["id"], "failed", error=raw, failure_code="internal_error"
+    )
+
+    events = [event async for event in service.subscribe_turn(turn["id"], after_seq=0)]
+
+    assert [event["type"] for event in events] == ["error", "done"]
+    assert "10.0.0.7" not in str(events)
+    assert events[0]["content"]
 
 
 @pytest.mark.asyncio

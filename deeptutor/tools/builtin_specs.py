@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Import-cheap catalog for DeepTutor's built-in tools.
 
 The runtime registry needs to know which names exist at process boot, but it
@@ -14,6 +15,7 @@ import importlib
 from typing import Iterator, Sequence
 
 from deeptutor.core.tool_protocol import BaseTool
+from deeptutor.modules.catalog import manifests
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,8 +41,6 @@ class BuiltinToolSpec:
         return tool
 
 
-from deeptutor.modules.catalog import manifests
-
 BUILTIN_TOOL_SPECS: tuple[BuiltinToolSpec, ...] = tuple(
     BuiltinToolSpec(name, spec["class_path"])
     for name, spec in sorted(
@@ -50,11 +50,6 @@ BUILTIN_TOOL_SPECS: tuple[BuiltinToolSpec, ...] = tuple(
 )
 
 BUILTIN_TOOL_NAMES: tuple[str, ...] = tuple(spec.name for spec in BUILTIN_TOOL_SPECS)
-PARTNER_BUILTIN_TOOL_NAMES: tuple[str, ...] = (
-    "partner_read",
-    "partner_memorize",
-    "partner_search",
-)
 BUILTIN_TOOL_SPEC_BY_NAME: dict[str, BuiltinToolSpec] = {
     spec.name: spec for spec in BUILTIN_TOOL_SPECS
 }
@@ -94,6 +89,5 @@ __all__ = [
     "BUILTIN_TOOL_SPECS",
     "BuiltinToolSpec",
     "LazyBuiltinToolTypes",
-    "PARTNER_BUILTIN_TOOL_NAMES",
     "TOOL_ALIASES",
 ]

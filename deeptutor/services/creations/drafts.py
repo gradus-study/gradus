@@ -1,6 +1,7 @@
+# Modified by the Gradus project, 2026.
 """User-scoped drafts produced by create mode's ``propose_creation`` tool.
 
-Modelled closely on :mod:`deeptutor.services.partners.drafts`: a draft is
+A draft is
 deliberately separate from the real Skill/Persona it may become. Only the
 authenticated user's explicit Approve, through the ``/api/creations`` router,
 writes anything through ``SkillService``/``PersonaService``.
@@ -17,7 +18,7 @@ import threading
 from typing import Any
 from uuid import uuid4
 
-from deeptutor.multi_user.context import get_current_user
+from deeptutor.access.account import get_current_user
 from deeptutor.multi_user.paths import get_current_path_service
 
 _SAFE_ID = re.compile(r"^[a-f0-9]{32}$")
@@ -40,6 +41,8 @@ class CreationDraft:
     name: str
     description: str
     content: str
+    #: The name before it was folded into a slug; "" when they are the same.
+    display_name: str = ""
     tags: list[str] = field(default_factory=list)
     references: list[dict[str, str]] = field(default_factory=list)
     status: str = "pending"  # "pending" | "created"
@@ -78,6 +81,7 @@ class CreationDraftStore:
         content: str,
         tags: list[str] | None = None,
         references: list[dict[str, str]] | None = None,
+        display_name: str = "",
     ) -> CreationDraft:
         draft = CreationDraft(
             draft_id=uuid4().hex,
@@ -85,6 +89,7 @@ class CreationDraftStore:
             kind=str(kind or ""),
             session_id=str(session_id or ""),
             name=str(name or ""),
+            display_name=str(display_name or ""),
             description=str(description or ""),
             content=str(content or ""),
             tags=list(tags or []),

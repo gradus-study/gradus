@@ -1,7 +1,8 @@
+# Modified by the Gradus project, 2026.
 """Sanitisation for text that arrives from an external tool provider.
 
-Tool names and descriptions from an MCP server, or catalog copy for an
-installed CLI app, are **third-party strings**. They reach the model through
+Tool names and descriptions from an MCP server are **third-party strings**.
+They reach the model through
 the ``extended_tools`` system-prompt block and through tool schemas — the
 highest-trust position in a turn. Two properties therefore have to hold
 before any of it is rendered:
@@ -27,7 +28,7 @@ import unicodedata
 # reaches the model with the schema once the tool is actually loaded.
 MANIFEST_DESCRIPTION_MAX_CHARS = 180
 
-#: A CLI app's own usage guide is genuinely a document, and it only reaches the
+#: A provider's own usage guide is genuinely a document, and it only reaches the
 #: model after ``load_tools`` — but it is still third-party text sitting in a
 #: schema, so it is capped. Enough for a real command reference, not enough to
 #: be a place to hide a wall of injected prose.
@@ -61,7 +62,7 @@ def sanitize_provider_document(text: str, *, max_chars: int = DOCUMENT_MAX_CHARS
     """Bound a multi-line third-party document without flattening it.
 
     The counterpart to :func:`sanitize_provider_text` for content whose *shape*
-    carries meaning — a CLI app's usage guide is a command reference, and
+    carries meaning — a provider's usage guide is a command reference, and
     collapsing it to one line would destroy the thing that makes it useful.
 
     So newlines and tabs survive, and everything else that could mislead does

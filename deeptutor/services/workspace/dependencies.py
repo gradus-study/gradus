@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Feature-level dependency closure over durable learning references."""
 
 from __future__ import annotations
@@ -13,8 +14,6 @@ _LOGGER = logging.getLogger(__name__)
 
 MODES = {
     "mastery_path": "learning",
-    "immersive_reading": "reading",
-    "immersive_watching": "timed_media",
 }
 
 
@@ -54,11 +53,7 @@ def dependency_closure(
     groups = [
         _forward_closure(paths, sessions, [feature], warnings=warnings)
         for feature in (
-            "book",
             "learning",
-            "reading",
-            "timed_media",
-            "notebook",
             "co-writer",
             "courses",
         )
@@ -85,11 +80,6 @@ def dependency_closure(
             stores = {
                 feature
                 for key, feature in (
-                    ("book_references", "book"),
-                    ("reading_references", "reading"),
-                    ("reading_material_id", "reading"),
-                    ("timed_media_id", "timed_media"),
-                    ("notebook_references", "notebook"),
                     ("knowledge_bases", "knowledge_bases"),
                     ("course_id", "courses"),
                     ("mastery_path_id", "learning"),
@@ -126,24 +116,7 @@ def _forward_closure(
     prefs = {row["id"]: _preferences(row) for row in sessions}
     if set(features) & {"outputs", "presentations", "attachments"} and session_ids is None:
         ids.update(prefs)
-    book_sessions = set()
-    books = []
-    for path in paths.get_book_dir().glob("book_*/*.json"):
-        if path.name not in {"manifest.json", "inputs.json"}:
-            continue
-        try:
-            book = json.loads(read_text(path))
-        except (OSError, ValueError) as exc:
-            _warn(warnings, f"Skipping unreadable book manifest {path}: {exc}")
-            continue
-        books.append(book)
-        if book.get("chat_session_id"):
-            book_sessions.add(book["chat_session_id"])
-        book_sessions.update((book.get("metadata") or {}).get("page_chat_sessions", {}).values())
-    modes = {
-        sid: "book" if sid in book_sessions else MODES.get(value.get("workspace_mode"), "chat")
-        for sid, value in prefs.items()
-    }
+    modes = {sid: MODES.get(value.get("workspace_mode"), "chat") for sid, value in prefs.items()}
     scanned = set()
     while True:
         previous = (frozenset(selected), frozenset(ids))
@@ -161,86 +134,40 @@ def _forward_closure(
                 for ref in value.get("history_references", [])
                 if isinstance(ref, str) and ref in prefs
             )
-            if value.get("notebook_references"):
-                selected.add("notebook")
             if value.get("course_id"):
                 selected.add("courses")
             if value.get("mastery_path_id"):
                 selected.add("learning")
-            if value.get("book_references"):
-                selected.add("book")
-            if value.get("reading_references") or value.get("reading_material_id"):
-                selected.add("reading")
-            if value.get("timed_media_id"):
-                selected.add("timed_media")
             if value.get("knowledge_bases") or value.get("kb_name"):
                 selected |= {"knowledge_bases", "parse_cache"}
             if value.get("question_notebook_references"):
                 ids.update(_question_sessions(paths, value["question_notebook_references"]))
-        if "book" in selected and "book" not in scanned:
-            scanned.add("book")
-            ids |= book_sessions & prefs.keys()
-            for book in books:
-                ids.update(
-                    row["session_id"]
-                    for row in book.get("chat_selections", [])
-                    if row.get("session_id") in prefs
-                )
-                if book.get("notebook_refs"):
-                    selected.add("notebook")
-                if book.get("knowledge_bases"):
-                    selected |= {"knowledge_bases", "parse_cache"}
-                if book.get("question_entries") or book.get("question_categories"):
-                    ids.update(_question_sessions(paths))
         if "learning" in selected and "learning" not in scanned:
             scanned.add("learning")
             db = paths.get_workspace_dir() / "learning" / "mastery" / "mastery.sqlite3"
             if db.exists():
-                with closing(sqlite3.connect(db)) as conn, conn:
-                    tables = {
-                        row[0]
-                        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-                    }
-                    if "mastery_path_sessions" in tables:
-                        ids.update(
-                            row[0]
-                            for row in conn.execute("SELECT session_id FROM mastery_path_sessions")
-                            if row[0] in prefs
-                        )
-                    if "mastery_topic_sources" in tables:
-                        for kind, external_id in conn.execute(
-                            "SELECT kind,external_id FROM mastery_topic_sources"
-                        ):
-                            if kind == "chat" and external_id in prefs:
-                                ids.add(external_id)
-                            elif kind == "question_bank":
-                                ids.update(_question_sessions(paths))
-                            elif kind in {"book", "notebook"}:
-                                selected.add(kind)
-                            elif kind in {"file", "knowledge_base"}:
-                                selected |= {"files", "knowledge_bases", "parse_cache"}
-                            elif kind == "cowriter":
-                                selected.add("co-writer")
-        if "reading" in selected and "reading" not in scanned:
-            scanned.add("reading")
-            db = paths.get_workspace_dir() / "reading" / "_catalog.sqlite3"
-            if db.exists():
-                with closing(sqlite3.connect(db)) as conn, conn:
-                    if conn.execute(
-                        "SELECT 1 FROM sqlite_master WHERE name='reading_workspace_sessions'"
-                    ).fetchone():
-                        ids.update(
-                            row[0]
-                            for row in conn.execute(
-                                "SELECT session_id FROM reading_workspace_sessions"
-                            )
-                            if row[0] in prefs
-                        )
-        for feature in ("notebook", "co-writer", "timed_media", "courses"):
+                from deeptutor.learning.service import LearningService
+
+                session_ids, sources = LearningService.for_database(db).dependency_references()
+                ids.update(session_id for session_id in session_ids if session_id in prefs)
+                for kind, external_id in sources:
+                    if kind == "chat" and external_id in prefs:
+                        ids.add(external_id)
+                    elif kind == "question_bank":
+                        ids.update(_question_sessions(paths))
+                    elif kind in {"file", "knowledge_base"}:
+                        selected |= {"files", "knowledge_bases", "parse_cache"}
+        for feature in ("co-writer", "courses"):
             if feature not in selected or feature in scanned:
                 continue
             scanned.add(feature)
             for path in (paths.get_workspace_dir() / feature).rglob("*.json"):
+                if feature == "co-writer" and path.name in {
+                    "threads.json",
+                    "suggestions.json",
+                    "review.json",
+                }:
+                    continue
                 try:
                     document = json.loads(read_text(path))
                 except (OSError, ValueError) as exc:
@@ -262,14 +189,8 @@ def _collect_references(value, prefs, ids, selected):
             if kind == "chat" and value["ref_id"] in prefs:
                 ids.add(value["ref_id"])
             related = {
-                "book": "book",
                 "mastery_path": "learning",
-                "reading": "reading",
-                "reading_workspace": "reading",
-                "notebook": "notebook",
                 "knowledge_base": "knowledge_bases",
-                "video": "timed_media",
-                "cowriter": "co-writer",
             }.get(kind)
             if related:
                 selected.add(related)
@@ -280,15 +201,6 @@ def _collect_references(value, prefs, ids, selected):
                 and child in prefs
             ):
                 ids.add(child)
-            if child and key in {"book_id", "reading_material_id", "timed_media_id", "notebook_id"}:
-                selected.add(
-                    {
-                        "book_id": "book",
-                        "reading_material_id": "reading",
-                        "timed_media_id": "timed_media",
-                        "notebook_id": "notebook",
-                    }[key]
-                )
             _collect_references(child, prefs, ids, selected)
 
 
@@ -323,13 +235,8 @@ def _with_historical_references(
     prefs = {row["id"]: _preferences(row) for row in sessions}
     aliases = {
         "historyReferences": "history_references",
-        "notebookReferences": "notebook_references",
-        "bookReferences": "book_references",
-        "readingReferences": "reading_references",
         "questionNotebookReferences": "question_notebook_references",
         "knowledgeBases": "knowledge_bases",
-        "readingMaterialId": "reading_material_id",
-        "timedMediaId": "timed_media_id",
         "masteryPathId": "mastery_path_id",
         "courseId": "course_id",
     }
@@ -352,19 +259,22 @@ def _with_historical_references(
                         into.setdefault(key, child)
                 collect(child, into)
 
+    from deeptutor.services.session.ports import session_reader_factory
+
+    workspace_id = getattr(getattr(paths, "scope", None), "workspace_id", "")
+    reader = session_reader_factory().sync_reader(workspace_id)
+    for sid in prefs:
+        for message in reader.get_messages(sid):
+            metadata = message.get("metadata")
+            if message.get("_metadata_error"):
+                _warn(warnings, f"Skipping unreadable message metadata for session {sid}")
+                continue
+            if metadata:
+                collect(metadata, prefs[sid])
+
     db = paths.get_chat_history_db()
     if db.exists():
         with closing(sqlite3.connect(db)) as conn, conn:
-            for sid, raw in conn.execute("SELECT session_id,metadata_json FROM messages"):
-                if sid in prefs and raw:
-                    try:
-                        collect(json.loads(raw), prefs[sid])
-                    except (ValueError, TypeError) as exc:
-                        _warn(
-                            warnings,
-                            f"Skipping unreadable message metadata for session {sid}: {exc}",
-                        )
-                        continue
             for sid, followup in conn.execute(
                 "SELECT session_id,followup_session_id FROM notebook_entries"
             ):
@@ -372,22 +282,4 @@ def _with_historical_references(
                     refs = prefs[sid].setdefault("history_references", [])
                     if followup not in refs:
                         refs.append(followup)
-    from deeptutor.services.workspace.data_migration import _backend, _pocketbase_snapshot
-
-    if _backend() == "pocketbase" and prefs:
-        snapshot = _pocketbase_snapshot(list(prefs))
-        for row in snapshot["messages"]:
-            value = row.get("metadata_json") or {}
-            if isinstance(value, str):
-                try:
-                    value = json.loads(value)
-                except ValueError as exc:
-                    sid = row.get("session_id") or "unknown"
-                    _warn(
-                        warnings,
-                        f"Skipping unreadable PocketBase message metadata for session {sid}: {exc}",
-                    )
-                    continue
-            if row.get("session_id") in prefs:
-                collect(value, prefs[row["session_id"]])
     return [{**row, "preferences_json": json.dumps(prefs[row["id"]])} for row in sessions]

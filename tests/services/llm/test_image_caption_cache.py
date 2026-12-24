@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Cache behavior without provider calls or user workspace data."""
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import pytest
 from deeptutor.services.llm import image_caption_cache as cache
 from deeptutor.services.llm.client import LLMClient
 from deeptutor.services.llm.config import LLMConfig
+from tests._support.timing import HANG_GUARD_S
 
 
 class Client:
@@ -246,6 +248,8 @@ async def test_timeout_cancels_provider_without_caching(cache_root, monkeypatch)
     cancelled = asyncio.Event()
 
     async def slow(**kwargs):
+        # The deadline passes once the provider is running, however late that is.
+        deadline.reschedule(asyncio.get_running_loop().time())
         try:
             await asyncio.Event().wait()
         finally:
@@ -253,23 +257,7 @@ async def test_timeout_cancels_provider_without_caching(cache_root, monkeypatch)
 
     monkeypatch.setattr(client, "complete", slow)
     with pytest.raises(asyncio.TimeoutError):
-        await asyncio.wait_for(describe(client), timeout=0.1)
+        async with asyncio.timeout(HANG_GUARD_S) as deadline:
+            await describe(client)
     assert cancelled.is_set()
     assert not list(cache_root.rglob("*.json"))
-
-
-@pytest.mark.asyncio
-async def test_llamaindex_description_reuses_cache_and_preserves_source(cache_root, tmp_path):
-    pytest.importorskip("llama_index.core")
-    from deeptutor.services.rag.pipelines.llamaindex.document_loader import (
-        LlamaIndexDocumentLoader,
-    )
-
-    path = tmp_path / "figure.png"
-    path.write_bytes(b"source image")
-    client = Client()
-    loader = LlamaIndexDocumentLoader()
-    assert await loader._describe_image(client, path, "cG5n", "image/png") == "visible chart"
-    assert await loader._describe_image(client, path, "cG5n", "image/png") == "visible chart"
-    assert client.calls == 1
-    assert path.read_bytes() == b"source image"

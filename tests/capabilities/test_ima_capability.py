@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the IMA loop capability: binding, additive mounting, tools.
 
 Two design decisions are pinned here because getting either wrong is silent:
@@ -138,7 +139,7 @@ class TestBinding:
     def test_only_ima_knowledge_bases_bind(self, monkeypatch: pytest.MonkeyPatch) -> None:
         metadata = {"ima知识库": _metadata("ima"), "Papers": {"name": "Papers"}}
         monkeypatch.setattr(
-            "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+            "deeptutor.access.knowledge.resolve_kb_metadata",
             metadata.get,
             raising=False,
         )
@@ -155,7 +156,7 @@ class TestBinding:
             return _metadata("ima")
 
         monkeypatch.setattr(
-            "deeptutor.multi_user.knowledge_access.resolve_kb_metadata", resolve, raising=False
+            "deeptutor.access.knowledge.resolve_kb_metadata", resolve, raising=False
         )
         context = _context(["ima知识库"])
 
@@ -188,7 +189,7 @@ class TestCapability:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+            "deeptutor.access.knowledge.resolve_kb_metadata",
             lambda ref: _metadata("ima") if ref == "ima知识库" else {"name": ref},
             raising=False,
         )
@@ -203,7 +204,7 @@ class TestCapability:
     ) -> None:
         """rag stays mounted, chat's built-ins survive, IMA tools are added."""
         monkeypatch.setattr(
-            "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+            "deeptutor.access.knowledge.resolve_kb_metadata",
             lambda _ref: _metadata("ima"),
             raising=False,
         )
@@ -229,7 +230,7 @@ class TestCapability:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+            "deeptutor.access.knowledge.resolve_kb_metadata",
             lambda _ref: _metadata("ima"),
             raising=False,
         )
@@ -242,7 +243,7 @@ class TestCapability:
 
     def test_no_system_block_without_a_library(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+            "deeptutor.access.knowledge.resolve_kb_metadata",
             lambda _ref: None,
             raising=False,
         )
@@ -253,7 +254,7 @@ class TestCapability:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+            "deeptutor.access.knowledge.resolve_kb_metadata",
             lambda _ref: {
                 **_metadata("ima"),
                 # Even if a credential leaked into KB metadata, it must not be
@@ -280,7 +281,7 @@ class TestCapability:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setattr(
-            "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+            "deeptutor.access.knowledge.resolve_kb_metadata",
             lambda _ref: _metadata("ima"),
             raising=False,
         )
@@ -293,7 +294,7 @@ class TestCapability:
 
     def test_other_tools_kwargs_are_untouched(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(
-            "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+            "deeptutor.access.knowledge.resolve_kb_metadata",
             lambda _ref: _metadata("ima"),
             raising=False,
         )

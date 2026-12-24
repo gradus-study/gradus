@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A literal NUL in Markdown must not crash the Word (DOCX) export.
 
 ``_add_inline_runs`` masks backslash escapes with the sentinel ``_MASK = "\x00"``
@@ -14,7 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from deeptutor.co_writer.docx_converter import _add_inline_runs
+from deeptutor.multi_user.notes.docx_converter import _add_inline_runs
 
 
 class _FakeParagraph:
@@ -61,7 +62,7 @@ def test_nul_next_to_real_escape_is_handled() -> None:
 @pytest.mark.parametrize("bad", ["\x00", "\x0b", "\x1f", "\ud800", "\ufffe"])
 def test_export_sanitizes_xml_text_in_every_markdown_block(markdown, bad):
     docx = pytest.importorskip("docx")
-    from deeptutor.co_writer.docx_converter import markdown_to_docx
+    from deeptutor.multi_user.notes.docx_converter import markdown_to_docx
 
     data = markdown_to_docx(markdown.format(bad=bad))
     document = docx.Document(BytesIO(data))

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The module manifest is shared by packaging, runtime assembly and clients.
 
 Reading the catalog never imports a feature or creates its services. Package
@@ -18,7 +19,7 @@ from packaging.requirements import Requirement
 
 
 class ModuleUnavailable(ValueError):
-    pass
+    public_text = property(str)
 
 
 @cache
@@ -134,8 +135,8 @@ def module_enabled(name: str, *, selected: dict[str, bool] | None = None) -> boo
 def require_module(name: str) -> None:
     if not module_enabled(name):
         raise ModuleUnavailable(
-            f"Module '{name}' is unavailable. Run `deeptutor module install {name}` "
-            f"and `deeptutor module enable {name}`."
+            f"Module '{name}' is unavailable. Ask your Gradus administrator to install "
+            "and enable it in the server environment."
         )
 
 

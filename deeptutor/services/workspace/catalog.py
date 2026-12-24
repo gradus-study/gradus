@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Workspace identities, built-in roots, configuration snapshots and migration.
 
 The filesystem service supplies path confinement and file presentation; this
@@ -20,12 +21,14 @@ import sqlite3
 from typing import TYPE_CHECKING, Any
 import uuid
 
-from deeptutor.multi_user.context import get_current_user
+from deeptutor.access.account import get_current_user
 from deeptutor.services.workspace.models import (
     MAX_WORKSPACE_INSTRUCTIONS_CHARS,
     WorkspaceBinding,
     WorkspaceError,
+    resolve_folder_input,
 )
+from deeptutor.services.workspace.ownership import registration_lock
 from deeptutor.utils.secret_files import ensure_private_directory
 
 logger = logging.getLogger(__name__)
@@ -50,7 +53,9 @@ class WorkspaceCatalogMixin:
         def _paths() -> Any: ...
         def _default_root(self) -> Path: ...
         def _deployment_root(self) -> Path | None: ...
-        def _assert_allowed_root(self, root: Path) -> None: ...
+        def _assert_usable_root(self, root: Path, *, registering: bool = False) -> None: ...
+        @staticmethod
+        def _missing_folder_error() -> WorkspaceError: ...
         def binding_by_id(self, workspace_id: str) -> WorkspaceBinding: ...
         def current_binding(self, *, ensure_output: bool = False) -> WorkspaceBinding: ...
         def _read_settings(self) -> dict[str, Any]: ...
@@ -138,14 +143,14 @@ class WorkspaceCatalogMixin:
 
     def _registered_binding(self, row: dict[str, Any]) -> WorkspaceBinding:
         root = Path(row["path"]).expanduser().resolve()
-        self._assert_allowed_root(root)
+        self._assert_usable_root(root)
         return WorkspaceBinding(row["workspace_id"], root, row["display_name"])
 
     def registered_bindings(self) -> list[WorkspaceBinding]:
         """All non-default workspaces registered for the current owner.
 
-        Read-only enumeration for account-level aggregation (e.g. Memory L1
-        snapshots, #1799). Bindings whose storage moved or grew symlinks are
+        Read-only enumeration for account-level workspace operations.
+        Bindings whose storage moved or grew symlinks are
         skipped rather than raised: one broken registration must not blank an
         account-wide scan.
         """
@@ -162,6 +167,10 @@ class WorkspaceCatalogMixin:
             if not binding.is_default:
                 out.append(binding)
         return out
+
+    def registered_workspace_rows(self) -> list[dict[str, Any]]:
+        """Return owner registrations without skipping unavailable storage."""
+        return self._catalog()
 
     def _catalog_metadata(self, key: str) -> Any:
         if not self._catalog_file().exists():
@@ -319,39 +328,40 @@ class WorkspaceCatalogMixin:
 
             resources = validate_resources(resources)
         workspace_id = f"ws_{uuid.uuid4().hex}"
-        root = Path(path).expanduser().resolve() if path else self._managed_root() / workspace_id
-        self._assert_allowed_root(root)
-        if path:
-            if not root.is_dir():
-                raise WorkspaceError("The selected workspace folder does not exist.")
-        else:
-            ensure_private_directory(root)
-        # Reusing a folder must reuse its identity, including legacy artifacts.
-        for row in self.list_workspaces():
-            if Path(row["path"]).resolve() == root:
-                return self.update_workspace(
-                    row["workspace_id"],
-                    name=name,
-                    archived=False,
-                    resources=resources,
-                    instructions=instructions,
-                )
-        binding = WorkspaceBinding(workspace_id, root, name)
-        self._ensure_ready(binding)
-        saved = self._save_registration(
-            {
-                "workspace_id": workspace_id,
-                "owner_id": _owner_id(),
-                "path": str(root),
-                "display_name": name,
-                "kind": "workspace",
-                "follows_root": path is None,
-                "archived": False,
-                "created_at": _utc_now(),
-                "resources": resources or {},
-                "instructions": instructions or "",
-            }
-        )
+        root = resolve_folder_input(path) if path else self._managed_root() / workspace_id
+        with registration_lock():
+            self._assert_usable_root(root, registering=True)
+            if path:
+                if not root.is_dir():
+                    raise self._missing_folder_error()
+            else:
+                ensure_private_directory(root)
+            # Reusing a folder must reuse its identity, including legacy artifacts.
+            for row in self.list_workspaces():
+                if Path(row["path"]).resolve() == root:
+                    return self.update_workspace(
+                        row["workspace_id"],
+                        name=name,
+                        archived=False,
+                        resources=resources,
+                        instructions=instructions,
+                    )
+            binding = WorkspaceBinding(workspace_id, root, name)
+            self._ensure_ready(binding)
+            saved = self._save_registration(
+                {
+                    "workspace_id": workspace_id,
+                    "owner_id": _owner_id(),
+                    "path": str(root),
+                    "display_name": name,
+                    "kind": "workspace",
+                    "follows_root": path is None,
+                    "archived": False,
+                    "created_at": _utc_now(),
+                    "resources": resources or {},
+                    "instructions": instructions or "",
+                }
+            )
         if saved["kind"] != "workspace":
             raise WorkspaceError("This folder belongs to a private conversation.")
         return next(
@@ -379,6 +389,11 @@ class WorkspaceCatalogMixin:
             resources = validate_resources(
                 resources, previous=previous.get("resources"), workspace_id=workspace_id
             )
+        if archived is False:
+            row = next((r for r in self._catalog() if r["workspace_id"] == workspace_id), None)
+            if row is not None:
+                # An archived record can predate this check, or its folder may now be a link.
+                self._assert_usable_root(Path(row["path"]).resolve(), registering=True)
         with self._catalog_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             record = conn.execute(
@@ -508,7 +523,7 @@ class WorkspaceCatalogMixin:
             raise WorkspaceError("Workspace not found.")
         if not destination.strip():
             raise WorkspaceError("A destination folder is required.")
-        migrate_locations(self, [(row, Path(destination).expanduser().resolve())])
+        migrate_locations(self, [(row, resolve_folder_input(destination))])
         return self.describe_catalog()
 
     def migrate_root(self, destination: str) -> dict[str, Any]:
@@ -516,8 +531,8 @@ class WorkspaceCatalogMixin:
 
         if not destination.strip():
             raise WorkspaceError("A root folder is required.")
-        target = Path(destination).expanduser().resolve()
-        self._assert_allowed_root(target)
+        target = resolve_folder_input(destination)
+        self._assert_usable_root(target, registering=True)
         self._ensure_builtin_workspaces()
         moves = [
             (row, target / row["workspace_id"])

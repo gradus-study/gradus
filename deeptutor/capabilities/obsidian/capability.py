@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Obsidian loop capability — agentic retrieval & authoring over a live vault.
 
 Active whenever the user's selected knowledge base is a connected Obsidian
@@ -33,7 +34,7 @@ class ObsidianCapability(KnowledgeCapability):
 
     def owned_kbs(self, context: UnifiedContext) -> set[str]:
         # The selected vault KB(s) are read/authored through the Obsidian tools,
-        # never through rag — exclude them so co-selected LlamaIndex KBs keep
+        # never through rag — exclude them so co-selected cheap_first KBs keep
         # their rag surface (issue #650).
         return obsidian_vault_refs(context)
 
@@ -66,6 +67,7 @@ class ObsidianCapability(KnowledgeCapability):
         # forged to read/write outside the connected vault.
         updated = dict(kwargs)
         updated["_vault_path"] = binding["path"]
+        updated["_vault_ref"] = binding["ref"]
         return updated
 
     def pre_loop_seed(self, context: UnifiedContext) -> str:
@@ -73,9 +75,9 @@ class ObsidianCapability(KnowledgeCapability):
         return ""
 
 
-def _load_system_prompt(language: str) -> str:
-    lang = "zh" if language.lower().startswith("zh") else "en"
-    prompt = resources.files(__package__).joinpath("prompts", lang, "system.md")
+def _load_system_prompt(language: str = "en") -> str:
+    _ = language
+    prompt = resources.files(__package__).joinpath("prompts", "en", "system.md")
     return prompt.read_text(encoding="utf-8").strip()
 
 

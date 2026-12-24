@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Sandbox: backend selection, restricted subprocess exec, quota, level gating."""
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ import sys
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("explicit_account")
 from deeptutor.services.sandbox.backends import (
     BwrapBackend,
     RestrictedSubprocessBackend,

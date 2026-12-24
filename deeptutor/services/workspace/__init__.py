@@ -1,6 +1,7 @@
+# Modified by the Gradus project, 2026.
 """User-selected content workspace.
 
-Durable private data (settings, databases, memory, knowledge bases, logs, and
+Durable private data (settings, databases, knowledge bases, logs, and
 presentation snapshots) remains owned by ``PathService``. Short-lived sandbox
 state uses a protected ``.deeptutor`` directory below each turn output so the
 isolated sidecar can access it; workspace tools and artifact discovery hide it.

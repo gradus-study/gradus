@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Unit tests for the quiz-judge WebSocket router.
 
 ``deeptutor/api/routers/quiz_judge.py`` previously had little line coverage:
@@ -123,7 +124,7 @@ class _InvalidJsonSocket(_FakeJudgeSocket):
 
 
 def _raising_reset(monkeypatch) -> MagicMock:
-    from deeptutor.multi_user import context
+    from deeptutor.access import account as context
 
     spy = MagicMock(side_effect=RuntimeError("reset boom"))
     monkeypatch.setattr(context, "reset_current_user", spy)
@@ -133,7 +134,7 @@ def _raising_reset(monkeypatch) -> MagicMock:
 @pytest.fixture
 def reset_spy(monkeypatch) -> MagicMock:
     """Spy on the user-context cleanup the handler must run on exit."""
-    from deeptutor.multi_user import context
+    from deeptutor.access import account as context
 
     spy = MagicMock()
     monkeypatch.setattr(context, "reset_current_user", spy)
@@ -542,7 +543,7 @@ class TestJudgeRequestValidation:
             ws.send_text("{not json")
             frame = ws.receive_json()
         assert frame["type"] == "error"
-        assert frame["content"].startswith("Invalid request:")
+        assert frame["content"] == "Invalid request"
         assert stream.calls == []
         reset_spy.assert_called_once_with(ws_token)
 
@@ -568,27 +569,27 @@ class TestJudgeLanguage:
             )
 
         monkeypatch.setattr(quiz_judge, "get_response_language", _unexpected)
-        stream = _ScriptedStream(["добре"])
+        stream = _ScriptedStream(["正解"])
         client = _judge_client(monkeypatch, stream)
         with client.websocket_connect("/ws/questions/judge") as ws:
-            ws.send_json(_judge_payload(language="uk"))
+            ws.send_json(_judge_payload(language="ja"))
             assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "добре"}
+            assert ws.receive_json() == {"type": "text", "content": "正解"}
             assert ws.receive_json() == {"type": "done"}
-        assert stream.calls[0]["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["uk"]
+        assert stream.calls[0]["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["ja"]
 
     def test_unsupported_language_falls_back_to_interface_language(
         self, ws_token, reset_spy, monkeypatch
     ):
-        monkeypatch.setattr(quiz_judge, "get_response_language", lambda *, default: "de")
-        stream = _ScriptedStream(["gut"])
+        monkeypatch.setattr(quiz_judge, "get_response_language", lambda *, default: "zh")
+        stream = _ScriptedStream(["正确"])
         client = _judge_client(monkeypatch, stream)
         with client.websocket_connect("/ws/questions/judge") as ws:
             ws.send_json(_judge_payload(language="klingon"))
             assert ws.receive_json() == {"type": "started"}
-            assert ws.receive_json() == {"type": "text", "content": "gut"}
+            assert ws.receive_json() == {"type": "text", "content": "正确"}
             assert ws.receive_json() == {"type": "done"}
-        assert stream.calls[0]["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["de"]
+        assert stream.calls[0]["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["zh"]
 
     def test_unsupported_interface_language_falls_back_to_english(
         self, ws_token, reset_spy, monkeypatch
@@ -605,7 +606,7 @@ class TestJudgeLanguage:
 
     def test_supported_languages_mirror_available_prompts(self):
         assert SUPPORTED_JUDGE_LANGUAGES == frozenset(_JUDGE_SYSTEM_PROMPTS)
-        assert {"zh", "en", "de", "uk", "vi"} <= SUPPORTED_JUDGE_LANGUAGES
+        assert SUPPORTED_JUDGE_LANGUAGES == {"zh", "en", "ja"}
 
 
 class TestJudgeImages:
@@ -804,7 +805,10 @@ class TestJudgeDisconnectAndCleanup:
         asyncio.run(quiz_judge.websocket_quiz_judge(socket))
 
         assert socket.sent[0] == {"type": "started"}
-        assert socket.sent[-1] == {"type": "error", "content": "judge backend exploded"}
+        assert socket.sent[-1] == {
+            "type": "error",
+            "content": "AI judge failed. Please try again.",
+        }
         assert socket.closed is True
         reset_spy.assert_called_once_with(ws_token)
 
@@ -855,7 +859,7 @@ class TestJudgeDisconnectAndCleanup:
 
         assert len(socket.sent) == 1
         assert socket.sent[0]["type"] == "error"
-        assert socket.sent[0]["content"].startswith("Invalid request:")
+        assert socket.sent[0]["content"] == "Invalid request"
         raising_reset.assert_called_once_with(ws_token)
 
     def test_answerless_cleanup_failures_are_swallowed(self, ws_token, monkeypatch):

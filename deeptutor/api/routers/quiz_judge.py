@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """AI judge WebSocket — grades a learner's quiz answer.
 
 Mounted on its own (without router-level HTTP auth dependencies) because
@@ -10,23 +11,32 @@ from __future__ import annotations
 
 import asyncio
 import base64 as _b64
+from collections.abc import Awaitable, Callable
 import logging
 from typing import Any
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
-from deeptutor.services.config import PROJECT_ROOT, load_config_with_main
 from deeptutor.services.llm import stream as llm_stream
+from deeptutor.services.model_selection.granted import LLMNotGranted, granted_llm_scope
 from deeptutor.services.settings.interface_settings import get_response_language
-from deeptutor.utils.error_utils import format_exception_message
 
 logger = logging.getLogger(__name__)
-_config = load_config_with_main("main.yaml", PROJECT_ROOT)
 
 router = APIRouter()
 
 
 _JUDGE_SYSTEM_PROMPTS = {
+    "ja": (
+        "あなたは厳密かつ励ましを与える、学習者の解答を採点する指導助手です。"
+        "問題、模範解答、解説に基づいて具体的に評価してください。\n\n"
+        "要件：\n"
+        "- 最初の一行で ✅ 正解 / ⚠️ 部分正解 / ❌ 不正解 と主な根拠を示してください。\n"
+        "- 次に、正しい点、誤りや不足、改善方法を箇条書きで示してください。\n"
+        "- 複数の合理的な解答がある場合は、学習者の適切な考えを認めてください。\n"
+        "- 一般論ではなく、提出された解答を直接評価してください。\n"
+        "- 日本語で回答してください。"
+    ),
     "zh": (
         "你是一名严谨且鼓励学习者的助教，正在批改一道测验题。"
         "请基于题目、参考答案与解析，对学习者的作答给出针对性的判定与反馈。\n\n"
@@ -48,81 +58,10 @@ _JUDGE_SYSTEM_PROMPTS = {
         "- Speak directly to the learner's submission — do not give a generic lecture.\n"
         "- Reply in English."
     ),
-    "de": (
-        "Du bist eine gründliche, aber ermutigende Lehrkraft und bewertest die Antwort "
-        "einer lernenden Person auf eine Quizfrage. Stütze dich auf Frage, Musterlösung "
-        "und Erklärung.\n\n"
-        "Anforderungen:\n"
-        "- Beginne mit einer Zeile, die das Ergebnis nennt: ✅ Richtig / ⚠️ Teilweise richtig "
-        "/ ❌ Falsch, und kurz den entscheidenden Grund.\n"
-        "- Liste danach auf: was richtig ist, was falsch ist oder fehlt und wie es sich verbessern lässt.\n"
-        "- Wenn mehrere sinnvolle Antworten möglich sind, erkenne an, was gut gelöst ist.\n"
-        "- Sprich direkt über diese Antwort, ohne allgemeinen Vortrag.\n"
-        "- Antworte auf Deutsch und duze die lernende Person."
-    ),
-    "uk": (
-        "Ти вимогливий, але доброзичливий асистент учителя, який перевіряє відповідь учня "
-        "на тестове завдання. Спирайся на умову, еталонну відповідь і пояснення.\n\n"
-        "Вимоги до відповіді:\n"
-        "- Почни одним рядком із вердиктом: ✅ Правильно / ⚠️ Частково правильно / ❌ Неправильно "
-        "і коротко назви головну підставу.\n"
-        "- Далі по пунктах: що учень зробив правильно, де помилка або чого бракує, як це виправити.\n"
-        "- Якщо можливі кілька слушних відповідей, визнай те, що учень зробив добре.\n"
-        "- Звертайся саме до цієї відповіді, без загальних лекцій.\n"
-        "- Відповідай українською."
-    ),
-    "pt": (
-        "Você é um assistente de ensino rigoroso e encorajador que avalia a resposta de um aluno a um teste. "
-        "Use a pergunta, a resposta de referência e a explicação para fornecer uma avaliação direcionada.\n\n"
-        "Requisitos:\n"
-        "- Comece com uma linha informando o veredito: ✅ Correto / ⚠️ Parcialmente correto / ❌ Incorreto, "
-        "e o motivo principal.\n"
-        "- Em seguida, liste: o que o aluno acertou, o que está errado ou faltando e como corrigir.\n"
-        "- Se houver várias respostas válidas, reconheça os acertos do aluno.\n"
-        "- Comente diretamente a resposta enviada pelo aluno — não dê uma explicação genérica.\n"
-        "- Responda em português."
-    ),
-    "vi": (
-        "Bạn là trợ giảng nghiêm túc nhưng luôn khích lệ, đang chấm câu trả lời của người học "
-        "cho một câu hỏi kiểm tra. Hãy dựa vào câu hỏi, đáp án tham khảo và phần giải thích "
-        "để đưa ra nhận xét sát với bài làm.\n\n"
-        "Yêu cầu:\n"
-        "- Mở đầu bằng một dòng nêu kết luận: ✅ Đúng / ⚠️ Đúng một phần / ❌ Sai, "
-        "kèm lý do chính.\n"
-        "- Sau đó nêu: người học đã làm đúng gì, chỗ nào sai hoặc còn thiếu, và cách sửa.\n"
-        "- Nếu có nhiều đáp án hợp lý, hãy ghi nhận những gì người học đã làm tốt.\n"
-        "- Nhận xét trực tiếp vào bài làm này, không giảng lý thuyết chung chung.\n"
-        "- Trả lời bằng tiếng Việt."
-    ),
-    "fr": (
-        "Tu es un assistant pédagogique rigoureux et encourageant qui corrige la réponse "
-        "d’un apprenant à un quiz. Appuie-toi sur la question, la réponse de référence et "
-        "l’explication pour fournir une évaluation ciblée.\n\n"
-        "Exigences :\n"
-        "- Commence par une ligne indiquant le verdict : ✅ Correct / ⚠️ Partiellement correct / "
-        "❌ Incorrect, avec la raison principale.\n"
-        "- Liste ensuite : ce que l’apprenant a juste, ce qui est faux ou manquant, et comment corriger.\n"
-        "- Si plusieurs réponses raisonnables existent, reconnais ce que l’apprenant a bien fait.\n"
-        "- Adresse-toi directement à la réponse de l’apprenant, sans discours générique.\n"
-        "- Réponds en français et tutoie l’apprenant."
-    ),
-    "tr": "Siz titiz ama cesaretlendirici bir öğretim asistanısınız ve bir öğrencinin test sorusuna "
-    "verdiği yanıtı değerlendiriyorsunuz. Soruyu, örnek yanıtı ve açıklamayı temel alın.\n\n"
-    "Yanıt gereksinimleri:\n"
-    "- Sonucu belirten tek bir satırla başlayın: ✅ Doğru / ⚠️ Kısmen doğru / ❌ Yanlış "
-    "ve temel gerekçeyi kısaca yazın.\n"
-    "- Ardından madde madde yazın: öğrencinin neyi doğru yaptığı, neyin yanlış ya da eksik olduğu "
-    "ve nasıl düzeltileceği.\n"
-    "- Birden fazla makul yanıt mümkünse öğrencinin iyi yaptığı yönleri belirtin.\n"
-    "- Doğrudan bu yanıta odaklanın, genel bir ders vermeyin.\n"
-    '- Öğrenciye "siz" diye hitap edin.\n'
-    "- Yanıtı ve geri bildirimi Türkçe yazın.",
 }
 
 # The set of languages the judge can speak IS the set of system prompts it has.
-# Deriving it here means adding a language is one edit (add a prompt), not three
-# — the previous ("zh", "en") literals were repeated in the whitelist, the
-# fallback and the frontend, and a Ukrainian UI silently got English feedback.
+# Keep the whitelist and fallback aligned with the available system prompts.
 SUPPORTED_JUDGE_LANGUAGES: frozenset[str] = frozenset(_JUDGE_SYSTEM_PROMPTS)
 
 
@@ -171,38 +110,6 @@ def _build_judge_user_prompt(
             )
             parts.append(f"{count_text}，请结合图片中的文字/公式/草图一并判定。")
         parts.append("请针对该学习者的具体作答给出 AI 评判。")
-    elif language == "fr":
-        parts = [
-            f"Type de question : {question_type or 'inconnu'}",
-            f"Question :\n{question}",
-        ]
-        if options_block:
-            parts.append(f"Options :\n{options_block}")
-        if correct_answer:
-            parts.append(f"Réponse de référence :\n{correct_answer}")
-        if explanation:
-            parts.append(f"Explication de référence :\n{explanation}")
-        parts.append(
-            "Réponse de l’apprenant :\n"
-            + (
-                user_answer.strip()
-                if user_answer and user_answer.strip()
-                else "(seule une image a été soumise, sans réponse écrite)"
-            )
-        )
-        if has_image:
-            if image_count > 1:
-                parts.append(
-                    f"L’apprenant a joint {image_count} images à sa réponse. "
-                    "Lis leur texte, leurs formules et leurs croquis, et prends-les en compte "
-                    "dans l’évaluation."
-                )
-            else:
-                parts.append(
-                    "L’apprenant a joint une image à sa réponse. Lis son texte, ses formules "
-                    "et ses croquis, et prends-la en compte dans l’évaluation."
-                )
-        parts.append("Produis une évaluation qui porte sur la réponse précise de cet apprenant.")
     else:
         parts = [
             f"Question type: {question_type or 'unknown'}",
@@ -305,6 +212,58 @@ def _guess_image_mime(filename: str | None) -> str:
     }.get(ext, "image/png")
 
 
+async def _stream_judgment(
+    safe_send: Callable[[dict[str, Any]], Awaitable[bool]],
+    *,
+    system_prompt: str,
+    user_prompt: str,
+    image_records: list[dict[str, str]],
+) -> None:
+    """Send the model's judgment as ``text`` frames, then ``done``."""
+    # Build a multimodal user message when ≥1 image was attached. We pass
+    # the full ``messages`` array to ``factory.stream`` so it forwards the
+    # content-parts unchanged (the single-image ``image_data`` kwarg only
+    # supports one image).
+    stream_kwargs: dict[str, Any] = {}
+    if image_records:
+        from deeptutor.services.llm import config as _llm_config_mod
+        from deeptutor.services.llm.capabilities import supports_vision
+
+        llm_cfg = _llm_config_mod.get_llm_config()
+        binding = getattr(llm_cfg, "binding", "openai") or "openai"
+        model = getattr(llm_cfg, "model", "") or ""
+        if supports_vision(binding, model):
+            user_content = await _build_multimodal_user_content(
+                text=user_prompt,
+                image_records=image_records,
+            )
+            stream_kwargs["messages"] = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ]
+        else:
+            # Vision-incapable model — fall back to text-only judge so the
+            # learner still gets feedback on their typed answer.
+            logger.info(
+                "Judge: %s/%s does not support vision; dropping %d image(s)",
+                binding,
+                model,
+                len(image_records),
+            )
+
+    async with asyncio.timeout(2 * 60):
+        async for chunk in llm_stream(
+            prompt=user_prompt,
+            system_prompt=system_prompt,
+            **stream_kwargs,
+        ):
+            if not chunk:
+                continue
+            if not await safe_send({"type": "text", "content": chunk}):
+                break
+    await safe_send({"type": "done"})
+
+
 @router.websocket("/questions/judge")
 async def websocket_quiz_judge(websocket: WebSocket):
     """Stream an AI judgment for a single quiz answer.
@@ -330,7 +289,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
             ] | null,
             "user_answer_image": str | null,  # legacy single-image form
             "image_filename": str | null,     # legacy filename for the above
-            "language": "zh" | "en" | "de" | "uk" | "vi",
+            "language": "zh" | "en" | "ja",
         }
 
     Server → Client (streaming):
@@ -339,8 +298,8 @@ async def websocket_quiz_judge(websocket: WebSocket):
         {"type": "done"}
         {"type": "error", "content": "..."}
     """
+    from deeptutor.access.account import reset_current_user
     from deeptutor.api.routers.auth import ws_auth_failed, ws_require_auth
-    from deeptutor.multi_user.context import reset_current_user
 
     user_token = await ws_require_auth(websocket)
     if user_token is ws_auth_failed:
@@ -359,8 +318,9 @@ async def websocket_quiz_judge(websocket: WebSocket):
         data = await websocket.receive_json()
     except WebSocketDisconnect:
         return
-    except Exception as exc:
-        await safe_send({"type": "error", "content": f"Invalid request: {exc}"})
+    except Exception:
+        logger.warning("AI judge received an unreadable request", exc_info=True)
+        await safe_send({"type": "error", "content": "Invalid request"})
         try:
             await websocket.close()
         except Exception:
@@ -388,9 +348,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
 
     requested_language = (data.get("language") or "").strip().lower()
     if requested_language not in SUPPORTED_JUDGE_LANGUAGES:
-        requested_language = get_response_language(
-            default=_config.get("system", {}).get("language", "en")
-        )
+        requested_language = get_response_language(default="en")
         if requested_language not in SUPPORTED_JUDGE_LANGUAGES:
             requested_language = "en"
 
@@ -478,58 +436,24 @@ async def websocket_quiz_judge(websocket: WebSocket):
                 pass
         return
 
-    await safe_send({"type": "started"})
-
-    # Build a multimodal user message when ≥1 image was attached. We pass
-    # the full ``messages`` array to ``factory.stream`` so it forwards the
-    # content-parts unchanged (the single-image ``image_data`` kwarg only
-    # supports one image).
-    stream_kwargs: dict[str, Any] = {}
-    if has_image:
-        from deeptutor.services.llm import config as _llm_config_mod
-        from deeptutor.services.llm.capabilities import supports_vision
-
-        llm_cfg = _llm_config_mod.get_llm_config()
-        binding = getattr(llm_cfg, "binding", "openai") or "openai"
-        model = getattr(llm_cfg, "model", "") or ""
-        if supports_vision(binding, model):
-            user_content = await _build_multimodal_user_content(
-                text=user_prompt,
+    try:
+        async with granted_llm_scope():
+            await safe_send({"type": "started"})
+            await _stream_judgment(
+                safe_send,
+                system_prompt=system_prompt,
+                user_prompt=user_prompt,
                 image_records=image_records,
             )
-            stream_kwargs["messages"] = [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_content},
-            ]
-        else:
-            # Vision-incapable model — fall back to text-only judge so the
-            # learner still gets feedback on their typed answer.
-            logger.info(
-                "Judge: %s/%s does not support vision; dropping %d image(s)",
-                binding,
-                model,
-                len(image_records),
-            )
-
-    try:
-        async with asyncio.timeout(2 * 60):
-            async for chunk in llm_stream(
-                prompt=user_prompt,
-                system_prompt=system_prompt,
-                **stream_kwargs,
-            ):
-                if not chunk:
-                    continue
-                if not await safe_send({"type": "text", "content": chunk}):
-                    break
-        await safe_send({"type": "done"})
+    except LLMNotGranted as exc:
+        await safe_send({"type": "error", "content": str(exc)})
     except TimeoutError:
         await safe_send({"type": "error", "content": "AI judge timed out. Please try again."})
     except WebSocketDisconnect:
         logger.debug("AI judge client disconnected mid-stream")
-    except Exception as exc:
+    except Exception:
         logger.exception("AI judge stream failed")
-        await safe_send({"type": "error", "content": format_exception_message(exc)})
+        await safe_send({"type": "error", "content": "AI judge failed. Please try again."})
     finally:
         try:
             await websocket.close()

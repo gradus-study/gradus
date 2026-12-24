@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 System Setup and Initialization
 Combines user directory initialization and port configuration management.
@@ -13,10 +14,8 @@ import yaml
 
 from deeptutor.services.config.loader import (
     DEFAULT_EXPLORE_CONTEXT_PARAMS,
-    DEFAULT_QUESTION_PARAMS,
     DEFAULT_RESEARCH_PARAMS,
 )
-from deeptutor.services.path_service import get_path_service
 
 # Initialize logger for setup operations
 _setup_logger = None
@@ -27,8 +26,8 @@ DEFAULT_INTERFACE_SETTINGS = {
     "language": "en",
     "sidebar_description": "✨ Data Intelligence Lab @ HKU",
     "sidebar_nav_order": {
-        "start": ["/", "/history", "/knowledge-bases", "/notebooks"],
-        "learnResearch": ["/question", "/solver", "/research", "/co_writer"],
+        "start": ["/", "/history", "/knowledge-bases"],
+        "learnResearch": ["/research"],
     },
 }
 
@@ -51,10 +50,6 @@ DEFAULT_MAIN_SETTINGS = {
         },
     },
     "capabilities": {
-        "solve": {
-            "max_rounds": 12,
-            "max_replans": 2,
-        },
         "research": {
             "researching": {
                 "note_agent_mode": "auto",
@@ -80,17 +75,6 @@ DEFAULT_AGENTS_SETTINGS: dict[str, Any] = {
         "solve": {"temperature": 0.3, "max_tokens": 8192},
         "research": {"temperature": 0.5, "max_tokens": 12000},
         "question": {"temperature": 0.7, "max_tokens": 4096},
-        "co_writer": {"temperature": 0.7, "max_tokens": 4096},
-        "visualize": {"temperature": 0.15, "max_tokens": 16000},
-        # A book spine is one JSON payload holding a concept graph plus every
-        # chapter, and a reasoning model pays for its hidden tokens out of the
-        # same budget. 4096 (the old, unreachable global fallback) truncated
-        # both (#1316). Matched to `research` rather than pushed higher: the
-        # same "long structured output" shape, the same accepted risk against
-        # providers that cap `max_tokens`, and the low-effort retry in
-        # `services/llm/structured_retry.py` is what actually rescues a starved
-        # round.
-        "book": {"temperature": 0.5, "max_tokens": 12000},
         "chat": {
             "temperature": 0.2,
             "responding": {"max_tokens": 8000},
@@ -102,12 +86,7 @@ DEFAULT_AGENTS_SETTINGS: dict[str, Any] = {
     "services": {
         "personalization": {"temperature": 0.5, "max_tokens": 8192},
     },
-    "plugins": {
-        "vision_solver": {"temperature": 0.3, "max_tokens": 12000},
-        "math_animator": {"temperature": 0.4, "max_tokens": 12000},
-        # A whole Remotion lesson in one reply, plus a reasoning model's thinking.
-        "video_lesson": {"temperature": 0.5, "max_tokens": 48000},
-    },
+    "plugins": {},
     # Settings' "test this model" probe. A reasoning model spends its budget
     # thinking before it answers, so the 1024 that sufficed for a chat model
     # returned an empty completion and the probe reported the model broken.
@@ -121,7 +100,6 @@ DEFAULT_AGENTS_SETTINGS: dict[str, Any] = {
 # it. Derived rather than copied: two lists of the same numbers is how a
 # default and its seed drift apart, which is the shape of #1316.
 for _capability, _stages in (
-    ("question", DEFAULT_QUESTION_PARAMS),
     ("research", DEFAULT_RESEARCH_PARAMS),
     ("explore_context", DEFAULT_EXPLORE_CONTEXT_PARAMS),
 ):
@@ -164,22 +142,20 @@ def init_user_directories(project_root: Path | None = None) -> None:
     │   └── agents.yaml
     └── workspace/
         ├── notebook/
-        ├── memory/
         ├── co-writer/
         ├── book/
         └── chat/
             ├── chat/
-            ├── deep_solve/
-            ├── deep_question/
             ├── deep_research/
-            ├── math_animator/
             └── _detached_exec/
 
     Args:
         project_root: Project root directory (ignored, kept for API compatibility)
     """
     # Use PathService for all paths
-    path_service = get_path_service()
+    from deeptutor.multi_user.paths import get_admin_path_service
+
+    path_service = get_admin_path_service()
     path_service.ensure_all_directories()
 
     # Only initialize essential configuration files

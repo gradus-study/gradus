@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Office preview conversion and its local-file URL boundary."""
 
 from __future__ import annotations
@@ -6,13 +7,12 @@ import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 import pytest
 from starlette.datastructures import QueryParams
 
 from deeptutor.api.routers import file_preview, outputs
-from deeptutor.multi_user import learning_access
 from deeptutor.services import office_preview
 from deeptutor.services.path_service import PathService
 
@@ -26,7 +26,7 @@ def _file_preview_routes(app):
 
     Recent FastAPI turns ``include_router`` into lazy wrappers carrying the
     prefix and router-level dependencies in ``include_context``; flatten them
-    the same way ``tests/video_learning/test_router.py`` does.
+    without loading the full application.
     """
     flattened = []
     for route in app.routes:
@@ -92,7 +92,6 @@ def test_preview_route_requires_authentication(monkeypatch) -> None:
         any(_dep_call(dependency) is auth.require_auth for dependency in route.dependencies)
         for route in routes
     )
-    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
     response = TestClient(app).get(
         "/api/file-preview/pdf", params={"source": "/files/outputs/report.docx"}
     )
@@ -136,7 +135,6 @@ def test_source_allowlist_and_output_traversal(monkeypatch, tmp_path: Path) -> N
     outside.parent.mkdir()
     outside.write_bytes(b"secret")
     monkeypatch.setattr(outputs, "_request_path_service", lambda: path_service)
-    monkeypatch.setattr(outputs, "_resolve_partner_output", lambda _relative: None)
     monkeypatch.setattr(file_preview, "_cache_dir", lambda: tmp_path / "cache")
 
     resolved = file_preview._source_path(
@@ -194,7 +192,9 @@ def test_get_and_post_return_pdf(monkeypatch, tmp_path: Path) -> None:
     )
 
 
-def test_learner_preview_surface_matches_source(monkeypatch, tmp_path: Path) -> None:
+def test_ordinary_preview_preserves_authorized_source_resolution(
+    monkeypatch, tmp_path: Path
+) -> None:
     source = tmp_path / "report.docx"
     source.write_bytes(b"office")
     monkeypatch.setattr(
@@ -207,11 +207,6 @@ def test_learner_preview_surface_matches_source(monkeypatch, tmp_path: Path) -> 
 
     monkeypatch.setattr(file_preview, "render_office_pdf", render)
 
-    def reading_only(surface: str) -> None:
-        if surface != "reading":
-            raise PermissionError("Chat is not allowed")
-
-    monkeypatch.setattr(learning_access, "assert_learning_surface", reading_only)
     app = FastAPI()
     app.include_router(file_preview.router, prefix="/api/file-preview")
     client = TestClient(app)
@@ -234,14 +229,14 @@ def test_learner_preview_surface_matches_source(monkeypatch, tmp_path: Path) -> 
             "/api/file-preview/pdf",
             params={"source": "/files/attachments/session/item/report.docx"},
         ).status_code
-        == 403
+        == 200
     )
     assert (
         client.post(
             "/api/file-preview/pdf",
             files={"file": ("report.docx", b"office")},
         ).status_code
-        == 403
+        == 200
     )
 
 
@@ -251,7 +246,8 @@ def test_converter_uses_isolated_profile_and_cached_pdf(monkeypatch, tmp_path: P
 
     def fake_popen(args: list[str], **_kwargs) -> SimpleNamespace:
         calls.append(args)
-        assert args[1].startswith("-env:UserInstallation=file://")
+        soffice = args.index("/fake/soffice")
+        assert args[soffice + 1].startswith("-env:UserInstallation=file://")
         output = Path(args[args.index("--outdir") + 1])
         (output / "source.pdf").write_bytes(b"%PDF-1.7\npreview")
         return SimpleNamespace(returncode=0, communicate=lambda **_kwargs: (b"", b""))
@@ -263,6 +259,30 @@ def test_converter_uses_isolated_profile_and_cached_pdf(monkeypatch, tmp_path: P
     assert first == second == b"%PDF-1.7\npreview"
     assert len(calls) == 1
     assert len(list(cache_dir.glob("*.pdf"))) == 1
+
+
+@pytest.mark.parametrize(
+    "filename, hidden_slides",
+    [("a.pptx", True), ("a.pptm", True), ("a.PPT", True), ("a.docx", False), ("a.xls", False)],
+)
+def test_only_presentations_are_asked_for_hidden_slides(
+    monkeypatch, tmp_path: Path, filename: str, hidden_slides: bool
+) -> None:
+    """Writer and Calc do not know the presentation filter and would fail."""
+    targets: list[str] = []
+    monkeypatch.setattr(office_preview.shutil, "which", lambda _name: "/fake/soffice")
+
+    def fake_popen(args: list[str], **_kwargs) -> SimpleNamespace:
+        targets.append(args[args.index("--convert-to") + 1])
+        (Path(args[args.index("--outdir") + 1]) / "source.pdf").write_bytes(b"%PDF-1.7")
+        return SimpleNamespace(returncode=0, communicate=lambda **_kwargs: (b"", b""))
+
+    monkeypatch.setattr(office_preview.subprocess, "Popen", fake_popen)
+    data = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1 office"
+    asyncio.run(office_preview.render_office_pdf(data, filename, tmp_path))
+    [target] = targets
+    assert ("ExportHiddenSlides" in target) == hidden_slides
+    assert target.startswith("pdf:impress_pdf_Export:" if hidden_slides else "pdf")
 
 
 def test_converter_reports_missing_libreoffice_and_rejects_oversized_input(
@@ -279,3 +299,42 @@ def test_converter_reports_missing_libreoffice_and_rejects_oversized_input(
                 b"x" * (office_preview.MAX_OFFICE_BYTES + 1), "report.docx", tmp_path
             )
         )
+
+
+def test_a_file_over_the_limit_is_told_apart_from_a_damaged_one(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(office_preview.shutil, "which", lambda _name: "/fake/soffice")
+
+    def status(data: bytes) -> int:
+        with pytest.raises(HTTPException) as refused:
+            asyncio.run(file_preview._pdf_response(data, "deck.ppt", tmp_path))
+        return refused.value.status_code
+
+    assert status(b"x" * (office_preview.MAX_OFFICE_BYTES + 1)) == 413
+    assert status(b"not a presentation") == 422
+
+
+@pytest.mark.parametrize(("owner", "reader"), [("student", "other"), ("admin-a", "admin-b")])
+def test_an_unsent_file_is_previewed_for_its_owner_only(make_user, monkeypatch, owner, reader):
+    from deeptutor.access.account import account_context
+    from tests.uploads import upload
+
+    for name in (owner, reader):
+        make_user(name, role="admin" if name.startswith("admin") else "user")
+
+    async def render(data, filename, _cache_dir):
+        return b"%PDF-" + filename.encode() + data
+
+    monkeypatch.setattr(file_preview, "render_office_pdf", render)
+
+    def preview(upload_id: str) -> bytes:
+        source = f"/files/uploads/{upload_id}/content"
+        return asyncio.run(file_preview.preview_office_source(source, _request())).body
+
+    with account_context(owner):
+        mine = upload("slides", "slides.pptx", "application/x-ppt", b"content")["upload_id"]
+        assert preview(mine) == b"%PDF-slides.pptxcontent"
+    with account_context(reader):
+        for upload_id in (mine, "0" * 32, "%2E%2E"):
+            with pytest.raises(HTTPException) as refused:
+                preview(upload_id)
+            assert refused.value.status_code == 404

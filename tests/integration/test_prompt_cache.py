@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Opt-in provider proof: DEEPTUTOR_CACHE_E2E=1 pytest -s <this file>.
 
 Uses the configured model with synthetic prompts and a local lookup tool.
@@ -62,7 +63,6 @@ async def test_real_provider_cache_survives_tool_turn_and_database_resume(monkey
         pipeline.registry = registry
         monkeypatch.setattr(pipeline, "_prepare_deferred_tools", AsyncMock())
         monkeypatch.setattr(pipeline, "_prepare_kb_manifests", AsyncMock())
-        monkeypatch.setattr(pipeline, "_build_notebook_manifest", lambda: "")
         monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _: ["cache_lookup"])
         original = pipeline._build_openai_client()
 

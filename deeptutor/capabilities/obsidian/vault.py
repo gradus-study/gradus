@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Pure filesystem operations over a connected Obsidian vault.
 
 This module is the *only* place that knows Obsidian's on-disk conventions:
@@ -21,8 +22,11 @@ from typing import Any
 
 import yaml
 
+# Private data of a workspace that somebody opened below the vault.
+_WORKSPACE_DATA = ".deeptutor"
+
 # Vault-internal folders that hold app state, not user notes.
-IGNORED_DIRS: frozenset[str] = frozenset({".obsidian", ".trash", ".git"})
+IGNORED_DIRS: frozenset[str] = frozenset({".obsidian", ".trash", ".git", _WORKSPACE_DATA})
 
 # Target of a wikilink, up to the first of ``#`` (heading), ``^`` (block), or
 # ``|`` (display alias). ``![[...]]`` embeds share the same target syntax.
@@ -91,6 +95,8 @@ def _safe_join(root: Path, rel: str) -> Path:
     candidate = (root_resolved / rel.lstrip("/")).resolve()
     if candidate != root_resolved and root_resolved not in candidate.parents:
         raise VaultError(f"Path {rel!r} escapes the vault.")
+    if _WORKSPACE_DATA in candidate.relative_to(root_resolved).parts:
+        raise VaultError(f"Path {rel!r} is not part of the vault.")
     return candidate
 
 

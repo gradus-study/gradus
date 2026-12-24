@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Codex backend — drive the local ``codex`` CLI non-interactively.
 
 Uses ``codex exec --json``: a JSONL event stream (``thread.started`` carries the
@@ -22,6 +23,7 @@ from typing import Any
 
 from deeptutor.services.subagent.base import OnEvent, SubagentBackend
 from deeptutor.services.subagent.config import BackendConfig
+from deeptutor.services.subagent.failures import record_failure
 from deeptutor.services.subagent.process import (
     compact_field as _compact,
 )
@@ -128,7 +130,6 @@ class CodexBackend(SubagentBackend):
         session_id: str | None = None,
         config: BackendConfig | None = None,
         images: list[str] | None = None,
-        partner_id: str | None = None,  # noqa: ARG002 — partner-only; ignored here
     ) -> ConsultResult:
         config = config or BackendConfig()
         cmd = self._build_command(question, session_id=session_id, config=config, images=images)
@@ -155,10 +156,7 @@ class CodexBackend(SubagentBackend):
                     continue
                 await self._handle_event(event, result, emit)
         except Exception as exc:  # pragma: no cover - defensive
-            logger.warning("codex consult failed: %s", exc, exc_info=True)
-            result.success = False
-            result.error = str(exc)
-            await emit(EVENT_ERROR, str(exc), {})
+            await emit(EVENT_ERROR, record_failure(result, exc, kind="codex"), {})
 
         return result
 

@@ -1,8 +1,9 @@
+# Modified by the Gradus project, 2026.
 """Structured prompt assembly for the agent loop.
 
 The block list is the seam every loop customises. :class:`LoopPromptAssembler`
 owns the *shared* half — the turn's runtime context, the user's own material
-(memory, sources, notebooks), the tool manifest — and states the foundation
+(sources), the tool manifest — and states the foundation
 blocks (who the assistant is, and what a round of this loop means) through
 :meth:`foundation_blocks`, which is where a loop that is not chat differs.
 
@@ -27,11 +28,7 @@ from deeptutor.services.prompt.language import append_language_directive
 RUNTIME_BLOCK_NAMES = frozenset(
     {
         "runtime_context",
-        "memory",
-        "learning_journal",
-        "learner_profile",
         "sources",
-        "notebooks",
         "workspace",
         "tools",
         "knowledge_base_note",
@@ -60,7 +57,6 @@ class LoopPromptAssembler:
         tool_manifest: str,
         kb_note: str = "",
         deferred_tools_manifest: str = "",
-        notebook_manifest: str = "",
         workspace_note: str = "",
         capability_blocks: list[PromptBlock] | None = None,
         include_tool_manifest: bool = True,
@@ -71,7 +67,6 @@ class LoopPromptAssembler:
                 tool_manifest=tool_manifest,
                 kb_note=kb_note,
                 deferred_tools_manifest=deferred_tools_manifest,
-                notebook_manifest=notebook_manifest,
                 workspace_note=workspace_note,
                 capability_blocks=capability_blocks,
                 include_tool_manifest=include_tool_manifest,
@@ -123,7 +118,6 @@ class LoopPromptAssembler:
         tool_manifest: str,
         kb_note: str = "",
         deferred_tools_manifest: str = "",
-        notebook_manifest: str = "",
         workspace_note: str = "",
         capability_blocks: list[PromptBlock] | None = None,
         include_tool_manifest: bool = True,
@@ -150,21 +144,8 @@ class LoopPromptAssembler:
             blocks.append(PromptBlock("workspace_instructions", instructions))
         if context.sidebar_context:
             blocks.append(PromptBlock("sidebar_tutor_context", context.sidebar_context))
-        learner_profile = str((context.metadata or {}).get("learner_profile_prompt") or "")
-        if learner_profile:
-            blocks.append(PromptBlock("learner_profile", learner_profile))
         if context.persona_context:
             blocks.append(PromptBlock("persona_style", context.persona_context))
-        partner_policy = self._partner_turn_policy(context)
-        if partner_policy:
-            blocks.append(PromptBlock("partner_turn_policy", partner_policy))
-        if context.memory_context:
-            blocks.append(PromptBlock("memory", context.memory_context))
-        # Carried-over learning state sits with memory rather than behind a
-        # tool call: a learner who says "继续上次那个" in a brand-new
-        # conversation expects the tutor to already know what "上次" was.
-        if context.learning_journal_context:
-            blocks.append(PromptBlock("learning_journal", context.learning_journal_context))
         if include_tool_manifest:
             tools = tool_manifest or self._fallback_empty_tool_list()
             if kb_note:
@@ -178,8 +159,6 @@ class LoopPromptAssembler:
             blocks.append(PromptBlock("sources", context.source_manifest))
         if deferred_tools_manifest:
             blocks.append(PromptBlock("extended_tools", deferred_tools_manifest))
-        if notebook_manifest:
-            blocks.append(PromptBlock("notebooks", notebook_manifest))
         if workspace_note:
             blocks.append(PromptBlock("workspace", workspace_note))
         # Volatile content deliberately gets NO system block: the KB seed
@@ -205,31 +184,7 @@ class LoopPromptAssembler:
         ]
 
     def _general_block(self, context: UnifiedContext) -> str:
-        """Product identity, or the partner identity when one is present.
-
-        Partner turns carry ``metadata["agent_identity"]`` (user-given name +
-        description); their identity comes from that and the Soul block, so
-        the "You are DeepTutor" general is swapped for ``general_partner``.
-        Chat turns carry no identity and render the general block unchanged.
-        """
-        identity = context.metadata.get("agent_identity")
-        name = ""
-        if isinstance(identity, dict):
-            name = str(identity.get("name") or "").strip()
-        if not name:
-            return self._t("general")
-        content = self._t(
-            "general_partner",
-            default='You are a companion created by the user. The name the user gave you is "{name}".',
-        ).format(name=name)
-        description = str(identity.get("description") or "").strip()
-        if description:
-            description_line = self._t(
-                "general_partner_description",
-                default="The user's description of you: {description}",
-            ).format(description=description)
-            content = f"{content}\n{description_line}"
-        return content
+        return self._t("general")
 
     def _runtime_context_block(self) -> str:
         """Inject the real current date so the model can resolve relative time.
@@ -259,14 +214,6 @@ class LoopPromptAssembler:
             return template.format(datetime=dt_str)
         except (KeyError, IndexError, ValueError):
             return f"{template} {dt_str}".strip()
-
-    def _partner_turn_policy(self, context: UnifiedContext) -> str:
-        identity = context.metadata.get("agent_identity")
-        if not isinstance(identity, dict):
-            return ""
-        if not str(identity.get("name") or "").strip():
-            return ""
-        return self._t("partner_turn_policy", default="")
 
     def user_message(
         self,

@@ -1,11 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Create mode review API: read and approve a Skill/Persona draft.
 
 Drafts are produced by the chat loop's ``propose_creation`` tool
 (:mod:`deeptutor.capabilities.creator`); this router is the only place a
 draft is turned into a real Skill or Persona, through the owning
 ``CreationKind.publish`` (``SkillService`` / ``PersonaService``), exactly
-like one authored on the Skills/Personas pages. Modelled on the Partner
-draft routes in ``deeptutor/api/routers/partners.py``.
+like one authored on the Skills/Personas pages.
 
 Mounted at ``/api/creations`` via ``deeptutor/modules/manifests/server.json``,
 next to the Skills and Personas routers.
@@ -19,13 +19,13 @@ from typing import Any
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from deeptutor.multi_user.context import get_current_user
+from deeptutor.access.account import get_current_user
 from deeptutor.services.creations import CreationDraftStore, get_creation_kind
 from deeptutor.services.creations.kinds import CreationKind
 
 router = APIRouter()
 
-# Per-(user, draft) lock, matching the Partner draft confirm routes: two
+# Per-(user, draft) lock: two
 # concurrent Approves on the same draft must not both publish.
 _approve_locks: dict[tuple[str, str], asyncio.Lock] = {}
 _approve_locks_mutex = asyncio.Lock()
@@ -126,7 +126,11 @@ async def _approve_creation_draft(
             detail=f"A {kind.label.lower()} named “{name}” already exists. Rename the draft.",
         )
 
+    renamed = name != draft.name
     draft.name = name
+    # Approve only ever sees the slug, so an unchanged one keeps the title the
+    # draft already carries; a rename takes the title as freshly written.
+    draft.display_name = normalized.get("display_name") or ("" if renamed else draft.display_name)
     draft.description = normalized["description"]
     draft.content = normalized["content"]
     draft.tags = normalized.get("tags") or []

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Sandbox service facade.
 
@@ -18,6 +19,7 @@ import asyncio
 import logging
 
 from deeptutor.services.i18n import t
+from deeptutor.services.public_errors import failure_site, new_reference
 from deeptutor.services.sandbox.backends import (
     BwrapBackend,
     RestrictedSubprocessBackend,
@@ -28,6 +30,10 @@ from deeptutor.services.sandbox.quota import QuotaExceeded, UserExecQuota
 from deeptutor.services.sandbox.spec import ExecRequest, ExecResult, IsolationLevel
 
 logger = logging.getLogger(__name__)
+
+
+def _refused(key: str) -> ExecResult:
+    return ExecResult(error=t(key), shown_error=t(key))
 
 
 class SandboxService:
@@ -57,7 +63,7 @@ class SandboxService:
                     self._healthy, self._health_detail = await self._backend.health()
                 except Exception as exc:
                     self._healthy = False
-                    self._health_detail = f"health check failed: {exc}"
+                    self._health_detail = f"health check failed: {type(exc).__name__}"
                 if not self._healthy:
                     logger.warning(
                         "sandbox backend %s unhealthy: %s",
@@ -81,7 +87,7 @@ class SandboxService:
         try:
             healthy, detail = await fallback.health()
         except Exception as exc:
-            logger.warning("subprocess fallback health check failed: %s", exc)
+            logger.warning("subprocess fallback health check failed: %s", type(exc).__name__)
             return
         if not healthy:
             logger.warning("subprocess fallback unhealthy: %s", detail)
@@ -115,16 +121,22 @@ class SandboxService:
         # when the grant denies it, but any path that reaches the sandbox
         # directly still answers to the same policy.
         try:
-            from deeptutor.multi_user.tool_access import exec_override
+            from deeptutor.access.tools import aexec_override
 
-            if exec_override() is False:
-                return ExecResult(error=t("sandbox.disabled_for_account"))
-        except Exception:
-            logger.warning("per-user exec policy check failed; continuing", exc_info=True)
+            if await aexec_override() is False:
+                return _refused("sandbox.disabled_for_account")
+        except Exception as exc:
+            reference = new_reference()
+            logger.warning(
+                "per-user exec policy check failed; denying exec: %s (reference %s)",
+                failure_site(exc),
+                reference,
+            )
+            return _refused("sandbox.disabled_for_account")
         try:
             lease = await self._quota.acquire(user_id)
         except QuotaExceeded as exc:
-            return ExecResult(error=str(exc))
+            return ExecResult(error=str(exc), shown_error=t("sandbox.quota"))
         async with lease:
             return await self._backend.exec(request)
 

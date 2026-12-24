@@ -8,9 +8,7 @@
   ],
   "paths": [
     "deeptutor/agents/research",
-    "deeptutor/services/research",
     "deeptutor/tools/research_tools.py",
-    "deeptutor/tools/paper_search_tool.py",
     "deeptutor/tools/knowledge_frontier.py"
   ],
   "capabilities": {
@@ -73,8 +71,6 @@
   "commands": [],
   "navigation": [],
   "services": [],
-  "requirements": [
-    "arxiv>=2.0.0"
-  ],
+  "requirements": [],
   "executables": []
 }

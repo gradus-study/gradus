@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Discover, preview, export and migrate workspace data with recoverable copies.
 
 The unit of selection is a feature's store, not an arbitrary filesystem path.
@@ -17,12 +18,14 @@ import os
 from pathlib import Path
 import shutil
 import sqlite3
+from urllib.parse import quote
 import uuid
 import zipfile
 
 from deeptutor.multi_user.paths import get_account_path_service
 from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.path_service import get_path_service
+from deeptutor.services.session.ports import session_workspace_operations
 from deeptutor.services.workspace.activity import data_activity
 from deeptutor.services.workspace.context import workspace_context
 from deeptutor.services.workspace.models import WorkspaceError
@@ -31,14 +34,9 @@ logger = logging.getLogger(__name__)
 
 FEATURES = {
     "chat": "Conversations",
-    "book": "Books",
-    "learning": "Mastery Path",
-    "reading": "Immersive Reading",
-    "timed_media": "Immersive Watching",
-    "notebook": "Notebooks",
-    "co-writer": "Writing",
+    "learning": "Course",
+    "co-writer": "Notes",
     "courses": "Courses",
-    "learning_journal": "Learning journal",
     "files": "File library",
     "knowledge_bases": "Knowledge bases",
     "parse_cache": "Document cache",
@@ -78,8 +76,6 @@ def _feature_path(paths, feature: str) -> Path:
         return paths.get_knowledge_bases_root()
     if feature == "parse_cache":
         return paths.get_parse_cache_root()
-    if feature == "learning_journal":
-        return paths.get_learning_journal_dir()
     if feature == "files":
         return paths.get_workspace_dir() / "library"
     if feature == "outputs":
@@ -136,16 +132,34 @@ def _empty_scaffold(root: Path) -> bool:
             database = handle.read(16) == b"SQLite format 3\x00"
         if not database:
             return False
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as conn, conn:
+        if path.name == "mastery.sqlite3":
+            from deeptutor.learning.db import LearningDatabase
+
+            if not LearningDatabase.for_path(path).is_empty_scaffold():
+                return False
+            continue
+        if path.name == "chat_history.db":
+            if not session_workspace_operations().is_empty(path):
+                return False
+            continue
+        with (
+            closing(
+                sqlite3.connect(f"file:{quote(str(path), safe='/')}?mode=ro", uri=True)
+            ) as conn,
+            conn,
+        ):
             for (name,) in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             ).fetchall():
-                if path.name == "_catalog.sqlite3" and name == "reading_schema":
-                    continue
                 quoted = '"' + name.replace('"', '""') + '"'
                 if conn.execute(f"SELECT 1 FROM {quoted} LIMIT 1").fetchone():  # nosec B608 - quoted schema identifier
                     return False
     return True
+
+
+def _is_sqlite(path: Path) -> bool:
+    with path.open("rb") as handle:
+        return handle.read(16) == b"SQLite format 3\x00"
 
 
 def _snapshot(source: Path, target: Path, *, included: set[str] | None = None) -> dict[str, str]:
@@ -159,17 +173,34 @@ def _snapshot(source: Path, target: Path, *, included: set[str] | None = None) -
             continue
         destination = target / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("rb") as handle:
-            database = handle.read(16) == b"SQLite format 3\x00"
-        if database:
-            with (
-                closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as original,
-                closing(sqlite3.connect(destination)) as copy,
-                copy,
-            ):
-                original.backup(copy)
-                if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
-                    raise WorkspaceError(f"Database verification failed: {relative}")
+        if _is_sqlite(path):
+            if path.name == "chat_history.db":
+                session_workspace_operations().backup(path, destination)
+            elif path.name == "mastery.sqlite3":
+                from deeptutor.learning.db import LearningBackupIntegrityError, LearningDatabase
+
+                try:
+                    LearningDatabase.for_path(path).backup_to(destination)
+                except LearningBackupIntegrityError as exc:
+                    raise WorkspaceError(f"Database verification failed: {relative}") from exc
+            elif destination.name == "mastery.sqlite3":
+                from deeptutor.learning.db import LearningBackupIntegrityError, LearningDatabase
+
+                try:
+                    LearningDatabase.for_path(path).backup_to(destination)
+                except LearningBackupIntegrityError as exc:
+                    raise WorkspaceError(f"Database verification failed: {relative}") from exc
+            else:
+                with (
+                    closing(
+                        sqlite3.connect(f"file:{quote(str(path), safe='/')}?mode=ro", uri=True)
+                    ) as original,
+                    closing(sqlite3.connect(destination)) as copy,
+                    copy,
+                ):
+                    original.backup(copy)
+                    if copy.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                        raise WorkspaceError(f"Database verification failed: {relative}")
         else:
             before = _hash(path)
             shutil.copy2(path, destination)
@@ -182,45 +213,10 @@ def _snapshot(source: Path, target: Path, *, included: set[str] | None = None) -
 
 
 def _sqlite_sessions(paths) -> list[dict]:
-    db = paths.get_chat_history_db()
-    if not db.exists():
-        return []
-    with closing(sqlite3.connect(f"file:{db}?mode=ro", uri=True)) as conn, conn:
-        conn.row_factory = sqlite3.Row
-        return [dict(row) for row in conn.execute("SELECT id,title,preferences_json FROM sessions")]
+    return session_workspace_operations().sqlite_sessions(paths.get_chat_history_db())
 
 
 def _sessions(paths) -> list[dict]:
-    if _backend() == "pocketbase":
-        from deeptutor.services.session.pocketbase_store import (
-            _current_user_id,
-            _in_workspace,
-            _pb,
-            _workspace_filter,
-        )
-
-        records = (
-            _pb()
-            .collection("sessions")
-            .get_full_list(
-                query_params={"filter": _workspace_filter(f'user_id="{_current_user_id()}"')}
-            )
-        )
-        remote = [
-            {
-                "id": row.session_id,
-                "title": row.title,
-                "preferences_json": json.dumps(getattr(row, "preferences_json", {}) or {}),
-                "record_id": row.id,
-            }
-            for row in records
-            if _in_workspace(row)
-        ]
-        # Quizzes and older learning sessions still use the local SQLite
-        # repository when conversations use PocketBase. Preserve both.
-        merged = {row["id"]: row for row in _sqlite_sessions(paths)}
-        merged.update({row["id"]: row for row in remote})
-        return list(merged.values())
     return _sqlite_sessions(paths)
 
 
@@ -278,33 +274,21 @@ def discover(workspace_id: str = "") -> dict:
 
 
 def _backend() -> str:
-    from deeptutor.services.pocketbase_client import is_pocketbase_enabled
-
-    return "pocketbase" if is_pocketbase_enabled() else "sqlite"
+    return "sqlite"
 
 
 def _shared_source_blockers(source_id: str, selected: set[str]) -> list[str]:
     """The admin default catalogue remains the canonical shared resource store."""
-    from deeptutor.multi_user.context import get_current_user
-    from deeptutor.services.auth import AUTH_ENABLED
-
-    if source_id or not AUTH_ENABLED or not get_current_user().is_admin:
+    from deeptutor.access.account import get_current_user
+    if source_id or not get_current_user().is_admin:
         return []
-    from deeptutor.multi_user.book_permission import normalize_book_permission
-    from deeptutor.multi_user.grants import load_grant
+    from deeptutor.access.grants import load_grant
     from deeptutor.multi_user.identity import list_user_info
 
     blockers = set()
     for user in list_user_info():
         if user.get("role") == "admin":
             continue
-        permission = normalize_book_permission(user.get("book_permission"))
-        if "book" in selected and (
-            permission.default != "none" or any(level != "none" for _, level in permission.books)
-        ):
-            blockers.add(
-                "Books are shared with other accounts. Remove those grants before moving the shared catalogue, or export a copy."
-            )
         if "knowledge_bases" in selected and load_grant(user["id"]).get("knowledge_bases"):
             blockers.add(
                 "Knowledge bases are shared with other accounts. Remove those grants before migrating, or export a copy."
@@ -349,51 +333,21 @@ def preview(
         ):
             blockers.append("Choose a custom workspace to retain historical archives.")
         for paths in (source, target):
-            if paths.get_chat_history_db().exists():
-                with closing(sqlite3.connect(paths.get_chat_history_db())) as conn, conn:
-                    if conn.execute(
-                        "SELECT 1 FROM turns WHERE status IN ('queued','running','waiting_input') LIMIT 1"
-                    ).fetchone():
-                        blockers.append("Wait for active conversations before migrating data.")
+            if session_workspace_operations().has_active_turns(paths.get_chat_history_db()):
+                blockers.append("Wait for active conversations before migrating data.")
         if source_id == target_id:
             blockers.append("Choose a different destination workspace.")
-        if _backend() == "pocketbase" and session_ids:
-            from deeptutor.services.session.pocketbase_store import _pb
-
-            for sid in session_ids:
-                turns = (
-                    _pb()
-                    .collection("turns")
-                    .get_full_list(query_params={"filter": f"session_id={json.dumps(sid)}"})
-                )
-                if any(
-                    getattr(row, "status", "") in {"queued", "running", "waiting_input"}
-                    for row in turns
-                ):
-                    blockers.append("Wait for active conversations before migrating data.")
-                    break
         artifacts = _selected_artifact_files(source, session_ids)
         # An explicitly selected artifact store includes orphaned outputs too.
         for feature in set(features) & {"outputs", "presentations", "attachments"}:
             root = _feature_path(source, feature)
             artifacts[feature] = [path.relative_to(root).as_posix() for path in _files(root)]
-        if _backend() == "sqlite" and session_ids and target.get_chat_history_db().exists():
-            with closing(sqlite3.connect(source.get_chat_history_db())) as conn, conn:
-                conn.execute("ATTACH DATABASE ? AS target", (str(target.get_chat_history_db()),))
-                placeholders = ",".join("?" for _ in session_ids)
-                for table, owner in (
-                    ("sessions", "id"),
-                    ("messages", "session_id"),
-                    ("notebook_entries", "session_id"),
-                ):
-                    if conn.execute(
-                        f"SELECT 1 FROM main.{table} a JOIN target.{table} b ON a.id=b.id WHERE a.{owner} IN ({placeholders}) LIMIT 1",  # nosec B608 - fixed tables and placeholders
-                        list(session_ids),
-                    ).fetchone():
-                        blockers.append(
-                            "The destination contains conflicting conversation or question IDs. Choose an empty workspace."
-                        )
-                        break
+        if session_workspace_operations().conflicting_ids(
+            source.get_chat_history_db(), target.get_chat_history_db(), session_ids,
+        ):
+            blockers.append(
+                "The destination contains conflicting conversation or question IDs. Choose an empty workspace."
+            )
         for row in rows:
             destination = _feature_path(target, row["feature"])
             if row["feature"] in artifacts:
@@ -439,40 +393,14 @@ def _selected_artifact_files(paths, session_ids: set[str]) -> dict[str, list[str
 
     identifiers = set(session_ids)
     referenced_urls = set()
-    if _backend() == "pocketbase" and session_ids:
-        snapshot = _pocketbase_snapshot(sorted(session_ids))
-        identifiers.update(row.get("turn_id", "") for row in snapshot["turns"])
-        for table in ("messages", "turn_events"):
-            for row in snapshot[table]:
-                referenced_urls.update(
-                    re.findall(
-                        r'/files/(?:outputs|workspace-items)/[^\s"\'<>\\)\]]+',
-                        json.dumps(row, ensure_ascii=False),
-                    )
-                )
-    db = paths.get_chat_history_db()
-    if db.exists():
-        with closing(sqlite3.connect(db)) as conn, conn:
-            identifiers.update(
-                row[0]
-                for row in conn.execute("SELECT id,session_id FROM turns")
-                if row[1] in session_ids
-            )
-            for table in ("messages", "turn_events"):
-                conn.row_factory = sqlite3.Row
-                rows = conn.execute(f"SELECT * FROM {table}")  # nosec B608 - fixed table allowlist
-                for row in rows:
-                    if (
-                        row["session_id"] if table == "messages" else row["turn_id"]
-                    ) not in identifiers:
-                        continue
-                    for value in row:
-                        if isinstance(value, str):
-                            referenced_urls.update(
-                                re.findall(
-                                    r'/files/(?:outputs|workspace-items)/[^\s"\'<>\\)\]]+', value
-                                )
-                            )
+    local_ids, values = session_workspace_operations().artifact_values(
+        paths.get_chat_history_db(), session_ids,
+    )
+    identifiers.update(local_ids)
+    for value in values:
+        referenced_urls.update(re.findall(
+            r'/files/(?:outputs|workspace-items)/[^\s"\'<>\\)\]]+', value,
+        ))
     result = {}
     for feature in ("chat", "outputs", "attachments"):
         root = _feature_path(paths, feature)
@@ -524,6 +452,12 @@ def export_data(source_id: str, features: list[str], *, include_historical: bool
                 root / "snapshot" / feature,
                 included=set(included) if included is not None else None,
             )
+            if feature == "historical_chat":
+                for relative in manifests[feature]:
+                    database = root / "snapshot" / feature / relative
+                    if _is_sqlite(database):
+                        session_workspace_operations().drop_raw_logs(database)
+                        manifests[feature][relative] = _hash(database)
         if plan["session_ids"] and paths.get_chat_history_db().exists():
             manifests["sessions"] = _snapshot(
                 paths.get_chat_history_db(), root / "snapshot" / "sessions"
@@ -531,10 +465,6 @@ def export_data(source_id: str, features: list[str], *, include_historical: bool
             database = root / "snapshot" / "sessions" / paths.get_chat_history_db().name
             _prune_session_snapshot(database, set(plan["session_ids"]))
             manifests["sessions"][database.name] = _hash(database)
-        if _backend() == "pocketbase":
-            atomic_write_json(
-                root / "snapshot" / "pocketbase.json", _pocketbase_snapshot(plan["session_ids"])
-            )
         if include_historical:
             for index, row in enumerate(discover(source_id)["historical"]):
                 manifests[f"historical-{index}"] = _snapshot(
@@ -561,8 +491,6 @@ def export_data(source_id: str, features: list[str], *, include_historical: bool
 def migrate_data(
     source_id: str, target_id: str, features: list[str], *, session_ids: set[str] | None = None
 ) -> dict:
-    from deeptutor.services.workspace.session_transfer import transfer_sessions
-
     with data_activity(exclusive=True):
         assert_no_pending_recovery(reject_unreadable=True)
         if "chat" in features or "attachments" in features:
@@ -611,11 +539,6 @@ def migrate_data(
                 )
             if target.get_chat_history_db().exists():
                 _snapshot(target.get_chat_history_db(), root / "target-sessions")
-            if _backend() == "pocketbase":
-                with workspace_context(source_id):
-                    atomic_write_json(
-                        root / "pocketbase.json", _pocketbase_snapshot(plan["session_ids"])
-                    )
             atomic_write_json(root / "manifest.json", manifests)
             result["status"] = "copying"
             atomic_write_json(journal, result)
@@ -656,16 +579,15 @@ def migrate_data(
             result["status"] = "transferring"
             atomic_write_json(journal, result)
             if plan["session_ids"]:
-                if _backend() == "pocketbase":
-                    _pocketbase_rebind(root / "pocketbase.json", target_id)
                 local_ids = set(plan["session_ids"]) & {
                     row["id"] for row in _sqlite_sessions(source)
                 }
                 if local_ids:
-                    transfer_sessions(
+                    session_workspace_operations().transfer_workspace_sessions(
                         source.get_chat_history_db(),
                         target.get_chat_history_db(),
                         local_ids,
+                        source_id,
                         target_id,
                     )
             result["status"] = "committed"
@@ -691,7 +613,7 @@ def migrate_data(
             )
             result["status"] = "completed"
             atomic_write_json(journal, result)
-            _clear_store_caches()
+            _clear_store_caches(source_id, target_id)
             return result
         except Exception as exc:
             if result["status"] != "committed":
@@ -722,84 +644,6 @@ def migrate_data(
             raise
 
 
-def _pocketbase_snapshot(session_ids: list[str]) -> dict:
-    from deeptutor.services.session.pocketbase_store import (
-        _current_user_id,
-        _find_session_record,
-        _pb,
-    )
-
-    pb = _pb()
-    result: dict[str, list[dict]] = {"sessions": [], "messages": [], "turns": [], "turn_events": []}
-
-    def serialize(row):
-        # PocketBase Record exports public collection fields in __dict__.
-        return {
-            key: value
-            for key, value in vars(row).items()
-            if not key.startswith("_") and key != "expand"
-        }
-
-    for sid in session_ids:
-        session = _find_session_record(pb, sid, _current_user_id())
-        if session is None:
-            if sid in {row["id"] for row in _sqlite_sessions(get_path_service())}:
-                continue
-            raise WorkspaceError("A source conversation changed during export.")
-        result["sessions"].append(serialize(session))
-        for table in ("messages", "turns"):
-            rows = pb.collection(table).get_full_list(
-                query_params={"filter": f"session_id={json.dumps(sid)}"}
-            )
-            result[table].extend(serialize(row) for row in rows)
-            if table == "turns":
-                for row in rows:
-                    events = pb.collection("turn_events").get_full_list(
-                        query_params={"filter": f"turn_id={json.dumps(row.turn_id)}"}
-                    )
-                    result["turn_events"].extend(serialize(event) for event in events)
-    # Normalize dates/record values without including client credentials.
-    return json.loads(json.dumps(result, default=str))
-
-
-def _pocketbase_rebind(snapshot: Path, target_id: str | None) -> None:
-    from deeptutor.services.session.pocketbase_store import _json_loads, _pb
-    from deeptutor.services.workspace.references import rebind_local_urls
-
-    saved = json.loads(read_text(snapshot))
-    collection = _pb().collection("sessions")
-    for row in saved["sessions"]:
-        prefs = _json_loads(row.get("preferences_json"), {})
-        if target_id is not None:
-            prefs["workspace_id"] = target_id
-        collection.update(
-            row["id"],
-            {"preferences_json": prefs, "session_updated_at": row.get("session_updated_at", 0)},
-        )
-        current = collection.get_one(row["id"])
-        if _json_loads(getattr(current, "preferences_json", None), {}) != prefs:
-            raise WorkspaceError("PocketBase conversation migration could not be verified.")
-    for table in ("messages", "turn_events"):
-        collection = _pb().collection(table)
-        for row in saved[table]:
-            fields = {
-                key: value
-                for key, value in row.items()
-                if key in {"content", "attachments_json", "metadata_json", "events_json"}
-            }
-            if target_id is not None:
-                fields = {
-                    key: rebind_local_urls(value, target_id)
-                    if isinstance(value, str)
-                    else json.loads(rebind_local_urls(json.dumps(value), target_id))
-                    for key, value in fields.items()
-                }
-            collection.update(row["id"], fields)
-            current = collection.get_one(row["id"])
-            if any(getattr(current, key, None) != value for key, value in fields.items()):
-                raise WorkspaceError("PocketBase file references could not be verified.")
-
-
 def _rebind_feature_urls(root: Path, target_id: str, *, included: set[str] | None = None) -> None:
     from deeptutor.services.file_io import atomic_write_text
     from deeptutor.services.workspace.references import rebind_local_urls
@@ -824,6 +668,14 @@ def _rebind_feature_urls(root: Path, target_id: str, *, included: set[str] | Non
             if original != updated:
                 atomic_write_text(path, updated)
         elif path.suffix in {".sqlite3", ".sqlite", ".db"}:
+            if path.name == "chat_history.db":
+                session_workspace_operations().rebind_urls(path, target_id)
+                continue
+            if path.name == "mastery.sqlite3":
+                from deeptutor.learning.service import LearningService
+
+                LearningService.for_database(path).rebind_workspace_urls(target_id)
+                continue
             with closing(sqlite3.connect(path)) as conn, conn:
                 tables = conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
@@ -835,7 +687,7 @@ def _rebind_feature_urls(root: Path, target_id: str, *, included: set[str] | Non
                     for name in names:
                         column = '"' + name.replace('"', '""') + '"'
                         values = conn.execute(
-                            f"SELECT DISTINCT {column} FROM {quoted} WHERE {column} LIKE '%/files/%' OR {column} LIKE '%/api/reading/%' OR {column} LIKE '%/api/video-learning/%'"  # nosec B608 - quoted schema identifiers
+                            f"SELECT DISTINCT {column} FROM {quoted} WHERE {column} LIKE '%/files/%'"  # nosec B608 - quoted schema identifiers
                         ).fetchall()
                         for (value,) in values:
                             updated = rebind_local_urls(value, target_id)
@@ -850,6 +702,19 @@ def _restore_database(snapshot: Path, destination: Path) -> None:
     if not snapshot.exists():
         return
     destination.parent.mkdir(parents=True, exist_ok=True)
+    if "chat_history.db" in {snapshot.name, destination.name}:
+        session_workspace_operations().backup(snapshot, destination)
+        return
+    if snapshot.name == "mastery.sqlite3":
+        from deeptutor.learning.db import LearningDatabase
+
+        LearningDatabase.for_path(destination).restore_from(snapshot)
+        return
+    if destination.name == "mastery.sqlite3":
+        from deeptutor.learning.db import LearningDatabase
+
+        LearningDatabase.for_path(destination).restore_from(snapshot)
+        return
     with (
         closing(sqlite3.connect(snapshot)) as original,
         closing(sqlite3.connect(destination)) as restored,
@@ -880,23 +745,10 @@ def _remove_installed(result: dict, target) -> None:
 
 
 def _prune_session_snapshot(database: Path, session_ids: set[str]) -> None:
-    with closing(sqlite3.connect(database)) as conn, conn:
-        conn.execute("PRAGMA foreign_keys=ON")
-        conn.execute("CREATE TEMP TABLE retained_sessions (id TEXT PRIMARY KEY)")
-        conn.executemany(
-            "INSERT INTO retained_sessions VALUES (?)", [(sid,) for sid in session_ids]
-        )
-        conn.execute("DELETE FROM sessions WHERE id NOT IN (SELECT id FROM retained_sessions)")
-        conn.execute(
-            "DELETE FROM notebook_categories WHERE id NOT IN (SELECT category_id FROM notebook_entry_categories)"
-        )
-        conn.commit()
-        conn.execute("VACUUM")
+    session_workspace_operations().prune_snapshot(database, session_ids)
 
 
 def _restore_sessions(root: Path, source, target) -> None:
-    if (root / "pocketbase.json").exists():
-        _pocketbase_rebind(root / "pocketbase.json", None)
     _restore_database(
         root / "snapshot" / "sessions" / source.get_chat_history_db().name,
         source.get_chat_history_db(),
@@ -1089,17 +941,20 @@ def recover_operation(operation_id: str) -> dict:
             result["status"] = "recovered"
         result.pop("error", None)
         atomic_write_json(journal, result)
-        _clear_store_caches()
+        _clear_store_caches(plan["source_workspace_id"], plan["target_workspace_id"])
         return result
 
 
-def _clear_store_caches() -> None:
-    from deeptutor.learning import storage as learning
-    from deeptutor.services.session import sqlite_store
+def _clear_store_caches(*workspace_ids: str) -> None:
+    from deeptutor.access.account import current_principal
+    from deeptutor.learning.service import LearningService
+    from deeptutor.services.session.ports import session_reader_factory
     from deeptutor.services.storage import file_library
 
-    learning._initialized_db_paths.clear()
-    sqlite_store._instances.clear()
+    factory = session_reader_factory()
+    for workspace_id in dict.fromkeys(workspace_ids):
+        factory.reset_scope(workspace_id)
+        LearningService.reset_scope(current_principal().user_id, workspace_id)
     file_library.reset_file_library_store()
 
 

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import pytest
@@ -6,12 +7,13 @@ from deeptutor.multi_user.models import CurrentUser, UserScope
 from deeptutor.multi_user.paths import get_account_path_service, user_context
 from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError
 from deeptutor.services.workspace.models import MAX_WORKSPACE_INSTRUCTIONS_CHARS
+from tests.account_fixtures import stored_user
 
 
 @pytest.fixture
 def service(tmp_path, monkeypatch):
     monkeypatch.delenv("DEEPTUTOR_WORKSPACE_ROOT", raising=False)
-    owner = CurrentUser("instructions-test", "test", "admin", UserScope("admin", "test", tmp_path))
+    owner = stored_user("instructions-test", "test", "admin", UserScope("admin", "test", tmp_path))
     with user_context(owner):
         get_account_path_service().ensure_all_directories()
         yield ContentWorkspaceService()
@@ -39,7 +41,7 @@ def test_instructions_are_isolated_persistent_and_optional_on_existing_rows(serv
 
 def test_instructions_follow_owner_scope_and_cannot_modify_system_workspace(service, tmp_path):
     row = service.create_workspace("A", instructions="Private preferences")
-    other = CurrentUser("other", "other", "admin", UserScope("admin", "other", tmp_path / "other"))
+    other = stored_user("other", "other", "user", UserScope("user", "other", tmp_path / "other"))
     with user_context(other):
         assert service.workspace_instructions(row["workspace_id"]) == ""
         with pytest.raises(WorkspaceError, match="not found"):
@@ -55,7 +57,7 @@ def test_runtime_instructions_are_frozen_and_survive_folder_migration(service, t
     )
     service.update_workspace(row["workspace_id"], instructions="New preferences")
     after = service.create_runtime_context(
-        capability="deep_solve", session_id="s", turn_id="two", workspace_id=row["workspace_id"]
+        capability="chat", session_id="s", turn_id="two", workspace_id=row["workspace_id"]
     )
     admitted = service.create_runtime_context(
         capability="chat",

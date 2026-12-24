@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Versioned package metadata shared by source and official wheel builds.
 
 Keep this module standard-library-only: setuptools loads it before installing
@@ -20,6 +21,12 @@ def project_version(root: Path = ROOT) -> str:
         ):
             return str(ast.literal_eval(node.value))
     raise ValueError("Missing DeepTutor version")
+
+
+def requires_python(root: Path = ROOT) -> str:
+    """The interpreter range of the source tree, which every module wheel shares."""
+    data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+    return data["project"]["requires-python"]
 
 
 def optional_dependencies(root: Path = ROOT) -> dict[str, list[str]]:

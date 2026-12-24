@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for LLM diagnostic probe max_tokens configuration via agents.yaml."""
 
 from __future__ import annotations
@@ -195,6 +196,7 @@ class TestLlmProbeUsesAgentsYaml:
         )
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("_patch_project_root")
     async def test_probe_passes_runtime_api_version_and_reasoning_effort(self, monkeypatch):
         from deeptutor.services import llm as llm_module
         from deeptutor.services.config import test_runner as test_runner_module
@@ -237,6 +239,7 @@ class TestLlmProbeUsesAgentsYaml:
         assert captured_kwargs["config"].wire_api == "responses"
 
     @pytest.mark.asyncio
+    @pytest.mark.usefixtures("_patch_project_root")
     async def test_probe_reports_detected_context_window_without_persisting_catalog(
         self, tmp_path, monkeypatch
     ):

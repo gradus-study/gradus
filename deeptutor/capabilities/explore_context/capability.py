@@ -1,7 +1,8 @@
+# Modified by the Gradus project, 2026.
 """Explore-context loop capability.
 
 A near-invisible loop capability that activates whenever the chat turn carries
-any readable (non-image) attached source — a document, a notebook record, a
+any readable (non-image) attached source — a document, a a
 book section, a question-bank entry, or — the motivating case — a referenced
 conversation history. When active it runs a read-only pre-pass
 (:class:`ContextExplorer`) *before* the answer loop's first LLM call: an
@@ -45,8 +46,9 @@ logger = logging.getLogger(__name__)
 _PROMPT_CACHE: dict[str, dict[str, Any]] = {}
 
 
-def _load_prompts(language: str) -> dict[str, Any]:
-    lang = "zh" if str(language or "en").lower().startswith("zh") else "en"
+def _load_prompts(language: str = "en") -> dict[str, Any]:
+    _ = language
+    lang = "en"
     cached = _PROMPT_CACHE.get(lang)
     if cached is not None:
         return cached

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the subagent capability: binding, activation, tool budget/streaming.
 
 The capability is the connected-agent twin of Obsidian — selecting a
@@ -17,7 +18,6 @@ from deeptutor.capabilities.subagent import (
     SUBAGENT_TOOL_NAMES,
     ConsultSubagentTool,
     SubagentCapability,
-    connection_for_turn,
 )
 from deeptutor.capabilities.subagent import binding as subagent_binding
 from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
@@ -29,7 +29,7 @@ from deeptutor.services.subagent.types import ConsultResult, SubagentEvent
 def _bind(monkeypatch, *, kind: str = "claude_code", cwd: str = "", name: str = "myagent") -> None:
     """Make ``resolve_kb_metadata`` report ``name`` as a connected subagent."""
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+        "deeptutor.access.knowledge.resolve_kb_metadata",
         lambda ref: (
             {"name": ref, "type": "subagent", "agent_kind": kind, "cwd": cwd}
             if ref == name
@@ -103,7 +103,7 @@ def test_binding_cached(monkeypatch) -> None:
         calls["n"] += 1
         return {"name": ref, "type": "subagent", "agent_kind": "claude_code", "cwd": ""}
 
-    monkeypatch.setattr("deeptutor.multi_user.knowledge_access.resolve_kb_metadata", fake)
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_kb_metadata", fake)
     ctx = UnifiedContext(user_message="hi", knowledge_bases=["a"])
     subagent_binding.connection_for_turn(ctx)
     subagent_binding.connection_for_turn(ctx)
@@ -121,7 +121,7 @@ def test_exclusive_compose_drops_builtins_but_keeps_coexisting_rag() -> None:
         registry=get_tool_registry(),
         requested_tools=["web_search", "rag"],
         optional_whitelist=["web_search", "rag"],
-        mount_flags=ToolMountFlags(has_kb=True, has_exec=True, has_memory=True),
+        mount_flags=ToolMountFlags(has_kb=True, has_exec=True),
         capability_owned=["consult_subagent"],
         exclusive=True,
     )
@@ -130,8 +130,6 @@ def test_exclusive_compose_drops_builtins_but_keeps_coexisting_rag() -> None:
         "workspace_read",
         "workspace_search",
         "workspace_present",
-        "write_note",
-        "search_notes",
         "consult_subagent",
         "rag",
         "kb_files",
@@ -154,8 +152,6 @@ def test_exclusive_compose_pure_subagent_mounts_no_rag() -> None:
         "workspace_read",
         "workspace_search",
         "workspace_present",
-        "write_note",
-        "search_notes",
         "consult_subagent",
         "ask_user",
     }
@@ -171,7 +167,7 @@ def test_registry_flags_subagent_turn_as_exclusive(monkeypatch) -> None:
 
 def test_owned_kbs_reports_only_agent_ref(monkeypatch) -> None:
     # Issue #650: the agent ref is owned (consulted, not rag'd); a co-selected
-    # LlamaIndex KB is not owned, so it keeps its rag surface.
+    # CheapFirst KB is not owned, so it keeps its rag surface.
     _bind(monkeypatch)  # only "myagent" resolves as a subagent
     cap = SubagentCapability()
     ctx = UnifiedContext(user_message="hi", knowledge_bases=["myagent", "kb-plain"])
@@ -301,44 +297,30 @@ async def test_session_id_persists_across_turns(monkeypatch, tmp_path) -> None:
     assert spec3["state"]["session_id"] is None
 
 
-def test_group_selection_requires_discussion_and_uses_stable_identity(monkeypatch):
-    from types import SimpleNamespace
-
-    monkeypatch.setattr(
-        "deeptutor.services.partner_groups.manager.get_partner_group_manager",
-        lambda: SimpleNamespace(get_group=lambda _id: SimpleNamespace(name="Study panel")),
-    )
-    context = UnifiedContext(
-        user_message="Original question",
-        runtime=TurnRuntimeContext(partner_discussion_group_id="group-1"),
-    )
-    cap = SubagentCapability()
-    assert cap.is_active(context)
-    assert "MUST" in cap.system_block(context, language="en", prompts={}).content
-    assert cap.finish_instruction(context, "An answer without discussion")
-    spec = cap.augment_kwargs("consult_subagent", {}, context)["_subagent"]
-    assert spec["kind"] == "partner_group"
-    assert spec["partner_id"] == "group-1"
-    assert spec["budget"] == 1
-    assert spec["original_question"] == "Original question"
-    spec["state"]["count"] = 1
-    assert not cap.finish_instruction(context, "Synthesis")
-
-
-def test_partner_selected_directly_without_connection_kb(monkeypatch):
-    monkeypatch.setattr(
-        "deeptutor.multi_user.partner_access.visible_partner_cards",
-        lambda: [{"partner_id": "panda", "name": "Panda"}],
-    )
-    context = UnifiedContext(
-        user_message="Question", runtime=TurnRuntimeContext(consult_partner_id="panda")
-    )
-    conn = connection_for_turn(context)
-    assert conn == {"name": "Panda", "kind": "partner", "partner_id": "panda", "cwd": ""}
-    assert SubagentCapability().finish_instruction(context, "Must consult first")
-
-
 def test_legacy_partner_kb_is_not_a_subagent_selection(monkeypatch):
     _bind(monkeypatch, kind="partner")
     context = UnifiedContext(user_message="hi", knowledge_bases=["myagent"])
     assert not SubagentCapability().is_active(context)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_run_tells_the_model_the_cause_and_the_learner_a_notice(monkeypatch) -> None:
+    class _Broken(_FakeBackend):
+        async def consult(self, *_args, **_kwargs):
+            raise OSError(2, "No such file", "/srv/agents/claude")
+
+    monkeypatch.setattr("deeptutor.services.subagent.get_backend", lambda _kind: _Broken())
+    shown: list[str] = []
+
+    async def sink(_kind, text, metadata):
+        if metadata["subagent_channel"] == "error":
+            shown.append(text)
+
+    result = await ConsultSubagentTool().execute(
+        question="q",
+        event_sink=sink,
+        _subagent={"kind": "claude_code", "name": "x", "budget": 3, "state": {}},
+    )
+    assert "/srv/agents/claude" in result.content
+    assert shown == [result.public_result["content"]]
+    assert "/srv" not in shown[0]

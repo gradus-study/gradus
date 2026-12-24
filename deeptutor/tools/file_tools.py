@@ -1,18 +1,26 @@
+# Modified by the Gradus project, 2026.
 """Workspace file tools for chat skill/script workflows."""
 
 from __future__ import annotations
 
+from contextlib import suppress
 import difflib
 from pathlib import Path
 from typing import Any
 
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
+from deeptutor.services.i18n import t
+from deeptutor.services.public_errors import failed_tool_result
 from deeptutor.tools.prompting import load_prompt_hints
+
+
+class _OutsideWorkspace(PermissionError):
+    """A path these tools may not touch, unlike one the system refuses."""
 
 
 def _resolve_workspace_path(path: str, workspace: str, allowed_dir: str) -> Path:
     if not workspace or not allowed_dir:
-        raise PermissionError("workspace file tools are not available for this turn")
+        raise _OutsideWorkspace("workspace file tools are not available for this turn")
     raw = Path(str(path or ".")).expanduser()
     root = Path(workspace).expanduser().resolve()
     allowed = Path(allowed_dir).expanduser().resolve()
@@ -21,7 +29,7 @@ def _resolve_workspace_path(path: str, workspace: str, allowed_dir: str) -> Path
     try:
         resolved.relative_to(allowed)
     except ValueError as exc:
-        raise PermissionError(f"path is outside the turn workspace: {path}") from exc
+        raise _OutsideWorkspace("path is outside the turn workspace") from exc
     return resolved
 
 
@@ -35,6 +43,39 @@ class _WorkspaceTool(BaseTool):
             path,
             str(kwargs.get("_workspace_dir") or ""),
             str(kwargs.get("_allowed_dir") or ""),
+        )
+
+    @staticmethod
+    def _shown_path(kwargs: dict[str, Any], path: str) -> str:
+        """``path`` as the learner knows it; the server's own directories stay out."""
+        raw = Path(path or ".")
+        if not raw.is_absolute():
+            return raw.as_posix()
+        for root in (kwargs.get("_workspace_dir"), kwargs.get("_allowed_dir")):
+            with suppress(OSError, RuntimeError, ValueError):
+                if root:
+                    base = Path(root).expanduser().resolve()
+                    return raw.resolve().relative_to(base).as_posix()
+        return raw.name
+
+    def _missing(self, content: str, path: str) -> ToolResult:
+        return ToolResult(
+            content=content,
+            success=False,
+            public_result={"content": t("file.not_found", path=path)},
+        )
+
+    def _failed(self, exc: Exception, key: str, action: str, path: str) -> ToolResult:
+        if isinstance(exc, _OutsideWorkspace):
+            return ToolResult(
+                content=f"Error: {exc}",
+                success=False,
+                public_result={"content": t("file.outside")},
+            )
+        # An OSError's own text names the file by its path on the server.
+        reason = (isinstance(exc, OSError) and exc.strerror) or type(exc).__name__
+        return failed_tool_result(
+            exc, key, tool=self.name, content=f"Error {action} {path}: {reason}", path=path
         )
 
 
@@ -65,12 +106,13 @@ class ReadFileTool(_WorkspaceTool):
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         path = str(kwargs.get("path") or "")
+        shown = self._shown_path(kwargs, path)
         try:
             fp = self._resolve(kwargs, path)
             if not fp.exists():
-                return ToolResult(content=f"Error: file not found: {path}", success=False)
+                return self._missing(f"Error: file not found: {shown}", shown)
             if not fp.is_file():
-                return ToolResult(content=f"Error: not a file: {path}", success=False)
+                return self._missing(f"Error: not a file: {shown}", shown)
             try:
                 offset = max(1, int(kwargs.get("offset") or 1))
             except (TypeError, ValueError):
@@ -82,7 +124,7 @@ class ReadFileTool(_WorkspaceTool):
             lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
             total = len(lines)
             if total == 0:
-                return ToolResult(content=f"(empty file: {path})")
+                return ToolResult(content=f"(empty file: {shown})")
             if offset > total:
                 return ToolResult(
                     content=f"Error: offset {offset} is beyond end of file ({total} lines)",
@@ -100,10 +142,8 @@ class ReadFileTool(_WorkspaceTool):
                 else f"\n\n(end of file; {total} lines total)"
             )
             return ToolResult(content=text + suffix)
-        except PermissionError as exc:
-            return ToolResult(content=f"Error: {exc}", success=False)
         except Exception as exc:
-            return ToolResult(content=f"Error reading file: {exc}", success=False)
+            return self._failed(exc, "file.read_failed", "reading file", shown)
 
 
 class WriteFileTool(_WorkspaceTool):
@@ -119,16 +159,15 @@ class WriteFileTool(_WorkspaceTool):
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         path = str(kwargs.get("path") or "")
+        shown = self._shown_path(kwargs, path)
         content = str(kwargs.get("content") or "")
         try:
             fp = self._resolve(kwargs, path)
             fp.parent.mkdir(parents=True, exist_ok=True)
             fp.write_text(content, encoding="utf-8")
-            return ToolResult(content=f"Successfully wrote {len(content)} bytes to {fp.name}")
-        except PermissionError as exc:
-            return ToolResult(content=f"Error: {exc}", success=False)
+            return ToolResult(content=f"Successfully wrote {len(content)} bytes to {shown}")
         except Exception as exc:
-            return ToolResult(content=f"Error writing file: {exc}", success=False)
+            return self._failed(exc, "file.write_failed", "writing file", shown)
 
 
 class EditFileTool(_WorkspaceTool):
@@ -151,18 +190,20 @@ class EditFileTool(_WorkspaceTool):
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         path = str(kwargs.get("path") or "")
+        shown = self._shown_path(kwargs, path)
         old_text = str(kwargs.get("old_text") or "")
         new_text = str(kwargs.get("new_text") or "")
         replace_all = bool(kwargs.get("replace_all") or False)
         try:
             fp = self._resolve(kwargs, path)
             if not fp.exists():
-                return ToolResult(content=f"Error: file not found: {path}", success=False)
+                return self._missing(f"Error: file not found: {shown}", shown)
             content = fp.read_text(encoding="utf-8", errors="replace")
             if old_text not in content:
                 return ToolResult(
-                    content=_not_found_message(path, old_text, content),
+                    content=_not_found_message(shown, old_text, content),
                     success=False,
+                    keep_content=True,
                 )
             count = content.count(old_text)
             if count > 1 and not replace_all:
@@ -179,11 +220,9 @@ class EditFileTool(_WorkspaceTool):
                 else content.replace(old_text, new_text, 1)
             )
             fp.write_text(updated, encoding="utf-8")
-            return ToolResult(content=f"Successfully edited {fp.name}")
-        except PermissionError as exc:
-            return ToolResult(content=f"Error: {exc}", success=False)
+            return ToolResult(content=f"Successfully edited {shown}")
         except Exception as exc:
-            return ToolResult(content=f"Error editing file: {exc}", success=False)
+            return self._failed(exc, "file.edit_failed", "editing file", shown)
 
 
 class ListDirTool(_WorkspaceTool):
@@ -229,6 +268,7 @@ class ListDirTool(_WorkspaceTool):
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         path = str(kwargs.get("path") or ".")
+        shown = self._shown_path(kwargs, path)
         recursive = bool(kwargs.get("recursive") or False)
         try:
             cap = max(1, int(kwargs.get("max_entries") or self._DEFAULT_MAX))
@@ -237,9 +277,9 @@ class ListDirTool(_WorkspaceTool):
         try:
             dp = self._resolve(kwargs, path)
             if not dp.exists():
-                return ToolResult(content=f"Error: directory not found: {path}", success=False)
+                return self._missing(f"Error: directory not found: {shown}", shown)
             if not dp.is_dir():
-                return ToolResult(content=f"Error: not a directory: {path}", success=False)
+                return self._missing(f"Error: not a directory: {shown}", shown)
             items: list[str] = []
             total = 0
             iterator = dp.rglob("*") if recursive else dp.iterdir()
@@ -252,15 +292,13 @@ class ListDirTool(_WorkspaceTool):
                     rel_posix = rel.as_posix()
                     items.append(f"{rel_posix}/" if item.is_dir() else rel_posix)
             if not items and total == 0:
-                return ToolResult(content=f"Directory {path} is empty")
+                return ToolResult(content=f"Directory {shown} is empty")
             text = "\n".join(items)
             if total > cap:
                 text += f"\n\n(truncated, showing first {cap} of {total} entries)"
             return ToolResult(content=text)
-        except PermissionError as exc:
-            return ToolResult(content=f"Error: {exc}", success=False)
         except Exception as exc:
-            return ToolResult(content=f"Error listing directory: {exc}", success=False)
+            return self._failed(exc, "file.list_failed", "listing directory", shown)
 
 
 def _not_found_message(path: str, old_text: str, content: str) -> str:

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Minimal async GitHub REST API client used by the KB source-sync engine.
 
 Self-contained, depends only on ``httpx`` (already a project dependency).
@@ -14,6 +15,8 @@ import os
 from typing import Any
 
 import httpx
+
+from deeptutor.gradus_version import USER_AGENT
 
 logger = logging.getLogger(__name__)
 
@@ -51,38 +54,40 @@ class GitHubAPIError(Exception):
         return f"GitHub API {self.status_code}: {self.message}"
 
 
-def _token() -> str | None:
-    return os.environ.get("GITHUB_TOKEN") or None
-
-
-def _headers() -> dict[str, str]:
+def _headers(site_token: bool) -> dict[str, str]:
     h: dict[str, str] = {
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "DeepTutor/1.0 (+https://hkuds.dev/deeptutor)",
+        "User-Agent": USER_AGENT,
     }
-    token = _token()
+    token = os.environ.get("GITHUB_TOKEN") if site_token else None
     if token:
         h["Authorization"] = f"Bearer {token}"
     return h
 
 
 class GitHubClient:
-    """Thin async wrapper around the handful of REST endpoints we need."""
+    """Thin async wrapper around the handful of REST endpoints we need.
+
+    ``site_token`` sends the deployment's ``GITHUB_TOKEN``. Only a library in the
+    administrators' store may use it, whoever runs the sync.
+    """
 
     def __init__(
         self,
         *,
         timeout_s: float = DEFAULT_TIMEOUT_S,
         client_factory: Any = None,
+        site_token: bool = False,
     ) -> None:
+        self._site_token = site_token
         self._timeout_s = timeout_s
         self._client_factory = client_factory
 
     async def _request_json(self, method: str, url: str, **kw: Any) -> Any:
         factory = self._client_factory or (lambda: httpx.AsyncClient(timeout=self._timeout_s))
         async with factory() as client:
-            resp = await client.request(method, url, headers=_headers(), **kw)
+            resp = await client.request(method, url, headers=_headers(self._site_token), **kw)
         if resp.status_code >= 400:
             try:
                 body = resp.json()
@@ -95,7 +100,7 @@ class GitHubClient:
     async def _request_bytes(self, url: str, **kw: Any) -> bytes:
         factory = self._client_factory or (lambda: httpx.AsyncClient(timeout=self._timeout_s))
         async with factory() as client:
-            resp = await client.get(url, headers=_headers(), **kw)
+            resp = await client.get(url, headers=_headers(self._site_token), **kw)
         if resp.status_code >= 400:
             raise GitHubAPIError(resp.status_code, resp.text[:500])
         return resp.content

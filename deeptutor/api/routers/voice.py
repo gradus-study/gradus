@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Voice endpoints — text-to-speech and speech-to-text.
 
 These are thin HTTP surfaces over :mod:`deeptutor.services.voice`. Config comes
@@ -8,11 +9,10 @@ may call it; it is not gated by per-user LLM grants.
 
 from __future__ import annotations
 
-import logging
-
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile, status
 from pydantic import BaseModel, Field
 
+from deeptutor.api import voice_usage
 from deeptutor.services.voice import (
     VoiceProviderError,
     synthesize_speech,
@@ -20,8 +20,12 @@ from deeptutor.services.voice import (
 )
 from deeptutor.services.voice.audio import _parse_pcm_content_type, _pcm16_to_wav
 from deeptutor.services.voice.base import VoiceProviderTimeout
-
-logger = logging.getLogger(__name__)
+from deeptutor.services.voice.failures import (
+    NOT_CONFIGURED,
+    STT_FAILED,
+    TTS_FAILED,
+    failure_message,
+)
 
 router = APIRouter()
 
@@ -45,14 +49,18 @@ async def text_to_speech(payload: TTSRequest) -> Response:
             payload.text,
             voice=payload.voice,
             response_format=payload.format,
+            on_usage=voice_usage.record_voice_usage,
         )
     except ValueError as exc:  # missing/invalid configuration
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=failure_message(exc, NOT_CONFIGURED)
+        ) from exc
     except VoiceProviderTimeout as exc:
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail=str(exc)) from exc
     except VoiceProviderError as exc:
-        logger.warning("TTS provider error: %s", exc)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=failure_message(exc, TTS_FAILED)
+        ) from exc
     pcm_info = _parse_pcm_content_type(content_type)
     if pcm_info:
         sample_rate, channels = pcm_info
@@ -85,10 +93,14 @@ async def speech_to_text(
             filename=file.filename or "audio.webm",
             content_type=file.content_type or "application/octet-stream",
             language=language,
+            on_usage=voice_usage.record_voice_usage,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=failure_message(exc, NOT_CONFIGURED)
+        ) from exc
     except VoiceProviderError as exc:
-        logger.warning("STT provider error: %s", exc)
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=failure_message(exc, STT_FAILED)
+        ) from exc
     return {"text": text}

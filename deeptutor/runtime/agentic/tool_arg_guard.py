@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Pre-dispatch validation of model-authored tool arguments.
 
 Under a large tool surface and a long history, models intermittently emit a
@@ -7,9 +8,9 @@ providers (issue #779).
 
 Before this guard those calls were dispatched as-is, so the *tool* was left
 to reject them: ``exec`` raised ``ValueError: exec requires a non-empty
-command`` and ``write_note`` answered ``Unknown mode ''``. Neither reads as
+command`` and ``record_item`` answered ``Unknown mode ''``. Neither reads as
 "you forgot an argument", so the model re-emitted the same malformed call
-until the loop budget ran out — one report saw 5 of 7 ``write_note`` calls
+until the loop budget ran out — one report saw 5 of 7 ``record_item`` calls
 in a single turn arrive empty and retried 5–7 times.
 
 The guard converts that into one self-correcting round: the call is never

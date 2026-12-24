@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Two ways an MCP server can be wrong about its own state.
 
 Both cases here shipped as silent failures, and both were expensive to diagnose
@@ -32,7 +33,7 @@ SERVER = "maps"
 
 
 @pytest.fixture(autouse=True)
-def _isolated_data_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def _isolated_data_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, make_user) -> None:
     """Point the secrets store at a temp tree; it writes to ``data/system``."""
     from deeptutor.multi_user import paths
 
@@ -40,6 +41,7 @@ def _isolated_data_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None
     monkeypatch.setattr(paths, "ADMIN_WORKSPACE_ROOT", root)
     monkeypatch.setattr(paths, "USERS_ROOT", root / "users")
     monkeypatch.setattr(paths, "SYSTEM_ROOT", root / "system")
+    make_user(OWNER)
 
 
 @pytest.fixture(autouse=True)
@@ -162,8 +164,8 @@ async def test_a_dead_connection_is_reported_as_itself_not_as_a_timeout() -> Non
         timeout=5,  # the point: it must not sit out the 45s tool timeout
     )
 
-    assert "403 Forbidden" in result
-    assert "timed out" not in result
+    assert "403 Forbidden" in result.content and result.success is False
+    assert "timed out" not in result.content
 
 
 @pytest.mark.asyncio
@@ -183,7 +185,7 @@ async def test_a_live_connection_still_lets_a_call_time_out() -> None:
 
     result = await manager.call_tool(OWNER, SERVER, "compute_routes", {}, timeout=1)
 
-    assert "timed out after 1s" in result
+    assert "timed out after 1s" in result.content
     conn.task.cancel()
 
 

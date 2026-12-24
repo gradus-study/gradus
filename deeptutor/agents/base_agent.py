@@ -1,11 +1,11 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 Unified BaseAgent - Base class for all module agents.
 
 This is the single source of truth for agent base functionality across:
 - solve module
 - research module
-- co_writer module
 - question module (unified in Jan 2026 refactor)
 """
 
@@ -27,7 +27,9 @@ from deeptutor.services.llm import (
 )
 from deeptutor.services.llm import complete as llm_complete
 from deeptutor.services.llm import stream as llm_stream
-from deeptutor.services.prompt import get_prompt_manager
+from deeptutor.services.prompt import append_language_directive, get_prompt_manager
+from deeptutor.services.prompt.language import language_directive
+from deeptutor.services.public_errors import error_text
 
 
 class BaseAgent(ABC):
@@ -67,8 +69,8 @@ class BaseAgent(ABC):
         Initialize base Agent.
 
         Args:
-            module_name: Module name (solve/research/co_writer/question)
-            agent_name: Agent name (e.g., "solve_agent", "note_agent")
+            module_name: Module name (chat/research/question)
+            agent_name: Agent name (e.g., "agentic_chat", "note_agent")
             api_key: API key (optional, defaults to environment variable)
             base_url: API endpoint (optional, defaults to environment variable)
             model: Model name (optional, defaults to environment variable)
@@ -360,6 +362,7 @@ class BaseAgent(ABC):
         attachments: list[Any] | None = None,
         trace_meta: dict[str, Any] | None = None,
         reasoning_effort: str | None = None,
+        language_directive: bool = True,
     ) -> str:
         """
         Unified interface for calling LLM (non-streaming).
@@ -418,6 +421,9 @@ class BaseAgent(ABC):
             else:
                 self.logger.debug(f"response_format not supported for {binding}/{model}, skipping")
 
+        if language_directive:
+            system_prompt, messages = self._apply_language_directive(system_prompt, messages)
+
         # Keep non-streaming calls aligned with stream_llm/chat: when images
         # are attached, convert the final user message to multimodal content.
         if attachments:
@@ -475,7 +481,7 @@ class BaseAgent(ABC):
                 {
                     **trace_payload_base,
                     "state": "error",
-                    "response": str(e),
+                    "response": error_text(e),
                 }
             )
             self.logger.error(f"LLM call failed: {e}")
@@ -531,6 +537,7 @@ class BaseAgent(ABC):
         reasoning_effort: str | None = None,
         tools: list[dict[str, Any]] | None = None,
         outcome: StreamOutcome | None = None,
+        language_directive: bool = True,
     ) -> AsyncGenerator[str, None]:
         """
         Unified interface for streaming LLM responses.
@@ -589,6 +596,9 @@ class BaseAgent(ABC):
                 kwargs["response_format"] = response_format
             else:
                 self.logger.debug(f"response_format not supported for {binding}/{model}, skipping")
+
+        if language_directive:
+            system_prompt, messages = self._apply_language_directive(system_prompt, messages)
 
         # Inject image attachments into messages when provided
         if attachments:
@@ -686,7 +696,7 @@ class BaseAgent(ABC):
                 {
                     **trace_payload_base,
                     "state": "error",
-                    "response": str(e),
+                    "response": error_text(e),
                 }
             )
             self.logger.error(f"LLM streaming failed: {e}")
@@ -748,6 +758,60 @@ class BaseAgent(ABC):
     def has_prompts(self) -> bool:
         """Check if prompts have been loaded."""
         return self.prompts is not None
+
+    def with_language_directive(
+        self,
+        system_prompt: str | None,
+        *,
+        allow_user_override: bool = False,
+    ) -> str:
+        """Append the configured output language directive to a system prompt."""
+        return append_language_directive(
+            system_prompt,
+            self.language,
+            allow_user_override=allow_user_override,
+        )
+
+    def _apply_language_directive(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, Any]] | None,
+    ) -> tuple[str, list[dict[str, Any]] | None]:
+        """Ensure the active language directive is present in system_prompt or messages."""
+        directive = language_directive(self.language).strip()
+        if messages is None:
+            if directive and directive in (system_prompt or ""):
+                return system_prompt, None
+            return self.with_language_directive(system_prompt), None
+
+        updated_messages = list(messages)
+        for idx, msg in enumerate(updated_messages):
+            if not isinstance(msg, dict) or msg.get("role") != "system":
+                continue
+            content = msg.get("content")
+            if isinstance(content, str):
+                if directive and directive in content:
+                    return system_prompt, updated_messages
+                updated_msg = dict(msg)
+                updated_msg["content"] = self.with_language_directive(content)
+                updated_messages[idx] = updated_msg
+                return system_prompt, updated_messages
+            if isinstance(content, list):
+                text_joined = "\n".join(
+                    str(part.get("text", ""))
+                    for part in content
+                    if isinstance(part, dict) and part.get("type") == "text"
+                )
+                if directive and directive in text_joined:
+                    return system_prompt, updated_messages
+                updated_msg = dict(msg)
+                updated_msg["content"] = [*content, {"type": "text", "text": directive}]
+                updated_messages[idx] = updated_msg
+                return system_prompt, updated_messages
+            return system_prompt, updated_messages
+
+        updated_messages.insert(0, {"role": "system", "content": self.with_language_directive("")})
+        return system_prompt, updated_messages
 
     # -------------------------------------------------------------------------
     # Status

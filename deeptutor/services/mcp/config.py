@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 MCP configuration
 =================
@@ -118,17 +119,21 @@ def mcp_config_path() -> Path:
     return get_admin_path_service().get_settings_dir() / MCP_CONFIG_FILENAME
 
 
-def load_mcp_config() -> MCPConfig:
+def load_mcp_config(*, strict: bool = False) -> MCPConfig:
     path = mcp_config_path()
     if not path.exists():
         return MCPConfig()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
+        if strict:
+            raise
         return MCPConfig()
     try:
         return MCPConfig.model_validate(data)
     except Exception:
+        if strict:
+            raise
         return MCPConfig()
 
 

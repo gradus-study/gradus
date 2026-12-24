@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Claude Code backend — drive the local ``claude`` CLI in headless print mode.
 
 Uses ``claude -p <question> --output-format stream-json --verbose``: a
@@ -21,6 +22,7 @@ from typing import Any
 
 from deeptutor.services.subagent.base import OnEvent, SubagentBackend
 from deeptutor.services.subagent.config import BackendConfig
+from deeptutor.services.subagent.failures import record_failure
 from deeptutor.services.subagent.process import (
     compact_field as _compact,
 )
@@ -134,7 +136,6 @@ class ClaudeCodeBackend(SubagentBackend):
         session_id: str | None = None,
         config: BackendConfig | None = None,
         images: list[str] | None = None,
-        partner_id: str | None = None,  # noqa: ARG002 — partner-only; ignored here
     ) -> ConsultResult:
         config = config or BackendConfig()
         cmd = self._build_command(question, session_id=session_id, config=config, images=images)
@@ -169,10 +170,7 @@ class ClaudeCodeBackend(SubagentBackend):
                     continue
                 await self._handle_event(event, result, assistant_text, stream, emit)
         except Exception as exc:  # pragma: no cover - defensive: surface, don't crash the turn
-            logger.warning("claude consult failed: %s", exc, exc_info=True)
-            result.success = False
-            result.error = str(exc)
-            await emit(EVENT_ERROR, str(exc), {})
+            await emit(EVENT_ERROR, record_failure(result, exc, kind="claude"), {})
 
         if not result.final_text and assistant_text:
             result.final_text = "\n".join(t for t in assistant_text if t).strip()

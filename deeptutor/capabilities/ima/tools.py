@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """IMA tools — the agentic surface over a connected Tencent IMA library.
 
 Five tools, auto-mounted only when a ``type: ima`` knowledge base is selected
@@ -22,11 +23,13 @@ are loaded per call from the KB's own config (never passed through kwargs).
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
 from deeptutor.capabilities.ima.binding import ImaBinding, resolve_client, select_binding
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
+from deeptutor.services.public_errors import failed_tool_result, model_cause
 
 # The IMA service modules are imported lazily inside the methods that need them:
 # this module is imported while ``deeptutor.tools.builtin`` builds the global tool
@@ -88,7 +91,9 @@ class _ImaTool(BaseTool):
         if binding is None:
             return _err(_no_binding_message(bindings))
         try:
-            client = resolve_client(binding.kb_ref, for_write=self.writes)
+            client = await asyncio.to_thread(
+                resolve_client, binding.kb_ref, for_write=self.writes
+            )
         except ImaNotConfiguredError as exc:
             return _err(str(exc))
         except Exception:
@@ -98,14 +103,30 @@ class _ImaTool(BaseTool):
             )
         try:
             return await self._run(client, binding, kwargs)
-        except ImaAuthError:
-            return _err("Tencent IMA rejected the credentials for this knowledge base.")
-        except ImaRateLimitError:
-            return _err("Tencent IMA is rate-limiting requests. Try again shortly.")
-        except ImaAPIError as exc:
-            return _err(str(exc))
-        except ValueError as exc:
-            return _err(str(exc))
+        except ImaAuthError as exc:
+            return self._failed(
+                exc,
+                "tool.library_rejected",
+                binding,
+                "Tencent IMA rejected the credentials for this knowledge base.",
+            )
+        except ImaRateLimitError as exc:
+            return self._failed(
+                exc,
+                "tool.library_limited",
+                binding,
+                "Tencent IMA is rate-limiting requests. Try again shortly.",
+            )
+        except (ImaAPIError, ValueError) as exc:
+            # The message may be IMA's own reply.
+            return self._failed(exc, "tool.library_failed", binding, model_cause(exc))
+
+    def _failed(
+        self, exc: Exception, key: str, binding: ImaBinding, content: str
+    ) -> ToolResult:
+        return failed_tool_result(
+            exc, key, tool=self.get_definition().name, content=content, library=binding.name
+        )
 
     async def _run(
         self,

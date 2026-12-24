@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Guards that every uvicorn launch point wires the shared serving flags.
 
 The browser never reaches the backend directly: ``web/proxy.ts`` rewrites
@@ -8,8 +9,8 @@ socket and raced to close it; a FIN landing on a socket the pool was handing to
 a new request killed it with ``ECONNRESET``, which the proxy turned into a 500
 ("Failed to proxy ... socket hang up" -> "Failed to load sessions" in the UI).
 ``--timeout-keep-alive`` fixes it, and ``--ws-max-size`` has the same shape:
-correct only if *every* launch point passes it, and DeepTutor has five (two
-Dockerfile stages, the ``deeptutor start`` launcher, the CLI, run_server). A
+correct only if *every* launch point passes it, and Gradus has three (two
+Dockerfile stages and run_server). A
 launch point that forgets one reintroduces the bug for whoever starts the
 backend that way, which no per-module test would catch.
 """
@@ -26,9 +27,7 @@ _REPO = Path(__file__).resolve().parents[2]
 _PYTHON_FLAGS = ("proxy_headers", "ws_max_size", "timeout_keep_alive")
 _CLI_FLAGS = ("--no-proxy-headers", "--ws-max-size", "--timeout-keep-alive")
 _LAUNCH_POINTS = [
-    ("deeptutor/runtime/launcher.py", '"uvicorn",', _CLI_FLAGS),
     ("deeptutor/api/run_server.py", "uvicorn.run(", _PYTHON_FLAGS),
-    ("deeptutor_cli/main.py", "uvicorn.run(", _PYTHON_FLAGS),
 ]
 
 

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """API tests for the subagents router (detect / connect / list / disconnect).
 
 Built on a standalone app with a fake KB manager and a stubbed detector, so it
@@ -28,6 +29,17 @@ if FastAPI is not None and TestClient is not None:
     subagents_module = importlib.import_module("deeptutor.api.routers.subagents")
 else:  # pragma: no cover
     subagents_module = None
+
+
+@pytest.fixture(autouse=True)
+def _no_library_claim(monkeypatch):
+    # Claiming a library name clears stale Casdoor access rows; the fake manager
+    # has no storage or Casdoor behind it, and access lists are covered elsewhere.
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(
+        "deeptutor.access.library.library_registration", lambda *args: nullcontext()
+    )
 
 
 class _FakeKBManager:
@@ -182,15 +194,6 @@ def test_connect_remote_backend_does_not_persist_a_local_cwd(client):
     assert created.json()["cwd"] == ""
 
 
-def test_partners_cannot_be_registered_as_subagents(client):
-    response = client.post(
-        "/api/subagents/connections",
-        json={"name": "Paul", "agent_kind": "partner", "partner_id": "paul"},
-    )
-    assert response.status_code == 400
-    assert client.get("/api/subagents/connections").json()["connections"] == []
-
-
 def test_disconnect_unknown_is_404(client):
     res = client.delete("/api/subagents/connections/nope")
     assert res.status_code == 404
@@ -269,6 +272,28 @@ def test_message_connection_streams_and_persists(client, monkeypatch, tmp_path):
     assert sess.get_session(sess.session_key("chatA", "MyClaude")) == "sess-9"
 
 
+def test_message_failure_streams_a_reference_instead_of_the_exception(client, monkeypatch, caplog):
+    client.post(
+        "/api/subagents/connections",
+        json={"name": "MyClaude", "agent_kind": "claude_code"},
+    )
+    cause = "[Errno 2] No such file or directory: '/srv/agents/claude'"
+
+    class _BrokenBackend:
+        async def consult(self, message, **_options):
+            raise OSError(cause)
+
+    monkeypatch.setattr("deeptutor.services.subagent.get_backend", lambda kind: _BrokenBackend())
+
+    res = client.post("/api/subagents/connections/MyClaude/message", json={"message": "hello"})
+
+    lines = [json.loads(line) for line in res.text.splitlines() if line.strip()]
+    assert lines[1]["channel"] == "error" and lines[2] == {"done": True, "success": False}
+    assert "/srv/agents" not in res.text
+    reference = lines[1]["text"].rstrip(")）").split()[-1].split("：")[-1]
+    assert cause in caplog.text and reference in caplog.text
+
+
 def test_message_connection_unknown_is_404(client):
     res = client.post(
         "/api/subagents/connections/nope/message",
@@ -334,3 +359,24 @@ def test_settings_put_merges_per_field_and_backend(client):
     body = r4.json()
     assert body["consult_budget"] == 7
     assert body["backends"]["claude_code"]["model"] == "opus"
+
+
+@pytest.mark.parametrize("action", ["connect", "disconnect"])
+def test_an_unexpected_connection_error_shows_a_reference(client, monkeypatch, action):
+    payload = {"name": "MyClaude", "agent_kind": "claude_code"}
+    if action == "disconnect":
+        assert client.post("/api/subagents/connections", json=payload).status_code == 200
+
+    def broken(*_args, **_kwargs):
+        raise OSError(13, "Permission denied", "/srv/data/kb_config.json")
+
+    for name in ("register_subagent_connection", "delete_knowledge_base"):
+        monkeypatch.setattr(_FakeKBManager, name, broken)
+    response = (
+        client.post("/api/subagents/connections", json=payload)
+        if action == "connect"
+        else client.delete("/api/subagents/connections/MyClaude")
+    )
+    assert response.status_code == 500
+    assert "/srv" not in response.json()["detail"]
+    assert "Reference: " in response.json()["detail"]

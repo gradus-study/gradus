@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Resolution, confinement, and publication for a user's content workspace."""
 
 from __future__ import annotations
@@ -6,7 +7,6 @@ from collections import deque
 from datetime import datetime, timezone
 import hashlib
 import json
-import mimetypes
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -16,12 +16,25 @@ from typing import Any, Iterable, Mapping
 from urllib.parse import quote
 import uuid
 
+from deeptutor.access.account import get_current_user
 from deeptutor.core.context import WorkspaceRuntimeContext
-from deeptutor.multi_user.context import get_current_user
 from deeptutor.multi_user.paths import get_account_path_service as get_path_service
 from deeptutor.services.settings.interface_settings import atomic_update
 from deeptutor.services.workspace.catalog import WorkspaceCatalogMixin
-from deeptutor.services.workspace.models import WorkspaceBinding, WorkspaceError, WorkspaceItem
+from deeptutor.services.workspace.models import (
+    WorkspaceBinding,
+    WorkspaceError,
+    WorkspaceItem,
+    resolve_folder_input,
+)
+from deeptutor.services.workspace.ownership import (
+    FOLDER_REFUSED,
+    OLD_ROOT_CLOSED,
+    ForeignFolders,
+    acting_account,
+    registration_lock,
+)
+from deeptutor.utils.file_types import FileTypeRouter
 from deeptutor.utils.secret_files import ensure_private_directory
 
 _SETTINGS_VERSION = 1
@@ -98,16 +111,24 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         raw = os.environ.get(_DEPLOYMENT_ROOT_ENV, "").strip()
         return Path(raw).expanduser().resolve() if raw else None
 
-    def _allowed_roots(self) -> tuple[Path, ...]:
+    def _operator_roots(self) -> tuple[Path, ...]:
+        """The roots the deployment opens to every account."""
         raw = os.environ.get(_ALLOWED_ROOTS_ENV, "")
         roots = [
             Path(value).expanduser().resolve() for value in raw.split(os.pathsep) if value.strip()
         ]
-        roots.append(self._default_root())
-        roots.extend([self._managed_root().resolve(), self._session_root().resolve()])
         deployment = self._deployment_root()
         if deployment is not None:
             roots.append(deployment)
+        return tuple(dict.fromkeys(roots))
+
+    def _allowed_roots(self) -> tuple[Path, ...]:
+        roots = [
+            *self._operator_roots(),
+            self._default_root(),
+            self._managed_root().resolve(),
+            self._session_root().resolve(),
+        ]
         return tuple(dict.fromkeys(roots))
 
     @staticmethod
@@ -169,7 +190,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             if row.get("workspace_id") == workspace_id:
                 return self._registered_binding(row)
         current = self.current_binding()
-        self._assert_allowed_root(current.root)
+        self._assert_usable_root(current.root)
         if current.workspace_id == workspace_id:
             return current
         default = self.default_binding()
@@ -179,7 +200,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             if not isinstance(row, dict) or str(row.get("id") or "") != workspace_id:
                 continue
             root = Path(str(row.get("path") or "")).expanduser().resolve()
-            self._assert_allowed_root(root)
+            self._assert_usable_root(root)
             binding = self._binding(root, is_default=root == self._default_root())
             # Binding ids are derived from both the user id and the physical
             # root.  Never trust a stored id by itself: a copied or tampered
@@ -204,11 +225,31 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
             "This folder is outside the workspace roots allowed by the administrator."
         )
 
+    def _assert_usable_root(self, root: Path, *, registering: bool = False) -> None:
+        """Refuse a folder outside the allowed roots or belonging to another account."""
+        self._assert_allowed_root(root)
+        if get_current_user().is_admin:
+            return
+        foreign = ForeignFolders(self, acting_account(), fresh=registering)
+        if foreign.overlaps(root) or (registering and foreign.is_unclaimable(root)):
+            raise WorkspaceError(
+                OLD_ROOT_CLOSED if foreign.is_closed_root(root) else FOLDER_REFUSED
+            )
+
+    @staticmethod
+    def _missing_folder_error() -> WorkspaceError:
+        return WorkspaceError(
+            "The selected workspace folder does not exist."
+            if get_current_user().is_admin
+            else FOLDER_REFUSED
+        )
+
     def _ensure_ready(self, binding: WorkspaceBinding) -> None:
         root = binding.root
+        # Checked first, so a refusal never tells whether the folder exists.
+        self._assert_usable_root(root)
         if not root.exists() or not root.is_dir():
-            raise WorkspaceError("The selected workspace folder does not exist.")
-        self._assert_allowed_root(root)
+            raise self._missing_folder_error()
         if not os.access(root, os.R_OK):
             raise WorkspaceError("The selected workspace folder is not readable.")
         output = root / "outputs"
@@ -234,13 +275,18 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         binding = (
             self.default_binding()
             if path is None
-            else self._binding(Path(path).expanduser().resolve(), is_default=False)
+            else self._binding(resolve_folder_input(path), is_default=False)
         )
         try:
             self._ensure_ready(binding)
         except WorkspaceError as exc:
+            if path is not None:
+                # Answer with what was typed. The resolved folder, its name and
+                # the identifier derived from it would tell where a link leads.
+                binding = self._binding(Path(path), is_default=False)
             return {
                 **binding.public_dict(security_level=self.security_level(), status="invalid"),
+                "path": str(binding.root) if path is None else str(path),
                 "error": str(exc),
             }
         return binding.public_dict(security_level=self.security_level())
@@ -253,9 +299,8 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         binding = (
             self.default_binding()
             if path is None
-            else self._binding(Path(path).expanduser().resolve(), is_default=False)
+            else self._binding(resolve_folder_input(path), is_default=False)
         )
-        self._ensure_ready(binding)
 
         def _mutate(stored: dict[str, Any]) -> dict[str, Any]:
             rows = [row for row in stored.get("bindings") or [] if isinstance(row, dict)]
@@ -280,7 +325,10 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
                 "bindings": rows,
             }
 
-        atomic_update(self._settings_file(), _mutate)
+        with registration_lock():
+            self._assert_usable_root(binding.root, registering=True)
+            self._ensure_ready(binding)
+            atomic_update(self._settings_file(), _mutate)
         return binding
 
     def describe_current(self) -> dict[str, Any]:
@@ -502,6 +550,15 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         )
         return list(page["entries"])
 
+    def readable_file(self, binding: WorkspaceBinding, path: str) -> Path:
+        """The file at ``path``, unless it is one a turn may not read."""
+        candidate = self.resolve(binding, path)
+        if not candidate.is_file():
+            raise WorkspaceError("The requested workspace path is not a file.")
+        if _INTERNAL_DIR in PurePosixPath(_normalise_relative(path)).parts:
+            raise WorkspaceError("DeepTutor's internal workspace files are not readable.")
+        return candidate
+
     def read_text(
         self,
         binding: WorkspaceBinding,
@@ -510,11 +567,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
         offset: int = 0,
         limit: int = 20_000,
     ) -> dict[str, Any]:
-        candidate = self.resolve(binding, path)
-        if not candidate.is_file():
-            raise WorkspaceError("The requested workspace path is not a file.")
-        if _INTERNAL_DIR in PurePosixPath(_normalise_relative(path)).parts:
-            raise WorkspaceError("DeepTutor's internal workspace files are not readable.")
+        candidate = self.readable_file(binding, path)
         start = max(0, int(offset))
         max_chars = max(1, min(int(limit), 100_000))
         try:
@@ -664,7 +717,7 @@ class ContentWorkspaceService(WorkspaceCatalogMixin):
                 Path(temp_name).unlink(missing_ok=True)
 
             item_id = _workspace_item_id(binding.workspace_id, relative, sha256)
-            mime_type = mimetypes.guess_type(source.name)[0] or "application/octet-stream"
+            mime_type = FileTypeRouter.mime_type_for(source.name)
             item = WorkspaceItem(
                 workspace_id=binding.workspace_id,
                 workspace_item_id=item_id,

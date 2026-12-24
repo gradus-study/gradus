@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Native execution across real private pipes and a local HTTP model fixture."""
 
 import asyncio
@@ -538,21 +539,6 @@ def test_embedding_config_import_does_not_load_execution_sdks(tmp_path):
         capture_output=True,
         text=True,
     )
-
-
-def test_partner_memory_admission_uses_assigned_relationship_scopes(monkeypatch, tmp_path):
-    from deeptutor.agents.loop.native_memory import memory_roots
-
-    shared = SimpleNamespace(get_memory_dir=lambda: tmp_path / "assigned-human")
-    own = SimpleNamespace(get_memory_dir=lambda: tmp_path / "relationship")
-    monkeypatch.setattr(
-        "deeptutor.services.partners.interaction.get_partner_turn_context",
-        lambda: SimpleNamespace(shared_memory=shared, own_memory=own),
-    )
-    assert memory_roots("partner_read") == [
-        str((tmp_path / "assigned-human").resolve()),
-        str((tmp_path / "relationship").resolve()),
-    ]
 
 
 @pytest.mark.asyncio

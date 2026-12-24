@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Provider registry for DeepTutor LLM routing.
 
 Single source of truth for provider metadata. Adding a new provider:
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 from pydantic.alias_generators import to_snake
 
@@ -679,7 +681,7 @@ PROVIDERS: tuple[ProviderSpec, ...] = (
         display_name="llama.cpp",
         backend="openai_compat",
         is_local=True,
-        detect_by_base_keyword="8080",
+        detect_by_base_keyword="",
         default_api_base="http://localhost:8080/v1",
     ),
     ProviderSpec(
@@ -944,9 +946,21 @@ def find_gateway(
     for spec in PROVIDERS:
         if spec.detect_by_key_prefix and api_key and api_key.startswith(spec.detect_by_key_prefix):
             return spec
+        if spec.name == "llama_cpp" and api_base and _is_llama_cpp_loopback(api_base):
+            return spec
         if spec.detect_by_base_keyword and api_base and spec.detect_by_base_keyword in api_base:
             return spec
     return None
+
+
+def _is_llama_cpp_loopback(api_base: str) -> bool:
+    try:
+        parsed = urlparse(api_base if "://" in api_base else f"http://{api_base}")
+        return (parsed.hostname or "").lower() in {"localhost", "127.0.0.1", "::1"} and (
+            parsed.port == 8080
+        )
+    except ValueError:
+        return False
 
 
 def strip_provider_prefix(model: str, spec: ProviderSpec | None) -> str:

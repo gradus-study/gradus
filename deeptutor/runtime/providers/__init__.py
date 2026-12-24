@@ -1,7 +1,8 @@
+# Modified by the Gradus project, 2026.
 """External tool providers: the tools a deployment or a user plugs in.
 
 An *external provider* is something that contributes tools DeepTutor did not
-ship — an MCP server today, an installed CLI app next. What they share is the
+ship, such as an MCP server. Providers share the
 disclosure pipeline, which already exists and is source-agnostic: one manifest
 line per tool in the system prompt, full schemas only after the model calls
 ``load_tools`` (see :mod:`deeptutor.runtime.registry.deferred_tools`). What

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Logging configuration loaded from runtime settings."""
 
 from __future__ import annotations
@@ -17,9 +18,9 @@ class LoggingConfig:
 
 
 def get_default_log_dir() -> Path:
-    from deeptutor.services.path_service import get_path_service
+    from deeptutor.multi_user.paths import get_admin_path_service
 
-    return get_path_service().get_logs_dir()
+    return get_admin_path_service().get_logs_dir()
 
 
 def load_logging_config() -> LoggingConfig:

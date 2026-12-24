@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Tools API Router
 ================
@@ -19,7 +20,7 @@ from pydantic import BaseModel
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolPromptHints
 from deeptutor.i18n.metadata_i18n import tool_description_i18n
 from deeptutor.services.config import resolve_search_runtime_config
-from deeptutor.services.settings.interface_settings import get_enabled_optional_tools
+from deeptutor.services.settings.interface_settings import aget_enabled_optional_tools
 from deeptutor.tools.builtin import (
     BUILTIN_TOOL_TYPES,
     COMING_SOON_TOOL_TYPES,
@@ -80,7 +81,7 @@ class BuiltinToolPayload(BaseModel):
     # page can render a placeholder card explaining the capability is on
     # the roadmap. The frontend should lock the toggle and show a badge.
     coming_soon: bool = False
-    # The capability that owns this tool (e.g. ``solve`` / ``mastery``), or
+    # The capability that owns this tool (e.g. ``mastery`` / ``notes``), or
     # ``None`` for a plain system built-in. Owned tools are reused by their
     # capability on top of the shared built-in surface; the settings UI groups
     # them under their owner, below the built-in section.
@@ -208,7 +209,7 @@ def _runtime_availability(name: str, *, coming_soon: bool = False) -> tuple[bool
     if config.unsupported_provider or config.deprecated_provider:
         return False, "search_provider_unsupported"
     if config.missing_credentials:
-        return False, "search_credentials_missing"
+        return False, "search_provider_not_configured"
     return True, None
 
 
@@ -218,7 +219,7 @@ async def list_builtin_tools() -> ToolsListResponse:
     coming-soon placeholders for the settings page."""
     from deeptutor.capabilities import capability_tool_owners
 
-    enabled_optional = set(get_enabled_optional_tools())
+    enabled_optional = set(await aget_enabled_optional_tools())
     owners = capability_tool_owners()
     payloads: list[BuiltinToolPayload] = []
     for tool_type in BUILTIN_TOOL_TYPES:
@@ -257,9 +258,9 @@ async def list_builtin_tools() -> ToolsListResponse:
     # Toggleable tools outside the user's admin grant don't exist for them:
     # hidden here so the settings page and composer match what turn_runtime
     # will actually allow.
-    from deeptutor.multi_user.tool_access import allowed_optional_tools
+    from deeptutor.access.tools import aallowed_optional_tools
 
-    allowed = allowed_optional_tools()
+    allowed = await aallowed_optional_tools()
     if allowed is not None:
         deduped = [p for p in deduped if not p.toggleable or p.name in allowed]
     return ToolsListResponse(

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Question Notebook API — persists quiz questions, bookmarks, and categories.
 """
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field, model_validator
 from deeptutor.core.assessment import AssessmentResult, AssessmentSource, QuestionOriginType
 from deeptutor.services.session import get_sqlite_session_store
 from deeptutor.services.storage import get_attachment_store
+from deeptutor.services.storage.attachment_store import NOTEBOOK_OWNER_PREFIX
 
 logger = logging.getLogger(__name__)
 
@@ -215,7 +217,7 @@ def _answer_image_owner(
     if session_id:
         return session_id
     digest = _sha256(f"{origin_type}:{origin_ref}".encode()).hexdigest()[:24]
-    return f"question-notebook-{digest}"
+    return f"{NOTEBOOK_OWNER_PREFIX}{digest}"
 
 
 async def _persist_answer_images(

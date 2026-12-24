@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Fresh setup must write the same theme default the settings module owns."""
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ def test_fresh_init_writes_the_interface_theme_default(
     from deeptutor.services.setup import init as setup_init
 
     service = PathService(workspace_root=tmp_path)
-    monkeypatch.setattr(setup_init, "get_path_service", lambda: service)
+    monkeypatch.setattr("deeptutor.multi_user.paths.get_admin_path_service", lambda: service)
     monkeypatch.setattr(setup_init, "_seed_default_personas", lambda: None)
     monkeypatch.setattr(
         "deeptutor.services.config.ensure_runtime_settings_files",

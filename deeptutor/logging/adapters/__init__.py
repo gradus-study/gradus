@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Log Adapters
 ============
@@ -5,9 +6,4 @@ Log Adapters
 Adapters for forwarding logs from external libraries to the unified logging system.
 """
 
-from .llamaindex import LlamaIndexLogContext, LlamaIndexLogForwarder
-
-__all__ = [
-    "LlamaIndexLogContext",
-    "LlamaIndexLogForwarder",
-]
+__all__ = []

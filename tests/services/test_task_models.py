@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The task service: configured like the LLM, inherited when empty."""
 
 from __future__ import annotations
@@ -176,16 +177,33 @@ def test_a_task_without_an_override_follows_the_global_model(tmp_path: Path) -> 
     )
 
 
-def test_a_task_can_pin_its_own_model(tmp_path: Path) -> None:
-    from deeptutor.services.config.provider_runtime import resolve_llm_runtime_config
-    from deeptutor.services.model_selection.tasks import TaskKind, catalog_for_task
+def test_the_retrieval_writer_keeps_its_legacy_model_until_pinned(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """An existing global task model must not silently move the query writer."""
+    from deeptutor.services.model_selection import tasks as tasks_module
+    from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
 
     service = ModelCatalogService(path=tmp_path / "model_catalog.json")
-    catalog = service.save(
+    catalog = service.save(_with_task_model(service))
+    monkeypatch.setattr(tasks_module, "get_model_catalog_service", lambda: service)
+
+    assert not task_service_configured(catalog, kind=TaskKind.RETRIEVAL_QUERY_WRITER)
+    with task_llm_scope(TaskKind.RETRIEVAL_QUERY_WRITER) as installed:
+        assert installed is None
+
+
+def test_the_retrieval_writer_uses_its_pinned_model(tmp_path: Path, monkeypatch) -> None:
+    """Once the settings row names a model, the writer runs on it."""
+    from deeptutor.services.model_selection import tasks as tasks_module
+    from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
+
+    service = ModelCatalogService(path=tmp_path / "model_catalog.json")
+    service.save(
         _with_task_model(
             service,
             overrides={
-                "reading_translation": {
+                "retrieval_query_writer": {
                     "mode": "profiles",
                     "active_profile_id": "task-1",
                     "active_model_id": "task-nano",
@@ -193,59 +211,21 @@ def test_a_task_can_pin_its_own_model(tmp_path: Path) -> None:
             },
         )
     )
+    monkeypatch.setattr(tasks_module, "get_model_catalog_service", lambda: service)
 
-    pinned = catalog_for_task(catalog, TaskKind.READING_TRANSLATION)
-    other = catalog_for_task(catalog, TaskKind.SESSION_TITLE)
-
-    assert resolve_llm_runtime_config(pinned, service=service, service_name="task").model == (
-        "gpt-5-nano"
-    )
-    assert resolve_llm_runtime_config(other, service=service, service_name="task").model == (
-        "gpt-5-mini"
-    )
-    # The stored catalog is never rewritten in place by resolving one task.
-    assert catalog["services"]["task"]["active_model_id"] == "task-model"
+    with task_llm_scope(TaskKind.RETRIEVAL_QUERY_WRITER) as installed:
+        assert installed is not None
+        assert installed.model == "gpt-5-nano"
 
 
-def test_a_task_can_follow_the_chat_model_while_the_rest_do_not(tmp_path: Path) -> None:
-    from deeptutor.services.model_selection.tasks import TaskKind, catalog_for_task
+def test_the_settings_payload_marks_the_unpinned_default_of_each_kind() -> None:
+    """The row must say which model it keeps, since it is not the global task model."""
+    from deeptutor.services.model_selection.tasks import task_kind_payload
 
-    service = ModelCatalogService(path=tmp_path / "model_catalog.json")
-    catalog = service.save(
-        _with_task_model(service, overrides={"reading_quiz": {"mode": "inherit"}})
-    )
-
-    assert not task_service_configured(catalog, kind=TaskKind.READING_QUIZ)
-    assert task_service_configured(catalog, kind=TaskKind.SESSION_TITLE)
-    # Inheriting is a no-op scope, so the quiz keeps running on the chat model.
-    assert catalog_for_task(catalog, TaskKind.READING_QUIZ)["services"]["task"]["mode"] == (
-        "inherit"
-    )
-
-
-def test_a_task_can_reference_a_chat_model(tmp_path: Path) -> None:
-    from deeptutor.services.config.provider_runtime import resolve_llm_runtime_config
-    from deeptutor.services.model_selection.tasks import TaskKind, catalog_for_task
-
-    service = ModelCatalogService(path=tmp_path / "model_catalog.json")
-    catalog = service.save(
-        _with_task_model(
-            service,
-            overrides={
-                "chat_starters": {
-                    "mode": "reference",
-                    "selection": {"profile_id": "llm-1", "model_id": "llm-model"},
-                }
-            },
-        )
-    )
-
-    resolved = catalog_for_task(catalog, TaskKind.CHAT_STARTERS)
-
-    assert task_service_configured(catalog, kind=TaskKind.CHAT_STARTERS)
-    assert (
-        resolve_llm_runtime_config(resolved, service=service, service_name="task").model == "gpt-5"
-    )
+    rows = {row["id"]: row for row in task_kind_payload()}
+    assert rows["mastery_outline"]["default"] == "main"
+    assert rows["retrieval_query_writer"]["default"] == "legacy"
+    assert "default" not in rows["session_title"]
 
 
 def test_a_half_written_override_follows_the_global_model(tmp_path: Path) -> None:
@@ -258,8 +238,6 @@ def test_a_half_written_override_follows_the_global_model(tmp_path: Path) -> Non
             service,
             overrides={
                 "session_title": {"mode": "profiles", "active_profile_id": "task-1"},
-                "chat_starters": {"mode": "reference"},
-                "chat_ask_hint": {"mode": "global"},
                 "mastery_goal_name": "gpt-5-nano",
             },
         )
@@ -267,8 +245,6 @@ def test_a_half_written_override_follows_the_global_model(tmp_path: Path) -> Non
 
     for kind in (
         TaskKind.SESSION_TITLE,
-        TaskKind.CHAT_STARTERS,
-        TaskKind.CHAT_ASK_HINT,
         TaskKind.MASTERY_GOAL_NAME,
     ):
         assert task_override(catalog, kind) is None
@@ -290,7 +266,7 @@ def test_a_pin_for_a_retired_kind_is_dropped(tmp_path: Path) -> None:
     path = tmp_path / "model_catalog.json"
     service = ModelCatalogService(path=path)
     pin = {"mode": "profiles", "active_profile_id": "task-1", "active_model_id": "task-nano"}
-    catalog = _with_task_model(service, overrides={"reading_openers": pin})
+    catalog = _with_task_model(service, overrides={"retired_task_kind": pin})
     # Written as an older version left it, not through save(), which would prune.
     path.write_text(json.dumps(catalog), encoding="utf-8")
 
@@ -298,7 +274,6 @@ def test_a_pin_for_a_retired_kind_is_dropped(tmp_path: Path) -> None:
 
     assert "overrides" not in reloaded["services"]["task"]
     assert "overrides" not in json.loads(path.read_text(encoding="utf-8"))["services"]["task"]
-    assert catalog_for_task(reloaded, TaskKind.READING_ASK_HINT) is reloaded
 
 
 def test_pruning_retired_pins_keeps_the_live_ones(tmp_path: Path) -> None:
@@ -306,11 +281,36 @@ def test_pruning_retired_pins_keeps_the_live_ones(tmp_path: Path) -> None:
     live = {"mode": "inherit"}
     catalog = service.save(
         _with_task_model(
-            service, overrides={"session_title": live, "reading_openers": {"mode": "inherit"}}
+            service, overrides={"session_title": live, "retired_task_kind": {"mode": "inherit"}}
         )
     )
 
     assert catalog["services"]["task"]["overrides"] == {"session_title": live}
+
+
+def test_chat_ask_hint_pins_are_retired(tmp_path: Path) -> None:
+    """Removing the composer hints must also drop the models their pins named."""
+    from deeptutor.services.model_selection.tasks import task_override
+
+    path = tmp_path / "model_catalog.json"
+    service = ModelCatalogService(path=path)
+    pin = {"mode": "inherit"}
+    catalog = _with_task_model(
+        service,
+        overrides={
+            "chat_ask_hint": pin,
+            "mastery_ask_hint": pin,
+            "chat_starters": pin,
+        },
+    )
+    # Written as an older version left it, not through save(), which would prune.
+    path.write_text(json.dumps(catalog), encoding="utf-8")
+
+    reloaded = ModelCatalogService(path=path).load()
+
+    assert "overrides" not in reloaded["services"]["task"]
+    assert task_override(reloaded, "chat_ask_hint") is None
+    assert task_override(reloaded, "chat_starters") is None
 
 
 def test_every_task_model_call_site_names_a_kind() -> None:

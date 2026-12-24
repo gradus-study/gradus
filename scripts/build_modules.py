@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
+# Modified by the Gradus project, 2026.
 """Build disjoint official wheels from one source revision.
 
 Run with --output dist/modules. Optional --module selects individual wheels;
-the default builds core, all modules, and the CLI compatibility metapackage.
+the default builds core and all modules.
 This prepares local artifacts only; it never uploads or installs packages.
 """
 
@@ -19,7 +20,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from build_metadata import optional_dependencies, project_version
+from build_metadata import optional_dependencies, project_version, requires_python
 from build_support import owner
 
 
@@ -29,11 +30,11 @@ def build(output: Path, selected: list[str]) -> list[Path]:
         for path in (ROOT / "deeptutor/modules/manifests").glob("*.json")
     }
     version = project_version(ROOT)
-    names = selected or [*modules, "cli"]
+    names = selected or list(modules)
     output.mkdir(parents=True, exist_ok=True)
     files = [
         path
-        for base in ("deeptutor", "deeptutor_cli", "deeptutor_web")
+        for base in ("deeptutor", "deeptutor_web")
         for path in (ROOT / base).rglob("*")
         if path.is_file()
         and "__pycache__" not in path.parts
@@ -43,25 +44,24 @@ def build(output: Path, selected: list[str]) -> list[Path]:
     ownership = {path: owner(path.relative_to(ROOT).as_posix()) for path in files}
     built = []
     for name in names:
-        if name not in {*modules, "cli"}:
+        if name not in modules:
             raise ValueError(f"Unknown module: {name}")
         with tempfile.TemporaryDirectory(prefix=f"deeptutor-build-{name}-") as directory:
             stage = Path(directory)
-            module = modules.get(name)
-            package_name = module["distribution"] if module else f"deeptutor-{name}"
-            if module:
-                for source in files:
-                    if ownership[source] != name:
-                        continue
-                    dest = stage / source.relative_to(ROOT)
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(source, dest)
-            dependencies = list(module["requirements"]) if module else []
+            module = modules[name]
+            package_name = module["distribution"]
+            for source in files:
+                if ownership[source] != name:
+                    continue
+                dest = stage / source.relative_to(ROOT)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, dest)
+            dependencies = list(module["requirements"])
             if name != "core":
                 dependencies += [f"deeptutor=={version}"]
                 dependencies += [
                     f"{modules[dep]['distribution']}=={version}"
-                    for dep in (module["requires"] if module else [])
+                    for dep in module["requires"]
                 ]
             config = f"""[build-system]
 requires = ["setuptools>=61", "wheel"]
@@ -70,22 +70,21 @@ build-backend = "setuptools.build_meta"
 name = {json.dumps(package_name)}
 version = {json.dumps(version)}
 description = {json.dumps("DeepTutor " + name + " module")}
-requires-python = ">=3.11,<3.15"
+requires-python = {json.dumps(requires_python(ROOT))}
 dependencies = {json.dumps(dependencies)}
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["deeptutor*", "deeptutor_cli*", "deeptutor_web*"]
+include = ["deeptutor*", "deeptutor_web*"]
 namespaces = true
 [tool.setuptools.package-data]
 "deeptutor_web" = ["**/*", ".next/**/*"]
 "*" = ["*.json", "*.yaml", "*.yml", "*.md", "*.sh", "*.j2", "*.jinja", "*.ts", "*.tsx", "*.mjs", "*.js", "*.css", "*.html", "*.svg", "*.png", "*.woff2"]
 """
             if name == "core":
-                config += '\n[project.scripts]\ndeeptutor = "deeptutor_cli.main:main"\n'
                 config += "\n[project.optional-dependencies]\n"
                 for key, values in optional_dependencies(ROOT).items():
                     config += f"{json.dumps(key)} = {json.dumps(values)}\n"
-            for group, entries in (module or {}).get("entry_points", {}).items():
+            for group, entries in module.get("entry_points", {}).items():
                 config += f"\n[project.entry-points.{json.dumps(group)}]\n"
                 for key, value in entries.items():
                     config += f"{json.dumps(key)} = {json.dumps(value)}\n"

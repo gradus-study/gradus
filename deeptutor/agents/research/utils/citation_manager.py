@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 CitationManager - Citation management system
 Responsible for extracting citation information from tool calls and managing citation JSON files
@@ -302,9 +303,7 @@ class CitationManager:
         try:
             tool_type_lower = tool_type.lower()
 
-            if tool_type_lower in ("rag", "rag_naive", "rag_hybrid") or tool_type_lower.startswith(
-                ("pageindex_cloud_", "pageindex_oss_")
-            ):
+            if tool_type_lower in ("rag", "rag_naive", "rag_hybrid"):
                 citation_info = self._extract_rag_citation(
                     citation_id, tool_type, raw_answer, tool_trace, tool_metadata
                 )

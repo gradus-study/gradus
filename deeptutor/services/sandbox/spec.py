@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Sandbox value types: isolation levels, exec requests, and exec results.
 
@@ -104,6 +105,8 @@ class ExecResult:
     exit_code: int = 0
     timed_out: bool = False
     error: str = ""  # set when the sandbox itself failed (not the command)
+    # The learner's text for ``error``; empty when only the general one applies.
+    shown_error: str = ""
 
     @property
     def ok(self) -> bool:

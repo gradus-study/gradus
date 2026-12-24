@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Independent image models preserve the main client and full provider config."""
 
 from copy import deepcopy
@@ -92,65 +93,3 @@ def test_deleted_selection_does_not_silently_charge_main_model(monkeypatch, sele
     monkeypatch.setattr(mod, "get_llm_client", lambda: pytest.fail("unexpected fallback"))
     with pytest.raises(ValueError, match="not found"):
         mod.get_image_description_client()
-
-
-@pytest.mark.asyncio
-async def test_reading_captions_use_selected_model(monkeypatch, tmp_path, selected):
-    from deeptutor.reading import captions
-
-    image = tmp_path / "figure.png"
-    image.write_bytes(b"synthetic image")
-    saved = {}
-
-    class Store:
-        def media_items(self, _):
-            return [{"name": "figure.png", "mime": "image/png"}]
-
-        def media_path(self, *_):
-            return image
-
-        def update_media_captions(self, _, result):
-            saved.update(result)
-            return len(result)
-
-    async def complete(**kwargs):
-        assert kwargs["config"] is selected
-        assert kwargs["image_filename"] == "figure.png"
-        return "selected vision caption"
-
-    monkeypatch.setattr(mod, "complete_with_config", complete)
-    monkeypatch.setattr(mod.LLMClient, "supports_multimodal_images", lambda _: True)
-    assert await captions.caption_material_media("material", store=Store()) == 1
-    assert saved == {"figure.png": "selected vision caption"}
-
-
-@pytest.mark.asyncio
-async def test_llamaindex_image_descriptions_use_selected_model(monkeypatch, tmp_path, selected):
-    from types import SimpleNamespace
-
-    from deeptutor.services.rag.pipelines.llamaindex import document_loader
-
-    image = tmp_path / "figure.png"
-    image.write_bytes(b"synthetic image")
-
-    class Embedding:
-        config = SimpleNamespace(binding="test", model="test")
-
-        def supports_multimodal_contents(self):
-            return True
-
-        async def embed_contents(self, contents):
-            return [[0.1, 0.2] for _ in contents]
-
-    async def complete(**kwargs):
-        assert kwargs["config"] is selected
-        return "selected vision caption"
-
-    monkeypatch.setattr(mod, "complete_with_config", complete)
-    monkeypatch.setattr(mod.LLMClient, "supports_multimodal_images", lambda _: True)
-    monkeypatch.setattr(document_loader, "get_embedding_client", Embedding)
-    nodes = await document_loader.LlamaIndexDocumentLoader()._load_image_nodes(
-        [document_loader._ImageSource(path=image, origin=image)]
-    )
-    assert len(nodes) == 1
-    assert "selected vision caption" in nodes[0].text

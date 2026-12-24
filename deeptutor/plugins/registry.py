@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Read-only plugin discovery and local enablement state.
 
 This registry manages marketplace-level state. It intentionally does not load
@@ -7,6 +8,9 @@ remains in :mod:`deeptutor.plugins.loader`.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import hashlib
@@ -49,9 +53,20 @@ HOST_API_VERSIONS = {
     "loop_capability": Version("1"),
     "persistence_schema": Version("1"),
     "tool": Version("1"),
-    "reading_extension": Version("1"),
     "visualizer": Version("1"),
 }
+
+_system_plugin_paths: ContextVar[bool] = ContextVar("system_plugin_paths", default=False)
+
+
+@contextmanager
+def system_plugin_context() -> Iterator[None]:
+    """Resolve deployment plugin state explicitly during process bootstrap."""
+    token = _system_plugin_paths.set(True)
+    try:
+        yield
+    finally:
+        _system_plugin_paths.reset(token)
 
 
 class PluginStateError(ValueError):
@@ -167,7 +182,15 @@ class PluginRegistry:
         deeptutor_version: str = __version__,
         installed_distributions: Any | None = None,
     ) -> None:
-        self.state_path = state_path or get_path_service().get_settings_file("plugins")
+        if state_path is None:
+            if _system_plugin_paths.get():
+                from deeptutor.multi_user.paths import get_admin_path_service
+
+                paths = get_admin_path_service()
+            else:
+                paths = get_path_service()
+            state_path = paths.get_settings_file("plugins")
+        self.state_path = state_path
         self.catalog_path = catalog_path
         self.deeptutor_version = Version(deeptutor_version)
         self._installed_distributions = installed_distributions

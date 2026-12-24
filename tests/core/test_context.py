@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for UnifiedContext, Attachment, StreamEvent, and trace helpers."""
 
 from __future__ import annotations
@@ -64,7 +65,7 @@ class TestUnifiedContext:
         assert ctx.attachments == []
         assert ctx.config_overrides == {}
         assert ctx.language == "en"
-        assert ctx.memory_context == ""
+        assert not hasattr(ctx, "memory_context")
         assert ctx.source_manifest == ""
         assert ctx.metadata == {}
 
@@ -81,17 +82,16 @@ class TestUnifiedContext:
             user_message="hello",
             conversation_history=[{"role": "user", "content": "hi"}],
             enabled_tools=["rag", "web_search"],
-            active_capability="deep_solve",
+            active_capability="chat",
             knowledge_bases=["kb1"],
             attachments=[att],
             config_overrides={"temperature": 0.5},
             language="zh",
-            memory_context="user preference",
             source_manifest='id=nb-1 name="Lecture" type=notebook preview="..."',
             metadata={"turn_id": "t1"},
         )
         assert ctx.session_id == "s1"
-        assert ctx.active_capability == "deep_solve"
+        assert ctx.active_capability == "chat"
         assert len(ctx.attachments) == 1
         assert ctx.attachments[0].type == "image"
         assert ctx.language == "zh"

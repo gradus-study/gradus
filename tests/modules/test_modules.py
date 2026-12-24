@@ -1,8 +1,8 @@
+# Modified by the Gradus project, 2026.
 """Module boundaries, lifecycle safety and per-turn extension ownership."""
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -21,7 +21,7 @@ def isolated_state(tmp_path, monkeypatch):
 
 
 def test_dependent_disable_requires_explicit_order():
-    assert "reading" in lifecycle.plan("disable", "knowledge")["blocked_by"]
+    assert "mastery" in lifecycle.plan("disable", "knowledge")["blocked_by"]
     with pytest.raises(lifecycle.ModuleLifecycleError, match="Required by"):
         lifecycle.change("disable", "knowledge")
     assert not catalog.state_path().exists()
@@ -34,23 +34,23 @@ def test_disable_enable_preserves_files_and_assembles_consistently(tmp_path):
 
     data = tmp_path / "user-content.json"
     data.write_text('{"preserve": true}')
-    lifecycle.change("disable", "solve")
-    assert not catalog.module_enabled("solve")
+    lifecycle.change("disable", "research")
+    assert not catalog.module_enabled("research")
     registry = CapabilityRegistry()
     registry.load_builtins()
-    assert "deep_solve" not in {row["name"] for row in registry.get_manifests()}
-    assert "deep_solve" not in CAPABILITY_CONFIG_MODELS
-    assert "solve" not in {extension.name for extension in all_loop_capabilities()}
-    lifecycle.change("enable", "solve")
-    assert catalog.module_enabled("solve")
+    assert "deep_research" not in {row["name"] for row in registry.get_manifests()}
+    assert "deep_research" not in CAPABILITY_CONFIG_MODELS
+    assert "research" not in {extension.name for extension in all_loop_capabilities()}
+    lifecycle.change("enable", "research")
+    assert catalog.module_enabled("research")
     assert json.loads(data.read_text()) == {"preserve": True}
 
 
 def test_environment_cannot_change_while_runtime_holds_lease():
     with lifecycle.environment_lease():
         with pytest.raises(lifecycle.ModuleLifecycleError, match="in use"):
-            lifecycle.change("disable", "solve")
-    lifecycle.change("disable", "solve")
+            lifecycle.change("disable", "research")
+    lifecycle.change("disable", "research")
 
 
 def test_environment_lock_crosses_process_boundaries():
@@ -68,9 +68,9 @@ def test_environment_lock_crosses_process_boundaries():
 
 
 def test_invalid_state_is_preserved_and_fails_closed():
-    catalog.state_path().write_text('{"schema_version":1,"enabled":{"solve":"yes"}}')
+    catalog.state_path().write_text('{"schema_version":1,"enabled":{"research":"yes"}}')
     with pytest.raises(ValueError, match="Invalid module selection"):
-        lifecycle.change("enable", "solve")
+        lifecycle.change("enable", "research")
     assert '"yes"' in catalog.state_path().read_text()
 
 
@@ -89,13 +89,12 @@ def test_core_does_not_offer_tools_owned_by_missing_features(monkeypatch):
     for name in ("paper_search", "partner_read", "partner_memorize", "partner_search"):
         assert registry.get(name) is None
     assert registry.get("web_search") is not None
-    assert "memory" in catalog.dependency_order(["partners"])
 
 
 def test_source_install_has_no_pip_side_effect(monkeypatch):
     monkeypatch.setattr(lifecycle, "_pip", lambda argv: pytest.fail("pip was invoked"))
     with pytest.raises(lifecycle.ModuleLifecycleError, match="source checkout"):
-        lifecycle.change("install", "solve")
+        lifecycle.change("install", "research")
 
 
 def test_per_turn_factory_once_and_state_isolation(monkeypatch):
@@ -176,7 +175,7 @@ def test_failed_install_rolls_back_new_packages_without_touching_selection(
                     {
                         "install": [
                             {
-                                "metadata": {"name": "deeptutor-solve", "version": __version__},
+                                "metadata": {"name": "deeptutor-research", "version": __version__},
                                 "download_info": {"url": "file:///fixture.whl"},
                             }
                         ]
@@ -187,12 +186,12 @@ def test_failed_install_rolls_back_new_packages_without_touching_selection(
             (Path(argv[argv.index("--wheel-dir") + 1]) / "fixture.whl").touch()
         elif "install" in argv:
             packages.append(
-                SimpleNamespace(metadata={"Name": "deeptutor-solve"}, version=__version__)
+                SimpleNamespace(metadata={"Name": "deeptutor-research"}, version=__version__)
             )
             if failure_stage == "install":
                 raise lifecycle.ModuleLifecycleError("fixture install failed")
         elif "uninstall" in argv:
-            assert argv[-1] == "deeptutor-solve"
+            assert argv[-1] == "deeptutor-research"
             packages.pop()
         return ""
 
@@ -204,7 +203,7 @@ def test_failed_install_rolls_back_new_packages_without_touching_selection(
 
         monkeypatch.setattr(lifecycle, "_save_selection", reject_selection)
     with pytest.raises(lifecycle.ModuleLifecycleError, match=f"fixture {failure_stage} failed"):
-        lifecycle.change("install", "solve")
+        lifecycle.change("install", "research")
     assert len(packages) == 1
     assert not catalog.state_path().exists()
     assert "uninstall" in calls[-1]
@@ -212,11 +211,11 @@ def test_failed_install_rolls_back_new_packages_without_touching_selection(
 
 @pytest.mark.parametrize("action", ["install", "uninstall"])
 def test_invalid_state_never_modifies_packages(action, monkeypatch):
-    catalog.state_path().write_text('{"schema_version":1,"enabled":{"solve":"invalid"}}')
+    catalog.state_path().write_text('{"schema_version":1,"enabled":{"research":"invalid"}}')
     monkeypatch.setattr(lifecycle, "source_checkout", lambda: False)
     monkeypatch.setattr(lifecycle, "_pip", lambda _argv: pytest.fail("pip mutated invalid state"))
     with pytest.raises(ValueError, match="Invalid module selection"):
-        lifecycle.change(action, "solve")
+        lifecycle.change(action, "research")
 
 
 def test_shared_home_is_locked_across_python_environments(tmp_path, monkeypatch):
@@ -232,7 +231,7 @@ def test_enable_rejects_version_mismatch(monkeypatch):
     monkeypatch.setattr(lifecycle, "installed", lambda _name: True)
     monkeypatch.setattr(lifecycle.metadata, "version", lambda _name: "0.0.0")
     with pytest.raises(lifecycle.ModuleLifecycleError, match="must match core"):
-        lifecycle.change("enable", "solve")
+        lifecycle.change("enable", "research")
     assert not catalog.state_path().exists()
 
 
@@ -256,8 +255,8 @@ def test_uninstall_checks_external_distribution_dependents(monkeypatch):
         "distributions",
         lambda: [
             SimpleNamespace(
-                metadata={"Name": "third-party-tutor"}, requires=["deeptutor-solve>=1.0"]
+                metadata={"Name": "third-party-tutor"}, requires=["deeptutor-research>=1.0"]
             )
         ],
     )
-    assert lifecycle.plan("uninstall", "solve")["blocked_by"] == ["third-party-tutor"]
+    assert lifecycle.plan("uninstall", "research")["blocked_by"] == ["third-party-tutor"]

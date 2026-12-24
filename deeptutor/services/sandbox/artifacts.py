@@ -1,15 +1,16 @@
+# Modified by the Gradus project, 2026.
 """Artifact discovery for sandboxed exec workspaces."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-import mimetypes
 import os
 from pathlib import Path
 from urllib.parse import quote
 
 from deeptutor.services.path_service import PathService, get_path_service
+from deeptutor.utils.file_types import FileTypeRouter
 
 ArtifactFileSignature = tuple[int, int, int]
 ArtifactSnapshot = dict[str, ArtifactFileSignature]
@@ -175,7 +176,7 @@ def collect_public_artifact_batch(
 
             url = workspace_url("/files/outputs/" + quote(rel_posix, safe="/"))
             exposed_path = str(file_path.resolve())
-        mime_type = mimetypes.guess_type(file_path.name)[0] or "application/octet-stream"
+        mime_type = FileTypeRouter.mime_type_for(file_path.name)
         artifacts.append(
             SandboxArtifact(
                 filename=file_path.name,

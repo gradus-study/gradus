@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the MarginNote 4 SQLite store: pairing, sync ingest, search."""
 
 from __future__ import annotations
@@ -321,21 +322,23 @@ def test_cursor_advances(tmp_path: Path) -> None:
     assert cursor == result.new_cursor
 
 
-def test_resolve_db_path_prefers_a_pinned_entry(tmp_path, monkeypatch) -> None:
-    """One rule, so a paired token stays findable by the sync that presents it.
-
-    The capability binding, the pairing endpoints and the device endpoints all
-    have to land on the same file. A KB may pin ``db_path``; everything else
-    derives it from the name.
-    """
+def test_account_reference_keeps_its_store_inside_a_workspace(tmp_path, monkeypatch) -> None:
+    """The device endpoints know no workspace, so the chat must not follow one."""
     monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path))
     PathService.reset_instance()
     try:
-        pinned = tmp_path / "elsewhere" / "lib.db"
-        assert resolve_db_path("Lib", metadata={"db_path": str(pinned)}) == pinned
-        assert resolve_db_path("Lib", metadata={}) == default_db_path("Lib")
-        # A blank pin is not a pin.
-        assert resolve_db_path("Lib", metadata={"db_path": "  "}) == default_db_path("Lib")
+        account = PathService.get_instance()
+        monkeypatch.setattr(
+            "deeptutor.multi_user.paths.get_account_path_service", lambda: account
+        )
+        monkeypatch.setattr(
+            "deeptutor.services.path_service.get_path_service",
+            lambda: PathService(workspace_root=tmp_path / "workspace"),
+        )
+        assert resolve_db_path("account:kb:Lib") == default_db_path(
+            "account:kb:Lib", path_service=account
+        )
+        assert resolve_db_path("workspace:w:kb:Lib").is_relative_to(tmp_path / "workspace")
     finally:
         PathService.reset_instance()
 

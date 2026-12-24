@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Request-scoped regression coverage for generated-output downloads (#790)."""
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ OutputAppFactory = Callable[[dict[str, TokenPayload | None], bool], tuple[TestCl
 
 
 @pytest.fixture
-def output_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> OutputAppFactory:
+def output_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, make_user) -> OutputAppFactory:
     from deeptutor.api.routers import auth as auth_router
     from deeptutor.api.routers import outputs
     from deeptutor.multi_user import paths as multi_user_paths
@@ -30,7 +31,9 @@ def output_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> OutputAppFact
     def make_app(
         tokens: dict[str, TokenPayload | None], auth_enabled: bool = True
     ) -> tuple[TestClient, Path, Path]:
-        monkeypatch.setattr(auth_router, "AUTH_ENABLED", auth_enabled)
+        for payload in tokens.values():
+            if payload is not None:
+                make_user(payload.user_id, username=payload.username, role=payload.role)
         monkeypatch.setattr(auth_router, "decode_token", lambda token: tokens.get(token))
         app = FastAPI()
         app.include_router(outputs.router, prefix="/files/outputs")
@@ -110,7 +113,7 @@ def test_invalid_auth_never_falls_back_to_admin_output(output_app, token) -> Non
     assert str(admin_root) not in response.text
 
 
-def test_auth_disabled_reads_local_admin_output(output_app) -> None:
+def test_legacy_disabled_auth_setting_cannot_expose_admin_output(output_app) -> None:
     relative_path = "workspace/chat/chat/session-1/code_runs/local.pdf"
     client, admin_root, _users_root = output_app({}, auth_enabled=False)
     _write_output(admin_root, relative_path, b"local output")
@@ -118,35 +121,10 @@ def test_auth_disabled_reads_local_admin_output(output_app) -> None:
     with client:
         response = client.get(f"/files/outputs/{relative_path}")
 
-    assert response.status_code == 200
-    assert response.content == b"local output"
+    assert response.status_code == 401
 
 
-def test_authenticated_user_downloads_visible_partner_output(output_app, monkeypatch) -> None:
-    relative_path = "workspace/outputs/chat/session-1/turn-1/media/chart.png"
-    alice = TokenPayload(username="alice", role="user", user_id="u_alice")
-    client, admin_root, _users_root = output_app({"alice-token": alice})
-
-    from deeptutor.api.routers import outputs
-
-    partner_root = admin_root / "partners" / "math-bot" / "workspace"
-    _write_output(partner_root, relative_path, b"\x89PNG\r\n\x1a\npartner image")
-    monkeypatch.setattr(
-        outputs,
-        "visible_partners",
-        lambda: [{"partner_id": "math-bot", "can_manage": True}],
-    )
-
-    with client:
-        client.cookies.set("dt_token", "alice-token")
-        response = client.get(f"/files/outputs/{relative_path}")
-
-    assert response.status_code == 200
-    assert response.content.startswith(b"\x89PNG\r\n\x1a\n")
-    assert response.headers["content-type"] == "image/png"
-
-
-@pytest.mark.parametrize("kind", ["exec", "media", "cli"])
+@pytest.mark.parametrize("kind", ["exec", "media"])
 def test_workspace_output_chat_kinds_are_public(tmp_path: Path, kind: str) -> None:
     workspace_root = tmp_path / "workspace"
     service = PathService(workspace_root=workspace_root)

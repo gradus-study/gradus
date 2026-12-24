@@ -1,4 +1,5 @@
 {
+  "_comment": "Modified by the Gradus project, 2026.",
   "schema_version": 1,
   "id": "server",
   "distribution": "deeptutor-server",
@@ -111,17 +112,6 @@
       "order": 634
     },
     {
-      "reference": "deeptutor.api.routers.learning_journal:router",
-      "options": {
-        "prefix": "/api/learning-journal",
-        "tags": [
-          "learning-journal"
-        ]
-      },
-      "auth": "learning",
-      "order": 665
-    },
-    {
       "reference": "deeptutor.api.routers.capabilities_settings:router",
       "options": {
         "prefix": "/api/capabilities",
@@ -208,17 +198,6 @@
       },
       "auth": "learning",
       "order": 738
-    },
-    {
-      "reference": "deeptutor.api.routers.space_cli_apps:router",
-      "options": {
-        "prefix": "/api/space/cli-apps",
-        "tags": [
-          "space-cli-apps"
-        ]
-      },
-      "auth": "learning",
-      "order": 748
     },
     {
       "reference": "deeptutor.api.routers.skills:router",
@@ -309,6 +288,17 @@
       "order": 790
     },
     {
+      "reference": "deeptutor.api.routers.uploads:router",
+      "options": {
+        "prefix": "/files/uploads",
+        "tags": [
+          "attachments"
+        ]
+      },
+      "auth": "learning",
+      "order": 820
+    },
+    {
       "reference": "deeptutor.api.routers.attachments:router",
       "options": {
         "prefix": "/files/attachments",
@@ -343,15 +333,22 @@
   ],
   "commands": [],
   "navigation": [],
-  "services": [],
+  "services": [
+    {
+      "id": "unsent_upload_sweep",
+      "start": "deeptutor.services.session.unsent_uploads:start_unsent_upload_sweep",
+      "stop": "deeptutor.services.session.unsent_uploads:stop_unsent_upload_sweep"
+    }
+  ],
   "requirements": [
     "fastapi>=0.100.0",
-    "uvicorn[standard]>=0.24.0",
+    "uvicorn>=0.24.0",
+    "uvloop>=0.21.0; sys_platform != 'win32'",
+    "httptools>=0.6.3",
     "websockets>=12.0",
     "python-multipart>=0.0.6",
     "bcrypt>=4.0.0",
     "python-jose[cryptography]>=3.3.0",
-    "pocketbase>=0.12.0",
     "redis>=5.0.0,<7.0.0"
   ],
   "executables": []

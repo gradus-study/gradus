@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Local and opt-in online diagnostics for the DeepTutor CLI."""
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ CheckStatus = Literal["pass", "fail", "skip"]
 
 @dataclass(frozen=True)
 class DoctorCheck:
-    """One diagnostic result shown by ``deeptutor doctor``."""
+    """One diagnostic result from ``run_diagnostics``."""
 
     key: str
     label: str
@@ -247,9 +248,9 @@ def _rag_check(
 
     defaults = config.get("defaults", {})
     default_provider = (
-        str(defaults.get("rag_provider", "llamaindex"))
+        str(defaults.get("rag_provider", "cheap_first"))
         if isinstance(defaults, dict)
-        else "llamaindex"
+        else "cheap_first"
     )
     from deeptutor.services.rag.factory import (
         LIGHTRAG_SERVER_PROVIDER,

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from copy import deepcopy
 import json
 from types import SimpleNamespace
@@ -30,7 +31,7 @@ def catalog(key="secret"):
                     }
                 ],
             }
-            for name in ("tts", "search", "stt", "imagegen", "videogen")
+            for name in ("tts", "search", "stt")
         },
     }
 
@@ -43,19 +44,14 @@ def client(monkeypatch):
         "get_model_catalog_service",
         lambda: SimpleNamespace(load=catalog, resolve_connections=deepcopy),
     )
-    monkeypatch.setattr(
-        settings,
-        "get_settings_draft_service",
-        lambda: SimpleNamespace(load=lambda: {"catalog": catalog("draft-secret")}),
-    )
     app = FastAPI()
     app.include_router(settings.router, prefix="/settings")
     return TestClient(app)
 
 
-def test_preview_restores_draft_secrets_and_never_applies(client, monkeypatch):
+def test_preview_restores_live_secrets_and_never_applies(client, monkeypatch):
     async def events(draft, service, profile, model, text, audio, content_type):
-        assert draft["services"]["search"]["profiles"][0]["api_key"] == "draft-secret"
+        assert draft["services"]["search"]["profiles"][0]["api_key"] == "secret"
         assert draft["services"]["search"]["active_model_id"] == "old"
         assert service == "search" and profile == "p" and text == "test query"
         yield {"type": "result", "kind": "search", "text": "", "results": []}
@@ -70,9 +66,9 @@ def test_preview_restores_draft_secrets_and_never_applies(client, monkeypatch):
     assert json.loads(response.text)["results"] == []
 
 
-def test_voice_lookup_uses_draft_credentials(client, monkeypatch):
+def test_voice_lookup_uses_live_credentials(client, monkeypatch):
     async def discover(draft, profile, model):
-        assert draft["services"]["tts"]["profiles"][0]["api_key"] == "draft-secret"
+        assert draft["services"]["tts"]["profiles"][0]["api_key"] == "secret"
         assert profile == "p" and model == "m"
         return {"status": "unsupported", "voices": [], "scope": "none"}
 
@@ -91,7 +87,6 @@ def test_voice_lookup_uses_draft_credentials(client, monkeypatch):
         ("search", {"text": " "}, 400),
         ("llm", {"text": "test"}, 400),
         ("stt", {"audio": "not-base64", "content_type": "audio/wav"}, 400),
-        ("imagegen", {"text": "test", "model_id": "missing"}, 400),
         ("search", {"text": "a" * 2001}, 422),
     ],
 )

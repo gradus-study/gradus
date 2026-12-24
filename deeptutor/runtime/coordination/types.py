@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Stable value objects for turn and background-runtime coordination."""
 
 from __future__ import annotations
@@ -36,9 +37,6 @@ class TurnCommandKind(StrEnum):
 
 class BackgroundCommandKind(StrEnum):
     CRON_RELOAD = "cron_reload"
-    PARTNER_START = "partner_start"
-    PARTNER_STOP = "partner_stop"
-    PARTNER_RELOAD = "partner_reload"
 
 
 @dataclass(frozen=True, slots=True)

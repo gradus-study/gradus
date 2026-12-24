@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Workspace resource selections. Missing/null selections preserve legacy access.
 
 Selections reference account-owned catalogs; they never contain credentials or
@@ -8,11 +9,14 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+import logging
 from typing import Iterator
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
 from deeptutor.services.workspace.models import WorkspaceError
+
+logger = logging.getLogger(__name__)
 
 
 class WorkspaceResources(BaseModel):
@@ -108,13 +112,32 @@ def validate_resources(value, *, previous=None, workspace_id="") -> dict:
     return policy
 
 
-def resource_catalog(*, workspace_id: str = "") -> dict:
-    from deeptutor.multi_user.context import get_current_user
-    from deeptutor.multi_user.paths import current_owner_id
-    from deeptutor.multi_user.tool_access import allowed_mcp_tools
-    from deeptutor.services.mcp.config import load_mcp_config
-    from deeptutor.services.mcp.manager import wrapped_tool_name
+def mcp_metadata_candidates(
+    owner_id: str, *, tolerate_deployment_failure: bool = False
+) -> list[dict]:
+    """Configured server metadata, independent of tool discovery and grants."""
+    from deeptutor.services.mcp.config import MCPConfig, load_mcp_config
     from deeptutor.services.mcp.user_config import load_user_mcp_config
+
+    if tolerate_deployment_failure:
+        try:
+            shared = load_mcp_config(strict=True)
+        except (OSError, ValueError):
+            logger.warning("Deployment MCP metadata unavailable; omitting deployment servers")
+            shared = MCPConfig()
+    else:
+        shared = load_mcp_config()
+    owned, _ = load_user_mcp_config(owner_id)
+    return [
+        {"id": f"{source}:{name}", "name": name, "source": source, "available": cfg.enabled}
+        for source, config in (("deployment", shared), ("account", owned))
+        for name, cfg in config.servers.items()
+    ]
+
+
+def resource_catalog(*, workspace_id: str = "") -> dict:
+    from deeptutor.access.tools import mcp_server_metadata
+    from deeptutor.multi_user.paths import current_owner_id
     from deeptutor.services.skill.runtime import skill_sources
     from deeptutor.services.workspace.knowledge import knowledge_catalog
 
@@ -134,30 +157,7 @@ def resource_catalog(*, workspace_id: str = "") -> dict:
                 }
             )
 
-    shared = load_mcp_config()
-    grant = allowed_mcp_tools()
-    mcp = []
-    for name, cfg in shared.servers.items():
-        prefix = wrapped_tool_name(name, "")
-        if (
-            not get_current_user().is_admin
-            and grant is not None
-            and not any(n.startswith(prefix) for n in grant)
-        ):
-            continue
-        mcp.append(
-            {
-                "id": f"deployment:{name}",
-                "name": name,
-                "source": "deployment",
-                "available": cfg.enabled,
-            }
-        )
-    owned, _ = load_user_mcp_config(current_owner_id())
-    mcp.extend(
-        {"id": f"account:{name}", "name": name, "source": "account", "available": cfg.enabled}
-        for name, cfg in owned.servers.items()
-    )
+    mcp = mcp_server_metadata(current_owner_id())
     return {"skills": skills, "mcp": mcp, "knowledge_bases": knowledge_catalog()}
 
 

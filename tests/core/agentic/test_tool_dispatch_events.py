@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Event payloads emitted by the parallel tool dispatcher.
 
 Two regressions live here:
@@ -198,7 +199,9 @@ async def test_tool_timeout_returns_actionable_error() -> None:
     status_events = _status_events(events)
     assert status_events
     assert _call_states(events) == ["running", "error"]
-    assert "web_search timed out after" in str(status_events[-1].metadata.get("error"))
+    assert status_events[-1].metadata.get("error") == "web_search timed out"
+    results = [e for e in events if e.type == StreamEventType.TOOL_RESULT]
+    assert results[0].content == "web_search timed out"
 
 
 @pytest.mark.asyncio
@@ -344,11 +347,12 @@ async def test_raising_tool_emits_terminal_error() -> None:
 
     assert _call_states(events) == ["running", "error"]
     terminal = _status_events(events)[-1]
-    assert (terminal.metadata or {}).get("error") == "boom"
-    assert terminal.content == "exec failed: boom"
-    # The model still reads the same result text as before.
+    # The learner sees that it failed; the cause is for the model and the log.
+    assert terminal.content.startswith("exec failed (Reference: ")
+    assert (terminal.metadata or {}).get("error") == terminal.content
     results = [e for e in events if e.type == StreamEventType.TOOL_RESULT]
-    assert results[0].content == "Error executing exec: boom"
+    assert results[0].content == terminal.content
+    assert "boom" not in str(results[0].metadata)
 
 
 @pytest.mark.asyncio
@@ -419,7 +423,7 @@ async def test_unknown_tool_name_emits_terminal_error() -> None:
 
     assert _call_states(events) == ["running", "error"]
     terminal = _status_events(events)[-1]
-    assert "Unknown tool: nope" in str((terminal.metadata or {}).get("error") or "")
+    assert str((terminal.metadata or {}).get("error")).startswith("nope failed (Reference: ")
 
 
 @pytest.mark.asyncio
@@ -472,3 +476,19 @@ async def test_intermediate_progress_from_non_retrieve_tool_reaches_stream() -> 
         if _call_id_of(e) == call_id and e.type == StreamEventType.PROGRESS
     ]
     assert ordered == ["call_status", "tool_log", "call_status"]
+
+
+@pytest.mark.asyncio
+async def test_a_retry_notice_does_not_carry_the_connection_error() -> None:
+    class _Unreachable:
+        async def execute(self, name: str, **kwargs: Any) -> ToolResult:
+            raise ConnectionError("refused by http://10.0.0.7:8080")
+
+    events = await _run_dispatch(
+        [{"id": "c1", "name": "web_search", "arguments": "{}"}],
+        registry=_Unreachable(),
+        tool_max_retries=1,
+    )
+    assert any("retrying attempt 2/2" in event.content for event in events)
+    shown = [e for e in events if e.type != StreamEventType.TOOL_CALL]
+    assert not any("10.0.0.7" in f"{e.content} {e.metadata}" for e in shown)

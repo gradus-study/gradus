@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Built-in and bundled visualizer type declarations."""
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ Markdown fences around the payload passed to submit_visualization.
 
 def _text_validator(render_type: str):
     def validate(raw: str) -> tuple[bool, Any, str]:
-        from deeptutor.agents.visualize.utils import validate_visualization
+        from deeptutor.visualizers.validation import validate_visualization
 
         ok, error = validate_visualization(raw, render_type)
         if not ok:
@@ -59,7 +60,7 @@ def _text_validator(render_type: str):
 
 def _json_visualization_validator(render_type: str):
     def validate(raw: str) -> tuple[bool, Any, str]:
-        from deeptutor.agents.visualize.utils import validate_visualization
+        from deeptutor.visualizers.validation import validate_visualization
 
         ok, error = validate_visualization(raw, render_type)
         if not ok:
@@ -275,42 +276,6 @@ labels for interactive elements.
             ),
             origin="core",
             validator=_text_validator("html"),
-        ),
-        VisualizerPlugin(
-            manifest=VisualizerManifest(
-                id="manim_video",
-                display_name="Manim animation",
-                description="Server-rendered mathematical animation.",
-                subjects=["mathematics"],
-                intents=["animate", "derive"],
-                render_target="artifact",
-                native_renderer="math_animator",
-                payload_format="video/mp4",
-                language_tag="python",
-                agentic=False,
-                core=True,
-                priority=200,
-                prompt="Rendered by the dedicated Manim artifact pipeline.",
-            ),
-            origin="core",
-        ),
-        VisualizerPlugin(
-            manifest=VisualizerManifest(
-                id="manim_image",
-                display_name="Manim storyboard",
-                description="Server-rendered mathematical storyboard image.",
-                subjects=["mathematics"],
-                intents=["storyboard", "derive"],
-                render_target="artifact",
-                native_renderer="math_animator",
-                payload_format="image/png",
-                language_tag="python",
-                agentic=False,
-                core=True,
-                priority=210,
-                prompt="Rendered by the dedicated Manim artifact pipeline.",
-            ),
-            origin="core",
         ),
     )
 

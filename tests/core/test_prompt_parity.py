@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from pathlib import Path
@@ -9,10 +10,7 @@ import yaml
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 AGENTS_DIR = PROJECT_ROOT / "deeptutor" / "agents"
 # Modules that live outside deeptutor/agents/ but still own prompts.
-EXTRA_PROMPT_MODULE_DIRS = (
-    PROJECT_ROOT / "deeptutor" / "book",
-    PROJECT_ROOT / "deeptutor" / "co_writer",
-)
+EXTRA_PROMPT_MODULE_DIRS = (PROJECT_ROOT / "deeptutor" / "book",)
 
 # Template placeholders are expected to be like {topic}, {knowledge_title}, etc.
 # Avoid false positives from LaTeX (\frac{1}{3}) and Mermaid (B{{Processing}}).
@@ -22,6 +20,13 @@ PLACEHOLDER_RE = re.compile(r"(?<!\{)\{[A-Za-z_][A-Za-z0-9_]*\}(?!\})")
 def _load_yaml(path: Path) -> Any:
     with open(path, encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
+
+
+def _ui_strings(value: Any) -> dict[str, Any]:
+    """Prompt bodies are English-only; these sections carry localized UI copy."""
+    if not isinstance(value, dict):
+        return {}
+    return {key: value[key] for key in ("status", "notices", "labels") if key in value}
 
 
 def _iter_yaml_files(root: Path) -> Iterable[Path]:
@@ -80,7 +85,9 @@ def test_prompts_key_and_placeholder_parity():
 
         for en_file in _iter_yaml_files(en_dir):
             rel = en_file.relative_to(en_dir)
-            en_obj = _load_yaml(en_file)
+            en_obj = _ui_strings(_load_yaml(en_file))
+            if not en_obj:
+                continue
 
             candidates: list[tuple[str, Path]] = []
             if zh_dir.exists():
@@ -93,10 +100,12 @@ def test_prompts_key_and_placeholder_parity():
 
             for lang_name, target_file in candidates:
                 if not target_file.exists():
-                    failures.append(f"[MISSING {lang_name}] {module_dir.name}: {rel.as_posix()}")
+                    failures.append(
+                        f"[MISSING {lang_name} UI strings] {module_dir.name}: {rel.as_posix()}"
+                    )
                     continue
 
-                target_obj = _load_yaml(target_file)
+                target_obj = _ui_strings(_load_yaml(target_file))
                 en_keys = _collect_keys(en_obj)
                 target_keys = _collect_keys(target_obj)
 

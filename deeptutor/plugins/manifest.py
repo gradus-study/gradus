@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Validation model for ``deeptutor.plugin.json``.
 
 The root manifest is deliberately independent from runtime protocol classes.
@@ -33,7 +34,6 @@ SUPPORTED_EXTENSION_TYPES = frozenset(
         "loop_capability",
         "persistence_schema",
         "tool",
-        "reading_extension",
         "visualizer",
     }
 )
@@ -42,7 +42,6 @@ SUPPORTED_HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 SUPPORTED_PLUGIN_AUTH_POLICIES = frozenset({"public", "authenticated", "admin"})
 SUPPORTED_PERMISSION_SCOPES = frozenset(
     {
-        "reading",
         "learning_events",
         "network",
         "models",
@@ -329,7 +328,6 @@ def _extensions(raw: list[Any]) -> tuple[PluginExtension, ...]:
         "capability": {"type", "id", "entry_point"},
         "loop_capability": {"type", "id", "entry_point"},
         "tool": {"type", "id", "entry_point"},
-        "reading_extension": {"type", "id", "entry_point"},
         "visualizer": {"type", "id", "manifest"},
         "http_route": {"type", "id", "entry_point", "path", "methods", "auth"},
         "frontend_page": {"type", "id", "path", "auth", "manifest"},
@@ -364,7 +362,7 @@ def _extensions(raw: list[Any]) -> tuple[PluginExtension, ...]:
         if extension_type == "visualizer":
             if not manifest_path:
                 raise ManifestValidationError(f"{label}.manifest is required for visualizers")
-        elif extension_type in {"capability", "loop_capability", "tool", "reading_extension"}:
+        elif extension_type in {"capability", "loop_capability", "tool"}:
             if not entry_point:
                 raise ManifestValidationError(f"{label}.entry_point is required")
         elif extension_type == "http_route":

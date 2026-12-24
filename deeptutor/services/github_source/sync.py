@@ -1,19 +1,25 @@
+# Modified by the Gradus project, 2026.
 """Core sync logic: pull Markdown from a GitHub repo into a KB's raw/ dir."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from hashlib import sha256
+import json
 import logging
 from pathlib import Path
 import re
 from urllib.parse import urlsplit, urlunsplit
 
 from deeptutor.knowledge.add_documents import DEFAULT_BASE_DIR
+from deeptutor.knowledge.staging import deleted_files, non_colliding, refused_names
 from deeptutor.services.github_source.client import (
     GitHubAPIError,
     GitHubClient,
 )
+from deeptutor.services.rag.linked_kb import is_administrator_store, storage_account_id
 
 logger = logging.getLogger(__name__)
 
@@ -28,7 +34,60 @@ class SyncResult:
     files_added: int = 0
     files_updated: int = 0
     files_removed: int = 0
+    #: Raw-relative paths left alone because another account added them.
+    files_kept: list[str] = field(default_factory=list)
     error: str = ""
+
+
+class SourceMaterials:
+    """What one source may change: the materials its own adder added.
+
+    A source without a recorded adder is older than that record and counts as
+    the library owner's, like a material without one.
+    """
+
+    def __init__(self, raw_dir: Path, base_dir: str | Path, added_by: str | None) -> None:
+        self._raw_dir = raw_dir.resolve()
+        self._owner = storage_account_id(base_dir)
+        self._adder = added_by or self._owner
+        self._written: list[str] = []
+        self.kept: list[str] = []
+
+    def may_change(self, path: Path) -> bool:
+        """Whether the source may write or remove *path*; a refusal is remembered."""
+        if not path.exists():
+            return True
+        rel = path.relative_to(self._raw_dir).as_posix()
+        metadata_file = self._raw_dir.parent / "metadata.json"
+        metadata = (
+            json.loads(metadata_file.read_text(encoding="utf-8")) if metadata_file.exists() else {}
+        )
+        adder = metadata.get("adders", {}).get(rel, self._owner)
+        if adder == self._adder or (adder is None and self._added_by_administrator()):
+            return True
+        self.kept.append(rel)
+        return False
+
+    def _added_by_administrator(self) -> bool:
+        from deeptutor.access.account import Unauthenticated, resolve_user
+
+        try:
+            return resolve_user(self._adder).is_admin
+        except Unauthenticated:
+            return False
+
+    def write(self, path: Path, content: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        self._written.append(path.relative_to(self._raw_dir).as_posix())
+
+    def record(self) -> None:
+        """Name the source's adder on the files written so far."""
+        from deeptutor.services.rag.upload_submission import record_material_adders
+
+        if self._written and self._adder:
+            record_material_adders(self._raw_dir.parent, self._written, self._adder)
+        self._written = []
 
 
 def _utcnow_iso() -> str:
@@ -106,6 +165,16 @@ def _record_sync_success(
     )
 
 
+def _record_stored_names(
+    kb_name: str, source: dict, base_dir: str, stored_names: dict[str, str]
+) -> None:
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+
+    KnowledgeBaseManager(base_dir=base_dir).update_github_source_state(
+        kb_name=kb_name, source_id=source["id"], stored_names=stored_names
+    )
+
+
 def _is_markdown(path: str) -> bool:
     return path.lower().endswith(MARKDOWN_EXTENSIONS)
 
@@ -133,6 +202,15 @@ def _contained_dest(raw_dir: Path, rel: str) -> Path | None:
         logger.warning("GitHub sync: refusing path outside the KB raw dir: %s", rel)
         return None
     return candidate
+
+
+def _stored_dest(raw_dir: Path, rel: str, stored_names: dict[str, str]) -> Path | None:
+    """The library's file of a source path; ``stored_names`` has those with another name there."""
+    if rel in stored_names:
+        dest = _contained_dest(raw_dir, stored_names[rel])
+        if dest is not None and dest.exists():
+            return dest
+    return _contained_dest(raw_dir, rel)
 
 
 def _filter_markdown_changes(changes, path_prefix, glob):
@@ -178,7 +256,10 @@ async def sync_source(kb_name, source, *, base_dir=DEFAULT_BASE_DIR, client=None
         kb_dir = Path(base_dir) / kb_name
         try:
             accepted_indexing_snapshot = bind_target(
-                resolve_write_snapshot(kb_dir, base_dir=str(base_dir), kb_name=kb_name), kb_dir
+                await asyncio.to_thread(
+                    resolve_write_snapshot, kb_dir, base_dir=str(base_dir), kb_name=kb_name
+                ),
+                kb_dir,
             )
         except Exception as exc:
             error = redact_sync_error(exc)
@@ -189,7 +270,7 @@ async def sync_source(kb_name, source, *, base_dir=DEFAULT_BASE_DIR, client=None
         if accepted_indexing_snapshot is not None
         else {}
     )
-    client = client or GitHubClient()
+    client = client or GitHubClient(site_token=is_administrator_store(base_dir))
     kb_dir = Path(base_dir) / kb_name
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -199,6 +280,8 @@ async def sync_source(kb_name, source, *, base_dir=DEFAULT_BASE_DIR, client=None
     path_prefix = source.get("path") or ""
     glob = source.get("glob") or "*.md"
     old_sha = source.get("last_synced_sha") or ""
+    known_names = source.get("stored_names") or {}
+    stored_names = dict(known_names)
 
     try:
         latest_sha = await client.get_latest_commit_sha(repo, branch)
@@ -227,6 +310,8 @@ async def sync_source(kb_name, source, *, base_dir=DEFAULT_BASE_DIR, client=None
                 glob,
                 latest_sha,
                 base_dir,
+                added_by=source.get("added_by"),
+                stored_names=stored_names,
                 **indexing_options,
             )
         else:
@@ -241,6 +326,8 @@ async def sync_source(kb_name, source, *, base_dir=DEFAULT_BASE_DIR, client=None
                 old_sha,
                 latest_sha,
                 base_dir,
+                added_by=source.get("added_by"),
+                stored_names=stored_names,
                 **indexing_options,
             )
     except GitHubAPIError as exc:
@@ -251,6 +338,10 @@ async def sync_source(kb_name, source, *, base_dir=DEFAULT_BASE_DIR, client=None
         error = redact_sync_error(exc)
         _record_sync_failure(kb_name, source, base_dir, error)
         return SyncResult(ok=False, error=error)
+    finally:
+        # After a failure, too: the next sync must find the files stored by this one.
+        if stored_names != known_names:
+            _record_stored_names(kb_name, source, base_dir, stored_names)
 
     if not result.ok:
         _record_sync_failure(kb_name, source, base_dir, result.error)
@@ -277,20 +368,23 @@ async def _full_sync(
     latest_sha,
     base_dir,
     *,
+    added_by=None,
+    stored_names=None,
     accepted_indexing_snapshot=None,
 ):
     tree = await client.get_tree(repo, branch, path_prefix=path_prefix, glob=glob)
     entries = _filter_markdown_entries(tree, path_prefix, glob)
-    downloaded = []
-    for entry in entries:
-        rel = _raw_rel_path(entry.path, path_prefix)
-        dest = _contained_dest(raw_dir, rel)
-        if dest is None:
-            continue
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        content = await client.download_file(repo, entry.path, latest_sha)
-        dest.write_bytes(content)
-        downloaded.append(str(dest))
+    materials = SourceMaterials(raw_dir, base_dir, added_by)
+    downloaded = await _download(
+        client,
+        repo,
+        latest_sha,
+        raw_dir,
+        path_prefix,
+        [entry.path for entry in entries],
+        materials,
+        stored_names,
+    )
     if downloaded:
         await _index_files(
             kb_name,
@@ -302,7 +396,39 @@ async def _full_sync(
                 else {}
             ),
         )
-    return SyncResult(ok=True, files_added=len(downloaded))
+    return SyncResult(ok=True, files_added=len(downloaded), files_kept=materials.kept)
+
+
+async def _download(client, repo, sha, raw_dir, path_prefix, paths, materials, stored_names=None):
+    """Fetch *paths* into raw/ and return the files that were written.
+
+    One that wants the name of a deleted file gets another, which *stored_names* then has.
+    """
+    stored_names = {} if stored_names is None else stored_names
+    raw_dir = raw_dir.resolve()
+    deleted = deleted_files(raw_dir.parent)
+    downloaded = []
+    try:
+        for path in paths:
+            rel = _raw_rel_path(path, path_prefix)
+            dest = _stored_dest(raw_dir, rel, stored_names)
+            if dest is None:
+                continue
+            content = await client.download_file(repo, path, sha)
+            # Asked after the download: another account may have added the name meanwhile.
+            if not materials.may_change(dest):
+                continue
+            if not dest.exists():
+                refused = refused_names(raw_dir, sha256(content).hexdigest(), deleted)
+                dest = non_colliding(dest, refused)
+                if (name := dest.relative_to(raw_dir).as_posix()) != rel:
+                    stored_names[rel] = name
+            materials.write(dest, content)
+            downloaded.append(str(dest))
+    finally:
+        # A failed download must not leave the earlier files without their adder.
+        materials.record()
+    return downloaded
 
 
 async def _incremental_sync(
@@ -317,6 +443,8 @@ async def _incremental_sync(
     new_sha,
     base_dir,
     *,
+    added_by=None,
+    stored_names=None,
     accepted_indexing_snapshot=None,
 ):
     all_changes = await client.compare_commits(repo, old_sha, new_sha)
@@ -329,16 +457,10 @@ async def _incremental_sync(
             removed.append(rel)
         else:
             added_or_modified.append(ch.path)
-    downloaded = []
-    for gh_path in added_or_modified:
-        rel = _raw_rel_path(gh_path, path_prefix)
-        dest = _contained_dest(raw_dir, rel)
-        if dest is None:
-            continue
-        content = await client.download_file(repo, gh_path, new_sha)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(content)
-        downloaded.append(str(dest))
+    materials = SourceMaterials(raw_dir, base_dir, added_by)
+    downloaded = await _download(
+        client, repo, new_sha, raw_dir, path_prefix, added_or_modified, materials, stored_names
+    )
     if downloaded:
         await _index_files(
             kb_name,
@@ -352,17 +474,27 @@ async def _incremental_sync(
         )
     removed_count = 0
     for rel in removed:
-        target = _contained_dest(raw_dir, rel)
-        if target is not None and target.exists():
+        target = _stored_dest(raw_dir, rel, stored_names or {})
+        if target is not None and target.exists() and materials.may_change(target):
             try:
                 from deeptutor.knowledge.add_documents import remove_raw_document
+                from deeptutor.services.rag.book_catalog_builds import BookCatalogForget
 
                 kb_dir = Path(base_dir) / kb_name
-                remove_raw_document(kb_dir, target)
+                key = target.relative_to(raw_dir.resolve()).as_posix()
+                # Off the loop: it waits for the lock of the library.
+                await asyncio.to_thread(remove_raw_document, kb_dir, target)
+                # A removed book's persisted reader TOC goes with the file.
+                await asyncio.to_thread(BookCatalogForget.forget, kb_name, base_dir, key)
                 removed_count += 1
             except Exception as exc:
                 logger.warning("Failed to remove %s: %s", rel, exc)
-    return SyncResult(ok=True, files_added=len(downloaded), files_removed=removed_count)
+    return SyncResult(
+        ok=True,
+        files_added=len(downloaded),
+        files_removed=removed_count,
+        files_kept=materials.kept,
+    )
 
 
 async def _index_files(kb_name, file_paths, base_dir, *, accepted_indexing_snapshot=None):

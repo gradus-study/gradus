@@ -1,15 +1,16 @@
+# Modified by the Gradus project, 2026.
 """SQLiteCronRepository migration lock: cross-platform branches and mutual exclusion."""
 
 from __future__ import annotations
 
 import sys
 import threading
-import time
 from types import SimpleNamespace
 
 import pytest
 
 from deeptutor.services.cron import repository
+from tests._support.timing import HANG_GUARD_S
 
 
 class TestMigrationLock:
@@ -20,23 +21,22 @@ class TestMigrationLock:
 
     def test_mutually_excludes_concurrent_holders(self, tmp_path):
         repo = repository.SQLiteCronRepository(tmp_path / "cron.db")
-        entered = threading.Event()
+        trying, acquired = threading.Event(), threading.Event()
 
-        def holder():
+        def second():
+            trying.set()
             with repo._migration_lock():
-                entered.set()
-                time.sleep(0.3)
+                acquired.set()
 
-        t = threading.Thread(target=holder)
-        t.start()
-        assert entered.wait(2)
-        started = time.monotonic()
+        t = threading.Thread(target=second)
         with repo._migration_lock():
-            waited = time.monotonic() - started
-        t.join(timeout=5)
+            t.start()
+            assert trying.wait(HANG_GUARD_S)
+            # A second acquirer must block until the holder releases its lock.
+            assert not acquired.wait(0.2)
+        assert acquired.wait(HANG_GUARD_S)
+        t.join(HANG_GUARD_S)
         assert not t.is_alive()
-        # A second acquirer must block until the holder releases its lock.
-        assert waited >= 0.2
 
     def test_module_does_not_bind_fcntl_at_import(self):
         # Top-level ``import fcntl`` breaks cron startup on Windows (#1183).

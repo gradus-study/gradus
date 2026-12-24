@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import json
@@ -157,14 +158,6 @@ def test_core_visualizer_quality_gates(tmp_path: Path) -> None:
         "<script>document.querySelector('#reset').onclick=()=>{};</script></body></html>"
     )
     assert ok is True, error
-
-
-def test_visualize_request_contract_accepts_mindmap() -> None:
-    from deeptutor.runtime.request_contracts import validate_visualize_request_config
-
-    config = validate_visualize_request_config({"render_mode": "mindmap"})
-
-    assert config.render_mode == "mindmap"
 
 
 @pytest.mark.asyncio

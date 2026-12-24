@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Universal tools for inspecting and presenting the active content workspace."""
 
 from __future__ import annotations
@@ -110,6 +111,9 @@ class WorkspaceReadTool(BaseTool):
         except WorkspaceError as exc:
             return _failure(exc)
         content = result.pop("content")
+        if result["truncated"]:
+            end = result["offset"] + len(content)
+            content += f"\n\n[The file goes on; read further with offset={end}.]"
         return ToolResult(content=content, metadata={"workspace_read": result})
 
 

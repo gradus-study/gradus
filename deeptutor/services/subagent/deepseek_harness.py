@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """DeepSeek Harness backend with SDK streaming and headless CLI fallback.
 
 The Python SDK is the only official surface that combines durable sessions
@@ -18,6 +19,7 @@ import uuid
 
 from deeptutor.services.subagent.base import OnEvent, SubagentBackend
 from deeptutor.services.subagent.config import BackendConfig
+from deeptutor.services.subagent.failures import record_failure
 from deeptutor.services.subagent.process import (
     not_found_detail,
     probe_version,
@@ -75,7 +77,6 @@ class DeepSeekHarnessBackend(SubagentBackend):
         session_id: str | None = None,
         config: BackendConfig | None = None,
         images: list[str] | None = None,
-        partner_id: str | None = None,  # noqa: ARG002 — partner-only
     ) -> ConsultResult:
         config = config or BackendConfig()
         if _sdk_available():
@@ -148,10 +149,7 @@ class DeepSeekHarnessBackend(SubagentBackend):
                     reasoning_active = False
                     await emit(EVENT_LOG, line, {"stream": "stderr"})
         except Exception as exc:  # pragma: no cover - defensive process boundary
-            logger.warning("deepseek headless consult failed: %s", exc, exc_info=True)
-            result.success = False
-            result.error = str(exc)
-            await emit(EVENT_ERROR, result.error, {})
+            await emit(EVENT_ERROR, record_failure(result, exc, kind="deepseek headless"), {})
 
         result.final_text = "\n".join(answer_lines).strip()
         if returncode != "0" and result.success:
@@ -231,15 +229,13 @@ class DeepSeekHarnessBackend(SubagentBackend):
                 result.error = "DeepSeek Harness returned no answer"
                 await publish(SubagentEvent(EVENT_ERROR, result.error, {}))
         except Exception as exc:  # never retry: the failed turn may have side effects
-            logger.warning("deepseek SDK consult failed: %s", exc, exc_info=True)
             if pending:
                 await asyncio.gather(
                     *(asyncio.wrap_future(future) for future in pending),
                     return_exceptions=True,
                 )
-            result.success = False
-            result.error = str(exc)
-            await publish(SubagentEvent(EVENT_ERROR, result.error, {}))
+            shown = record_failure(result, exc, kind="deepseek SDK")
+            await publish(SubagentEvent(EVENT_ERROR, shown, {}))
         return result
 
 

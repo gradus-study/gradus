@@ -264,16 +264,18 @@ w.write("filled.pdf")
 ```
 Verify: re-open the output and re-read `get_fields()` values (fillable) or re-extract text (overlay) to confirm the values landed.
 
-## Page → image rendering (PyMuPDF)
+## Page → image rendering (pdf_backend)
 
-`PyMuPDF` (imported as `fitz`, preinstalled) rasterizes pages — useful to inspect a PDF visually or to hand a page to an image-capable step. No external tools needed (poppler / pdf2image are absent; don't reach for them).
+`pdf_backend` rasterizes pages — useful to inspect a PDF visually or to hand a page to an image-capable step. No external tools needed (poppler / pdf2image are absent; don't reach for them).
 
 ```python
-import fitz  # PyMuPDF
+from pathlib import Path
 
-doc = fitz.open("in.pdf")
-for i, page in enumerate(doc, 1):
-    page.get_pixmap(dpi=150).save(f"page_{i}.png")  # higher dpi = sharper + larger
+from deeptutor.utils import pdf_backend
+
+for i in range(pdf_backend.page_count("in.pdf")):
+    image = pdf_backend.render_page("in.pdf", i, dpi=150)
+    Path(f"page_{i + 1}.png").write_bytes(image)
 ```
 
-`fitz` also extracts text (`page.get_text()`) and can render a sub-region via `page.get_pixmap(clip=fitz.Rect(x0, y0, x1, y1))`. It does **not** OCR — a rendered scanned page is still just pixels (see Scanned PDFs above).
+`pdf_backend` also extracts text (`page_text`) and can render a sub-region via `render_page(..., clip=(x0, y0, x1, y1))`. It does **not** OCR — a rendered scanned page is still just pixels (see Scanned PDFs above).

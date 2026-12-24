@@ -1,9 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Tests for deeptutor.utils.document_extractor."""
 
 from __future__ import annotations
 
 import base64
 import io
+from random import Random
 import zipfile
 
 from docx import Document as DocxDocument
@@ -27,6 +29,7 @@ from deeptutor.utils.document_extractor import (
     is_document_extension,
     normalize_epub_archive,
 )
+from tests.attachments import stored
 from tests.docx_math_fixture import (
     EXPECTED_CHAIN_PARAGRAPHS,
     EXPECTED_EQUATION_PARAGRAPHS,
@@ -508,17 +511,11 @@ class TestExtractTextLike:
 
 class TestExtractPdf:
     def test_minimal_pdf(self) -> None:
-        # Build a minimal valid PDF via pymupdf (dependency already in project).
-        pytest.importorskip("fitz")
-        import fitz  # noqa: WPS433
+        from tests._support.pdf_fixtures import PDFBuilder
 
-        doc = fitz.open()
-        page = doc.new_page()
-        page.insert_text((72, 72), "Hello PDF world")
-        buf = io.BytesIO()
-        doc.save(buf)
-        doc.close()
-        data = buf.getvalue()
+        builder = PDFBuilder()
+        builder.add_page().text((72, 770), "Hello PDF world")
+        data = builder.to_bytes()
 
         text = extract_text_from_bytes("sample.pdf", data)
         assert "Hello PDF world" in text
@@ -584,12 +581,52 @@ class TestTruncation:
 
 
 class TestExtractDocumentsFromRecords:
+    def test_pdf_uses_one_image_pass_for_page_markers_and_attachments(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from PIL import Image
+
+        from tests._support.pdf_fixtures import PDFBuilder
+
+        image = io.BytesIO()
+        Image.frombytes("RGB", (100, 100), Random(0).randbytes(30_000)).save(image, format="PNG")
+        builder = PDFBuilder()
+        page = builder.add_page()
+        page.text((40, 782), "Figure on page one")
+        page.image((40, 652, 140, 752), stream=image.getvalue())
+        pdf_bytes = builder.to_bytes()
+
+        harvest = document_extractor_module.extract_pdf_images
+        calls = []
+
+        def count_harvest(data: bytes):
+            calls.append(len(data))
+            return harvest(data)
+
+        monkeypatch.setattr(document_extractor_module, "extract_pdf_images", count_harvest)
+        texts, records = extract_documents_from_records(
+            [
+                {
+                    "id": "pdf",
+                    "filename": "figure.pdf",
+                    "path": stored(pdf_bytes),
+                }
+            ]
+        )
+
+        assert calls == [len(pdf_bytes)]
+        assert "Figure on page one" in texts[0]
+        assert "[图片 1:" in texts[0]
+        assert records[0]["id"] == "pdf-e01"
+        assert records[0]["embedded"] is True
+        assert records[1]["id"] == "pdf"
+
     def test_native_word_equations_reach_chat_attachment_text(self) -> None:
         records = [
             {
                 "type": "file",
                 "filename": "equations.docx",
-                "base64": base64.b64encode(native_equation_docx_bytes()).decode(),
+                "path": stored(native_equation_docx_bytes()),
                 "mime_type": (
                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                 ),
@@ -607,7 +644,7 @@ class TestExtractDocumentsFromRecords:
 
     def test_mixed_image_and_doc(self) -> None:
         docx_bytes = _make_docx(["hello there"])
-        docx_b64 = base64.b64encode(docx_bytes).decode()
+        docx_path = stored(docx_bytes)
         image_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode()
 
         records = [
@@ -621,7 +658,7 @@ class TestExtractDocumentsFromRecords:
             {
                 "type": "file",
                 "filename": "note.docx",
-                "base64": docx_b64,
+                "path": docx_path,
                 "mime_type": "",
                 "url": "",
             },
@@ -652,7 +689,7 @@ class TestExtractDocumentsFromRecords:
             {
                 "type": "file",
                 "filename": "bad.pdf",
-                "base64": base64.b64encode(b"not a pdf").decode(),
+                "path": stored(b"not a pdf"),
                 "mime_type": "",
                 "url": "",
             }
@@ -663,21 +700,11 @@ class TestExtractDocumentsFromRecords:
         assert "could not be read" in doc_texts[0]
         assert updated[0]["base64"] == ""  # stripped even on failure
 
-    def test_invalid_base64_emits_error_marker(self) -> None:
-        records = [
-            {
-                "type": "file",
-                "filename": "bad.docx",
-                "base64": "!!!not base64!!!",
-                "mime_type": "",
-                "url": "",
-            }
-        ]
+    def test_a_deleted_file_emits_an_error_marker(self) -> None:
+        records = [{"type": "file", "filename": "gone.docx", "path": "/nonexistent/gone.docx"}]
         doc_texts, updated = extract_documents_from_records(records)
-        # invalid base64 with validate=False may silently decode or emit error — both
-        # paths end up as an error marker since resulting bytes won't pass magic check
-        assert len(doc_texts) == 1
-        assert "bad.docx" in doc_texts[0]
+        assert doc_texts == ["[File: gone.docx — could not be read: the file is gone]"]
+        assert "path" not in updated[0]
 
     def test_limits_come_from_settings_layer(self, monkeypatch) -> None:
         """extract_documents_from_records honors the configured policy."""
@@ -701,7 +728,7 @@ class TestExtractDocumentsFromRecords:
             return {
                 "type": "file",
                 "filename": name,
-                "base64": base64.b64encode(payload).decode(),
+                "path": stored(payload),
                 "mime_type": "",
                 "url": "",
             }
@@ -740,7 +767,7 @@ class TestExtractDocumentsFromRecords:
             {
                 "type": "file",
                 "filename": "long.txt",
-                "base64": base64.b64encode(b"a" * 40).decode(),
+                "path": stored(b"a" * 40),
                 "mime_type": "",
                 "url": "",
             }

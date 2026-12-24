@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 import asyncio
 from collections import deque
 from collections.abc import AsyncGenerator
@@ -293,11 +294,11 @@ class _TaskScopedLogHandler(logging.Handler):
             if getattr(record, PROCESS_LOG_PRIVATE_ATTR, False):
                 return
             context = current_log_context()
-            record_task_id = context.get("task_id")
-            if record_task_id and record_task_id != self._task_id:
+            # These loggers are shared by every account in the process. A record
+            # without a task id is somebody's request, not this task.
+            if context.get("task_id") != self._task_id:
                 return
 
-            context.setdefault("task_id", self._task_id)
             context.setdefault("capability", "knowledge")
             context.setdefault("sink", "ui")
             self._manager.emit_process_log(

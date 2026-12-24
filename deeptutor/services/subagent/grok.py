@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Drive xAI's Grok CLI using its native ``streaming-json`` headless protocol.
 
 The CLI owns authentication and session storage. DeepTutor only retains the
@@ -15,6 +16,7 @@ from typing import Any
 
 from deeptutor.services.subagent.base import OnEvent, SubagentBackend
 from deeptutor.services.subagent.config import BackendConfig, default_backend_config
+from deeptutor.services.subagent.failures import record_failure
 from deeptutor.services.subagent.process import (
     compact_field,
     not_found_detail,
@@ -122,7 +124,6 @@ class GrokBackend(SubagentBackend):
         session_id: str | None = None,
         config: BackendConfig | None = None,
         images: list[str] | None = None,
-        partner_id: str | None = None,  # noqa: ARG002 — partner-only
     ) -> ConsultResult:
         config = config or default_backend_config(self.kind)
         result = ConsultResult(session_id=session_id)
@@ -168,8 +169,8 @@ class GrokBackend(SubagentBackend):
                     continue
                 await self._handle_event(event, result, state, emit, fail)
         except Exception as exc:  # cancellation propagates to the process cleanup
-            logger.warning("grok consult failed: %s", exc)
-            await fail(str(exc))
+            if result.success:
+                await emit(EVENT_ERROR, record_failure(result, exc, kind="grok"), {})
 
         if not state.ended:
             await fail("Grok CLI stream ended without a completion event.")

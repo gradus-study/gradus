@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Agentic context investigator.
 
 The investigator is a read-only pre-pass that runs *before* the answer loop's
@@ -47,6 +48,7 @@ from deeptutor.services.config.loader import get_capability_params
 from deeptutor.services.llm import clean_thinking_tags, get_llm_config, get_token_limit_kwargs
 from deeptutor.services.llm import stream as llm_stream
 from deeptutor.services.llm.capabilities import threads_session_id
+from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.session.provider_response_state import normalize_provider_response_state
 
 logger = logging.getLogger(__name__)
@@ -92,7 +94,6 @@ TOTAL_CHARS = 48000
 # Maps a manifest source-id prefix to a human kind label (en, zh).
 _KIND_BY_PREFIX: dict[str, tuple[str, str]] = {
     "hs-": ("Conversation transcript", "对话记录"),
-    "nb-": ("Notebook record", "笔记本记录"),
     "bk-": ("Book excerpt", "书籍节选"),
     "rd-": ("Reading excerpt", "阅读材料节选"),
     "qb-": ("Question-bank entry", "题库条目"),
@@ -124,6 +125,20 @@ class ContextExplorer:
     def __init__(self, *, language: str, prompts: dict[str, Any]) -> None:
         self.language = "zh" if str(language or "en").lower().startswith("zh") else "en"
         self._prompts = prompts or {}
+        try:
+            from deeptutor.services.prompt import get_prompt_manager
+
+            self._ui_strings: dict[str, Any] = (
+                get_prompt_manager().load_ui_strings(
+                    module_name="explore_context",
+                    agent_name="explore_context",
+                    language=language,
+                )
+                or {}
+            )
+        except Exception:
+            logger.warning("failed to load explore_context UI strings", exc_info=True)
+            self._ui_strings = {}
         cfg = get_llm_config()
         self._llm_config = cfg
         self.model = getattr(cfg, "model", None)
@@ -230,6 +245,7 @@ class ContextExplorer:
         if not system_prompt or not user_template:
             logger.warning("explore_context loop prompts missing; using single pass")
             return ""
+        system_prompt = append_language_directive(system_prompt, self.language)
 
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
@@ -500,6 +516,7 @@ class ContextExplorer:
         if not system_prompt or not user_template:
             logger.warning("explore_context single-pass prompts missing; skipping pre-pass")
             return ""
+        system_prompt = append_language_directive(system_prompt, self.language)
         user_prompt = user_template.format(
             question=(context.user_message or "").strip() or "(empty)",
             mode=str(context.active_capability or "chat"),
@@ -687,8 +704,18 @@ class ContextExplorer:
         return get_token_limit_kwargs(self.model, max_tokens)
 
     def _t(self, key: str, default: str = "") -> str:
+        parts = key.split(".")
+        if parts[0] in ("status", "notices", "labels"):
+            cur: Any = self._ui_strings
+            for part in parts:
+                if not isinstance(cur, dict) or part not in cur:
+                    cur = None
+                    break
+                cur = cur[part]
+            if isinstance(cur, str) and cur.strip():
+                return cur.strip()
         value: Any = self._prompts
-        for part in key.split("."):
+        for part in parts:
             if not isinstance(value, dict) or part not in value:
                 return default
             value = value[part]

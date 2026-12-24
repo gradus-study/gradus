@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Rebind persisted local download URLs while preserving resource identifiers."""
 
 from __future__ import annotations
@@ -6,7 +7,7 @@ import re
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 _LOCAL_URL = re.compile(
-    r"(?<![A-Za-z0-9:/])/(?:files/(?:attachments|outputs|workspace-items)/|api/(?:reading|video-learning)/)[^\s\"'<>\\)\]]+"
+    r"(?<![A-Za-z0-9:/])/files/(?:attachments|outputs|workspace-items)/[^\s\"'<>\\)\]]+"
 )
 
 

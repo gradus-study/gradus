@@ -1,12 +1,13 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
 
+from deeptutor.access.account import reset_current_user, set_current_user
 from deeptutor.agents.chat.agentic_pipeline import AgenticChatPipeline
 from deeptutor.core.context import TurnRuntimeContext, UnifiedContext, WorkspaceRuntimeContext
-from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser, UserScope
 from deeptutor.runtime.agentic import DispatchOutcome
 from deeptutor.services.path_service import PathService
@@ -23,6 +24,7 @@ from deeptutor.tools.workspace import (
     WorkspaceReadTool,
     WorkspaceSearchTool,
 )
+from tests.account_fixtures import stored_user
 
 
 @pytest.fixture
@@ -234,85 +236,6 @@ def test_workspace_traversal_is_bounded_and_skips_symlinks(
     assert searched["matches"] == []
 
 
-def test_question_pipeline_uses_shared_media_and_hidden_exec_binding(
-    workspace_service,
-) -> None:
-    from deeptutor.agents.question.pipeline import QuestionPipeline
-
-    service, _paths = workspace_service
-    runtime = service.create_runtime_context(
-        capability="deep_question",
-        session_id="session",
-        turn_id="turn",
-    )
-    context = UnifiedContext(
-        runtime=TurnRuntimeContext(workspace=runtime),
-        language="en",
-    )
-    pipeline = QuestionPipeline.__new__(QuestionPipeline)
-
-    media = pipeline._augment_tool_kwargs("imagegen", {"prompt": "diagram"}, context)
-    execution = pipeline._augment_tool_kwargs("exec", {"code": "print(1)"}, context)
-
-    assert Path(media["_workspace_dir"]) == Path(runtime.output_dir) / "media"
-    assert media["_workspace_id"] == runtime.workspace_id
-    internal = Path(runtime.output_dir) / ".deeptutor" / "execution"
-    state_mount = execution["_sandbox_mounts"][-1]
-    assert Path(state_mount.host_path) == internal
-    assert Path(execution["_sandbox_source_dir"]) == internal / "exec_calls"
-    assert Path(execution["_sandbox_internal_root"]) == internal
-
-
-@pytest.mark.asyncio
-async def test_pipeline_bound_exec_keeps_source_hidden_and_artifact_public(
-    workspace_service, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from deeptutor.agents.question.pipeline import QuestionPipeline
-    import deeptutor.services.sandbox as sandbox_package
-    from deeptutor.services.sandbox.backends import RestrictedSubprocessBackend
-    from deeptutor.tools.exec_tool import ExecTool
-
-    service, _paths = workspace_service
-    runtime = service.create_runtime_context(
-        capability="deep_question",
-        session_id="session",
-        turn_id="turn",
-    )
-    context = UnifiedContext(runtime=TurnRuntimeContext(workspace=runtime))
-    pipeline = QuestionPipeline.__new__(QuestionPipeline)
-    monkeypatch.setattr(
-        "deeptutor.services.workspace.get_content_workspace_service", lambda: service
-    )
-    backend = RestrictedSubprocessBackend()
-
-    class _DirectSandboxService:
-        async def run(self, request, *, user_id: str):
-            return await backend.exec(request)
-
-    monkeypatch.setattr(sandbox_package, "get_sandbox_service", lambda: _DirectSandboxService())
-    kwargs = pipeline._augment_tool_kwargs(
-        "exec",
-        {
-            "code": (
-                "from pathlib import Path\n"
-                "Path('private-source-ok.txt').write_text('ok', encoding='utf-8')\n"
-                "print('created')\n"
-            )
-        },
-        context,
-    )
-
-    result = await ExecTool().execute(**kwargs)
-
-    state_root = Path(kwargs["_sandbox_internal_root"])
-    assert result.success is True
-    assert (Path(runtime.output_dir) / "exec" / "private-source-ok.txt").read_text() == "ok"
-    assert next((state_root / "exec_calls").glob("python_*/main.py")).is_file()
-    assert str(state_root) not in result.content
-    assert str(state_root) not in result.metadata["command"]
-    assert result.metadata["artifacts"][0]["filename"] == "private-source-ok.txt"
-
-
 def test_internal_manifests_are_hidden_and_invalid_batch_writes_nothing(
     workspace_service,
 ) -> None:
@@ -432,6 +355,23 @@ async def test_universal_workspace_tools_share_one_binding(workspace_service) ->
 
 
 @pytest.mark.asyncio
+async def test_reading_part_of_a_file_says_where_to_go_on(workspace_service) -> None:
+    service, _paths = workspace_service
+    binding = service.current_binding(ensure_output=True)
+    (binding.root / "long.txt").write_text("abcdefgh", encoding="utf-8")
+
+    async def read(offset: int) -> str:
+        result = await WorkspaceReadTool().execute(
+            path="long.txt", offset=offset, limit=3, _workspace_id=binding.workspace_id
+        )
+        return result.content
+
+    assert await read(0) == "abc\n\n[The file goes on; read further with offset=3.]"
+    assert await read(3) == "def\n\n[The file goes on; read further with offset=6.]"
+    assert await read(6) == "gh"
+
+
+@pytest.mark.asyncio
 async def test_workspace_export_tool_pauses_without_writing(workspace_service) -> None:
     service, _paths = workspace_service
     binding = service.current_binding(ensure_output=True)
@@ -537,7 +477,7 @@ def test_workspace_id_cannot_be_reused_by_another_user(workspace_service) -> Non
     shared = paths.get_workspace_dir() / "shared"
     shared.mkdir(parents=True)
     admin_binding = service.set_workspace(shared)
-    user = CurrentUser(
+    user = stored_user(
         id="user-two",
         username="two",
         role="user",

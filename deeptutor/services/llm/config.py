@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 LLM Configuration
 =================
@@ -162,6 +163,11 @@ _SCOPED_LLM_CONFIG: ContextVar[LLMConfig | None] = ContextVar(
     "deeptutor_scoped_llm_config",
     default=None,
 )
+
+
+def scoped_llm_config() -> LLMConfig | None:
+    """The LLM config installed for the current async context, if any."""
+    return _SCOPED_LLM_CONFIG.get()
 
 
 def set_scoped_llm_config(config: LLMConfig | None) -> Token[LLMConfig | None]:

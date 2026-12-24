@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Setup loop capability — DeepTutor configuring its own install.
 
 A *plain* :class:`~deeptutor.capabilities.protocol.LoopExtension`, not a
@@ -99,9 +100,9 @@ class SetupCapability:
         return ""
 
 
-def _load_system_prompt(language: str) -> str:
-    lang = "zh" if str(language or "en").lower().startswith("zh") else "en"
-    prompt = resources.files(__package__).joinpath("prompts", lang, "system.md")
+def _load_system_prompt(language: str = "en") -> str:
+    _ = language
+    prompt = resources.files(__package__).joinpath("prompts", "en", "system.md")
     return prompt.read_text(encoding="utf-8").strip()
 
 

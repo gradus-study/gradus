@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """HTTP bridge for MarginNote 4 Add-on devices.
 
 The MN4 Add-on (JavaScript running inside MarginNote 4) calls these endpoints
@@ -58,6 +59,25 @@ def _device_db_path(kb_name: str) -> Path:
     check itself against.
     """
     return resolve_db_path(kb_name, path_service=PathService.get_instance())
+
+
+async def _require_device_management(request: Request) -> None:
+    """Refuse a caller who may only read the library the request names.
+
+    Paired devices belong to whoever maintains the library, so a student it is
+    assigned to neither pairs, lists nor revokes them. A name that is no
+    MarginNote library addresses the caller's own store.
+    """
+    from deeptutor.access.knowledge import aresolve_kb, aresolve_kb_metadata
+    from deeptutor.knowledge.kb_types import MARGINNOTE4_KB_TYPE
+
+    kb_name = _requested_kb(request)
+    metadata = await aresolve_kb_metadata(kb_name)
+    if (metadata or {}).get("type") == MARGINNOTE4_KB_TYPE:
+        await aresolve_kb(kb_name, require_write=True)
+
+
+_manage = [*_auth, Depends(_require_device_management)]
 
 
 def _store_for(request: Request) -> MarginNoteStore:
@@ -146,7 +166,7 @@ class DeviceInfo(BaseModel):
 # -- session-authenticated endpoints (DeepTutor user) -----------------------
 
 
-@router.post("/pair", response_model=PairResponse, dependencies=_auth)
+@router.post("/pair", response_model=PairResponse, dependencies=_manage)
 async def pair_device(body: PairRequest, request: Request) -> PairResponse:
     """Pair a new MN4 device. Requires a DeepTutor session.
 
@@ -174,7 +194,7 @@ async def pair_device(body: PairRequest, request: Request) -> PairResponse:
     )
 
 
-@router.get("/devices", response_model=list[DeviceInfo], dependencies=_auth)
+@router.get("/devices", response_model=list[DeviceInfo], dependencies=_manage)
 async def list_devices(request: Request) -> list[DeviceInfo]:
     """List all paired devices."""
     store = _store_for(request)
@@ -191,7 +211,7 @@ async def list_devices(request: Request) -> list[DeviceInfo]:
     ]
 
 
-@router.delete("/devices/{device_id}", dependencies=_auth)
+@router.delete("/devices/{device_id}", dependencies=_manage)
 async def revoke_device(device_id: str, request: Request) -> dict[str, str]:
     """Revoke a paired device."""
     store = _store_for(request)
@@ -200,7 +220,7 @@ async def revoke_device(device_id: str, request: Request) -> dict[str, str]:
     return {"status": "revoked", "device_id": device_id}
 
 
-@router.get("/status", dependencies=_auth)
+@router.get("/status", dependencies=_manage)
 async def status(request: Request) -> dict[str, Any]:
     """Health check and summary stats."""
     store = _store_for(request)

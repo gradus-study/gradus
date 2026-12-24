@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
@@ -7,6 +8,45 @@ from typing import Any
 import pytest
 
 from deeptutor.services.config.model_catalog import SERVICE_NAMES, ModelCatalogService
+
+
+def test_metadata_reads_do_not_create_or_repair_catalogs(tmp_path, caplog):
+    path = tmp_path / "model_catalog.json"
+    service = ModelCatalogService(path=path)
+    assert service.read_metadata() == {"services": {}}
+    assert not path.exists()
+    legacy = service.load()
+    before = path.read_bytes()
+    assert service.read_metadata() == legacy
+    assert path.read_bytes() == before
+    assert service.load() == legacy
+    path.write_text('{"services":{"llm":{"profiles":[null]}}}')
+    assert service.read_metadata() == {"services": {"llm": {"profiles": []}}}
+    assert "Skipping malformed model profile" in caplog.text
+    assert path.read_text() == '{"services":{"llm":{"profiles":[null]}}}'
+
+
+def test_metadata_skips_bad_profiles_without_discarding_valid_rows(tmp_path, caplog):
+    path = tmp_path / "catalog.json"
+    good = {"id": "good", "models": [{"id": "m"}]}
+    profiles = [None, {"id": "secret-fixture", "models": None}, good,
+                {"id": "bad", "models": [None]}]
+    content = json.dumps({"services": {"llm": {"profiles": profiles}}})
+    path.write_text(content)
+    assert ModelCatalogService(path=path).read_metadata() == {
+        "services": {"llm": {"profiles": [good]}},
+    }
+    assert len(caplog.records) == 3
+    assert "secret-fixture" not in caplog.text
+    assert path.read_text() == content
+
+
+@pytest.mark.parametrize("content", ["{invalid", "[]", "{}", '{"services":{"llm":null}}'])
+def test_metadata_rejects_unreadable_catalog_structure(tmp_path, content):
+    path = tmp_path / "catalog.json"
+    path.write_text(content)
+    with pytest.raises(ValueError):
+        ModelCatalogService(path=path).read_metadata()
 
 
 def test_load_creates_empty_catalog_without_dotenv_hydration(tmp_path: Path):
@@ -22,6 +62,39 @@ def test_load_creates_empty_catalog_without_dotenv_hydration(tmp_path: Path):
     assert catalog["services"]["llm"]["profiles"] == []
     assert catalog["services"]["embedding"]["profiles"] == []
     assert catalog["services"]["search"]["profiles"] == []
+
+
+def test_load_discards_retired_generation_services_from_saved_catalog(tmp_path: Path):
+    catalog_path = tmp_path / "model_catalog.json"
+    catalog_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "services": {
+                    "imagegen": {
+                        "active_profile_id": "image-profile",
+                        "active_model_id": "image-model",
+                        "profiles": [{"id": "image-profile", "models": [{"id": "image-model"}]}],
+                    },
+                    "videogen": {
+                        "active_profile_id": "video-profile",
+                        "active_model_id": "video-model",
+                        "profiles": [{"id": "video-profile", "models": [{"id": "video-model"}]}],
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    catalog = ModelCatalogService(path=catalog_path).load()
+
+    assert "imagegen" not in catalog["services"]
+    assert "videogen" not in catalog["services"]
+    assert set(catalog["services"]) == set(SERVICE_NAMES)
+    saved = json.loads(catalog_path.read_text(encoding="utf-8"))
+    assert "imagegen" not in saved["services"]
+    assert "videogen" not in saved["services"]
 
 
 def test_load_does_not_sync_existing_active_profiles_from_dotenv(tmp_path: Path):

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Deep Research capability — agentic-engine-based deep research.
 
 Thin shim that delegates to :class:`ResearchPipeline`. All orchestration
@@ -20,6 +21,7 @@ knob.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from deeptutor.agents.research.pipeline import ResearchPipeline, SubTopicItem
@@ -59,7 +61,8 @@ class DeepResearchCapability(TurnCapability):
                 for item in request_config.confirmed_outline
             ]
 
-        pipeline = ResearchPipeline(
+        pipeline = await asyncio.to_thread(
+            ResearchPipeline,
             language=context.language,
             runtime_config=runtime_config,
             kb_name=kb_name,

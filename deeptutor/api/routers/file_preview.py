@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Authenticated, same-origin Office document preview as a paginated PDF."""
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from deeptutor.services.office_preview import (
     OfficePreviewConversionFailed,
     OfficePreviewInvalid,
     OfficePreviewTimeout,
+    OfficePreviewTooLarge,
     OfficePreviewUnavailable,
     render_office_pdf,
 )
@@ -70,7 +72,6 @@ def _source_path(source: str, request: Request) -> tuple[Path, str, Path]:
     else:
         context = nullcontext()
     canonical_path = unquote(parsed.path)
-    _assert_surface("reading" if canonical_path.startswith("/api/knowledge-bases/") else "chat")
     try:
         with context:
             target, filename = _resolve_authorized_file(canonical_path, query)
@@ -81,11 +82,14 @@ def _source_path(source: str, request: Request) -> tuple[Path, str, Path]:
 
 def _resolve_authorized_file(path: str, query: dict[str, list[str]]) -> tuple[Path, str]:
     if match := re.fullmatch(r"/files/attachments/([^/]+)/([^/]+)/([^/]+)", path):
+        from deeptutor.services.session.attachments import attachments_open
         from deeptutor.services.storage import LocalDiskAttachmentStore, get_attachment_store
 
         store = get_attachment_store()
         if not isinstance(store, LocalDiskAttachmentStore):
             raise HTTPException(status_code=501, detail="Attachment backend not servable")
+        if not attachments_open(match.group(1)):
+            raise HTTPException(status_code=404, detail="Preview source not found")
         target = store.resolve_path(
             session_id=match.group(1), attachment_id=match.group(2), filename=match.group(3)
         )
@@ -93,33 +97,32 @@ def _resolve_authorized_file(path: str, query: dict[str, list[str]]) -> tuple[Pa
             raise HTTPException(status_code=404, detail="Preview source not found")
         return target, match.group(3)
 
+    if match := re.fullmatch(r"/files/uploads/([^/]+)/content", path):
+        from deeptutor.services.session.unsent_uploads import UnsentUploads
+
+        found = UnsentUploads.of_account().get(match.group(1))
+        if found is None:
+            raise HTTPException(status_code=404, detail="Preview source not found")
+        upload, target = found
+        return target, upload.filename
+
     if path.startswith("/files/outputs/"):
         from deeptutor.api.routers.outputs import (
             _request_path_service,
             _resolve_output,
-            _resolve_partner_output,
         )
 
         relative = path.removeprefix("/files/outputs/")
-        try:
-            target = _resolve_output(_request_path_service(), relative)
-        except HTTPException:
-            target = _resolve_partner_output(relative)
-            if target is None:
-                raise HTTPException(status_code=404, detail="Preview source not found")
+        target = _resolve_output(_request_path_service(), relative)
         return target, target.name
 
     if match := re.fullmatch(r"/files/workspace-items/([^/]+)/([^/]+)", path):
-        from deeptutor.api.routers.workspace import _resolve_partner_item
         from deeptutor.services.workspace import get_content_workspace_service
 
         try:
             target, item = get_content_workspace_service().resolve_published_item(*match.groups())
-        except WorkspaceError:
-            resolved = _resolve_partner_item(*match.groups())
-            if resolved is None:
-                raise HTTPException(status_code=404, detail="Preview source not found")
-            target, item = resolved
+        except WorkspaceError as exc:
+            raise HTTPException(status_code=404, detail="Preview source not found") from exc
         return target, item.filename
 
     if match := re.fullmatch(r"/api/knowledge-bases/([^/]+)/files/(.+)", path):
@@ -149,20 +152,13 @@ def _read_bounded(path: Path) -> bytes:
         raise HTTPException(status_code=404, detail="Preview source not found") from exc
 
 
-def _assert_surface(surface: str) -> None:
-    from deeptutor.multi_user.learning_access import assert_learning_surface
-
-    try:
-        assert_learning_surface(surface)
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-
 async def _pdf_response(data: bytes, filename: str, cache_dir: Path) -> Response:
     if Path(filename).suffix.lower() not in OFFICE_SUFFIXES:
         raise HTTPException(status_code=415, detail="Unsupported Office file type")
     try:
         pdf = await render_office_pdf(data, filename, cache_dir)
+    except OfficePreviewTooLarge as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
     except OfficePreviewInvalid as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except OfficePreviewUnavailable as exc:
@@ -186,7 +182,7 @@ async def _pdf_response(data: bytes, filename: str, cache_dir: Path) -> Response
 @router.get("/pdf")
 async def preview_office_source(source: str, request: Request) -> Response:
     """Render a file URL that this same authenticated user could open."""
-    path, filename, cache_dir = _source_path(source, request)
+    path, filename, cache_dir = await asyncio.to_thread(_source_path, source, request)
     data = await asyncio.to_thread(_read_bounded, path)
     return await _pdf_response(data, filename, cache_dir)
 
@@ -194,7 +190,6 @@ async def preview_office_source(source: str, request: Request) -> Response:
 @router.post("/pdf")
 async def preview_office_upload(file: UploadFile = File(...)) -> Response:
     """Render a bounded pending Blob/data attachment that has no file URL."""
-    _assert_surface("chat")
     filename = file.filename or ""
     if Path(filename).suffix.lower() not in OFFICE_SUFFIXES:
         raise HTTPException(status_code=415, detail="Unsupported Office file type")

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Server-owned admission data for tools whose execution lives in TypeScript."""
 
 from __future__ import annotations
@@ -16,8 +17,6 @@ def tool_runtime(pipeline: Any, context: Any, specs: list[dict]) -> dict[str, di
             "reason",
             "brainstorm",
             "read_source",
-            "read_memory",
-            "partner_read",
         }:
             continue
         defaults = pipeline._augment_tool_kwargs(name, {}, context)
@@ -29,11 +28,6 @@ def tool_runtime(pipeline: Any, context: Any, specs: list[dict]) -> dict[str, di
         )
         if set(defaults) - allowed or name in pipeline._capability_rebinding_tools(context):
             spec["native"] = False
-            continue
-        if name in {"read_memory", "partner_read"}:
-            from .native_memory import memory_roots
-
-            runtime[name] = {"memoryRoots": memory_roots(name)}
             continue
         if name == "read_source":
             index = defaults.get("source_index") or {}

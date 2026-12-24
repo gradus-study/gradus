@@ -1,7 +1,10 @@
+# Modified by the Gradus project, 2026.
 """Port used by the application layer for process-independent turn control."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any, Protocol, runtime_checkable
 
 from .types import BackgroundCommand, LeaderLease, TurnCommand, TurnLease
@@ -10,6 +13,10 @@ from .types import BackgroundCommand, LeaderLease, TurnCommand, TurnLease
 @runtime_checkable
 class RuntimeCoordinator(Protocol):
     mode: str
+
+    def lease_renewal(
+        self, lease: TurnLease | LeaderLease
+    ) -> AbstractContextManager[Callable[[], TurnLease | LeaderLease | None]]: ...
 
     async def acquire_turn(
         self, turn_id: str, session_id: str, owner_id: str

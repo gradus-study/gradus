@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Read-only provider connectivity and model discovery, without a model invocation."""
 
 from __future__ import annotations
@@ -65,10 +66,6 @@ def model_services(item: dict) -> list[str]:
     # Audio understanding does not establish a transcription endpoint.
     if kinds & {"ASR", "Realtime-ASR"} or item.get("type") in ("transcription", "speech-to-text"):
         detected.add("stt")
-    if "image" in outputs or "IG" in kinds:
-        detected.add("imagegen")
-    if "video" in outputs or "VG" in kinds:
-        detected.add("videogen")
     return sorted(detected)
 
 
@@ -81,8 +78,6 @@ def detect_capabilities(items: list) -> list[dict]:
         detected.update(services)
         if {"tts", "stt"} & set(services):
             detected.add("voice")
-        if {"imagegen", "videogen"} & set(services):
-            detected.add("generation")
     return [{"category": category, "evidence": "metadata"} for category in sorted(detected)]
 
 

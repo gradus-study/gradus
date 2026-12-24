@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 LLM Service Exceptions
 ======================
@@ -46,6 +47,7 @@ class LLMReasoningBudgetExhausted(LLMProviderError):
 
     error_code = "reasoning_budget_exhausted"
     retryable = True
+    public_text = property(str)
 
     def __init__(self, message: str, *, diagnostics: dict[str, object] | None = None):
         super().__init__(message)
@@ -166,6 +168,10 @@ class ProviderContextWindowError(LLMAPIError):
     pass
 
 
+class ProviderContentFilteredError(LLMAPIError):
+    """The provider's moderation refused the content of the request or the answer."""
+
+
 __all__ = [
     "LLMError",
     "LLMConfigError",
@@ -181,4 +187,5 @@ __all__ = [
     "LLMParseError",
     "ProviderQuotaExceededError",
     "ProviderContextWindowError",
+    "ProviderContentFilteredError",
 ]

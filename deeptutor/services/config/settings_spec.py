@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Machine-readable description of what a DeepTutor install can be told to be.
 
 Every knob the setup capability is allowed to change is one :class:`SettingSpec`
@@ -53,7 +54,10 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+import logging
 from typing import Any, Literal
+
+logger = logging.getLogger(__name__)
 
 Scope = Literal["personal", "global"]
 Effect = Literal["instant", "restart", "reindex"]
@@ -128,14 +132,7 @@ class SettingSpec:
 _LANGUAGE_CHOICES: tuple[tuple[str, str, str], ...] = (
     ("en", "English", "Interface and replies in English."),
     ("zh", "简体中文", "Interface and replies in Simplified Chinese."),
-    ("fr", "Français", "Interface and replies in French."),
-    ("de", "Deutsch", "Interface and replies in German."),
-    ("uk", "Українська", "Interface and replies in Ukrainian."),
-    ("pl", "Polski", "Interface and replies in Polish."),
-    ("pt", "Português", "Interface and replies in Portuguese."),
-    ("vi", "Tiếng Việt", "Interface and replies in Vietnamese."),
     ("ja", "日本語", "Interface and replies in Japanese."),
-    ("tr", "Türkçe", "Interface and replies in Turkish."),
 )
 
 _RESPONSE_LANGUAGE_CHOICES: tuple[tuple[str, str, str], ...] = (
@@ -263,22 +260,14 @@ def _write_parsing_engine(value: str) -> None:
 
 
 def _parsing_engine_choices() -> tuple[SettingChoice, ...]:
-    """Engine options, with availability answered by the engine registry itself.
-
-    ``list_engines`` reports whether each engine's package actually imports, so
-    an engine that merely *could* be installed still appears — the setup agent
-    turns an unavailable choice into an install offer instead of pretending the
-    engine does not exist.
-    """
+    """Describe selectable engines from the parser registry."""
     from deeptutor.modules.catalog import module_enabled
 
     if not module_enabled("parsing"):
         return ()
-    from deeptutor.services.parsing.engines._install import installable_engines
     from deeptutor.services.parsing.engines.factory import list_engines
 
     active = _read_parsing_engine()
-    installable = installable_engines()
     out: list[SettingChoice] = []
     for engine in list_engines():
         engine_id = str(engine.get("id") or "")
@@ -287,10 +276,7 @@ def _parsing_engine_choices() -> tuple[SettingChoice, ...]:
         available = bool(engine.get("available"))
         description = str(engine.get("description") or "")
         if not available:
-            description = (
-                f"{description} Not installed yet"
-                f"{'; can be installed in one step.' if engine_id in installable else '.'}"
-            ).strip()
+            description = f"{description} Not installed yet.".strip()
         out.append(
             SettingChoice(
                 value=engine_id,
@@ -307,7 +293,7 @@ def _validate_parsing_engine(value: str) -> str | None:
     from deeptutor.modules.catalog import module_enabled
 
     if not module_enabled("parsing"):
-        return "Install the parsing module first: deeptutor module install parsing"
+        return "Ask your Gradus administrator to install and enable the parsing module."
     from deeptutor.services.parsing.engines.factory import is_engine_available
 
     if is_engine_available(value):
@@ -568,11 +554,7 @@ async def _probe_llm(value: str) -> ProbeResult:
     except (TimeoutError, asyncio.TimeoutError):
         return _timed_out(started)
     except Exception as exc:  # noqa: BLE001 - any failure means "do not commit"
-        return ProbeResult(
-            ok=False,
-            detail=_redact(str(exc))[:300],
-            elapsed_ms=int((time.monotonic() - started) * 1000),
-        )
+        return _probe_failure(exc, started)
     # An empty completion is deliberately accepted: the probe verifies that the
     # endpoint and credentials work, not that the model is talkative. A
     # reasoning model can legitimately spend the whole 64-token budget thinking.
@@ -624,25 +606,19 @@ async def _probe_embedding(value: str) -> ProbeResult:
     except (TimeoutError, asyncio.TimeoutError):
         return _timed_out(started)
     except Exception as exc:  # noqa: BLE001 - any failure means "do not commit"
-        return ProbeResult(
-            ok=False,
-            detail=_redact(str(exc))[:300],
-            elapsed_ms=int((time.monotonic() - started) * 1000),
-        )
+        return _probe_failure(exc, started)
     return ProbeResult(ok=True, elapsed_ms=int((time.monotonic() - started) * 1000))
 
 
-def _redact(text: str) -> str:
-    """Strip anything that looks like a bearer token out of an error string.
+def _probe_failure(exc: Exception, started: float) -> ProbeResult:
+    """The kind of failure: the provider's own text can name addresses and keys."""
+    import time
 
-    Provider errors often echo the request headers back. The setup agent puts
-    probe failures in front of the model verbatim so it can explain them, so
-    this is the boundary where a leaked key would enter the context.
-    """
-    import re
+    from deeptutor.services.public_errors import error_text
 
-    redacted = re.sub(r"(sk-|Bearer\s+)[A-Za-z0-9_\-]{8,}", r"\1***", text)
-    return re.sub(r"[A-Za-z0-9_\-]{32,}", "***", redacted)
+    detail = error_text(exc)
+    logger.warning("Setting probe failed: %s, shown as %r", type(exc).__name__, detail)
+    return ProbeResult(ok=False, detail=detail, elapsed_ms=int((time.monotonic() - started) * 1000))
 
 
 def _catalog_specs() -> list[SettingSpec]:

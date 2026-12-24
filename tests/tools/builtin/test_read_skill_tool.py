@@ -1,7 +1,7 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -21,11 +21,7 @@ def _write_skill(root: Path, name: str) -> None:
 def _use_service(monkeypatch: pytest.MonkeyPatch, service: SkillService) -> None:
     monkeypatch.setattr("deeptutor.services.skill.get_skill_service", lambda: service)
     monkeypatch.setattr(
-        "deeptutor.multi_user.context.get_current_user",
-        lambda: SimpleNamespace(id="u_test", is_admin=False),
-    )
-    monkeypatch.setattr(
-        "deeptutor.multi_user.skill_access.assigned_skill_ids",
+        "deeptutor.access.skills.assigned_skill_ids",
         lambda _user_id: set(),
     )
 

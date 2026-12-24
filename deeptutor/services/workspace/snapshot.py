@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Allowlisted, non-authoritative configuration snapshots for the system workspace.
 
 Never copy configuration files wholesale. Runtime secrets and credential
@@ -84,7 +85,6 @@ def build_snapshot(settings: Path, *, mcp_paths: list[Path] | None = None) -> di
     system = _pick(
         _read(settings / "system.json"),
         (
-            "capability_routing_enabled",
             "chat_response_timeout_seconds",
             "max_upload_size_mb",
             "document_parsing_provider",

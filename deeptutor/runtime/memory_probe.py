@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Resident-memory snapshot of the running DeepTutor process tree.
 
 The counterpart to :mod:`deeptutor.runtime.memory_reclaim`: that module *acts*
@@ -7,13 +8,9 @@ settings status strip can show what the app actually costs.
 Two things make "how much memory does DeepTutor use" more than one ``getrusage``
 call:
 
-* The backend is only one of the processes. ``deeptutor.runtime.launcher``
-  spawns the Next.js frontend as a *sibling* (see ``_spawn``), and capabilities
-  spawn sandboxes and subagent CLIs below it. Answering honestly means walking
-  the supervisor's process tree, which is why the launcher stamps its own pid
-  into :data:`SUPERVISOR_PID_ENV` — without that anchor a bare
-  ``uvicorn deeptutor.api.main:app`` run would climb into the developer's shell
-  and count unrelated jobs.
+* A deployment may set :data:`SUPERVISOR_PID_ENV` to include the web
+  server and other supervised processes. Without that anchor, only the backend
+  and its children are counted, avoiding unrelated jobs in the operator's shell.
 * Inside a container the host's total RAM is the wrong denominator. cgroup's
   own accounting is what the OOM killer reads, so it wins when present.
 
@@ -30,7 +27,7 @@ from pathlib import Path
 import sys
 from typing import Any
 
-# Stamped by the launcher onto every child's environment so the backend can
+# Set by the deployment supervisor onto every child's environment so the backend can
 # find the root of the DeepTutor process tree it belongs to.
 SUPERVISOR_PID_ENV = "DEEPTUTOR_SUPERVISOR_PID"
 
@@ -96,7 +93,7 @@ def _read_int(path: Path) -> int | None:
 
 
 def _supervisor_pid(pid_exists: Any) -> int | None:
-    """Resolve the launcher's pid from the environment, if it is still alive."""
+    """Resolve the supervisor's pid from the environment, if it is still alive."""
     raw = os.environ.get(SUPERVISOR_PID_ENV, "").strip()
     if not raw.isdigit():
         return None
@@ -127,8 +124,6 @@ def _classify(pid: int, name: str, cmdline: str, root_pid: int | None = None) ->
         return "web"
     if "uvicorn" in lowered or "deeptutor.api" in lowered:
         return "backend"
-    if "pocketbase" in lowered:
-        return "pocketbase"
     if "sandbox" in lowered:
         return "sandbox"
     return (name or "process").split(os.sep)[-1][:32] or "process"

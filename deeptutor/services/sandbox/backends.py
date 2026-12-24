@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Sandbox backends: one class per isolation mechanism.
 
@@ -19,6 +20,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import suppress
 import locale
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -32,6 +34,8 @@ from deeptutor.services.sandbox.spec import (
     ExecResult,
     IsolationLevel,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class SandboxBackend:
@@ -117,7 +121,9 @@ class RunnerSidecarBackend(SandboxBackend):
                 resp.raise_for_status()
                 data = resp.json()
         except httpx.HTTPError as exc:
-            return ExecResult(error=f"runner unavailable: {type(exc).__name__}: {exc}")
+            # The text of these names the runner's address.
+            logger.warning("sandbox runner request failed: %s", type(exc).__name__)
+            return ExecResult(error=f"runner unavailable: {type(exc).__name__}")
         return ExecResult(
             stdout=str(data.get("stdout", "")),
             stderr=str(data.get("stderr", "")),
@@ -393,7 +399,13 @@ class RestrictedSubprocessBackend(SandboxBackend):
                     start_new_session=sys.platform != "win32",
                 )
         except Exception as exc:
-            return ExecResult(error=f"{type(exc).__name__}: {exc}")
+            # The text of an OSError names a path on the server.
+            logger.warning("sandbox process could not start: %s", type(exc).__name__)
+            reason = getattr(exc, "strerror", None)
+            return ExecResult(
+                error=f"the process could not start: {type(exc).__name__}"
+                + (f": {reason}" if reason else "")
+            )
         return await _communicate(
             process,
             request.limits.timeout_s,

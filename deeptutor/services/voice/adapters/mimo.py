@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """MiMo preset speech through chat completions, with base64 audio output.
 
 Protocol: https://mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/speech-synthesis-v2.5
@@ -11,7 +12,12 @@ import binascii
 import httpx
 
 from deeptutor.services.voice.adapters.openai_compat import _join_api_path, _raise_for_provider
-from deeptutor.services.voice.base import BaseTTSAdapter, VoiceProviderError, build_auth_headers
+from deeptutor.services.voice.base import (
+    BaseTTSAdapter,
+    VoiceProviderError,
+    VoiceSetupError,
+    build_auth_headers,
+)
 from deeptutor.services.voice.config import TTSConfig
 
 
@@ -21,14 +27,14 @@ class MiMoTTSAdapter(BaseTTSAdapter):
     async def synthesize(self, text: str, config: TTSConfig) -> tuple[bytes, str]:
         """Return decoded WAV or 24 kHz mono PCM16 audio."""
         if config.model != "mimo-v2.5-tts":
-            raise VoiceProviderError("The MiMo preset speech adapter requires mimo-v2.5-tts.")
+            raise VoiceSetupError("The MiMo preset speech adapter requires mimo-v2.5-tts.")
         audio_format = (config.response_format or "wav").strip().lower()
         if audio_format == "pcm":
             audio_format = "pcm16"
         if audio_format not in {"wav", "pcm16"}:
-            raise VoiceProviderError("MiMo TTS supports WAV or PCM16 in this adapter.")
+            raise VoiceSetupError("MiMo TTS supports WAV or PCM16 in this adapter.")
         if config.speed is not None:
-            raise VoiceProviderError("Use MiMo voice instructions to control speech speed.")
+            raise VoiceSetupError("Use MiMo voice instructions to control speech speed.")
         messages = []
         if config.instructions:
             messages.append({"role": "user", "content": config.instructions})

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Obsidian tools — the seam between the chat loop and a connected vault.
 
 Nine tools auto-mounted only when an Obsidian vault is the selected KB (via
@@ -9,7 +10,10 @@ set a property). Every tool is a thin wrapper over the pure
 
 The vault root is injected server-side as ``_vault_path`` by the capability's
 ``augment_kwargs`` (resolved from the selected KB's ``vault_path``); the model
-never supplies or sees it, so it cannot read or write outside the vault.
+never supplies or sees it, so it cannot read or write outside the vault. The
+selected reference arrives the same way as ``_vault_ref``; the three write tools
+require write access to that library, which a student it is only assigned to
+does not have.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from typing import Any
 
 from deeptutor.capabilities.obsidian import vault as vault_ops
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
+from deeptutor.services.public_errors import failed_tool_result
 
 logger = logging.getLogger(__name__)
 
@@ -81,25 +86,49 @@ def _err(message: str) -> ToolResult:
     return ToolResult(content=message, success=False)
 
 
+async def _may_write(kwargs: dict[str, Any]) -> bool:
+    from deeptutor.access.knowledge import aresolve_kb
+    from deeptutor.core.errors import AccessError
+
+    ref = str(kwargs.get("_vault_ref") or "").strip()
+    if not ref:
+        return False
+    try:
+        await aresolve_kb(ref, require_write=True)
+    except AccessError:
+        return False
+    return True
+
+
 class _ObsidianTool(BaseTool):
     """Shared vault-root resolution + uniform error handling for Obsidian tools."""
+
+    writes = False
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         root = _vault_root(kwargs)
         if root is None:
             return _no_vault_result()
         try:
+            if self.writes and not await _may_write(kwargs):
+                return _err("This vault is read-only for the current user; nothing was written.")
             return await self._run(root, kwargs)
         except vault_ops.VaultError as exc:
             return _err(str(exc))
         except Exception as exc:
             # A tool failure the model cannot see is one it cannot route around:
             # an opaque "unknown error" sent it inventing workarounds for a
-            # cause it had no information about. Name the cause for the model
-            # and keep the traceback for the operator.
+            # cause it had no information about. Name the cause for the model;
+            # an OSError's own text would name the server's path of the vault.
             name = self.get_definition().name
-            logger.exception("Obsidian tool %s failed", name)
-            return _err(f"{name} failed: {type(exc).__name__}: {exc}")
+            reason = getattr(exc, "strerror", None)
+            return failed_tool_result(
+                exc,
+                "tool.library_failed",
+                tool=name,
+                content=f"{name} failed: {type(exc).__name__}: {reason}" if reason else "",
+                library="Obsidian",
+            )
 
     async def _run(self, root: Path, kwargs: dict[str, Any]) -> ToolResult:  # pragma: no cover
         raise NotImplementedError
@@ -274,6 +303,8 @@ class ObsidianTagsTool(_ObsidianTool):
 class ObsidianCreateNoteTool(_ObsidianTool):
     """Create a new note (never overwrites)."""
 
+    writes = True
+
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
             name="obsidian_create_note",
@@ -323,6 +354,8 @@ class ObsidianCreateNoteTool(_ObsidianTool):
 class ObsidianAppendTool(_ObsidianTool):
     """Append to an existing note."""
 
+    writes = True
+
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(
             name="obsidian_append",
@@ -346,6 +379,8 @@ class ObsidianAppendTool(_ObsidianTool):
 
 class ObsidianSetPropertyTool(_ObsidianTool):
     """Set a frontmatter property on an existing note."""
+
+    writes = True
 
     def get_definition(self) -> ToolDefinition:
         return ToolDefinition(

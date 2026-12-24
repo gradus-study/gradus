@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Chat Orchestrator
 =================
@@ -24,6 +25,7 @@ from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.runtime.stream_bus import StreamBus, register_bus, unregister_bus
 from deeptutor.services.prompt.lookup import prompt_text
 from deeptutor.services.prompt.manager import get_prompt_manager
+from deeptutor.services.public_errors import error_text
 
 logger = logging.getLogger(__name__)
 
@@ -72,16 +74,16 @@ class ChatOrchestrator:
             context.session_id = str(uuid.uuid4())
 
         try:
+            from deeptutor.runtime.unsupported_options import validate_supported_options
+
+            validate_supported_options(vars(context.runtime))
+            validate_supported_options(context.config_overrides)
+            validate_supported_options(context.metadata)
             if context.knowledge_bases:
                 from deeptutor.modules.catalog import require_module
 
                 require_module("knowledge")
-                from deeptutor.services.rag.pipelines.pageindex import (
-                    validate_pageindex_oss_selection,
-                )
-
-                validate_pageindex_oss_selection(context.knowledge_bases)
-        except ValueError as exc:
+        except (ValueError, RuntimeError) as exc:
             bus = StreamBus()
             await bus.error(
                 str(exc),
@@ -102,7 +104,7 @@ class ChatOrchestrator:
 
         capability: TurnCapability | None
         if context.runtime.answer_by:
-            # The turn belongs to someone else: a partner or a connected agent
+            # The turn belongs to a connected agent, which
             # answers in place of the selected mode. Not a registry entry —
             # it is never a mode a learner picks, only who replies.
             from deeptutor.capabilities.handoff import HandoffCapability
@@ -166,13 +168,24 @@ class ChatOrchestrator:
             terminal_error_metadata: dict[str, Any] = {}
             try:
                 await capability.run(context, bus)
+                if context.runtime.academic_request:
+                    # Same stream, usage and terminal event: for the student it is one answer.
+                    from deeptutor.capabilities.academic.capability import (
+                        AcademicAffairsCapability,
+                    )
+
+                    source, turn_usage.source = turn_usage.source, "academic"
+                    try:
+                        await AcademicAffairsCapability().run(context, bus)
+                    finally:
+                        turn_usage.source = source
                 if bus.result_completion is False:
                     status = "failed"
                     terminal_error_metadata = {
                         "error_code": "capability_incomplete",
                         "retryable": True,
                     }
-                    prompts = get_prompt_manager().load_prompts(
+                    prompts = get_prompt_manager().load_ui_strings(
                         "capabilities", "turn_status", language=context.language
                     )
                     await bus.error(
@@ -186,7 +199,14 @@ class ChatOrchestrator:
                     )
             except Exception as exc:
                 status = "failed"
-                logger.error("Capability %s failed: %s", cap_name, exc, exc_info=True)
+                shown_error = error_text(exc, language=context.language)
+                logger.error(
+                    "Capability %s failed, shown as %r: %s",
+                    cap_name,
+                    shown_error,
+                    exc,
+                    exc_info=True,
+                )
                 error_metadata: dict[str, Any] = {
                     "turn_terminal": True,
                     "status": status,
@@ -195,6 +215,8 @@ class ChatOrchestrator:
                 if isinstance(error_code, str) and error_code:
                     error_metadata["error_code"] = error_code
                 retryable = getattr(exc, "retryable", None)
+                if retryable is None and context.runtime.academic_request:
+                    retryable = True  # A retry starts with teaching again.
                 if isinstance(retryable, bool):
                     error_metadata["retryable"] = retryable
                 partial_response = getattr(exc, "partial_response", None)
@@ -206,7 +228,7 @@ class ChatOrchestrator:
                     if key in error_metadata
                 }
                 await bus.error(
-                    str(exc),
+                    shown_error,
                     source=cap_name,
                     metadata=error_metadata,
                 )

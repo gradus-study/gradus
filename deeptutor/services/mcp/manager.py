@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 MCP connection manager
 ======================
@@ -36,16 +37,18 @@ import hashlib
 import logging
 import re
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolResult
+from deeptutor.logging.redaction import redact_text, redact_urls
+from deeptutor.services.i18n import t
 from deeptutor.services.mcp.config import (
     MCPConfig,
     MCPServerConfig,
     load_mcp_config,
 )
+from deeptutor.services.public_errors import failed_tool_result
 
 logger = logging.getLogger(__name__)
 
@@ -80,9 +83,42 @@ class ConnectionLost(RuntimeError):
     """A server's connection task ended while one of its tools was in flight."""
 
 
-def _connection_lost_result(server_name: str, exc: BaseException) -> str:
-    """What the model is told when the transport died under its tool call."""
-    return f"(MCP server {server_name!r} connection failed during the call: {exc})"
+class MCPToolError(RuntimeError):
+    """The server answered that the tool failed; the text is the server's own."""
+
+
+def _failed_call(server_name: str, key: str, content: str) -> ToolResult:
+    """``content`` for the model, the sentence ``key`` for the learner."""
+    shown = t(key, server=server_name)
+    logger.warning("MCP server %r: %s", server_name, key)
+    return ToolResult(
+        content=redact_text(redact_urls(content)),
+        success=False,
+        public_result={"content": shown},
+    )
+
+
+def _reported_failure(server_name: str, tool_name: str, exc: MCPToolError) -> ToolResult:
+    result = failed_tool_result(
+        exc,
+        "mcp.call_failed",
+        tool=wrapped_tool_name(server_name, tool_name),
+        content=str(exc),
+        server=server_name,
+    )
+    # Its credentials are out by now. The dispatcher would take the rest of each
+    # URL's query too, which may tell the model what to change.
+    result.keep_content = True
+    return result
+
+
+def _connection_lost_result(server_name: str, exc: BaseException) -> ToolResult:
+    """The result of a call whose transport died under it."""
+    return _failed_call(
+        server_name,
+        "mcp.connection_lost",
+        f"(MCP server {server_name!r} connection failed during the call: {exc})",
+    )
 
 
 # The literal prefix of ``secrets.SECRET_REFERENCE_RE``. Kept as a plain string
@@ -156,7 +192,7 @@ class MCPToolAdapter(BaseTool):
         # notifications during a long call, and that is the only thing a reader
         # has to look at while a five-minute render or crawl is running.
         event_sink = kwargs.pop("event_sink", None)
-        text = await self._manager.call_tool(
+        result = await self._manager.call_tool(
             self._owner,
             self._server_name,
             self._original_name,
@@ -164,13 +200,13 @@ class MCPToolAdapter(BaseTool):
             timeout=self._tool_timeout,
             on_progress=_progress_reporter(event_sink, self._server_name) if event_sink else None,
         )
-        return ToolResult(
-            content=text,
-            metadata={
-                "mcp_server": self._server_name,
-                "mcp_tool": self._original_name,
-            },
-        )
+        result.metadata = {
+            "mcp_server": self._server_name,
+            "mcp_tool": self._original_name,
+        }
+        if result.public_result is not None:
+            result.public_result["metadata"] = dict(result.metadata)
+        return result
 
 
 def _progress_reporter(event_sink: Any, server_name: str) -> "ProgressCallback":
@@ -420,6 +456,12 @@ class MCPConnectionManager:
                 out.extend(conn.adapters)
         return out
 
+    def tool_metadata_candidates(self, owner: str = SHARED_OWNER) -> tuple[str, ...]:
+        """Snapshot discovered names without starting connections or reading grants."""
+        if not self._started:
+            return ()
+        return tuple(adapter.get_definition().name for adapter in self.adapters_for(owner))
+
     async def call_tool(
         self,
         owner: str,
@@ -429,24 +471,37 @@ class MCPConnectionManager:
         *,
         timeout: int,
         on_progress: "ProgressCallback | None" = None,
-    ) -> str:
+    ) -> ToolResult:
         """Invoke a tool on a connected server; one retry on transient errors."""
         conn = self._connections.get((owner, server_name))
         if conn is None or conn.session is None or conn.status != "connected":
-            return f"(MCP server {server_name!r} is not connected)"
+            return _failed_call(
+                server_name,
+                "mcp.not_connected",
+                f"(MCP server {server_name!r} is not connected)",
+            )
         if not conn.config.tool_allowed(tool_name, wrapped_tool_name(server_name, tool_name)):
-            return "(MCP tool is no longer enabled; no tool was invoked)"
+            return _failed_call(
+                server_name,
+                "mcp.call_disabled",
+                "(MCP tool is no longer enabled; no tool was invoked)",
+            )
         if owner != SHARED_OWNER and conn.config.allow_private_network:
             from deeptutor.services.mcp.network import approved_private_origin
 
             if approved_private_origin(conn.config.url) is None:
-                return "(Private-network MCP origin approval was revoked; no tool was invoked)"
+                return _failed_call(
+                    server_name,
+                    "mcp.call_disabled",
+                    "(Private-network MCP origin approval was revoked; no tool was invoked)",
+                )
         try:
-            return await self._call_watching_connection(
-                conn, tool_name, arguments, timeout, on_progress
+            return ToolResult(
+                content=await self._call_watching_connection(
+                    conn, tool_name, arguments, timeout, on_progress
+                )
             )
         except ConnectionLost as exc:
-            logger.warning("MCP tool %s/%s lost its connection: %s", server_name, tool_name, exc)
             return _connection_lost_result(server_name, exc)
         except _TRANSIENT_ERRORS:
             logger.warning(
@@ -458,25 +513,46 @@ class MCPConnectionManager:
                 # Watched like the first attempt. A retry is if anything *more*
                 # likely to meet a dead transport, which is exactly the failure
                 # this reports as itself rather than as a timeout.
-                return await self._call_watching_connection(
-                    conn, tool_name, arguments, timeout, on_progress
+                return ToolResult(
+                    content=await self._call_watching_connection(
+                        conn, tool_name, arguments, timeout, on_progress
+                    )
                 )
             except ConnectionLost as exc:
                 return _connection_lost_result(server_name, exc)
+            except MCPToolError as exc:
+                return _reported_failure(server_name, tool_name, exc)
             except Exception as exc:
-                return f"(MCP tool call failed after retry: {type(exc).__name__})"
+                return failed_tool_result(
+                    exc,
+                    "mcp.call_failed",
+                    tool=wrapped_tool_name(server_name, tool_name),
+                    content=f"(MCP tool call failed after retry: {type(exc).__name__})",
+                    server=server_name,
+                )
+        except MCPToolError as exc:
+            return _reported_failure(server_name, tool_name, exc)
         except asyncio.TimeoutError:
-            return f"(MCP tool call timed out after {timeout}s)"
+            return _failed_call(
+                server_name,
+                "mcp.call_timeout",
+                f"(MCP tool call timed out after {timeout}s)",
+            )
         except asyncio.CancelledError:
             # The MCP SDK's anyio scopes can leak CancelledError on internal
             # failures; re-raise only when our own task was cancelled.
             task = asyncio.current_task()
             if task is not None and task.cancelling() > 0:
                 raise
-            return "(MCP tool call was cancelled)"
+            return _failed_call(server_name, "mcp.call_cancelled", "(MCP tool call was cancelled)")
         except Exception as exc:
-            logger.exception("MCP tool %s/%s failed", server_name, tool_name)
-            return f"(MCP tool call failed: {type(exc).__name__}: {exc})"
+            return failed_tool_result(
+                exc,
+                "mcp.call_failed",
+                tool=wrapped_tool_name(server_name, tool_name),
+                content=f"(MCP tool call failed: {describe_connect_failure(exc)})",
+                server=server_name,
+            )
 
     async def _call_watching_connection(
         self,
@@ -570,7 +646,12 @@ class MCPConnectionManager:
                 parts.append("[MCP image omitted]")
             else:
                 parts.append(str(block))
-        return "\n".join(parts) or "(no output)"
+        text = "\n".join(parts)
+        if getattr(result, "isError", False):
+            if not any(isinstance(b, types.TextContent) and b.text.strip() for b in result.content):
+                text = f"The tool reported a failure without saying why. {text}".rstrip()
+            raise MCPToolError(text)
+        return text or "(no output)"
 
     # ── connection internals ───────────────────────────────────────────
 
@@ -790,7 +871,9 @@ class MCPConnectionManager:
 
         from deeptutor.services.mcp.network import (
             approved_private_origin,
+            checked_transport,
             mcp_origin,
+            request_guard,
             validate_mcp_url_async,
         )
 
@@ -808,30 +891,17 @@ class MCPConnectionManager:
         if not ok:
             raise ValueError(error)
 
-        async def network_guard(request):
-            # Revalidate every request/redirect and recheck revocable admin trust.
-            current_origin = (
-                (approved_private_origin(cfg.url) if self_service else mcp_origin(cfg.url))
-                if cfg.allow_private_network
-                else None
-            )
-            if self_service and cfg.allow_private_network and current_origin is None:
-                raise ValueError("Private-network MCP origin approval was revoked")
-            allowed, detail = await validate_mcp_url_async(
-                str(request.url),
-                strict=(
-                    self_service
-                    or (
-                        cfg.allow_private_network
-                        and mcp_origin(str(request.url)) != mcp_origin(cfg.url)
-                    )
-                ),
-                trusted_origin=current_origin,
-            )
-            if not allowed:
-                raise ValueError(detail)
-
+        network_guard = request_guard(
+            cfg.url,
+            self_service=self_service,
+            allow_private_network=cfg.allow_private_network,
+        )
         follow_redirects = not self_service
+
+        def http_transport() -> httpx.AsyncHTTPTransport | None:
+            if not self_service:
+                return None
+            return checked_transport(cfg.url, allow_private_network=cfg.allow_private_network)
 
         # OAuth, when the server declares it. Non-interactive here on purpose:
         # this runs from a connection task with nobody in front of it, so it uses
@@ -861,6 +931,7 @@ class MCPConnectionManager:
                     headers=merged or None,
                     follow_redirects=follow_redirects,
                     event_hooks={"request": [network_guard]},
+                    transport=http_transport(),
                     timeout=timeout,
                     # The transport supplies its own auth for some flows; ours
                     # wins when the server is OAuth-backed.
@@ -879,6 +950,7 @@ class MCPConnectionManager:
                     headers=cfg.headers or None,
                     follow_redirects=follow_redirects,
                     event_hooks={"request": [network_guard]},
+                    transport=http_transport(),
                     timeout=httpx.Timeout(60.0, connect=10.0),
                     auth=oauth_auth,
                 )
@@ -990,44 +1062,13 @@ def describe_connect_failure(exc: BaseException) -> str:
     """
     leaves = _exception_leaves(exc)
     if not leaves:
-        return _redact_urls(f"{type(exc).__name__}: {exc}")
+        return redact_urls(f"{type(exc).__name__}: {exc}")
     seen: list[str] = []
     for leaf in leaves:
-        text = _redact_urls(f"{type(leaf).__name__}: {leaf}".strip().rstrip(":").strip())
+        text = redact_urls(f"{type(leaf).__name__}: {leaf}".strip().rstrip(":").strip())
         if text not in seen:
             seen.append(text)
     return "; ".join(seen[:3])
-
-
-# httpx names the full request URL in its error messages ("Client error '403
-# Forbidden' for url '<url>'"). A catalog server may carry its credential in a
-# query parameter or in userinfo (``CredentialTarget`` includes "url_param";
-# several curated servers use it), and this string is shown in settings *and*,
-# since a dead transport is now reported as itself, returned to the model as a
-# tool result. Strip both before it travels.
-_URL_IN_TEXT_RE = re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s'\"<>]+", re.IGNORECASE)
-
-
-def _redact_urls(text: str) -> str:
-    def _redact(match: re.Match[str]) -> str:
-        url = match.group(0)
-        trailing = ""
-        # Punctuation the message put after the URL, not part of it.
-        while url and url[-1] in ").,;:":
-            url, trailing = url[:-1], url[-1] + trailing
-        try:
-            parts = urlsplit(url)
-        except ValueError:
-            return match.group(0)
-        netloc = parts.hostname or ""
-        if parts.port:
-            netloc = f"{netloc}:{parts.port}"
-        if parts.username:
-            netloc = f"***@{netloc}"
-        query = "***" if parts.query else ""
-        return urlunsplit((parts.scheme, netloc, parts.path, query, "")) + trailing
-
-    return _URL_IN_TEXT_RE.sub(_redact, text)
 
 
 def _needs_authorization(exc: BaseException) -> bool:

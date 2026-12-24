@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """DeepTutor logging bootstrap."""
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from deeptutor.utils.secret_files import ensure_private_directory, ensure_privat
 from .config import LoggingConfig, load_logging_config
 from .formatters import ConsoleFormatter, ContextFilter, JsonlFormatter
 from .loguru_bridge import install_loguru_bridge
+from .redaction import install_oidc_log_redaction
 
 _CONFIGURED = False
 _MANAGED_ATTR = "_deeptutor_managed"
@@ -42,6 +44,8 @@ def configure_logging(
 ) -> LoggingConfig:
     """Configure stdlib logging once for the whole process."""
     global _CONFIGURED
+
+    install_oidc_log_redaction()
 
     config = load_logging_config()
     root = logging.getLogger()

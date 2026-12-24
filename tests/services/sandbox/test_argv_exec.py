@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Running a command as an argument vector rather than as a shell string.
 
 A CLI app's arguments come from the model, so the program is fixed and the
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+import shutil
 
 import pytest
 
@@ -157,10 +159,13 @@ def test_the_shell_fallback_is_quoted_well_enough_to_be_equivalent(argument: str
 
 def test_the_runner_prefers_argv_over_the_shell_string() -> None:
     """Sent both, it must run the vector — that is what makes the arguments data."""
+    echo = shutil.which("echo")
+    if echo is None:
+        pytest.skip("echo executable is not available")
     result = runner_server.execute(
         {
-            "command": "/bin/echo shell-form",
-            "argv": ["/bin/echo", "argv-form"],
+            "command": shlex.join([echo, "shell-form"]),
+            "argv": [echo, "argv-form"],
             "limits": {"timeout_s": 10},
         }
     )
@@ -174,10 +179,13 @@ def test_the_runner_runs_the_shell_string_when_no_argv_is_sent() -> None:
 
 
 def test_the_runner_does_not_expand_a_hostile_argv_element() -> None:
+    echo = shutil.which("echo")
+    if echo is None:
+        pytest.skip("echo executable is not available")
     result = runner_server.execute(
         {
             "command": "unused",
-            "argv": ["/bin/echo", "$HOME; rm -rf /"],
+            "argv": [echo, "$HOME; rm -rf /"],
             "limits": {"timeout_s": 10},
         }
     )

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Handing a turn over: the delegate's run becomes the conversation's own."""
 
 from __future__ import annotations
@@ -40,11 +41,13 @@ def _context(answer_by: str) -> UnifiedContext:
 
 
 def test_answer_by_names_a_kind_and_a_target() -> None:
-    assert handoff.parse_answer_by("partner:p1") == ("partner", "p1")
+    assert handoff.parse_answer_by("partner:p1") is None
     assert handoff.parse_answer_by("subagent:Claude Code") == ("subagent", "Claude Code")
     assert handoff.parse_answer_by("deeptutor:x") is None
     assert handoff.parse_answer_by("partner:") is None
-    assert TurnRequest(content="hi", answer_by="partner:p1").answer_by == "partner:p1"
+    assert TurnRequest(content="hi", answer_by="subagent:Codex").answer_by == "subagent:Codex"
+    with pytest.raises(ValueError):
+        TurnRequest(content="hi", answer_by="partner:p1")
     with pytest.raises(ValueError):
         TurnRequest(content="hi", answer_by="everyone")
 
@@ -81,7 +84,7 @@ async def test_an_agent_run_is_written_as_rounds_and_tool_rows(monkeypatch) -> N
             )
             return ConsultResult(final_text="Term frequency saturates at k1.", session_id="s-9")
 
-    import deeptutor.multi_user.knowledge_access as access
+    import deeptutor.access.knowledge as access
     import deeptutor.services.subagent as subagent
     import deeptutor.services.subagent.sessions as sessions
 
@@ -134,91 +137,3 @@ async def test_an_agent_run_is_written_as_rounds_and_tool_rows(monkeypatch) -> N
     assert remembered == {"chat-1::Claude Code": "s-9"}
     # It is told it is answering the learner, not being consulted by DeepTutor.
     assert "answering the user directly" in seen_config["prompt"]
-
-
-@pytest.mark.asyncio
-async def test_a_partner_reply_is_forwarded_as_its_own_work(monkeypatch) -> None:
-    """The partner already speaks this protocol: its events pass through,
-    tagged with who wrote them, and its own turn frames stay behind."""
-
-    class Live:
-        def __init__(self):
-            self.task = None
-            self.subscribers = set()
-            self.queue: asyncio.Queue = asyncio.Queue()
-
-        def subscribe(self):
-            self.subscribers.add(self.queue)
-            return self.queue
-
-    live = Live()
-    round_meta = {"call_id": "r1", "call_kind": "agent_loop_round"}
-    for frame in (
-        {"type": "stream_event", "event": {"type": "stage_start", "metadata": {}}},
-        {
-            "type": "stream_event",
-            "event": {"type": "content", "content": "Hi, ", "metadata": round_meta},
-        },
-        {
-            "type": "stream_event",
-            "event": {"type": "content", "content": "I'm Ada.", "metadata": round_meta},
-        },
-        {"type": "stream_event", "event": {"type": "result", "metadata": {"response": "x"}}},
-        {"type": "content", "content": "Hi, I'm Ada."},
-        {"type": "done"},
-    ):
-        live.queue.put_nowait(frame)
-
-    started = {}
-
-    class Manager:
-        def partner_exists(self, pid):
-            return True
-
-        def get_partner(self, pid):
-            return SimpleNamespace(running=True)
-
-        def subscribe_web_turn(self, pid, key):
-            return None
-
-        def start_web_turn(self, pid, key, content, media=None):
-            started.update(pid=pid, key=key, content=content)
-            return live
-
-    import deeptutor.multi_user.partner_access as access
-    import deeptutor.services.partners as partners
-    import deeptutor.services.subagent.sessions as sessions
-
-    monkeypatch.setattr(access, "assert_partner_allowed", lambda pid: None)
-    monkeypatch.setattr(
-        access,
-        "visible_partner_cards",
-        lambda: [{"partner_id": "p1", "name": "Ada", "emoji": "🦉", "color": "#8b5cf6"}],
-    )
-    monkeypatch.setattr(partners, "get_partner_manager", lambda: Manager())
-    monkeypatch.setattr(sessions, "get_session", lambda key: "dt-kept")
-    monkeypatch.setattr(sessions, "remember_session", lambda *a, **k: None)
-
-    bus = StreamBus()
-    events = await _drain(bus, lambda: handoff.HandoffCapability().run(_context("partner:p1"), bus))
-
-    assert started == {"pid": "p1", "key": "dt-kept", "content": "Why does BM25 saturate?"}
-    contents = [e for e in events if e.type == StreamEventType.CONTENT]
-    assert [e.content for e in contents] == ["Hi, ", "I'm Ada."]
-    assert all(e.metadata["delegate_name"] == "Ada" for e in contents)
-    # Enough to draw the partner's mark, nothing heavier.
-    assert contents[0].metadata["delegate_emoji"] == "🦉"
-    assert contents[0].metadata["delegate_color"] == "#8b5cf6"
-    # Its own stage and result never reach this turn; only ours does.
-    assert not [
-        e for e in events if e.type == StreamEventType.STAGE_START and e.source != "handoff"
-    ]
-    results = [e for e in events if e.type == StreamEventType.RESULT]
-    assert len(results) == 1 and results[0].metadata["response"] == "Hi, I'm Ada."
-    assert results[0].metadata["metadata"]["answered_by"] == {
-        "kind": "partner",
-        "id": "p1",
-        "name": "Ada",
-        "emoji": "🦉",
-        "color": "#8b5cf6",
-    }

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """ResearchPipeline — agentic-engine-based replacement for the legacy
 multi-agent ``ResearchPipeline``.
 
@@ -45,8 +46,6 @@ from deeptutor.agents._shared.tool_composition import (
     ToolMountFlags,
     compose_enabled_tools,
     default_optional_tools,
-    user_has_memory,
-    user_has_notebooks,
 )
 from deeptutor.agents._shared.tool_runtime import (
     bind_workspace_tool_runtime,
@@ -97,7 +96,8 @@ from deeptutor.services.llm import (
 )
 from deeptutor.services.llm.structured_retry import payload_with_reasoning_retry
 from deeptutor.services.prompt import get_prompt_manager
-from deeptutor.services.prompt.language import append_language_directive
+from deeptutor.services.prompt.language import append_language_directive, language_label
+from deeptutor.services.public_errors import error_text
 from deeptutor.services.sandbox import exec_capability_available
 from deeptutor.utils.json_parser import parse_json_response
 
@@ -243,7 +243,7 @@ CITABLE_TOOLS: frozenset[str] = frozenset(
 
 
 def _is_citable_tool(name: str) -> bool:
-    return name in CITABLE_TOOLS or name.startswith(("pageindex_cloud_", "pageindex_oss_"))
+    return name in CITABLE_TOOLS
 
 
 # Token budget for the note summarization sidecar.
@@ -309,6 +309,8 @@ class ReportOutline:
 class IncompleteReportError(RuntimeError):
     """A report stopped after some parts may already have reached the reader."""
 
+    public_text = property(str)
+
 
 # ---------------------------------------------------------------------------
 # ResearchPipeline
@@ -368,8 +370,8 @@ class ResearchPipeline:
         self._vault_path: str | None = None
         if self.kb_name:
             try:
+                from deeptutor.access.knowledge import resolve_kb_metadata
                 from deeptutor.knowledge.kb_types import OBSIDIAN_KB_TYPE
-                from deeptutor.multi_user.knowledge_access import resolve_kb_metadata
 
                 meta = resolve_kb_metadata(self.kb_name)
                 if meta and meta.get("type") == OBSIDIAN_KB_TYPE:
@@ -436,8 +438,7 @@ class ResearchPipeline:
         # LightRAG or GraphRAG index makes its own LLM calls before it returns
         # anything, and a search-then-fetch chain waits on someone else's site.
         # 60s would have cancelled work that was going to succeed, and each
-        # retry then pays the full timeout again. 240s matches the ceiling
-        # ``geogebra_analysis`` uses for the same reason, and retries are off by
+        # retry then pays the full timeout again. Retries are off by
         # default: only a caller who knows its tools are flaky (rather than
         # slow) should pay for a second attempt.
         self._budgets = get_capability_params("research")
@@ -520,6 +521,18 @@ class ResearchPipeline:
         except Exception as exc:
             logger.warning("Failed to load research pipeline prompts: %s", exc)
             self._prompts = {}
+        try:
+            self._ui_strings: dict[str, Any] = (
+                get_prompt_manager().load_ui_strings(
+                    module_name="research",
+                    agent_name="pipeline",
+                    language=self.language,
+                )
+                or {}
+            )
+        except Exception as exc:
+            logger.warning("Failed to load research pipeline UI strings: %s", exc)
+            self._ui_strings = {}
 
     # ------------------------------------------------------------------
     # Public entry points
@@ -547,7 +560,6 @@ class ResearchPipeline:
         client = self._build_client()
 
         try:
-            await self._prepare_pageindex_tools()
             await self._prepare_research_providers(context)
             return await self._run_inner(
                 context=context,
@@ -558,7 +570,6 @@ class ResearchPipeline:
                 client=client,
             )
         except Exception as exc:
-            logger.exception("ResearchPipeline.run failed: %s", exc)
             await self._emit_visible_failure(stream, exc)
             raise
 
@@ -739,13 +750,14 @@ class ResearchPipeline:
         )
         if isinstance(exc, IncompleteReportError):
             cause = exc.__cause__ or exc
-            error_message = f"{type(cause).__name__}: {cause}"
+            error_message = error_text(cause, language=self.language)
             visible_message = str(exc)
             stage = "reporting"
         else:
-            error_message = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+            error_message = error_text(exc, language=self.language)
             visible_message = error_message
             stage = "researching"
+        logger.error("Research run failed, shown as %r", error_message, exc_info=exc)
         await stream.error(
             error_message,
             source=SOURCE,
@@ -991,7 +1003,6 @@ class ResearchPipeline:
         workspace_note = workspace_system_note(context, language=self.language)
         if workspace_note:
             system_prompt = f"{system_prompt}\n\n{workspace_note}"
-        system_prompt = append_language_directive(system_prompt, self.language)
 
         sibling_topics = self._render_sibling_topics(queue, block)
         user_prompt = self._t(
@@ -1127,23 +1138,6 @@ class ResearchPipeline:
                     f"obsidian_list and obsidian_read. Do not call rag."
                 ),
                 kb_name=self.kb_name,
-            )
-        tool_context = getattr(self, "_pageindex_tool_context", None)
-        if tool_context is not None:
-            tools = ", ".join(tool.name for tool in tool_context.tools)
-            docs = (
-                "; ".join(
-                    f"{name} (doc_id: {doc_id})"
-                    for name, doc_id in sorted(tool_context.documents.items())
-                )
-                or "(no indexed documents)"
-            )
-            instructions = tool_context.instructions.strip()
-            return (
-                f"Attached PageIndex knowledge base: {self.kb_name!r}. Read it with "
-                f"these tools inside the research loop; do not call rag: {tools}. "
-                f"Documents: {docs}."
-                + (f"\nPageIndex SDK reading instructions:\n{instructions}" if instructions else "")
             )
         return self._t(
             "system.kb_system_note",
@@ -1746,7 +1740,11 @@ class ResearchPipeline:
         stream: StreamBus,
         client: Any,
     ) -> str:
-        system_prompt = self._t("report.intro.system", section_number=1)
+        system_prompt = self._t(
+            "report.intro.system",
+            section_number=1,
+            language=language_label(self.language),
+        )
         user_prompt = self._t(
             "report.intro.user_template",
             topic=topic,
@@ -1837,7 +1835,11 @@ class ResearchPipeline:
         for sec, body in zip(outline.sections, section_bodies, strict=False):
             snippet = (body or "").strip().split("\n\n", 1)[0]
             recap_chunks.append(f"### {sec.title}\n{snippet[:300]}")
-        system_prompt = self._t("report.conclusion.system", section_number=section_number)
+        system_prompt = self._t(
+            "report.conclusion.system",
+            section_number=section_number,
+            language=language_label(self.language),
+        )
         user_prompt = self._t(
             "report.conclusion.user_template",
             topic=topic,
@@ -2064,23 +2066,6 @@ class ResearchPipeline:
     # ------------------------------------------------------------------
     # Tool composition for the block loop
     # ------------------------------------------------------------------
-    async def _prepare_pageindex_tools(self) -> None:
-        from deeptutor.modules.catalog import require_module
-
-        self._pageindex_tool_context = None
-        if not self.kb_name:
-            return
-        require_module("knowledge")
-        from deeptutor.services.rag.pipelines.pageindex.tools import (
-            build_pageindex_tool_context,
-        )
-
-        self._pageindex_tool_context = await build_pageindex_tool_context(
-            self.kb_name,
-            base_registry=self.registry,
-        )
-        if self._pageindex_tool_context is not None:
-            self.registry = self._pageindex_tool_context.registry
 
     async def _prepare_research_providers(self, context):
         from deeptutor.multi_user.paths import current_owner_id
@@ -2095,7 +2080,6 @@ class ResearchPipeline:
             owner_id=current_owner_id(),
             session_id=context.session_id,
             workspace_mcp=frozenset(selected) if selected is not None else None,
-            is_partner=(context.metadata or {}).get("source") == "partner",
             caller_whitelist=frozenset(str(name) for name in raw_filter)
             if isinstance(raw_filter, list)
             else None,
@@ -2107,9 +2091,6 @@ class ResearchPipeline:
         self.registry = view.registry
         self._scientific_mcp_names = [tool.name for tool in view.pool if scientific_mcp_tool(tool)]
 
-    def _pageindex_tool_names(self) -> list[str]:
-        tool_context = getattr(self, "_pageindex_tool_context", None)
-        return [tool.name for tool in tool_context.tools] if tool_context is not None else []
 
     def _block_tool_names(self) -> list[str]:
         """Tools available inside the per-block research loop.
@@ -2120,8 +2101,8 @@ class ResearchPipeline:
         adjustments:
 
         * Only evidence-producing research tools are surfaced. Chat's
-          always-on convenience tools (``write_memory``, ``web_fetch``,
-          ``github``, ``ask_user``) are deliberately not part of the
+          always-on convenience tools (``web_fetch``, ``github``,
+          ``ask_user``) are deliberately not part of the
           block loop because they do not provide broad citable retrieval
           for an arbitrary sub-topic.
         * Each name is filtered through the registry so an inactive tool
@@ -2134,14 +2115,8 @@ class ResearchPipeline:
             optional_whitelist=RESEARCH_OPTIONAL_TOOLS,
             mount_flags=ToolMountFlags(
                 has_scientific_research=True,
-                has_kb=bool(
-                    self.kb_name
-                    and not self._is_obsidian_kb
-                    and not getattr(self, "_pageindex_tool_context", None)
-                ),
+                has_kb=bool(self.kb_name and not self._is_obsidian_kb),
                 has_sources=False,
-                has_memory=user_has_memory(),
-                has_notebooks=user_has_notebooks(),
                 has_exec=exec_capability_available(),
             ),
         )
@@ -2156,7 +2131,6 @@ class ResearchPipeline:
                 for name in RESEARCH_OBSIDIAN_READ_TOOLS
                 if name in RESEARCH_BLOCK_TOOL_ALLOWLIST and self._tool_in_registry(name)
             )
-        names.extend(self._pageindex_tool_names())
         names.extend(getattr(self, "_scientific_mcp_names", []))
         return list(dict.fromkeys(names))
 
@@ -2317,6 +2291,7 @@ class ResearchPipeline:
         *,
         image_attachments: list[Attachment] | None = None,
     ) -> list[dict[str, Any]]:
+        system_prompt = append_language_directive(system_prompt, self.language)
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
@@ -2355,13 +2330,26 @@ class ResearchPipeline:
     # YAML lookup
     # ------------------------------------------------------------------
     def _t(self, key: str, default: str = "", **kwargs: Any) -> str:
-        value: Any = self._prompts
-        for part in key.split("."):
-            if not isinstance(value, dict) or part not in value:
+        parts = key.split(".")
+        value: Any = None
+        if parts[0] in ("status", "notices", "labels"):
+            cur: Any = self._ui_strings
+            for part in parts:
+                if not isinstance(cur, dict) or part not in cur:
+                    cur = None
+                    break
+                cur = cur[part]
+            if isinstance(cur, str):
+                value = cur
+        if value is None:
+            cur = self._prompts
+            for part in parts:
+                if not isinstance(cur, dict) or part not in cur:
+                    return default
+                cur = cur[part]
+            if not isinstance(cur, str):
                 return default
-            value = value[part]
-        if not isinstance(value, str):
-            return default
+            value = cur
         if kwargs:
             try:
                 return value.format(**kwargs)
@@ -2801,11 +2789,6 @@ class _BlockLoopHost:
             tool_timeout=self._pipeline.tool_timeout,
             tool_max_retries=self._pipeline.tool_max_retries,
         )
-        pageindex_sources = [
-            source for source in outcome.sources if source.get("type") == "pageindex"
-        ]
-        if pageindex_sources:
-            await self._stream.sources(pageindex_sources, source=SOURCE, stage="researching")
         if tool_calls:
             self._tool_rounds_used += 1
         await self._summarise_and_record(tool_calls, outcome)

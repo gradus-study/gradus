@@ -1,10 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Backend registry — the single place that knows which subagents exist.
 
 Add a new subagent by writing a :class:`SubagentBackend` and listing it here;
 the capability, API and UI all discover it through these helpers. Local-CLI
 backends (Claude Code, Codex, Grok CLI, Antigravity CLI, Kimi CLI, opencode,
 MiMo Code, Hermes Agent, OpenClaw, DeepSeek Harness), configured remote
-backends, and the in-process partner backend live in the same registry.
+backends live in the same registry.
 ``local_cli`` and ``detectable`` control which backends participate in
 connection discovery.
 """
@@ -45,7 +46,7 @@ _BACKENDS: dict[str, SubagentBackend] = {
 
 
 def list_backend_kinds() -> list[str]:
-    """Return every connectable local, remote, and Partner backend kind."""
+    """Return every connectable local and remote backend kind."""
     return list(_BACKENDS.keys())
 
 

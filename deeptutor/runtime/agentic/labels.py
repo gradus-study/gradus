@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 r"""Protocol-label parsing for streaming LLM responses.
 
 The agentic engine drives LLM calls with a ``\`\`LABEL\`\`+content`` protocol:
@@ -9,7 +10,7 @@ post-label stream accordingly.
 Label sets are caller-supplied: the research block loop uses
 ``(THINK, TOOL, APPEND, FINISH)``, its report sub-phases take a single
 terminal label each (``(OUTLINE,)``, ``(INTRO,)``, ``(SECTION,)``, ...), and
-the question and PageIndex loops use ``(THINK, TOOL, FINISH)``.
+the question loops use ``(THINK, TOOL, FINISH)``.
 
 Chat is **not** one of those callers, and neither is anything else running on
 the chat loop (mastery, reading, ...). Chat carried this protocol until

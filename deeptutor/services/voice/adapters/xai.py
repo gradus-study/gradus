@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Native xAI Grok Voice adapters.
 
 xAI exposes two dedicated audio endpoints that are not OpenAI-compatible:
@@ -23,6 +24,7 @@ from deeptutor.services.voice.base import (
     BaseTTSAdapter,
     VoiceProviderError,
     VoiceProviderHTTPError,
+    VoiceSetupError,
     build_auth_headers,
 )
 from deeptutor.services.voice.config import STTConfig, TTSConfig
@@ -66,7 +68,7 @@ class XaiTTSAdapter(BaseTTSAdapter):
     async def synthesize(self, text: str, config: TTSConfig) -> tuple[bytes, str]:
         fmt = (config.response_format or "mp3").strip().lower()
         if fmt not in _FORMATS:
-            raise VoiceProviderError("xAI TTS supports mp3, wav or pcm output.")
+            raise VoiceSetupError("xAI TTS supports mp3, wav or pcm output.")
         codec, content_type = _FORMATS[fmt]
         output_format: dict[str, Any] = {"codec": codec, "sample_rate": 24000}
         if codec == "mp3":

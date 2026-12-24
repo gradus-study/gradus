@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Turn assembly for the exploring-loop agent.
 
 This is the loop's *host*: it owns everything :class:`~deeptutor.agents.loop.agent_loop.AgentLoop`
@@ -32,16 +33,11 @@ from deeptutor.agents._shared.tool_composition import (
     ToolMountFlags,
     compose_enabled_tools,
     default_optional_tools,
-    partner_can_record_questions,
     user_has_mastery_topics,
-    user_has_memory,
-    user_has_notebooks,
     user_has_question_bank,
 )
-from deeptutor.agents._shared.tool_runtime import (
-    bind_workspace_tool_runtime,
-    drop_unconfigured_generation_tools,
-)
+from deeptutor.agents._shared.tool_runtime import bind_workspace_tool_runtime
+from deeptutor.agents.loop.citation_numbers import TurnCitationLedger
 from deeptutor.agents.loop.context_budget import LLMRequestSnapshot, build_context_budget
 from deeptutor.agents.loop.prompt_blocks import LoopPromptAssembler
 from deeptutor.capabilities import (
@@ -88,12 +84,8 @@ from deeptutor.services.llm import (
 from deeptutor.services.llm.context_window import resolve_effective_context_window
 from deeptutor.services.prompt import get_prompt_manager, normalize_language
 from deeptutor.services.prompt.lookup import prompt_text as _prompt_text
-from deeptutor.tools.builtin import PARTNER_BUILTIN_TOOL_NAMES
 
 logger = logging.getLogger(__name__)
-
-# Chat memory tools a partner turn replaces with the partner_* variants.
-_PARTNER_SUPPRESSED_TOOLS: tuple[str, ...] = ("read_memory", "write_memory")
 
 
 LOOP_EXCLUDED_TOOLS: set[str] = set()
@@ -226,6 +218,12 @@ class AgenticLoopPipeline:
     #: the ``/files/outputs`` download route off it, so a per-loop namespace
     #: would make generated files unreachable rather than merely tidier.
     workspace_namespace: str = "chat"
+    #: Turn-global source numbering is a chat-surface concern. Learning and
+    #: research loops keep the numbering their own protocols already use.
+    turn_citation_numbers: bool = False
+    #: Whether a turn whose model fails or says nothing ends with a notice in
+    #: place of the answer. Otherwise the turn fails.
+    notice_when_unanswered: bool = True
 
     def __init__(
         self,
@@ -266,7 +264,7 @@ class AgenticLoopPipeline:
         # context-budget breakdown (see ``measure_context_budget``).
         self._last_prompt_blocks: list[PromptBlock] = []
         # The loop engine is capability-neutral. Chat keeps these defaults;
-        # capabilities such as visualize can reuse the exact loop while owning
+        # Other capabilities can reuse the exact loop while owning
         # their stream namespace and final result envelope.
         self.event_source = str(event_source or "chat")
         self.event_stage = str(event_stage or "responding")
@@ -300,6 +298,7 @@ class AgenticLoopPipeline:
             self._respond_max_tokens = max(256, int(max_tokens))
 
         self._prompts: dict[str, Any] = self._load_prompt_pack()
+        self._ui_strings: dict[str, Any] = self._load_ui_strings()
         self._prompt_assembler = self.prompt_assembler_class(
             prompts=self._prompts,
             language=self.language,
@@ -323,6 +322,28 @@ class AgenticLoopPipeline:
             return pack
         base = self._read_prompt_pack(self.prompt_base_module, self.prompt_base_agent)
         return _merge_prompt_packs(base, pack)
+
+    def _load_ui_strings(self) -> dict[str, Any]:
+        """Localized ``status`` and ``notices`` sections, merged like :meth:`_load_prompt_pack`."""
+        pack = self._read_ui_strings(self.prompt_module, self.prompt_agent)
+        if not self.prompt_base_module or not self.prompt_base_agent:
+            return pack
+        base = self._read_ui_strings(self.prompt_base_module, self.prompt_base_agent)
+        return _merge_prompt_packs(base, pack)
+
+    def _read_ui_strings(self, module_name: str, agent_name: str) -> dict[str, Any]:
+        try:
+            return (
+                get_prompt_manager().load_ui_strings(
+                    module_name=module_name,
+                    agent_name=agent_name,
+                    language=self.language,
+                )
+                or {}
+            )
+        except Exception as exc:
+            logger.warning("Failed to load %s/%s UI strings: %s", module_name, agent_name, exc)
+            return {}
 
     def _read_prompt_pack(self, module_name: str, agent_name: str) -> dict[str, Any]:
         try:
@@ -403,8 +424,17 @@ class AgenticLoopPipeline:
                 session_id=context.session_id or "direct",
                 turn_id=context.runtime.turn_id or self._workspace_key(context),
             )
+        if context.knowledge_bases:
+            # Which selected libraries a capability owns takes access checks, and the
+            # synchronous hooks below read that answer on the event loop. Resolve it
+            # here; ``selected_kb_metadata`` keeps it for the rest of the turn.
+            await asyncio.to_thread(self._capability_owned_kbs, context)
         await self._prepare_deferred_tools(context)
         await self._prepare_kb_manifests(context)
+        if context.knowledge_bases:
+            # Asks again only for libraries whose check was too busy to decide,
+            # before the tool list of the turn is fixed.
+            await asyncio.to_thread(self._capability_owned_kbs, context)
         self._exec_enabled = await self._exec_allowed(context)
         enabled_tools = self._compose_enabled_tools(context)
         use_native_tools = bool(enabled_tools) and self._can_use_native_tool_calling()
@@ -464,7 +494,6 @@ class AgenticLoopPipeline:
             deferred_tools_manifest=(
                 self._deferred_tools_manifest() if include_tool_manifest else ""
             ),
-            notebook_manifest=self._build_notebook_manifest(),
             workspace_note=self._workspace_system_note(context),
             capability_blocks=self._capability_system_blocks(context),
             include_tool_manifest=include_tool_manifest,
@@ -472,10 +501,7 @@ class AgenticLoopPipeline:
         stable_blocks, self._runtime_snapshots = self._prompt_assembler.split_for_replay(
             self._last_prompt_blocks
         )
-        return self._prompt_assembler.render(
-            stable_blocks,
-            allow_user_override=not bool(context.metadata.get("reply_language_fixed")),
-        )
+        return self._prompt_assembler.render(stable_blocks)
 
     def _build_loop_messages(
         self,
@@ -616,18 +642,6 @@ class AgenticLoopPipeline:
 
     # ---- deferred tools / tool composition ------------------------------
 
-    @staticmethod
-    def _is_partner_turn(context: UnifiedContext) -> bool:
-        """Whether this turn runs under a partner's synthetic scope.
-
-        A partner turn executes as a synthetic non-admin user but acts as the
-        admin owner's extension. Authorization for these turns travels through
-        context metadata (the owner-scoped ``mcp_tools_filter`` / exec gate),
-        not the synthetic user's grant file — so callers must bypass real-user
-        grant resolution and defer to that metadata whitelist instead.
-        """
-        return str((context.metadata or {}).get("source") or "") == "partner"
-
     async def _prepare_deferred_tools(self, context: UnifiedContext) -> None:
         """Resolve this turn's external-provider (MCP / CLI) tool surface.
 
@@ -636,20 +650,6 @@ class AgenticLoopPipeline:
         ``runtime.providers``. All the pipeline owns is translating the turn's
         context into a :class:`ToolScope`.
         """
-        self._pageindex_providers: set[str] = set()
-        self._pageindex_cloud_instructions = ""
-        self._pageindex_oss_instructions = ""
-        pageindex_tools: list[Any] = []
-        try:
-            for kb, bundle in await self._pageindex_sdk_tool_bundles(context):
-                self._pageindex_providers.add(bundle.provider)
-                if bundle.provider == "pageindex-oss":
-                    self._pageindex_oss_instructions = bundle.instructions
-                else:
-                    self._pageindex_cloud_instructions = bundle.instructions
-                pageindex_tools.extend(bundle.tools)
-        except Exception:
-            logger.warning("PageIndex SDK tool preparation failed", exc_info=True)
         try:
             view = await build_tool_view(
                 base_registry=self.registry,
@@ -662,8 +662,6 @@ class AgenticLoopPipeline:
                         "the tools listed in the prompt can be called."
                     ),
                 ),
-                overlay_tools=pageindex_tools,
-                preloaded_names=[tool.name for tool in pageindex_tools],
             )
         except Exception:
             # ``build_tool_view`` is contractually non-raising; this is defence
@@ -686,7 +684,6 @@ class AgenticLoopPipeline:
         return ToolScope(
             owner_id=self._current_owner_id(),
             workspace_mcp=frozenset(selected_mcp) if selected_mcp is not None else None,
-            is_partner=self._is_partner_turn(context),
             session_id=context.session_id,
             caller_whitelist=(
                 frozenset(str(name) for name in raw_filter)
@@ -696,38 +693,6 @@ class AgenticLoopPipeline:
             exclusive_capability=self._exclusive_capability_active(context),
         )
 
-    async def _pageindex_sdk_tool_bundles(self, context: UnifiedContext):
-        if not self._selected_kbs(context):
-            return []
-        from deeptutor.multi_user.knowledge_access import resolve_kb
-        from deeptutor.services.rag.factory import PAGEINDEX_OSS_PROVIDER, PAGEINDEX_PROVIDER
-        from deeptutor.services.rag.pipelines.pageindex.tools import build_sdk_tool_bundle
-        from deeptutor.services.rag.provider_binding import resolve_bound_provider
-
-        bundles = []
-        seen_providers: set[str] = set()
-        for kb in self._selected_kbs(context):
-            resource = resolve_kb(kb, require_write=False)
-            base_dir = str(resource.base_dir)
-            provider = resolve_bound_provider(base_dir, resource.name)
-            if provider not in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}:
-                continue
-            # Cloud tools are account-wide and OSS selection already permits at
-            # most one local library, so one SDK bundle per provider is enough.
-            if provider in seen_providers:
-                continue
-            bundles.append(
-                (
-                    kb,
-                    await build_sdk_tool_bundle(
-                        resource.name,
-                        base_dir,
-                        provider=provider,
-                    ),
-                )
-            )
-            seen_providers.add(provider)
-        return bundles
 
     def _deferred_tools_manifest(self) -> str:
         view = getattr(self, "_tool_view", None)
@@ -737,37 +702,26 @@ class AgenticLoopPipeline:
         try:
             from deeptutor.services.sandbox import IsolationLevel, get_sandbox_service
 
-            # A partner turn runs as a synthetic non-admin user but IS the admin
-            # owner's extension (partners are anchored to the admin workspace), so
-            # exec follows the owner's authority — not the partner's "user" role.
-            # The owner still gates exec per-partner via the builtin-tool whitelist.
-            is_partner = self._is_partner_turn(context)
-
             level = await get_sandbox_service().isolation_level()
             if level is IsolationLevel.SYSTEM:
                 # Admin can switch exec off per user (grant v2). ``None``
                 # follows the policy: SYSTEM isolation serves everyone.
-                from deeptutor.multi_user.tool_access import exec_override
+                from deeptutor.access.tools import aexec_override
 
-                return exec_override() is not False
+                return await aexec_override() is not False
             if level is IsolationLevel.APPLICATION:
-                if is_partner:
-                    return True
                 try:
-                    from deeptutor.multi_user.context import get_current_user
+                    from deeptutor.access.account import get_current_user
 
                     return bool(get_current_user().is_admin)
                 except Exception:
-                    # Single-user local runtime: APPLICATION isolation is the
-                    # same explicit opt-in posture TutorBot uses for local dev.
-                    return True
+                    return False
             return False
         except Exception:
             logger.warning("exec policy gate failed; disabling exec", exc_info=True)
             return False
 
     def _compose_enabled_tools(self, context: UnifiedContext) -> list[str]:
-        is_partner = self._is_partner_turn(context)
         from deeptutor.modules.catalog import module_enabled
 
         scientific = False
@@ -784,23 +738,15 @@ class AgenticLoopPipeline:
             optional_whitelist=LOOP_OPTIONAL_TOOLS,
             mount_flags=ToolMountFlags(
                 has_scientific_research=scientific,
-                # PageIndex KBs are read via the preloaded MCP tools, not rag —
-                # a conversation with only PageIndex KBs doesn't mount rag at all.
                 # Excludes KBs owned by an exclusive capability (an Obsidian vault
                 # is read via its own tools, never rag) so a pure-vault turn still
-                # doesn't mount rag, while co-selected LlamaIndex KBs do (#650).
+                # doesn't mount rag, while co-selected cheap_first KBs do (#650).
                 has_kb=bool(self._coexisting_rag_kbs(context)),
                 # read_source is owned by the explore_context pre-pass (it runs
                 # the investigation over attached sources), not the answer loop.
                 # Keep it off the answer surface even when sources are present.
                 has_sources=False,
-                has_memory=user_has_memory(),
-                has_notebooks=user_has_notebooks(),
-                # A partner turn mounts the bank even when it is still empty:
-                # the tool's record action must be available to file the FIRST
-                # wrong question the learner owns up to (#1244). Product chat
-                # keeps the entries-exist gate.
-                has_question_bank=user_has_question_bank() or partner_can_record_questions(),
+                has_question_bank=user_has_question_bank(),
                 has_skills=bool(context.skills_manifest),
                 has_deferred_tools=getattr(self, "_deferred_loader", None) is not None,
                 has_exec=getattr(self, "_exec_enabled", False),
@@ -822,14 +768,7 @@ class AgenticLoopPipeline:
                 if context.allowed_builtin_tools is not None
                 else None
             ),
-            # Partners get the partner_* memory/history tools force-mounted and
-            # chat's read_memory/write_memory suppressed — the split-memory model
-            # (own workspace writable, owner's memory read-only) lives in those
-            # tools, not in chat's.
-            forced=PARTNER_BUILTIN_TOOL_NAMES if is_partner else (),
-            suppressed=_PARTNER_SUPPRESSED_TOOLS if is_partner else (),
         )
-        composed = drop_unconfigured_generation_tools(composed)
         lookup_get = getattr(self.tool_lookup, "get", None)
         if callable(lookup_get) and lookup_get("workspace_export") is not None:
             composed.append("workspace_export")
@@ -1094,64 +1033,14 @@ class AgenticLoopPipeline:
             if function.get("name") == "rag" and isinstance(properties, dict):
                 if isinstance(properties.get("query"), dict):
                     properties["query"].setdefault("minLength", 1)
-            if function.get("name") == "geogebra_analysis" and isinstance(properties, dict):
-                properties.pop("image_base64", None)
-                required = parameters.get("required")
-                if isinstance(required, list):
-                    parameters["required"] = [n for n in required if n != "image_base64"]
             parameters["additionalProperties"] = False
         return schemas
 
-    # ---- notebook / context helpers -------------------------------------
-
-    def _build_notebook_manifest(self) -> str:
-        choices = self._notebook_choices_full()
-        if not choices:
-            return ""
-        capped = choices[:30]
-        lines = [
-            "[用户的收藏夹列表]" if self.language == "zh" else "[User's favorites collections]"
-        ]
-        for entry in capped:
-            nid = entry.get("id", "")
-            name = entry.get("name", nid)
-            count = entry.get("record_count", 0)
-            lines.append(f"- `{nid}` - {name} ({count} records)")
-        if len(choices) > len(capped):
-            lines.append(
-                f"... (+{len(choices) - len(capped)} more; call `list_favorites` to see the rest)"
-            )
-        return "\n".join(lines)
-
-    @staticmethod
-    def _notebook_choices_full() -> list[dict[str, Any]]:
-        try:
-            from deeptutor.services.notebook import get_notebook_manager
-
-            notebooks = get_notebook_manager().list_notebooks() or []
-        except Exception:
-            return []
-        rows: list[dict[str, Any]] = []
-        for nb in notebooks:
-            nid = str(nb.get("id") or "").strip()
-            if not nid:
-                continue
-            name = str(nb.get("name") or nb.get("title") or nid).strip() or nid
-            try:
-                count = int(nb.get("record_count") or 0)
-            except (TypeError, ValueError):
-                count = 0
-            rows.append({"id": nid, "name": name, "record_count": count})
-        return rows
-
-    @staticmethod
-    def _notebook_choices() -> list[dict[str, str]]:
-        return [
-            {"id": str(row["id"]), "name": str(row["name"])}
-            for row in AgenticLoopPipeline._notebook_choices_full()
-        ]
-
     # ---- tool execution --------------------------------------------------
+
+    def _uses_turn_citation_numbers(self, context: UnifiedContext) -> bool:
+        """Whether this turn numbers source rows across every result."""
+        return self.turn_citation_numbers and (context.active_capability or "chat") == "chat"
 
     async def _execute_tool_call(
         self,
@@ -1178,6 +1067,7 @@ class AgenticLoopPipeline:
             ),
             retrieve_label=self._t("labels.retrieve", default="Retrieve"),
             tool_error_message_factory=tool_error_message_factory(self._t),
+            language=self.language,
         )
 
     async def _dispatch_tool_calls(
@@ -1188,6 +1078,7 @@ class AgenticLoopPipeline:
         stream: StreamBus,
         iteration_index: int,
         stage: str = "exploring",
+        citation_ledger: TurnCitationLedger | None = None,
     ) -> DispatchOutcome:
         # Capabilities may bind records to text the turn has actually published.
         # Model messages also contain discarded/private prose and are not proof
@@ -1224,6 +1115,7 @@ class AgenticLoopPipeline:
             too_many_tool_calls_message=too_many,
             tool_error_message_factory=tool_error_message_factory(self._t),
             trace_id_prefix=f"{self.event_source}-loop",
+            citation_ledger=citation_ledger,
         )
 
     async def _notify_pause_hooks(
@@ -1400,6 +1292,10 @@ class AgenticLoopPipeline:
         args: dict[str, Any],
         context: UnifiedContext,
     ) -> dict[str, Any]:
+        # The model's ``_``-prefixed keys are not a trusted channel. Server
+        # augmentation adds its own private keys below; anything present here
+        # arrived from client/model arguments and is dropped first.
+        args = {key: value for key, value in args.items() if not str(key).startswith("_")}
         runtime_workspace = context.runtime.workspace
         if runtime_workspace is not None:
             task_dir = None
@@ -1433,7 +1329,7 @@ class AgenticLoopPipeline:
             kwargs["_vision_supported"] = supports_vision(
                 getattr(self, "binding", ""), getattr(self, "model", None)
             )
-        elif tool_name == "kb_files":
+        elif tool_name in {"kb_files", "book_toc"}:
             # The report is read by the user as much as by the model, so it is
             # written in the turn's language. Injected server-side; the tool
             # exposes no ``language`` parameter for the model to get wrong.
@@ -1448,30 +1344,18 @@ class AgenticLoopPipeline:
             kwargs["_cron_in_context"] = bool(
                 cron_job_id or str(meta.get("source") or "") == "cron"
             )
-            if self._is_partner_turn(context):
-                channel_meta = meta.get("channel_metadata")
-                kwargs["_cron_owner"] = {
-                    "kind": "partner",
-                    "partner_id": str(meta.get("partner_id") or ""),
-                    "channel": str(meta.get("channel") or ""),
-                    "chat_id": str(meta.get("chat_id") or ""),
-                    "session_key": str(meta.get("session_key") or ""),
-                    "channel_meta": dict(channel_meta) if isinstance(channel_meta, dict) else {},
-                    "language": context.language or "en",
-                }
-            else:
-                from deeptutor.multi_user.context import get_current_user
-                from deeptutor.services.workspace.context import current_workspace_id
+            from deeptutor.access.account import get_current_user
+            from deeptutor.services.workspace.context import current_workspace_id
 
-                user = get_current_user()
-                kwargs["_cron_owner"] = {
-                    "kind": "chat",
-                    "user_id": user.id,
-                    "is_admin": user.is_admin,
-                    "session_id": context.session_id,
-                    "workspace_id": current_workspace_id(),
-                    "language": context.language or "en",
-                }
+            user = get_current_user()
+            kwargs["_cron_owner"] = {
+                "kind": "chat",
+                "user_id": user.id,
+                "is_admin": user.is_admin,
+                "session_id": context.session_id,
+                "workspace_id": current_workspace_id(),
+                "language": context.language or "en",
+            }
         elif tool_name in {"reason", "brainstorm"}:
             kwargs.setdefault("context", context.user_message)
         elif tool_name == "paper_search":
@@ -1482,26 +1366,6 @@ class AgenticLoopPipeline:
             kwargs.setdefault("query", context.user_message)
             if task_dir is not None:
                 kwargs.setdefault("output_dir", str(task_dir / "web_search"))
-        elif tool_name == "save_favorite":
-            kwargs["conversation_history"] = list(context.conversation_history or [])
-            kwargs["current_user_message"] = context.user_message or ""
-        elif tool_name == "geogebra_analysis":
-            first_image = next(
-                (
-                    att
-                    for att in (context.attachments or [])
-                    if getattr(att, "type", "") == "image" and getattr(att, "base64", "")
-                ),
-                None,
-            )
-            if first_image is not None:
-                raw_b64 = first_image.base64
-                if raw_b64.startswith("data:"):
-                    kwargs["image_base64"] = raw_b64
-                else:
-                    mime = getattr(first_image, "mime_type", "") or "image/png"
-                    kwargs["image_base64"] = f"data:{mime};base64,{raw_b64}"
-            kwargs["language"] = context.language or "zh"
         for cap in self._active_loop_capabilities(context):
             kwargs = cap.augment_kwargs(tool_name, kwargs, context)
         return kwargs
@@ -1529,13 +1393,6 @@ class AgenticLoopPipeline:
         # (``execute_tool_call``), so a long-running tool no longer has to pose
         # as a retrieval to stream its progress. What it still needs from here
         # is the call_kind the frontend renders it by.
-        if tool_name in ("imagegen", "videogen"):
-            return derive_trace_metadata(
-                tool_meta,
-                label=self._t("labels.tool_call", default="Tool call"),
-                call_kind="media_generation",
-                query=str(tool_args.get("prompt", "") or ""),
-            )
         # consult_subagent drives a live local agent; the frontend keys its
         # in-place transcript row off this call_kind.
         if tool_name == "consult_subagent":
@@ -1553,8 +1410,10 @@ class AgenticLoopPipeline:
         self,
         context: UnifiedContext,
         stream: StreamBus,
+        *,
+        citation_ledger: TurnCitationLedger | None = None,
     ) -> str:
-        # Only traditional RAG KBs are pre-seeded. PageIndex and capability-owned
+        # Only RAG KBs are pre-seeded. Capability-owned
         # KBs are read with their tools inside the reasoning loop.
         kbs = self._coexisting_rag_kbs(context)
         query = (context.user_message or "").strip()
@@ -1564,13 +1423,37 @@ class AgenticLoopPipeline:
             return ""
         if len(kbs) > KB_SEED_MAX_KBS:
             kbs = kbs[:KB_SEED_MAX_KBS]
-        results = await asyncio.gather(*(self._seed_search_one_kb(kb, query, stream) for kb in kbs))
+        results = await asyncio.gather(
+            *(
+                (
+                    self._seed_search_one_kb(
+                        kb,
+                        query,
+                        stream,
+                        citation_ledger=citation_ledger,
+                    )
+                    if citation_ledger is not None
+                    else self._seed_search_one_kb(kb, query, stream)
+                )
+                for kb in kbs
+            )
+        )
         sections: list[str] = []
         sources: list[dict[str, Any]] = []
         for kb, result in zip(kbs, results, strict=False):
             if result is None:
                 continue
-            text, kb_sources = result
+            text, kb_sources, metadata = result
+            if citation_ledger is not None:
+                # Gather preserves seed order, so this is the order the sources
+                # event below lists the rows in. Number here — never inside the
+                # concurrent ``_seed_search_one_kb`` calls.
+                text, kb_sources = citation_ledger.number_tool_result(
+                    tool_name="rag",
+                    text=text,
+                    sources=kb_sources,
+                    metadata=metadata,
+                )
             sections.append(f"## {kb}\n{text}")
             sources.extend(kb_sources)
         if not sections:
@@ -1596,7 +1479,9 @@ class AgenticLoopPipeline:
         kb_name: str,
         query: str,
         stream: StreamBus,
-    ) -> tuple[str, list[dict[str, Any]]] | None:
+        *,
+        citation_ledger: TurnCitationLedger | None = None,
+    ) -> tuple[str, list[dict[str, Any]], dict[str, Any]] | None:
         call_id = new_call_id(f"{self.event_source}-kb-seed")
         retrieve_meta = build_trace_metadata(
             call_id=call_id,
@@ -1608,9 +1493,15 @@ class AgenticLoopPipeline:
             trace_group="retrieve",
             query=query,
         )
+        tool_args: dict[str, Any] = {"query": query, "kb_name": kb_name, "mode": "hybrid"}
+        if citation_ledger is not None:
+            # Same seam the loop dispatch uses: each seed gets a private 1..k
+            # counter, and the collect pass assigns turn-global numbers in
+            # attached-KB order.
+            tool_args["_citation_numberer"] = citation_ledger.local_numberer()
         result = await self._execute_tool_call(
             "rag",
-            {"query": query, "kb_name": kb_name, "mode": "hybrid"},
+            tool_args,
             stream=stream,
             retrieve_meta=retrieve_meta,
         )
@@ -1622,9 +1513,13 @@ class AgenticLoopPipeline:
         text = str(metadata.get("content") or metadata.get("answer") or "").strip()
         if not text:
             return None
+        sources = list(result.get("sources") or [])
         if len(text) > KB_SEED_CHARS_PER_KB:
             text = text[:KB_SEED_CHARS_PER_KB].rstrip() + "\n...[truncated]"
-        return text, list(result.get("sources") or [])
+            if citation_ledger is not None and citation_ledger.accepts_marked_rows("rag", metadata):
+                # A row whose marker was cut away is not shown to the model.
+                sources = citation_ledger.rows_shown_in(text, sources)
+        return text, sources, metadata
 
     # ---- emissions / context guard --------------------------------------
 
@@ -1696,6 +1591,7 @@ class AgenticLoopPipeline:
         messages: list[dict[str, Any]],
         stream: StreamBus,
         tool_schemas: list[dict[str, Any]] | None = None,
+        protected_tool_call_ids: set[str] | None = None,
     ) -> None:
         try:
             window = resolve_effective_context_window(
@@ -1714,9 +1610,12 @@ class AgenticLoopPipeline:
         if total <= budget:
             return
         marker = self._tool_result_snip_marker()
+        protected = protected_tool_call_ids or set()
         snipped = False
         for index, msg in enumerate(messages):
             if msg.get("role") != "tool" or msg.get("content") == marker:
+                continue
+            if str(msg.get("tool_call_id") or "") in protected:
                 continue
             msg["content"] = marker
             snipped = True
@@ -1815,7 +1714,7 @@ class AgenticLoopPipeline:
     @staticmethod
     def _current_user_id() -> str:
         try:
-            from deeptutor.multi_user.context import get_current_user
+            from deeptutor.access.account import get_current_user
 
             return str(get_current_user().id or "anonymous")
         except Exception:
@@ -1825,9 +1724,9 @@ class AgenticLoopPipeline:
     def _current_owner_id() -> str:
         """Id of the owning account — NOT the same as ``_current_user_id``.
 
-        A partner resolves to the person who owns it and an administrator to the
-        deployment id, which is how owner-keyed state (a caller's own MCP
-        servers and their credentials) is addressed everywhere else. Using the
+        An administrator resolves to the shared admin owner id, which is how
+        owner-keyed state (their own MCP servers and credentials) is addressed.
+        Using the
         raw current-user id here would have an admin's self-configured servers
         written under one name and read under another.
         """
@@ -1844,12 +1743,8 @@ class AgenticLoopPipeline:
         return [str(kb).strip() for kb in context.knowledge_bases if str(kb).strip()]
 
     def _rag_kbs(self, context: UnifiedContext) -> list[str]:
-        """Attached KBs served by rag; PageIndex KBs use their SDK tools."""
-        if not self._selected_kbs(context):
-            return []
-        from deeptutor.services.rag.pipelines.pageindex import is_pageindex_kb
-
-        return [kb for kb in self._selected_kbs(context) if not is_pageindex_kb(kb)]
+        """Attached KBs served by rag."""
+        return self._selected_kbs(context)
 
     def _capability_owned_kbs(self, context: UnifiedContext) -> set[str]:
         """Selected KBs consumed by an active capability's own tools (not rag).
@@ -1868,7 +1763,7 @@ class AgenticLoopPipeline:
     def _coexisting_rag_kbs(self, context: UnifiedContext) -> list[str]:
         """rag-served KBs that coexist with an exclusive knowledge capability.
 
-        When an Obsidian vault owns the turn, co-selected LlamaIndex KBs would
+        When an Obsidian vault owns the turn, co-selected cheap_first KBs would
         otherwise be silently dropped (issue #650). These stay reachable via
         rag; vault KBs (which have no rag index) are excluded. Equals
         ``_rag_kbs`` for a plain chat turn (no capability owns any KB).
@@ -1893,7 +1788,7 @@ class AgenticLoopPipeline:
         rag_note = ""
         # Coexisting rag KBs only: when an Obsidian vault owns the turn, its own
         # system block covers the vault, and this note tells the model the
-        # co-selected LlamaIndex KBs are reachable via rag (issue #650). A
+        # co-selected cheap_first KBs are reachable via rag (issue #650). A
         # pure-vault turn yields no coexisting KBs, so the note stays empty.
         rag_kbs = self._coexisting_rag_kbs(context)
         if rag_kbs:
@@ -1906,7 +1801,7 @@ class AgenticLoopPipeline:
                     "must be one of these names."
                 )
             )
-        return rag_note + self._kb_manifest_system_note() + self._pageindex_system_note()
+        return rag_note + self._kb_manifest_system_note()
 
     async def _prepare_kb_manifests(self, context: UnifiedContext) -> None:
         """Read the attached KBs' document inventories once per turn.
@@ -1919,8 +1814,7 @@ class AgenticLoopPipeline:
         when its contents change and makes counts answerable without a tool
         round-trip.
 
-        PageIndex KBs are excluded: ``_pageindex_system_note`` already lists
-        their documents for the SDK tools. Fails soft — a KB
+        Fails soft — a KB
         whose files cannot be read costs the manifest, not the turn.
         """
         self._kb_manifests = []
@@ -1934,7 +1828,7 @@ class AgenticLoopPipeline:
 
     @staticmethod
     def _collect_kb_manifests(kbs: list[str]) -> list[KbManifest]:
-        from deeptutor.multi_user.knowledge_access import resolve_kb_manifest
+        from deeptutor.access.knowledge import resolve_kb_manifest
 
         manifests: list[KbManifest] = []
         for kb in kbs:
@@ -1954,52 +1848,6 @@ class AgenticLoopPipeline:
         note = render_manifest_note(self._kb_manifests, language=self.language)
         return f"\n{note}" if note else ""
 
-    def _pageindex_system_note(self) -> str:
-        """Retrieval instructions for attached PageIndex KBs.
-
-        Populated by ``_prepare_deferred_tools`` once per turn and included in
-        the independently updated tool-context snapshot.
-        """
-        providers = getattr(self, "_pageindex_providers", None) or set()
-        if not providers:
-            return ""
-
-        blocks: list[str] = []
-        if "pageindex" in providers:
-            instructions = str(getattr(self, "_pageindex_cloud_instructions", "") or "").strip()
-            if self.language == "zh":
-                blocks.append(
-                    "\n以下知识库使用 PageIndex Cloud。使用已加载的 pageindex_cloud_* "
-                    "SDK 工具先查看文档结构、再读取相关页面；不要使用 rag 读取这些 "
-                    "PageIndex 知识库。\n\nPageIndex SDK 阅读说明：\n"
-                    f"{instructions}"
-                )
-            else:
-                blocks.append(
-                    "\nThe following knowledge bases use PageIndex Cloud. Read them with "
-                    "the preloaded pageindex_cloud_* SDK tools; inspect structure, then "
-                    "read relevant pages. Do not use rag to read these PageIndex knowledge "
-                    "bases.\n\nPageIndex SDK reading instructions:\n"
-                    f"{instructions}"
-                )
-        if "pageindex-oss" in providers:
-            instructions = str(getattr(self, "_pageindex_oss_instructions", "") or "").strip()
-            if self.language == "zh":
-                blocks.append(
-                    "\n以下知识库使用 PageIndex OSS。使用已加载的 pageindex_oss_* 工具，"
-                    "在当前推理循环中先查看文档结构、再读取相关页面；不要使用 rag 读取这些 "
-                    "PageIndex 知识库。\n\nPageIndex SDK 阅读说明：\n"
-                    f"{instructions}"
-                )
-            else:
-                blocks.append(
-                    "\nThe following knowledge bases use PageIndex OSS. Use the preloaded "
-                    "pageindex_oss_* tools inside this reasoning loop; inspect structure, "
-                    "then read relevant pages. Do not use rag to read these PageIndex knowledge "
-                    "bases.\n\nPageIndex SDK reading instructions:\n"
-                    f"{instructions}"
-                )
-        return "".join(blocks)
 
     def _workspace_system_note(self, context: UnifiedContext) -> str:
         runtime = getattr(context, "runtime", None)
@@ -2018,14 +1866,25 @@ class AgenticLoopPipeline:
         )
 
     def _t(self, key: str, default: str = "", **kwargs: Any) -> str:
-        value: Any = self._prompts
-        for part in key.split("."):
-            if not isinstance(value, dict) or part not in value:
-                value = default
-                break
-            value = value[part]
-        if not isinstance(value, str):
-            value = default
+        parts = key.split(".")
+        value: Any = None
+        if parts[0] in ("status", "notices", "labels"):
+            cur: Any = self._ui_strings
+            for part in parts:
+                if not isinstance(cur, dict) or part not in cur:
+                    cur = None
+                    break
+                cur = cur[part]
+            if isinstance(cur, str):
+                value = cur
+        if value is None:
+            cur = self._prompts
+            for part in parts:
+                if not isinstance(cur, dict) or part not in cur:
+                    cur = None
+                    break
+                cur = cur[part]
+            value = cur if isinstance(cur, str) else default
         if kwargs:
             try:
                 return value.format(**kwargs)

@@ -1,4 +1,5 @@
-"""Remaining Python ports for a native TypeScript chat/partner turn.
+# Modified by the Gradus project, 2026.
+"""Remaining Python ports for a native TypeScript chat turn.
 
 No model client, model streaming, context window loop, or tool-batch dispatcher
 lives here. Unmigrated domain tools retain the existing scoped registry and

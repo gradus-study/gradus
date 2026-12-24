@@ -4,8 +4,7 @@
   "distribution": "deeptutor-calendar",
   "requires": [],
   "optional": [
-    "mastery",
-    "partners"
+    "mastery"
   ],
   "paths": [
     "deeptutor/services/calendar",

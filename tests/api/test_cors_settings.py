@@ -1,13 +1,12 @@
+# Modified by the Gradus project, 2026.
 """Tests for FastAPI CORS settings."""
 
 from __future__ import annotations
 
-from fastapi.testclient import TestClient
-
 from deeptutor.api import main as api_main
 
 
-def test_cors_allows_remote_http_origins_when_auth_disabled(
+def test_cors_requires_explicit_origins_even_with_retired_auth_toggle(
     monkeypatch,
 ) -> None:
     monkeypatch.delenv("AUTH_ENABLED", raising=False)
@@ -17,7 +16,7 @@ def test_cors_allows_remote_http_origins_when_auth_disabled(
 
     settings = api_main._build_cors_settings()
 
-    assert settings["allow_origin_regex"] == r"https?://.*"
+    assert settings["allow_origin_regex"] is None
     assert "http://localhost:3782" in settings["allow_origins"]
     assert "http://127.0.0.1:3782" in settings["allow_origins"]
 
@@ -55,11 +54,13 @@ def test_cors_normalizes_common_origin_input_mistakes(monkeypatch) -> None:
     assert "http://api.example.com" in settings["allow_origins"]
 
 
-def test_cors_preflight_allows_partner_patch_save() -> None:
+def test_cors_preflight_allows_patch_save() -> None:
+    from fastapi.testclient import TestClient
+
     client = TestClient(api_main.app)
 
     response = client.options(
-        "/api/partners/partner",
+        "/api/workspaces/example",
         headers={
             "Origin": "http://localhost:3000",
             "Access-Control-Request-Method": "PATCH",

@@ -1,6 +1,7 @@
+# Modified by the Gradus project, 2026.
 """Make a container's declared optional dependencies true again at every start.
 
-A Docker container is disposable, so `docker exec … pip install ".[partners]"`
+A Docker container is disposable, so `docker exec … pip install ".[dev]"`
 survives exactly until the next `docker compose down` (#762). The fix is to
 stop treating extras as something you *do* to a running container and make them
 something the deployment *declares*: set ``DEEPTUTOR_EXTRAS`` in the Compose

@@ -1,18 +1,17 @@
+# Modified by the Gradus project, 2026.
 """Embedded-image extraction for Office documents and PDFs.
 
 Text extraction everywhere in DeepTutor is text-only by design, which silently
-drops the pictures inside DOCX/PPTX/PDF attachments: the reader never sees
-them and neither does the model. This module is the shared fix — bytes in,
+drops the pictures inside DOCX/PPTX/PDF attachments: neither the user nor the
+model sees them. This module is the shared fix — bytes in,
 embedded raster images out, plus the *marker strings* that let the plain-text
 extraction record where each image belonged in the reading order.
 
-Two consumers:
-  * ``utils.document_extractor`` — chat attachments (and the KB/reading text
-    paths that share its parsers) append the markers to the extracted text and
+Consumer:
+  * ``utils.document_extractor`` — chat attachments and knowledge-base text
+    paths append the markers to the extracted text and
     emit the images as image-type attachment records so the existing
     multimodal injection pipeline forwards them to vision-capable models.
-  * ``reading.extract`` — maps markers to section locators so the reader pane
-    can display each image next to the section that contains it.
 
 Markers use a fixed, greppable format (``[图片 3: image-03.png]``) so both
 consumers and the model itself can tie an image back to its position without
@@ -29,6 +28,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import io
 import logging
+from pathlib import Path
 import posixpath
 import re
 from typing import Any
@@ -43,9 +43,7 @@ logger = logging.getLogger(__name__)
 MATH_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
 
 # ---------------------------------------------------------------------------
-# Budgets. Defaults serve the chat-attachment path; the reading-area ingest
-# passes looser per-document caps because images are stored on disk there and
-# never inflated into a single LLM request.
+# Budgets for document images passed to the model with chat attachments.
 # ---------------------------------------------------------------------------
 MAX_IMAGES_PER_DOC = 12
 MAX_TOTAL_IMAGE_BYTES_PER_DOC = 12 * 1024 * 1024
@@ -57,18 +55,16 @@ MIN_IMAGE_BYTES = 1_200  # below this it is a bullet point or a divider, not a f
 #: a scanned A4 page arrives at ~2900x4032 (~600 KB), so seven of them are
 #: ~4.2 MB of body and ~5.6 MB encoded, while a vision model is served a raster
 #: scaled toward ~1.5k on the long edge anyway. Bounding the long edge keeps the
-#: detail a model can actually read and drops the rest. The reading-area ingest
-#: is exempt (``max_inline_edge=0``) because those bytes are written to disk for
-#: the reader pane and never inflated into a request.
+#: detail a model can actually read and drops the rest. Callers that store image
+#: bytes separately can opt out with ``max_inline_edge=0``.
 #:
 #: The number is deliberately looser than ``PAGE_RENDER_DPI`` (110 dpi, ~1286 px
-#: on A4, ~132 KB/page), which the reading viewport already uses for its
+#: on A4, ~132 KB/page), a suitable scale for page previews because
 #: whole-page fallback raster: a harvested scan is the only channel carrying a
 #: page's content, so it keeps more resolution than a supplementary render.
 MAX_INLINE_IMAGE_EDGE = 1600
 
-#: Matches ``PAGE_RENDER_DPI``'s jpg_quality so a fitted raster is encoded the
-#: same way the reading render already is.
+#: JPEG quality used when a raster is fitted for a provider request.
 INLINE_IMAGE_JPEG_QUALITY = 82
 
 #: Fitting decodes pixels, so refuse images past this many pixels before Pillow
@@ -77,28 +73,6 @@ INLINE_IMAGE_JPEG_QUALITY = 82
 #: free of a services import). Oversized candidates are left untouched and fall
 #: through to the existing byte budgets.
 MAX_INLINE_FIT_PIXELS = 30_000_000
-
-
-def reading_image_budget() -> ImageBudget:
-    """Looser per-document caps for the reading-area ingest path.
-
-    The reading store keeps the image bytes on disk, and a single chat turn
-    inflates only the *current page's* images into the request, so the caps
-    split in two directions: the document-wide caps can be far looser than the
-    chat-attachment defaults, while the per-page cap is tightened to what one
-    request can carry. ``max_images_per_page=4`` mirrors
-    ``READING_VIEWPORT_MAX_IMAGES`` in ``services/session/_turn_runtime_shared``
-    (kept as a literal so this utils module stays free of a services import).
-
-    ``max_inline_edge=0`` keeps source resolution: these bytes are stored for
-    the reader pane to display, not inlined into a request.
-    """
-    return ImageBudget(
-        max_images=120,
-        max_total_bytes=60 * 1024 * 1024,
-        max_images_per_page=4,
-        max_inline_edge=0,
-    )
 
 
 # Raster formats vision models and the browser can both consume. Everything
@@ -248,6 +222,12 @@ def build_marker(image: EmbeddedImage) -> str:
 
 
 _MARKER_PATTERN = re.compile(r"\[图片 (\d+): ([^\]\s]+)\]")
+_SUMMARY_PATTERN = re.compile(r"\[\d+ 张[^\[\]]*未提取\]")
+
+
+def has_words(text: str) -> bool:
+    """Whether the extracted ``text`` holds more than our own remarks about pictures."""
+    return bool(_SUMMARY_PATTERN.sub("", _MARKER_PATTERN.sub("", text)).strip())
 
 
 def find_markers(text: str) -> list[tuple[int, str]]:
@@ -653,6 +633,8 @@ def extract_pptx_rich(data: bytes, *, budget: ImageBudget | None = None) -> Pptx
 
     try:
         prs = Presentation(io.BytesIO(data))
+    except MemoryError:
+        raise
     except Exception:
         return _extract_pptx_rich_ooxml(data, budget=budget)
 
@@ -823,8 +805,8 @@ def _rels_for(member: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def extract_pdf_images(data: bytes, *, budget: ImageBudget | None = None) -> PdfImages:
-    """Raster images per page via PyMuPDF, deduplicated across the document.
+def extract_pdf_images(source: bytes | Path, *, budget: ImageBudget | None = None) -> PdfImages:
+    """Raster images per page via pikepdf, deduplicated across the document.
 
     Running headers/footers embed the same logo xref on every page. Store its
     bytes once, but map that image to every page where it appears.
@@ -835,70 +817,49 @@ def extract_pdf_images(data: bytes, *, budget: ImageBudget | None = None) -> Pdf
     as page-budget skips. Reused xrefs still count toward the per-page cap,
     but do not consume the document-wide image or byte budgets again.
     """
-    try:
-        import pymupdf
-    except ImportError:
-        return PdfImages()
+    from deeptutor.utils import pdf_backend
 
     budget = budget or ImageBudget()
     images: list[EmbeddedImage] = []
-    page_map: list[tuple[int, tuple[int, ...]]] = []
+    by_page: dict[int, list[int]] = {}
     xref_to_index: dict[int, int] = {}
-    rejected_xrefs: set[int] = set()
+    attempted: set[int] = set()
+
+    def select(page: int, xref: int, width: int, height: int) -> bool:
+        indices = by_page.setdefault(page, [])
+        if budget.max_images_per_page and len(indices) >= budget.max_images_per_page:
+            budget.skipped_page_budget += 1
+            return False
+        if xref in xref_to_index:
+            indices.append(xref_to_index[xref])
+            return False
+        if xref in attempted or width < 64 or height < 64:
+            return False
+        attempted.add(xref)
+        if budget.count >= budget.max_images:
+            budget.skipped_budget += 1
+            return False
+        return True
+
+    def consume(page: int, xref: int, ext: str, raw: bytes) -> None:
+        ext = _normalise_ext(ext)
+        if ext not in SUPPORTED_IMAGE_EXTENSIONS:
+            budget.register_other_skip()
+            return
+        admitted = budget.try_admit(ext, raw)
+        if admitted is not None:
+            xref_to_index[xref] = len(images)
+            by_page[page].append(len(images))
+            images.append(admitted)
 
     try:
-        with pymupdf.open(stream=data, filetype="pdf") as doc:
-            for page_number, page in enumerate(doc, 1):
-                indices: list[int] = []
-                admitted_on_page = 0
-                seen_on_page: set[int] = set()
-                for info in page.get_images(full=True):
-                    xref = info[0]
-                    if xref in seen_on_page:
-                        continue
-                    seen_on_page.add(xref)
-                    if budget.max_images_per_page and (
-                        admitted_on_page >= budget.max_images_per_page
-                    ):
-                        budget.skipped_page_budget += 1
-                        continue
-                    if xref in xref_to_index:
-                        indices.append(xref_to_index[xref])
-                        admitted_on_page += 1
-                        continue
-                    if xref in rejected_xrefs:
-                        continue
-                    rejected_xrefs.add(xref)
-                    try:
-                        extracted = doc.extract_image(xref)
-                    except Exception:
-                        continue
-                    raw = extracted.get("image") or b""
-                    if (
-                        int(extracted.get("width") or 0) < 64
-                        or int(extracted.get("height") or 0) < 64
-                    ):
-                        continue
-                    ext = _normalise_ext("." + (extracted.get("ext") or ""))
-                    if ext in {".emf", ".wmf"}:
-                        budget.register_vector_skip()
-                        continue
-                    if ext not in SUPPORTED_IMAGE_EXTENSIONS:
-                        budget.register_other_skip()
-                        continue
-                    admitted = budget.try_admit(ext, raw)
-                    if admitted is not None:
-                        images.append(admitted)
-                        xref_to_index[xref] = len(images) - 1
-                        indices.append(xref_to_index[xref])
-                        admitted_on_page += 1
-                if indices:
-                    page_map.append((page_number, tuple(indices)))
+        pdf_backend.walk_images(source, select, consume)
     except Exception:
         logger.warning("pdf image extraction failed", exc_info=True)
         return PdfImages()
 
-    return PdfImages(collection=_collection_from(budget, images), page_map=tuple(page_map))
+    page_map = tuple((page + 1, tuple(indices)) for page, indices in by_page.items() if indices)
+    return PdfImages(collection=_collection_from(budget, images), page_map=page_map)
 
 
 __all__ = [
@@ -914,8 +875,8 @@ __all__ = [
     "build_marker",
     "find_markers",
     "fit_inline_image",
+    "has_words",
     "image_index_from_name",
-    "reading_image_budget",
     "extract_docx_rich",
     "extract_pptx_rich",
     "ordered_pptx_slide_members",

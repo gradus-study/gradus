@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The WebSocket boundary must preserve omission separately from explicit null."""
 
 import json
@@ -35,14 +36,14 @@ async def test_start_turn_preserves_workspace_and_parent_field_presence(monkeypa
             self.incoming = iter(
                 [
                     {
-                        "protocol_version": "2.0",
+                        "protocol_version": "8.0",
                         "type": "start_turn",
                         "content": "continue",
                         "session_id": "chat",
                         **binding,
                     },
                     {
-                        "protocol_version": "2.0",
+                        "protocol_version": "8.0",
                         "type": "start_turn",
                         "content": "edit root",
                         "session_id": "chat",

@@ -1,10 +1,7 @@
+# Modified by the Gradus project, 2026.
 """Every LLM budget is addressable from agents.yaml, and only from there.
 
-``question`` and ``research`` used to keep their per-step budgets as module
-constants, so ``capabilities.question.max_tokens`` governed exactly one of
-that capability's six LLM calls (the follow-up agent) and a user who wanted a
-longer plan had to edit source. That is how #1318 shipped a plan step budgeted
-below the capability's own ceiling.
+Research stage budgets are configured independently of the capability ceiling.
 
 These tests pin the two properties that keep it fixed: the stage a pipeline
 asks for exists, and the number it gets is the one the project shipped.
@@ -29,13 +26,6 @@ from deeptutor.services.config.loader import (
 # table cannot notice the table changing. An intentional retune edits this map
 # in the same commit and says why.
 SHIPPED_BUDGETS: dict[str, dict[str, int]] = {
-    "question": {
-        "answering": 4000,
-        "planning": 6000,
-        "quiz_finish": 3000,
-        "repair": 2500,
-        "tool_summarizer": 800,
-    },
     "research": {
         "note": 1500,
         "block": 6000,
@@ -89,15 +79,15 @@ def test_every_staged_capability_seeds_every_stage_it_defines() -> None:
 def test_a_user_override_reaches_the_stage(tmp_path: Path, monkeypatch) -> None:
     project_root = _write_agents_yaml(
         tmp_path,
-        {"capabilities": {"question": {"planning": {"max_tokens": 20000}}}},
+        {"capabilities": {"research": {"outline": {"max_tokens": 20000}}}},
     )
     monkeypatch.setattr(loader_module, "PROJECT_ROOT", project_root)
 
-    params = get_capability_params("question")
-    assert params["planning"]["max_tokens"] == 20000
+    params = get_capability_params("research")
+    assert params["outline"]["max_tokens"] == 20000
     # Stages the user did not mention keep their shipped value rather than
     # disappearing — callers index without checks.
-    assert params["repair"]["max_tokens"] == SHIPPED_BUDGETS["question"]["repair"]
+    assert params["note"]["max_tokens"] == SHIPPED_BUDGETS["research"]["note"]
 
 
 def test_unknown_keys_in_the_users_file_are_dropped(tmp_path: Path, monkeypatch) -> None:
@@ -108,16 +98,16 @@ def test_unknown_keys_in_the_users_file_are_dropped(tmp_path: Path, monkeypatch)
     """
     project_root = _write_agents_yaml(
         tmp_path,
-        {"capabilities": {"question": {"planing": {"max_tokens": 1}, "max_tokens": 4096}}},
+        {"capabilities": {"research": {"planing": {"max_tokens": 1}, "max_tokens": 4096}}},
     )
     monkeypatch.setattr(loader_module, "PROJECT_ROOT", project_root)
 
-    params = get_capability_params("question")
+    params = get_capability_params("research")
     assert "planing" not in params
     # ``max_tokens`` at the capability level belongs to get_agent_params, not
     # to the staged table; it must not leak in as a pseudo-stage either.
     assert "max_tokens" not in params
-    assert params["planning"]["max_tokens"] == SHIPPED_BUDGETS["question"]["planning"]
+    assert params["outline"]["max_tokens"] == SHIPPED_BUDGETS["research"]["outline"]
 
 
 def test_an_unstaged_capability_raises_rather_than_inventing_a_budget() -> None:

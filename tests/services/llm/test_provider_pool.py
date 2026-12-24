@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from typing import Any
@@ -7,6 +8,7 @@ import pytest_asyncio
 
 from deeptutor.services.llm import provider_factory
 from deeptutor.services.llm.config import LLMConfig
+from tests.account_fixtures import stored_user
 
 
 class _FakeProvider:
@@ -130,7 +132,7 @@ async def test_copilot_pool_separates_owners_and_runtime_homes(tmp_path, monkeyp
     config = _config(binding=name, provider_name=name, api_key="")
     admin = provider_factory.get_runtime_provider(config)
     assert admin is provider_factory.get_runtime_provider(config)
-    user = CurrentUser(
+    user = stored_user(
         id="u_alice",
         username="alice",
         role="user",

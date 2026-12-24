@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Parallel tool-call dispatch with per-tool sub-traces.
 
 Lifted from chat's pipeline. Capability-agnostic: the caller supplies:
@@ -24,7 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 import json
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.tool_protocol import (
@@ -39,13 +40,19 @@ from deeptutor.core.trace import (
     merge_trace_metadata,
     new_call_id,
 )
+from deeptutor.logging.redaction import redact_text, redact_urls
 from deeptutor.runtime.agentic.tool_arg_guard import (
     missing_args_message,
     unsatisfied_required_args,
 )
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.runtime.stream_bus import StreamBus
+from deeptutor.services.i18n import t, turn_language
+from deeptutor.services.public_errors import failure_site, model_cause, new_reference
 from deeptutor.utils.json_parser import parse_json_response
+
+if TYPE_CHECKING:
+    from deeptutor.agents.loop.citation_numbers import TurnCitationLedger
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +124,7 @@ class DispatchOutcome:
     tool_messages: list[dict[str, Any]] = field(default_factory=list)
     model_messages: list[dict[str, Any]] = field(default_factory=list, repr=False)
     tool_metadata_by_id: dict[str, dict[str, Any]] = field(default_factory=dict)
+    failed_tool_call_ids: frozenset[str] = frozenset()
     terminate: bool = False
     terminate_payload: dict[str, Any] | None = None
     pause: bool = False
@@ -145,6 +153,7 @@ async def dispatch_tool_calls(
     trace_id_prefix: str = "iter",
     tool_timeout: float | None = None,
     tool_max_retries: int = 0,
+    citation_ledger: TurnCitationLedger | None = None,
 ) -> DispatchOutcome:
     """Execute tool calls in parallel and assemble a :class:`DispatchOutcome`."""
     registry = registry or get_tool_registry()
@@ -230,6 +239,12 @@ async def dispatch_tool_calls(
                 tool_name=prepared[tool_index][1],
             )
         _tcid, tool_name, exec_args = prepared[tool_index]
+        if citation_ledger is not None and tool_name == "rag":
+            # A pipeline that renders its own rows gets a private 1..k counter.
+            # Calls run concurrently, so taking a turn-global number here would
+            # number in completion order; the ledger assigns the global range
+            # when the results are collected in prepared order.
+            exec_args = {**exec_args, "_citation_numberer": citation_ledger.local_numberer()}
         rejection = await _reject_if_args_missing(
             registry=registry,
             tool_name=tool_name,
@@ -243,11 +258,7 @@ async def dispatch_tool_calls(
             return rejection
         # Pause tools intentionally wait for user interaction. A wall-clock
         # tool timeout must not cancel that wait.
-        policy_exempt = tool_name in PAUSE_LAST_TOOLS or (
-            tool_name == "consult_subagent"
-            and isinstance(exec_args.get("_subagent"), dict)
-            and exec_args["_subagent"].get("kind") == "partner_group"
-        )
+        policy_exempt = tool_name in PAUSE_LAST_TOOLS
         return await execute_tool_call(
             registry=registry,
             tool_name=tool_name,
@@ -271,6 +282,7 @@ async def dispatch_tool_calls(
             retrieve_label=retrieve_label,
             tool_timeout=None if policy_exempt else tool_timeout,
             tool_max_retries=0 if policy_exempt else tool_max_retries,
+            language=context.language,
         )
 
     def _rebind(indices: list[int]) -> None:
@@ -345,6 +357,7 @@ async def dispatch_tool_calls(
         stream=stream,
         source=source,
         stage=stage,
+        citation_ledger=citation_ledger,
     )
     # The assistant message still contains every requested call. Both Chat
     # Completions and Responses require an output for each id, even when the
@@ -540,6 +553,14 @@ def _prepare_tool_args(
         )
         if not isinstance(tool_args, dict):
             tool_args = {}
+        # Model-supplied keys beginning with ``_`` are never trusted: they are
+        # the server's private injection namespace (for example
+        # ``_grade_outcome``). Strip them before aliases or augmentation.
+        tool_args = {
+            key: value
+            for key, value in tool_args.items()
+            if not str(key).startswith("_")
+        }
         canonical_name, resolved_args = _resolve_tool_request(registry, tool_name, tool_args)
         exec_args = (
             kwarg_augmenter(canonical_name, resolved_args, context)
@@ -663,7 +684,13 @@ def _sensitive_arg_names(registry: ToolLookup, tool_name: str) -> frozenset[str]
     )
 
 
-async def execute_tool_call(
+async def execute_tool_call(*, language: str | None = None, **call: Any) -> dict[str, Any]:
+    """Run one tool as :func:`_execute_tool_call` does, with notices in ``language``."""
+    with turn_language(language):
+        return await _execute_tool_call(**call)
+
+
+async def _execute_tool_call(
     *,
     registry: ToolLookup,
     tool_name: str,
@@ -766,7 +793,15 @@ async def execute_tool_call(
                             f"{tool_name} timed out after {tool_timeout:g} seconds"
                         ) from exc
                     raise
-                retry_reason = "timed out" if isinstance(exc, asyncio.TimeoutError) else str(exc)
+                timed_out = isinstance(exc, asyncio.TimeoutError)
+                logger.warning(
+                    "Tool %s failed (attempt %d/%d); retrying: %s",
+                    tool_name,
+                    attempt,
+                    attempts,
+                    type(exc).__name__,
+                )
+                retry_reason = "timed out" if timed_out else "could not connect"
                 await _event_sink(
                     "tool_log",
                     f"{tool_name} {retry_reason}; retrying attempt {attempt + 1}/{attempts}",
@@ -795,8 +830,16 @@ async def execute_tool_call(
                     call_state="complete" if result.success else "error",
                 ),
             )
+        content = result.content or ""
+        if not result.success and not getattr(result, "keep_content", False):
+            # A tool that caught its failure may quote a request with its
+            # credentials. One with a text of its own for the learner quotes an
+            # exception; in other failures a URL's query may matter to the model.
+            if getattr(result, "public_result", None) is not None:
+                content = redact_urls(content)
+            content = redact_text(content)
         return {
-            "result_text": result.content or empty_tool_result_message,
+            "result_text": content or empty_tool_result_message,
             "success": result.success,
             "sources": result.sources,
             "metadata": result.metadata,
@@ -809,7 +852,17 @@ async def execute_tool_call(
         # Unknown tool names arrive here too (the registry raises KeyError), so
         # every failure mode — raise, missing tool — closes the sub-trace with a
         # terminal state instead of leaving a row that reads as completed.
-        logger.error("Tool %s failed", tool_name, exc_info=True)
+        # The learner sees a fixed notice; the cause goes to the model, which
+        # needs it to pick other arguments, and to the log.
+        reference = new_reference()
+        shown_error = t(
+            "tool.timeout" if isinstance(exc, TimeoutError) else "tool.failed",
+            tool=tool_name,
+            reference=reference,
+        )
+        logger.error(
+            "Tool %s failed: %s (reference %s)", tool_name, failure_site(exc), reference
+        )
         if status_meta is not None:
             # A raising tool closes its sub-trace with a terminal *progress*
             # event, not a stream ERROR. The frontend keys terminality off
@@ -821,21 +874,17 @@ async def execute_tool_call(
             # that path predates this and has no side effects to repeat.
             emit = stream.error if retrieve_meta is not None else stream.progress
             await emit(
-                (
-                    f"Retrieve failed: {exc}"
-                    if retrieve_meta is not None
-                    else f"{tool_name} failed: {exc}"
-                ),
+                shown_error,
                 source=source,
                 stage=stage,
                 metadata=derive_trace_metadata(
                     status_meta,
                     trace_kind="call_status",
                     call_state="error",
-                    error=str(exc),
+                    error=shown_error,
                 ),
             )
-        cause = str(exc) or exc.__class__.__name__
+        cause = model_cause(exc)
         failure_msg = (
             tool_error_message_factory(tool_name, cause)
             if tool_error_message_factory is not None
@@ -845,9 +894,10 @@ async def execute_tool_call(
             "result_text": failure_msg,
             "success": False,
             "sources": [],
-            "metadata": {"error": str(exc)},
+            "metadata": {"error": cause},
             "terminate_turn": False,
             "pause_for_user": None,
+            "public_result": {"content": shown_error, "metadata": {"error": shown_error}},
         }
 
 
@@ -860,6 +910,7 @@ async def _collect_outcome(
     stream: StreamBus,
     source: str,
     stage: str,
+    citation_ledger: TurnCitationLedger | None = None,
 ) -> DispatchOutcome:
     """Walk tool results: emit ``tool_result`` events and assemble the outcome.
 
@@ -873,6 +924,7 @@ async def _collect_outcome(
     model_messages: list[dict[str, Any]] = []
     model_image_count = 0
     tool_metadata_by_id: dict[str, dict[str, Any]] = {}
+    failed_tool_call_ids: set[str] = set()
     terminate = False
     terminate_payload: dict[str, Any] | None = None
     pause = False
@@ -883,10 +935,18 @@ async def _collect_outcome(
         zip(prepared, results, strict=False)
     ):
         result_text = str(result["result_text"])
-        tool_meta = per_tool_trace_meta[tool_index]
         tool_extra_meta = result.get("metadata") if isinstance(result, dict) else None
         public_result = result.get("public_result")
         projected = isinstance(public_result, dict)
+        result_sources = list((public_result if projected else result).get("sources") or [])
+        if citation_ledger is not None and result_sources:
+            result_text, result_sources = citation_ledger.number_tool_result(
+                tool_name=tool_name,
+                text=result_text,
+                sources=result_sources,
+                metadata=(tool_extra_meta if isinstance(tool_extra_meta, dict) else None),
+            )
+        tool_meta = per_tool_trace_meta[tool_index]
         public_text = str(public_result.get("content", "")) if projected else result_text
         public_meta = public_result.get("metadata") if projected else tool_extra_meta
         result_event_meta = merge_trace_metadata(tool_meta, {"trace_kind": "tool_result"})
@@ -903,7 +963,7 @@ async def _collect_outcome(
                 stage=stage,
                 metadata=result_event_meta,
             )
-        aggregated_sources.extend((public_result if projected else result).get("sources") or [])
+        aggregated_sources.extend(result_sources)
         tool_messages.append(
             {
                 "role": "tool",
@@ -912,6 +972,8 @@ async def _collect_outcome(
                 "content": result_text,
             }
         )
+        if not result.get("success", True):
+            failed_tool_call_ids.add(tool_call_id)
         private_message = result.get("model_message")
         if isinstance(private_message, dict) and private_message.get("role") == "user":
             content = private_message.get("content")
@@ -947,6 +1009,7 @@ async def _collect_outcome(
         tool_messages=tool_messages,
         model_messages=model_messages,
         tool_metadata_by_id=tool_metadata_by_id,
+        failed_tool_call_ids=frozenset(failed_tool_call_ids),
         terminate=terminate,
         terminate_payload=terminate_payload,
         pause=pause,

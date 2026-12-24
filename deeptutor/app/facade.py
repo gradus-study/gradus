@@ -1,15 +1,35 @@
+# Modified by the Gradus project, 2026.
 """Stable application-layer facade for DeepTutor entry points."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from functools import wraps
 import inspect
-import json
 from typing import Any, AsyncIterator
 
 from .container import get_application_container
 from .contracts import TurnRequest
+
+
+def _in_account(method):
+    if inspect.isasyncgenfunction(method):
+
+        @wraps(method)
+        async def stream(self, *args, **kwargs):
+            with self._account_context():
+                async for item in method(self, *args, **kwargs):
+                    yield item
+
+        return stream
+
+    @wraps(method)
+    async def call(self, *args, **kwargs):
+        with self._account_context():
+            return await method(self, *args, **kwargs)
+
+    return call
 
 
 def _in_app_workspace(method):
@@ -20,10 +40,6 @@ def _in_app_workspace(method):
         if scope.archived and method.__name__ in {
             "rename_session",
             "delete_session",
-            "create_notebook",
-            "add_record",
-            "update_record",
-            "remove_record",
         }:
             raise WorkspaceError("Restore this workspace before changing its data.")
 
@@ -55,31 +71,37 @@ class CapabilityAvailability:
 
 
 class DeepTutorApp:
-    """Facade around runtime, session, notebook, and capability contracts."""
+    """Facade around runtime, session, and capability contracts."""
 
-    def __init__(self, *, workspace_id: str | None = None) -> None:
+    def __init__(self, *, workspace_id: str | None = None, account_id: str | None = None) -> None:
+        if account_id is not None:
+            from deeptutor.access.account import resolve_user
+
+            resolve_user(account_id)
+        self.account_id = account_id
         self.workspace_id = workspace_id
         self._turn_workspaces: dict[str, str] = {}
         self.container = get_application_container()
         self.turns = self.container.turns
         self.capabilities = self.container.capability_registry
 
+    @contextmanager
+    def _account_context(self):
+        from deeptutor.access.account import account_context, current_principal
+
+        account_id = self.account_id or current_principal().user_id
+        with account_context(account_id):
+            yield
+
+    @contextmanager
     def _workspace_context(self):
         from deeptutor.services.workspace.context import current_workspace_id, workspace_context
 
-        return workspace_context(
-            self.workspace_id if self.workspace_id is not None else current_workspace_id()
-        )
-
-    @property
-    def notebooks(self):
-        from deeptutor.modules.catalog import require_module
-
-        require_module("notebook")
-        from deeptutor.services.notebook import get_notebook_manager
-
-        with self._workspace_context():
-            return get_notebook_manager()
+        with self._account_context():
+            with workspace_context(
+                self.workspace_id if self.workspace_id is not None else current_workspace_id()
+            ) as scope:
+                yield scope
 
     def resolve_capability(self, value: str | None) -> str:
         requested = str(value or "chat").strip() or "chat"
@@ -126,6 +148,7 @@ class DeepTutorApp:
             install_hint="; ".join(status["issues"]) if not status["ready"] else "",
         )
 
+    @_in_account
     async def start_turn(
         self, request: TurnRequest | dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -153,6 +176,7 @@ class DeepTutorApp:
         self._turn_workspaces[result[1]["id"]] = workspace_id
         return result
 
+    @_in_account
     async def stream_turn(self, turn_id: str, after_seq: int = 0) -> AsyncIterator[dict[str, Any]]:
         await self.container.start()
         from deeptutor.services.workspace.context import current_workspace_id, workspace_context
@@ -166,6 +190,7 @@ class DeepTutorApp:
             async for item in self.turns.subscribe_turn(turn_id, after_seq=after_seq):
                 yield item
 
+    @_in_account
     async def cancel_turn(self, turn_id: str) -> bool:
         await self.container.start()
         from deeptutor.services.workspace.context import current_workspace_id, workspace_context
@@ -178,6 +203,7 @@ class DeepTutorApp:
         ):
             return await self.turns.cancel_turn(turn_id)
 
+    @_in_account
     async def submit_user_reply(
         self,
         turn_id: str,
@@ -201,9 +227,17 @@ class DeepTutorApp:
         self,
         session_id: str,
         overrides: dict[str, Any] | None = None,
+        *,
+        message_id: int | None = None,
+        newest_seen_message_id: int | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         await self.container.start()
-        return await self.turns.regenerate_last_turn(session_id, overrides=overrides)
+        return await self.turns.regenerate_last_turn(
+            session_id,
+            overrides=overrides,
+            message_id=message_id,
+            newest_seen_message_id=newest_seen_message_id,
+        )
 
     @_in_app_workspace
     async def list_sessions(self, limit: int = 50, offset: int = 0) -> list[dict[str, Any]]:
@@ -229,51 +263,3 @@ class DeepTutorApp:
     async def get_active_turn(self, session_id: str) -> dict[str, Any] | None:
         await self.container.start()
         return await self.turns.check_active_turn(session_id)
-
-    @_in_app_workspace
-    def list_notebooks(self) -> list[dict[str, Any]]:
-        return self.notebooks.list_notebooks()
-
-    @_in_app_workspace
-    def create_notebook(
-        self,
-        name: str,
-        description: str = "",
-        *,
-        color: str = "#3B82F6",
-        icon: str = "book",
-    ) -> dict[str, Any]:
-        return self.notebooks.create_notebook(
-            name=name,
-            description=description,
-            color=color,
-            icon=icon,
-        )
-
-    @_in_app_workspace
-    def get_notebook(self, notebook_id: str) -> dict[str, Any] | None:
-        return self.notebooks.get_notebook(notebook_id)
-
-    @_in_app_workspace
-    def add_record(self, **kwargs: Any) -> dict[str, Any]:
-        return self.notebooks.add_record(**kwargs)
-
-    @_in_app_workspace
-    def update_record(
-        self, notebook_id: str, record_id: str, **kwargs: Any
-    ) -> dict[str, Any] | None:
-        return self.notebooks.update_record(notebook_id, record_id, **kwargs)
-
-    @_in_app_workspace
-    def remove_record(self, notebook_id: str, record_id: str) -> bool:
-        return self.notebooks.remove_record(notebook_id, record_id)
-
-    @_in_app_workspace
-    def get_records_by_references(
-        self, notebook_references: list[dict[str, Any]]
-    ) -> list[dict[str, Any]]:
-        return self.notebooks.get_records_by_references(notebook_references)
-
-
-def dumps_json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, indent=2, default=str)

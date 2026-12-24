@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Interface (UI) settings reader.
 
@@ -8,18 +9,22 @@ This is the canonical backend source for user-selected UI language/theme stored 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar, Token
 import json
 import os
 from pathlib import Path
 import tempfile
 import threading
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from deeptutor.response_languages import SUPPORTED_RESPONSE_LANGUAGES
 from deeptutor.services.path_service import get_path_service
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
 
-UiLanguage = Literal["en", "zh", "fr", "de", "uk", "pl", "pt", "vi", "ja", "tr"]
+UiLanguage = Literal["en", "zh", "ja"]
+# Derived from the domain the settings API validates against, so this module
+# never keeps a second copy of the frontend's shipped bundles.
+SUPPORTED_UI_LANGUAGES: frozenset[str] = frozenset(get_args(UiLanguage))
 
 DEFAULT_UI_SETTINGS: dict[str, Any] = {
     # "system" follows the OS. "snow" is the pure-white Default palette.
@@ -64,6 +69,103 @@ _RESPONSE_LANGUAGE_ALIASES: dict[str, str] = {
     "tieng viet": "vi",
 }
 
+# The HTTP layer installs the caller's Accept-Language for the duration of a
+# request. It is deliberately a ContextVar rather than a parameter threaded
+# through every turn-path reader: a request with no saved account language
+# should answer in the browser's language even when the code asking is a
+# capability several layers below the router.
+_REQUEST_ACCEPT_LANGUAGE: ContextVar[str | None] = ContextVar(
+    "deeptutor_request_accept_language", default=None
+)
+
+
+def set_request_accept_language(value: str | None) -> Token[str | None]:
+    return _REQUEST_ACCEPT_LANGUAGE.set(value)
+
+
+def reset_request_accept_language(token: Token[str | None]) -> None:
+    _REQUEST_ACCEPT_LANGUAGE.reset(token)
+
+
+def has_explicit_language_preference(saved: Mapping[str, Any]) -> bool:
+    """Whether a stored document records a language choice at all.
+
+    ``interface.json`` predates both the UI/response split and this bootstrap,
+    so there is no separate "chosen" marker to migrate. A non-blank
+    ``language`` or ``response_language`` is the marker: old files with either
+    field keep their value, while a new account's file (or a missing file) has
+    neither and is therefore eligible for locale-based defaults.
+    """
+    for key in ("language", "response_language"):
+        value = saved.get(key)
+        if isinstance(value, str) and value.strip():
+            return True
+    return False
+
+
+def supported_ui_language_for_locale(locale: str | None) -> str | None:
+    """Return the shipped UI language matching one BCP-47 tag, if any.
+
+    ``zh-*`` collapses to ``zh``; every other tag matches by its primary
+    language subtag. ``None`` means this locale has no bundle.
+    """
+    tag = (locale or "").strip().lower().replace("_", "-")
+    if not tag:
+        return None
+    base = tag.split("-", 1)[0]
+    if base == "cn":
+        base = "zh"
+    return base if base in SUPPORTED_UI_LANGUAGES else None
+
+
+def preferred_languages_for_locale(locale: str | None) -> dict[str, str] | None:
+    """Map one locale to the UI/model-output pair, or ``None`` if unsupported.
+
+    Both preferences use the same shipped code: the response-language domain
+    accepts every UI language, so there is no separate mapping to drift.
+    """
+    language = supported_ui_language_for_locale(locale)
+    if language is None:
+        return None
+    return {"language": language, "response_language": language}
+
+
+def _ranked_accept_language_tags(accept_language: str | None) -> list[str]:
+    """Parse ``Accept-Language`` into tags ordered by quality, then position."""
+    if not isinstance(accept_language, str) or not accept_language:
+        return []
+    ranked: list[tuple[float, int, str]] = []
+    for order, raw in enumerate(str(accept_language).split(",")):
+        pieces = [piece.strip() for piece in raw.split(";")]
+        tag = pieces[0]
+        if not tag:
+            continue
+        quality = 1.0
+        for piece in pieces[1:]:
+            if piece.lower().startswith("q="):
+                try:
+                    quality = float(piece[2:])
+                except ValueError:
+                    quality = 0.0
+        if quality > 0:
+            ranked.append((-quality, order, tag))
+    return [tag for _, _, tag in sorted(ranked)]
+
+
+def language_defaults_from_request(accept_language: str | None = None) -> dict[str, str]:
+    """Locale defaults for an account that has not chosen a language yet."""
+    header = _REQUEST_ACCEPT_LANGUAGE.get() if accept_language is None else accept_language
+    for tag in _ranked_accept_language_tags(header):
+        preferred = preferred_languages_for_locale(tag)
+        if preferred is not None:
+            return preferred
+    # No shipped locale among the preferences (or no Accept-Language at all
+    # from CLI/SDK callers): keep the product default.
+    return {
+        "language": DEFAULT_UI_SETTINGS["language"],
+        "response_language": DEFAULT_UI_SETTINGS["response_language"],
+    }
+
 
 def _settings_lock(path: Path) -> threading.Lock:
     """One lock per settings file, so a write only serialises its own file.
@@ -102,11 +204,6 @@ def _normalize_language(language: Any, default: str = "en") -> str:
     Normalize language codes:
     - en/english -> en
     - zh/chinese/cn -> zh
-    - fr/french/français -> fr
-    - de/german/deutsch -> de
-    - uk/ukrainian/ua -> uk
-    - pl/polish/polski -> pl
-    - vi/vietnamese/tiếng việt -> vi
     - ja/jp/japanese -> ja
 
     An unknown code falls back to ``default`` rather than raising, so this is
@@ -123,20 +220,6 @@ def _normalize_language(language: Any, default: str = "en") -> str:
             return "en"
         if s == "chinese" or base in {"zh", "cn"}:
             return "zh"
-        if s in {"french", "français", "francais"} or base == "fr":
-            return "fr"
-        if s in {"german", "deutsch"} or base == "de":
-            return "de"
-        if s == "ukrainian" or base in {"uk", "ua"}:
-            return "uk"
-        if s in {"polish", "polski"} or base == "pl":
-            return "pl"
-        if s in {"portuguese", "português"} or base == "pt":
-            return "pt"
-        if s in {"vietnamese", "tiếng việt", "tieng viet"} or base == "vi":
-            return "vi"
-        if s in {"turkish", "türkçe"} or base == "tr":
-            return "tr"
         if s == "japanese" or base in {"ja", "jp"}:
             return "ja"
 
@@ -149,7 +232,7 @@ def _normalize_language(language: Any, default: str = "en") -> str:
 def _normalize_response_language(language: Any, default: str = "en") -> str:
     """Normalize only the wider model-output-language domain.
 
-    Interface language remains en/zh. This function accepts the labels a user
+    Interface language remains en/zh/ja. This function accepts the labels a user
     may have copied from an issue or another deployment, then maps region
     variants to their supported prompt-language base.
     """
@@ -208,7 +291,7 @@ def resolve_display_settings(saved: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
-def get_ui_settings() -> dict[str, Any]:
+def get_ui_settings(accept_language: str | None = None) -> dict[str, Any]:
     """
     Read UI settings from interface.json with defaults.
 
@@ -217,21 +300,27 @@ def get_ui_settings() -> dict[str, Any]:
         "response_language": "..."}
     """
     settings_file = _interface_settings_file()
+    locale_defaults = language_defaults_from_request(accept_language)
     if settings_file.exists():
         try:
             with open(settings_file, encoding="utf-8") as f:
                 saved = json.load(f) or {}
+            languages = (
+                resolve_languages(saved)
+                if has_explicit_language_preference(saved)
+                else locale_defaults
+            )
             return {
                 **DEFAULT_UI_SETTINGS,
                 **saved,
-                **resolve_languages(saved),
+                **languages,
                 **resolve_display_settings(saved),
             }
         except Exception:
             # On any parse error, fall back to defaults (safe)
-            return DEFAULT_UI_SETTINGS.copy()
+            return {**DEFAULT_UI_SETTINGS, **locale_defaults}
 
-    return DEFAULT_UI_SETTINGS.copy()
+    return {**DEFAULT_UI_SETTINGS, **locale_defaults}
 
 
 def sanitize_enabled_tools(value: Any) -> list[str]:
@@ -252,10 +341,22 @@ def sanitize_enabled_tools(value: Any) -> list[str]:
 def get_enabled_optional_tools() -> list[str]:
     """Read the current user's enabled tools and apply the admin grant."""
 
-    from deeptutor.multi_user.tool_access import allowed_optional_tools
+    from deeptutor.access.tools import allowed_optional_tools
 
     enabled = sanitize_enabled_tools(get_ui_settings().get("enabled_optional_tools"))
     allowed = allowed_optional_tools()
+    if allowed is not None:
+        enabled = [name for name in enabled if name in allowed]
+    return enabled
+
+
+async def aget_enabled_optional_tools() -> list[str]:
+    """Await :func:`get_enabled_optional_tools` without a synchronous check on the event loop."""
+
+    from deeptutor.access.tools import aallowed_optional_tools
+
+    enabled = sanitize_enabled_tools(get_ui_settings().get("enabled_optional_tools"))
+    allowed = await aallowed_optional_tools()
     if allowed is not None:
         enabled = [name for name in enabled if name in allowed]
     return enabled
@@ -360,3 +461,8 @@ def get_response_language(default: str = "en") -> str:
     """Get the preferred reader-facing model output language."""
     settings = get_ui_settings()
     return _normalize_response_language(settings.get("response_language"), default)
+
+
+def get_turn_response_language() -> str:
+    """Resolve account settings, then request locale defaults and English."""
+    return get_response_language()

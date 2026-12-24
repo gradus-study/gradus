@@ -1,44 +1,12 @@
+# Modified by the Gradus project, 2026.
 """Server-owned runtime binding shared by every agentic pipeline."""
 
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 from typing import Any
 
 from deeptutor.core.context import UnifiedContext
-from deeptutor.services.cli_apps.models import TOOL_PREFIX as CLI_APP_TOOL_PREFIX
-
-logger = logging.getLogger(__name__)
-
-GENERATION_TOOL_SERVICES: dict[str, str] = {
-    "imagegen": "imagegen",
-    "videogen": "videogen",
-}
-
-
-def drop_unconfigured_generation_tools(tools: list[str]) -> list[str]:
-    """Hide generation tools that cannot succeed with current settings."""
-
-    present = [name for name in tools if name in GENERATION_TOOL_SERVICES]
-    if not present:
-        return tools
-    try:
-        from deeptutor.services.config.model_catalog import get_model_catalog_service
-
-        service = get_model_catalog_service()
-        catalog = service.load()
-        configured = {
-            name
-            for name in present
-            if (service.get_active_model(catalog, GENERATION_TOOL_SERVICES[name]) or {}).get(
-                "model"
-            )
-        }
-    except Exception:
-        logger.debug("generation-tool config probe failed; dropping them", exc_info=True)
-        configured = set()
-    return [name for name in tools if name not in GENERATION_TOOL_SERVICES or name in configured]
 
 
 def bind_workspace_tool_runtime(
@@ -59,7 +27,7 @@ def bind_workspace_tool_runtime(
         kwargs["_workspace_id"] = workspace.workspace_id
         kwargs["_language"] = context.language or "en"
 
-    if tool_name in {"exec"} or tool_name.startswith(CLI_APP_TOOL_PREFIX):
+    if tool_name == "exec":
         from deeptutor.services.sandbox import Mount
         from deeptutor.services.workspace.execution import prepare_workspace_execution_env
 
@@ -68,8 +36,7 @@ def bind_workspace_tool_runtime(
         if task_dir is None:
             return kwargs
 
-        work_name = "exec" if tool_name == "exec" else "cli"
-        workdir = task_dir / work_name
+        workdir = task_dir / "exec"
         workdir.mkdir(parents=True, exist_ok=True)
         state_dir = task_dir / ".deeptutor" / "execution"
         kwargs["_sandbox_workdir"] = str(workdir)
@@ -99,12 +66,6 @@ def bind_workspace_tool_runtime(
         kwargs["_sandbox_mounts"] = tuple(mounts)
         return kwargs
 
-    if tool_name in GENERATION_TOOL_SERVICES and task_dir is not None:
-        media_dir = task_dir / "media"
-        media_dir.mkdir(parents=True, exist_ok=True)
-        kwargs["_workspace_dir"] = str(media_dir)
-        if workspace is not None:
-            kwargs["_workspace_id"] = workspace.workspace_id
     return kwargs
 
 
@@ -124,8 +85,6 @@ def fallback_task_dir_from_metadata(
 
 
 __all__ = [
-    "GENERATION_TOOL_SERVICES",
     "bind_workspace_tool_runtime",
-    "drop_unconfigured_generation_tools",
     "fallback_task_dir_from_metadata",
 ]

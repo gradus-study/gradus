@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The backend contract: drive one connected agent as a subagent.
 
 A backend knows how to report whether its local or remote runtime is usable
@@ -20,14 +21,13 @@ OnEvent = Callable[[SubagentEvent], Awaitable[None]]
 
 
 class SubagentBackend(ABC):
-    """Drive one subagent through a local CLI, remote API, or Partner."""
+    """Drive one subagent through a local CLI or remote API."""
 
     kind: str
     display_name: str
     cli_command: str
     # Local-CLI backends are detected on this machine. A non-local backend can
-    # opt into connection discovery with ``detectable``; Partners use their
-    # own list and sit out detection.
+    # opt into connection discovery with ``detectable``.
     local_cli: bool = True
     detectable: bool = False
 
@@ -45,7 +45,6 @@ class SubagentBackend(ABC):
         session_id: str | None = None,
         config: BackendConfig | None = None,
         images: list[str] | None = None,
-        partner_id: str | None = None,
     ) -> ConsultResult:
         """Put one question to the subagent and stream every native event.
 
@@ -54,8 +53,7 @@ class SubagentBackend(ABC):
         returned :class:`ConsultResult` carries the session id to thread into the
         next consult. ``images`` are local file paths the user forwarded with the
         question (Codex attaches them with ``-i``; Claude Code is pointed at them
-        for its Read tool). ``partner_id`` names the bound partner for the partner
-        backend (the other backends ignore it). Waits unconditionally for the
+        for its Read tool). Waits unconditionally for the
         subagent to finish — only its own exit (clean or error) ends the consult.
         """
 

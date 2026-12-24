@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The ``runtime_context`` block injects the real current date so the model
 resolves relative time words (today / 本月 / 现在) instead of falling back to
 stale training-data dates when composing web_search queries.
@@ -89,9 +90,8 @@ def test_yaml_template_substitutes_placeholder():
 
 def test_shipped_yaml_carries_runtime_context_template():
     root = Path(__file__).resolve().parents[3] / "deeptutor/agents/chat/prompts"
-    for lang in ("en", "zh"):
-        data = yaml.safe_load((root / lang / "agentic_chat.yaml").read_text(encoding="utf-8"))
-        assert "runtime_context" in data, f"{lang} missing runtime_context"
-        assert "{datetime}" in data["runtime_context"], (
-            f"{lang} runtime_context must keep the {{datetime}} placeholder"
-        )
+    data = yaml.safe_load((root / "en" / "agentic_chat.yaml").read_text(encoding="utf-8"))
+    assert "runtime_context" in data, "en missing runtime_context"
+    assert "{datetime}" in data["runtime_context"], (
+        "en runtime_context must keep the {datetime} placeholder"
+    )

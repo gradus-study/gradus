@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Deferred schemas preserve routing, dependency admission and OpenAPI."""
 
 import json
@@ -34,9 +35,9 @@ def fixture_router(monkeypatch, tmp_path):
         {"kind": "websocket", "path": "/socket", "name": "socket", "methods": []},
     ]
     path = tmp_path / "index.json"
-    path.write_text(json.dumps({"fingerprint": "fixture", "routers": {reference: patterns}}))
+    path.write_text(module.render_index({reference: patterns}))
     monkeypatch.setattr(module, "INDEX_PATH", path)
-    monkeypatch.setattr(module, "source_fingerprint", lambda: "fixture")
+    monkeypatch.setattr(module, "router_modules", lambda: {fixture.__name__})
     return reference, path
 
 
@@ -80,32 +81,55 @@ def test_lazy_route_authentication_is_original_dependency(fixture_router):
         assert client.get("/api/items/7").status_code == 200
 
 
-def test_lazy_and_eager_openapi_identical_and_stale_index_loads_eagerly(fixture_router):
+def test_lazy_and_eager_openapi_identical_and_unreadable_index_loads_eagerly(fixture_router):
     ref, path = fixture_router
     lazy, eager = FastAPI(), FastAPI()
     module.RouterLoader(lazy, lazy=True).include(ref, prefix="/api", tags=["fixture"])
     module.RouterLoader(eager).include(ref, prefix="/api", tags=["fixture"])
     assert lazy.openapi() == eager.openapi()
     assert not any(isinstance(r, module.DeferredRouter) for r in lazy.routes)
-    path.write_text('{"fingerprint":"stale","routers":{}}')
+    path.write_text("not json")
     fallback = FastAPI()
     module.RouterLoader(fallback, lazy=True).include(ref, prefix="/api", tags=["fixture"])
     assert fallback.openapi() == eager.openapi()
 
 
 def test_repository_index_matches_router_sources():
-    index = json.loads(module.INDEX_PATH.read_text())
-    assert index["fingerprint"] == module.source_fingerprint(), "Run scripts/build_router_index.py"
+    index, unindexed = module.parse_index(module.INDEX_PATH.read_text(encoding="utf-8"))
+    assert module.index_is_current(index, unindexed)
+    assert module.render_index(index, unindexed) == module.INDEX_PATH.read_text(
+        encoding="utf-8"
+    ), (
+        "Run scripts/build_router_index.py"
+    )
     from deeptutor.api.main import _router_loader
 
     for reference, router in _router_loader.records.items():
-        if reference not in index["routers"]:
+        if reference not in index:
             continue
         expected = [
             (r.path, r.name, sorted(getattr(r, "methods", None) or [])) for r in router.routes
         ]
-        actual = [(r["path"], r["name"], r["methods"]) for r in index["routers"][reference]]
+        actual = [(r["path"], r["name"], r["methods"]) for r in index[reference]]
         assert expected == actual, reference
+
+
+def test_index_has_no_global_fingerprint_and_one_route_per_line():
+    text = module.render_index(
+        {
+            "b:router": [{"kind": "http", "path": "/b", "name": "b", "methods": ["GET"]}],
+            "a:router": [
+                {"kind": "http", "path": "/z", "name": "z", "methods": ["GET"]},
+                {"kind": "http", "path": "/a", "name": "a", "methods": ["POST"]},
+            ],
+        }
+    )
+    lines = text.splitlines()
+    assert len(lines) == 3 and "fingerprint" not in text
+    assert [json.loads(line)["router"] for line in lines] == ["a:router", "a:router", "b:router"]
+    # Declaration order inside a router is preserved: it is the matching order.
+    assert [json.loads(line)["path"] for line in lines[:2]] == ["/z", "/a"]
+    assert module.parse_index(text)[0]["a:router"][1]["methods"] == ["POST"]
 
 
 def test_router_index_is_read_as_utf8_regardless_of_locale(tmp_path, monkeypatch):
@@ -117,29 +141,53 @@ def test_router_index_is_read_as_utf8_regardless_of_locale(tmp_path, monkeypatch
         return real(self, encoding=encoding or "cp1252", errors=errors, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", read_text)
-    index_path = tmp_path / "router_index.json"
+    index_path = tmp_path / "router_index.jsonl"
     index_path.write_text(
-        json.dumps(
+        module.render_index(
             {
-                "fingerprint": "fixture",
-                "routers": {
-                    "fixture:router": [
-                        {
-                            "kind": "http",
-                            "path": "/x",
-                            "name": "\u00c1LGEBRA",
-                            "methods": ["GET"],
-                        }
-                    ]
-                },
-            },
-            ensure_ascii=False,
+                "fixture:router": [
+                    {"kind": "http", "path": "/x", "name": "\u00c1LGEBRA", "methods": ["GET"]}
+                ]
+            }
         ),
         encoding="utf-8",
     )
     monkeypatch.setattr(module, "INDEX_PATH", index_path)
-    monkeypatch.setattr(module, "source_fingerprint", lambda: "fixture")
+    monkeypatch.setattr(module, "router_modules", lambda: {"fixture"})
 
     loader = module.RouterLoader(FastAPI(), lazy=True)
     assert "fixture:router" in loader.index
     assert loader.index["fixture:router"][0]["name"] == "\u00c1LGEBRA"
+
+
+def _stale_guard(monkeypatch, tmp_path, disk, caplog):
+    path = tmp_path / "index.jsonl"
+    path.write_text(
+        module.render_index(
+            {"m.one:router": [{"kind": "http", "path": "/x", "name": "x", "methods": ["GET"]}]},
+            ["m.helper"],
+        )
+    )
+    monkeypatch.setattr(module, "INDEX_PATH", path)
+    monkeypatch.setattr(module, "router_modules", lambda: disk)
+    with caplog.at_level("WARNING", logger=module.logger.name):
+        return module.RouterLoader(FastAPI(), lazy=True), caplog.text
+
+
+def test_index_guard_accepts_matching_module_list(monkeypatch, tmp_path, caplog):
+    loader, log = _stale_guard(monkeypatch, tmp_path, {"m.one", "m.helper"}, caplog)
+    assert "m.one:router" in loader.index and not log
+
+
+def test_index_guard_warns_and_loads_eagerly_for_unlisted_module_on_disk(
+    monkeypatch, tmp_path, caplog
+):
+    loader, log = _stale_guard(monkeypatch, tmp_path, {"m.one", "m.helper", "m.new"}, caplog)
+    assert loader.index == {} and "build_router_index.py" in log
+
+
+def test_index_guard_warns_and_loads_eagerly_for_module_removed_from_disk(
+    monkeypatch, tmp_path, caplog
+):
+    loader, log = _stale_guard(monkeypatch, tmp_path, {"m.one"}, caplog)
+    assert loader.index == {} and "build_router_index.py" in log

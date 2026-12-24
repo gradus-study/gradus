@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from deeptutor.services.provider_registry import find_by_name, find_gateway
 
 
@@ -139,6 +140,40 @@ def test_opper_provider_lookup_and_base_detection() -> None:
 
 def test_openai_codex_is_not_detected_from_api_base() -> None:
     assert find_gateway(api_base="https://codex.example.com/v1") is None
+
+
+def test_llama_cpp_detection_requires_loopback_host_and_port_8080() -> None:
+    assert find_gateway(api_base="http://localhost:8080/v1").name == "llama_cpp"
+    assert find_gateway(api_base="http://127.0.0.1:8080/v1").name == "llama_cpp"
+    assert find_gateway(api_base="http://[::1]:8080/v1").name == "llama_cpp"
+    assert find_gateway(api_base="http://gomodel:8080/v1") is None
+    assert find_gateway(api_base="http://gateway.example:8080/v1") is None
+
+
+def test_explicit_openai_binding_survives_8080_reverse_proxy() -> None:
+    from deeptutor.services.config.provider_runtime import _choose_resolved_provider
+    from deeptutor.services.llm.capabilities import supports_tools
+    from deeptutor.services.llm.factory import _resolve_provider_spec
+
+    reverse_proxy = "http://gomodel:8080/v1"
+    selected = _choose_resolved_provider(
+        hint="openai",
+        model="gpt-4o-mini",
+        api_key="",
+        api_base=reverse_proxy,
+        provider_pool={},
+    )
+    factory_selected = _resolve_provider_spec(
+        binding="openai",
+        model="gpt-4o-mini",
+        api_key="",
+        base_url=reverse_proxy,
+        fallback=None,
+    )
+
+    assert selected.name == "openai"
+    assert factory_selected.name == "openai"
+    assert supports_tools(selected.name, "gpt-4o-mini")
 
 
 def test_openai_codex_provider_is_oauth_backed() -> None:

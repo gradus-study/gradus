@@ -1,9 +1,10 @@
+# Modified by the Gradus project, 2026.
 """Read, organise, and record the learner's question bank from the chat agent.
 
 The question bank is the ``notebook_entries`` table behind
 ``/space/questions``: every quiz question the learner has answered, in
 chat, in a quiz, or on a mastery path. It is a *different* store from
-the notebooks that :mod:`deeptutor.tools.write_note` writes to — notes
+user-owned notes — notes
 are prose the learner keeps, bank entries are graded questions with a
 correct answer. Before this tool existed the agent had no way to touch
 the bank, so "file my wrong answers into my new question set" landed in
@@ -23,10 +24,8 @@ the same — look, then file:
 * ``unfile``    — take entries back out of a category.
 * ``bookmark``  — star / unstar entries for later review.
 * ``record``    — write one wrong question the learner just owned up to
-  in conversation (source ``partner_chat``). Partner turns are the main
-  caller (#1244): the tutor coaches a photographed homework mistake and
-  the question lands in the bank the family reviews, instead of dying
-  in the chat transcript.
+  in conversation. Records retain the legacy ``partner_chat`` source and
+  default provenance for compatibility with existing review records.
 
 Every action is dependency-injected with ``store`` so tests never touch
 a real database, and every failure returns ``ok=False`` with a sentence
@@ -40,7 +39,10 @@ import hashlib
 import logging
 from typing import Any
 
+from deeptutor.services.public_errors import failure_site, model_cause, new_reference
+
 logger = logging.getLogger(__name__)
+
 
 ACTIONS = ("overview", "list", "organize", "unfile", "bookmark", "record")
 
@@ -67,6 +69,8 @@ class QuestionBankOutcome:
     error: str = ""
     # Structured echo for the frontend; deliberately small.
     summary: dict[str, Any] = field(default_factory=dict)
+    # Set when ``error`` quotes an exception, which the learner must not see.
+    failure: Exception | None = None
 
 
 def _truncate(value: str, limit: int) -> str:
@@ -124,35 +128,9 @@ def _render_categories(categories: list[dict[str, Any]]) -> str:
 async def _resolve_store(store: Any) -> Any:
     if store is not None:
         return store
-    target_paths = _partner_bank_paths()
-    if target_paths is not None:
-        from deeptutor.services.session import get_sqlite_session_store_for
-
-        return get_sqlite_session_store_for(target_paths)
     from deeptutor.services.session import get_sqlite_session_store
 
     return get_sqlite_session_store()
-
-
-def _partner_bank_paths() -> Any | None:
-    """Path service of the bank a partner turn should read and record into.
-
-    Partner turns execute inside the partner's synthetic user scope, where the
-    default store would be the partner's own — a bank nobody can see in the
-    web UI. The partner turn context exposes the scope the family actually
-    browses (the admin's for IM/admin turns, the assigned learner's own for
-    assigned ones); ``None`` outside partner turns, so product chat keeps
-    resolving the current user's store.
-    """
-    try:
-        from deeptutor.services.partners.interaction import get_partner_turn_context
-
-        context = get_partner_turn_context()
-    except Exception:
-        return None
-    if context is None:
-        return None
-    return context.shared_memory
 
 
 async def _overview(store: Any) -> QuestionBankOutcome:
@@ -345,8 +323,13 @@ async def _bookmark(store: Any, *, entry_ids: Any, bookmarked: bool) -> Question
         try:
             if await store.update_notebook_entry(entry_id, {"bookmarked": bookmarked}):
                 updated += 1
-        except Exception:
-            logger.warning("question_bank: bookmark failed for entry %s", entry_id, exc_info=True)
+        except Exception as exc:
+            logger.warning(
+                "question_bank: bookmark failed for entry %s: %s (reference %s)",
+                entry_id,
+                failure_site(exc),
+                new_reference(),
+            )
     verb = "bookmarked" if bookmarked else "un-bookmarked"
     text = f"{updated} of {len(ids)} question(s) {verb}."
     if rejected:
@@ -372,32 +355,9 @@ def _record_question_id(question: str) -> str:
     return "pq_" + hashlib.sha1(normalized.encode("utf-8"), usedforsecurity=False).hexdigest()[:16]
 
 
-def _partner_record_origin() -> tuple[str, str]:
-    """Stable ``(origin_ref, title)`` naming one partner pairing's mistakes.
-
-    Deterministic per partner + partner-of pairing so every recorded mistake
-    lands in the same external origin the family can review as one list.
-    """
-    partner_id = ""
-    actor_id = ""
-    name = ""
-    try:
-        from deeptutor.services.partners.interaction import get_partner_turn_context
-
-        context = get_partner_turn_context()
-    except Exception:
-        context = None
-    if context is not None:
-        partner_id = str(getattr(context, "partner_id", "") or "")
-        actor_id = str(getattr(context, "actor_id", "") or "")
-        name = str(getattr(context, "partner_name", "") or "").strip()
-    origin_ref = f"partner:{partner_id or 'unknown'}:{actor_id or 'admin'}"
-    if name:
-        title = f"{name} (Partner)"
-    elif partner_id:
-        title = f"Partner {partner_id} notebook"
-    else:
-        title = "Partner notebook"
+def _record_origin() -> tuple[str, str]:
+    """Preserve the stored provenance of conversational question records."""
+    origin_ref, title = "partner:unknown:admin", "Partner notebook"
     return origin_ref, title
 
 
@@ -419,7 +379,7 @@ async def _record(
             action="record",
             error="`question` is required — the problem as the learner wrote or photographed it.",
         )
-    origin_ref, origin_title = _partner_record_origin()
+    origin_ref, origin_title = _record_origin()
     item = {
         "origin_type": "external_import",
         "origin_ref": origin_ref,
@@ -524,8 +484,9 @@ async def run_question_bank(
             )
         return await _bookmark(resolved, entry_ids=entry_ids, bookmarked=bookmarked)
     except Exception as exc:
-        logger.warning("question_bank action %s failed", verb, exc_info=True)
-        return QuestionBankOutcome(ok=False, action=verb, error=f"Question bank error: {exc}")
+        return QuestionBankOutcome(
+            ok=False, action=verb, error=f"Question bank error: {model_cause(exc)}", failure=exc
+        )
 
 
 __all__ = [

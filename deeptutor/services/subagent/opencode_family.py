@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """opencode-family backends — opencode and its fork MiMo-Code, over serve+SSE.
 
 Both CLIs share one integration because MiMo-Code is a source-level fork of
@@ -37,6 +38,7 @@ import httpx
 
 from deeptutor.services.subagent.base import OnEvent, SubagentBackend
 from deeptutor.services.subagent.config import BackendConfig
+from deeptutor.services.subagent.failures import record_failure
 from deeptutor.services.subagent.opencode_server import acquire_server
 from deeptutor.services.subagent.process import (
     compact_field as _compact,
@@ -111,7 +113,6 @@ class OpencodeFamilyBackend(SubagentBackend):
         session_id: str | None = None,
         config: BackendConfig | None = None,
         images: list[str] | None = None,
-        partner_id: str | None = None,  # noqa: ARG002 — partner-only; ignored here
     ) -> ConsultResult:
         config = config or BackendConfig()
         result = ConsultResult(session_id=session_id)
@@ -133,10 +134,9 @@ class OpencodeFamilyBackend(SubagentBackend):
                 username=self.basic_auth_user,
             )
         except Exception as exc:
-            logger.warning("%s server failed to start: %s", self.kind, exc, exc_info=True)
-            result.success = False
-            result.error = f"failed to start {self.display_name} server: {exc}"
-            await emit(EVENT_ERROR, result.error, {})
+            shown = record_failure(result, exc, kind=self.kind)
+            result.error = f"failed to start {self.display_name} server: {result.error}"
+            await emit(EVENT_ERROR, shown, {})
             return result
 
         listener: asyncio.Task | None = None
@@ -170,10 +170,7 @@ class OpencodeFamilyBackend(SubagentBackend):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            logger.warning("%s consult failed: %s", self.kind, exc, exc_info=True)
-            result.success = False
-            result.error = str(exc)
-            await emit(EVENT_ERROR, str(exc), {})
+            await emit(EVENT_ERROR, record_failure(result, exc, kind=self.kind), {})
         finally:
             if listener is not None:
                 listener.cancel()

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Immutable content scope, independent of authentication and account settings.
 
 The default scope deliberately keeps the historical paths. Explicit workspaces
@@ -8,10 +9,12 @@ was admitted, even when the browser subsequently selects another workspace.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+import json
 from pathlib import Path
+import sqlite3
 from typing import Iterator
 
 from deeptutor.services.path_service import PathService
@@ -24,6 +27,31 @@ class WorkspaceScope:
     account_root: Path
     content_root: Path
     archived: bool = False
+
+
+def shared_admin_workspace_scopes() -> tuple[WorkspaceScope, ...]:
+    """Offline migration scopes for the shared admin storage owner; no account is inferred."""
+    from deeptutor.multi_user.models import LOCAL_ADMIN_ID
+    from deeptutor.multi_user.paths import get_admin_path_service
+
+    paths = get_admin_path_service()
+    scopes = [WorkspaceScope("", paths.workspace_root, paths.get_workspace_dir())]
+    catalog = paths.get_runtime_state_dir() / "workspaces.sqlite3"
+    if not catalog.exists():
+        return tuple(scopes)
+    with closing(sqlite3.connect(f"{catalog.as_uri()}?mode=ro", uri=True)) as conn:
+        rows = [json.loads(row[0]) for row in conn.execute(
+            "SELECT payload FROM workspaces ORDER BY rowid"
+        )]
+    for row in rows:
+        if row.get("owner_id") != LOCAL_ADMIN_ID or row.get("kind") != "workspace":
+            continue
+        root = Path(row["path"]).expanduser().resolve()
+        if not root.is_dir():
+            raise WorkspaceError(f"Workspace {row['workspace_id']!r} is unavailable")
+        scopes.append(WorkspaceScope(row["workspace_id"], paths.workspace_root, root,
+                                     bool(row.get("archived"))))
+    return tuple(scopes)
 
 
 _scope: ContextVar[WorkspaceScope | None] = ContextVar("content_workspace_scope", default=None)
@@ -102,7 +130,7 @@ def workspace_context(workspace_id: str | WorkspaceScope | None = None) -> Itera
 
 
 class WorkspacePathService(PathService):
-    """Data paths are workspace-local; credentials, memory and catalog stay global."""
+    """Data paths are workspace-local; credentials and catalog stay global."""
 
     def __init__(self, account: PathService, scope: WorkspaceScope):
         private_root = scope.content_root / ".deeptutor" / "data"
@@ -130,18 +158,6 @@ class WorkspacePathService(PathService):
         # Coordination/configuration state is account-owned. Individual
         # feature stores and session DBs use the private workspace data tree.
         return self.account.get_runtime_state_dir()
-
-    def get_memory_dir(self) -> Path:
-        return self.account.get_memory_dir()
-
-    def get_workspace_feature_dir(self, feature):
-        if feature == "memory":
-            return self.account.get_workspace_feature_dir(feature)
-        return super().get_workspace_feature_dir(feature)
-
-    def migrate_legacy_memory_markdown(self) -> bool:
-        return self.account.migrate_legacy_memory_markdown()
-
 
 def scoped_path_service(account: PathService) -> PathService:
     scope = _scope.get()

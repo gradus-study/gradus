@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Nanobot-style normalized runtime configuration for DeepTutor."""
 
 from __future__ import annotations
@@ -5,10 +6,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import ipaddress
 import json
+import os
 from typing import Any
 from urllib.parse import urlparse
 
-from deeptutor.services.imagegen.config import ImagegenConfig
 from deeptutor.services.keypool import primary_api_key
 from deeptutor.services.model_selection import LLMSelection, apply_llm_selection_to_catalog
 from deeptutor.services.provider_registry import (
@@ -24,7 +25,6 @@ from deeptutor.services.provider_registry import (
     wire_api_for_provider,
     wire_api_from_api_format,
 )
-from deeptutor.services.videogen.config import VideogenConfig
 from deeptutor.services.voice.config import (
     AUTH_API_KEY_HEADER,
     AUTH_BEARER,
@@ -59,17 +59,12 @@ class SearchProviderSpec:
 
     This table is the ONE place that decides what a search provider is: which
     connection fields it consumes (``requires_api_key`` / ``requires_base_url``),
-    what happens when one is missing (``soft_fallback``), and whether it writes
+    and whether it writes
     its own answer or needs :mod:`deeptutor.services.search.consolidation` to
     synthesize one (``supports_answer``).
 
-    ``soft_fallback=False`` marks the paid providers: when their credentials are
-    missing we raise instead of quietly running the query through a different
-    search engine, so a configured-and-billed provider never turns into
-    DuckDuckGo behind the user's back. It also marks the China-hosted providers,
-    where the fallback is not merely surprising but unreachable — DuckDuckGo is
-    blocked on the networks those are chosen for, so a silent fallback would
-    turn "no API key" into a mystery timeout.
+    Missing credentials are always reported as a configuration error. No
+    provider is silently selected when credentials are missing.
 
     The provider registry (``deeptutor/services/search/providers``), the
     Settings dropdown (``deeptutor/api/routers/settings.py``) and the web
@@ -80,13 +75,14 @@ class SearchProviderSpec:
     label: str
     requires_api_key: bool = False
     requires_base_url: bool = False
-    soft_fallback: bool = True
     supports_answer: bool = False
 
 
 # Insertion order is the Settings dropdown order.
 SEARCH_PROVIDERS: dict[str, SearchProviderSpec] = {
     "none": SearchProviderSpec(label="None"),
+    # What runs when nothing is chosen; see ``default_search_chain``.
+    "auto": SearchProviderSpec(label="Exa → Tavily"),
     "brave": SearchProviderSpec(label="Brave", requires_api_key=True),
     "tavily": SearchProviderSpec(label="Tavily", requires_api_key=True, supports_answer=True),
     "jina": SearchProviderSpec(label="Jina", requires_api_key=True),
@@ -94,40 +90,33 @@ SEARCH_PROVIDERS: dict[str, SearchProviderSpec] = {
     "google_browser_scraper": SearchProviderSpec(
         label="Google Browser Scraper", requires_base_url=True
     ),
-    "duckduckgo": SearchProviderSpec(label="DuckDuckGo"),
     "you": SearchProviderSpec(label="You.com", requires_api_key=True),
     "perplexity": SearchProviderSpec(
         label="Perplexity",
         requires_api_key=True,
-        soft_fallback=False,
         supports_answer=True,
     ),
-    "serper": SearchProviderSpec(label="Serper", requires_api_key=True, soft_fallback=False),
-    "serply": SearchProviderSpec(label="Serply", requires_api_key=True, soft_fallback=False),
-    "firecrawl": SearchProviderSpec(label="Firecrawl", requires_api_key=True, soft_fallback=False),
+    "serper": SearchProviderSpec(label="Serper", requires_api_key=True),
+    "serply": SearchProviderSpec(label="Serply", requires_api_key=True),
+    "firecrawl": SearchProviderSpec(label="Firecrawl", requires_api_key=True),
     # China-hosted engines. Doubao is the one that writes its own answer: Ark
     # exposes web search only as a tool on a Doubao model, never standalone.
     "doubao": SearchProviderSpec(
         label="Doubao",
         requires_api_key=True,
-        soft_fallback=False,
         supports_answer=True,
     ),
-    "bocha": SearchProviderSpec(label="Bocha", requires_api_key=True, soft_fallback=False),
-    "zhipu": SearchProviderSpec(label="Zhipu", requires_api_key=True, soft_fallback=False),
-    "qianfan": SearchProviderSpec(
-        label="Baidu Qianfan", requires_api_key=True, soft_fallback=False
-    ),
-    "aliyun_iqs": SearchProviderSpec(
-        label="Aliyun IQS", requires_api_key=True, soft_fallback=False
-    ),
+    "bocha": SearchProviderSpec(label="Bocha", requires_api_key=True),
+    "zhipu": SearchProviderSpec(label="Zhipu", requires_api_key=True),
+    "qianfan": SearchProviderSpec(label="Baidu Qianfan", requires_api_key=True),
+    "aliyun_iqs": SearchProviderSpec(label="Aliyun IQS", requires_api_key=True),
 }
 
-# The credential-free provider every soft fallback lands on.
-SEARCH_FALLBACK_PROVIDER = "duckduckgo"
-
 SUPPORTED_SEARCH_PROVIDERS = frozenset(SEARCH_PROVIDERS)
-DEPRECATED_SEARCH_PROVIDERS = frozenset({"exa", "baidu", "openrouter"})
+NONE_SEARCH_PROVIDER = "none"
+DEFAULT_SEARCH_PROVIDER = "auto"
+# Exa runs only inside ``auto``, which watches its free quota; it cannot be chosen alone.
+DEPRECATED_SEARCH_PROVIDERS = frozenset({"exa", "baidu", "openrouter", "duckduckgo"})
 
 
 def search_provider_spec(provider: str | None) -> SearchProviderSpec | None:
@@ -518,137 +507,6 @@ def _canonical_voice_provider(name: str | None, table: dict[str, VoiceProviderSp
     return key if key in table else "custom"
 
 
-@dataclass(frozen=True)
-class GenerationProviderSpec:
-    """Metadata for one image- or video-generation provider entry.
-
-    ``default_api_base`` is the provider's **API base** (e.g.
-    ``https://api.openai.com/v1`` or ``https://ark.cn-beijing.volces.com/api/v3``);
-    the adapter appends the relative path (``images/generations`` or
-    ``contents/generations/tasks``). ``adapter`` selects the HTTP adapter:
-    imagegen providers share ``openai_compat``; videogen task-style providers
-    use ``async_task``.
-    """
-
-    label: str
-    default_api_base: str
-    adapter: str = "openai_compat"
-    auth_style: str = AUTH_BEARER
-    default_model: str = ""
-    is_local: bool = False
-
-
-# Image-generation providers in the OpenAI-compatible cluster. A single adapter
-# covers all of these; ``default_model`` is only a Settings prefill hint.
-IMAGEGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
-    "dashscope": GenerationProviderSpec(
-        label="Aliyun DashScope",
-        default_api_base="https://dashscope.aliyuncs.com/api/v1",
-        adapter="dashscope",
-        default_model="wanx2.1-t2i-turbo",
-    ),
-    "openai": GenerationProviderSpec(
-        label="OpenAI",
-        default_api_base="https://api.openai.com/v1",
-        default_model="gpt-image-1",
-    ),
-    "xai": GenerationProviderSpec(
-        label="xAI (Grok Imagine)",
-        default_api_base="https://api.x.ai/v1",
-        default_model="grok-imagine-image-2.0",
-    ),
-    "volcengine": GenerationProviderSpec(
-        label="Volcengine Ark (Seedream)",
-        default_api_base="https://ark.cn-beijing.volces.com/api/v3",
-        default_model="doubao-seedream-3-0-t2i-250415",
-    ),
-    "siliconflow": GenerationProviderSpec(
-        label="SiliconFlow",
-        default_api_base="https://api.siliconflow.cn/v1",
-        default_model="Kwai-Kolors/Kolors",
-    ),
-    # OpenRouter generates images through /chat/completions (modalities), not the
-    # OpenAI Images API — so it uses the chat_completions adapter, not openai_compat.
-    "openrouter": GenerationProviderSpec(
-        label="OpenRouter",
-        default_api_base="https://openrouter.ai/api/v1",
-        adapter="chat_completions",
-        default_model="google/gemini-2.5-flash-image-preview",
-    ),
-    "azure_openai": GenerationProviderSpec(
-        label="Azure OpenAI",
-        default_api_base="",
-        auth_style=AUTH_API_KEY_HEADER,
-        default_model="dall-e-3",
-    ),
-    "custom": GenerationProviderSpec(
-        label="OpenAI Compatible",
-        default_api_base="",
-        default_model="",
-    ),
-    # Generic chat-completions image output (any OpenRouter-style gateway).
-    "custom_chat": GenerationProviderSpec(
-        label="Chat Completions (Custom)",
-        default_api_base="",
-        adapter="chat_completions",
-        default_model="",
-    ),
-}
-
-# Video-generation providers. Text-to-video has no synchronous standard; these
-# all use the async-task adapter (submit → poll → download).
-VIDEOGEN_PROVIDERS: dict[str, GenerationProviderSpec] = {
-    "dashscope": GenerationProviderSpec(
-        label="Aliyun DashScope",
-        default_api_base="https://dashscope.aliyuncs.com/api/v1",
-        adapter="dashscope",
-        default_model="wanx2.1-t2v-turbo",
-    ),
-    "volcengine": GenerationProviderSpec(
-        label="Volcengine Ark (Seedance)",
-        default_api_base="https://ark.cn-beijing.volces.com/api/v3",
-        adapter="async_task",
-        default_model="doubao-seedance-1-0-pro-250528",
-    ),
-    "xai": GenerationProviderSpec(
-        label="xAI (Grok Imagine Video)",
-        default_api_base="https://api.x.ai/v1",
-        adapter="xai",
-        default_model="grok-imagine-video-1.5",
-    ),
-    "custom": GenerationProviderSpec(
-        label="Async Task (Custom)",
-        default_api_base="",
-        adapter="async_task",
-        default_model="",
-    ),
-}
-
-# Provider-name aliases accepted from older/loose catalog values.
-GENERATION_PROVIDER_ALIASES = {
-    "aliyun": "dashscope",
-    "bailian": "dashscope",
-    "ark": "volcengine",
-    "volces": "volcengine",
-    "doubao": "volcengine",
-    "seedream": "volcengine",
-    "seedance": "volcengine",
-    "azure": "azure_openai",
-    "aoai": "azure_openai",
-    "openai_compatible": "custom",
-    "x_ai": "xai",
-    "grok": "xai",
-}
-
-
-def _canonical_generation_provider(
-    name: str | None, table: dict[str, GenerationProviderSpec]
-) -> str:
-    key = (name or "").strip().lower().replace("-", "_")
-    key = GENERATION_PROVIDER_ALIASES.get(key, key)
-    return key if key in table else "custom"
-
-
 @dataclass(slots=True)
 class NormalizedProviderConfig:
     """Normalized provider configuration input."""
@@ -716,7 +574,6 @@ class ResolvedSearchConfig:
     unsupported_provider: bool = False
     deprecated_provider: bool = False
     missing_credentials: bool = False
-    fallback_reason: str | None = None
 
     @property
     def status(self) -> str:
@@ -726,8 +583,6 @@ class ResolvedSearchConfig:
             return "deprecated"
         if self.missing_credentials:
             return "missing_credentials"
-        if self.fallback_reason:
-            return "fallback"
         return "ok"
 
 
@@ -869,7 +724,12 @@ def _choose_resolved_provider(
     )
     # Keep backward compatibility: old `binding=openai` should not block
     # gateway detection when key/base clearly indicates a gateway provider.
-    if explicit_spec and detected_gateway and explicit_spec.name == "openai":
+    if (
+        explicit_spec
+        and detected_gateway
+        and detected_gateway.is_gateway
+        and explicit_spec.name == "openai"
+    ):
         return detected_gateway
     if explicit_spec:
         return explicit_spec
@@ -1385,89 +1245,11 @@ def resolve_stt_runtime_config(
     )
 
 
-def resolve_imagegen_runtime_config(
-    catalog: dict[str, Any] | None = None,
-    *,
-    service: ModelCatalogService | None = None,
-) -> ImagegenConfig:
-    """Resolve the active text-to-image config from the model catalog."""
-    catalog_service = service or get_model_catalog_service()
-    loaded = _load_catalog(catalog)
-    profile, model = _active_profile_and_model(loaded, catalog_service, "imagegen")
-    resolved_model = _as_str((model or {}).get("model"))
-    if not resolved_model:
-        raise ValueError(
-            "No active image-generation model is configured. "
-            "Set it in Settings > Media Generation > Image Generation."
-        )
 
-    provider = _canonical_generation_provider(
-        _as_str((profile or {}).get("binding")), IMAGEGEN_PROVIDERS
-    )
-    spec = IMAGEGEN_PROVIDERS[provider]
-    api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
-    api_key = _as_str((profile or {}).get("api_key"))
-    if not api_key and spec.is_local:
-        api_key = "sk-no-key-required"
-
-    return ImagegenConfig(
-        model=resolved_model,
-        provider_name=provider,
-        adapter=spec.adapter,
-        auth_style=spec.auth_style,
-        api_key=api_key,
-        base_url=api_base,
-        api_version=_as_str((profile or {}).get("api_version")) or None,
-        extra_headers=_to_headers((profile or {}).get("extra_headers")),
-        size=_as_str((model or {}).get("size")),
-        quality=_as_str((model or {}).get("quality")),
-        style=_as_str((model or {}).get("style")),
-        response_format=_as_str((model or {}).get("response_format")),
-    )
-
-
-def resolve_videogen_runtime_config(
-    catalog: dict[str, Any] | None = None,
-    *,
-    service: ModelCatalogService | None = None,
-) -> VideogenConfig:
-    """Resolve the active text-to-video config from the model catalog."""
-    catalog_service = service or get_model_catalog_service()
-    loaded = _load_catalog(catalog)
-    profile, model = _active_profile_and_model(loaded, catalog_service, "videogen")
-    resolved_model = _as_str((model or {}).get("model"))
-    if not resolved_model:
-        raise ValueError(
-            "No active video-generation model is configured. "
-            "Set it in Settings > Media Generation > Video Generation."
-        )
-
-    provider = _canonical_generation_provider(
-        _as_str((profile or {}).get("binding")), VIDEOGEN_PROVIDERS
-    )
-    spec = VIDEOGEN_PROVIDERS[provider]
-    api_base = _as_str((profile or {}).get("base_url")) or spec.default_api_base
-    api_key = _as_str((profile or {}).get("api_key"))
-    if not api_key and spec.is_local:
-        api_key = "sk-no-key-required"
-
-    return VideogenConfig(
-        model=resolved_model,
-        provider_name=provider,
-        adapter=spec.adapter,
-        auth_style=spec.auth_style,
-        api_key=api_key,
-        base_url=api_base,
-        api_version=_as_str((profile or {}).get("api_version")) or None,
-        extra_headers=_to_headers((profile or {}).get("extra_headers")),
-        aspect_ratio=_as_str((model or {}).get("aspect_ratio")),
-        duration=_as_str((model or {}).get("duration")),
-        resolution=_as_str((model or {}).get("resolution")),
-    )
-
-
-def _resolve_search_max_results(catalog: dict[str, Any], default: int = 5) -> int:
-    profile = get_model_catalog_service().get_active_profile(catalog, "search") or {}
+def _resolve_search_max_results(
+    catalog: dict[str, Any], default: int = 5, *, service: ModelCatalogService | None = None
+) -> int:
+    profile = (service or get_model_catalog_service()).get_active_profile(catalog, "search") or {}
     raw = profile.get("max_results")
     if raw is not None:
         try:
@@ -1566,16 +1348,31 @@ def search_fallback_candidates(
     for profile in _search_profiles(loaded):
         provider = _as_str(profile.get("provider")).lower()
         spec = search_provider_spec(provider)
-        if spec is None or provider in {"none", name} or provider in candidates:
+        if spec is None or provider in {NONE_SEARCH_PROVIDER, name} or provider in candidates:
             continue
         if search_missing_credential(
             provider, _as_str(profile.get("api_key")), _as_str(profile.get("base_url"))
         ):
             continue
         candidates.append(provider)
-    if name != SEARCH_FALLBACK_PROVIDER and SEARCH_FALLBACK_PROVIDER not in candidates:
-        candidates.append(SEARCH_FALLBACK_PROVIDER)
     return candidates
+
+
+@dataclass(frozen=True, slots=True)
+class SearchChainStep:
+    """One provider of the default chain, with what it needs to run."""
+
+    provider: str
+    api_key: str = field(repr=False)
+
+
+def default_search_chain() -> list[SearchChainStep]:
+    """Exa, then Tavily, each only if its key is set. The keys come from the environment only."""
+    return [
+        SearchChainStep(name, api_key=key)
+        for name, variable in (("exa", "EXA_API_KEY"), ("tavily", "TAVILY_API_KEY"))
+        if (key := os.environ.get(variable, "").strip())
+    ]
 
 
 def resolve_search_runtime_config(
@@ -1583,17 +1380,26 @@ def resolve_search_runtime_config(
     *,
     service: ModelCatalogService | None = None,
 ) -> ResolvedSearchConfig:
-    """Resolve active web-search config with TutorBot-style fallback behavior."""
+    """Resolve the active web-search configuration.
+
+    Without a saved search profile the default chain runs, if any part of it is set up. A profile
+    that names ``none`` still switches web search off.
+    """
     catalog_service = service or get_model_catalog_service()
     loaded = _load_catalog(catalog)
     profile = catalog_service.get_active_profile(loaded, "search") or {}
 
-    requested_provider = (_as_str(profile.get("provider")) or SEARCH_FALLBACK_PROVIDER).lower()
+    requested_provider = _as_str(profile.get("provider")).lower()
+    chain_ready = requested_provider in {"", DEFAULT_SEARCH_PROVIDER} and bool(
+        default_search_chain()
+    )
+    if not requested_provider:
+        requested_provider = DEFAULT_SEARCH_PROVIDER if chain_ready else NONE_SEARCH_PROVIDER
     provider = requested_provider
     api_key = _as_str(profile.get("api_key"))
     base_url = _as_str(profile.get("base_url"))
     proxy = _as_str(profile.get("proxy")) or None
-    max_results = _resolve_search_max_results(loaded)
+    max_results = _resolve_search_max_results(loaded, service=catalog_service)
 
     spec = search_provider_spec(provider)
     if spec is None:
@@ -1608,24 +1414,20 @@ def resolve_search_runtime_config(
             deprecated_provider=provider in DEPRECATED_SEARCH_PROVIDERS,
         )
 
-    if provider == "none":
+    if provider == NONE_SEARCH_PROVIDER:
         return ResolvedSearchConfig(
-            provider="none",
-            requested_provider="none",
+            provider=NONE_SEARCH_PROVIDER,
+            requested_provider=NONE_SEARCH_PROVIDER,
             api_key="",
             base_url="",
             max_results=max_results,
             proxy=proxy,
         )
 
-    missing = search_missing_credential(provider, api_key, base_url)
-    fallback_reason: str | None = None
-    if missing and spec.soft_fallback:
-        fallback_reason = (
-            f"{provider} requires {missing}, falling back to {SEARCH_FALLBACK_PROVIDER}"
-        )
-        provider = SEARCH_FALLBACK_PROVIDER
-
+    if provider == DEFAULT_SEARCH_PROVIDER:
+        missing = not chain_ready
+    else:
+        missing = bool(search_missing_credential(provider, api_key, base_url))
     return ResolvedSearchConfig(
         provider=provider,
         requested_provider=requested_provider,
@@ -1635,8 +1437,7 @@ def resolve_search_runtime_config(
         proxy=proxy,
         unsupported_provider=False,
         deprecated_provider=False,
-        missing_credentials=bool(missing) and not spec.soft_fallback,
-        fallback_reason=fallback_reason,
+        missing_credentials=missing,
     )
 
 
@@ -1656,12 +1457,14 @@ __all__ = [
     "SUPPORTED_SEARCH_PROVIDERS",
     "DEPRECATED_SEARCH_PROVIDERS",
     "SEARCH_PROVIDERS",
-    "SEARCH_FALLBACK_PROVIDER",
     "SearchProviderSpec",
     "search_provider_spec",
     "search_provider_credentials",
     "search_missing_credential",
     "search_fallback_candidates",
+    "DEFAULT_SEARCH_PROVIDER",
+    "SearchChainStep",
+    "default_search_chain",
     "supported_search_providers_hint",
     "NANOBOT_LLM_PROVIDERS",
     "EmbeddingProviderSpec",
@@ -1671,11 +1474,6 @@ __all__ = [
     "STT_PROVIDERS",
     "resolve_tts_runtime_config",
     "resolve_stt_runtime_config",
-    "GenerationProviderSpec",
-    "IMAGEGEN_PROVIDERS",
-    "VIDEOGEN_PROVIDERS",
-    "resolve_imagegen_runtime_config",
-    "resolve_videogen_runtime_config",
     "EMBEDDING_PROVIDER_ALIASES",
     "embedding_endpoint_validation_error",
     "normalize_embedding_endpoint_for_display",

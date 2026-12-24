@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Persist only model IDs and preserve/clear explicit caption selections."""
 
 from fastapi import HTTPException
@@ -9,6 +10,17 @@ from deeptutor.services.config.runtime_settings import RuntimeSettingsService
 from deeptutor.services.llm import image_description
 
 SELECTION = {"profile_id": "pictures", "model_id": "vision"}
+
+
+def test_document_parsing_payload_lists_only_builtin_parser(monkeypatch, tmp_path):
+    service = RuntimeSettingsService(tmp_path / "settings", process_env={})
+    monkeypatch.setattr(router, "get_runtime_settings_service", lambda: service)
+    payload = router._document_parsing_payload()
+    assert payload["engine"] == "text_only"
+    assert payload["engines"] == {"text_only": {}}
+    assert [entry["id"] for entry in payload["available_engines"]] == ["text_only"]
+    assert payload["readiness"]["text_only"]["ready"] is True
+    assert not {"mineru", "docling", "installable", "model_downloadable"} & payload.keys()
 
 
 @pytest.fixture
@@ -32,16 +44,16 @@ async def test_selection_roundtrip_omission_and_explicit_reset(service):
     assert selected["engines"] == initial["engines"]
     assert selected["image_caption"] == initial["image_caption"]
     preserved = await router.update_document_parsing_settings(
-        router.DocumentParsingUpdate(engine="mineru")
+        router.DocumentParsingUpdate(engine="text_only")
     )
     assert preserved["image_description_model"] == SELECTION
-    service.save_mineru({"language": "en"})
+    service.save_document_parsing(service.load_document_parsing())
     assert service.load_document_parsing()["image_description_model"] == SELECTION
     cleared = await router.update_document_parsing_settings(
         router.DocumentParsingUpdate(image_description_model=None)
     )
     assert cleared["image_description_model"] is None
-    assert service.load_document_parsing()["engine"] == "mineru"
+    assert service.load_document_parsing()["engine"] == "text_only"
 
 
 @pytest.mark.asyncio

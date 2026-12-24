@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 Configuration Loader
 ====================
@@ -70,10 +71,8 @@ def _inject_runtime_paths(config: dict[str, Any]) -> dict[str, Any]:
         "knowledge_bases_dir": str(path_service.get_knowledge_bases_root()),
         "user_log_dir": str(path_service.get_logs_dir()),
         "performance_log_dir": str(path_service.get_logs_dir() / "performance"),
-        "question_output_dir": str(path_service.get_chat_feature_dir("deep_question")),
         "research_output_dir": str(path_service.get_research_dir()),
         "research_reports_dir": str(path_service.get_research_reports_dir()),
-        "solve_output_dir": str(path_service.get_chat_feature_dir("deep_solve")),
     }
     return normalized
 
@@ -208,12 +207,9 @@ def get_agent_params(module_name: str) -> dict:
 
     Args:
         module_name: Module name, one of:
-            - "solve": Solve module agents
+            - "solve": Reason tool settings (legacy storage key)
             - "research": Research module agents
-            - "question": Question module agents
             - "brainstorm": Brainstorm tool settings
-            - "co_writer": CoWriter module agents
-            - "book": Book module agents (ideation / explore / spine / page plan)
             - "narrator": Narrator agent (independent, for TTS)
             - "llm_probe": Settings → LLM diagnostic probe
 
@@ -234,19 +230,7 @@ def get_agent_params(module_name: str) -> dict:
     section_map = {
         "solve": ("capabilities", "solve"),
         "research": ("capabilities", "research"),
-        "question": ("capabilities", "question"),
-        "co_writer": ("capabilities", "co_writer"),
-        "visualize": ("capabilities", "visualize"),
-        # Book was missing here, so ``get_agent_params("book")`` returned the
-        # 4096 global fallback *before* ever opening agents.yaml — a budget no
-        # user could raise, and one a reasoning model spends entirely on hidden
-        # tokens, leaving the spine stage an empty response and the book a
-        # single "Overview" chapter (#1316).
-        "book": ("capabilities", "book"),
         "brainstorm": ("tools", "brainstorm"),
-        "vision_solver": ("plugins", "vision_solver"),
-        "math_animator": ("plugins", "math_animator"),
-        "video_lesson": ("plugins", "video_lesson"),
         "llm_probe": ("diagnostics", "llm_probe"),
     }
     path = get_runtime_settings_dir(PROJECT_ROOT) / "agents.yaml"
@@ -257,8 +241,8 @@ def get_agent_params(module_name: str) -> dict:
         return global_defaults
 
     # Per-module defaults come from the shipped DEFAULT_AGENTS_SETTINGS so that
-    # adding a new capability seeded with non-default tokens (e.g. visualize at
-    # 16k) doesn't require existing users to hand-edit their stale agents.yaml.
+    # adding a capability with a different token budget doesn't require
+    # existing users to hand-edit their stale agents.yaml.
     # Imported lazily to avoid a circular dependency with services.setup.
     from deeptutor.services.setup.init import DEFAULT_AGENTS_SETTINGS
 
@@ -297,12 +281,7 @@ DEFAULT_CHAT_PARAMS: dict[str, Any] = {
 # A capability that makes several different LLM calls cannot be described by
 # one ``max_tokens``: the step that emits a whole JSON plan and the step that
 # writes one paragraph need different room. ``chat`` has said so since it
-# gained ``exploring``/``responding``; ``question`` and ``research`` said the
-# same thing in module-level constants instead, where no user could reach them
-# — which is how #1318 shipped a plan step budgeted below the capability's own
-# 4096, and how ``capabilities.question.max_tokens`` came to govern exactly one
-# of that capability's LLM calls (the follow-up agent) while five others
-# ignored it.
+# gained ``exploring``/``responding``; research stages also have separate budgets.
 #
 # The rule these tables enforce: **agents.yaml owns every LLM budget**
 # (temperature, max_tokens, per stage), **main.yaml owns runtime behaviour**
@@ -312,14 +291,6 @@ DEFAULT_CHAT_PARAMS: dict[str, Any] = {
 # Values here are the ones these pipelines shipped as constants, so adopting
 # the table changes nothing until somebody edits agents.yaml. Stage names are
 # the pipeline's own vocabulary — they are the key a user types.
-DEFAULT_QUESTION_PARAMS: dict[str, Any] = {
-    "answering": {"max_tokens": 4000},
-    "planning": {"max_tokens": 6000},
-    "quiz_finish": {"max_tokens": 3000},
-    "repair": {"max_tokens": 2500},
-    "tool_summarizer": {"max_tokens": 800},
-}
-
 DEFAULT_RESEARCH_PARAMS: dict[str, Any] = {
     "note": {"max_tokens": 1500},
     "block": {"max_tokens": 6000},
@@ -337,7 +308,6 @@ DEFAULT_EXPLORE_CONTEXT_PARAMS: dict[str, Any] = {
 
 _STAGED_CAPABILITY_DEFAULTS: dict[str, dict[str, Any]] = {
     "chat": DEFAULT_CHAT_PARAMS,
-    "question": DEFAULT_QUESTION_PARAMS,
     "research": DEFAULT_RESEARCH_PARAMS,
     "explore_context": DEFAULT_EXPLORE_CONTEXT_PARAMS,
 }

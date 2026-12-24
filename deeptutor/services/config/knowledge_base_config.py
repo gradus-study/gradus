@@ -1,15 +1,18 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
+from functools import wraps
 import json
 import logging
 from pathlib import Path
 from typing import Any
 
+from deeptutor.runtime.home import get_runtime_data_root
+from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     KNOWN_PROVIDERS,
-    has_ready_provider_index,
     normalize_provider_name,
 )
 
@@ -18,7 +21,7 @@ logger = logging.getLogger(__name__)
 # Legacy fallback only — frozen at admin scope at import time. Production code
 # must enter through ``get_kb_config_service()`` (not used directly here, see
 # ``deeptutor/services/config/__init__.py``) which resolves the path lazily.
-DEFAULT_CONFIG_PATH = get_path_service().get_knowledge_bases_root() / "kb_config.json"
+DEFAULT_CONFIG_PATH = get_runtime_data_root() / "knowledge_bases" / "kb_config.json"
 
 
 def _default_payload() -> dict[str, Any]:
@@ -36,12 +39,30 @@ def _default_payload() -> dict[str, Any]:
     }
 
 
+def _config_write(method):
+    """Run a setter on a fresh read, holding the catalog lock until it is saved.
+
+    Atomic replacement alone cannot protect a stale whole-catalog snapshot, so
+    every writer of ``kb_config.json`` (this service and ``KnowledgeBaseManager``)
+    shares one thread/process lock across its read-modify-write.
+    """
+
+    @wraps(method)
+    def locked(self, *args, **kwargs):
+        with shared_path_lock(self.config_path):
+            config = self._read_for_write()
+            changed = method(self, config, *args, **kwargs)
+            if changed is not False:
+                self._save(config)
+
+    return locked
+
+
 class KnowledgeBaseConfigService:
     _instances: dict[str, "KnowledgeBaseConfigService"] = {}
 
     def __init__(self, config_path: Path | None = None):
         self.config_path = config_path or DEFAULT_CONFIG_PATH
-        self._config = self._load_config()
 
     @classmethod
     def get_instance(cls, config_path: Path | None = None) -> "KnowledgeBaseConfigService":
@@ -53,15 +74,25 @@ class KnowledgeBaseConfigService:
             cls._instances[key] = cls(resolved)
         return cls._instances[key]
 
-    def _load_config(self) -> dict[str, Any]:
+    def _load_config(self, *, strict: bool = False) -> dict[str, Any]:
+        """Read a fresh copy; ``strict`` raises instead of falling back to defaults.
+
+        A writer must never replace an unreadable catalog with the empty default.
+        """
         payload = _default_payload()
         if self.config_path.exists():
             try:
                 with open(self.config_path, "r", encoding="utf-8") as handle:
                     loaded = json.load(handle) or {}
+                if not isinstance(loaded, dict) or not isinstance(
+                    loaded.get("knowledge_bases", {}), dict
+                ):
+                    raise ValueError("invalid knowledge catalog")
                 payload.update({k: v for k, v in loaded.items() if k != "defaults"})
                 payload["defaults"].update(loaded.get("defaults", {}))
             except Exception as exc:
+                if strict:
+                    raise
                 logger.warning(f"Failed to load KB config: {exc}")
         payload.setdefault("knowledge_bases", {})
         payload.setdefault("defaults", _default_payload()["defaults"])
@@ -73,7 +104,6 @@ class KnowledgeBaseConfigService:
         defaults["rag_provider"] = normalize_provider_name(defaults.get("rag_provider"))
 
         knowledge_bases = payload.setdefault("knowledge_bases", {})
-        kb_base_dir = self.config_path.parent
         for kb_name, config in knowledge_bases.items():
             if not isinstance(config, dict):
                 continue
@@ -90,39 +120,23 @@ class KnowledgeBaseConfigService:
             ):
                 config["needs_reindex"] = True
 
-            kb_dir = kb_base_dir / kb_name
-            legacy_storage = kb_dir / "rag_storage"
-            has_llamaindex_index = has_ready_provider_index(kb_dir, DEFAULT_PROVIDER)
-            if (
-                config["rag_provider"] == DEFAULT_PROVIDER
-                and legacy_storage.exists()
-                and legacy_storage.is_dir()
-                and not has_llamaindex_index
-            ):
-                config["needs_reindex"] = True
-                if config.get("status") == "ready":
-                    config["status"] = "needs_reindex"
-
         return payload
 
-    def _save(self) -> None:
-        from deeptutor.services.file_io import atomic_write_json
+    def _save(self, config: dict[str, Any]) -> None:
+        atomic_write_json(self.config_path, self._normalize_payload(config), durable=True)
 
-        self._config = self._normalize_payload(self._config)
-        atomic_write_json(self.config_path, self._config)
+    def _read_for_write(self) -> dict[str, Any]:
+        """The catalog as it is on disk now; callers hold the shared lock.
 
-    def _refresh(self) -> None:
-        """Re-read kb_config.json so this singleton sees changes made by
-        ``KnowledgeBaseManager`` (orphan pruning, new KB registrations).
-
-        Without this, every mutating call would rewrite the file from the
-        in-memory snapshot taken at process start and undo any external
-        cleanup. Read-modify-write keeps the two writers consistent.
+        Re-reading inside the lock picks up every change by another writer
+        (``KnowledgeBaseManager`` pruning or registration, another worker's
+        setter) instead of rewriting the file from an older snapshot.
         """
-        self._config = self._load_config()
+        return self._load_config(strict=True)
 
-    def _ensure_kb(self, kb_name: str) -> dict[str, Any]:
-        knowledge_bases = self._config.setdefault("knowledge_bases", {})
+    @staticmethod
+    def _ensure_kb(config: dict[str, Any], kb_name: str) -> dict[str, Any]:
+        knowledge_bases = config.setdefault("knowledge_bases", {})
         if kb_name not in knowledge_bases:
             knowledge_bases[kb_name] = {
                 "path": kb_name,
@@ -131,9 +145,9 @@ class KnowledgeBaseConfigService:
         return knowledge_bases[kb_name]
 
     def get_kb_config(self, kb_name: str) -> dict[str, Any]:
-        self._refresh()
-        defaults = dict(self._config.get("defaults", {}))
-        kb_config = dict(self._config.get("knowledge_bases", {}).get(kb_name, {}))
+        config = self._load_config()
+        defaults = dict(config.get("defaults", {}))
+        kb_config = dict(config.get("knowledge_bases", {}).get(kb_name, {}))
         merged = {
             "default_kb": defaults.get("default_kb"),
             "rag_provider": defaults.get("rag_provider", DEFAULT_PROVIDER),
@@ -144,11 +158,9 @@ class KnowledgeBaseConfigService:
         merged["rag_provider"] = normalize_provider_name(merged.get("rag_provider"))
         return merged
 
-    def set_kb_config(self, kb_name: str, config: dict[str, Any]) -> None:
-        self._refresh()
-        entry = self._ensure_kb(kb_name)
-        entry.update(config)
-        self._save()
+    @_config_write
+    def set_kb_config(self, catalog: dict[str, Any], kb_name: str, config: dict[str, Any]) -> None:
+        self._ensure_kb(catalog, kb_name).update(config)
 
     def get_rag_provider(self, kb_name: str) -> str:
         return normalize_provider_name(self.get_kb_config(kb_name).get("rag_provider"))
@@ -164,42 +176,36 @@ class KnowledgeBaseConfigService:
 
     def get_provider_mode(self, provider: str) -> str:
         """Global default retrieval mode for an engine ("" when unset)."""
-        self._refresh()
-        modes = self._config.get("defaults", {}).get("provider_modes", {})
+        modes = self._load_config().get("defaults", {}).get("provider_modes", {})
         return str(modes.get(provider, "")) if isinstance(modes, dict) else ""
 
-    def set_provider_mode(self, provider: str, mode: str) -> None:
-        self._refresh()
-        defaults = self._config.setdefault("defaults", _default_payload()["defaults"])
+    @_config_write
+    def set_provider_mode(self, catalog: dict[str, Any], provider: str, mode: str) -> None:
+        defaults = catalog.setdefault("defaults", _default_payload()["defaults"])
         modes = defaults.setdefault("provider_modes", {})
         modes[provider] = mode
-        self._save()
 
-    def delete_kb_config(self, kb_name: str) -> None:
-        self._refresh()
-        knowledge_bases = self._config.get("knowledge_bases", {})
-        if kb_name in knowledge_bases:
-            del knowledge_bases[kb_name]
-            self._save()
+    @_config_write
+    def delete_kb_config(self, catalog: dict[str, Any], kb_name: str) -> bool:
+        knowledge_bases = catalog.get("knowledge_bases", {})
+        if kb_name not in knowledge_bases:
+            return False
+        del knowledge_bases[kb_name]
+        return True
 
     def get_all_configs(self) -> dict[str, Any]:
-        self._refresh()
-        return self._config
+        return self._load_config()
 
-    def set_global_defaults(self, defaults: dict[str, Any]) -> None:
-        self._refresh()
-        current = self._config.setdefault("defaults", _default_payload()["defaults"])
-        current.update(defaults)
-        self._save()
+    @_config_write
+    def set_global_defaults(self, catalog: dict[str, Any], defaults: dict[str, Any]) -> None:
+        catalog.setdefault("defaults", _default_payload()["defaults"]).update(defaults)
 
-    def set_default_kb(self, kb_name: str | None) -> None:
-        self._refresh()
-        self._config.setdefault("defaults", _default_payload()["defaults"])["default_kb"] = kb_name
-        self._save()
+    @_config_write
+    def set_default_kb(self, catalog: dict[str, Any], kb_name: str | None) -> None:
+        catalog.setdefault("defaults", _default_payload()["defaults"])["default_kb"] = kb_name
 
     def get_default_kb(self) -> str | None:
-        self._refresh()
-        return self._config.get("defaults", {}).get("default_kb")
+        return self._load_config().get("defaults", {}).get("default_kb")
 
     def sync_from_metadata(self, kb_name: str, kb_base_dir: Path) -> None:
         metadata_file = kb_base_dir / kb_name / "metadata.json"

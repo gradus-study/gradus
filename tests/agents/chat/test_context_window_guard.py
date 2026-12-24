@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import copy
@@ -66,6 +67,25 @@ async def test_guard_counts_tool_call_arguments_and_trims_oldest_results_first()
     assert _snipped(pipeline, messages) == [True, True, False]
     assert [msg["tool_calls"] for msg in messages if msg["role"] == "assistant"] == arguments_before
     assert pipeline._estimate_messages_tokens(messages) <= BUDGET
+
+
+@pytest.mark.asyncio
+async def test_guard_keeps_failed_and_recent_current_turn_results() -> None:
+    pipeline = _pipeline()
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "Review this."}]
+    for index in range(4):
+        messages += _exec_round(index, arguments_tokens=1000, result_tokens=1800)
+
+    await pipeline._guard_context_window(
+        messages,
+        StreamBus(),
+        protected_tool_call_ids={"call-0", "call-3"},
+    )
+
+    tools = [msg for msg in messages if msg["role"] == "tool"]
+    assert tools[0]["content"] != pipeline._tool_result_snip_marker()
+    assert tools[-1]["content"] != pipeline._tool_result_snip_marker()
+    assert tools[1]["content"] == pipeline._tool_result_snip_marker()
 
 
 @pytest.mark.asyncio

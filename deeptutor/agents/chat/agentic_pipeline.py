@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Chat's binding of the agent loop.
 
 Chat is the loop the base host describes, so this is only a name: the
@@ -5,8 +6,8 @@ exploring-loop protocol, the tool surface and the prompt pack in
 :mod:`deeptutor.agents.chat.prompts` are all the defaults declared on
 :class:`~deeptutor.agents.loop.pipeline.AgenticLoopPipeline`.
 
-The deep modes that run chat's own protocol (solve, ask_questions, reading,
-watching, course study, visualize) construct this class directly, overriding
+The modes that run chat's own protocol (watching and course study)
+construct this class directly, overriding
 only budgets and stream namespace. A mode whose protocol differs from chat's
 subclasses the host instead — see
 :class:`deeptutor.capabilities.mastery.pipeline.MasteryLoopPipeline`.
@@ -35,6 +36,8 @@ CHAT_EXCLUDED_TOOLS = LOOP_EXCLUDED_TOOLS
 
 class AgenticChatPipeline(AgenticLoopPipeline):
     """Run a chat turn as one exploring agent loop."""
+
+    turn_citation_numbers = True
 
 
 __all__ = [

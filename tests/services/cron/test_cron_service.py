@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """CronService: scheduling math, persistence, scheduler loop, owner scoping."""
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("explicit_account")
 from deeptutor.services.cron import repository as cron_repository
 from deeptutor.services.cron.service import (
     CronOwner,
@@ -25,7 +27,7 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _chat_owner(user_id: str = "local-admin") -> CronOwner:
+def _chat_owner(user_id: str = "test-admin") -> CronOwner:
     return CronOwner(kind="chat", user_id=user_id, session_id="s1")
 
 
@@ -133,14 +135,14 @@ class TestJobManagement:
 
         # A fresh instance sees the persisted job.
         service2 = CronService(store_path=store)
-        jobs = service2.list_jobs(owner_key="chat:local-admin")
+        jobs = service2.list_jobs(owner_key="chat:test-admin")
         assert [j.id for j in jobs] == [job.id]
         assert jobs[0].state.next_run_at_ms is not None
 
-        assert service2.cancel_job(job.id, owner_key="chat:local-admin") is True
+        assert service2.cancel_job(job.id, owner_key="chat:test-admin") is True
         assert CronService(store_path=store).list_jobs() == []
 
-    def test_owner_scoping(self, tmp_path):
+    def test_owner_scoping(self, tmp_path, make_user):
         service = CronService(store_path=tmp_path / "jobs.json")
         chat_job = service.add_job(
             name="a",
@@ -148,16 +150,19 @@ class TestJobManagement:
             schedule=CronSchedule(kind="every", every_seconds=60),
             owner=_chat_owner(),
         )
-        partner_job = service.add_job(
-            name="b",
-            message="y",
-            schedule=CronSchedule(kind="every", every_seconds=60),
-            owner=CronOwner(kind="partner", partner_id="ada", channel="telegram", chat_id="1"),
-        )
-        assert [j.id for j in service.list_jobs(owner_key="partner:ada")] == [partner_job.id]
+        from deeptutor.access.account import account_context
+        make_user("other-user")
+        with account_context("other-user"):
+            other_job = service.add_job(
+                name="b",
+                message="y",
+                schedule=CronSchedule(kind="every", every_seconds=60),
+                owner=CronOwner(kind="chat", user_id="other-user", session_id="other-session"),
+            )
+        assert [j.id for j in service.list_jobs(owner_key="chat:other-user")] == [other_job.id]
         # Cancelling with the wrong owner is refused.
-        assert service.cancel_job(chat_job.id, owner_key="partner:ada") is False
-        assert service.remove_owner_jobs("partner:ada") == 1
+        assert service.cancel_job(chat_job.id, owner_key="chat:other-user") is False
+        assert service.remove_owner_jobs("chat:other-user") == 1
         assert [j.id for j in service.list_jobs()] == [chat_job.id]
 
     def test_one_shot_defaults_to_delete_after_run(self, tmp_path):
@@ -216,7 +221,7 @@ class TestJobManagement:
                             "schedule": {"kind": "at", "at_ms": future},
                             "owner": {
                                 "kind": "chat",
-                                "user_id": "local-admin",
+                                "user_id": "test-admin",
                                 "session_id": "s1",
                             },
                             "enabled": True,
@@ -238,6 +243,41 @@ class TestJobManagement:
 
 
 class TestSchedulerLoop:
+    @pytest.mark.asyncio
+    async def test_retired_owner_jobs_survive_start_and_chat_changes(self, tmp_path):
+        fired = []
+
+        async def on_job(job):
+            fired.append(job.id)
+            return "ok", None
+
+        service = CronService(store_path=tmp_path / "jobs.sqlite3", on_job=on_job)
+        legacy = {
+            "id": "legacy-partner-job",
+            "owner": {"kind": "partner", "partner_id": "p1"},
+            "schedule": {"kind": "at", "at_ms": 1},
+            "state": {"next_run_at_ms": 1},
+        }
+        service.repository.upsert(legacy)
+        job = service.add_job(
+            name="chat",
+            message="keep scheduling chat",
+            schedule=CronSchedule(kind="every", every_seconds=60),
+            owner=_chat_owner(),
+        )
+        await service.start()
+        try:
+            assert [item.id for item in service.list_jobs()] == [job.id]
+            job.state.next_run_at_ms = 1
+            await service._tick()
+        finally:
+            await service.stop()
+        assert fired == [job.id]
+        assert service.remove_owner_jobs("chat:test-admin") == 1
+        service.reload()
+        assert service.list_jobs() == []
+        assert service.repository.list_payloads() == [legacy]
+
     @pytest.mark.asyncio
     async def test_due_job_fires_and_one_shot_is_removed(self, tmp_path):
         fired: list[str] = []

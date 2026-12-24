@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """RAG query tool — thin wrapper around :class:`RAGService`.
 
 The chat pipeline always passes an explicit ``kb_name`` selected by the user;
@@ -7,6 +8,7 @@ this module therefore never resolves aliases or falls back to a default KB.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from typing import Dict, List, Optional
 
 from deeptutor.services.rag.service import RAGService
@@ -18,6 +20,7 @@ async def rag_search(
     provider: Optional[str] = None,
     kb_base_dir: Optional[str] = None,
     event_sink=None,
+    citation_numberer: Optional[Callable[[], int]] = None,
     **kwargs,
 ) -> dict:
     """Retrieve passages from ``kb_name`` and synthesise an answer.
@@ -25,6 +28,12 @@ async def rag_search(
     ``kb_name`` must match a knowledge base the current user can access;
     multi-user routing is delegated to :func:`resolve_for_rag` when no
     explicit ``kb_base_dir`` is given.
+
+    ``citation_numberer`` is supplied by a chat turn that numbers its source
+    rows. Pipelines that render rows into the answer take a per-call 1..k
+    number per row as they build that text; the turn ledger rewrites those
+    local markers to turn-global numbers when the results are collected.
+    Pipelines that print no markers ignore it.
     """
     query = query.strip() if isinstance(query, str) else ""
     kb_name = kb_name.strip() if isinstance(kb_name, str) else ""
@@ -34,21 +43,31 @@ async def rag_search(
         raise ValueError("RAG requires an explicit kb_name.")
 
     if kb_base_dir is None:
-        from deeptutor.multi_user.knowledge_access import resolve_for_rag
+        from deeptutor.access.knowledge import aresolve_for_rag
 
-        resource = resolve_for_rag(kb_name)
+        resource = await aresolve_for_rag(kb_name)
         if resource is None:
             raise ValueError(f"Knowledge base '{kb_name}' is not accessible.")
         kb_base_dir = str(resource.base_dir)
         kb_name = resource.name
 
+    # Student-facing callers can never request the retrieval trace.
+    kwargs.pop("keep_retrieval_trace", None)
+    if citation_numberer is not None:
+        kwargs["citation_numberer"] = citation_numberer
     service = RAGService(kb_base_dir=kb_base_dir, provider=provider)
-    return await service.search(
+    result = await service.search(
         query=query,
         kb_name=kb_name,
         event_sink=event_sink,
         **kwargs,
     )
+    retrieval = result.get("retrieval") if isinstance(result, dict) else None
+    if isinstance(retrieval, dict):
+        retrieval.pop("trace", None)
+        # Window candidates are adapter-internal.
+        retrieval.pop("window_candidates", None)
+    return result
 
 
 async def initialize_rag(

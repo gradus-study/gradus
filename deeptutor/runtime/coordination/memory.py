@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Single-process coordinator with the same semantics as the Redis adapter."""
 
 from __future__ import annotations
@@ -5,7 +6,10 @@ from __future__ import annotations
 import asyncio
 from bisect import bisect_left, bisect_right
 from collections import OrderedDict
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
+import threading
 import time
 from typing import Any
 
@@ -35,7 +39,9 @@ class MemoryCoordinator:
 
     def __init__(self, *, lease_ttl_seconds: float = 30.0) -> None:
         self.lease_ttl_seconds = float(lease_ttl_seconds)
-        self._lock = asyncio.Lock()
+        # Critical sections contain no awaits. The renewal thread shares this
+        # lock; event futures are still notified only by the application loop.
+        self._lock = threading.RLock()
         self._fencing_token = 0
         self._turn_leases: dict[str, TurnLease] = {}
         self._session_turns: dict[str, str] = {}
@@ -85,7 +91,7 @@ class MemoryCoordinator:
         return lease is not None and lease.expires_at > time.time()
 
     async def acquire_turn(self, turn_id: str, session_id: str, owner_id: str) -> TurnLease | None:
-        async with self._lock:
+        with self._lock:
             current_turn_id = self._session_turns.get(session_id)
             current = self._turn_leases.get(current_turn_id or "")
             if self._active(current):
@@ -105,7 +111,10 @@ class MemoryCoordinator:
             return lease
 
     async def renew_turn(self, lease: TurnLease) -> TurnLease | None:
-        async with self._lock:
+        return self._renew_turn(lease)
+
+    def _renew_turn(self, lease: TurnLease) -> TurnLease | None:
+        with self._lock:
             current = self._turn_leases.get(lease.turn_id)
             if not self._active(current) or current is None:
                 return None
@@ -120,7 +129,7 @@ class MemoryCoordinator:
             return renewed
 
     async def release_turn(self, lease: TurnLease) -> bool:
-        async with self._lock:
+        with self._lock:
             current = self._turn_leases.get(lease.turn_id)
             if current is None or (
                 current.owner_id != lease.owner_id or current.fencing_token != lease.fencing_token
@@ -129,17 +138,18 @@ class MemoryCoordinator:
             self._turn_leases.pop(lease.turn_id, None)
             if self._session_turns.get(lease.session_id) == lease.turn_id:
                 self._session_turns.pop(lease.session_id, None)
+            self._known_turns.discard(lease.turn_id)
             self._retire(lease.turn_id)
             self._wake_event_waiters(lease.turn_id)
             return True
 
     async def get_lease(self, turn_id: str) -> TurnLease | None:
-        async with self._lock:
+        with self._lock:
             lease = self._turn_leases.get(turn_id)
             return lease if self._active(lease) else None
 
     async def list_expired_turn_ids(self) -> list[str]:
-        async with self._lock:
+        with self._lock:
             return sorted(
                 turn_id
                 for turn_id in self._known_turns
@@ -147,7 +157,7 @@ class MemoryCoordinator:
             )
 
     async def acknowledge_expired_turn(self, turn_id: str) -> None:
-        async with self._lock:
+        with self._lock:
             lease = self._turn_leases.get(turn_id)
             if self._active(lease):
                 return
@@ -165,7 +175,7 @@ class MemoryCoordinator:
                 self._retire(turn_id)
 
     async def publish_event(self, turn_id: str, event: dict[str, Any]) -> dict[str, Any]:
-        async with self._lock:
+        with self._lock:
             rows = self._events.setdefault(turn_id, [])
             payload = dict(event)
             seq = int(payload.get("seq") or 0)
@@ -195,7 +205,7 @@ class MemoryCoordinator:
 
     async def wait_for_events(self, turn_id: str, after_seq: int, *, timeout: float = 1.0) -> None:
         """Wait without polling, including publication between read and wait."""
-        async with self._lock:
+        with self._lock:
             rows = self._events.get(turn_id, [])
             if self._closed or (rows and _seq(rows[-1]) > after_seq):
                 return
@@ -206,7 +216,7 @@ class MemoryCoordinator:
         except TimeoutError:
             pass  # Periodic durable-state/lease checks still detect recovery.
         finally:
-            async with self._lock:
+            with self._lock:
                 waiters = self._event_waiters.get(turn_id)
                 if waiters is not None:
                     waiters.discard(waiter)
@@ -214,7 +224,7 @@ class MemoryCoordinator:
                         self._event_waiters.pop(turn_id, None)
 
     async def read_events(self, turn_id: str, after_seq: int = 0) -> list[dict[str, Any]]:
-        async with self._lock:
+        with self._lock:
             self._sweep()
             rows = self._events.get(turn_id, [])
             start = bisect_right(rows, max(0, int(after_seq)), key=_seq)
@@ -229,7 +239,7 @@ class MemoryCoordinator:
         command_id: str | None = None,
     ) -> TurnCommand | None:
         command = TurnCommand.create(turn_id, kind, payload, command_id=command_id)
-        async with self._lock:
+        with self._lock:
             if command.command_id in self._command_ids:
                 return None
             self._command_ids[command.command_id] = turn_id
@@ -246,7 +256,7 @@ class MemoryCoordinator:
             after = int(after_id.split("-", 1)[0])
         except (TypeError, ValueError):
             after = 0
-        async with self._lock:
+        with self._lock:
             return [
                 (stream_id, command)
                 for stream_id, command in self._commands.get(turn_id, [])
@@ -261,7 +271,7 @@ class MemoryCoordinator:
         command_id: str | None = None,
     ) -> BackgroundCommand | None:
         command = BackgroundCommand.create(kind, payload, command_id=command_id)
-        async with self._lock:
+        with self._lock:
             if command.command_id in self._background_command_ids:
                 return None
             self._background_command_ids[command.command_id] = None
@@ -281,7 +291,7 @@ class MemoryCoordinator:
             except (TypeError, ValueError):
                 return 0
 
-        async with self._lock:
+        with self._lock:
             after = max(sequence(after_id), sequence(self._background_cursor))
             return [
                 (stream_id, command)
@@ -292,7 +302,7 @@ class MemoryCoordinator:
     async def acknowledge_background_command(
         self, stream_id: str, lease: LeaderLease | None = None
     ) -> bool:
-        async with self._lock:
+        with self._lock:
             if lease is not None:
                 current = self._leader
                 if (
@@ -314,7 +324,7 @@ class MemoryCoordinator:
             return True
 
     async def acquire_leader(self, owner_id: str) -> LeaderLease | None:
-        async with self._lock:
+        with self._lock:
             if self._active(self._leader):
                 return None
             self._fencing_token += 1
@@ -322,7 +332,10 @@ class MemoryCoordinator:
             return self._leader
 
     async def renew_leader(self, lease: LeaderLease) -> LeaderLease | None:
-        async with self._lock:
+        return self._renew_leader(lease)
+
+    def _renew_leader(self, lease: LeaderLease) -> LeaderLease | None:
+        with self._lock:
             current = self._leader
             if not self._active(current) or current is None:
                 return None
@@ -332,7 +345,7 @@ class MemoryCoordinator:
             return self._leader
 
     async def release_leader(self, lease: LeaderLease) -> bool:
-        async with self._lock:
+        with self._lock:
             current = self._leader
             if current is None or (
                 current.owner_id != lease.owner_id or current.fencing_token != lease.fencing_token
@@ -342,17 +355,24 @@ class MemoryCoordinator:
             return True
 
     async def leader_id(self) -> str | None:
-        async with self._lock:
+        with self._lock:
             return self._leader.owner_id if self._active(self._leader) and self._leader else None
 
     async def health(self) -> bool:
         return not self._closed
 
     async def close(self) -> None:
-        async with self._lock:
+        with self._lock:
             self._closed = True
             for turn_id in list(self._event_waiters):
                 self._wake_event_waiters(turn_id)
+
+    @contextmanager
+    def lease_renewal(
+        self, lease: TurnLease | LeaderLease
+    ) -> Iterator[Callable[[], TurnLease | LeaderLease | None]]:
+        renew = self._renew_turn if isinstance(lease, TurnLease) else self._renew_leader
+        yield lambda: renew(lease)
 
 
 __all__ = ["MemoryCoordinator"]

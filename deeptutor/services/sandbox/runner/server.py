@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Sandbox runner sidecar HTTP server (standard-library only).
 
 This process runs *inside* the dedicated ``sandbox-runner`` container and is the
@@ -10,7 +11,7 @@ Design constraints:
     free of heavy frameworks. We use :mod:`http.server` directly.
   * Defence in depth: the container already drops privileges (non-root
     ``runner`` user, ``cap_drop: ALL``, ``no-new-privileges``, read-only rootfs
-    — see ``Dockerfile.runner`` / ``docker-compose.yml``). On top of that we
+    — see ``Dockerfile.runner``). On top of that we
     apply per-command resource limits via :func:`resource.setrlimit`.
 
 Wire contract (must match ``RunnerSidecarBackend``):

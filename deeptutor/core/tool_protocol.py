@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Tool Protocol
 =============
@@ -206,6 +207,10 @@ class ToolResult:
     # inherited from private content/sources/metadata. The inference result
     # remains intact in the tool message and internal model trace.
     public_result: dict[str, Any] | None = field(default=None, repr=False)
+    # The content of a failure goes to the model as it is: the learner's own file
+    # or program output, whose code the patterns for credentials would break, or
+    # a text whose credentials the tool has hidden itself.
+    keep_content: bool = False
 
     def __str__(self) -> str:
         return self.content
@@ -311,13 +316,14 @@ class BaseTool(ABC):
 def provider_identity(tool: Any) -> tuple[str, str]:
     """``(kind, provider_id)`` for a tool from an external provider.
 
-    Returns ``("", "")`` for a built-in. ``kind`` is ``"mcp"`` or ``"cli"``;
-    ``provider_id`` names the specific server or app.
+    Returns ``("", "")`` for a built-in. ``kind`` is ``"mcp"``;
+    ``provider_id`` names the specific server. Legacy provider kinds remain
+    readable for historical trace compatibility.
 
     Lives in this bottom layer because two very different consumers need the
     same answer: the deferred-tool manifest groups by it, and the dispatcher
     puts it on every tool call's trace metadata so the UI can say *which* MCP
-    server or CLI app is running rather than showing a mangled tool name. A
+    server is running rather than showing a mangled tool name. A
     frontend that recovered this by parsing ``mcp_<server>_<tool>`` would guess
     wrong the moment a server's name contains an underscore.
 

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from deeptutor.services.config.settings_presets import (
@@ -14,7 +15,6 @@ def test_the_settings_preset_catalog_is_stable_and_value_free() -> None:
         "basic_text",
         "local_multimodal",
         "university_study",
-        "full_generation",
     ]
     forbidden = ("api_key", "base_url", "password", "secret", "localhost")
     for preset in presets:
@@ -29,7 +29,7 @@ def test_a_preset_has_the_draft_payloads_the_apply_flow_already_writes() -> None
 
     draft = preset.draft_extensions()
 
-    assert draft["document-parsing"] == {"engine": "markitdown", "engines": {}}
+    assert draft["document-parsing"] == {"engine": "text_only", "engines": {}}
     assert draft["tools"] == {
         "enabled_tools": ["brainstorm", "web_search", "paper_search", "reason"]
     }

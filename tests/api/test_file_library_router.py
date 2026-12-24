@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Request-scoped regression coverage for the file library API (issue #1437)."""
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ LibraryAppFactory = Callable[..., tuple[TestClient, Path]]
 
 
 @pytest.fixture
-def library_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> LibraryAppFactory:
+def library_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, make_user) -> LibraryAppFactory:
     """Build a standalone FastAPI app with the file_library router.
 
     Each test gets an isolated per-user workspace tree under ``tmp_path`` and
@@ -40,12 +41,25 @@ def library_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> LibraryAppFa
         auth_enabled: bool = False,
         tokens: dict[str, TokenPayload | None] | None = None,
     ) -> tuple[TestClient, Path]:
-        monkeypatch.setattr(auth_router, "AUTH_ENABLED", auth_enabled)
+        if tokens is None:
+            user = make_user("library-admin", role="admin")
+            tokens = {
+                "library-token": TokenPayload(username=user.username, user_id=user.id, role="admin")
+            }
+            default_token = "library-token"
+        else:
+            default_token = None
+        for payload in tokens.values():
+            if payload is not None:
+                make_user(payload.user_id, username=payload.username, role=payload.role)
         if tokens is not None:
             monkeypatch.setattr(auth_router, "decode_token", lambda token: tokens.get(token))
         app = FastAPI()
         app.include_router(file_library.router, prefix="/files/library")
-        return TestClient(app), admin_root
+        client = TestClient(app)
+        if default_token is not None:
+            client.headers["Authorization"] = f"Bearer {default_token}"
+        return client, admin_root
 
     yield make_app
     reset_file_library_store()
@@ -320,6 +334,7 @@ def test_upload_and_list_are_isolated_between_users(library_app: LibraryAppFacto
         client.cookies.set("dt_token", "alice-token")
         upload = client.post(
             "/files/library/",
+            headers={"Origin": "http://localhost:3000"},
             data={"filename": "alice-only.txt", "mime_type": "text/plain"},
             files={"file": ("alice-only.txt", b"alice's secret file", "text/plain")},
         )

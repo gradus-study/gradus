@@ -1,19 +1,5 @@
-"""Per-kind authorisation for external-provider tools.
-
-One function per provider kind, on purpose. The two kinds do not share an
-authorisation rule:
-
-* **MCP** is granted per *tool name* (``grant.mcp_tools``) for deployment
-  servers, and by *ownership* for servers a user configured themselves;
-* **CLI apps** will be granted per *app id* (``grant.cli_apps``) and are
-  installed by an administrator, never self-service.
-
-Collapsing both into one "allowed set" is what makes a CLI app accidentally
-governed by an MCP whitelist. Keeping them as two named functions over the
-same :class:`~deeptutor.runtime.providers.allowlist.Allowlist` type keeps the
-shared plumbing (the deferred-tool manifest, the loader, the session's loaded
-names) shared without pretending the policies are one policy.
-"""
+# Modified by the Gradus project, 2026.
+"""Authorisation for MCP provider tools by ownership and explicit tool grants."""
 
 from __future__ import annotations
 
@@ -45,11 +31,7 @@ def authorize_mcp_tools(
         return Allowlist.of([])
 
     caller = Allowlist.of(scope.caller_whitelist)
-    # A partner turn is gated by the partner's own configured filter. It must
-    # not fall back to "unrestricted" implicitly: that is enforced where the
-    # partner config is defined (its ``mcp_tools`` default denies), because a
-    # deliberate ``None`` set by the owner is a legitimate "allow everything".
-    shared_gate = caller if scope.is_partner else caller.narrow(user_grant)
+    shared_gate = caller.narrow(user_grant)
     if shared_gate.is_unrestricted:
         return Allowlist.unrestricted()
 

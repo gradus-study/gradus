@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Value types for the subagent driver layer.
 
 These are the only shapes that cross the boundary between a backend (which
@@ -68,6 +69,8 @@ class ConsultResult:
     session_id: str | None = None
     success: bool = True
     error: str = ""
+    # Set when ``error`` quotes an exception, which the learner must not see.
+    shown_error: str = ""
     event_count: int = 0
 
 

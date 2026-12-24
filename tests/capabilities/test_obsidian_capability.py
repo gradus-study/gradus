@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the Obsidian knowledge capability: vault ops, hooks, tools, exclusivity."""
 
 from __future__ import annotations
@@ -112,13 +113,22 @@ def test_vault_refuses_path_traversal(tmp_path: Path) -> None:
 def _bind(monkeypatch, vault_path: str, name: str = "myvault") -> None:
     """Make ``resolve_kb_metadata`` report ``name`` as an Obsidian vault."""
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+        "deeptutor.access.knowledge.resolve_kb_metadata",
         lambda ref: (
             {"name": ref, "type": "obsidian", "vault_path": vault_path}
             if ref == name
             else {"name": ref, "type": None}
         ),
     )
+
+
+def _writable(monkeypatch) -> None:
+    """Grant write access to whatever library a tool call names."""
+
+    async def resolve(ref, *, require_write=False):
+        assert ref == "v" and require_write
+
+    monkeypatch.setattr("deeptutor.access.knowledge.aresolve_kb", resolve)
 
 
 def test_capability_inactive_without_obsidian_kb(monkeypatch, tmp_path: Path) -> None:
@@ -153,7 +163,7 @@ def test_binding_resolved_once_and_cached(monkeypatch, tmp_path: Path) -> None:
         calls["n"] += 1
         return {"name": ref, "type": "obsidian", "vault_path": str(tmp_path)}
 
-    monkeypatch.setattr("deeptutor.multi_user.knowledge_access.resolve_kb_metadata", fake)
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_kb_metadata", fake)
     ctx = UnifiedContext(user_message="hi", knowledge_bases=["v"])
     obsidian_binding.vault_for_turn(ctx)
     obsidian_binding.vault_for_turn(ctx)
@@ -170,8 +180,9 @@ async def test_tools_fail_without_vault_path() -> None:
 
 
 @pytest.mark.asyncio
-async def test_tools_round_trip_against_vault(tmp_path: Path) -> None:
+async def test_tools_round_trip_against_vault(tmp_path: Path, monkeypatch) -> None:
     _seed_vault(tmp_path)
+    _writable(monkeypatch)
     vp = str(tmp_path)
     hits = json.loads((await ObsidianSearchTool().execute(query="light", _vault_path=vp)).content)
     assert hits["count"] == 1
@@ -184,9 +195,20 @@ async def test_tools_round_trip_against_vault(tmp_path: Path) -> None:
     )
     assert back["backlinks"][0]["path"] == "Index.md"
     appended = await ObsidianAppendTool().execute(
-        note="Chlorophyll", content="line", _vault_path=vp
+        note="Chlorophyll", content="line", _vault_path=vp, _vault_ref="v"
     )
     assert appended.success and json.loads(appended.content)["status"] == "appended"
+
+
+@pytest.mark.asyncio
+async def test_writes_need_a_named_library(tmp_path: Path) -> None:
+    _seed_vault(tmp_path)
+    before = (tmp_path / "Chlorophyll.md").read_text()
+    res = await ObsidianAppendTool().execute(
+        note="Chlorophyll", content="line", _vault_path=str(tmp_path)
+    )
+    assert res.success is False and "read-only" in res.content
+    assert (tmp_path / "Chlorophyll.md").read_text() == before
 
 
 @pytest.mark.asyncio
@@ -215,13 +237,13 @@ async def test_read_note_with_date_frontmatter(tmp_path: Path) -> None:
 def test_exclusive_compose_drops_builtins_but_keeps_coexisting_rag() -> None:
     # Issue #650: an exclusive capability drops chat built-ins / composer
     # toggles, but the KB built-ins coexist when has_kb is set — co-selected
-    # LlamaIndex KBs the capability does not own stay searchable, enumerable,
+    # CheapFirst KBs the capability does not own stay searchable, enumerable,
     # and frontier-expandable. Other flags (code/memory) stay dropped.
     composed = compose_enabled_tools(
         registry=get_tool_registry(),
         requested_tools=["web_search", "reason"],
         optional_whitelist=["web_search", "reason"],
-        mount_flags=ToolMountFlags(has_kb=True, has_exec=True, has_memory=True),
+        mount_flags=ToolMountFlags(has_kb=True, has_exec=True),
         capability_owned=["obsidian_search", "obsidian_read"],
         exclusive=True,
     )
@@ -230,8 +252,6 @@ def test_exclusive_compose_drops_builtins_but_keeps_coexisting_rag() -> None:
         "workspace_read",
         "workspace_search",
         "workspace_present",
-        "write_note",
-        "search_notes",
         "obsidian_search",
         "obsidian_read",
         "rag",
@@ -256,8 +276,6 @@ def test_exclusive_compose_pure_vault_mounts_no_rag() -> None:
         "workspace_read",
         "workspace_search",
         "workspace_present",
-        "write_note",
-        "search_notes",
         "obsidian_search",
         "obsidian_read",
         "ask_user",
@@ -273,7 +291,7 @@ def test_registry_flags_obsidian_turn_as_exclusive(monkeypatch, tmp_path: Path) 
 
 
 def test_owned_kbs_reports_only_vault_refs(monkeypatch, tmp_path: Path) -> None:
-    # Issue #650: the capability owns only the vault; a co-selected LlamaIndex KB
+    # Issue #650: the capability owns only the vault; a co-selected CheapFirst KB
     # must NOT be reported as owned (so it keeps its rag surface).
     _bind(monkeypatch, str(tmp_path))  # only "myvault" resolves as obsidian
     cap = ObsidianCapability()
@@ -287,7 +305,7 @@ def test_obsidian_vault_refs_enumerates_every_selected_vault(monkeypatch, tmp_pa
             return {"name": ref, "type": "obsidian", "vault_path": str(tmp_path)}
         return {"name": ref, "type": None}
 
-    monkeypatch.setattr("deeptutor.multi_user.knowledge_access.resolve_kb_metadata", fake)
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_kb_metadata", fake)
     ctx = UnifiedContext(user_message="hi", knowledge_bases=["vaultA", "kb1", "vaultB"])
     assert obsidian_binding.obsidian_vault_refs(ctx) == {"vaultA", "vaultB"}
 
@@ -319,12 +337,13 @@ def test_vault_refuses_to_rewrite_an_undecodable_note(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_append_to_undecodable_note_explains_itself(tmp_path: Path) -> None:
+async def test_append_to_undecodable_note_explains_itself(tmp_path: Path, monkeypatch) -> None:
     """The model gets a message it can act on, not an unknown error."""
+    _writable(monkeypatch)
     _write_undecodable(tmp_path)
 
     res = await ObsidianAppendTool().execute(
-        note="broken.md", content="x", _vault_path=str(tmp_path)
+        note="broken.md", content="x", _vault_path=str(tmp_path), _vault_ref="v"
     )
 
     assert res.success is False
@@ -357,3 +376,17 @@ async def test_unexpected_tool_failure_names_its_cause(tmp_path: Path, monkeypat
 
     assert res.success is False
     assert "RuntimeError" in res.content and "disk went away" in res.content
+
+
+def test_workspace_data_below_a_vault_is_not_part_of_it(tmp_path: Path) -> None:
+    from deeptutor.capabilities.obsidian import vault
+
+    private = tmp_path / "course" / ".deeptutor"
+    private.mkdir(parents=True)
+    (private / "chat.md").write_text("private")
+    assert vault.resolve_note(tmp_path, "chat") is None
+    for path in ("course/.deeptutor/chat.md", "course/x/../.deeptutor/chat"):
+        with pytest.raises(vault.VaultError):
+            vault.resolve_note(tmp_path, path)
+    # A vault that itself lies in such a folder still works.
+    assert vault.resolve_note(private, "chat.md") == private / "chat.md"

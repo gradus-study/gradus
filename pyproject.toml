@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 # Python project configuration for DeepTutor
 # This file configures Black, Ruff, and other Python tools
 
@@ -9,13 +10,12 @@ build-backend = "setuptools.build_meta"
 name = "deeptutor"
 dynamic = ["version", "optional-dependencies"]
 description = "An agent-native intelligent learning companion with multi-agent collaboration and RAG"
-# Python 3.14 is supported by the core app now that compiled base dependencies
-# such as FAISS publish compatible wheels. Keep a forward cap so a future
-# interpreter is not advertised before the compiled dependency stack is ready.
+# Keep a forward cap so a future interpreter is not advertised before the
+# compiled dependency stack is ready.
 # Individual optional integrations may carry tighter markers below.
-requires-python = ">=3.11,<3.15"
+requires-python = ">=3.11,<3.16"
 readme = "README.md"
-license = {text = "Apache-2.0"}
+license = {text = "Apache-2.0 AND MIT"}
 dependencies = [
     "PyYAML>=6.0",
     "jinja2>=3.1.0",
@@ -24,18 +24,14 @@ dependencies = [
     "aiohttp>=3.9.4",
     "httpx>=0.27.0",
     "requests>=2.32.2",
-    "ddgs>=9.9.1",
     "nest_asyncio>=1.5.8",
     "tenacity>=8.0.0",
-    "pydantic>=2.0.0",
+    "pydantic>=2.1.0",
     "pydantic-settings>=2.0.0",
     "packaging>=24.2",
     "jsonschema>=4.20.0,<5.0.0",
     "aiosqlite>=0.19.0",
-    "typer>=0.9.0",
-    "rich>=13.0.0",
     "markdown-it-py>=3.0.0,<5.0.0",
-    "prompt_toolkit>=3.0.36",
     "pyte>=0.8.1",
     "mcp>=1.26.0,<2.0.0",
     "tzdata>=2024.1",
@@ -43,55 +39,35 @@ dependencies = [
     "json-repair>=0.57.0,<1.0.0",
     "psutil>=5.9.0,<8.0.0",
     "python-docx>=1.1.0",
-    "openpyxl>=3.1.0"
+    "openpyxl>=3.1.0",
+    "defusedxml>=0.7.1"
 ]
 
-[project.scripts]
-deeptutor = "deeptutor_cli.main:main"
+[project.entry-points."deeptutor.extensions"]
+tm_mastery = "deeptutor.adapters.tm_service.capability:TmMasteryCapability"
 
 [tool.deeptutor.optional-dependencies]
 # Optional modules own their code and dependencies. Full is an installation profile.
-cli = []
 codebuddy = ["codebuddy-agent-sdk>=0.3,<0.4"]
 claude-code = ["claude-agent-sdk>=0.2.174,<0.3"]
-video-learning = ["deeptutor-reading=={version}"]
 edge-tts = ["edge-tts>=7.0,<8.0"]
-video-lesson = ["deeptutor-video-lesson=={version}", "edge-tts>=7.0,<8.0"]
 server = ["deeptutor-server=={version}"]
-partners = ["deeptutor-partners=={version}"]
-parse-markitdown = ["deeptutor-parser-markitdown=={version}"]
-parse-docling = ["deeptutor-parser-docling=={version}"]
-parse-pymupdf4llm = ["deeptutor-parser-pymupdf4llm=={version}"]
-parse-liteparse = ["deeptutor-parser-liteparse=={version}"]
-parse = ["deeptutor[parse-markitdown]=={version}", "deeptutor[parse-docling]=={version}", "deeptutor[parse-pymupdf4llm]=={version}", "deeptutor[parse-liteparse]=={version}"]
-tutorbot = ["deeptutor[partners]=={version}"]
-matrix = ["matrix-nio>=0.25.2,<1.0.0", "mistune>=3.0.0,<4.0.0", "nh3>=0.2.18,<1.0.0"]
-matrix-e2e = ["deeptutor[matrix]=={version}", "matrix-nio[e2e]>=0.25.2,<1.0.0"]
-math-animator = ["deeptutor-renderer-manim=={version}"]
 graphrag = ["graphrag>=3.0.1,<4.0.0; python_version < '3.14'"]
 rag-lightrag = ["lightrag-hku==1.5.7"]
 rag-rerank = ["sentence-transformers>=3.0.0,<6.0.0; python_version < '3.14'"]
 guard = ["fastapi-guard>=8.1.1,<9.0.0"]
-dev = ["deeptutor[server]=={version}", "pytest>=7.0.0", "pytest-asyncio>=0.23.0", "pre-commit>=3.0.0", "safety<3.0.0", "bandit>=1.8.0", "import-linter>=2.1.0,<3.0.0", "python-docx>=1.1.0", "openpyxl>=3.1.0", "python-pptx>=1.0.0", "pypdf>=4.0.0", "defusedxml>=0.7.1"]
-all = ["deeptutor[full,math-animator,dev]=={version}"]
-audio-overview = ["deeptutor-audio-overview=={version}"]
-solve = ["deeptutor-solve=={version}"]
-reading = ["deeptutor-reading=={version}"]
-memory = ["deeptutor-memory=={version}"]
+dev = ["deeptutor[server]=={version}", "pytest>=9.0", "pytest-asyncio>=0.23.0", "pytest-xdist>=3.6", "safety<3.0.0", "bandit>=1.8.0", "import-linter==2.15", "python-docx>=1.1.0", "openpyxl>=3.1.0", "python-pptx>=1.0.0", "pypdf>=4.0.0", "defusedxml>=0.7.1", "fonttools>=4.55.3"]
+all = ["deeptutor[full,dev]=={version}"]
 providers = ["deeptutor-providers=={version}"]
 questions = ["deeptutor-questions=={version}"]
-notebook = ["deeptutor-notebook=={version}"]
 web = ["deeptutor-web=={version}"]
 parsing = ["deeptutor-parsing=={version}"]
-books = ["deeptutor-books=={version}"]
 research = ["deeptutor-research=={version}"]
-visualize = ["deeptutor-visualize=={version}"]
-renderer-manim = ["deeptutor-renderer-manim=={version}"]
 calendar = ["deeptutor-calendar=={version}"]
 knowledge = ["deeptutor-knowledge=={version}"]
 co-writer = ["deeptutor-co-writer=={version}"]
 mastery = ["deeptutor-mastery=={version}"]
-full = ["deeptutor-audio-overview=={version}", "deeptutor-solve=={version}", "deeptutor-server=={version}", "deeptutor-reading=={version}", "deeptutor-partners=={version}", "deeptutor-memory=={version}", "deeptutor-providers=={version}", "deeptutor-questions=={version}", "deeptutor-notebook=={version}", "deeptutor-web=={version}", "deeptutor-video-lesson=={version}", "deeptutor-parsing=={version}", "deeptutor-books=={version}", "deeptutor-research=={version}", "deeptutor-visualize=={version}", "deeptutor-calendar=={version}", "deeptutor-knowledge=={version}", "deeptutor-co-writer=={version}", "deeptutor-mastery=={version}"]
+full = ["deeptutor-server=={version}", "deeptutor-providers=={version}", "deeptutor-questions=={version}", "deeptutor-web=={version}", "deeptutor-parsing=={version}", "deeptutor-research=={version}", "deeptutor-calendar=={version}", "deeptutor-knowledge=={version}", "deeptutor-co-writer=={version}", "deeptutor-mastery=={version}"]
 
 [tool.setuptools]
 include-package-data = true
@@ -101,12 +77,12 @@ version = {attr = "deeptutor.__version__.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["deeptutor*", "deeptutor_cli*"]
+include = ["deeptutor*"]
 
 [tool.setuptools.package-data]
 # Runtime data shipped inside the deeptutor package: prompt YAMLs (loaded by
 # PromptManager from PACKAGE_ROOT/deeptutor/.../prompts/*.yaml), markdown
-# templates (builtin SKILL.md files, vision_solver prompts), and helper shell
+# templates (builtin SKILL.md files), and helper shell
 # scripts. Without these, ``pip install deeptutor`` ships a wheel missing
 # every agent prompt and capability fails at first use.
 deeptutor = [
@@ -114,6 +90,7 @@ deeptutor = [
     "**/*.yml",
     "**/*.md",
     "**/*.json",
+    "**/*.jsonl",
     "**/*.sh",
     "**/*.j2",
     "**/*.jinja",
@@ -121,7 +98,6 @@ deeptutor = [
     "**/*.tsx",
     "**/*.mjs",
 ]
-deeptutor_cli = ["**/*.md"]
 deeptutor_web = ["**/*", ".next/**/*"]
 
 # ============================================
@@ -252,7 +228,7 @@ line-ending = "auto"
 # Ruff import sorting (isort replacement)
 # ============================================
 [tool.ruff.lint.isort]
-known-first-party = ["deeptutor", "deeptutor_cli", "scripts"]
+known-first-party = ["deeptutor", "scripts"]
 force-sort-within-sections = true
 split-on-trailing-comma = true
 
@@ -282,8 +258,14 @@ markers = [
     "integration: requires explicitly configured external services",
     "redis_integration: requires DEEPTUTOR_TEST_REDIS_URL",
     "real_llm_resolver: exercises LLM config resolution itself, so it keeps the real resolver",
+    "wall_clock: the limit is close to the real time the test takes; CI runs these one at a time",
+    "no_account: exercise absent or invalid account identity",
 ]
 asyncio_default_fixture_loop_scope = "function"
+# A test that hangs prints every thread's stack and fails; without this CI only says, much later,
+# that the job was cancelled.
+faulthandler_timeout = 300
+faulthandler_exit_on_timeout = true
 addopts = [
     "--strict-markers",
     "--strict-config",
@@ -335,3 +317,362 @@ exclude_dirs = ["tests", "scripts"]
 # B603=subprocess_without_shell_equals_true (controlled execution)
 # B202=tarfile_unsafe_members (already using safe_members filter)
 skips = ["B101", "B311", "B403", "B404", "B110", "B104", "B112", "B105", "B301", "B501", "B603", "B202"]
+
+# Preserve the upstream architecture rules formerly in .importlinter.
+[tool.importlinter]
+root_packages = [
+    "deeptutor", "deeptutor_web", "scripts", "tests",
+    # Grimp needs explicit roots for namespace directories without __init__.py.
+    "deeptutor.agents.research", "tests.multi_user", "tests.services.codex_auth",
+    "tests.services.workspace",
+]
+contract_types = [
+    "context-forbidden: scripts.checks.import_boundaries.ContextForbiddenContract",
+    "session-academic: scripts.checks.import_boundaries.SessionAcademicContract",
+    "owner-metadata: scripts.checks.import_boundaries.OwnerMetadataContract",
+]
+
+[[tool.importlinter.contracts]]
+id = "owner-metadata-boundary"
+name = "Permission-free owner metadata only through deeptutor.access"
+type = "owner-metadata"
+
+[[tool.importlinter.contracts]]
+id = "core-purity"
+name = "Core contains values and protocols only"
+type = "forbidden"
+source_modules = ["deeptutor.core"]
+forbidden_modules = ["deeptutor.app", "deeptutor.api", "deeptutor.runtime", "deeptutor.services"]
+
+[[tool.importlinter.contracts]]
+id = "no-api-backimports"
+name = "Runtime and service layers do not import API adapters"
+type = "forbidden"
+source_modules = [
+    "deeptutor.runtime", "deeptutor.services", "deeptutor.knowledge",
+    "deeptutor.learning", "deeptutor.multi_user", "deeptutor.capabilities", "deeptutor.agents",
+]
+forbidden_modules = ["deeptutor.api"]
+# Tests are adapters, not production backimports (preserved upstream exemption).
+ignore_imports = ["deeptutor.learning.tests.** -> deeptutor.api.**"]
+
+[[tool.importlinter.contracts]]
+id = "app-adapter-direction"
+name = "Application does not import API adapters"
+type = "forbidden"
+source_modules = ["deeptutor.app"]
+forbidden_modules = ["deeptutor.api"]
+
+[[tool.importlinter.contracts]]
+id = "contexts-to-account-notes"
+name = "讲解适配层、学务与证据不得读取账号笔记"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "deeptutor.adapters.tm_service", "deeptutor.learning",
+    "deeptutor.capabilities.mastery", "deeptutor.capabilities.academic", "deeptutor.services.practice",
+    "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
+    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.services.ocr_incremental", "deeptutor.tools.rag_tool",
+]
+forbidden_modules = ["deeptutor.multi_user.notes"]
+
+[[tool.importlinter.contracts]]
+id = "account-notes-to-session"
+name = "账号笔记独立于会话，来源只保存 ID 与 URL"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["deeptutor.multi_user.notes"]
+forbidden_modules = [
+    "deeptutor.services.session",
+    "deeptutor.multi_user.application_sessions", "deeptutor.multi_user.session_handoff",
+]
+
+# Direct imports are the boundary: public services may themselves use internals.
+# Exact public modules come from the context packs (AGENTS.md), not existing storage access.
+[[tool.importlinter.contracts]]
+id = "access-facade-boundary"
+name = "Access checks only through deeptutor.access"
+type = "context-forbidden"
+allow_indirect_imports = true
+source_modules = ["deeptutor", "deeptutor_web", "scripts", "tests"]
+forbidden_modules = [
+    "deeptutor.multi_user.context",
+    "deeptutor.multi_user.grants",
+    "deeptutor.multi_user.knowledge_access",
+    "deeptutor.multi_user.model_access",
+    "deeptutor.multi_user.skill_access",
+    "deeptutor.multi_user.tool_access",
+]
+excluded_sources = ["deeptutor.access", "tests.access"]
+ignore_imports = [
+    "deeptutor.api.routers.auth -> deeptutor.multi_user.context", # privileged operation, admin boundary
+    "deeptutor.api.routers.multi_user -> deeptutor.multi_user.knowledge_access", # privileged operation, admin boundary
+    "deeptutor.api.routers.ocr_queue -> deeptutor.multi_user.knowledge_access", # privileged operation, admin boundary
+    "deeptutor.api.routers.skills -> deeptutor.multi_user.skill_access", # privileged operation, admin boundary
+    "deeptutor.tools.builtin -> deeptutor.multi_user.knowledge_access", # privileged operation, admin boundary
+    "tests.multi_user.test_capability_access -> deeptutor.multi_user.context",
+    "tests.multi_user.test_capability_access -> deeptutor.multi_user.model_access",
+    "tests.multi_user.test_grants_and_settings -> deeptutor.multi_user.context",
+    "tests.multi_user.test_identity_and_paths -> deeptutor.multi_user.context",
+    "tests.multi_user.test_kb_catalog_api -> deeptutor.multi_user.context",
+    "tests.multi_user.test_kb_catalog_api -> deeptutor.multi_user.knowledge_access",
+    "tests.multi_user.test_kb_manifest_access -> deeptutor.multi_user.knowledge_access",
+    "tests.multi_user.test_kb_move -> deeptutor.multi_user.knowledge_access",
+    "tests.multi_user.test_ocr_queue_delete -> deeptutor.multi_user.context",
+    "tests.multi_user.test_ocr_queue_delete -> deeptutor.multi_user.knowledge_access",
+    "tests.multi_user.test_owner_bound_models -> deeptutor.multi_user.context",
+    "tests.multi_user.test_owner_bound_models -> deeptutor.multi_user.model_access",
+    "tests.multi_user.test_personal_codex_models -> deeptutor.multi_user.model_access",
+    "tests.multi_user.test_role_normalization -> deeptutor.multi_user.context",
+    "tests.multi_user.test_shared_library_access -> deeptutor.multi_user.knowledge_access",
+    "tests.multi_user.test_shared_library_ocr_views -> deeptutor.multi_user.context",
+    "tests.multi_user.test_shared_library_ocr_views -> deeptutor.multi_user.knowledge_access",
+    "tests.multi_user.test_skill_resolution_scoped -> deeptutor.multi_user.context",
+    "tests.multi_user.test_skill_resolution_scoped -> deeptutor.multi_user.grants",
+    "tests.multi_user.test_skill_resolution_scoped -> deeptutor.multi_user.skill_access",
+    "tests.multi_user.test_student_visibility -> deeptutor.multi_user.context",
+    "tests.multi_user.test_student_visibility -> deeptutor.multi_user.knowledge_access",
+    "tests.multi_user.test_tool_access -> deeptutor.multi_user.tool_access",
+    "tests.multi_user.test_ui_language_scoping -> deeptutor.multi_user.context",
+    "tests.multi_user.test_workspace_resources -> deeptutor.multi_user.knowledge_access",
+    "tests.tools.test_book_toc_tool -> deeptutor.multi_user.knowledge_access",
+]
+broken_contract_guidance = "通过 deeptutor.access.account 或 deeptutor.access.entry 使用账号与访问检查；迁移一个直接导入边后，只删除对应 ignore_imports 基线项。"
+
+[[tool.importlinter.contracts]]
+id = "learning-to-evidence-catalog"
+name = "学务只经证据目录公开接口"
+type = "context-forbidden"
+allow_indirect_imports = true
+source_modules = ["deeptutor.learning"]
+excluded_sources = [
+    "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
+    "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
+    "deeptutor.learning.tests",
+]
+forbidden_modules = [
+    "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
+    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.services.ocr_incremental", "deeptutor.tools.rag_tool",
+    "deeptutor.adapters.tm_service.retrieval_service",
+    "deeptutor.adapters.tm_service.retrieval_endpoint",
+    "deeptutor.adapters.tm_service.retrieval_grant",
+    "deeptutor.adapters.tm_service.retrieval_scope",
+    "deeptutor.adapters.tm_service.retrieval_settings",
+    "deeptutor.adapters.tm_service.retrieval_purpose",
+    "deeptutor.adapters.tm_service.citation_sources",
+]
+public_modules = ["deeptutor.evidence.catalog"]
+broken_contract_guidance = "学务只能通过 deeptutor.evidence.catalog 读取证据；缺少目录操作时保留调用者基线并上报，不要扩大目录接口。"
+ignore_imports = []
+
+[[tool.importlinter.contracts]]
+id = "academic-to-evidence"
+name = "学务只经证据公开接口"
+type = "context-forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "deeptutor.learning", "deeptutor.capabilities.mastery",
+    "deeptutor.capabilities.academic",
+    "deeptutor.api.routers.practice",
+    "deeptutor.adapters.tm_service.snapshot", "deeptutor.adapters.tm_service.practice",
+    "deeptutor.adapters.tm_service.capability", "deeptutor.services.practice",
+    "deeptutor.services.calendar",
+    "deeptutor.services.task_board", "deeptutor.services.persona",
+]
+excluded_sources = [
+    "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
+    "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
+    "deeptutor.learning.tests",
+]
+forbidden_modules = [
+    "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.learning.qbank",
+    "deeptutor.learning.book_exercise", "deeptutor.learning.exercise_index",
+    "deeptutor.learning.lesson_evidence", "deeptutor.services.kb_catalog",
+    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.services.ocr_incremental", "deeptutor.adapters.tm_service.retrieval_service",
+    "deeptutor.adapters.tm_service.retrieval_endpoint", "deeptutor.adapters.tm_service.retrieval_grant",
+    "deeptutor.adapters.tm_service.retrieval_scope", "deeptutor.adapters.tm_service.retrieval_settings",
+    "deeptutor.adapters.tm_service.retrieval_purpose", "deeptutor.adapters.tm_service.citation_sources",
+]
+public_modules = [
+    "deeptutor.evidence.catalog", "deeptutor.services.rag",
+    "deeptutor.services.kb_catalog.books",
+    "deeptutor.learning.qbank.service", "deeptutor.adapters.tm_service.retrieval_endpoint",
+]
+broken_contract_guidance = "上述文件越过证据边界；请改用证据包 §3 公开接口，缺少接口时上报。不要扩大基线；一次只改一块，接口先商量好，见 docs/rules/working-together.md。"
+ignore_imports = [
+    "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.citation_sources",
+    "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_grant",
+    "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_purpose",
+    "deeptutor.adapters.tm_service.capability -> deeptutor.adapters.tm_service.retrieval_settings",
+    "deeptutor.adapters.tm_service.practice -> deeptutor.learning.book_exercise",
+    "deeptutor.adapters.tm_service.practice -> deeptutor.learning.exercise_index",
+    "deeptutor.adapters.tm_service.practice -> deeptutor.learning.lesson_evidence",
+    "deeptutor.learning.learning_data -> deeptutor.learning.book_exercise",
+    "deeptutor.learning.semantic_assessment -> deeptutor.learning.lesson_evidence",
+    "deeptutor.learning.service -> deeptutor.learning.lesson_evidence",
+]
+
+[[tool.importlinter.contracts]]
+id = "evidence-to-academic"
+name = "证据只经学务公开接口"
+type = "context-forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.learning.qbank",
+    "deeptutor.learning.book_exercise", "deeptutor.learning.exercise_index",
+    "deeptutor.learning.lesson_evidence", "deeptutor.services.kb_catalog",
+    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing",
+    "deeptutor.services.ocr_incremental", "deeptutor.adapters.tm_service.retrieval_service",
+    "deeptutor.adapters.tm_service.retrieval_endpoint", "deeptutor.adapters.tm_service.retrieval_grant",
+    "deeptutor.adapters.tm_service.retrieval_scope", "deeptutor.adapters.tm_service.retrieval_settings",
+    "deeptutor.adapters.tm_service.retrieval_purpose", "deeptutor.adapters.tm_service.citation_sources",
+]
+forbidden_modules = [
+    "deeptutor.learning", "deeptutor.capabilities.mastery",
+    "deeptutor.capabilities.academic",
+    "deeptutor.api.routers.practice",
+    "deeptutor.adapters.tm_service.snapshot", "deeptutor.adapters.tm_service.practice",
+    "deeptutor.adapters.tm_service.capability", "deeptutor.services.practice",
+    "deeptutor.services.calendar",
+    "deeptutor.services.task_board", "deeptutor.services.persona",
+]
+excluded_targets = [
+    "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
+    "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
+    "deeptutor.learning.tests",
+]
+public_modules = ["deeptutor.learning.service", "deeptutor.adapters.tm_service.snapshot"]
+broken_contract_guidance = "上述文件越过学务边界；请改用学务包 §3 公开接口，缺少接口时上报。不要扩大基线；证据不得依赖学生存储内部实现。"
+ignore_imports = [
+    "deeptutor.adapters.tm_service.retrieval_service -> deeptutor.learning.course_store",
+    "deeptutor.adapters.tm_service.retrieval_service -> deeptutor.learning.storage",
+    "deeptutor.learning.book_exercise -> deeptutor.learning.fill_blank_jev",
+    "deeptutor.learning.book_exercise -> deeptutor.learning.learning_data",
+    "deeptutor.learning.book_exercise -> deeptutor.learning.models",
+    "deeptutor.learning.book_exercise -> deeptutor.learning.prompts",
+    "deeptutor.learning.book_exercise -> deeptutor.learning.storage",
+    "deeptutor.learning.exercise_index -> deeptutor.learning.fill_blank_jev",
+    "deeptutor.learning.exercise_index -> deeptutor.learning.prompts",
+    "deeptutor.learning.lesson_evidence -> deeptutor.learning.policy",
+    "deeptutor.learning.qbank.practice -> deeptutor.learning.models",
+    "deeptutor.learning.qbank.service -> deeptutor.learning.models",
+    "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_draft",
+    "deeptutor.services.kb_catalog.books -> deeptutor.learning.course_models",
+    "deeptutor.services.ocr_incremental.discipline_label -> deeptutor.learning.course_draft",
+    "deeptutor.services.ocr_incremental.discipline_label -> deeptutor.learning.course_models",
+    "deeptutor.services.rag.pipelines.cheap_first.discipline_scope -> deeptutor.learning.course_draft",
+]
+
+[[tool.importlinter.contracts]]
+id = "contexts-to-session"
+name = "证据不得导入会话内部实现"
+type = "context-forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
+    "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
+    "deeptutor.evidence", "deeptutor.services.rag", "deeptutor.services.kb_catalog",
+    "deeptutor.knowledge", "deeptutor.textbook_struct", "deeptutor.services.parsing", "deeptutor.services.ocr_incremental",
+    "deeptutor.adapters.tm_service.retrieval_service", "deeptutor.adapters.tm_service.retrieval_endpoint",
+    "deeptutor.adapters.tm_service.retrieval_grant", "deeptutor.adapters.tm_service.retrieval_scope",
+    "deeptutor.adapters.tm_service.retrieval_settings", "deeptutor.adapters.tm_service.retrieval_purpose",
+    "deeptutor.adapters.tm_service.citation_sources",
+]
+forbidden_modules = ["deeptutor.services.session"]
+public_modules = [
+    "deeptutor.services.session",
+    "deeptutor.services.session.events",
+    "deeptutor.services.session.ports",
+]
+broken_contract_guidance = "上述文件直接依赖 deeptutor.services.session 内部实现；请通过公开会话边界访问，不得直读会话存储。缺少公开入口时上报，不要扩大基线。"
+ignore_imports = []
+
+[[tool.importlinter.contracts]]
+id = "tools-to-web-service"
+name = "Tools reach the web only through the web service"
+type = "context-forbidden"
+allow_indirect_imports = true
+source_modules = ["deeptutor.tools"]
+# The search package itself is forbidden too: it re-exports every provider.
+forbidden_modules = ["deeptutor.services.search", "deeptutor.services.research"]
+public_modules = [
+    "deeptutor.services.search.web_service", "deeptutor.services.search.web_service_impl",
+    "deeptutor.services.search.consolidation", "deeptutor.services.search.types",
+]
+broken_contract_guidance = "Call search or fetch of deeptutor.services.search.web_service_impl.WebServiceFacade (deeptutor/services/search/README.md)."
+ignore_imports = []
+
+[[tool.importlinter.contracts]]
+id = "academic-contexts-to-voice"
+name = "讲解适配层、学务、证据与会话不得导入语音"
+type = "context-forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "deeptutor.adapters.tm_service",
+    "deeptutor.learning",
+    "deeptutor.capabilities.mastery",
+    "deeptutor.capabilities.academic",
+    "deeptutor.services.practice",
+    "deeptutor.services.calendar",
+    "deeptutor.services.task_board",
+    "deeptutor.services.persona",
+    "deeptutor.evidence",
+    "deeptutor.services.rag",
+    "deeptutor.services.kb_catalog",
+    "deeptutor.knowledge",
+    "deeptutor.textbook_struct",
+    "deeptutor.services.parsing",
+    "deeptutor.services.ocr_incremental",
+    "deeptutor.tools.rag_tool",
+    "deeptutor.services.session",
+    "deeptutor.multi_user.application_sessions",
+    "deeptutor.multi_user.session_handoff",
+]
+forbidden_modules = ["deeptutor.services.voice"]
+broken_contract_guidance = "语音归界面，是无障碍功能；这些上下文不得依赖语音服务，见 docs/rules/ui.md。"
+ignore_imports = []
+
+[[tool.importlinter.contracts]]
+id = "session-academic-boundary"
+name = "Sessions and academic affairs use public ports and lifecycle events"
+type = "session-academic"
+allow_indirect_imports = true
+session_modules = ["deeptutor.services.session"]
+academic_modules = [
+    "deeptutor.learning", "deeptutor.capabilities.mastery",
+    "deeptutor.capabilities.academic",
+    "deeptutor.adapters.tm_service.snapshot", "deeptutor.adapters.tm_service.practice",
+    "deeptutor.adapters.tm_service.capability", "deeptutor.services.practice",
+    "deeptutor.api.routers.practice", "deeptutor.services.calendar",
+    "deeptutor.api.routers.courses", "deeptutor.api.routers.mastery_path",
+    "deeptutor.api.routers.course_map", "deeptutor.api.routers.calendar",
+    "deeptutor.api.routers.task_board", "deeptutor.api.routers.dashboard",
+    "deeptutor.services.task_board", "deeptutor.services.persona",
+]
+academic_exclusions = [
+    "deeptutor.learning.qbank", "deeptutor.learning.book_exercise",
+    "deeptutor.learning.exercise_index", "deeptutor.learning.lesson_evidence",
+    "deeptutor.learning.tests",
+]
+session_public_modules = [
+    "deeptutor.services.session.events", "deeptutor.services.session.ports",
+]
+academic_public_modules = [
+    "deeptutor.learning.turn_hooks", "deeptutor.learning.service",
+    "deeptutor.adapters.tm_service.snapshot",
+]
+broken_contract_guidance = "Use the exact public ports/events or academic interfaces. Do not widen the baseline; report the missing operation. Notebook access is guarded separately at call sites."
+ignore_imports = [
+    "deeptutor.services.session.sqlite_store -> deeptutor.services.practice.storage", # missing session-owned notebook schema initialization
+    "deeptutor.services.session.deletion_lifecycle -> deeptutor.services.task_board", # missing task-board deletion consumer/reference query injection
+    "deeptutor.services.session.turns.request_preparer -> deeptutor.capabilities.mastery.mode", # missing academic mode normalization operation
+    "deeptutor.learning.assessment -> deeptutor.services.session", # missing academic assessment-attempt persistence/reconciliation
+    "deeptutor.api.routers.practice -> deeptutor.services.session", # missing academic notebook/practice storage operation
+    "deeptutor.learning.notebook_library -> deeptutor.services.session", # missing academic notebook navigation/entry queries
+    "deeptutor.services.practice.analytics -> deeptutor.services.session", # missing academic notebook due/review timestamp query
+    "deeptutor.learning.topic_materials -> deeptutor.services.session", # missing academic question-entry reader; guarded call sites
+    "deeptutor.learning.topic_materials -> deeptutor.services.session.source_inventory", # missing academic question-entry rendering operation; guarded call sites
+]

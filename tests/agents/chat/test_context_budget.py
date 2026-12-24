@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Per-turn context-window accounting for the chat loop.
 
 The composer chip reports what the model's window actually held. These cover
@@ -68,7 +69,6 @@ def test_every_source_of_context_lands_in_its_own_segment() -> None:
             PromptBlock("general", "you are"),
             PromptBlock("runtime_policy", "policy"),
             PromptBlock("loop", "loop rules"),
-            PromptBlock("memory", "remembered"),
             PromptBlock("tools", "- rag"),
             PromptBlock("extended_tools", "manifest line"),
             PromptBlock("solve", "playbook"),
@@ -86,7 +86,6 @@ def test_every_source_of_context_lands_in_its_own_segment() -> None:
     tokens = _tokens(budget)
     assert set(tokens) == {
         "system_prompt",
-        "memory",
         "tool_manifest",
         "extended_tools",
         "capability",
@@ -103,8 +102,6 @@ def test_every_source_of_context_lands_in_its_own_segment() -> None:
             ("loop", "loop rules"),
         )
     )
-    # A block ships with its rendered "## name" heading, so that is measured too.
-    assert tokens["memory"] == _chars("## memory\nremembered")
     # An unrecognised block name is a capability playbook.
     assert tokens["capability"] == _chars("## solve\nplaybook")
     assert budget["used_tokens"] == sum(tokens.values())
@@ -121,13 +118,6 @@ def test_capability_blocks_are_summed_under_one_key() -> None:
     }
 
 
-def test_learning_journal_is_not_folded_into_capability() -> None:
-    snapshot = "## Mission\n- Topic: Fourier transform"
-    budget = _budget(blocks=[PromptBlock("learning_journal", snapshot)])
-
-    assert _tokens(budget) == {"learning_journal": _chars(f"## learning_journal\n{snapshot}")}
-
-
 def test_workspace_instructions_have_their_own_context_budget_segment() -> None:
     content = "Explain with geometric intuition"
     budget = _budget(blocks=[PromptBlock("workspace_instructions", content)])
@@ -139,7 +129,7 @@ def test_workspace_instructions_have_their_own_context_budget_segment() -> None:
 def test_segments_sorted_desc_with_empty_ones_dropped() -> None:
     budget = _budget(
         blocks=[
-            PromptBlock("memory", "m" * 50),
+            PromptBlock("solve", "n" * 50),
             PromptBlock("skills", "s" * 200),
             PromptBlock("sources", "   "),
             PromptBlock("workspace", ""),
@@ -147,7 +137,7 @@ def test_segments_sorted_desc_with_empty_ones_dropped() -> None:
     )
 
     keys = [segment["key"] for segment in budget["segments"]]
-    assert keys == ["skills", "memory"]
+    assert keys == ["skills", "capability"]
     assert [segment["tokens"] for segment in budget["segments"]] == sorted(
         (segment["tokens"] for segment in budget["segments"]), reverse=True
     )
@@ -156,7 +146,7 @@ def test_segments_sorted_desc_with_empty_ones_dropped() -> None:
 
 
 def test_free_tokens_never_goes_negative() -> None:
-    budget = _budget(blocks=[PromptBlock("memory", "x" * 400)], context_window=100)
+    budget = _budget(blocks=[PromptBlock("solve", "x" * 400)], context_window=100)
 
     assert budget["used_tokens"] > 100
     assert budget["free_tokens"] == 0

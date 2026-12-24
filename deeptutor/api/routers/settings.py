@@ -1,3 +1,5 @@
+# Modified by the Gradus project, 2026.
+# ruff: noqa: E402
 """
 Settings API Router
 ===================
@@ -16,14 +18,16 @@ import logging
 import time
 from typing import Any, List, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field, field_validator
 
 logger = logging.getLogger(__name__)
 
-from deeptutor.multi_user.context import get_current_user
-from deeptutor.multi_user.model_access import allowed_llm_options
+from deeptutor.access.account import get_current_user
+from deeptutor.access.models import aallowed_llm_options
+from deeptutor.api import voice_usage
+from deeptutor.api.routers.auth import optional_auth
 from deeptutor.services.codebuddy_auth import get_codebuddy_auth_service
 from deeptutor.services.codex_auth import (
     CodexAuthError,
@@ -44,17 +48,9 @@ from deeptutor.services.config.runtime_settings import (
     CHAT_ATTACHMENT_CHARS_RANGE,
     CHAT_ATTACHMENT_MAX_FILE_MB_RANGE,
     CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE,
-    compute_ws_max_size,
-)
-from deeptutor.services.config.settings_draft import (
-    get_settings_draft_service,
-    is_empty_draft,
-    merge_draft_secrets,
-    redact_draft,
 )
 from deeptutor.services.config.settings_presets import (
     SETTINGS_PRESETS_SCHEMA_VERSION,
-    get_settings_preset,
     list_settings_presets,
 )
 from deeptutor.services.config.settings_profile import (
@@ -72,6 +68,8 @@ from deeptutor.services.settings.interface_settings import (
 from deeptutor.services.settings.interface_settings import (
     UiLanguage,
     atomic_update,
+    has_explicit_language_preference,
+    language_defaults_from_request,
     resolve_display_settings,
     resolve_languages,
     sanitize_enabled_tools,
@@ -83,9 +81,6 @@ from deeptutor.services.settings.page_customization import (
     ChatPageCustomization,
     LearningPageCustomization,
     PageCustomization,
-)
-from deeptutor.services.settings.starter_settings import (
-    TRACE_COUNT_RANGE as STARTER_TRACE_COUNT_RANGE,
 )
 from deeptutor.tools.builtin import USER_TOGGLEABLE_TOOL_NAMES
 
@@ -139,8 +134,8 @@ def _tour_cache_file():
 
 
 DEFAULT_SIDEBAR_NAV_ORDER = {
-    "start": ["/", "/history", "/knowledge-bases", "/notebooks"],
-    "learnResearch": ["/question", "/solver", "/research", "/co_writer"],
+    "start": ["/", "/history", "/knowledge-bases"],
+    "learnResearch": ["/research"],
 }
 
 DEFAULT_UI_SETTINGS = {
@@ -290,7 +285,7 @@ class CatalogPayload(BaseModel):
 
 
 class ProviderEditPayload(BaseModel):
-    service: Literal["llm", "task", "embedding", "search", "tts", "stt", "imagegen", "videogen"]
+    service: Literal["llm", "task", "embedding", "search", "tts", "stt"]
     profile: dict[str, Any]
     connection: dict[str, Any] | None = None
     active_model_id: str | None = None
@@ -303,7 +298,7 @@ class RegistryEditPayload(BaseModel):
     ref: dict[str, Any] | None = None
     fields: dict[str, Any] | None = None
     service: (
-        Literal["llm", "task", "embedding", "search", "tts", "stt", "imagegen", "videogen"] | None
+        Literal["llm", "task", "embedding", "search", "tts", "stt"] | None
     ) = None
     profile_id: str | None = None
     model_id: str | None = None
@@ -322,18 +317,8 @@ class CatalogServicePayload(BaseModel):
         "search",
         "tts",
         "stt",
-        "imagegen",
-        "videogen",
     ]
     config: dict[str, Any]
-
-
-class SettingsDraftPayload(BaseModel):
-    """The unapplied settings envelope, as the settings UI holds it."""
-
-    catalog: dict[str, Any] | None = None
-    # Opaque per-page state, keyed by the string the page registers with.
-    extensions: dict[str, Any] = Field(default_factory=dict)
 
 
 class SettingsProfileImportPayload(BaseModel):
@@ -341,10 +326,6 @@ class SettingsProfileImportPayload(BaseModel):
 
     schema_version: str
     profile: dict[str, Any]
-
-
-class SettingsPresetDraftRequest(SettingsDraftPayload):
-    """The current draft envelope submitted alongside a named preset."""
 
 
 class CodexReasoningEffortUpdate(BaseModel):
@@ -376,9 +357,7 @@ class ProviderProbePayload(BaseModel):
     api_version: str = ""
     extra_headers: dict[str, str] | str | None = None
     proxy: str = ""
-    service: Literal["llm", "task", "embedding", "search", "tts", "stt", "imagegen", "videogen"] = (
-        "llm"
-    )
+    service: Literal["llm", "task", "embedding", "search", "tts", "stt"] = "llm"
     profile_id: str | None = None
     connection_id: str | None = None
 
@@ -412,64 +391,20 @@ class ChatAttachmentSettingsUpdate(BaseModel):
     )
 
 
-class ChatStarterSettingsUpdate(BaseModel):
-    """How much recent activity shapes the home screen's starting points, and
-    whether the chat composer offers a predicted next line.
+class PersonaDefaultUpdate(BaseModel):
+    """The persona a turn uses when the caller names none.
 
-    Bounds mirror ``starter_settings.TRACE_COUNT_RANGE`` so the API rejects
-    loudly what the file layer would silently clamp. ``ask_hint_enabled`` left
-    out (``None``) keeps the stored value, so a client that only knows
-    ``trace_count`` cannot switch the hint back on by accident.
+    ``""`` clears it (the stored default is a slug; the persona page sends the
+    slug it already holds). Length mirrors
+    ``persona_default.MAX_DEFAULT_PERSONA_LENGTH`` so the API rejects what the
+    file layer would silently truncate.
     """
 
-    trace_count: int = Field(ge=STARTER_TRACE_COUNT_RANGE[0], le=STARTER_TRACE_COUNT_RANGE[1])
-    ask_hint_enabled: Optional[bool] = None
-
-
-class MinerUSettingsUpdate(BaseModel):
-    """MinerU document-parsing backend settings.
-
-    ``api_token`` is tri-state: ``None`` keeps the stored token (the UI sends
-    None when the user didn't edit the secret field), ``""`` clears it, and a
-    non-empty string or string array replaces it. The GET payload never echoes
-    the raw token.
-    """
-
-    mode: Literal["local", "cloud"] = "local"
-    api_base_url: str = "https://mineru.net"
-    api_token: Optional[str | list[str]] = None
-    local_cli_path: str = ""
-    model_download_source: Literal["huggingface", "modelscope"] = "huggingface"
-    model_download_endpoint: str = ""
-    model_version: Literal["pipeline", "vlm"] = "pipeline"
-    language: str = "auto"
-    enable_formula: bool = True
-    enable_table: bool = True
-    is_ocr: bool = False
-    # Off by default → a local parse fails fast rather than silently pulling
-    # multi-GB model weights on first run.
-    allow_local_model_download: bool = False
-
-
-class MinerUModelDownloadPayload(BaseModel):
-    """One-click model download request (draft form values, like /test)."""
-
-    model_type: Literal["pipeline", "vlm", "all"] = "pipeline"
-    source: Literal["huggingface", "modelscope"] = "huggingface"
-    endpoint: str = ""
-    local_cli_path: str = ""
+    default_persona: str = Field(default="", max_length=64)
 
 
 class DocumentParsingUpdate(BaseModel):
-    """Document-parsing settings update (the multi-engine control panel).
-
-    ``engine`` (when provided) switches the active parse engine. ``engines``
-    carries partial per-engine updates merged over the stored slices. For the
-    MinerU engine, ``api_token`` stays tri-state: omit it (or send ``None``) to
-    keep the stored token, ``""`` clears it, a non-empty string replaces it.
-    The MinerU engine's own knobs can also be edited via the legacy
-    ``/mineru`` endpoints; both preserve the other engines' settings.
-    """
+    """Update the active parser and image-description preferences."""
 
     engine: Optional[str] = None
     engines: Optional[dict[str, dict]] = None
@@ -483,28 +418,6 @@ class DocumentParsingTest(BaseModel):
     """Readiness test for one engine (defaults to the active engine)."""
 
     engine: Optional[str] = None
-
-
-class DoclingRemoteTest(BaseModel):
-    """Draft Docling remote-server test. ``api_token`` is tri-state: ``None``
-    falls back to the stored key, ``""`` clears it, a string supplies it (so
-    the user can verify an unsaved key before saving)."""
-
-    api_base_url: str = "http://localhost:5001"
-    api_token: Optional[str] = None
-
-
-class TikaRemoteTest(BaseModel):
-    """Draft Tika server test. Tests the unsaved URL so the user can verify
-    before saving."""
-
-    server_url: str = "http://localhost:9998"
-
-
-class DocumentParsingInstall(BaseModel):
-    """One-click pip install of an optional parser engine's package(s)."""
-
-    engine: str
 
 
 @contextlib.contextmanager
@@ -563,18 +476,42 @@ def _runtime_catalog_write() -> Iterator[None]:
     reset_embedding_client()
 
 
-def load_ui_settings() -> dict[str, Any]:
+def _stored_ui_settings() -> dict[str, Any]:
+    """Read the raw account document, preserving whether language was chosen."""
     settings_file = _settings_file()
+    if not settings_file.exists():
+        return {}
+    try:
+        with open(settings_file, encoding="utf-8") as handle:
+            saved = json.load(handle)
+        return saved if isinstance(saved, dict) else {}
+    except Exception:
+        return {}
+
+
+def language_preference_configured() -> bool:
+    return has_explicit_language_preference(_stored_ui_settings())
+
+
+def load_ui_settings(accept_language: str | None = None) -> dict[str, Any]:
+    settings_file = _settings_file()
+    locale_defaults = language_defaults_from_request(accept_language)
     if settings_file.exists():
         try:
             with open(settings_file, encoding="utf-8") as handle:
                 saved = json.load(handle)
                 # resolve_languages owns the legacy migration (a file predating
                 # the UI/response split inherits its one language into both).
+                # Only a file without any language field follows the request
+                # locale; an explicit account choice is never replaced.
                 merged = {
                     **DEFAULT_UI_SETTINGS,
                     **saved,
-                    **resolve_languages(saved),
+                    **(
+                        resolve_languages(saved)
+                        if has_explicit_language_preference(saved)
+                        else locale_defaults
+                    ),
                     **resolve_display_settings(saved),
                 }
                 # Filter persisted enabled_optional_tools to current
@@ -586,7 +523,7 @@ def load_ui_settings() -> dict[str, Any]:
                 return merged
         except Exception:
             pass
-    return DEFAULT_UI_SETTINGS.copy()
+    return {**DEFAULT_UI_SETTINGS, **locale_defaults}
 
 
 def save_ui_settings(settings: dict[str, Any]) -> None:
@@ -630,18 +567,8 @@ def _require_codex_oauth_actor() -> None:
     profile is (correctly) never grantable, and they could not sign in for
     themselves either (#781).
 
-    A partner is refused: it is a synthetic user whose owner is a real
-    account, so letting one in would mean acting on that person's login —
-    including signing them out. Partners inherit the owner's login at call
-    time and need no lifecycle of their own.
     """
-    from deeptutor.core.identities import is_partner_user_id
-
-    if is_partner_user_id(get_current_user().id):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="A partner uses the Codex login of the account that owns it.",
-        )
+    return None
 
 
 def _codex_http_exception(error: CodexAuthError) -> HTTPException:
@@ -659,11 +586,9 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
     from deeptutor.services.config.provider_runtime import (
         DEPRECATED_SEARCH_PROVIDERS,
         EMBEDDING_PROVIDERS,
-        IMAGEGEN_PROVIDERS,
         SEARCH_PROVIDERS,
         STT_PROVIDERS,
         TTS_PROVIDERS,
-        VIDEOGEN_PROVIDERS,
     )
     from deeptutor.services.provider_registry import PROVIDERS
 
@@ -723,7 +648,6 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
             "base_url": "",
             "requires_api_key": spec.requires_api_key,
             "requires_base_url": spec.requires_base_url,
-            "soft_fallback": spec.soft_fallback,
             "status": "supported",
         }
         for name, spec in SEARCH_PROVIDERS.items()
@@ -738,7 +662,6 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
             "base_url": "",
             "requires_api_key": False,
             "requires_base_url": False,
-            "soft_fallback": True,
             "status": "deprecated",
         }
         for name in sorted(DEPRECATED_SEARCH_PROVIDERS)
@@ -772,30 +695,6 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
         ],
         key=lambda p: p["label"].lower(),
     )
-    imagegen = sorted(
-        [
-            {
-                "value": name,
-                "label": spec.label,
-                "base_url": spec.default_api_base,
-                "default_model": spec.default_model,
-            }
-            for name, spec in IMAGEGEN_PROVIDERS.items()
-        ],
-        key=lambda p: p["label"].lower(),
-    )
-    videogen = sorted(
-        [
-            {
-                "value": name,
-                "label": spec.label,
-                "base_url": spec.default_api_base,
-                "default_model": spec.default_model,
-            }
-            for name, spec in VIDEOGEN_PROVIDERS.items()
-        ],
-        key=lambda p: p["label"].lower(),
-    )
     return {
         "llm": llm,
         # Same shape, same vendors: the task service stands in for the LLM.
@@ -804,8 +703,6 @@ def _provider_choices() -> dict[str, list[dict[str, Any]]]:
         "search": search,
         "tts": tts,
         "stt": stt,
-        "imagegen": imagegen,
-        "videogen": videogen,
     }
 
 
@@ -840,10 +737,8 @@ def _connection_targets() -> list[dict[str, Any]]:
     """
     from deeptutor.services.config.provider_runtime import (
         EMBEDDING_PROVIDERS,
-        IMAGEGEN_PROVIDERS,
         STT_PROVIDERS,
         TTS_PROVIDERS,
-        VIDEOGEN_PROVIDERS,
     )
     from deeptutor.services.provider_registry import PROVIDERS
 
@@ -851,8 +746,6 @@ def _connection_targets() -> list[dict[str, Any]]:
         "embedding": {k: v for k, v in EMBEDDING_PROVIDERS.items() if k != "custom_openai_sdk"},
         "tts": TTS_PROVIDERS,
         "stt": STT_PROVIDERS,
-        "imagegen": IMAGEGEN_PROVIDERS,
-        "videogen": VIDEOGEN_PROVIDERS,
     }
 
     targets: list[dict[str, Any]] = []
@@ -924,7 +817,6 @@ def _network_settings_payload() -> dict[str, Any]:
     cors_origins = normalize_origins(
         [effective_system["cors_origin"], effective_system["cors_origins"]]
     )
-    auth_enabled = bool(auth["enabled"])
     cookie_secure = bool(auth["cookie_secure"])
     return {
         "settings": {
@@ -940,15 +832,15 @@ def _network_settings_payload() -> dict[str, Any]:
             "frontend_url": f"http://localhost:{effective_system['frontend_port']}",
             "browser_api_base": browser_api_base,
             "api_base_source": _api_base_source(effective_system),
-            "cors_mode": "explicit" if auth_enabled else "permissive",
+            "cors_mode": "explicit",
             "cors_origins": cors_origins,
-            "allow_remote_http_origins": not auth_enabled,
+            "allow_remote_http_origins": False,
         },
         "auth": {
-            "enabled": auth_enabled,
+            "enabled": True,
             "cookie_secure": cookie_secure,
             "cookie_samesite": "none" if cookie_secure else "lax",
-            "cross_site_cookie_ready": bool(auth_enabled and cookie_secure),
+            "cross_site_cookie_ready": cookie_secure,
         },
         "restart_required": True,
     }
@@ -1134,17 +1026,12 @@ def _chat_attachments_payload() -> dict[str, Any]:
             "max_total_bytes": max_total_bytes,
             "max_chars_per_doc": effective["chat_attachment_max_chars_per_doc"],
             "max_chars_total": effective["chat_attachment_max_chars_total"],
-            "ws_max_size": compute_ws_max_size(max_total_bytes),
         },
         "bounds": {
             "max_file_mb": list(CHAT_ATTACHMENT_MAX_FILE_MB_RANGE),
             "max_total_mb": list(CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE),
             "chars": list(CHAT_ATTACHMENT_CHARS_RANGE),
         },
-        # Size caps and char budgets are re-read on every message, but the WS
-        # frame ceiling is fixed at process start — uploads bigger than the
-        # old ceiling need a backend restart to actually go through.
-        "restart_required_for_larger_uploads": True,
     }
 
 
@@ -1155,32 +1042,27 @@ async def get_chat_attachment_settings():
     return _chat_attachments_payload()
 
 
-@router.get("/chat-starters")
-async def get_chat_starter_settings():
-    """How many recent activities shape the home screen's starting points, and
-    whether the chat composer offers a predicted next line.
+@router.get("/persona-default")
+async def get_persona_default() -> dict[str, Any]:
+    """The persona a turn falls back to when the caller names none.
 
-    Per user and not admin-gated, unlike the attachment caps next door: these
-    change one prompt built from the caller's own memory, or skip one call, not
-    any resource other people share.
+    Per user and not admin-gated: it changes the voice of this learner's own
+    replies and nothing anyone else shares.
     """
-    from deeptutor.services.settings.starter_settings import (
-        TRACE_COUNT_RANGE,
-        get_starter_settings,
+    from deeptutor.services.settings.persona_default import (
+        persona_default_settings,
     )
 
-    return {"settings": get_starter_settings(), "bounds": {"trace_count": TRACE_COUNT_RANGE}}
+    return {"settings": persona_default_settings.get()}
 
 
-@router.put("/chat-starters")
-async def update_chat_starter_settings(payload: ChatStarterSettingsUpdate):
-    from deeptutor.services.settings.starter_settings import (
-        TRACE_COUNT_RANGE,
-        save_starter_settings,
+@router.put("/persona-default")
+async def update_persona_default(payload: PersonaDefaultUpdate) -> dict[str, Any]:
+    from deeptutor.services.settings.persona_default import (
+        persona_default_settings,
     )
 
-    saved = save_starter_settings(payload.model_dump(exclude_none=True))
-    return {"settings": saved, "bounds": {"trace_count": TRACE_COUNT_RANGE}}
+    return {"settings": persona_default_settings.save(payload.default_persona)}
 
 
 @router.put("/chat-attachments")
@@ -1200,38 +1082,12 @@ async def update_chat_attachment_settings(payload: ChatAttachmentSettingsUpdate)
     return _chat_attachments_payload()
 
 
-def _mineru_settings_payload() -> dict[str, Any]:
-    """MinerU settings for the UI, with the API token redacted to a boolean.
-
-    ``local_cli`` is a fast PATH probe (no subprocess) so the page can show
-    install status at config time instead of failing at parse time; the
-    definitive ``--version`` check runs behind the explicit Test button.
-    """
-    from deeptutor.services.parsing.engines.mineru.backend import local_cli_probe
-
-    service = get_runtime_settings_service()
-    settings = service.load_mineru(include_process_overrides=True)
-    public = {key: value for key, value in settings.items() if key != "api_token"}
-    return {
-        "settings": public,
-        "api_token_set": bool(settings.get("api_token")),
-        "local_cli": local_cli_probe(str(settings.get("local_cli_path") or "")),
-    }
-
-
 def _document_parsing_payload() -> dict[str, Any]:
-    """State for the Document Parsing settings page: active engine, all engine
-    slices (MinerU token redacted), engine availability, and per-engine
-    readiness (so the UI can surface the "models not downloaded" gate)."""
-    from deeptutor.services.parsing.engines._install import (
-        installable_engines,
-        model_downloadable_engines,
-    )
+    """Return selectable parsers, their readiness and image preferences."""
     from deeptutor.services.parsing.engines.factory import (
         get_parser,
         list_engines,
     )
-    from deeptutor.services.parsing.engines.mineru.backend import local_cli_probe
 
     service = get_runtime_settings_service()
     full = service.load_document_parsing(include_process_overrides=True)
@@ -1257,8 +1113,6 @@ def _document_parsing_payload() -> dict[str, Any]:
         except Exception:  # pragma: no cover - defensive
             continue
 
-    mineru_slice = engines.get("mineru", {})
-    docling_slice = engines.get("docling", {})
     return {
         "engine": full.get("engine"),
         "image_caption": bool(full.get("image_caption", False)),
@@ -1266,59 +1120,7 @@ def _document_parsing_payload() -> dict[str, Any]:
         "engines": redacted,
         "available_engines": available,
         "readiness": readiness,
-        # Engine ids that support one-click pip install / model download here.
-        "installable": sorted(installable_engines()),
-        "model_downloadable": sorted(model_downloadable_engines()),
-        # MinerU-specific UI state (token presence + CLI probe).
-        "mineru": {
-            "api_token_set": bool(mineru_slice.get("api_token")),
-            "local_cli": local_cli_probe(str(mineru_slice.get("local_cli_path") or "")),
-        },
-        # Docling UI state (token presence for remote mode).
-        "docling": {
-            "api_token_set": bool(docling_slice.get("api_token")),
-        },
     }
-
-
-@router.get("/mineru")
-async def get_mineru_settings():
-    _require_settings_admin()
-    return _mineru_settings_payload()
-
-
-@router.put("/mineru")
-async def update_mineru_settings(payload: MinerUSettingsUpdate):
-    _require_settings_admin()
-    service = get_runtime_settings_service()
-    current = service.load_mineru(include_process_overrides=False)
-    # Tri-state token: None keeps the stored value, anything else replaces it.
-    token = current.get("api_token", "")
-    if payload.api_token is not None:
-        token = (
-            [value.strip() for value in payload.api_token if value.strip()]
-            if isinstance(payload.api_token, list)
-            else payload.api_token.strip()
-        )
-    service.save_mineru(
-        {
-            "mode": payload.mode,
-            "api_base_url": payload.api_base_url,
-            "api_token": token,
-            "local_cli_path": payload.local_cli_path,
-            "model_download_source": payload.model_download_source,
-            "model_download_endpoint": payload.model_download_endpoint,
-            "model_version": payload.model_version,
-            "language": payload.language,
-            "enable_formula": payload.enable_formula,
-            "enable_table": payload.enable_table,
-            "is_ocr": payload.is_ocr,
-            "max_pages_per_part": current.get("max_pages_per_part", 180),
-            "normalize_tiny_scans": current.get("normalize_tiny_scans", False),
-            "allow_local_model_download": payload.allow_local_model_download,
-        }
-    )
-    return _mineru_settings_payload()
 
 
 @router.get("/document-parsing")
@@ -1358,60 +1160,13 @@ async def diff_settings_profile(payload: SettingsProfileImportPayload):
 
 @router.get("/presets")
 async def get_settings_presets():
-    """List value-free starting points for a reviewable draft."""
+    """List value-free starting points for settings configuration."""
 
     _require_settings_admin()
     return {
         "schema_version": SETTINGS_PRESETS_SCHEMA_VERSION,
         "presets": list_settings_presets(),
     }
-
-
-async def _stage_settings_preset(
-    preset_id: str,
-    payload: SettingsPresetDraftRequest,
-) -> dict[str, Any]:
-    """Merge one preset into the unapplied draft; never touch live settings."""
-
-    preset = get_settings_preset(preset_id)
-    if preset is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown preset '{preset_id}'.")
-
-    draft_service = get_settings_draft_service()
-    stored = draft_service.load()
-    incoming = payload.model_dump()
-
-    # The browser sends its whole envelope, so unrelated unsaved edits survive.
-    # When a caller omits extensions, existing extension drafts must survive too.
-    extensions = deepcopy(stored.get("extensions") or {})
-    extensions.update(deepcopy(incoming.get("extensions") or {}))
-    incoming["extensions"] = extensions
-
-    merged = merge_draft_secrets(
-        incoming,
-        stored,
-        get_model_catalog_service().load(),
-    )
-    preset_draft = preset.draft_extensions()
-    tools = preset_draft["tools"]["enabled_tools"]
-    preset_draft["tools"]["enabled_tools"] = sanitize_enabled_tools(tools)
-    merged["extensions"].update(preset_draft)
-
-    return {
-        "preset": preset.public_dict(),
-        "draft": redact_draft(draft_service.save(merged)),
-    }
-
-
-@router.post("/presets/{preset_id}/draft")
-async def stage_settings_preset(
-    preset_id: str,
-    payload: SettingsPresetDraftRequest,
-) -> dict[str, Any]:
-    """Load a named preset into the existing draft for review."""
-
-    _require_settings_admin()
-    return await _stage_settings_preset(preset_id, payload)
 
 
 @router.put("/document-parsing")
@@ -1425,11 +1180,6 @@ async def update_document_parsing_settings(payload: DocumentParsingUpdate):
         if name not in engines:
             continue
         merged = dict(update or {})
-        # Token tri-state for engines with a secret (MinerU, Docling remote):
-        # omitted / None keeps the stored token; "" clears it; a string
-        # replaces it.
-        if "api_token" in (engines[name] or {}) and merged.get("api_token") is None:
-            merged.pop("api_token", None)
         engines[name].update(merged)
 
     new_engine = payload.engine or full.get("engine")
@@ -1465,26 +1215,23 @@ async def update_document_parsing_settings(payload: DocumentParsingUpdate):
 
 @router.post("/document-parsing/test")
 async def test_document_parsing(payload: DocumentParsingTest):
-    """Readiness test for an engine. For MinerU's deeper checks (live cloud
-    token / CLI ``--version``) the UI uses ``/mineru/test``; this generic test
-    covers engine availability + model readiness for all engines."""
+    """Check availability and readiness of a selectable parser."""
     _require_settings_admin()
-    from deeptutor.services.parsing.engines.factory import get_parser, is_engine_available
+    from deeptutor.services.parsing.engines.factory import (
+        KNOWN_ENGINES,
+        get_parser,
+        is_engine_available,
+    )
 
     service = get_runtime_settings_service()
     engine = payload.engine or service.load_document_parsing().get("engine") or ""
-    if not is_engine_available(engine):
+    # Cache-only engines (mineru, ovisocr, paddlevl) are not selectable parsers.
+    if engine not in KNOWN_ENGINES or not is_engine_available(engine):
         return {"ok": False, "message": f"The '{engine}' parsing engine isn't installed."}
     try:
         parser = get_parser(engine)
         config = parser.resolve_config()
         report = parser.is_ready(config)
-        # Remote engines get a live connectivity check (e.g. Docling Serve
-        # /health) rather than a config-only readiness gate.
-        verify = getattr(parser, "verify", None)
-        if verify is not None and report.ready and callable(verify):
-            ok, message = verify(config)
-            return {"ok": ok, "message": message or ("Ready to parse." if ok else "Not ready.")}
     except Exception as exc:  # noqa: BLE001 - surface as a test result
         return {"ok": False, "message": str(exc)}
     return {
@@ -1493,264 +1240,10 @@ async def test_document_parsing(payload: DocumentParsingTest):
     }
 
 
-@router.post("/document-parsing/docling/test")
-async def test_docling_remote_connection(payload: DoclingRemoteTest):
-    """Live connectivity check for the Docling remote-server draft values.
-    Pings the server health + version endpoints and returns ``ok`` + a
-    human-readable detail. Tests draft form values so the user can verify the
-    URL/key before saving; falls back to the stored key when the secret field
-    is untouched."""
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines.docling.config import (
-        DoclingConfig,
-        resolve_docling_config,
-    )
-    from deeptutor.services.parsing.engines.docling.remote import verify_remote
-
-    stored = resolve_docling_config()
-    base_url = payload.api_base_url.strip().rstrip("/") or "http://localhost:5001"
-    token = stored.api_token if payload.api_token is None else payload.api_token.strip()
-    config = DoclingConfig(
-        mode="remote",
-        api_base_url=base_url,
-        api_token=token,
-        do_ocr=stored.do_ocr,
-        do_table_structure=stored.do_table_structure,
-    )
-    ok, detail = await asyncio.to_thread(verify_remote, config)
-    return {"ok": ok, "message": detail or ("Ready to parse." if ok else "Not ready.")}
-
-
-@router.post("/document-parsing/tika/test")
-async def test_tika_remote_connection(payload: TikaRemoteTest):
-    """Live connectivity check for the Tika server draft URL. Pings ``/version``
-    so the user can verify the URL before saving."""
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines.tika.config import TikaConfig
-    from deeptutor.services.parsing.engines.tika.remote import verify_remote
-
-    server_url = payload.server_url.strip().rstrip("/") or "http://localhost:9998"
-    config = TikaConfig(server_url=server_url)
-    ok, detail = await asyncio.to_thread(verify_remote, config)
-    return {"ok": ok, "message": detail or ("Ready to parse." if ok else "Not ready.")}
-
-
-def _normalize_engine_name(name: str) -> str:
-    return (name or "").strip().lower().replace("-", "_").replace(" ", "_")
-
-
-@router.post("/document-parsing/install")
-async def start_document_parsing_install(payload: DocumentParsingInstall):
-    """Return offline Docker/source/wheel guidance; never install into a live server.
-
-    Keeps the existing ``{ok, message}`` response and engine allow-list for
-    compatibility. Model downloads use their separate background-job endpoint.
-    """
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines._install import (
-        ENGINE_PIP_SPECS,
-        get_background_job_manager,
-    )
-
-    engine = _normalize_engine_name(payload.engine)
-    specs = ENGINE_PIP_SPECS.get(engine)
-    if not specs:
-        return {"ok": False, "message": f"No installable package for engine '{engine}'."}
-    return get_background_job_manager().start_install(engine=engine, specs=specs)
-
-
-@router.post("/document-parsing/models/download")
-async def start_document_parsing_model_download(payload: DocumentParsingInstall):
-    """Kick off a one-click model-weight download for an engine (e.g. Docling).
-
-    Runs the engine's downloader console script (``docling-tools models
-    download``) as a background subprocess; progress is polled via the shared job
-    status endpoint. The engine must be in ``ENGINE_MODEL_DOWNLOADERS`` and its
-    script reachable next to the server's python or on PATH."""
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines._install import (
-        get_background_job_manager,
-        model_downloadable_engines,
-        resolve_model_downloader,
-    )
-
-    engine = _normalize_engine_name(payload.engine)
-    if engine not in model_downloadable_engines():
-        return {"ok": False, "message": f"No model download for engine '{engine}'."}
-    cmd = resolve_model_downloader(engine)
-    if not cmd:
-        return {
-            "ok": False,
-            "message": (
-                f"The {engine} model downloader wasn't found. Reinstall the engine "
-                f"(pip install deeptutor[parse-{engine}]) so its CLI is on PATH."
-            ),
-        }
-    return get_background_job_manager().start_model_download(engine=engine, cmd=cmd)
-
-
-@router.get("/document-parsing/job/status")
-async def document_parsing_job_status(cursor: int = 0):
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines._install import get_background_job_manager
-
-    return get_background_job_manager().status(cursor)
-
-
-@router.post("/document-parsing/job/cancel")
-async def cancel_document_parsing_job():
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines._install import get_background_job_manager
-
-    return get_background_job_manager().cancel()
-
-
-@router.post("/mineru/models/download")
-async def start_mineru_models_download(payload: MinerUModelDownloadPayload):
-    """Kick off a one-click model download via ``mineru-models-download``.
-
-    Returns ``{ok, message}`` immediately; progress is polled via the status
-    endpoint. Only one download runs at a time (process-wide singleton).
-    """
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines.mineru.models import (
-        get_model_download_manager,
-        resolve_models_downloader,
-    )
-
-    resolved = resolve_models_downloader(payload.local_cli_path)
-    if not resolved["found"]:
-        if resolved["path"]:
-            message = (
-                f"mineru-models-download not found next to the configured CLI "
-                f"(expected {resolved['path']}). The configured install may be "
-                "legacy magic-pdf — upgrade to MinerU >= 3.4.5 for one-click downloads."
-            )
-        else:
-            message = (
-                "mineru-models-download not found on the server PATH. Install "
-                'current MinerU first (uv pip install -U "mineru[all]>=3.4.5") or set '
-                "the CLI path."
-            )
-        return {"ok": False, "message": message}
-
-    return get_model_download_manager().start(
-        downloader=resolved["path"],
-        model_type=payload.model_type,
-        source=payload.source,
-        endpoint=payload.endpoint,
-    )
-
-
-@router.get("/mineru/models/download/status")
-async def mineru_models_download_status(cursor: int = 0):
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines.mineru.models import get_model_download_manager
-
-    return get_model_download_manager().status(cursor)
-
-
-@router.post("/mineru/models/download/cancel")
-async def cancel_mineru_models_download():
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines.mineru.models import get_model_download_manager
-
-    return get_model_download_manager().cancel()
-
-
-@router.post("/mineru/test")
-async def test_mineru_connection(payload: MinerUSettingsUpdate):
-    """Validate the active backend. ``mode == "local"`` checks the CLI install
-    (PATH probe + ``--version``); cloud mode validates the token against the
-    live MinerU API (no parse quota consumed). Tests the draft form values so
-    the user can verify before saving; falls back to the stored token when the
-    secret field is untouched."""
-    _require_settings_admin()
-    from deeptutor.services.parsing.engines.mineru.cloud import verify_credentials
-    from deeptutor.services.parsing.engines.mineru.config import MinerUConfig, MinerUError
-
-    if payload.mode == "local":
-        from deeptutor.services.parsing.engines.mineru.backend import (
-            local_cli_probe,
-            local_cli_version,
-        )
-        from deeptutor.services.parsing.engines.mineru.formats import (
-            MIN_MINERU_VERSION,
-            mineru_version_is_current,
-        )
-
-        probe = local_cli_probe(payload.local_cli_path)
-        if not probe["found"]:
-            if probe.get("source") == "configured":
-                return {
-                    "ok": False,
-                    "message": (
-                        f"Configured CLI path is not an executable file: {probe['path']}. "
-                        "Fix the path or clear it to auto-detect from PATH."
-                    ),
-                }
-            return {
-                "ok": False,
-                "message": (
-                    "MinerU CLI not found on the server PATH. Install it "
-                    '(uv pip install -U "mineru[all]>=3.4.5"), set an explicit CLI path, '
-                    "or switch to cloud mode."
-                ),
-            }
-        # For a configured path, run --version against the path itself (the
-        # bare command name may not be on this process's PATH).
-        version_target = (
-            probe["path"] if probe.get("source") == "configured" else str(probe["command"])
-        )
-        version = await asyncio.to_thread(local_cli_version, version_target)
-        if not mineru_version_is_current(version):
-            detail = version or "an unknown version"
-            return {
-                "ok": False,
-                "message": (
-                    f"Local MinerU CLI reported {detail}. DeepTutor needs MinerU >= "
-                    f"{MIN_MINERU_VERSION}; upgrade with "
-                    f"`pip install -U 'mineru[all]>={MIN_MINERU_VERSION}'`."
-                ),
-            }
-        return {
-            "ok": True,
-            "message": f"Local MinerU CLI detected: {probe['command']} ({version})",
-        }
-
-    service = get_runtime_settings_service()
-    stored = service.load_mineru(include_process_overrides=False)
-    token = stored.get("api_token", "")
-    if payload.api_token is not None:
-        token = (
-            [value.strip() for value in payload.api_token if value.strip()]
-            if isinstance(payload.api_token, list)
-            else payload.api_token.strip()
-        )
-    config = MinerUConfig(
-        mode="cloud",
-        api_base_url=(payload.api_base_url or "").strip().rstrip("/") or "https://mineru.net",
-        api_token=token,
-        model_version=payload.model_version,
-        language=payload.language or "auto",
-        enable_formula=payload.enable_formula,
-        enable_table=payload.enable_table,
-        is_ocr=payload.is_ocr,
-    )
-    try:
-        await asyncio.to_thread(verify_credentials, config)
-    except MinerUError as exc:
-        return {"ok": False, "message": str(exc)}
-    except Exception as exc:  # noqa: BLE001 — report any provider error to the UI
-        logger.exception("MinerU connectivity test failed")
-        return {"ok": False, "message": f"Unexpected error: {exc}"}
-    return {"ok": True, "message": "MinerU API token is valid."}
-
-
 @router.get("/llm-options")
 async def get_llm_options():
     if not get_current_user().is_admin:
-        return allowed_llm_options()
+        return await aallowed_llm_options()
     return list_llm_options(get_model_catalog_service().load())
 
 
@@ -1768,45 +1261,31 @@ async def update_catalog(payload: CatalogPayload):
 
 @router.post("/apply/registry")
 async def apply_registry_edit(payload: RegistryEditPayload):
-    """Promote one provider, model, or default without replacing other drafts."""
+    """Apply one provider, model, or default edit to the live catalog."""
     _require_settings_admin()
     from deeptutor.services.settings.registry_edit import merge_registry_edit
 
     service = get_model_catalog_service()
-    draft_service = get_settings_draft_service()
-    stored = draft_service.load()
     current = service.load()
     edit = payload.model_dump(exclude_none=True)
     try:
-        proposed = merge_registry_edit(current, edit, stored_draft=stored.get("catalog"))
+        proposed = merge_registry_edit(current, edit)
         proposed = reconcile_codex_catalog_update(current, proposed)
-        draft_catalog = stored.get("catalog")
-        if isinstance(draft_catalog, dict):
-            stored["catalog"] = merge_registry_edit(draft_catalog, edit, stored_draft=proposed)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     with _runtime_catalog_write():
         service.apply(proposed)
     catalog = service.load()
-    if stored.get("catalog") == catalog:
-        stored["catalog"] = None
-    if is_empty_draft(stored):
-        draft_service.clear()
-        public_draft = None
-    else:
-        public_draft = redact_draft(draft_service.save(stored))
-    return {"catalog": redact_catalog_secrets(catalog), "draft": public_draft}
+    return {"catalog": redact_catalog_secrets(catalog)}
 
 
 @router.post("/apply/provider")
 async def apply_provider_edit(payload: ProviderEditPayload):
-    """Save the provider on screen, preserving every unrelated live/draft entry."""
+    """Save the provider on screen, preserving every unrelated live entry."""
     _require_settings_admin()
     from deeptutor.services.settings.provider_edit import merge_provider_edit
 
     service = get_model_catalog_service()
-    draft_service = get_settings_draft_service()
-    stored = draft_service.load()
     current = service.load()
     try:
         proposed = merge_provider_edit(
@@ -1816,7 +1295,6 @@ async def apply_provider_edit(payload: ProviderEditPayload):
             connection=payload.connection,
             active_model_id=payload.active_model_id,
             activate=payload.activate,
-            stored_draft=stored.get("catalog"),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1824,59 +1302,19 @@ async def apply_provider_edit(payload: ProviderEditPayload):
     with _runtime_catalog_write():
         service.apply(reconciled)
     catalog = service.load()
-    draft_catalog = stored.get("catalog")
-    if isinstance(draft_catalog, dict):
-        # Advance only the addressed profile in a saved draft, preserving edits
-        # to its sibling providers and to all non-model settings.
-        saved_profile = next(
-            item
-            for item in catalog["services"][payload.service]["profiles"]
-            if item["id"] == payload.profile["id"]
-        )
-        saved_connection = next(
-            (
-                item
-                for item in catalog.get("connections", [])
-                if item["id"] == (payload.connection or {}).get("id")
-            ),
-            None,
-        )
-        stored["catalog"] = merge_provider_edit(
-            draft_catalog,
-            payload.service,
-            saved_profile,
-            connection=saved_connection,
-            activate=payload.activate,
-            active_model_id=payload.active_model_id,
-        )
-        if stored["catalog"] == catalog:
-            stored["catalog"] = None
-    if is_empty_draft(stored):
-        draft_service.clear()
-        public_draft = None
-    else:
-        public_draft = redact_draft(draft_service.save(stored))
-    return {"catalog": redact_catalog_secrets(catalog), "draft": public_draft}
+    return {"catalog": redact_catalog_secrets(catalog)}
 
 
 @router.post("/apply/service")
 async def apply_catalog_service(payload: CatalogServicePayload):
-    """Apply one model service while leaving every other draft untouched.
-
-    Provider dialogs use this narrower commit path for their Done action. A
-    user may still have unrelated edits elsewhere in Settings, and closing an
-    STT dialog must not silently promote those edits too.
-    """
+    """Apply one model service while leaving other live services untouched."""
 
     _require_settings_admin()
     service = get_model_catalog_service()
     current = service.load()
-    draft_service = get_settings_draft_service()
-    stored_draft = draft_service.load()
     proposed = deepcopy(current)
     proposed.setdefault("services", {})[payload.service] = deepcopy(payload.config)
-    restored = restore_catalog_secrets(proposed, stored_draft.get("catalog") or current)
-    restored = restore_catalog_secrets(restored, current)
+    restored = restore_catalog_secrets(proposed, current)
     if payload.service == "task" and payload.config.get("mode") == "reference":
         from deeptutor.services.model_selection import apply_llm_selection_to_catalog
 
@@ -1892,111 +1330,29 @@ async def apply_catalog_service(payload: CatalogServicePayload):
         runtime = service.apply(reconciled)
     catalog = service.load()
 
-    # A previously saved draft contains a full catalog. Keep it, but advance
-    # this one service to the value that is now live; otherwise reloading the
-    # page would resurrect the pre-apply STT configuration over the live one.
-    draft_catalog = stored_draft.get("catalog")
-    if isinstance(draft_catalog, dict):
-        draft_catalog.setdefault("services", {})[payload.service] = deepcopy(
-            catalog["services"][payload.service]
-        )
-        stored_draft["catalog"] = None if draft_catalog == catalog else draft_catalog
-
-    if is_empty_draft(stored_draft):
-        draft_service.clear()
-        public_draft = None
-    else:
-        public_draft = redact_draft(draft_service.save(stored_draft))
-
     return {
         "message": f"{payload.service} settings applied to runtime.",
         "catalog": redact_catalog_secrets(catalog),
-        "draft": public_draft,
         "runtime": runtime,
     }
 
 
-@router.get("/draft")
-async def get_settings_draft():
-    """Return the unapplied draft, or nothing when there is none.
-
-    The draft is deliberately invisible to every other read path: nothing that
-    resolves runtime configuration looks here, which is the whole difference
-    between saving a draft and applying it.
-    """
-    draft = get_settings_draft_service().load()
-    if is_empty_draft(draft):
-        return {"draft": None}
-    return {"draft": redact_draft(draft)}
-
-
-@router.put("/draft")
-async def update_settings_draft(payload: SettingsDraftPayload):
-    if payload.catalog is not None:
-        _require_settings_admin()
-    service = get_settings_draft_service()
-    stored = service.load()
-    merged = merge_draft_secrets(
-        payload.model_dump(),
-        stored,
-        get_model_catalog_service().load(),
-    )
-    if is_empty_draft(merged):
-        service.clear()
-        return {"draft": None}
-    saved = service.save(merged)
-    return {"draft": redact_draft(saved)}
-
-
-@router.delete("/draft")
-async def discard_settings_draft():
-    get_settings_draft_service().clear()
-    return {"draft": None}
-
-
-@router.post("/apply")
-async def apply_catalog(payload: CatalogPayload | None = None):
-    """Move settings into the files the runtime reads, and clear the draft.
-
-    With no body this promotes the stored draft's catalog, which is how the
-    settings UI applies: credentials that only ever existed in a draft would
-    otherwise have to round-trip through the browser as placeholders and come
-    back resolving to the previous key.
-    """
+@router.get("/search-usage")
+async def get_search_usage() -> dict[str, Any]:
+    """The default search chain: what is set up, and this month's use of the free quotas."""
     _require_settings_admin()
-    service = get_model_catalog_service()
-    draft_service = get_settings_draft_service()
-    current = service.load()
-    if payload is not None:
-        proposed = restore_catalog_secrets(payload.catalog, current)
-    else:
-        draft_catalog = draft_service.load().get("catalog")
-        proposed = (
-            restore_catalog_secrets(draft_catalog, current)
-            if isinstance(draft_catalog, dict)
-            else current
-        )
-    catalog = reconcile_codex_catalog_update(current, proposed)
-    with _runtime_catalog_write():
-        applied = service.apply(catalog)
-    catalog_after = service.load()
-    draft_service.clear()
-    return {
-        "message": "Catalog applied to runtime settings.",
-        "catalog": redact_catalog_secrets(catalog_after),
-        "runtime": applied,
-    }
+    from deeptutor.services.search.providers.auto import chain_status
+
+    return await asyncio.to_thread(chain_status)
 
 
 @router.post("/test-provider")
 async def test_provider_connection(payload: ProviderProbePayload):
-    """Test current form credentials, resolving masks from draft/live settings by ID."""
+    """Test current form credentials, resolving masks from live settings by ID."""
     _require_settings_admin()
     from deeptutor.services.settings.provider_probe import probe_provider, probe_search_provider
 
-    current = get_model_catalog_service().load()
-    saved = get_settings_draft_service().load().get("catalog")
-    source = restore_catalog_secrets(saved, current) if isinstance(saved, dict) else current
+    source = get_model_catalog_service().load()
     fields = payload.model_dump()
     if payload.connection_id:
         fields["id"] = payload.connection_id
@@ -2090,8 +1446,8 @@ async def fetch_models_from_provider(payload: FetchModelsPayload):
                 status_code=status.HTTP_502_BAD_GATEWAY,
                 detail=(
                     "Could not list GitHub Copilot models. "
-                    "Run: deeptutor provider login github-copilot "
-                    "for this account in the server's DeepTutor home, "
+                    "Ask your Gradus administrator to configure GitHub Copilot access "
+                    "for this account, "
                     "then retry. If already logged in, check Copilot access and connectivity."
                 ),
             ) from None
@@ -2162,9 +1518,8 @@ async def update_voice_math_speak(update: VoiceMathSpeakUpdate):
 async def update_chat_response_timeout(update: ChatResponseTimeoutUpdate):
     """Persist how long the chat UI waits for a turn event before timing out.
 
-    A personal UI preference (any authenticated user). Slow tools like image /
-    video generation can take longer than the old 60s default, so this is
-    user-adjustable; the chat surface reads it client-side.
+    A personal UI preference (any authenticated user). The chat surface reads
+    this user-adjustable timeout client-side.
     """
     patch_ui_settings(chat_response_timeout=update.chat_response_timeout)
     return {"chat_response_timeout": update.chat_response_timeout}
@@ -2177,26 +1532,42 @@ PRESESSION_UI_FIELDS = ("theme", "language", "response_language")
 
 
 @public_router.get("/ui")
-async def get_ui_settings():
-    """Return the pre-session UI preferences: theme and the two languages.
+async def get_ui_settings(
+    accept_language: str | None = Header(default=None, alias="Accept-Language"),
+    payload: Any = Depends(optional_auth),
+):
+    """Return UI preferences plus whether this account has chosen languages.
 
     Public by design, which is why it is a narrow projection rather than the
     saved ``ui`` blob. The app shell — and the statically prerendered auth
-    pages, which have no session at all — adopt the persisted languages here
-    during bootstrap. Theme rides along so those pages can paint in the right
-    one instead of flashing.
+    pages, which have no session at all — read it during bootstrap. Anonymous
+    visitors get Accept-Language defaults and never an account's saved value;
+    authenticated callers also learn whether the account has an explicit
+    language choice, so the browser only auto-selects and persists one when
+    the account has never chosen. Theme rides along so pages can paint in the
+    right palette instead of flashing.
 
     Everything else under ``ui`` (sidebar_nav_order, enabled_optional_tools,
     chat_response_timeout, …) describes what the deployment has turned on, so
     it stays behind auth: read it from the ``ui`` key of GET /settings.
     """
-    settings = load_ui_settings()
-    return {field: settings.get(field) for field in PRESESSION_UI_FIELDS}
+    authenticated = payload is not None
+    settings = load_ui_settings(accept_language=accept_language)
+    if not authenticated:
+        # A visitor without an account has no saved preference to read. Login
+        # and registration pages follow the browser instead of whoever last
+        # used this deployment's admin workspace.
+        settings = {**settings, **language_defaults_from_request(accept_language)}
+    return {
+        **{field: settings.get(field) for field in PRESESSION_UI_FIELDS},
+        "authenticated": authenticated,
+        "language_configured": authenticated and language_preference_configured(),
+    }
 
 
-# Private: user-authored starting prompts must never enter the public /ui payload.
+# Private: page presentation choices must never enter the public /ui payload.
 def _page_customization() -> PageCustomization:
-    return PageCustomization.model_validate(load_ui_settings().get("page_customization") or {})
+    return PageCustomization.from_stored(load_ui_settings().get("page_customization"))
 
 
 @router.get("/page-customization")
@@ -2206,7 +1577,7 @@ async def get_page_customization():
 
 def _save_page_section(section: str, value: BaseModel) -> dict[str, Any]:
     def update(stored):
-        current = PageCustomization.model_validate(stored.get("page_customization") or {})
+        current = PageCustomization.from_stored(stored.get("page_customization"))
         setattr(current, section, value)
         return {**stored, "page_customization": current.model_dump()}
 
@@ -2297,15 +1668,13 @@ async def update_enabled_tools(update: EnabledToolsUpdate):
 
 @router.post("/voice/voices")
 async def list_voice_choices(payload: VoiceDiscoveryPayload):
-    """Read live account voices for a draft selection, without applying it."""
+    """Read live account voices for a selection without applying it."""
     _require_settings_admin()
     from deeptutor.services.voice.discovery import discover_voices
 
     service = get_model_catalog_service()
     current = service.load()
-    saved = get_settings_draft_service().load().get("catalog")
-    source = restore_catalog_secrets(saved, current) if isinstance(saved, dict) else current
-    catalog = service.resolve_connections(restore_catalog_secrets(payload.catalog, source))
+    catalog = service.resolve_connections(restore_catalog_secrets(payload.catalog, current))
     try:
         result = await discover_voices(catalog, payload.profile_id, payload.model_id)
     except ValueError as exc:
@@ -2328,15 +1697,12 @@ async def preview_voice(payload: VoicePreviewPayload) -> Response:
 
     service = get_model_catalog_service()
     current = service.load()
-    saved = get_settings_draft_service().load().get("catalog")
-    # Restore the saved draft against live first; a missing draft secret must
-    # not replace an incoming mask with None before live can resolve it.
-    source = restore_catalog_secrets(saved, current) if isinstance(saved, dict) else current
-    catalog = restore_catalog_secrets(payload.catalog, source)
+    catalog = restore_catalog_secrets(payload.catalog, current)
     catalog = service.resolve_connections(catalog)
     try:
         audio, content_type = await synthesize_preview(
-            catalog, payload.profile_id, payload.model_id, payload.text
+            catalog, payload.profile_id, payload.model_id, payload.text,
+            on_usage=voice_usage.record_voice_usage,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2352,7 +1718,7 @@ async def preview_voice(payload: VoicePreviewPayload) -> Response:
 
 @router.post("/services/{service}/preview")
 async def preview_service(service: str, payload: ServicePreviewPayload):
-    """Stream a real result from the selected draft without applying it."""
+    """Stream a real result from the selected configuration without applying it."""
     _require_settings_admin()
     from deeptutor.services.settings.service_preview import preview_events, validate_input
     from deeptutor.services.voice.discovery import selected_catalog
@@ -2361,10 +1727,8 @@ async def preview_service(service: str, payload: ServicePreviewPayload):
         audio = validate_input(service, payload.text, payload.audio, payload.content_type)
         catalog_service = get_model_catalog_service()
         current = catalog_service.load()
-        saved = get_settings_draft_service().load().get("catalog")
-        source = restore_catalog_secrets(saved, current) if isinstance(saved, dict) else current
         catalog = catalog_service.resolve_connections(
-            restore_catalog_secrets(payload.catalog, source)
+            restore_catalog_secrets(payload.catalog, current)
         )
         selected_catalog(catalog, service, payload.profile_id, payload.model_id)
     except ValueError as exc:
@@ -2396,13 +1760,7 @@ async def start_service_test(service: str, payload: CatalogPayload | None = None
     if payload is not None:
         catalog_service = get_model_catalog_service()
         current = catalog_service.load()
-        saved = get_settings_draft_service().load().get("catalog")
-        catalog = (
-            restore_catalog_secrets(payload.catalog, saved)
-            if isinstance(saved, dict)
-            else payload.catalog
-        )
-        catalog = restore_catalog_secrets(catalog, current)
+        catalog = restore_catalog_secrets(payload.catalog, current)
         catalog = catalog_service.resolve_connections(catalog)
     run = get_config_test_runner().start(service, catalog)
     return {"run_id": run.id}
@@ -2503,8 +1861,8 @@ async def complete_tour(payload: TourCompletePayload | None = None):
 @router.post("/tour/reopen")
 async def reopen_tour():
     return {
-        "message": "Run the terminal setup guide from the project root to re-open the guided setup.",
-        "command": "deeptutor init",
+        "message": "Configure Gradus in Settings → Providers and Language models.",
+        "command": "",
     }
 
 

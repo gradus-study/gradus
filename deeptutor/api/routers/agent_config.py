@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 Agent Configuration API - Provides agent metadata for data-driven UI.
 """
@@ -9,11 +10,6 @@ router = APIRouter()
 
 # Agent registry - single source of truth for agent UI metadata
 AGENT_REGISTRY = {
-    "solve": {
-        "icon": "HelpCircle",
-        "color": "blue",
-        "label_key": "Problem Solved",
-    },
     "question": {
         "icon": "FileText",
         "color": "purple",
@@ -23,11 +19,6 @@ AGENT_REGISTRY = {
         "icon": "Search",
         "color": "emerald",
         "label_key": "Research Report",
-    },
-    "co_writer": {
-        "icon": "PenTool",
-        "color": "amber",
-        "label_key": "Co-Writer",
     },
 }
 
@@ -49,7 +40,7 @@ async def get_single_agent_config(agent_type: str):
     Get UI configuration for a specific agent.
 
     Args:
-        agent_type: Agent type (solve, question, research, etc.)
+        agent_type: Agent type (question, research, etc.)
 
     Returns:
         Agent UI metadata or 404 if not found

@@ -1,18 +1,63 @@
+# Modified by the Gradus project, 2026.
 """Audio containers and bounded normalization shared by native speech adapters."""
 
 from __future__ import annotations
 
 import asyncio
 import io
+import math
 from pathlib import Path
 import tempfile
 import wave
 
 from .base import VoiceProviderError
 
+FFMPEG_MISSING = (
+    "This recording could not be converted because FFmpeg is not installed on the server. "
+    "Ask an administrator."
+)
 FFMPEG_STT_INSTALL_HINT = (
     "Install FFmpeg, add its bin directory to DeepTutor's PATH, then restart DeepTutor."
 )
+
+
+async def audio_usage(audio: bytes) -> tuple[float | int, str]:
+    """Measure uploaded audio locally; unavailable duration falls back to bytes."""
+    try:
+        with wave.open(io.BytesIO(audio), "rb") as wav:
+            return wav.getnframes() / wav.getframerate(), "second"
+    except (EOFError, ValueError, ZeroDivisionError, wave.Error):
+        pass
+    try:
+        with tempfile.TemporaryDirectory(prefix="deeptutor-voice-usage-") as directory:
+            source = Path(directory) / "audio"
+            source.write_bytes(audio)
+            process = await asyncio.create_subprocess_exec(
+                "ffprobe",
+                "-v",
+                "quiet",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(source),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                output, _ = await asyncio.wait_for(process.communicate(), timeout=5)
+            except (TimeoutError, asyncio.CancelledError):
+                if process.returncode is None:
+                    process.kill()
+                await process.wait()
+                raise
+            if process.returncode == 0:
+                duration = float(output)
+                if math.isfinite(duration) and duration >= 0:
+                    return duration, "second"
+    except Exception:
+        pass
+    return len(audio), "byte"
 
 
 def pcm_to_wav(audio: bytes, sample_rate: int = 24000) -> bytes:
@@ -62,7 +107,8 @@ async def normalize_wav(audio: bytes) -> bytes:
             )
         except OSError as exc:
             raise VoiceProviderError(
-                "ffmpeg is required to convert this recording to WAV. " + FFMPEG_STT_INSTALL_HINT
+                "ffmpeg is required to convert this recording to WAV. " + FFMPEG_STT_INSTALL_HINT,
+                public_message=FFMPEG_MISSING,
             ) from exc
         try:
             _, stderr = await asyncio.wait_for(process.communicate(), timeout=60)

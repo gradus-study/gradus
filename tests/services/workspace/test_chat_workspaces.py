@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -10,6 +11,7 @@ from deeptutor.services.path_service import PathService
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
 from deeptutor.services.workspace import ContentWorkspaceService, WorkspaceError
+from tests.account_fixtures import stored_user
 
 
 @pytest.fixture
@@ -77,8 +79,13 @@ def test_unbound_sessions_share_general_root_but_keep_distinct_outputs(service):
 
 
 def test_registry_serializes_concurrent_registration(service):
+    from contextvars import copy_context
+
     with ThreadPoolExecutor(max_workers=6) as pool:
-        bindings = list(pool.map(lambda i: service.create_workspace(str(i)), range(25)))
+        futures = [
+            pool.submit(copy_context().run, service.create_workspace, str(i)) for i in range(25)
+        ]
+        bindings = [future.result() for future in futures]
     assert len({row["workspace_id"] for row in bindings}) == 25
     fresh = ContentWorkspaceService()
     assert all(
@@ -86,13 +93,13 @@ def test_registry_serializes_concurrent_registration(service):
     )
 
 
-def test_registry_is_owner_scoped_even_with_shared_storage(service, tmp_path):
-    from deeptutor.multi_user.context import reset_current_user, set_current_user
+def test_registry_is_account_scoped(service, tmp_path):
+    from deeptutor.access.account import reset_current_user, set_current_user
     from deeptutor.multi_user.models import CurrentUser, UserScope
 
     row = service.create_workspace("Owner")
     token = set_current_user(
-        CurrentUser("other", "Other", "admin", UserScope("admin", "other", tmp_path))
+        stored_user("other", "Other", "user", UserScope("user", "other", tmp_path))
     )
     try:
         with pytest.raises(WorkspaceError):

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import importlib
@@ -22,6 +23,7 @@ pytestmark = pytest.mark.skipif(
 
 @pytest.fixture
 def workspace_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from tests.account_fixtures import auth_headers
     module = importlib.import_module("deeptutor.api.routers.workspace")
     service_module = importlib.import_module("deeptutor.services.workspace.service")
     paths_module = importlib.import_module("deeptutor.multi_user.paths")
@@ -45,7 +47,7 @@ def workspace_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     app.add_middleware(WorkspaceActivityMiddleware)
     app.include_router(module.settings_router, prefix="/api/settings/workspace")
     app.include_router(module.files_router, prefix="/files/workspace-items")
-    return TestClient(app), service
+    return TestClient(app, headers=auth_headers()), service
 
 
 def test_workspace_folder_picker_browses_only_configured_server_roots(
@@ -154,81 +156,6 @@ def test_workspace_item_endpoint_serves_the_published_snapshot(workspace_api) ->
     assert "inline" in response.headers["content-disposition"]
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["content-security-policy"].startswith("sandbox;")
-
-
-@pytest.fixture
-def partner_workspace_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Two scopes behind one request: the human caller's, and a partner's.
-
-    ``get_path_service`` is what the multi-user layer re-points when a scope is
-    installed, so a scope-aware stand-in for it is what makes the partner
-    lookup real rather than mocked.
-    """
-    from deeptutor.multi_user.context import get_current_user_or_none
-    from deeptutor.services.partners.scope import partner_user_id
-
-    module = importlib.import_module("deeptutor.api.routers.workspace")
-    service_module = importlib.import_module("deeptutor.services.workspace.service")
-    human = PathService(workspace_root=tmp_path / "human")
-    partner = PathService(workspace_root=tmp_path / "partner")
-    for paths in (human, partner):
-        paths.ensure_all_directories()
-
-    def scoped_path_service() -> PathService:
-        current = get_current_user_or_none()
-        if current is not None and current.id == partner_user_id("math-bot"):
-            return partner
-        return human
-
-    monkeypatch.setattr(service_module, "get_path_service", scoped_path_service)
-    monkeypatch.setattr(module, "get_content_workspace_service", ContentWorkspaceService)
-    monkeypatch.setattr(module, "visible_partners", lambda: [{"partner_id": "math-bot"}])
-    monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path / "home"))
-    monkeypatch.delenv("DEEPTUTOR_WORKSPACE_ROOT", raising=False)
-    monkeypatch.delenv("DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS", raising=False)
-
-    app = FastAPI()
-    app.include_router(module.files_router, prefix="/files/workspace-items")
-    return TestClient(app), scoped_path_service
-
-
-def _publish_in_partner_scope(paths: PathService, filename: str, body: str):
-    from deeptutor.multi_user.paths import user_context
-    from deeptutor.services.partners.scope import partner_user
-
-    with user_context(partner_user("math-bot")):
-        service = ContentWorkspaceService()
-        binding = service.current_binding(ensure_output=True)
-        (binding.root / filename).write_text(body, encoding="utf-8")
-        return service.publish(binding, [{"path": filename}])[0]
-
-
-def test_a_partner_chats_generated_file_downloads_for_the_person_who_asked(
-    partner_workspace_api,
-) -> None:
-    """#1267: the attachment is published in the partner's scope, clicked in ours.
-
-    A partner web chat runs as a synthetic user, so ``workspace_present``
-    writes its manifest under ``data/partners/<id>/workspace``. Resolving the
-    download against the caller's own bindings alone 404s a file the
-    transcript is still offering them.
-    """
-    client, scoped = partner_workspace_api
-    item = _publish_in_partner_scope(scoped(), "architecture.md", "godot notes")
-
-    response = client.get(item.url)
-
-    assert response.status_code == 200
-    assert response.text == "godot notes"
-
-
-def test_an_unpublished_item_is_still_not_found(partner_workspace_api) -> None:
-    """The fallback widens the caller's reach, it does not open the store."""
-    client, _ = partner_workspace_api
-
-    response = client.get(f"/files/workspace-items/ws_{'0' * 32}/wsi_{'0' * 32}")
-
-    assert response.status_code == 404
 
 
 def test_workspace_migration_api_blocks_active_turns_and_keeps_bindings(

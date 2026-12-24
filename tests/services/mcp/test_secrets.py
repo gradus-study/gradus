@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """MCP credentials: stored apart from the config, never echoed, resolved late."""
 
 from __future__ import annotations
@@ -19,13 +20,17 @@ from deeptutor.services.mcp.secrets import (
 
 
 @pytest.fixture
-def system_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def system_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_user) -> Path:
     from deeptutor.multi_user import paths
 
     root = (tmp_path / "data" / "system").resolve()
     monkeypatch.setattr(paths, "SYSTEM_ROOT", root)
     monkeypatch.setattr(paths, "ADMIN_WORKSPACE_ROOT", (tmp_path / "data").resolve())
     monkeypatch.setattr(paths, "USERS_ROOT", (tmp_path / "data" / "users").resolve())
+    make_user("u_ada")
+    make_user("u_bob")
+    make_user("u_victim")
+    make_user("u_attacker")
     return root
 
 

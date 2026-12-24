@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -28,7 +29,7 @@ def _fake_llm_config(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("language", ["en", "zh"])
-@pytest.mark.parametrize("mode", ["chat", "immersive_reading", "mastery_path"])
+@pytest.mark.parametrize("mode", ["chat", "mastery_path"])
 def test_tool_call_limit_reaches_each_loop_prompt(language: str, mode: str) -> None:
     pipeline_type = MasteryLoopPipeline if mode == "mastery_path" else AgenticChatPipeline
     pipeline = pipeline_type(language=language)
@@ -38,14 +39,9 @@ def test_tool_call_limit_reaches_each_loop_prompt(language: str, mode: str) -> N
     assert MAX_PARALLEL_TOOL_CALLS == 15
     assert prompt.count("## tool_call_policy\n") == 1
     assert "{limit}" not in prompt
-    if language == "zh":
-        assert "最多请求 15 次工具调用" in prompt
-        assert "不是用户整个请求的总次数" in prompt
-        assert "超出上限的调用不会执行" in prompt
-    else:
-        assert "at most 15 tool calls" in prompt
-        assert "not a total for the user's request" in prompt
-        assert "Calls beyond the limit\nare not executed" in prompt
+    assert "at most 15 tool calls" in prompt
+    assert "not a total for the user's request" in prompt
+    assert "Calls beyond the limit\nare not executed" in prompt
 
 
 def test_agentic_chat_final_prompt_uses_selected_language(
@@ -66,13 +62,11 @@ def test_agentic_chat_final_prompt_uses_selected_language(
     zh_prompt = AgenticChatPipeline(language="zh")._build_system_prompt([], ctx)
     en_prompt = AgenticChatPipeline(language="en")._build_system_prompt([], ctx)
 
-    # Prompt blocks are phase-specific, but the shared language directive
-    # still runs at the end, so per-language imperatives must surface.
+    # Prompt scaffolding is English for every language, while the shared
+    # language directive at the end still enforces the requested output locale.
     assert "请严格使用中文" in zh_prompt
     assert "Write ALL reader-facing text" in en_prompt
-    # Persona phrasing differs by language so the prompts are not just
-    # English text with a Chinese tail appended.
-    assert "你是 DeepTutor" in zh_prompt
+    assert "You are DeepTutor" in zh_prompt
     assert "You are DeepTutor" in en_prompt
 
 
@@ -90,43 +84,18 @@ def test_mastery_plugin_system_prompt_uses_localized_fallback(
 
     from deeptutor.core.context import UnifiedContext
 
-    ctx = UnifiedContext(metadata={"mastery_mode": True, "mastery_path_id": "p1"})
+    ctx = UnifiedContext(
+        metadata={"mastery_mode": True, "mastery_path_id": "p1", "mastery_session_mode": "outline"}
+    )
     zh_prompt = AgenticChatPipeline(language="zh")._build_system_prompt([], ctx)
     en_prompt = AgenticChatPipeline(language="en")._build_system_prompt([], ctx)
 
     assert "## mastery_tutor" in zh_prompt
-    assert "掌握式导师" in zh_prompt
+    assert "design a course outline" in zh_prompt
     assert "## mastery_tutor" in en_prompt
-    assert "mastery tutor" in en_prompt
-
-
-def test_ask_questions_plugin_system_prompt_uses_localized_fallback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class FakeRegistry:
-        def build_prompt_text(self, *_args, **_kwargs) -> str:
-            return "- tool"
-
-    monkeypatch.setattr(
-        "deeptutor.agents.loop.pipeline.get_tool_registry",
-        lambda: FakeRegistry(),
-    )
-
-    from deeptutor.core.context import UnifiedContext
-
-    ctx = UnifiedContext(metadata={"ask_questions_mode": True})
-    zh_prompt = AgenticChatPipeline(language="zh")._build_system_prompt([], ctx)
-    en_prompt = AgenticChatPipeline(language="en")._build_system_prompt([], ctx)
-
-    assert "## ask_questions" in zh_prompt
-    assert "主动提问模式" in zh_prompt
-    assert "必须以一次 `ask_user` 调用开始" in zh_prompt
-    assert "第 2、3、10 轮" in zh_prompt
-    assert "此前所有对话" in zh_prompt
-    assert "## ask_questions" in en_prompt
-    assert "Ask Questions mode" in en_prompt
-    assert "second, third, tenth" in en_prompt
-    assert "calling `ask_user` exactly once" in en_prompt
+    assert "design a course outline" in en_prompt
+    assert "请严格使用中文" in zh_prompt
+    assert "Write ALL reader-facing text" in en_prompt
 
 
 def test_prompt_blocks_include_localized_optional_context() -> None:
@@ -145,7 +114,6 @@ def test_prompt_blocks_include_localized_optional_context() -> None:
         user_message="解释光合作用",
         sidebar_context="[选中内容]\n把代码和静态数据加载进内存",
         persona_context="用苏格拉底式提问",
-        memory_context="学生喜欢例子",
     )
     assembler = ChatPromptAssembler(prompts=prompts, language="zh")
 
@@ -155,7 +123,7 @@ def test_prompt_blocks_include_localized_optional_context() -> None:
     assert names[:4] == ["general", "runtime_context", "runtime_policy", "loop"]
     assert "sidebar_tutor_context" in names
     assert "persona_style" in names
-    assert "memory" in names
+    assert "memory" not in names
     assert "workspace" in names
     assert assembler.user_message(context=ctx) == "用户说：解释光合作用"
     assert assembler.finish_exhausted_instruction() == "预算已用完，请直接回答。"
@@ -169,10 +137,6 @@ def test_prompt_blocks_include_localized_optional_context() -> None:
     "mode",
     [
         "chat",
-        "deep_solve",
-        "ask_questions",
-        "immersive_reading",
-        "visualize",
         "mastery_path",
     ],
 )
@@ -188,10 +152,18 @@ def test_workspace_instructions_reach_shared_loop_prompts_and_stay_in_the_system
     assert prompt.count("## workspace_instructions\n") == 1
     assert text in prompt
     assert "workspace_instructions" not in pipeline._runtime_snapshots
-    assert (
-        "当前能力必需的工作流程" in prompt
-        if language == "zh"
-        else "capability's required workflow" in prompt
-    )
+    assert "capability's required workflow" in prompt
     context.runtime.workspace = WorkspaceRuntimeContext()
     assert "## workspace_instructions\n" not in pipeline._build_system_prompt([], context)
+
+
+def test_agentic_chat_trace_labels_localized_in_zh() -> None:
+    zh_pipeline = AgenticChatPipeline(language="zh")
+    en_pipeline = AgenticChatPipeline(language="en")
+
+    assert zh_pipeline._t("labels.exploring", default="Exploring") == "探索"
+    assert zh_pipeline._t("labels.tool_call", default="Tool call") == "调用工具"
+    assert zh_pipeline._t("labels.retrieve", default="Retrieve") == "检索"
+    assert zh_pipeline._t("labels.consult_subagent", default="Consult agent") == "咨询智能体"
+    assert zh_pipeline._t("labels.final_response", default="Final response") == "生成回答"
+    assert en_pipeline._t("labels.exploring", default="Exploring") != "探索"

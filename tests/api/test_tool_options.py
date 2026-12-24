@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Contract tests for the configurable-tool surface (``build_tool_options``).
 
 The ``mcp_tools`` rows are what the partner tool picker and the admin grant
@@ -126,10 +127,7 @@ async def test_mcp_rows_carry_provider_identity(stub_registry) -> None:
     # (every adapter written before ``provider_kind`` existed is an MCP one).
     assert by_name["mcp_github_list_issues"]["kind"] == "mcp"
     assert by_name["mcp_github_list_issues"]["provider_id"] == "github"
-    # A CLI provider must NOT be offered in this list: it is written into
-    # ``grant.mcp_tools``, and authorisation for CLI apps is a separate grant
-    # field on purpose — an MCP whitelist must never be what unlocks a host
-    # binary. CLI providers get their own list when they land.
+    # Non-MCP providers must not be offered in an MCP grant list.
     assert "cli_claude" not in by_name
 
 

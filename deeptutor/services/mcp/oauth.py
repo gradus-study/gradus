@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """OAuth 2.1 for MCP servers that require it.
 
 Most hosted MCP servers moved to OAuth: Notion, Linear, Sentry, Asana, monday,
@@ -56,9 +57,8 @@ _OAUTH_SUBDIR = ("private", "mcp-oauth")
 #: Same rule as the static secret store: the server name becomes a filename.
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
-#: How DeepTutor introduces itself on a consent screen.
-CLIENT_NAME = "DeepTutor"
-CLIENT_URI = "https://deeptutor.info"
+#: How Gradus introduces itself on a consent screen.
+CLIENT_NAME = "Gradus"
 
 
 class AuthorizationRequired(RuntimeError):
@@ -211,7 +211,7 @@ CALLBACK_PATH = "/api/space/mcp/oauth/callback"
 #: the one the *browser* can reach.
 _PUBLIC_URL_ENV = "DEEPTUTOR_PUBLIC_URL"
 
-#: Single-container compose publishes the frontend here (see docker-compose.yml).
+#: Where the frontend listens by default.
 _DEFAULT_PUBLIC_URL = "http://localhost:3782"
 
 
@@ -233,7 +233,7 @@ def oauth_redirect_uri(origin: str = "") -> str:
 
 
 def client_metadata(redirect_uri: str) -> "Any":
-    """How DeepTutor registers itself with an authorization server."""
+    """How Gradus registers itself with an authorization server."""
     from mcp.shared.auth import OAuthClientMetadata
 
     # Validated through the model rather than constructed with bare strings: the
@@ -242,7 +242,6 @@ def client_metadata(redirect_uri: str) -> "Any":
     return OAuthClientMetadata.model_validate(
         {
             "client_name": CLIENT_NAME,
-            "client_uri": CLIENT_URI,
             "redirect_uris": [redirect_uri],
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
@@ -332,6 +331,7 @@ async def begin_authorization(
     server_name: str,
     owner_id: str,
     redirect_uri: str,
+    allow_private_network: bool = False,
 ) -> str:
     """Start a consent flow and return the URL to send the person to.
 
@@ -374,6 +374,15 @@ async def begin_authorization(
         # afterwards and its outcome is not interesting here.
         import httpx
 
+        from deeptutor.services.mcp.network import checked_transport, request_guard
+
+        # The server names the authorization endpoints the SDK then calls, so
+        # each request is checked, not only the address the person typed.
+        guard = request_guard(
+            server_url,
+            self_service=True,
+            allow_private_network=allow_private_network,
+        )
         auth = build_auth(
             server_url=server_url,
             server_name=server_name,
@@ -383,7 +392,14 @@ async def begin_authorization(
             callback_handler=_callback,
         )
         try:
-            async with httpx.AsyncClient(auth=auth, timeout=30.0) as client:
+            async with httpx.AsyncClient(
+                auth=auth,
+                timeout=30.0,
+                event_hooks={"request": [guard]},
+                transport=checked_transport(
+                    server_url, allow_private_network=allow_private_network
+                ),
+            ) as client:
                 await client.post(server_url, json={})
         except Exception as exc:  # noqa: BLE001 - reported through the futures
             if not url_ready.done():

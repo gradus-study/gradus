@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tool that publishes a reviewable Skill/Persona draft from the chat loop."""
 
 from __future__ import annotations
@@ -106,6 +107,7 @@ class ProposeCreationTool(BaseTool):
             content=normalized["content"],
             tags=normalized.get("tags") or [],
             references=normalized.get("references") or [],
+            display_name=normalized.get("display_name") or "",
         )
         context.extension("creator")["draft_id"] = draft.draft_id
         return ToolResult(

@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 Document Validator - Validation utilities for document uploads
 """
@@ -101,9 +102,8 @@ class DocumentValidator:
         # Replace problematic characters
         safe_name = re.sub(r'[<>:"/\\|?*]', "_", safe_name)
         # ``None`` means the legacy built-in allow-list. An explicitly empty
-        # set means the selected parser performs content-based detection (for
-        # example remote Tika with custom parsers), so any suffix is accepted
-        # while filename and size checks still apply.
+        # set means the selected parser performs content-based detection, so any
+        # suffix is accepted while filename and size checks still apply.
         allow_any_extension = allowed_extensions is not None and not allowed_extensions
         extension_source = (
             DocumentValidator.ALLOWED_EXTENSIONS

@@ -1,43 +1,20 @@
+# Modified by the Gradus project, 2026.
 """Localized display metadata for built-in tools and capabilities."""
 
 from __future__ import annotations
 
 _CAPABILITY_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "chat": {
-        "en": "Default agentic chat with tools, retrieval, memory, and attachments.",
-        "zh": "默认智能聊天，支持工具、检索、记忆和附件。",
-    },
-    "deep_solve": {
-        "en": "Multi-step problem solving with planning, reasoning, and final writing.",
-        "zh": "多步骤解题，包含规划、推理和最终作答。",
-    },
-    "deep_question": {
-        "en": "Generate high-quality questions from templates, sources, or learning goals.",
-        "zh": "基于模板、资料或学习目标生成高质量题目。",
+        "en": "Default agentic chat with tools, retrieval, and attachments.",
+        "zh": "默认智能聊天，支持工具、检索和附件。",
     },
     "deep_research": {
         "en": "Iterative deep research that decomposes a topic and writes a report.",
         "zh": "迭代式深度研究，分解主题并生成研究报告。",
     },
-    "math_animator": {
-        "en": "Generate math animations or storyboard images with Manim.",
-        "zh": "使用 Manim 生成数学动画或分镜图。",
-    },
-    "video_lesson": {
-        "en": "Generate an animated video lesson (Remotion) that plays in the browser.",
-        "zh": "生成可在浏览器中播放的讲解动画视频（Remotion）。",
-    },
     "mastery_path": {
         "en": "Structured mastery-based learning with spaced repetition.",
         "zh": "结构化掌握式学习，结合间隔复习。",
-    },
-    "visualize": {
-        "en": "Create visual explanations such as SVG, charts, Mermaid, HTML, or Manim.",
-        "zh": "生成 SVG、图表、Mermaid、HTML 或 Manim 等可视化讲解。",
-    },
-    "immersive_reading": {
-        "en": "Read a document with the assistant, cited page by page.",
-        "zh": "与助手一起阅读文档，逐页标明出处。",
     },
 }
 
@@ -54,13 +31,13 @@ _TOOL_DESCRIPTIONS: dict[str, dict[str, str]] = {
         "en": "List the documents a knowledge base holds, with the total count.",
         "zh": "列出知识库中的文档清单与总数。",
     },
+    "book_toc": {
+        "en": "Read one book's persisted table of contents: chapters, levels and pages.",
+        "zh": "读取某本书已持久化的目录：章节、层级与起始页。",
+    },
     "paper_search": {
         "en": "Search arXiv preprints and return paper metadata.",
         "zh": "搜索 arXiv 预印本并返回论文元数据。",
-    },
-    "zotero_search": {
-        "en": "Search a user-supplied Zotero library for references.",
-        "zh": "搜索用户提供的 Zotero 文献库。",
     },
     "reason": {
         "en": "Use a dedicated reasoning model call for hard reasoning tasks.",
@@ -69,14 +46,6 @@ _TOOL_DESCRIPTIONS: dict[str, dict[str, str]] = {
     "web_search": {
         "en": "Search the web and return sourced results.",
         "zh": "联网搜索并返回带来源的结果。",
-    },
-    "imagegen": {
-        "en": "Generate images from a text prompt with the configured model.",
-        "zh": "用已配置的模型，根据文字描述生成图片。",
-    },
-    "videogen": {
-        "en": "Generate short videos from a text prompt with the configured model.",
-        "zh": "用已配置的模型，根据文字描述生成短视频。",
     },
 }
 

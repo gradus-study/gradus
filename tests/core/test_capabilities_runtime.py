@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Runtime tests for built-in capabilities under the unified framework."""
 
 from __future__ import annotations
@@ -12,11 +13,7 @@ import pytest
 
 import deeptutor.agents.chat.agentic_pipeline as chat_pipeline
 from deeptutor.agents.chat.capability import ChatCapability
-from deeptutor.agents.question.capability import DeepQuestionCapability
 from deeptutor.agents.research.capability import DeepResearchCapability
-from deeptutor.agents.visualize.capability import VisualizeCapability
-from deeptutor.capabilities.ask_questions.capability import AskQuestionsCapability
-from deeptutor.capabilities.solve.capability import DeepSolveCapability
 from deeptutor.core.context import Attachment, UnifiedContext
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.bootstrap.builtin_capabilities import BUILTIN_CAPABILITY_CLASSES
@@ -69,59 +66,14 @@ async def _collect_events(run_coro) -> list[StreamEvent]:
 
 def test_builtin_capability_registry_covers_documented_capabilities() -> None:
     assert set(BUILTIN_CAPABILITY_CLASSES) == {
-        "audio_overview",
         "chat",
-        "ask_questions",
-        "deep_solve",
-        "deep_question",
         "deep_research",
-        "math_animator",
-        "visualize",
         "mastery_path",
-        "immersive_reading",
-        "video_lesson",
     }
 
 
 @pytest.mark.asyncio
-async def test_ask_questions_capability_forces_card_on_selected_turn(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: dict[str, Any] = {}
-
-    class FakePipeline:
-        def __init__(
-            self,
-            *,
-            language: str = "en",
-            initial_tool_choice: str | None = None,
-        ) -> None:
-            captured["language"] = language
-            captured["initial_tool_choice"] = initial_tool_choice
-
-        async def run(self, context: UnifiedContext, stream: StreamBus) -> None:
-            captured["ask_questions_mode"] = context.metadata.get("ask_questions_mode")
-            await stream.content("question", source="chat", stage="responding")
-
-    monkeypatch.setattr(
-        "deeptutor.capabilities.ask_questions.capability.AgenticChatPipeline",
-        FakePipeline,
-    )
-
-    context = UnifiedContext(user_message="Help me plan", language="zh")
-    capability = AskQuestionsCapability()
-    events = await _collect_events(lambda bus: capability.run(context, bus))
-
-    assert captured == {
-        "language": "zh",
-        "initial_tool_choice": "ask_user",
-        "ask_questions_mode": True,
-    }
-    assert any(event.type == StreamEventType.CONTENT for event in events)
-
-
-@pytest.mark.asyncio
-async def test_chat_capability_streams_content_and_geogebra_context(
+async def test_chat_capability_streams_content_and_sources(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     captured: dict[str, Any] = {}
@@ -132,12 +84,12 @@ async def test_chat_capability_streams_content_and_geogebra_context(
 
         async def run(self, context: UnifiedContext, stream: StreamBus) -> None:
             captured["process"] = {
-                "message": f"{context.user_message}\nGGB commands",
+                "message": context.user_message,
                 "enabled_tools": list(context.enabled_tools or []),
             }
             await stream.tool_call(
-                "geogebra_analysis",
-                {"image_name": "img.png"},
+                "web_search",
+                {"query": "triangle"},
                 source="chat",
                 stage="acting",
             )
@@ -155,7 +107,7 @@ async def test_chat_capability_streams_content_and_geogebra_context(
 
     context = UnifiedContext(
         user_message="analyze triangle",
-        enabled_tools=["rag", "web_search", "geogebra_analysis"],
+        enabled_tools=["rag", "web_search"],
         knowledge_bases=["demo-kb"],
         language="en",
         attachments=[Attachment(type="image", base64="ZmFrZQ==", filename="img.png")],
@@ -170,146 +122,7 @@ async def test_chat_capability_streams_content_and_geogebra_context(
         event.type == StreamEventType.CONTENT and "assistant output" in event.content
         for event in events
     )
-    assert "GGB commands" in captured["process"]["message"]
-
-
-@pytest.mark.asyncio
-async def test_deep_solve_capability_runs_chat_loop_in_solve_mode(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The deep_solve capability is a thin shim: it marks the turn
-    ``solve_mode`` and resolves a session id, then runs the standard agentic
-    chat pipeline. The solve loop capability supplies the tools + playbook."""
-    captured: dict[str, Any] = {}
-
-    class FakePipeline:
-        def __init__(self, *, language: str = "en", **_kwargs: Any) -> None:
-            captured["language"] = language
-
-        async def run(self, context: UnifiedContext, stream: StreamBus) -> None:
-            captured["solve_mode"] = context.metadata.get("solve_mode")
-            captured["solve_session_id"] = context.metadata.get("solve_session_id")
-            captured["attachments"] = list(context.attachments or [])
-            await stream.content("final solution", source="chat", stage="responding")
-
-    monkeypatch.setattr("deeptutor.capabilities.solve.capability.AgenticChatPipeline", FakePipeline)
-
-    context = UnifiedContext(
-        user_message="solve x^2=4",
-        language="en",
-        metadata={"turn_id": "turn-xyz"},
-        attachments=[Attachment(type="image", base64="ZmFrZQ==", filename="graph.png")],
-    )
-    capability = DeepSolveCapability()
-    events = await _collect_events(lambda bus: capability.run(context, bus))
-
-    assert captured["solve_mode"] is True
-    assert captured["solve_session_id"] == "turn-xyz"
-    # Attachments flow through unmodified for the loop's multimodal handling.
-    assert captured["attachments"][0].filename == "graph.png"
-    assert any(
-        event.type == StreamEventType.CONTENT and "final solution" in event.content
-        for event in events
-    )
-
-
-# Legacy tests for the AgentCoordinator-based custom + mimic paths were
-# removed when those code paths were deleted in the Phase A → C quiz
-# refactor. New-pipeline coverage lives in
-# ``tests/agents/question/test_pipeline.py`` (plan parsing, payload
-# normalization, templates_override / mimic flow, structured emission,
-# tool wiring, history loader, etc.).
-
-
-@pytest.mark.asyncio
-async def test_deep_question_capability_uses_single_call_followup_agent(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: dict[str, Any] = {}
-
-    class FakeCoordinator:
-        def __init__(self, **_kwargs: Any) -> None:
-            raise AssertionError("Coordinator should not be constructed for follow-up mode")
-
-    class FakeFollowupAgent:
-        def __init__(self, **kwargs: Any) -> None:
-            captured["init"] = kwargs
-            self._trace_callback = None
-
-        def set_trace_callback(self, callback) -> None:
-            self._trace_callback = callback
-
-        async def process(self, **kwargs: Any) -> str:
-            captured["process"] = kwargs
-            assert self._trace_callback is not None
-            await self._trace_callback(
-                {
-                    "event": "llm_call",
-                    "state": "running",
-                    "label": "Answer follow-up for Question 3",
-                    "phase": "generation",
-                    "call_id": "quiz-followup-q_3",
-                }
-            )
-            await self._trace_callback(
-                {
-                    "event": "llm_call",
-                    "state": "complete",
-                    "response": "You missed the key distinction between density and coverage.",
-                    "phase": "generation",
-                    "call_id": "quiz-followup-q_3",
-                }
-            )
-            return "You missed the key distinction between density and coverage."
-
-    _install_module(
-        monkeypatch,
-        "deeptutor.agents.question.coordinator",
-        AgentCoordinator=FakeCoordinator,
-    )
-    _install_module(
-        monkeypatch,
-        "deeptutor.agents.question.agents.followup_agent",
-        FollowupAgent=FakeFollowupAgent,
-    )
-    _install_module(
-        monkeypatch,
-        "deeptutor.services.llm.config",
-        get_llm_config=lambda: SimpleNamespace(api_key="k", base_url="u", api_version="v1"),
-    )
-
-    context = UnifiedContext(
-        user_message="Why was my answer wrong?",
-        language="en",
-        metadata={
-            "conversation_context_text": "User previously asked for a simpler explanation.",
-            "question_followup_context": {
-                "question_id": "q_3",
-                "question": "What does density mean in win-rate comparison?",
-                "question_type": "written",
-                "user_answer": "coverage",
-                "correct_answer": "relevant information without redundancy",
-                "is_correct": False,
-                "explanation": "Density is about relevant content without redundancy.",
-            },
-        },
-    )
-    capability = DeepQuestionCapability()
-    events = await _collect_events(lambda bus: capability.run(context, bus))
-
-    assert captured["process"]["user_message"] == "Why was my answer wrong?"
-    assert (
-        captured["process"]["history_context"] == "User previously asked for a simpler explanation."
-    )
-    assert captured["process"]["question_context"]["question_id"] == "q_3"
-    assert any(
-        event.type == StreamEventType.CONTENT
-        and "key distinction between density and coverage" in event.content
-        for event in events
-    )
-    result_event = next(event for event in events if event.type == StreamEventType.RESULT)
-    assert result_event.metadata["mode"] == "followup"
-    assert result_event.metadata["question_id"] == "q_3"
+    assert captured["process"]["message"] == context.user_message
 
 
 @pytest.mark.asyncio
@@ -407,114 +220,3 @@ async def test_deep_research_capability_delegates_to_pipeline(
     # Attachments are forwarded verbatim so the rephrase / decompose
     # prompts can see image evidence.
     assert run_kwargs["attachments"][0].filename == "brief.png"
-
-
-@pytest.mark.asyncio
-async def test_visualize_capability_reuses_chat_loop_and_preserves_attachments(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    captured: dict[str, Any] = {}
-
-    class FakeAgenticChatPipeline:
-        def __init__(self, **kwargs: Any) -> None:
-            captured["init"] = kwargs
-            self.usage = None
-
-        async def run(self, context: UnifiedContext, stream: StreamBus) -> dict[str, Any]:
-            _ = stream
-            captured["attachments"] = context.attachments
-            context.metadata["_visualizer_result"] = {
-                "schema_version": "deeptutor.visualization/v1",
-                "render_type": "svg",
-                "renderer": {
-                    "id": "svg",
-                    "version": "1.0.0",
-                    "target": "native",
-                    "native_renderer": "svg",
-                    "entry_url": "",
-                },
-                "payload": {
-                    "format": "image/svg+xml",
-                    "data": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"></svg>',
-                },
-                "presentation": {
-                    "title": "A diagram",
-                    "description": "diagram data",
-                    "alt_text": "A diagram",
-                    "aspect_ratio": "",
-                },
-                "interaction": {"events": []},
-                "fallback": {},
-            }
-            return {"completed": True, "rounds": 2}
-
-    monkeypatch.setattr(
-        chat_pipeline,
-        "AgenticChatPipeline",
-        FakeAgenticChatPipeline,
-    )
-    monkeypatch.setattr(
-        "deeptutor.agents.visualize.capability.get_visualize_params",
-        lambda: {"temperature": 0.23, "max_tokens": 12345},
-    )
-
-    context = UnifiedContext(
-        user_message="make a figure",
-        active_capability="visualize",
-        config_overrides={"render_mode": "svg"},
-        language="en",
-        attachments=[Attachment(type="image", base64="ZmFrZQ==", filename="figure.png")],
-    )
-
-    capability = VisualizeCapability()
-    events = await _collect_events(lambda bus: capability.run(context, bus))
-
-    assert captured["attachments"][0].filename == "figure.png"
-    assert "web_fetch" in context.allowed_builtin_tools
-    assert "exec" not in context.allowed_builtin_tools
-    assert "write_memory" not in context.allowed_builtin_tools
-    assert captured["init"] == {
-        "language": "en",
-        "max_rounds": 5,
-        "temperature": 0.23,
-        "max_tokens": 12345,
-        "event_source": "visualize",
-        "event_stage": "generating",
-        "emit_result": False,
-    }
-    result_event = next(event for event in events if event.type == StreamEventType.RESULT)
-    assert result_event.metadata["render_type"] == "svg"
-    assert result_event.metadata["engine"] == "chat_agent_loop"
-
-
-@pytest.mark.asyncio
-async def test_deep_question_rejects_empty_custom_topic_before_workspace(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Invalid input returns a clear error before workspace allocation."""
-
-    monkeypatch.setattr(
-        "deeptutor.services.llm.config.get_llm_config",
-        lambda: SimpleNamespace(api_key="", base_url="", api_version=""),
-    )
-
-    class FailingPathService:
-        def get_task_workspace(self, *_args: Any, **_kwargs: Any) -> str:
-            raise AssertionError("workspace must not be allocated for invalid input")
-
-    monkeypatch.setattr(
-        "deeptutor.services.path_service.get_path_service",
-        lambda: FailingPathService(),
-    )
-
-    context = UnifiedContext(
-        user_message="",
-        config_overrides={"mode": "custom", "topic": ""},
-        language="en",
-    )
-    events = await _collect_events(lambda bus: DeepQuestionCapability().run(context, bus))
-
-    errors = [event for event in events if event.type == StreamEventType.ERROR]
-    assert errors
-    assert "topic" in errors[-1].content.lower()
-    assert errors[-1].metadata["code"] == "topic_required"

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Move one owned knowledge base between account-local storage roots.
 
 The index and raw documents are copied as a unit. The source remains intact
@@ -7,16 +8,14 @@ until the destination, catalog entries, and redirects have been published.
 from __future__ import annotations
 
 from copy import deepcopy
-import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
-from typing import Any, cast
 import uuid
 
+from deeptutor.access.account import get_current_user
 from deeptutor.knowledge.kb_types import MARGINNOTE4_KB_TYPE, is_connected_kb
-from deeptutor.multi_user.context import get_current_user
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.path_service import get_path_service
 from deeptutor.services.rag.factory import has_ready_provider_index
@@ -56,11 +55,9 @@ def _root(workspace_id: str) -> tuple[Path, bool]:
 
 
 def _shared_grants(name: str) -> list[str]:
-    from deeptutor.services.auth import AUTH_ENABLED
-
-    if not AUTH_ENABLED or not get_current_user().is_admin:
+    if not get_current_user().is_admin:
         return []
-    from deeptutor.multi_user.grants import load_grant
+    from deeptutor.access.grants import load_grant
     from deeptutor.multi_user.identity import list_user_info
 
     return [
@@ -225,104 +222,6 @@ def _copy_kb(source: Path, destination: Path) -> None:
             (destination / candidate.relative_to(source)).mkdir(parents=True, exist_ok=True)
 
 
-def _parse_cache_root(workspace_id: str) -> Path:
-    with workspace_context(workspace_id):
-        return get_path_service().get_parse_cache_root()
-
-
-def _rebase_llamaindex_paths(
-    stage: Path, source: Path, target: Path, source_cache_root: Path
-) -> None:
-    """Rebase persisted citations and keep indexed parse-cache images with the KB.
-
-    FAISS vector files are binary and contain no paths. LlamaIndex stores node
-    paths in docstore JSON and, for older simple indexes, vector-store JSON.
-    BM25 sidecars can contain serialized nodes, so discard them; retrieval
-    rebuilds BM25 from the corrected docstore when needed.
-    """
-    copied_images: dict[str, str] = {}
-    source_prefix = str(source) + os.sep
-    cache_root = source_cache_root.resolve()
-
-    def rewrite_path(value: str, key: str) -> str:
-        if value.startswith(source_prefix):
-            relative = Path(value).relative_to(source)
-            if not (stage / relative).is_file():
-                raise WorkspaceError(f"Indexed source is missing: {relative}")
-            return str(target / relative)
-        if key != "image_path" or not Path(value).is_absolute():
-            return value
-        if value in copied_images:
-            return copied_images[value]
-        image = Path(value)
-        try:
-            resolved = image.resolve(strict=True)
-            relative = resolved.relative_to(cache_root)
-        except (OSError, ValueError) as exc:
-            raise WorkspaceError(
-                "An indexed image is outside the movable knowledge base and parse cache."
-            ) from exc
-        path_parts = [image, *list(image.parents)[: len(image.parts) - len(cache_root.parts)]]
-        if (
-            resolved != image
-            or not image.is_file()
-            or any(part.is_symlink() for part in path_parts)
-        ):
-            raise WorkspaceError("An indexed image cannot be copied safely.")
-        digest = hashlib.sha256(value.encode("utf-8")).hexdigest()
-        asset = Path(".index_assets") / digest / image.name
-        _snapshot(image, stage / asset.parent)
-        copied_images[value] = str(target / asset)
-        return copied_images[value]
-
-    def rewrite(value: object, key: str = "") -> tuple[object, bool]:
-        if isinstance(value, dict):
-            changed = False
-            result = {}
-            for child_key, child_value in value.items():
-                result[child_key], child_changed = rewrite(child_value, child_key)
-                changed |= child_changed
-            return result, changed
-        if isinstance(value, list):
-            children = [rewrite(child) for child in value]
-            return [child for child, _ in children], any(changed for _, changed in children)
-        if isinstance(value, str):
-            if value.startswith(source_prefix) or key == "image_path":
-                updated = rewrite_path(value, key)
-                return updated, updated != value
-            # Some LlamaIndex stores embed node objects as serialized JSON.
-            if key == "__data__" and value.startswith("{") and source_prefix in value:
-                parsed = json.loads(value)
-                rebased_data, changed = rewrite(parsed)
-                if changed:
-                    return json.dumps(rebased_data, ensure_ascii=False), True
-        return value, False
-
-    for docstore in list(stage.rglob("docstore.json")):
-        relative = docstore.relative_to(stage)
-        if relative.parts[0] != "llamaindex_storage" and not (
-            relative.parts[0].startswith("version-") or relative.parts[0] == "index_versions"
-        ):
-            continue
-        storage = docstore.parent
-        if not (storage / "index_store.json").is_file():
-            continue
-        for path in (docstore, *storage.glob("*vector_store.json")):
-            # The FAISS store keeps binary bytes under a .json filename.
-            if path != docstore:
-                with path.open("rb") as handle:
-                    if handle.read(1) != b"{":
-                        continue
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-                updated, changed = rewrite(payload)
-            except (ValueError, UnicodeError) as exc:
-                raise WorkspaceError(f"Cannot rebase LlamaIndex paths in {path.name}.") from exc
-            if changed:
-                atomic_write_json(path, cast(dict[str, Any], updated))
-        shutil.rmtree(storage / "bm25_retriever", ignore_errors=True)
-
-
 def move_kb(source_id: str, target_workspace_id: str) -> dict:
     """Publish one verified KB copy and preserve qualified saved references."""
     with data_activity(exclusive=True):
@@ -368,13 +267,6 @@ def move_kb(source_id: str, target_workspace_id: str) -> dict:
                 _copy_kb(source_path, stage)
                 entry = source_before["knowledge_bases"][name]
                 provider = entry.get("rag_provider")
-                if provider in {None, "", "llamaindex"}:
-                    _rebase_llamaindex_paths(
-                        stage,
-                        source_path,
-                        target_path,
-                        _parse_cache_root(plan["source_workspace_id"]),
-                    )
                 if (
                     not is_connected_kb(entry)
                     and has_ready_provider_index(source_path, provider)

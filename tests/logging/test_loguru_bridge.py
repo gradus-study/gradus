@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 import logging
 
 import pytest
@@ -6,7 +7,9 @@ from deeptutor.logging import bind_log_context, capture_process_logs
 from deeptutor.logging.loguru_bridge import install_loguru_bridge
 
 
-def test_loguru_bridge_forwards_to_stdlib_process_capture():
+def test_loguru_bridge_forwards_to_stdlib_process_capture(caplog):
+    # The root level otherwise depends on which tests ran first in this worker.
+    caplog.set_level(logging.DEBUG)
     loguru = pytest.importorskip("loguru")
     events = []
 

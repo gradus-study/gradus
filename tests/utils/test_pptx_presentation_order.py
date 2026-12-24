@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """OOXML fallback order must agree with the actual presentation slide list."""
 
 import io
@@ -6,7 +7,12 @@ import zipfile
 from pptx import Presentation
 import pytest
 
-from deeptutor.utils.document_extractor import _extract_pptx_ooxml
+from deeptutor.utils import document_extractor
+from deeptutor.utils.document_extractor import (
+    EmptyDocumentError,
+    _pptx_slides_ooxml,
+    extract_native_pages,
+)
 from deeptutor.utils.document_images import _extract_pptx_rich_ooxml
 
 
@@ -44,10 +50,7 @@ def test_rich_fallback_uses_presentation_order_not_part_names(orphan: bool) -> N
 def test_text_fallback_uses_presentation_order_not_part_names(orphan: bool) -> None:
     data = _reordered_deck(orphan=orphan)
     expected = [slide.shapes.title.text for slide in Presentation(io.BytesIO(data)).slides]
-    text = _extract_pptx_ooxml(data, "reordered.pptx")
-    assert text == "\n\n".join(
-        f"--- Slide {index} ---\n{title}" for index, title in enumerate(expected, 1)
-    )
+    assert _pptx_slides_ooxml(data, "reordered.pptx") == expected
 
 
 @pytest.mark.parametrize("malformed", [False, True])
@@ -79,7 +82,7 @@ def test_empty_presentation_does_not_resurrect_an_orphan_slide() -> None:
     data = output.getvalue()
     assert len(Presentation(io.BytesIO(data)).slides) == 0
     assert _extract_pptx_rich_ooxml(data).slides == ()
-    assert _extract_pptx_ooxml(data, "empty.pptx") == ""
+    assert _pptx_slides_ooxml(data, "empty.pptx") == []
 
 
 def test_external_slide_relationships_are_not_replaced_by_unreferenced_parts() -> None:
@@ -98,4 +101,35 @@ def test_external_slide_relationships_are_not_replaced_by_unreferenced_parts() -
                     data = ElementTree.tostring(relationships)
                 target.writestr(member, data)
     assert _extract_pptx_rich_ooxml(output.getvalue()).slides == ()
-    assert _extract_pptx_ooxml(output.getvalue(), "external.pptx") == ""
+    assert _pptx_slides_ooxml(output.getvalue(), "external.pptx") == []
+
+
+def _deck(*texts: str) -> bytes:
+    presentation = Presentation()
+    for text in texts:
+        slide = presentation.slides.add_slide(presentation.slide_layouts[6])
+        if text:
+            slide.shapes.add_textbox(0, 0, 9_000_000, 900_000).text_frame.text = text
+    stream = io.BytesIO()
+    presentation.save(stream)
+    return stream.getvalue()
+
+
+@pytest.mark.parametrize("reader", ["rich", "python-pptx", "raw"])
+def test_a_page_has_the_number_of_its_slide(monkeypatch, reader: str) -> None:
+    def broken(*_args, **_kwargs):
+        raise ValueError("cannot read this deck")
+
+    if reader != "rich":
+        monkeypatch.setattr(document_extractor, "extract_pptx_rich", broken)
+        monkeypatch.setattr(
+            document_extractor, "PptxPresentation", Presentation if reader != "raw" else broken
+        )
+    # Text that looks like the separator of the plain-text form starts no page.
+    texts = ["", "Second", "", "Quoted\n--- Slide 9 ---\nstill the fourth", ""]
+    assert extract_native_pages("deck.pptx", _deck(*texts), max_bytes=10**7) == texts
+
+
+def test_a_deck_without_any_text_is_still_refused() -> None:
+    with pytest.raises(EmptyDocumentError):
+        extract_native_pages("deck.pptx", _deck("", ""), max_bytes=10**7)

@@ -1,10 +1,10 @@
+# Modified by the Gradus project, 2026.
 """Base abstractions and shared helpers for voice providers."""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
 import asyncio
-from dataclasses import dataclass
 import logging
 import re
 
@@ -24,10 +24,29 @@ logger = logging.getLogger(__name__)
 class VoiceProviderError(RuntimeError):
     """Raised when a TTS/STT provider request fails or is misconfigured."""
 
-    def __init__(self, message: str, *, public_message: str | None = None) -> None:
+    def __init__(
+        self, message: str, *, public_message: str | None = None, code: int | None = None
+    ) -> None:
         super().__init__(message)
         # Only application-authored text belongs here, never an upstream body.
         self.public_message = public_message
+        # The provider's own numeric result code, safe to log unlike its text.
+        self.code = code
+
+
+class VoiceSetupError(VoiceProviderError):
+    """A setting or request the adapter refuses itself, explained in its own words."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message, public_message=message)
+
+
+class VoiceSettingsError(ValueError):
+    """Speech settings that cannot work, explained in application-authored words."""
+
+    @property
+    def public_message(self) -> str:
+        return str(self)
 
 
 class VoiceProviderTimeout(VoiceProviderError):
@@ -86,21 +105,6 @@ async def synthesize_with_timeout(
         raise
 
 
-@dataclass(frozen=True, slots=True)
-class TranscriptCue:
-    """One timed span of recognised speech, relative to the clip's own start.
-
-    ``timed`` is False for providers that only return a transcript, so callers
-    can tell "this whole clip says X" apart from "these words were said at
-    01:12" instead of guessing from a zero start time.
-    """
-
-    start_seconds: float
-    end_seconds: float
-    text: str
-    timed: bool = True
-
-
 class BaseSTTAdapter(ABC):
     """Abstract speech-to-text adapter."""
 
@@ -114,25 +118,6 @@ class BaseSTTAdapter(ABC):
         content_type: str = "application/octet-stream",
     ) -> str:
         """Transcribe ``audio`` bytes to text."""
-
-    async def transcribe_cues(
-        self,
-        audio: bytes,
-        config: STTConfig,
-        *,
-        filename: str = "audio.webm",
-        content_type: str = "application/octet-stream",
-    ) -> list[TranscriptCue]:
-        """Transcribe into timed cues, when the provider can produce them.
-
-        The base implementation returns the plain transcript as one untimed
-        cue, so a provider that cannot report word timings degrades to exactly
-        today's behaviour instead of failing. Adapters that can do better
-        override this.
-        """
-        text = await self.transcribe(audio, config, filename=filename, content_type=content_type)
-        cleaned = (text or "").strip()
-        return [TranscriptCue(0.0, 0.0, cleaned, timed=False)] if cleaned else []
 
 
 def build_auth_headers(auth_style: str, api_key: str) -> dict[str, str]:
@@ -259,7 +244,6 @@ def strip_markdown_for_speech(text: str, *, max_chars: int = 0, math_speak: bool
 
 
 __all__ = [
-    "TranscriptCue",
     "VoiceProviderError",
     "VoiceProviderHTTPError",
     "VoiceProviderTimeout",

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Provider references layered over legacy profiles, preserving all model IDs.
 
 A legacy profile remains a provider source. New connections and models refer to
@@ -54,8 +55,6 @@ def provider_endpoint(
         "/tts/unidirectional/sse",
         "/tts/unidirectional",
         "/auc/bigmodel/recognize/flash",
-        "/images/generations",
-        "/videos/generations",
         "/chat/completions",
         "/responses",
         "/messages",
@@ -84,10 +83,8 @@ def _source_default_url(source: dict, service: str | None) -> str:
     """Recognize registry defaults before translating across native protocols."""
     from deeptutor.services.config.provider_runtime import (
         EMBEDDING_PROVIDERS,
-        IMAGEGEN_PROVIDERS,
         STT_PROVIDERS,
         TTS_PROVIDERS,
-        VIDEOGEN_PROVIDERS,
     )
     from deeptutor.services.provider_registry import (
         api_format_for_provider,
@@ -110,8 +107,6 @@ def _source_default_url(source: dict, service: str | None) -> str:
             "embedding": EMBEDDING_PROVIDERS,
             "tts": TTS_PROVIDERS,
             "stt": STT_PROVIDERS,
-            "imagegen": IMAGEGEN_PROVIDERS,
-            "videogen": VIDEOGEN_PROVIDERS,
         }
         spec = tables.get(service, {}).get(binding)
     return getattr(spec, "default_api_base", "") or ""

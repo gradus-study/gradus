@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Typed runtime adapters for managed plugin worker packages."""
 
 from __future__ import annotations
@@ -49,7 +50,7 @@ class PluginRuntimeError(RuntimeError):
 
 
 _WORKER_MODULE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
-_PERMISSION_KEYS = {"reading", "learning_events", "network", "models", "storage", "ui"}
+_PERMISSION_KEYS = {"learning_events", "network", "models", "storage", "ui"}
 _HTTP_STATUS_VALUES = frozenset({200, 201, 202, 204, 400, 404, 409, 422, 500})
 _HTTP_HEADER_VALUES = re.compile(r"^(?:no-store|no-cache|max-age=[0-9]{1,8})$")
 
@@ -559,7 +560,6 @@ _GROUP_TYPES = {
     "deeptutor.extensions": {"capability", "loop_capability"},
     "deeptutor.plugins": {"capability", "tool"},
     "deeptutor.loop_capabilities": {"loop_capability"},
-    "deeptutor.reading_extensions": {"reading_extension"},
 }
 
 

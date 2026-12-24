@@ -1,10 +1,5 @@
-"""API surface tests for /api/capabilities/registered.
-
-The endpoint exists so a page can ask whether the capability it is about to
-send actually exists here (#963): Whisper ships its pages in this repository
-but its ``whisper_visitor`` / ``whisper_trainee`` capability comes from an
-out-of-tree plugin, and a stock install used to offer the room anyway.
-"""
+# Modified by the Gradus project, 2026.
+"""API surface tests for /api/capabilities/registered."""
 
 from __future__ import annotations
 
@@ -49,20 +44,6 @@ def test_registered_lists_the_builtin_capabilities(client) -> None:
     assert all(item["available"] is True for item in descriptors)
 
 
-def test_a_stock_install_reports_whisper_missing(client) -> None:
-    """#963: without the psych-academy plugin the seats are not startable.
-
-    The page gates its entry on exactly this answer, so if Whisper ever moves
-    in-tree this test failing is the signal to drop the gate — not to loosen
-    the assertion.
-    """
-    descriptors = client.get("/api/capabilities/registered").json()["capabilities"]
-    names = [item["id"] for item in descriptors]
-
-    assert "whisper_visitor" not in names
-    assert "whisper_trainee" not in names
-
-
 def test_plugin_capabilities_are_reported(client, monkeypatch) -> None:
     """A registered plugin capability is visible, which is what un-gates a page."""
     from deeptutor.runtime.registry import capability_registry as registry_module
@@ -75,9 +56,9 @@ def test_plugin_capabilities_are_reported(client, monkeypatch) -> None:
         lambda: [
             *original(),
             {
-                "name": "whisper_visitor",
+                "name": "example_capability",
                 "kind": "turn",
-                "description": "Practice room",
+                "description": "Example capability",
                 "request_schema": {"type": "object"},
             },
         ],
@@ -86,6 +67,6 @@ def test_plugin_capabilities_are_reported(client, monkeypatch) -> None:
     descriptors = client.get("/api/capabilities/registered").json()["capabilities"]
     names = [item["id"] for item in descriptors]
 
-    assert "whisper_visitor" in names
-    descriptor = next(item for item in descriptors if item["id"] == "whisper_visitor")
+    assert "example_capability" in names
+    descriptor = next(item for item in descriptors if item["id"] == "example_capability")
     assert descriptor["config_schema"] == {"type": "object"}

@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 PathService - centralized runtime storage layout for ``data/user``.
 
@@ -10,56 +11,38 @@ data/user/
 ├── logs/
 ├── settings/
 └── workspace/
-    ├── memory/
     ├── notebook/
     ├── co-writer/
-    ├── book/
     └── chat/
         ├── chat/
-        ├── deep_solve/
-        ├── deep_question/
         ├── deep_research/
-        ├── math_animator/
         └── _detached_exec/
 """
 
 from pathlib import Path
-import shutil
 from typing import Literal, cast
 
 from deeptutor.runtime.home import PACKAGE_ROOT, get_runtime_data_root
-from deeptutor.utils.secret_files import ensure_private_directory, write_secret_text
+from deeptutor.utils.secret_files import ensure_private_directory
 
 AgentModule = Literal[
-    "solve",
     "chat",
-    "question",
     "research",
     "co-writer",
     "exec_workspace",
     "logs",
-    "math_animator",
-    "video_lesson",
 ]
 
 ChatWorkspaceFeature = Literal[
     "chat",
-    "deep_solve",
-    "deep_question",
     "deep_research",
-    "math_animator",
-    "video_lesson",
     "_detached_exec",
 ]
 
 WorkspaceFeature = Literal[
-    "memory",
     "notebook",
     "co-writer",
     "chat",
-    "book",
-    "reading",
-    "timed_media",
 ]
 
 
@@ -74,12 +57,8 @@ class PathService:
     _instance: "PathService | None" = None
 
     _AGENT_TO_WORKSPACE: dict[str, tuple[str, str | None]] = {
-        "solve": ("chat", "deep_solve"),
         "chat": ("chat", "chat"),
-        "question": ("chat", "deep_question"),
         "research": ("chat", "deep_research"),
-        "math_animator": ("chat", "math_animator"),
-        "video_lesson": ("chat", "video_lesson"),
         "co-writer": ("co-writer", None),
         "exec_workspace": ("chat", "_detached_exec"),
     }
@@ -134,8 +113,16 @@ class PathService:
         """
         return self._workspace_root / "parse_cache"
 
+    def get_book_meta_lookup_db(self) -> Path:
+        """Persistent ISBN/DOI lookup cache, one sqlite file per workspace."""
+        return self._workspace_root / "book_meta_lookup.sqlite"
+
     def get_chat_history_db(self) -> Path:
         return self._user_data_dir / "chat_history.db"
+
+    def get_application_sessions_db(self) -> Path:
+        """Account session state; callers must use the deployment's admin path service."""
+        return self._workspace_root / "system" / "account" / "sessions.db"
 
     def get_public_outputs_root(self) -> Path:
         return self._user_data_dir
@@ -170,58 +157,24 @@ class PathService:
             return None
 
         parts = relative.parts
-        if parts[:3] == ("workspace", "co-writer", "audio"):
-            return candidate
-
         # Content-workspace runtimes write chat outputs beneath their selected
         # workspace. Partner execution scopes therefore materialize the legacy
         # chat shapes as ``workspace/outputs/chat/<session>/<turn>/<kind>/...``.
         if (
             len(parts) >= 6
             and parts[:3] == ("workspace", "outputs", "chat")
-            and parts[5] in {"exec", "media", "cli"}
-        ):
-            return candidate
-
-        if (
-            len(parts) >= 5
-            and parts[:3] == ("workspace", "chat", "deep_solve")
-            and "artifacts" in parts[4:]
-        ):
-            return candidate
-
-        if (
-            len(parts) >= 5
-            and parts[:3] == ("workspace", "chat", "math_animator")
-            and "artifacts" in parts[4:]
-        ):
-            return candidate
-
-        # Video lessons publish only their self-contained player page; the
-        # lesson source and build workspace beside it stay private.
-        if (
-            len(parts) == 6
-            and parts[:3] == ("workspace", "chat", "video_lesson")
-            and parts[4] == "artifacts"
-            and parts[5] == "lesson.html"
+            and parts[5] in {"exec", "media"}
         ):
             return candidate
 
         if len(parts) >= 5 and parts[:2] == ("workspace", "chat") and "code_runs" in parts[3:]:
             return candidate
 
-        # Generated media (imagegen / videogen tools write under <task>/media/).
+        # Media artifacts use the task media directory.
         if len(parts) >= 5 and parts[:2] == ("workspace", "chat") and "media" in parts[3:]:
             return candidate
 
         if len(parts) >= 5 and parts[:3] == ("workspace", "chat", "chat") and parts[4] == "exec":
-            return candidate
-
-        # Files a CLI app produced. One directory per turn shared by every app,
-        # not one per app, so a model can render with one and post-process with
-        # another. Listed explicitly rather than folded into the ``exec`` branch:
-        # what is publicly linkable is worth being able to read off this function.
-        if len(parts) >= 5 and parts[:3] == ("workspace", "chat", "chat") and parts[4] == "cli":
             return candidate
 
         if len(parts) >= 4 and parts[:3] == ("workspace", "chat", "_detached_exec"):
@@ -273,15 +226,11 @@ class PathService:
     def _resolve_feature_root(self, feature: str) -> Path:
         if feature in {
             "chat",
-            "deep_solve",
-            "deep_question",
             "deep_research",
-            "math_animator",
-            "video_lesson",
             "_detached_exec",
         }:
             return self.get_chat_feature_dir(cast(ChatWorkspaceFeature, feature))
-        if feature in {"memory", "notebook", "co-writer", "book"}:
+        if feature in {"notebook", "co-writer"}:
             return self.get_workspace_feature_dir(cast(WorkspaceFeature, feature))
         raise ValueError(f"Unknown workspace feature: {feature}")
 
@@ -310,85 +259,11 @@ class PathService:
     def get_notebook_index_file(self) -> Path:
         return self.get_notebook_dir() / "notebooks_index.json"
 
-    def get_memory_dir(self) -> Path:
-        return self.workspace_root / "memory"
-
-    def get_learning_journal_dir(self) -> Path:
-        """Soft multi-session learning journal (#740); workspace data, unlike memory."""
-        return self.workspace_root / "learning_journal"
-
-    def get_learning_journal_file(self) -> Path:
-        return self.get_learning_journal_dir() / "journal.json"
-
-    def migrate_legacy_memory_markdown(self) -> bool:
-        """Move the old workspace memory files into the canonical memory root once.
-
-        Older versions stored loose Markdown files in
-        ``data/user/workspace/memory``.  Keeping this migration out of the path
-        getter is important: a read-only path lookup must never recreate files
-        that the v1-to-v2 migration has already archived.
-        """
-        new_dir = self.get_memory_dir()
-        old_dir = self.get_workspace_feature_dir("memory")
-        default_root = (self.project_root / "data").resolve()
-        marker = old_dir / ".migrated-to-data-memory-v2"
-        if self.workspace_root != default_root or marker.exists() or not old_dir.exists():
-            return False
-
-        legacy_files = sorted(
-            path for path in old_dir.iterdir() if path.is_file() and path.suffix == ".md"
-        )
-        if not legacy_files:
-            return False
-
-        ensure_private_directory(new_dir)
-        conflict_dir = new_dir / "backup" / "legacy-workspace"
-        for source in legacy_files:
-            target = new_dir / source.name
-            if not target.exists():
-                shutil.move(str(source), str(target))
-                continue
-            if source.read_bytes() == target.read_bytes():
-                source.unlink()
-                continue
-
-            ensure_private_directory(conflict_dir)
-            conflict = conflict_dir / source.name
-            counter = 1
-            while conflict.exists() and conflict.read_bytes() != source.read_bytes():
-                conflict = conflict_dir / f"{source.stem}-{counter}{source.suffix}"
-                counter += 1
-            if conflict.exists():
-                source.unlink()
-            else:
-                shutil.move(str(source), str(conflict))
-
-        write_secret_text(
-            marker,
-            "Legacy workspace memory was migrated to data/memory.\n",
-        )
-        return True
-
-    def get_solve_dir(self) -> Path:
-        return self.get_chat_feature_dir("deep_solve")
-
-    def get_solve_session_file(self) -> Path:
-        return self.get_session_file("solve")
-
-    def get_solve_task_dir(self, task_id: str) -> Path:
-        return self.get_task_dir("solve", task_id)
-
     def get_chat_dir(self) -> Path:
         return self.get_chat_feature_dir("chat")
 
     def get_chat_session_file(self) -> Path:
         return self.get_session_file("chat")
-
-    def get_question_dir(self) -> Path:
-        return self.get_chat_feature_dir("deep_question")
-
-    def get_question_batch_dir(self, batch_id: str) -> Path:
-        return self.get_task_dir("question", batch_id)
 
     def get_research_dir(self) -> Path:
         return self.get_chat_feature_dir("deep_research")
@@ -398,15 +273,6 @@ class PathService:
 
     def get_co_writer_dir(self) -> Path:
         return self.get_workspace_feature_dir("co-writer")
-
-    def get_co_writer_history_file(self) -> Path:
-        return self.get_co_writer_dir() / "history.json"
-
-    def get_co_writer_tool_calls_dir(self) -> Path:
-        return self.get_co_writer_dir() / "tool_calls"
-
-    def get_co_writer_audio_dir(self) -> Path:
-        return self.get_co_writer_dir() / "audio"
 
     def get_co_writer_docs_dir(self) -> Path:
         """Root directory holding co-writer documents (one sub-directory per doc)."""
@@ -418,50 +284,6 @@ class PathService:
 
     def get_co_writer_doc_manifest(self, doc_id: str) -> Path:
         return self.get_co_writer_doc_root(doc_id) / "manifest.json"
-
-    # ── Book Engine paths ────────────────────────────────────────────────
-
-    def get_book_dir(self) -> Path:
-        """Root directory holding all books (one sub-directory per book)."""
-        return self.get_workspace_feature_dir("book")
-
-    def get_book_root(self, book_id: str) -> Path:
-        """Per-book root directory."""
-        return self.get_book_dir() / f"book_{book_id}"
-
-    def get_book_manifest_file(self, book_id: str) -> Path:
-        return self.get_book_root(book_id) / "manifest.json"
-
-    def get_book_spine_file(self, book_id: str) -> Path:
-        return self.get_book_root(book_id) / "spine.json"
-
-    def get_book_progress_file(self, book_id: str) -> Path:
-        return self.get_book_root(book_id) / "progress.json"
-
-    def get_book_inputs_file(self, book_id: str) -> Path:
-        return self.get_book_root(book_id) / "inputs.json"
-
-    def get_book_log_file(self, book_id: str) -> Path:
-        return self.get_book_root(book_id) / "log.md"
-
-    def get_book_pages_dir(self, book_id: str) -> Path:
-        return self.get_book_root(book_id) / "pages"
-
-    def get_book_page_file(self, book_id: str, page_id: str) -> Path:
-        return self.get_book_pages_dir(book_id) / f"{page_id}.json"
-
-    def get_book_learning_captures_file(self, book_id: str) -> Path:
-        return self.get_book_root(book_id) / "learning_captures.json"
-
-    def get_book_assets_dir(self, book_id: str) -> Path:
-        return self.get_book_root(book_id) / "assets"
-
-    def ensure_book_root(self, book_id: str) -> Path:
-        root = self.get_book_root(book_id)
-        root.mkdir(parents=True, exist_ok=True)
-        (root / "pages").mkdir(parents=True, exist_ok=True)
-        (root / "assets").mkdir(parents=True, exist_ok=True)
-        return root
 
     def get_exec_workspace_dir(self) -> Path:
         return self.get_chat_feature_dir("_detached_exec")
@@ -488,11 +310,6 @@ class PathService:
         path.mkdir(parents=True, exist_ok=True)
         return path
 
-    def ensure_memory_dir(self) -> Path:
-        self.migrate_legacy_memory_markdown()
-        path = self.get_memory_dir()
-        return ensure_private_directory(path)
-
     def ensure_settings_dir(self) -> Path:
         path = self.get_settings_dir()
         return ensure_private_directory(path)
@@ -505,26 +322,19 @@ class PathService:
         self.ensure_settings_dir()
         self.ensure_runtime_state_dir()
         self.ensure_workspace_dir()
-        self.ensure_memory_dir()
         self.ensure_notebook_dir()
         ensure_private_directory(self.get_logs_dir())
-        for workspace_feature in cast(tuple[WorkspaceFeature, ...], ("co-writer", "book")):
+        for workspace_feature in cast(tuple[WorkspaceFeature, ...], ("co-writer",)):
             self.get_workspace_feature_dir(workspace_feature).mkdir(parents=True, exist_ok=True)
         for chat_feature in cast(
             tuple[ChatWorkspaceFeature, ...],
             (
                 "chat",
-                "deep_solve",
-                "deep_question",
                 "deep_research",
-                "math_animator",
-                "video_lesson",
                 "_detached_exec",
             ),
         ):
             self.get_chat_feature_dir(chat_feature).mkdir(parents=True, exist_ok=True)
-        self.get_co_writer_tool_calls_dir().mkdir(parents=True, exist_ok=True)
-        self.get_co_writer_audio_dir().mkdir(parents=True, exist_ok=True)
         self.get_research_reports_dir().mkdir(parents=True, exist_ok=True)
 
 

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import json
@@ -6,6 +7,8 @@ from pathlib import Path
 import time
 
 import pytest
+
+pytestmark = pytest.mark.no_account
 
 from deeptutor.services import file_io
 from deeptutor.services.file_io import atomic_write_json, atomic_write_text
@@ -171,3 +174,87 @@ def test_read_text_retries_transient_permission_error_then_gives_up(
 def test_read_text_does_not_retry_missing_file(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         file_io.read_text(tmp_path / "missing.json")
+
+
+def test_durable_write_raises_fsync_failure_and_syncs_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "kb_config.json"
+    synced: list[bool] = []
+    real_fsync = file_io.os.fsync
+
+    def record(fd: int) -> None:
+        synced.append(file_io.os.path.isdir(f"/proc/self/fd/{fd}"))
+        real_fsync(fd)
+
+    monkeypatch.setattr(file_io.os, "fsync", record)
+    atomic_write_json(path, {"value": 1}, durable=True)
+    assert json.loads(path.read_text(encoding="utf-8")) == {"value": 1}
+    assert synced == [False, True]
+
+    monkeypatch.setattr(file_io.os, "fsync", _failing_fsync)
+    with pytest.raises(OSError, match="simulated disk failure"):
+        atomic_write_json(path, {"value": 2}, durable=True)
+    assert [p.name for p in tmp_path.iterdir()] == ["kb_config.json"]
+
+
+def test_shared_path_lock_reenters_in_thread_and_excludes_other_threads(tmp_path: Path) -> None:
+    import threading
+
+    path = tmp_path / "kb_config.json"
+    entered = threading.Event()
+
+    def other_thread() -> None:
+        with file_io.shared_path_lock(path):
+            entered.set()
+
+    thread = threading.Thread(target=other_thread)
+    with file_io.shared_path_lock(path):
+        # Nested use in the same thread re-enters instead of self-deadlocking.
+        with file_io.shared_path_lock(tmp_path / "." / "kb_config.json"):
+            thread.start()
+            assert not entered.wait(0.2)
+    thread.join(5)
+    assert entered.is_set()
+
+
+def test_locks_and_catalog_writers_work_without_fcntl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows has no fcntl: fall back to msvcrt, or to in-process exclusion only."""
+    import sys
+    import threading
+    from types import SimpleNamespace
+
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+    from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
+
+    monkeypatch.setitem(sys.modules, "fcntl", None)
+    calls: list[int] = []
+    fake = SimpleNamespace(LK_LOCK=1, LK_UNLCK=0, locking=lambda fd, mode, size: calls.append(mode))
+    monkeypatch.setitem(sys.modules, "msvcrt", fake)
+    with file_io.PathLock(tmp_path / "a.json").locked():
+        assert calls == [1]
+    assert calls == [1, 0]
+
+    monkeypatch.setitem(sys.modules, "msvcrt", None)
+    path = tmp_path / "kb_config.json"
+    entered = threading.Event()
+
+    def other_thread() -> None:
+        with file_io.shared_path_lock(path):
+            entered.set()
+
+    thread = threading.Thread(target=other_thread)
+    with file_io.shared_path_lock(path):
+        thread.start()
+        assert not entered.wait(0.2)
+    thread.join(5)
+    assert entered.is_set()
+
+    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
+    manager.update_kb_status(name="kb1", status="ready")
+    KnowledgeBaseConfigService(path).set_kb_config("kb1", {"visible_to_students": False})
+    saved = json.loads(path.read_text(encoding="utf-8"))["knowledge_bases"]["kb1"]
+    assert saved["status"] == "ready"
+    assert saved["visible_to_students"] is False

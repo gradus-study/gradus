@@ -1,4 +1,5 @@
-"""Cancellation cleans up a real render subprocess without requiring Manim."""
+# Modified by the Gradus project, 2026.
+"""Cancellation cleans up a real render subprocess."""
 
 import asyncio
 import subprocess
@@ -46,33 +47,3 @@ def test_windows_cleanup_targets_the_entire_owned_tree(monkeypatch, returncode):
     process.kill_process_tree(12345)
     assert calls[0][0] == ["taskkill", "/PID", "12345", "/T", "/F"]
     assert calls[0][1]["timeout"] == 10
-
-
-@pytest.mark.asyncio
-async def test_cancel_reaps_render_process(tmp_path, monkeypatch):
-    from deeptutor.agents.math_animator import renderer
-
-    real_popen = subprocess.Popen
-    processes = []
-
-    def spawn(_argv, **kwargs):
-        process = real_popen([sys.executable, "-c", "import time; time.sleep(60)"], **kwargs)
-        processes.append(process)
-        return process
-
-    monkeypatch.setattr(renderer.subprocess, "Popen", spawn)
-    service = renderer.ManimRenderService("cancel", output_dir=tmp_path, workspace_root=tmp_path)
-    source = tmp_path / "scene.py"
-    source.write_text("class Fixture(Scene): pass")
-    task = asyncio.create_task(
-        service._run_manim(
-            code_path=source, scene_name="Fixture", quality="low", save_last_frame=False
-        )
-    )
-    async with asyncio.timeout(3):
-        while not processes:
-            await asyncio.sleep(0.01)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(task, 3)
-    assert processes[0].poll() is not None

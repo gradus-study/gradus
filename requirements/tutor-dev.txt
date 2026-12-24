@@ -1,0 +1,4 @@
+# Test tools for the tutor service; its tests run offline against the stubs in tutor/tests/stubs.
+-r tutor.txt
+pytest==9.2.0
+pytest-xdist==3.9.0

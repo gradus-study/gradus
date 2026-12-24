@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Round values and provider-message replay shared by scheduler adapters.
 
 These helpers do not execute rounds, invoke tools, or emit stream events.
@@ -10,6 +11,8 @@ from typing import Any
 
 from deeptutor.services.llm import finish_was_truncated as _finish_was_truncated
 from deeptutor.services.session.provider_response_state import normalize_provider_response_state
+
+from .citation_numbers import TurnCitationLedger
 
 
 def _reasoning_budget_exhausted(result: "LLMCallResult", max_tokens: int) -> bool:
@@ -54,6 +57,7 @@ class AgentLoopState:
     tool_steps: int = 0
     reasoning_budget_recoveries: int = 0
     sources: list[dict[str, Any]] = field(default_factory=list)
+    citations: TurnCitationLedger | None = None
 
 
 @dataclass(slots=True)

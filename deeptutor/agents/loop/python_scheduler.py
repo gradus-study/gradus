@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Reference scheduler for installs without Node; effects live in loop_host.
 
 Keep this small control flow aligned with packages/chat-engine/src/core/run-loop.ts.
@@ -10,6 +11,7 @@ from typing import Any
 
 from deeptutor.core.capability_protocol import CapabilityPrerequisiteError
 from deeptutor.services.llm import LLMProviderTransportError
+from deeptutor.services.public_errors import error_text
 
 
 async def run_loop(host: Any, config: dict[str, int]) -> dict[str, int]:
@@ -59,7 +61,8 @@ async def run_loop(host: Any, config: dict[str, int]) -> dict[str, int]:
                 or (isinstance(exc, LLMProviderTransportError) and exc.partial_response)
             ):
                 raise
-            return await force_finish("error", str(exc))
+            # The reader gets the kind of failure; the text may be a provider's reply.
+            return await force_finish("error", error_text(exc, language=host.pipeline.language))
         state["rounds"] += 1
         state["settlement_rounds" if settling else "exploration_rounds"] += 1
         if result.get("recoveryRejected"):

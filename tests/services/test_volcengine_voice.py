@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Native wire contracts: auth, resource selection, streaming termination and ASR."""
 
 import base64
@@ -105,7 +106,7 @@ async def test_tts_rejects_partial_failed_empty_and_malformed_streams(monkeypatc
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("app_id", ["", "legacy"])
-async def test_stt_base64_upload_and_timestamps(monkeypatch, app_id):
+async def test_stt_base64_upload(monkeypatch, app_id):
     audio = pcm_to_wav(b"\x00\x00" * 160, 16000)
 
     def handle(request):
@@ -119,14 +120,13 @@ async def test_stt_base64_upload_and_timestamps(monkeypatch, app_id):
         body = json.loads(request.content)
         assert base64.b64decode(body["audio"]["data"]) == audio
         assert body["audio"]["language"] == "ja-JP"
-        assert body["request"] == {"model_name": "bigmodel", "show_utterances": True}
+        assert body["request"] == {"model_name": "bigmodel", "show_utterances": False}
         return httpx.Response(
             200,
             headers={"X-Api-Status-Code": "20000000"},
             json={
                 "result": {
                     "text": "Hello",
-                    "utterances": [{"start_time": 120, "end_time": 1200, "text": "Hello"}],
                 }
             },
         )
@@ -139,8 +139,7 @@ async def test_stt_base64_upload_and_timestamps(monkeypatch, app_id):
         language="ja-JP",
         base_url="https://openspeech.bytedance.com/api/v3",
     )
-    cues = await VolcengineSTTAdapter().transcribe_cues(audio, config)
-    assert (cues[0].start_seconds, cues[0].end_seconds, cues[0].text) == (0.12, 1.2, "Hello")
+    assert await VolcengineSTTAdapter().transcribe(audio, config) == "Hello"
 
 
 @pytest.mark.asyncio

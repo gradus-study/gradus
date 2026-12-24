@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Commit one configuration change, or refuse to.
 
 The order of the steps below is the whole point of this module, and it is
@@ -24,6 +25,7 @@ extra machinery: the model reverts by applying the row again with
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import logging
 from typing import Any
 
 from deeptutor.capabilities.setup.access import can_write
@@ -32,6 +34,10 @@ from deeptutor.services.config.settings_spec import (
     SettingSpec,
     get_setting_spec,
 )
+from deeptutor.services.i18n import t
+from deeptutor.services.public_errors import new_reference
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -149,6 +155,15 @@ def _choice_error(spec: SettingSpec, value: str) -> str | None:
     return None
 
 
+def _save_failure(key: str, exc: Exception) -> str:
+    """What the outcome says, which the learner also sees."""
+    reference = new_reference()
+    logger.warning(
+        "Setting %s was not saved: %s (reference %s)", key, type(exc).__name__, reference
+    )
+    return t("tool.setting_failed", reference=reference)
+
+
 async def apply_setting(key: str, value: str) -> ApplyOutcome:
     """Validate, probe and commit ``value`` for the row named ``key``."""
     spec = get_setting_spec(key)
@@ -223,7 +238,7 @@ async def apply_setting(key: str, value: str) -> ApplyOutcome:
             label=spec.label,
             effect=spec.effect,
             probe=probe_result,
-            error=f"Could not save the change: {exc}",
+            error=_save_failure(spec.key, exc),
         )
     side_effects = _diff_neighbours(neighbours_before, _neighbour_values(spec))
 

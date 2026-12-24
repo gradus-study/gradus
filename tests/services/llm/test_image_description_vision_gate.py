@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """The image-description gate and the model picker must reach the same verdict.
 
 Both read the same catalog, so a model the picker offers has to be savable and a
@@ -95,15 +96,15 @@ def test_declared_capability_beats_the_provider_table(tmp_path: Path, monkeypatc
         resolve_image_description_config(SELECTION)
 
 
-def test_validated_selection_accepts_images_despite_the_detected_binding(
+def test_validated_selection_accepts_images_with_the_explicit_binding(
     tmp_path: Path, monkeypatch
 ) -> None:
     service = _service(tmp_path, [{"id": "m", "model": "llama3.2-vision"}])
     _patch_catalog(monkeypatch, service)
 
     config = resolve_image_description_config(SELECTION)
-    # The gateway URL makes the runtime detect ollama although ``openai`` was declared.
-    assert config.binding == "ollama"
+    # An explicit provider is kept even when the URL points at a local server.
+    assert config.binding == "openai"
     client = image_description._ImageDescriptionClient(config, configure_env=False)
     assert client.supports_multimodal_images() is True
 

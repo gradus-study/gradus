@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Real DOCX/XLSX creation through the public ``exec`` contract."""
 
 from __future__ import annotations
@@ -227,13 +228,11 @@ def test_office_skills_reuse_the_shared_workspace_contract() -> None:
         assert "python -c" not in text
 
 
-def test_docx_xlsx_dependencies_cover_pip_source_cli_and_docker() -> None:
+def test_docx_xlsx_dependencies_cover_pip_source_and_docker() -> None:
     root = Path(__file__).parents[2]
     import tomllib
 
     core = tomllib.loads((root / "pyproject.toml").read_text())["project"]
-    cli = tomllib.loads((root / "packaging/deeptutor-cli/pyproject.toml").read_text())["project"]
-    assert "dependencies" in cli["dynamic"]
 
     def requirements(path):
         lines = []
@@ -245,8 +244,7 @@ def test_docx_xlsx_dependencies_cover_pip_source_cli_and_docker() -> None:
         return "\n".join(lines).lower()
 
     for deployment, text in {
-        "core and CLI wheel": "\n".join(core["dependencies"]),
-        "source CLI": requirements(root / "requirements/cli.txt"),
+        "core wheel": "\n".join(core["dependencies"]),
         "full source and Docker": requirements(root / "requirements.txt"),
         "docker runner": (root / "Dockerfile.runner").read_text(),
     }.items():

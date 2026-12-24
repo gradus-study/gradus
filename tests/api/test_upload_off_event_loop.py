@@ -1,11 +1,11 @@
+# Modified by the Gradus project, 2026.
 """The upload path must never hold the event loop (issue #777).
 
 Batch-uploading files stalled every other request — chat WebSockets included
 — for the whole duration of the batch. Two distinct causes, both pinned here:
 
 * ``_save_uploaded_files`` is blocking end to end (a chunked write of every
-  uploaded byte, zip extraction, plus a synchronous HTTP upload per file when
-  PocketBase is on) and was called inline from an ``async def`` route.
+  uploaded byte and zip extraction) and was called inline from an ``async def`` route.
 * the follow-up work runs in a FastAPI ``BackgroundTasks`` entry declared
   ``async def``, which starlette awaits ON the event loop — only *sync*
   callables get routed to its threadpool — so the staging hash/copy and the
@@ -27,6 +27,7 @@ import pytest
 
 from deeptutor.api.routers import knowledge as knowledge_router
 from deeptutor.knowledge.add_documents import DocumentAdder
+from tests.rag_fixtures import seed_ready_fts
 
 
 def test_saving_uploads_runs_on_a_worker_thread(monkeypatch, tmp_path: Path) -> None:
@@ -98,9 +99,10 @@ def test_recording_an_indexed_file_hash_runs_on_a_worker_thread(
     (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
     (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
     (version_dir / "meta.json").write_text(
-        json.dumps({"provider": "llamaindex", "signature": "llamaindex", "version": "version-1"}),
+        json.dumps({"provider": "cheap_first", "signature": "cheap_first", "version": "version-1"}),
         encoding="utf-8",
     )
+    seed_ready_fts(version_dir)
     doc = raw_dir / "ok.txt"
     doc.write_text("hello", encoding="utf-8")
 

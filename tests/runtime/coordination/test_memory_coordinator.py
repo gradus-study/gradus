@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -17,6 +18,7 @@ async def test_session_lease_is_exclusive_and_fenced() -> None:
     assert await coordinator.acquire_turn("turn-b", "session-1", "worker-b") is None
 
     assert await coordinator.release_turn(first) is True
+    assert await coordinator.list_expired_turn_ids() == []
     second = await coordinator.acquire_turn("turn-b", "session-1", "worker-b")
     assert second is not None
     assert second.fencing_token > first.fencing_token

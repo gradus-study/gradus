@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Formatters for DeepTutor's stdlib logging pipeline."""
 
 from __future__ import annotations
@@ -34,8 +35,11 @@ class JsonlFormatter(logging.Formatter):
             "message": record.getMessage(),
             "context": getattr(record, "log_context", {}) or {},
         }
-        if record.exc_info:
-            entry["exception"] = self.formatException(record.exc_info)
+        exception = record.exc_text
+        if exception is None and record.exc_info:
+            exception = self.formatException(record.exc_info)
+        if exception:
+            entry["exception"] = exception
         return json.dumps(entry, ensure_ascii=False, default=str)
 
 
@@ -47,8 +51,9 @@ class ConsoleFormatter(logging.Formatter):
         stage = f" @{context['stage']}" if context.get("stage") else ""
         task = f" #{context['task_id']}" if context.get("task_id") else ""
         message = f"{record.levelname:<7} {record.name}{stage}{task} - {record.getMessage()}"
-        if record.exc_info:
-            # Without this the console loses the traceback that exc_info=True
-            # recorded; only the message would print, hiding the real cause.
-            message = f"{message}\n{self.formatException(record.exc_info)}"
+        exception = record.exc_text
+        if exception is None and record.exc_info:
+            exception = self.formatException(record.exc_info)
+        if exception:
+            message = f"{message}\n{exception}"
         return message

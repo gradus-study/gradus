@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Owner-private GitHub credentials; never import another application's login."""
 
 from __future__ import annotations
@@ -69,7 +70,7 @@ class GitHubCopilotStorage:
             except (OSError, ValueError) as exc:
                 raise RuntimeError(
                     "Stored GitHub Copilot credentials are invalid. "
-                    "Run: deeptutor provider login github-copilot"
+                    "Ask your Gradus administrator to configure GitHub Copilot access for this account"
                 ) from exc
 
     def save(self, token: GitHubToken) -> None:

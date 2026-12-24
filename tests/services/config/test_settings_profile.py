@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from copy import deepcopy
@@ -55,7 +56,6 @@ def _configured_service(tmp_path) -> RuntimeSettingsService:
     service.save_auth({"enabled": True, "cookie_secure": True})
     service.save_integrations(
         {
-            "pocketbase_admin_password": "secret-password",
             "turn_coordination": {
                 "backend": "redis",
                 "redis_url": "redis://redis.example.test:6379",
@@ -95,8 +95,7 @@ def test_export_is_value_free_and_preserves_safe_configuration(tmp_path) -> None
     assert profile["settings"]["system"]["backend_workers"] == 3
     assert profile["settings"]["system"]["chat_attachment_max_file_mb"] == 40
     assert profile["settings"]["auth"] == {
-        "enabled": True,
-        "token_expire_hours": 24,
+        "token_expire_hours": 720,
         "cookie_secure": True,
     }
     assert profile["settings"]["integrations"]["turn_coordination"] == {
@@ -107,21 +106,8 @@ def test_export_is_value_free_and_preserves_safe_configuration(tmp_path) -> None
         "recovery_interval_seconds": 10,
         "stream_retention_seconds": 86_400,
     }
-    assert profile["settings"]["document_parsing"]["engine"] == "tika"
-    assert profile["settings"]["document_parsing"]["engines"]["mineru"] == {
-        "mode": "cloud",
-        "model_download_source": "huggingface",
-        "model_version": "vlm",
-        "language": "auto",
-        "enable_formula": True,
-        "enable_table": True,
-        "is_ocr": False,
-        "max_pages_per_part": 180,
-        "normalize_tiny_scans": False,
-        "allow_local_model_download": False,
-    }
-    assert profile["settings"]["document_parsing"]["engines"]["tika"] == {
-        "server_url_present": True
+    assert profile["settings"]["document_parsing"] == {
+        "engine": "text_only", "engines": {"text_only": {}},
     }
     llm = profile["settings"]["catalog"]["services"]["llm"]["profiles"][0]
     assert llm["id"] == "llm-profile"

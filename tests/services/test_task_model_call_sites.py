@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Task call sites actually run inside the scope they claim to.
 
 Configuring a task model is only worth anything if the LLM call at the other
@@ -99,101 +100,6 @@ def _clear_llm_cache() -> Any:
     clear_llm_config_cache()
 
 
-def _run_starters(monkeypatch: pytest.MonkeyPatch, observed: list[str]) -> None:
-    from deeptutor.services import suggestions
-    import deeptutor.services.llm as llm
-
-    async def _complete(prompt: str, **kwargs: Any) -> str:
-        observed.append(get_llm_config().model)
-        return "[]"
-
-    monkeypatch.setattr(llm, "complete", _complete)
-
-    material = suggestions._Material(
-        profile="A learner.",
-        topics=[suggestions._Topic(surface="chat", label="Agentic RAG", days_ago=1)],
-    )
-    asyncio.run(suggestions._generate("en", material))
-
-
-def test_starter_generation_calls_the_task_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _pin(tmp_path, monkeypatch, "gpt-5-mini")
-
-    observed: list[str] = []
-    _run_starters(monkeypatch, observed)
-
-    assert observed == ["gpt-5-mini"]
-
-
-def test_starter_generation_inherits_when_unconfigured(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _pin(tmp_path, monkeypatch, None)
-
-    observed: list[str] = []
-    _run_starters(monkeypatch, observed)
-
-    assert observed == ["gpt-5"]
-
-
-def test_a_pinned_task_runs_on_its_own_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _pin(
-        tmp_path,
-        monkeypatch,
-        "gpt-5-mini",
-        overrides={
-            "chat_starters": {
-                "mode": "profiles",
-                "active_profile_id": "task-1",
-                "active_model_id": "task-second",
-            }
-        },
-    )
-
-    observed: list[str] = []
-    _run_starters(monkeypatch, observed)
-
-    assert observed == ["gpt-5-nano"]
-
-
-def test_a_pin_on_another_task_leaves_this_one_on_the_global_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _pin(
-        tmp_path,
-        monkeypatch,
-        "gpt-5-mini",
-        overrides={
-            "session_title": {
-                "mode": "profiles",
-                "active_profile_id": "task-1",
-                "active_model_id": "task-second",
-            }
-        },
-    )
-
-    observed: list[str] = []
-    _run_starters(monkeypatch, observed)
-
-    assert observed == ["gpt-5-mini"]
-
-
-def test_a_task_pinned_to_the_chat_model_ignores_the_task_model(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Opting one call *out* of the task model is a real choice, not a no-op."""
-    _pin(tmp_path, monkeypatch, "gpt-5-mini", overrides={"chat_starters": {"mode": "inherit"}})
-
-    observed: list[str] = []
-    _run_starters(monkeypatch, observed)
-
-    assert observed == ["gpt-5"]
-
-
 class _Store:
     def __init__(self) -> None:
         self.title = ""
@@ -201,7 +107,7 @@ class _Store:
     async def get_session(self, session_id: str) -> dict[str, Any]:
         return {"id": session_id, "title": "New conversation"}
 
-    async def get_messages(self, session_id: str) -> list[dict[str, Any]]:
+    async def get_messages_for_context(self, session_id: str) -> list[dict[str, Any]]:
         return [
             {"role": "user", "content": "Explain the chain rule."},
             {"role": "assistant", "content": "It composes derivatives."},

@@ -1,4 +1,5 @@
-"""The settings picker must use the same owner-private discovery as the CLI."""
+# Modified by the Gradus project, 2026.
+"""The settings picker must use owner-private provider discovery."""
 
 from __future__ import annotations
 
@@ -16,10 +17,10 @@ from deeptutor.multi_user.paths import user_context
 from deeptutor.services import github_copilot_auth as auth
 from deeptutor.services.github_copilot_storage import GitHubToken
 from deeptutor.services.llm import cloud_provider, local_provider
-from deeptutor.services.partners.scope import PARTNER_USER_PREFIX
+from tests.account_fixtures import persist_account
 
 ENDPOINT = "/api/settings/fetch-models"
-LOGIN_COMMAND = "deeptutor provider login github-copilot"
+LOGIN_COMMAND = "Ask your Gradus administrator to configure GitHub Copilot access"
 
 
 @pytest.fixture
@@ -175,24 +176,22 @@ def test_catalog_failure_is_not_silently_swallowed(client, copilot_http, monkeyp
     assert "fixture-error" not in response.text
 
 
-def test_owner_and_home_scope_are_preserved(client, copilot_http, tmp_path, monkeypatch):
+def test_verified_admins_share_owner_storage_but_home_is_preserved(
+    client, copilot_http, tmp_path, monkeypatch
+):
     _login()
-    other = CurrentUser(
-        id="u_other",
-        username="other",
-        role="admin",
-        scope=UserScope(kind="user", user_id="u_other", root=tmp_path / "other"),
+    other = persist_account(
+        CurrentUser(
+            id="u_other",
+            username="other",
+            role="admin",
+            scope=UserScope(kind="user", user_id="u_other", root=tmp_path / "other"),
+        )
     )
     with user_context(other):
         response = client.post(ENDPOINT, json={"binding": "github_copilot"})
-        assert response.status_code == 502
-        assert copilot_http.calls == []
-        auth.get_github_copilot_storage().save(
-            GitHubToken("fixture-other", 2_000_000_000_000, "other")
-        )
-        response = client.post(ENDPOINT, json={"binding": "github_copilot"})
         assert response.status_code == 200
-        assert copilot_http.calls[0].headers["Authorization"] == "token fixture-other"
+        assert copilot_http.calls[0].headers["Authorization"] == "token fixture-github"
 
     copilot_http.calls.clear()
     assert client.post(ENDPOINT, json={"binding": "github_copilot"}).status_code == 200
@@ -204,13 +203,15 @@ def test_owner_and_home_scope_are_preserved(client, copilot_http, tmp_path, monk
     assert copilot_http.calls == []
 
 
-@pytest.mark.parametrize("user_id", ["u_reader", f"{PARTNER_USER_PREFIX}ada"])
+@pytest.mark.parametrize("user_id", ["u_reader"])
 def test_settings_permission_gate_still_applies(client, copilot_http, tmp_path, user_id):
-    user = CurrentUser(
-        id=user_id,
-        username=user_id,
-        role="user",
-        scope=UserScope(kind="user", user_id=user_id, root=tmp_path / "reader"),
+    user = persist_account(
+        CurrentUser(
+            id=user_id,
+            username=user_id,
+            role="user",
+            scope=UserScope(kind="user", user_id=user_id, root=tmp_path / "reader"),
+        )
     )
     with user_context(user):
         response = client.post(ENDPOINT, json={"binding": "github_copilot"})

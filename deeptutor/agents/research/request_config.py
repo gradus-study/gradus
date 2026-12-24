@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Validated request config and intent-to-policy mapping for deep research.
 
 Tool composition lives in :mod:`deeptutor.agents._shared.tool_composition`
@@ -48,11 +49,17 @@ class DeepResearchRequestConfig(BaseModel):
         return value
 
 
+class ResearchConfigError(ValueError):
+    """The submitted research options are unusable; the text says which."""
+
+    public_text = property(str)
+
+
 def validate_research_request_config(
     raw_config: dict[str, Any] | None,
 ) -> DeepResearchRequestConfig:
     if not isinstance(raw_config, dict):
-        raise ValueError("Deep research requires an explicit config object.")
+        raise ResearchConfigError("Deep research requires an explicit config object.")
     try:
         return DeepResearchRequestConfig.model_validate(raw_config)
     except ValidationError as exc:
@@ -60,7 +67,7 @@ def validate_research_request_config(
             f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}"
             for error in exc.errors()
         )
-        raise ValueError(f"Invalid deep research config: {details}") from exc
+        raise ResearchConfigError(f"Invalid deep research config: {details}") from exc
 
 
 def build_research_execution_policy(

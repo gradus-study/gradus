@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 SkillService
 ============
@@ -67,19 +68,12 @@ _TAG_RE = re.compile(r"^[a-z0-9][a-z0-9\- _]{0,31}$")
 _DEFAULT_TAGS: tuple[str, ...] = ("style", "tool")
 _TAGS_FILE = ".tags.json"
 
-# Builtin skills shipped inside the package. Partners run on the chat agent
-# loop, so this is the single builtin set for both product chat and partner
-# workspaces (the old TutorBot-only skill set died with its engine).
+# Builtin skills shipped inside the package for the chat agent loop.
 BUILTIN_SKILLS_ROOT = Path(__file__).resolve().parents[2] / "skills" / "builtin"
 
 # Hard cap for read_skill payloads so a huge reference file cannot flood the
 # context window. Mirrors the truncation posture of the other read tools.
 _MAX_READ_CHARS = 100_000
-
-# Provenance ledger for skills imported from an external hub (ClawHub, …).
-# Sits beside ``.tags.json`` so the UI/CLI can show "from clawhub@1.2.0" and
-# an update path knows where each imported skill came from.
-_HUB_LOCK_FILE = ".hub-lock.json"
 
 # Bounds for importing a skill package from an untrusted source. A skill is a
 # text playbook plus small supporting files — anything bigger is suspect, so
@@ -394,11 +388,13 @@ class SkillService:
                 missing.append(f"SANDBOX: {kind}")
         return (not missing), missing
 
-    def _load_info(self, skill_dir: Path, source: str) -> SkillInfo | None:
+    def _load_info(self, skill_dir: Path, source: str, *, strict: bool = False) -> SkillInfo | None:
         file = skill_dir / "SKILL.md"
         try:
             text = file.read_text(encoding="utf-8")
         except OSError:
+            if strict:
+                raise
             return None
         meta, _ = self._parse_frontmatter(text)
         return SkillInfo(
@@ -410,7 +406,7 @@ class SkillService:
 
     # ── public read API ─────────────────────────────────────────────────
 
-    def list_skills(self) -> list[SkillInfo]:
+    def list_skills(self, *, strict: bool = False) -> list[SkillInfo]:
         """All skills visible from this service: user layer + unshadowed builtin."""
         out: list[SkillInfo] = []
         seen: set[str] = set()
@@ -420,7 +416,9 @@ class SkillService:
                     continue
                 if not _NAME_RE.match(entry.name):
                     continue
-                info = self._load_info(entry, "user")
+                if strict and not (entry / "SKILL.md").resolve().is_relative_to(self._root.resolve()):
+                    raise ValueError("Skill escapes its store")
+                info = self._load_info(entry, "user", strict=strict)
                 if info is not None:
                     out.append(info)
                     seen.add(info.name)
@@ -430,7 +428,9 @@ class SkillService:
                     continue
                 if entry.name in seen or not _NAME_RE.match(entry.name):
                     continue
-                info = self._load_info(entry, "builtin")
+                if strict and not (entry / "SKILL.md").resolve().is_relative_to(self._builtin_root.resolve()):
+                    raise ValueError("Skill escapes its store")
+                info = self._load_info(entry, "builtin", strict=strict)
                 if info is not None:
                     out.append(info)
         return out
@@ -625,9 +625,8 @@ class SkillService:
         slug = self._validate_name(name)
         self._assert_writable(slug)
         shutil.rmtree(self._skill_dir(slug))
-        self._drop_hub_origin(slug)
 
-    # ── imported skill packages (hub) ────────────────────────────────────
+    # ── imported skill packages ────────────────────────────────────
 
     def install_tree(
         self,
@@ -635,15 +634,13 @@ class SkillService:
         *,
         rename_to: str | None = None,
         fallback_description: str | None = None,
-        origin: dict[str, Any] | None = None,
         force: bool = False,
-        extra_tags: list[str] | None = None,
     ) -> SkillInstallResult:
         """Import an extracted skill package directory into the user layer.
 
         Unlike :meth:`create` (single authored ``SKILL.md``), this takes a
-        whole package tree — ``SKILL.md`` plus support files — as produced by
-        an external hub download, and applies the import policy:
+        whole package tree — ``SKILL.md`` plus support files — and applies the
+        import policy:
 
         * frontmatter is adapted: ``name`` is forced to the slug, flat
           ``bins:``/``env:`` keys (Agent-Skills style) fold into
@@ -652,10 +649,7 @@ class SkillService:
         * support files pass a suffix whitelist plus size/count caps;
           symlinks abort the import (see :meth:`_copy_support_tree`);
         * the tree is staged and swapped in atomically, so a failed import
-          never leaves a half-written skill;
-        * ``extra_tags`` are merged into the package's own tags (the hub
-          installer stamps the source hub, e.g. ``eduhub``, this way);
-        * ``origin`` (hub provenance) is recorded in ``.hub-lock.json``.
+          never leaves a half-written skill.
         """
         source = Path(source_dir).resolve()
         skill_md = source / "SKILL.md"
@@ -673,8 +667,7 @@ class SkillService:
         if not description:
             raise SkillImportError("SKILL.md has no description and no fallback was provided.")
         tags = self._validate_tag_list(
-            (meta.get("tags") if isinstance(meta.get("tags"), list) else [])
-            + list(extra_tags or [])
+            meta.get("tags") if isinstance(meta.get("tags"), list) else []
         )
 
         target_dir = self._skill_dir(slug)
@@ -712,10 +705,6 @@ class SkillService:
                 shutil.rmtree(staging, ignore_errors=True)
 
         self._merge_tags_into_vocab(tags)
-        if origin is not None:
-            self.record_hub_origin(slug, origin)
-        else:
-            self._drop_hub_origin(slug)
         return SkillInstallResult(
             info=SkillInfo(name=slug, description=description, tags=tags),
             skipped=skipped,
@@ -744,7 +733,7 @@ class SkillService:
     ) -> dict[str, Any]:
         """Frontmatter for an imported skill: our schema, their extras.
 
-        Flat ``bins``/``env`` (the Agent-Skills/ClawHub spelling) merge into
+        Flat ``bins``/``env`` (the Agent-Skills spelling) merge into
         ``requires.*``; ``always`` is dropped — letting a downloaded package
         force itself into every system prompt would be an injection vector.
         Unknown keys (version, license, metadata, …) ride along untouched.
@@ -812,53 +801,6 @@ class SkillService:
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, dest)
         return skipped
-
-    # ── hub provenance (.hub-lock.json) ──────────────────────────────────
-
-    def _hub_lock_path(self) -> Path:
-        return self._root / _HUB_LOCK_FILE
-
-    def _read_hub_lock(self) -> dict[str, dict[str, Any]]:
-        path = self._hub_lock_path()
-        if not path.exists():
-            return {}
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return {}
-        if not isinstance(data, dict):
-            return {}
-        return {
-            key: value
-            for key, value in data.items()
-            if isinstance(key, str) and isinstance(value, dict)
-        }
-
-    def _write_hub_lock(self, data: dict[str, dict[str, Any]]) -> None:
-        self._root.mkdir(parents=True, exist_ok=True)
-        self._hub_lock_path().write_text(
-            json.dumps(data, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-
-    def record_hub_origin(self, name: str, origin: dict[str, Any]) -> None:
-        slug = self._validate_name(name)
-        lock = self._read_hub_lock()
-        lock[slug] = dict(origin)
-        self._write_hub_lock(lock)
-
-    def hub_origin(self, name: str) -> dict[str, Any] | None:
-        try:
-            slug = self._validate_name(name)
-        except InvalidSkillNameError:
-            return None
-        return self._read_hub_lock().get(slug)
-
-    def _drop_hub_origin(self, slug: str) -> None:
-        lock = self._read_hub_lock()
-        if slug in lock:
-            del lock[slug]
-            self._write_hub_lock(lock)
 
     # ── tag management API ─────────────────────────────────────────────
 
@@ -1038,22 +980,22 @@ _instances: dict[str, SkillService] = {}
 
 def get_admin_skill_service() -> SkillService:
     """Resolve the shared admin skill catalog, including storage migrations."""
-    from deeptutor.multi_user.paths import local_admin_user, user_context
+    from deeptutor.access.account import account_context, get_current_user, registered_users
 
-    with user_context(local_admin_user()):
+    user = get_current_user()
+    if user.is_admin:
+        return get_skill_service()
+    admin = next((account for account in registered_users() if account.is_admin), None)
+    if admin is None:
+        raise PermissionError("Shared skill catalog has no registered administrator.")
+    with account_context(admin.id):
         return get_skill_service()
 
 
 def get_skill_service() -> SkillService:
-    from deeptutor.core.identities import is_partner_user_id
-    from deeptutor.multi_user.context import get_current_user
     from deeptutor.services.workspace import get_content_workspace_service
 
-    root = (
-        get_path_service().get_workspace_dir() / "skills"
-        if is_partner_user_id(get_current_user().id)
-        else get_content_workspace_service().system_binding().root / "skills"
-    ).resolve()
+    root = (get_content_workspace_service().system_binding().root / "skills").resolve()
     key = str(root)
     if key not in _instances:
         _instances[key] = SkillService(root=root)

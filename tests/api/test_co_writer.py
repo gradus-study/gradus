@@ -1,4 +1,5 @@
-"""Co-Writer backend tests: doc id validation, storage CRUD, history limits."""
+# Modified by the Gradus project, 2026.
+"""Notebook document storage and DOCX conversion tests."""
 
 from io import BytesIO
 import logging
@@ -19,16 +20,16 @@ _dt_config.load_config_with_main = lambda *_a, **_k: {
     "system": {"language": "en"},
 }
 
-from deeptutor.api.routers import co_writer as co_writer_router
-from deeptutor.api.routers.co_writer import _validate_doc_id
-from deeptutor.co_writer import docx_converter, edit_agent
-from deeptutor.co_writer.docx_converter import (
+from deeptutor.multi_user.notes import api as co_writer_router
+from deeptutor.multi_user.notes.api import _validate_doc_id
+from deeptutor.multi_user.notes import docx_converter
+from deeptutor.multi_user.notes.docx_converter import (
     DocxConversionError,
     _table_to_markdown,
     docx_to_markdown,
     markdown_to_docx,
 )
-from deeptutor.co_writer.storage import CoWriterStorage
+from deeptutor.multi_user.notes.storage import CoWriterStorage
 
 
 class _StubPathService:
@@ -38,11 +39,6 @@ class _StubPathService:
     def get_co_writer_dir(self) -> Path:
         return self.root
 
-    def get_co_writer_history_file(self) -> Path:
-        return self.root / "history.json"
-
-    def get_co_writer_tool_calls_dir(self) -> Path:
-        return self.root / "tool_calls"
 
     def get_co_writer_docs_dir(self) -> Path:
         return self.root / "documents"
@@ -123,211 +119,6 @@ def test_storage_list_sorted_by_recency(tmp_path):
     assert {s.id for s in summaries} == {first.id, second.id}
 
 
-# ── history limits ───────────────────────────────────────────────────────
-
-
-def test_append_history_caps_entries(tmp_path, monkeypatch):
-    stub = _StubPathService(tmp_path)
-    monkeypatch.setattr(edit_agent, "get_path_service", lambda: stub)
-
-    overflow = 5
-    for i in range(edit_agent._HISTORY_MAX_ENTRIES + overflow):
-        edit_agent.append_history({"id": str(i)})
-
-    history = edit_agent.load_history()
-    assert len(history) == edit_agent._HISTORY_MAX_ENTRIES
-    assert history[-1]["id"] == str(edit_agent._HISTORY_MAX_ENTRIES + overflow - 1)
-    assert history[0]["id"] == str(overflow)
-
-
-def test_append_history_clips_long_texts(tmp_path, monkeypatch):
-    stub = _StubPathService(tmp_path)
-    monkeypatch.setattr(edit_agent, "get_path_service", lambda: stub)
-
-    long_text = "x" * (edit_agent._HISTORY_TEXT_LIMIT + 500)
-    edit_agent.append_history({"id": "clip", "input": {"original_text": long_text}})
-
-    record = edit_agent.load_history()[-1]
-    stored = record["input"]["original_text"]
-    assert stored.endswith("…[truncated]")
-    assert len(stored) < len(long_text)
-
-
-def test_load_history_survives_corrupt_file(tmp_path, monkeypatch):
-    stub = _StubPathService(tmp_path)
-    monkeypatch.setattr(edit_agent, "get_path_service", lambda: stub)
-
-    stub.get_co_writer_dir().mkdir(parents=True, exist_ok=True)
-    stub.get_co_writer_history_file().write_text("{not json", encoding="utf-8")
-    assert edit_agent.load_history() == []
-
-
-def test_llm_selection_defaults_to_admin_active_model(monkeypatch):
-    monkeypatch.setattr(
-        "deeptutor.multi_user.context.get_current_user", lambda: SimpleNamespace(is_admin=True)
-    )
-
-    assert co_writer_router._validated_llm_selection(None) is None
-
-
-@pytest.mark.parametrize("endpoint", ["edit", "automark"])
-@pytest.mark.parametrize("status", [403, 422])
-def test_edit_actions_preserve_model_selection_errors(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, endpoint: str, status: int
-) -> None:
-    """Expected model-selection failures keep their HTTP status and detail."""
-    monkeypatch.setattr(
-        "deeptutor.multi_user.context.get_current_user",
-        lambda: SimpleNamespace(is_admin=False),
-    )
-    monkeypatch.setattr(
-        "deeptutor.multi_user.model_access.has_capability_access", lambda _capability: False
-    )
-    client, _storage = _client(tmp_path, monkeypatch)
-    payload = {"text": "A passage", "instruction": "Rewrite"}
-    if status == 422:
-        payload["llm_selection"] = {"profile_id": "profile", "model_id": ""}
-    response = client.post(f"/documents/actions/{endpoint}", json=payload)
-    assert response.status_code == status
-    assert response.json()["detail"] == (
-        "No LLM model is assigned to your account. Please contact an administrator."
-        if status == 403
-        else "Invalid LLM selection: profile_id and model_id are required."
-    )
-
-
-def test_llm_selection_uses_first_granted_model_for_ordinary_user(monkeypatch):
-    monkeypatch.setattr(
-        "deeptutor.multi_user.context.get_current_user",
-        lambda: SimpleNamespace(is_admin=False),
-    )
-    monkeypatch.setattr(
-        "deeptutor.multi_user.model_access.has_capability_access", lambda _capability: True
-    )
-    monkeypatch.setattr(
-        "deeptutor.multi_user.model_access.redacted_model_access",
-        lambda: {
-            "llm": [{"profile_id": "profile", "model_id": "granted-model", "available": True}]
-        },
-    )
-    monkeypatch.setattr(
-        "deeptutor.multi_user.model_access.apply_allowed_llm_selection",
-        lambda selection: selection,
-    )
-    monkeypatch.setattr(
-        "deeptutor.multi_user.personal_models.merge_personal_llm_profiles",
-        lambda catalog: catalog,
-    )
-    monkeypatch.setattr(
-        "deeptutor.services.config.get_model_catalog_service",
-        lambda: SimpleNamespace(load=lambda: {}),
-    )
-    monkeypatch.setattr(
-        "deeptutor.services.model_selection.apply_llm_selection_to_catalog",
-        lambda _catalog, selection: selection,
-    )
-
-    selection = co_writer_router._validated_llm_selection(None)
-
-    assert selection == {"profile_id": "profile", "model_id": "granted-model"}
-
-
-def _reject_model_assignment(_selection):
-    raise PermissionError("not assigned")
-
-
-def test_llm_selection_rejects_unassigned_model(monkeypatch):
-    monkeypatch.setattr(
-        "deeptutor.multi_user.context.get_current_user",
-        lambda: SimpleNamespace(is_admin=False),
-    )
-    monkeypatch.setattr(
-        "deeptutor.multi_user.model_access.apply_allowed_llm_selection",
-        _reject_model_assignment,
-    )
-    monkeypatch.setattr(
-        "deeptutor.multi_user.personal_models.merge_personal_llm_profiles",
-        lambda catalog: catalog,
-    )
-    monkeypatch.setattr(
-        "deeptutor.services.config.get_model_catalog_service",
-        lambda: SimpleNamespace(load=lambda: {}),
-    )
-    monkeypatch.setattr(
-        "deeptutor.services.model_selection.apply_llm_selection_to_catalog",
-        lambda _catalog, selection: selection,
-    )
-
-    with pytest.raises(HTTPException) as exc:
-        co_writer_router._validated_llm_selection(
-            co_writer_router.LLMSelectionPayload(profile_id="profile", model_id="unassigned-model")
-        )
-
-    assert exc.value.status_code == 403
-
-
-def test_selected_edit_agent_is_request_scoped(monkeypatch):
-    calls = []
-
-    class ScopedAgent:
-        def __init__(self, language):
-            self.language = language
-            self.model = "scoped-model"
-
-    def activate(selection):
-        calls.append(("activate", selection))
-        return "scoped-config", "scope-token"
-
-    def reset(token):
-        calls.append(("reset", token))
-
-    monkeypatch.setattr(co_writer_router, "activate_llm_selection", activate)
-    monkeypatch.setattr(co_writer_router, "reset_llm_selection", reset)
-    monkeypatch.setattr(edit_agent, "EditAgent", ScopedAgent)
-
-    selection = {"profile_id": "profile", "model_id": "scoped-model"}
-    with co_writer_router._selected_edit_agent(selection, language="zh") as agent:
-        assert agent.model == "scoped-model"
-
-    assert calls == [
-        ("activate", selection),
-        ("reset", "scope-token"),
-    ]
-
-
-def test_selected_edit_agent_keeps_default_singleton_and_resets(monkeypatch):
-    calls = []
-
-    class SharedAgent:
-        model = "default-model"
-
-    monkeypatch.setattr(
-        co_writer_router,
-        "activate_llm_selection",
-        lambda selection: (selection, "default-token"),
-    )
-    monkeypatch.setattr(
-        co_writer_router,
-        "reset_llm_selection",
-        lambda token: calls.append(token),
-    )
-    monkeypatch.setattr(co_writer_router, "get_edit_agent", lambda: SharedAgent())
-
-    with co_writer_router._selected_edit_agent(None, language="en") as agent:
-        assert agent.model == "default-model"
-
-    assert calls == ["default-token"]
-
-
-def test_automark_never_returns_unsupported_rough_notation_markup():
-    original = "Deep learning uses neural networks."
-    marked = '<span data-rough-notation="circle">Deep learning</span> uses neural networks.'
-    assert edit_agent._readable_automark_output(marked, original) == original
-    assert edit_agent._readable_automark_output(
-        "【Deep learning】 uses neural networks.", original
-    ) == ("【Deep learning】 uses neural networks.")
-
-
 def _docx_bytes_from_document(document: DocxDocument) -> bytes:
     buf = BytesIO()
     document.save(buf)
@@ -391,7 +182,7 @@ def test_docx_to_markdown_rejects_empty_and_corrupt():
 
 
 def test_docx_to_markdown_rejects_suspicious_zip(monkeypatch):
-    monkeypatch.setattr("deeptutor.co_writer.docx_converter._DOCX_MAX_MEMBERS", 2)
+    monkeypatch.setattr("deeptutor.multi_user.notes.docx_converter._DOCX_MAX_MEMBERS", 2)
     buf = BytesIO()
     with zipfile.ZipFile(buf, "w") as archive:
         archive.writestr("a.xml", "<a/>")
@@ -431,7 +222,7 @@ def test_table_to_markdown_warns_and_keeps_placeholder_for_unparseable_row(caplo
             _TextRow(["Revenue", "1.2M"]),
         ]
     )
-    with caplog.at_level(logging.WARNING, logger="deeptutor.co_writer.docx_converter"):
+    with caplog.at_level(logging.WARNING, logger="deeptutor.multi_user.notes.docx_converter"):
         markdown = _table_to_markdown(table, table_ordinal=0)
 
     assert "| Metric | Value |" in markdown
@@ -462,7 +253,7 @@ def test_docx_to_markdown_bad_table_row_warns_and_keeps_placeholder(monkeypatch,
         return real_cell_text(cell)
 
     monkeypatch.setattr(docx_converter, "_cell_text", flaky_cell_text)
-    with caplog.at_level(logging.WARNING, logger="deeptutor.co_writer.docx_converter"):
+    with caplog.at_level(logging.WARNING, logger="deeptutor.multi_user.notes.docx_converter"):
         markdown = docx_to_markdown(_docx_bytes_from_document(document), "broken.docx")
 
     assert "| Metric | Value |" in markdown
@@ -682,7 +473,7 @@ def test_importing_the_api_does_not_pull_python_docx_into_memory():
     import subprocess
     import sys
 
-    probe = "import sys;import deeptutor.co_writer.docx_converter;print('docx' in sys.modules)"
+    probe = "import sys;import deeptutor.multi_user.notes.docx_converter;print('docx' in sys.modules)"
     result = subprocess.run(
         [sys.executable, "-c", probe],
         cwd=Path(__file__).resolve().parents[2],

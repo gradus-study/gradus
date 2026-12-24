@@ -1,11 +1,16 @@
+# Modified by the Gradus project, 2026.
 """Cross-platform lifecycle tests for short-lived heavy workers."""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
+import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -99,3 +104,52 @@ def test_text_only_parser_writes_result_from_worker(tmp_path: Path) -> None:
     workdir.mkdir()
     TextOnlyParser().parse(source, workdir, config={})
     assert (workdir / "source.md").read_text(encoding="utf-8") == "isolated parser output"
+
+
+@pytest.fixture
+def adopts_orphans() -> Iterator[None]:
+    """Stand in for a container's first process, which does not collect a dead orphan at once."""
+    import ctypes
+
+    prctl = ctypes.CDLL(None).prctl
+    assert prctl(36, 1, 0, 0, 0) == 0  # PR_SET_CHILD_SUBREAPER
+    yield
+    prctl(36, 0, 0, 0, 0)
+
+
+def _leave_behind(script: str) -> tuple[str, list[str]]:
+    """A call that returns the process id of a helper it leaves running."""
+    return "subprocess:check_output", ["sh", "-c", f"{script} >/dev/null 2>&1 & echo $!"]
+
+
+def _state(pid: int) -> str:
+    return Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a child subreaper")
+@pytest.mark.asyncio
+@pytest.mark.parametrize("in_loop", [True, False])
+async def test_a_dead_helper_nobody_collected_does_not_delay_the_result(
+    adopts_orphans: None, monkeypatch: pytest.MonkeyPatch, in_loop: bool
+) -> None:
+    monkeypatch.setattr("deeptutor.runtime.isolated_worker._STOP_GRACE_SECONDS", 10.0)
+    call = _leave_behind("sleep 60")
+    begun = time.monotonic()
+    if in_loop:
+        helper = int(await run_in_isolated_process(*call))
+    else:
+        helper = int(run_in_isolated_process_sync(*call))
+    took = time.monotonic() - begun
+    assert _state(helper) == "Z"
+    os.waitpid(helper, 0)
+    assert took < 9
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs a child subreaper")
+@pytest.mark.asyncio
+async def test_a_helper_that_ignores_the_stop_request_is_still_killed(
+    adopts_orphans: None,
+) -> None:
+    helper = int(await run_in_isolated_process(*_leave_behind("trap '' TERM; sleep 60")))
+    _, status = os.waitpid(helper, 0)
+    assert os.WTERMSIG(status) == signal.SIGKILL

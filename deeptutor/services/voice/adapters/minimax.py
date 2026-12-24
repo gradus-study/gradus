@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Native MiniMax synchronous speech synthesis with hex-encoded audio."""
 
 from __future__ import annotations
@@ -7,7 +8,13 @@ from typing import Any
 
 import httpx
 
-from deeptutor.services.voice.base import BaseTTSAdapter, VoiceProviderError, join_audio_path
+from deeptutor.services.voice.base import (
+    BaseTTSAdapter,
+    VoiceProviderError,
+    VoiceProviderHTTPError,
+    VoiceSetupError,
+    join_audio_path,
+)
 from deeptutor.services.voice.config import TTSConfig
 
 
@@ -17,20 +24,20 @@ class MiniMaxTTSAdapter(BaseTTSAdapter):
     async def synthesize(self, text: str, config: TTSConfig) -> tuple[bytes, str]:
         """Return decoded audio only after successful, complete synthesis."""
         if not config.api_key or config.api_key == "***":
-            raise VoiceProviderError("Configure a MiniMax API key for speech synthesis.")
+            raise VoiceSetupError("Configure a MiniMax API key for speech synthesis.")
         if not config.voice:
-            raise VoiceProviderError("Choose a MiniMax voice ID for speech synthesis.")
+            raise VoiceSetupError("Choose a MiniMax voice ID for speech synthesis.")
         if not text.strip() or len(text) >= 10000:
-            raise VoiceProviderError("MiniMax speech input must contain 1 to 9999 characters.")
+            raise VoiceSetupError("MiniMax speech input must contain 1 to 9999 characters.")
         fmt = config.response_format or "mp3"
         if fmt not in {"mp3", "wav", "flac", "pcm"}:
-            raise VoiceProviderError("MiniMax TTS supports mp3, wav, flac, or pcm.")
+            raise VoiceSetupError("MiniMax TTS supports mp3, wav, flac, or pcm.")
         if config.sample_rate not in {8000, 16000, 22050, 24000, 32000, 44100}:
-            raise VoiceProviderError("Unsupported MiniMax TTS sample rate.")
+            raise VoiceSetupError("Unsupported MiniMax TTS sample rate.")
         voice: dict[str, Any] = {"voice_id": config.voice}
         if config.speed is not None:
             if not math.isfinite(config.speed) or not 0.5 <= config.speed <= 2:
-                raise VoiceProviderError("MiniMax speech speed must be between 0.5 and 2.")
+                raise VoiceSetupError("MiniMax speech speed must be between 0.5 and 2.")
             voice["speed"] = config.speed
         payload = {
             "model": config.model,
@@ -55,8 +62,9 @@ class MiniMaxTTSAdapter(BaseTTSAdapter):
             async with httpx.AsyncClient(timeout=config.request_timeout) as client:
                 response = await client.post(url, headers=headers, json=payload)
             if response.status_code >= 400:
-                raise VoiceProviderError(
-                    f"MiniMax TTS request failed (HTTP {response.status_code})."
+                raise VoiceProviderHTTPError(
+                    f"MiniMax TTS request failed (HTTP {response.status_code}).",
+                    status_code=response.status_code,
                 )
             result = response.json()
         except httpx.HTTPError as exc:
@@ -66,10 +74,12 @@ class MiniMaxTTSAdapter(BaseTTSAdapter):
         if not isinstance(result, dict):
             raise VoiceProviderError("Malformed MiniMax TTS response.")
         status = result.get("base_resp")
-        if not isinstance(status, dict) or status.get("status_code") != 0:
+        code = status.get("status_code") if isinstance(status, dict) else None
+        if code != 0:
             # Provider bodies can echo private text or credentials; do not expose them.
             raise VoiceProviderError(
-                "MiniMax TTS synthesis failed; check the credentials, model and voice."
+                "MiniMax TTS synthesis failed; check the credentials, model and voice.",
+                code=code if isinstance(code, int) else None,
             )
         data = result.get("data")
         if not isinstance(data, dict) or data.get("status") != 2:

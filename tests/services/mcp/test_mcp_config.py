@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """MCP config: transport auto-detection, tool filtering, SSRF URL guard, wrapped names."""
 
 from __future__ import annotations
@@ -7,6 +8,19 @@ import pytest
 from deeptutor.services.mcp.config import MCPConfig, MCPServerConfig
 from deeptutor.services.mcp.manager import wrapped_tool_name
 from deeptutor.services.mcp.network import validate_mcp_url
+
+
+@pytest.mark.parametrize("content", ["{invalid", "[]", '{"servers":{"bad name":{}}}'])
+def test_strict_config_read_raises_without_changing_legacy_fallback(tmp_path, monkeypatch, content):
+    from deeptutor.services.mcp import config
+
+    path = tmp_path / "mcp.json"
+    path.write_text(content)
+    monkeypatch.setattr(config, "mcp_config_path", lambda: path)
+    assert config.load_mcp_config() == MCPConfig()
+    with pytest.raises(ValueError):
+        config.load_mcp_config(strict=True)
+    assert path.read_text() == content
 
 
 def test_resolved_type_stdio() -> None:

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A notice about a failure must say what failed.
 
 #1356 was reported as "knowledge retrieval hides embedding connectivity
@@ -25,7 +26,6 @@ import yaml
 CAUSE_BEARING_NOTICES = (
     "tool_error",
     "loop_error_finish",
-    "tool_summarizer_failed",
 )
 
 _PROMPTS = pathlib.Path(__file__).resolve().parents[2] / "deeptutor" / "agents"

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Connected Agents backend for a remote Hermes Agent gateway."""
 
 from __future__ import annotations
@@ -116,7 +117,6 @@ class HermesRemoteBackend(SubagentBackend):
         session_id: str | None = None,
         config: BackendConfig | None = None,
         images: list[str] | None = None,
-        partner_id: str | None = None,  # noqa: ARG002 - partner-only
     ) -> ConsultResult:
         """Submit a run, translate its SSE lifecycle, and return its session id."""
         run_config = config or self.config

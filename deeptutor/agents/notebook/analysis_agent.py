@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Notebook analysis agent for cross-record grounding."""
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.trace import build_trace_metadata, derive_trace_metadata, new_call_id
 from deeptutor.services.llm import clean_thinking_tags, get_llm_config, get_token_limit_kwargs
 from deeptutor.services.llm import stream as llm_stream
+from deeptutor.services.prompt.language import append_language_directive
 from deeptutor.services.prompt.manager import get_prompt_manager
 from deeptutor.utils.json_parser import parse_json_response
 
@@ -290,13 +292,13 @@ class NotebookAnalysisAgent:
         return str(section.get(field, "")).strip()
 
     def _thinking_system_prompt(self) -> str:
-        return self._stage_text("thinking", "system")
+        return append_language_directive(self._stage_text("thinking", "system"), self.language)
 
     def _acting_system_prompt(self) -> str:
         return self._stage_text("acting", "system")
 
     def _observing_system_prompt(self) -> str:
-        return self._stage_text("observing", "system")
+        return append_language_directive(self._stage_text("observing", "system"), self.language)
 
     def _thinking_prompt(self, user_question: str, records: list[dict[str, Any]]) -> str:
         return self._stage_text("thinking", "user_template").format(
