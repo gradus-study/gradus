@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Per-user Codex sign-in in an authenticated deployment (issue #781).
 
 An owner-bound profile authenticates one person's ChatGPT plan, so it is
@@ -53,8 +54,20 @@ def _sign_in_codex(as_user, uid: str, model_id: str, model: str) -> None:
     """Simulate a completed OAuth sign-in for *uid* by writing the profile
     exactly where the service publishes it: that owner's own catalog."""
     with as_user(uid):
+        from deeptutor.multi_user.paths import get_owner_path_service
+        from deeptutor.services.codex_auth.contracts import CodexCredentials
+        from deeptutor.services.codex_auth.service import _codex_account_binding
+        from deeptutor.services.codex_auth.storage import CodexCredentialStore
+
+        store = CodexCredentialStore(get_owner_path_service().workspace_root / "user")
+        store.commit_credentials(CodexCredentials(
+            schema_version=1, access_token="synthetic", refresh_token="synthetic",
+            id_token="synthetic", account_id=uid, expires_at=4_000_000_000, generation=0,
+        ), expected_generation=0)
+        profile = _codex_profile(model_id, model)
+        profile["codex_account_binding"] = _codex_account_binding(uid)
         _write_catalog(
-            personal_models.owner_catalog_service().path, [_codex_profile(model_id, model)]
+            personal_models.owner_catalog_service().path, [profile]
         )
 
 
@@ -63,8 +76,11 @@ def _admin_catalog(profiles: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 @pytest.fixture
-def no_grants(monkeypatch):
-    monkeypatch.setattr(model_access, "load_grant", lambda _uid=None: {"models": {"llm": []}})
+def no_grants():
+    from tests.casdoor_fake import save_grant
+
+    save_grant("u_alice", {"models": {"llm": []}})
+    save_grant("u_bob", {"models": {"llm": []}})
 
 
 @pytest.fixture(autouse=True)
@@ -121,6 +137,9 @@ def test_mismatched_codex_profile_is_not_exposed_as_a_personal_model(
         "_codex_profile_is_current",
         lambda _profile: False,
     )
+    from deeptutor.services.codex_auth.storage import CodexCredentialStore
+
+    monkeypatch.setattr(CodexCredentialStore, "load_credentials", lambda _self: None)
 
     with as_user("u_alice"):
         assert model_access.redacted_model_access()["llm"] == []
@@ -171,24 +190,28 @@ def test_granted_admin_models_and_personal_models_coexist(as_user, monkeypatch):
     shared = {
         "id": SHARED_PROFILE,
         "name": "Team key",
+        "binding": "openai",
+        "api_key": "synthetic-team-key",
         "models": [{"id": "m-team", "name": "Team model", "model": "gpt-4o"}],
     }
     monkeypatch.setattr(model_access, "admin_catalog", lambda: _admin_catalog([shared]))
-    monkeypatch.setattr(
-        model_access,
-        "load_grant",
-        lambda _uid=None: {
-            "models": {"llm": [{"profile_id": SHARED_PROFILE, "model_ids": ["m-team"]}]}
-        },
+    from deeptutor.multi_user import paths
+    from tests.casdoor_fake import save_grant
+
+    _write_catalog(
+        paths.ADMIN_WORKSPACE_ROOT / "user" / "settings" / "model_catalog.json", [shared]
     )
+    save_grant("u_alice", {
+        "models": {"llm": [{"profile_id": SHARED_PROFILE, "model_ids": ["m-team"]}]}
+    })
     _sign_in_codex(as_user, "u_alice", "m-sol", "gpt-5.6-sol")
 
     with as_user("u_alice"):
         rows = model_access.redacted_model_access()["llm"]
-        assert [(r["model_id"], r["source"]) for r in rows] == [
+        assert {(r["model_id"], r["source"]) for r in rows} == {
             ("m-team", "admin"),
             ("m-sol", "personal"),
-        ]
+        }
 
 
 def test_merge_lets_the_owners_profile_win_over_the_shared_one(as_user, monkeypatch, no_grants):
@@ -211,9 +234,8 @@ def test_merge_is_a_no_op_without_a_personal_sign_in(as_user, monkeypatch, no_gr
         assert personal_models.merge_personal_llm_profiles(catalog) is catalog
 
 
-def test_reading_options_does_not_create_a_catalog_file(as_user, monkeypatch, no_grants):
-    """A user who never touched Codex must not get a settings file written on
-    every options request."""
+def test_options_do_not_create_a_catalog_file(as_user, monkeypatch, no_grants):
+    """A user who never touched Codex must not get a settings file written."""
     monkeypatch.setattr(model_access, "admin_catalog", lambda: _admin_catalog([]))
     with as_user("u_alice"):
         catalog_path = personal_models.owner_catalog_service().path

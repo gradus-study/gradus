@@ -1,23 +1,148 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
+
+from unittest.mock import patch
+
+import pytest
 
 import deeptutor.services.session as session_package
 import deeptutor.services.session.turn_runtime as turn_runtime_module
+from tests.account_fixtures import stored_user
+from tests.services.workspace.test_data_scope import account as account
 
 
-def test_pocketbase_store_and_runtime_factories_are_stable(
+@pytest.mark.asyncio
+async def test_scoped_async_reader_batches_session_summaries(account, monkeypatch):
+    from deeptutor.multi_user.paths import get_account_path_service
+    from deeptutor.services.session.reader_factory import AccountSessionReaderFactory
+    from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
+
+    store = session_package.get_sqlite_session_store()
+    await store.create_session(session_id="first")
+    await store.create_session(session_id="second")
+    await store.add_message("first", "user", "batch preview")
+    reader = AccountSessionReaderFactory(account=get_account_path_service()).reader("")
+
+    with patch.object(
+        SQLiteSessionReader,
+        "get_session_summaries",
+        autospec=True,
+        side_effect=SQLiteSessionReader.get_session_summaries,
+    ) as batch:
+        rows = await reader.get_session_summaries(("first", "missing", "second", "first"))
+    batch.assert_called_once()
+    assert batch.call_args.args[1] == ("first", "missing", "second", "first")
+
+    assert len(rows) == 2
+    by_id = {row["id"]: row for row in rows}
+    assert set(by_id) == {"first", "second"}
+    assert by_id["first"]["message_count"] == 1
+    assert by_id["first"]["last_message"] == "batch preview"
+    assert by_id["second"]["message_count"] == 0
+    assert await reader.get_session_summaries(()) == ()
+    with pytest.raises(ValueError, match="1..1000"):
+        await reader.get_session_summaries(("first",) * 1001)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("explicit_workspace", [False, True])
+async def test_injected_reader_factory_restores_captured_user_and_workspace(
+    account, tmp_path, monkeypatch, explicit_workspace
+):
+    from deeptutor.access.account import current_principal
+    from deeptutor.multi_user.models import CurrentUser, UserScope
+    from deeptutor.multi_user.paths import get_account_path_service, user_context
+    from deeptutor.services.session.reader_factory import AccountSessionReaderFactory
+    from deeptutor.services.workspace.context import get_workspace_scope, workspace_context
+
+    workspace_id = (
+        account.create_workspace("Captured")["workspace_id"] if explicit_workspace else ""
+    )
+    sibling_id = account.create_workspace("Sibling")["workspace_id"]
+    with workspace_context(workspace_id):
+        factory = AccountSessionReaderFactory(account=get_account_path_service())
+        store = session_package.get_session_store()
+        await store.create_session(session_id="private", title="Captured session")
+    with workspace_context(sibling_id) as sibling_scope:
+        sync_reader = factory.sync_reader(workspace_id)
+        reader = factory.reader(workspace_id)
+        assert sync_reader.get_session("private")["title"] == "Captured session"
+        assert (await reader.get_session("private"))["title"] == "Captured session"
+        assert get_workspace_scope() == sibling_scope
+
+    other = stored_user("other", "other", "user", UserScope("user", "other", tmp_path / "other"))
+    with user_context(other), workspace_context() as other_scope:
+        await session_package.get_session_store().create_session(
+            session_id="private", title="Other account"
+        )
+        assert sync_reader.get_session("private")["title"] == "Captured session"
+        assert (await reader.get_session("private"))["title"] == "Captured session"
+        assert current_principal().user_id == other.id
+        assert get_workspace_scope() == other_scope
+
+
+def test_injected_reader_factory_rejects_missing_workspace_binding(account, monkeypatch):
+    from deeptutor.multi_user.paths import get_account_path_service
+    from deeptutor.services.session.reader_factory import AccountSessionReaderFactory
+    from deeptutor.services.workspace.models import WorkspaceError
+
+    factory = AccountSessionReaderFactory(account=get_account_path_service())
+    with pytest.raises(WorkspaceError, match="Workspace is not registered: ws_missing"):
+        factory.reader("ws_missing")
+
+
+def test_foreign_explicit_path_does_not_poison_learner_cache(account, tmp_path, monkeypatch):
+    from deeptutor.multi_user.models import CurrentUser, UserScope
+    from deeptutor.multi_user.paths import user_context
+    from deeptutor.services.path_service import get_path_service
+    from deeptutor.services.session.events import SessionScope
+
+    learner_paths = get_path_service()
+    other = stored_user(
+        "other",
+        "other",
+        "user",
+        UserScope("user", "other", tmp_path / "other"),
+    )
+    with user_context(other):
+        foreign = session_package.get_sqlite_session_store_for(learner_paths)
+    learner = session_package.get_session_store()
+    assert learner is not foreign
+    assert learner.deletions.scope == SessionScope("scope-test", "")
+    assert session_package.get_session_store() is learner
+    with user_context(other):
+        explicit = session_package.get_sqlite_session_store_for(
+            learner_paths, session_scope=SessionScope("scope-test", "")
+        )
+    assert explicit is learner
+
+
+def test_sqlite_cache_is_keyed_by_session_scope(account, tmp_path, monkeypatch):
+    from deeptutor.multi_user.models import CurrentUser, UserScope
+    from deeptutor.multi_user.paths import user_context
+    from deeptutor.services.path_service import PathService
+    from deeptutor.services.session import sqlite_store
+    from deeptutor.services.session.events import SessionScope
+
+    paths = PathService(tmp_path / "shared-path")
+    monkeypatch.setattr(sqlite_store, "get_path_service", lambda: paths)
+    first = session_package.get_sqlite_session_store()
+    other = stored_user("other", "other", "user", UserScope("user", "other", tmp_path / "other"))
+    with user_context(other):
+        second = session_package.get_sqlite_session_store()
+        assert session_package.get_sqlite_session_store() is second
+    assert first is not second
+    assert first.db_path == second.db_path
+    assert first.deletions.scope == SessionScope("scope-test", "")
+    assert second.deletions.scope == SessionScope("other", "")
+    assert session_package.get_sqlite_session_store() is first
+
+
+def test_sqlite_store_and_runtime_factories_are_stable(
     monkeypatch,
 ) -> None:
-    """One configured PocketBase scope must resolve to one process-local runtime."""
+    """One SQLite scope must resolve to one process-local runtime."""
 
-    monkeypatch.setattr(
-        "deeptutor.services.pocketbase_client.is_pocketbase_enabled",
-        lambda: True,
-    )
-    monkeypatch.setattr(
-        "deeptutor.services.config.load_integrations_settings",
-        lambda: {"pocketbase_url": "http://pocketbase:8090"},
-    )
-    session_package._pocketbase_store_instances.clear()
     turn_runtime_module._runtime_instances.clear()
 
     first_store = session_package.get_session_store()

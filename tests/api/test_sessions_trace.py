@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -151,3 +152,45 @@ def test_legacy_worker_lost_matches_saved_user_but_not_an_answered_retry(
         )
         answered = client.get(f"/api/sessions/{session['id']}").json()
         assert "orphaned_failed_turn" not in answered["messages"][0]["metadata"]
+
+
+def test_a_raw_failure_stored_by_an_older_version_is_not_returned(tmp_path, monkeypatch) -> None:
+    store = SQLiteSessionStore(tmp_path / "chat.db")
+    raw = "Connection refused: http://10.0.0.7:8080/v1"
+
+    async def seed() -> tuple[str, str, str]:
+        session = await store.ensure_session(None)
+        turn = await store.begin_turn(session["id"], capability="chat")
+        await store.add_message(session["id"], "user", "Q", metadata={"turn_id": turn["id"]})
+        await store.transition_turn(
+            turn["id"], "failed", error=raw, failure_code="internal_error", retryable=True
+        )
+        other = await store.ensure_session(None)
+        await store.add_message(
+            other["id"],
+            "assistant",
+            "partial",
+            events=[
+                {"type": "error", "content": raw, "metadata": {"turn_terminal": True}},
+                {"type": "error", "content": "a source is offline", "metadata": {}},
+            ],
+        )
+        return session["id"], turn["id"], other["id"]
+
+    session_id, turn_id, answered_id = asyncio.run(seed())
+    monkeypatch.setattr(sessions_router, "get_session_store", lambda: store)
+    monkeypatch.setattr("deeptutor.services.i18n.current_language", lambda default="en": "zh")
+    app = FastAPI()
+    app.include_router(sessions_router.router, prefix="/api/sessions")
+    with TestClient(app) as client:
+        failed = client.get(f"/api/sessions/{session_id}").json()
+        answered = client.get(f"/api/sessions/{answered_id}").json()
+    shown = failed["messages"][0]["metadata"]["orphaned_failed_turn"]
+    assert shown["error"] == "这次回答没有完成，请重试。"
+    assert shown["failure_code"] == "internal_error"
+    events = answered["messages"][0]["events"]
+    assert [event["content"] for event in events] == [
+        "这次回答没有完成，请重试。",
+        "这一步没有完成。",
+    ]
+    assert asyncio.run(store.get_turn(turn_id))["error"] == raw

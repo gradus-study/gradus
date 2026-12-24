@@ -1,29 +1,23 @@
+# Modified by the Gradus project, 2026.
 """Owner resolution for scopes that are not people.
 
 A partner runs as a synthetic user: it owns a workspace but never an account.
 Assets keyed to an account — OAuth credentials above all — must therefore
 resolve to the human who owns the partner (#711), while workspace-keyed assets
-(rag, skills, notebooks, memory) stay with the partner itself.
+(rag, skills, notebooks) stay with the partner itself.
 """
 
 from __future__ import annotations
 
-from deeptutor.multi_user.context import reset_current_user, set_current_user
+import pytest
+
+from deeptutor.access import Unauthenticated
 from deeptutor.multi_user.paths import (
-    get_admin_path_service,
+    current_owner_id,
     get_current_path_service,
     get_owner_path_service,
+    get_owner_secrets_dir,
 )
-from deeptutor.services.partners.scope import (
-    is_partner_user_id,
-    partner_user,
-    partner_user_id,
-)
-
-
-def test_is_partner_user_id_separates_synthetic_scopes_from_people() -> None:
-    assert is_partner_user_id(partner_user_id("ada"))
-    assert not is_partner_user_id("u_alice")
 
 
 def test_a_person_owns_themselves(mu_isolated_root, as_user) -> None:
@@ -33,33 +27,45 @@ def test_a_person_owns_themselves(mu_isolated_root, as_user) -> None:
         )
 
 
-def test_partner_scope_resolves_to_its_owner(mu_isolated_root) -> None:
-    """The partner's own root has no credentials; the owner's does."""
-    token = set_current_user(partner_user("ada"))
-    try:
-        partner_root = get_current_path_service().get_user_root()
-        owner_root = get_owner_path_service().get_user_root()
-    finally:
-        reset_current_user(token)
-
-    assert partner_root == mu_isolated_root / "data" / "partners" / "ada" / "workspace" / "user"
-    assert owner_root == get_admin_path_service().get_user_root()
-    assert owner_root != partner_root
+def test_no_active_scope_is_denied(mu_isolated_root) -> None:
+    with pytest.raises(Unauthenticated):
+        get_owner_path_service()
 
 
-def test_no_active_scope_falls_back_to_the_current_path_service(mu_isolated_root) -> None:
-    assert get_owner_path_service().get_user_root() == (get_current_path_service().get_user_root())
+def test_verified_admin_keeps_the_shared_owner_storage_key(mu_isolated_root, make_user) -> None:
+    from deeptutor.access.account import account_context
+    from deeptutor.multi_user.models import LOCAL_ADMIN_ID
+
+    admin = make_user("stored-admin", role="admin")
+    with account_context(admin.id):
+        assert current_owner_id() == LOCAL_ADMIN_ID
+        assert get_owner_secrets_dir().name == LOCAL_ADMIN_ID
 
 
-def test_copilot_partner_uses_owner_secret_not_workspace(mu_isolated_root, monkeypatch):
-    from deeptutor.services.github_copilot_storage import get_github_copilot_storage
+def test_missing_identity_cannot_resolve_shared_owner_storage(mu_isolated_root) -> None:
+    with pytest.raises(Unauthenticated):
+        current_owner_id()
 
-    monkeypatch.setenv("DEEPTUTOR_HOME", str(mu_isolated_root))
-    owner_path = get_github_copilot_storage().credentials_path
-    token = set_current_user(partner_user("ada"))
-    try:
-        assert get_github_copilot_storage().credentials_path == owner_path
-        assert owner_path.is_relative_to(mu_isolated_root / "data" / "system")
-        assert not owner_path.is_relative_to(get_current_path_service().get_user_root())
-    finally:
-        reset_current_user(token)
+
+def test_verified_admin_reads_existing_shared_secrets_and_personal_mcp(
+    mu_isolated_root, make_user
+) -> None:
+    from deeptutor.access.account import account_context
+    from deeptutor.services.mcp.secrets import resolve_references, secret_reference, store_secrets
+    from deeptutor.services.mcp.user_config import load_user_mcp_config, user_mcp_path
+
+    admin = make_user("actual-admin", role="admin")
+    other_admin = make_user("another-admin", role="admin")
+    with account_context(admin.id):
+        store_secrets(current_owner_id(), "fixture", {"key": "synthetic-existing-secret"})
+        config = user_mcp_path(current_owner_id())
+        config.write_text(
+            '{"servers":{"existing":{"transport":"sse","url":"https://mcp.example.test/sse"}}}'
+        )
+    with account_context(other_admin.id):
+        assert resolve_references(current_owner_id(), secret_reference("fixture", "key")) == (
+            "synthetic-existing-secret"
+        )
+        loaded, rejected = load_user_mcp_config(current_owner_id())
+        assert "existing" in loaded.servers
+        assert rejected == []

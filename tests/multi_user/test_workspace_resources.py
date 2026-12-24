@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Resource selections preserve old access and narrow every runtime entry point."""
 
 from pathlib import Path
@@ -22,6 +23,11 @@ from deeptutor.services.workspace.knowledge import (
 )
 from deeptutor.services.workspace.resources import current_resources, resource_catalog
 from deeptutor.tools.builtin import ReadSkillTool
+
+
+@pytest.fixture(autouse=True)
+def shared_skill_owner(make_user):
+    make_user("catalog-admin", role="admin")
 
 
 def write_skill(root, name, text, *, always=False):
@@ -229,7 +235,7 @@ def test_migration_reports_workspaces_that_reference_the_source(as_user):
 
 @pytest.mark.asyncio
 async def test_delete_kb_file_in_workspace(as_user):
-    from deeptutor.api.routers.knowledge import delete_kb_file
+    from deeptutor.api.routers.knowledge import _record_material_adders, delete_kb_file
     from deeptutor.services.workspace import ContentWorkspaceService
     from deeptutor.services.workspace.context import workspace_context
 
@@ -244,7 +250,7 @@ async def test_delete_kb_file_in_workspace(as_user):
             kb_dir = mgr.base_dir / kb_name
             kb_dir.mkdir(parents=True, exist_ok=True)
             mgr.config.setdefault("knowledge_bases", {})[kb_name] = {
-                "rag_provider": "llamaindex",
+                "rag_provider": "cheap_first",
                 "status": "ready",
             }
             mgr._save_config()
@@ -252,6 +258,7 @@ async def test_delete_kb_file_in_workspace(as_user):
             raw_dir.mkdir(parents=True, exist_ok=True)
             doc_file = raw_dir / "chapter1.pdf"
             doc_file.write_text("chemical equations")
+            _record_material_adders(kb_dir, ["chapter1.pdf"], "alice")
 
         assert doc_file.exists()
         qualified_ref = f"workspace:{ws_id}:kb:{kb_name}"

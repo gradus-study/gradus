@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Task board persistence, validation and authenticated workspace isolation."""
 
 from concurrent.futures import ThreadPoolExecutor
@@ -25,9 +26,10 @@ from deeptutor.services.workspace.context import workspace_context
 
 
 @pytest.fixture
-def client(mu_isolated_root, monkeypatch):
+def client(mu_isolated_root, monkeypatch, make_user):
     """Use real auth/scope dependencies, with fixture identities and isolated disk."""
-    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+    make_user("alice", username="alice")
+    make_user("bob", username="bob")
     monkeypatch.setattr(
         auth,
         "decode_token",
@@ -42,7 +44,7 @@ def client(mu_isolated_root, monkeypatch):
     app.include_router(
         task_board.router,
         prefix="/api/task-board",
-        dependencies=[Depends(auth.require_learning_surface)],
+        dependencies=[Depends(auth.require_auth)],
     )
     with TestClient(app) as result:
         yield result
@@ -61,46 +63,6 @@ def test_authentication_is_required_for_reads_and_writes(client):
         assert (
             client.patch("/api/task-board/cards/unknown", json={}, headers=authorization)
         ).status_code == 401
-
-
-def test_learning_policy_allows_board_reads_and_writes_only_with_chat_surface(client, monkeypatch):
-    from deeptutor.multi_user.grants import learner_grant, save_grant
-    from deeptutor.multi_user.identity import save_user
-
-    save_user("admin", "placeholder", role="admin")
-    learner = save_user("alice", "placeholder", preset="learner")
-    monkeypatch.setattr(
-        auth,
-        "decode_token",
-        lambda token: (
-            TokenPayload(username="alice", role="user", user_id=learner["id"])
-            if token == "alice"
-            else None
-        ),
-    )
-
-    grant = learner_grant(learner["id"])
-    save_grant(learner["id"], grant)
-
-    assert client.get("/api/task-board", headers=headers()).status_code == 200
-    created = client.post("/api/task-board/cards", json={"title": "Practice"}, headers=headers())
-    assert created.status_code == 201
-    card_id = created.json()["cards"][0]["id"]
-    updated = client.patch(
-        f"/api/task-board/cards/{card_id}", json={"status": "doing"}, headers=headers()
-    )
-    assert updated.status_code == 200
-    assert updated.json()["cards"][0]["status"] == "doing"
-
-    grant["learning_policy"]["allowed_surfaces"] = ["reading"]
-    save_grant(learner["id"], grant)
-    assert client.get("/api/task-board", headers=headers()).status_code == 403
-    assert (
-        client.post("/api/task-board/cards", json={"title": "Hidden"}, headers=headers())
-    ).status_code == 403
-    assert (
-        client.patch(f"/api/task-board/cards/{card_id}", json={"status": "done"}, headers=headers())
-    ).status_code == 403
 
 
 def test_create_edit_move_archive_restore_and_reload(client):

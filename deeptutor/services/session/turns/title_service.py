@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Generated behavior slice of the unified turn runtime."""
 
 from __future__ import annotations
@@ -57,7 +58,7 @@ class SessionTitleService:
         if current_title and current_title != "New conversation":
             return
 
-        messages = await self.store.get_messages(session_id)
+        messages = await self.store.get_messages_for_context(session_id)
         first_user = ""
         first_assistant = ""
         for m in messages:

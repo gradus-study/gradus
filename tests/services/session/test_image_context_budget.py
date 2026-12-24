@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Offline regressions: vision budgeting must not rewrite or drop history."""
 
 import base64
@@ -31,7 +32,7 @@ def rows_with_parts(parts, *, start=1, answer="answer", tools=False):
                         {
                             "id": "call-1",
                             "type": "function",
-                            "function": {"name": "read_material", "arguments": '{"page":147}'},
+                            "function": {"name": "read_source", "arguments": '{"source_id":"bk-1"}'},
                         }
                     ],
                 },

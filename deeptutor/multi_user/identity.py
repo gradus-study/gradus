@@ -1,7 +1,9 @@
-"""Canonical identity store for the optional multi-user layer."""
+# Modified by the Gradus project, 2026.
+"""Canonical identity store for the authenticated multi-user service."""
 
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
@@ -9,36 +11,64 @@ import logging
 from pathlib import Path
 import secrets
 import threading
-from typing import Any
+from typing import Any, Iterator
 from uuid import uuid4
 
-from deeptutor.services.file_io import atomic_write_text
+from pydantic import ValidationError
+
+from deeptutor.core.errors import AccessError
+from deeptutor.services.file_io import PathLock, atomic_write_text
 from deeptutor.utils.secret_files import write_secret_text
 
-from .book_permission import (
-    BookPermission,
-    canonical_book_permission,
-    normalize_book_permission,
-    public_permission_dict,
-)
-from .learner_profile import normalize_profile
-from .models import VALID_ROLES, AccountPreset, Role, normalize_role
-from .paths import PROJECT_ROOT, SYSTEM_ROOT, migrate_legacy_multi_user_tree
+from .about_me import saved_about_me
+from .display_name import DisplayNameField
+from .models import VALID_ROLES, Role, normalize_role
+from .paths import SYSTEM_ROOT
 
 logger = logging.getLogger(__name__)
 
-# Serialises writes to USERS_FILE so a concurrent burst of /register requests
-# cannot all see ``not users`` and each promote themselves to admin. Single-
-# process FastAPI deployments (the ``deeptutor start`` launcher) are fully covered;
-# multi-worker deployments still race and must rely on an external user store
-# (e.g. PocketBase), which is documented in the multi-user README.
+# Serialises writes to USERS_FILE between threads so a concurrent burst of
+# account creations cannot all see ``not users`` and each promote themselves to
+# admin. Enter it through :func:`_users_write`, which adds the cross-worker lock.
 _USERS_WRITE_LOCK = threading.Lock()
+_users_write_holder = threading.local()
 
 AUTH_DIR = SYSTEM_ROOT / "auth"
 USERS_FILE = AUTH_DIR / "users.json"
 SECRET_FILE = AUTH_DIR / "auth_secret"
-LEGACY_USERS_FILE = PROJECT_ROOT / "data" / "user" / "auth_users.json"
-LEGACY_SECRET_FILE = PROJECT_ROOT / "data" / "user" / "auth_secret"
+_BOOTSTRAP_RETIRED_KEY = "$bootstrap_admin_retired"
+_retirement_logged: set[Path] = set()
+
+
+class UserStoreUnavailable(AccessError):
+    """The account store cannot be read or written, so no account may be judged absent.
+
+    HTTP adapters answer 503 through the ``AccessError`` handler. It is
+    deliberately neither ``OSError``, ``ValueError`` nor ``Unauthenticated``:
+    callers translate those into "not signed in".
+    """
+
+    def __init__(self) -> None:
+        super().__init__(status_code=503, detail="Account store is unavailable")
+
+
+@contextmanager
+def _users_write() -> Iterator[None]:
+    """Hold the account store across one read-modify-write; re-entrant per thread."""
+    if getattr(_users_write_holder, "held", False):
+        yield
+        return
+    with _USERS_WRITE_LOCK, ExitStack() as stack:
+        try:
+            stack.enter_context(PathLock(USERS_FILE).locked())
+        except OSError as exc:
+            logger.error("Account store %s cannot be locked: %s", USERS_FILE, exc)
+            raise UserStoreUnavailable from exc
+        _users_write_holder.held = True
+        try:
+            yield
+        finally:
+            _users_write_holder.held = False
 
 
 def new_user_id() -> str:
@@ -47,6 +77,17 @@ def new_user_id() -> str:
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _copy_saved_about_me(source: dict[str, Any], record: dict[str, Any]) -> None:
+    """Preserve valid stored text without letting corrupt optional data block accounts."""
+    if "about_me" not in source:
+        return
+    try:
+        record["about_me"] = saved_about_me(source["about_me"])
+    except ValidationError as exc:
+        reasons = sorted({error["type"] for error in exc.errors(include_input=False)})
+        logger.warning("Discarding invalid about_me account_id=%s reason=%s", record["id"], reasons)
 
 
 def _canonical_record(
@@ -71,9 +112,6 @@ def _canonical_record(
     if not hashed:
         return None
     role = normalize_role(str(value.get("role") or default_role), default_role)
-    preset = str(value.get("preset") or "standard")
-    if preset not in {"standard", "learner", "custom"}:
-        preset = "standard"
     record = {
         "id": str(value.get("id") or new_user_id()),
         "hash": hashed,
@@ -81,185 +119,258 @@ def _canonical_record(
         "created_at": str(value.get("created_at") or utc_now()),
         "disabled": bool(value.get("disabled", False)),
         "avatar": str(value.get("avatar") or ""),
-        "preset": preset,
         "must_change_password": bool(value.get("must_change_password", False)),
     }
-    if "book_permission" in value:
-        record["book_permission"] = canonical_book_permission(value.get("book_permission"))
-    if "learner_profile" in value:
-        record["learner_profile"] = normalize_profile(value.get("learner_profile"))
+    if "session_generation" in value:
+        record["session_generation"] = value["session_generation"]
+    _copy_saved_about_me(value, record)
+    DisplayNameField.copy_into(value, record)
     return record
 
 
 def _read_json(path: Path) -> dict[str, Any]:
+    """Read one JSON object; only a missing file counts as empty."""
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
-        return loaded if isinstance(loaded, dict) else {}
-    except Exception as exc:
-        logger.warning("Failed to read %s: %s", path, exc)
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError, RecursionError) as exc:
+        logger.error("Account store %s cannot be read: %s", path, exc)
+        raise UserStoreUnavailable from exc
+    if not isinstance(loaded, dict):
+        logger.error("Account store %s does not hold a JSON object", path)
+        raise UserStoreUnavailable
+    return loaded
 
 
-def _write_users(users: dict[str, dict[str, Any]]) -> None:
-    USERS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(USERS_FILE, json.dumps(users, indent=2, ensure_ascii=False))
+class UserRegistryCache:
+    """File-identity-keyed cache for the canonical on-disk user registry."""
 
+    _lock = threading.Lock()
+    _entry: (
+        tuple[
+            Path,
+            int,
+            int,
+            int,
+            int,
+            dict[str, dict[str, Any]],
+            dict[str, tuple[str, dict[str, Any]]],
+            bool,
+        ]
+        | None
+    ) = None
 
-def _migrate_legacy_users() -> dict[str, dict[str, Any]] | None:
-    if USERS_FILE.exists() or not LEGACY_USERS_FILE.exists():
+    @classmethod
+    def stat_key(cls) -> tuple[Path, int, int, int, int] | None:
+        try:
+            stat = USERS_FILE.stat()
+        except OSError:
+            return None
+        return (USERS_FILE, stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+
+    @classmethod
+    def get(cls) -> dict[str, dict[str, Any]] | None:
+        key = cls.stat_key()
+        if key is None:
+            return None
+        with cls._lock:
+            if cls._entry is not None and cls._entry[:5] == key:
+                return deepcopy(cls._entry[5])
         return None
-    legacy = _read_json(LEGACY_USERS_FILE)
-    users: dict[str, dict[str, Any]] = {}
-    for username, value in legacy.items():
-        role: Role = "admin" if not users else "user"
-        if isinstance(value, dict):
-            role = normalize_role(str(value.get("role") or ""), role)  # type: ignore[assignment]
-        record = _canonical_record(username, value, default_role=role)
-        if record is not None:
-            users[str(username)] = record
-    if users:
-        _write_users(users)
-        logger.info("Migrated auth users from %s to %s", LEGACY_USERS_FILE, USERS_FILE)
-        return users
-    return None
+
+    @classmethod
+    def get_by_id(
+        cls, user_id: str, *, env_username: str = ""
+    ) -> tuple[bool, tuple[str, dict[str, Any]] | None, bool]:
+        """Return (cache_hit, user_tuple_or_none, env_username_in_store) without full deepcopy."""
+        key = cls.stat_key()
+        if key is None:
+            return False, None, False
+        with cls._lock:
+            if cls._entry is None or cls._entry[:5] != key:
+                return False, None, False
+            hit = cls._entry[6].get(user_id)
+            in_store = bool(env_username and env_username in cls._entry[5])
+            if hit is None:
+                return True, None, in_store
+            return True, (hit[0], deepcopy(hit[1])), in_store
+
+    @classmethod
+    def bootstrap_retired(cls) -> bool | None:
+        key = cls.stat_key()
+        with cls._lock:
+            if cls._entry is not None and cls._entry[:5] == key:
+                return cls._entry[7]
+        return None
+
+    @classmethod
+    def put(
+        cls,
+        users: dict[str, dict[str, Any]],
+        *,
+        expected_key: tuple[Path, int, int, int, int] | None = None,
+        bootstrap_retired: bool = False,
+    ) -> None:
+        copied = deepcopy(users)
+        by_id = {
+            str(record.get("id") or ""): (username, record)
+            for username, record in copied.items()
+            if str(record.get("id") or "")
+        }
+        with cls._lock:
+            key = cls.stat_key()
+            if key is None:
+                return
+            if expected_key is not None and key != expected_key:
+                return
+            cls._entry = (key[0], key[1], key[2], key[3], key[4], copied, by_id, bootstrap_retired)
+
+    @classmethod
+    def invalidate(cls) -> None:
+        with cls._lock:
+            cls._entry = None
 
 
-def _migrate_secret() -> None:
-    if SECRET_FILE.exists() or not LEGACY_SECRET_FILE.exists():
-        return
+def _write_users(users: dict[str, dict[str, Any]], *, retire_bootstrap: bool | None = None) -> None:
+    payload: dict[str, Any] = dict(users)
+    if retire_bootstrap is None:
+        retire_bootstrap = UserRegistryCache.bootstrap_retired()
+        if retire_bootstrap is None:
+            retire_bootstrap = bool(_read_json(USERS_FILE).get(_BOOTSTRAP_RETIRED_KEY))
+    if retire_bootstrap:
+        payload[_BOOTSTRAP_RETIRED_KEY] = True
+    text = json.dumps(payload, indent=2, ensure_ascii=False)
     try:
-        secret = LEGACY_SECRET_FILE.read_text(encoding="utf-8").strip()
-        if secret:
-            write_secret_text(SECRET_FILE, secret)
-            logger.info("Migrated auth secret from %s to %s", LEGACY_SECRET_FILE, SECRET_FILE)
-    except Exception as exc:
-        logger.warning("Failed to migrate legacy auth secret: %s", exc)
-
-
-def _env_bootstrap_admin() -> tuple[str, str]:
-    """Return ``(username, password_hash)`` for the ``auth.json`` bootstrap admin.
-
-    Both halves are required: the shipped default seeds a username with an
-    empty hash, which cannot authenticate and therefore is not an admin. An
-    empty tuple entry means "no bootstrap admin configured".
-
-    :mod:`deeptutor.services.auth` is imported lazily because it imports this
-    module. Its resolved globals — rather than a fresh settings read — are the
-    source of truth on purpose: they are exactly the credentials
-    ``authenticate()`` accepts, so the promotion gate in :func:`save_user` and
-    the login path can never disagree about whether an admin already exists.
-    """
-    try:
-        from deeptutor.services import auth as auth_service
-
-        username = str(getattr(auth_service, "AUTH_USERNAME", "") or "")
-        password_hash = str(getattr(auth_service, "AUTH_PASSWORD_HASH", "") or "")
-    except Exception as exc:  # pragma: no cover - auth settings unavailable
-        logger.warning("Could not resolve the bootstrap admin credentials: %s", exc)
-        return "", ""
-    if not username or not password_hash:
-        return "", ""
-    return username, password_hash
-
-
-def _env_admin_record(password_hash: str) -> dict[str, Any]:
-    """Build the in-memory record representing the bootstrap admin."""
-    return {
-        "id": "env-admin",
-        "hash": password_hash,
-        "role": "admin",
-        "created_at": "",
-        "disabled": False,
-        "avatar": "",
-        "preset": "standard",
-    }
+        USERS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(USERS_FILE, text, keep_mode=True)
+    except OSError as exc:
+        # Reading an old record also writes it back; a bare OSError would be
+        # taken for "not signed in" there.
+        logger.error("Account store %s cannot be written: %s", USERS_FILE, exc)
+        raise UserStoreUnavailable from exc
+    UserRegistryCache.invalidate()
 
 
 def load_users(  # nosec B107 - empty defaults mean "no env fallback supplied".
     env_username: str = "",
     env_password_hash: str = "",
 ) -> dict[str, dict[str, Any]]:
-    """Load canonical users, migrating legacy records and env fallback in memory."""
-    migrate_legacy_multi_user_tree()
-    users: dict[str, dict[str, Any]] | None = None
-    if USERS_FILE.exists():
-        users = _read_json(USERS_FILE)
-    else:
-        users = _migrate_legacy_users()
+    """Load canonical users without creating accounts as a read side effect.
 
-    if users is None:
-        users = {}
+    Raises:
+        UserStoreUnavailable: The store exists but is unreadable or corrupt.
+    """
+    canonical = UserRegistryCache.get()
+    if canonical is not None:
+        return canonical
+    key = UserRegistryCache.stat_key()
+    canonical, retired, changed = _load_user_registry()
+    if changed:
+        # Older records are upgraded in place. If another account write landed
+        # before this one took the lock, start again from what it published.
+        with _users_write():
+            if key is None or UserRegistryCache.stat_key() != key:
+                canonical, retired, changed = _load_user_registry()
+            if changed:
+                _write_users(canonical, retire_bootstrap=retired)
+                UserRegistryCache.put(canonical, bootstrap_retired=retired)
+    return canonical
 
-    canonical: dict[str, dict[str, Any]] = {}
+
+def _load_user_registry() -> tuple[dict[str, dict[str, Any]], bool, bool]:
+    """Read ``(accounts, bootstrap retired, stored form needs an upgrade)``."""
+    expected_key = UserRegistryCache.stat_key()
+    stored = _read_json(USERS_FILE)
+    retired = bool(stored.get(_BOOTSTRAP_RETIRED_KEY))
+    canonical = {}
     changed = False
-    for index, (username, value) in enumerate(users.items()):
+    for index, (username, value) in enumerate(stored.items()):
+        if username == _BOOTSTRAP_RETIRED_KEY:
+            continue
         role: Role = "admin" if index == 0 else "user"
         if isinstance(value, dict):
             role = normalize_role(str(value.get("role") or ""), role)  # type: ignore[assignment]
         record = _canonical_record(str(username), value, default_role=role)
         if record is None:
-            changed = True
-            continue
+            # Skipping it would erase the account with the next write.
+            logger.error("Account store %s: record %d is invalid", USERS_FILE, index)
+            raise UserStoreUnavailable
         canonical[str(username)] = record
         changed = changed or record != value
 
-    if USERS_FILE.exists() and changed:
-        _write_users(canonical)
+    if not changed and expected_key is not None:
+        UserRegistryCache.put(canonical, expected_key=expected_key, bootstrap_retired=retired)
+    return canonical, retired, changed
 
-    # The bootstrap admin is merged in whenever it is configured, not only when
-    # the store is empty. Falling back to it only for an empty store locked the
-    # operator who bootstrapped the deployment out of their own instance the
-    # moment the first real account was written (#849). A stored record with the
-    # same username wins, so the account can later be adopted into the store.
-    # The merge is deliberately in-memory only; no write path passes the env
-    # arguments, so the bootstrap hash is never persisted into ``users.json``
-    # where a rotation of ``auth.json`` could no longer supersede it.
-    if env_username and env_password_hash and env_username not in canonical:
-        merged = {env_username: _env_admin_record(env_password_hash)}
-        merged.update(canonical)
-        return merged
 
-    return canonical
+class UsernameConflict(ValueError):
+    """Raised when creating an account whose login name is already taken.
+
+    Login names compare case-insensitively, so a different spelling of an existing
+    identifier (including the bootstrap admin) is a conflict, never an update.
+    """
 
 
 def save_user(
     username: str,
     hashed_password: str,
     role: Role = "user",
-    preset: AccountPreset = "standard",
+    create_only: bool = False,
+    user_id: str = "",
 ) -> dict[str, Any]:
+    """Create or update the record of *username* and return it.
+
+    A new record gets *user_id* when the login provider has already assigned one, since the
+    two must match for the account to sign in; an existing record keeps its id. The first
+    account in an empty store is always an administrator.
+
+    Raises:
+        UsernameConflict: The name is taken by another spelling, or at all with *create_only*.
+        UserStoreUnavailable: The store cannot be read or written.
+    """
     USERS_FILE.parent.mkdir(parents=True, exist_ok=True)
     # Read-modify-write must be atomic so concurrent first-time registrations
     # cannot each see an empty store and each promote themselves to admin.
-    with _USERS_WRITE_LOCK:
-        # Called without the env arguments on purpose: ``users`` is written back
-        # to disk below, and the bootstrap admin must stay an in-memory overlay.
+    with _users_write():
         users = load_users()
-        env_username, _ = _env_bootstrap_admin()
+        # Identifiers are stored lower-case. Only the exact existing key may be
+        # updated; a different spelling of a taken name is refused so a create can
+        # never overwrite another account. ``create_only`` also refuses the exact key.
+        folded = username.strip().lower()
+        taken = [k for k in users if k and str(k).lower() == folded]
+        if create_only and taken:
+            raise UsernameConflict("Username already taken")
+        if taken and username not in taken:
+            raise UsernameConflict("Username already taken")
+        if not taken:
+            username = folded
+        created = username not in users
         # A configured bootstrap admin counts as an existing account, so the
         # first account an operator creates from /admin/users is not silently
         # promoted — that endpoint documents role="user" (#849). Re-saving the
         # bootstrap admin's own username adopts it into the store instead, and
         # must keep the admin role.
-        account_exists = bool(users) or (bool(env_username) and env_username != username)
-        effective_role: Role = role if account_exists else "admin"
         existing = users.get(username) or {}
-        effective_preset = str(existing.get("preset") or preset or "standard")
-        if effective_preset not in {"standard", "learner", "custom"}:
-            effective_preset = preset
+        effective_role: Role = role if users else "admin"
         record = {
-            "id": str(existing.get("id") or new_user_id()),
+            "id": str(existing.get("id") or user_id or new_user_id()),
             "hash": hashed_password,
             "role": effective_role,
             "created_at": str(existing.get("created_at") or utc_now()),
             "disabled": bool(existing.get("disabled", False)),
             "avatar": str(existing.get("avatar") or ""),
-            "preset": effective_preset,
-            "book_permission": canonical_book_permission(existing.get("book_permission")),
-            "learner_profile": normalize_profile(existing.get("learner_profile")),
         }
+        if "session_generation" in existing:
+            record["session_generation"] = existing["session_generation"]
+        _copy_saved_about_me(existing, record)
+        DisplayNameField.copy_into(existing, record)
         users[username] = record
         _write_users(users)
+    if created:
+        from deeptutor.access.account import AccountEvent, _emit
+
+        _emit(AccountEvent.created, str(record.get("id") or ""), utc_now())
     return record
 
 
@@ -275,11 +386,8 @@ def list_user_info(  # nosec B107 - empty defaults mean "no env fallback supplie
             "created_at": record.get("created_at", ""),
             "disabled": bool(record.get("disabled", False)),
             "avatar": str(record.get("avatar") or ""),
-            "preset": str(record.get("preset") or "standard"),
             "must_change_password": bool(record.get("must_change_password", False)),
-            "book_permission": public_permission_dict(
-                normalize_book_permission(record.get("book_permission"))
-            ),
+            "display_name": DisplayNameField.read(record),
         }
         for username, record in load_users(env_username, env_password_hash).items()
     ]
@@ -290,110 +398,175 @@ def get_user(username: str) -> dict[str, Any] | None:
 
 
 def get_user_by_id(user_id: str) -> tuple[str, dict[str, Any]] | None:
+    """Resolve only a stored account by its immutable id."""
+    hit, found, _ = UserRegistryCache.get_by_id(user_id)
+    if hit:
+        return found
     for username, record in load_users().items():
         if str(record.get("id") or "") == user_id:
             return username, record
     return None
 
 
-def get_learner_profile(username: str) -> dict[str, Any] | None:
-    """Return a learner account's structured profile, if present."""
+def _session_generation(record: dict[str, Any]) -> int:
+    from deeptutor.access.account import Unauthenticated
+
+    generation = record.get("session_generation", 0)
+    if type(generation) is not int or generation < 0:
+        raise Unauthenticated("Invalid account session generation")
+    return generation
+
+
+def get_session_generation(user_id: str) -> int:
+    from deeptutor.access.account import Unauthenticated
+
+    stored = get_user_by_id(user_id)
+    if stored is None or stored[1].get("disabled", False):
+        raise Unauthenticated("Unknown or disabled account")
+    return _session_generation(stored[1])
+
+
+def get_about_me(username: str) -> dict[str, str] | None:
+    """Return the saved 关于我, or None when the account does not exist."""
     record = get_user(username)
-    if record is None or str(record.get("preset") or "standard") != "learner":
+    if record is None:
         return None
-    return normalize_profile(record.get("learner_profile"))
+    return saved_about_me(record.get("about_me"))
 
 
-def set_learner_profile(username: str, profile: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Atomically replace one ordinary user's structured learner profile."""
-    with _USERS_WRITE_LOCK:
-        users = load_users()
-        record = users.get(username)
-        if (
-            record is None
-            or str(record.get("role") or "user") == "admin"
-            or str(record.get("preset") or "standard") != "learner"
-        ):
-            return None
-        record["learner_profile"] = normalize_profile(profile)
-        _write_users(users)
-        return record["learner_profile"]
-
-
-def set_book_permission(username: str, permission: BookPermission) -> bool:
-    """Atomically replace one ordinary user's shared-book permission."""
-
-    if not USERS_FILE.exists():
-        return False
-    with _USERS_WRITE_LOCK:
+def set_about_me(username: str, about_me: dict[str, str]) -> dict[str, str] | None:
+    """Atomically replace an account's 关于我 and publish its change after saving."""
+    value = saved_about_me(about_me)
+    with _users_write():
         users = load_users()
         record = users.get(username)
         if record is None:
-            return False
-        record["book_permission"] = public_permission_dict(permission)
+            return None
+        record["about_me"] = value
         _write_users(users)
+    from deeptutor.access.account import AccountEvent, emit_account_event
+
+    emit_account_event(AccountEvent.about_me_changed, str(record["id"]), utc_now())
+    return value
+
+
+def set_display_name(username: str, display_name: str | None) -> dict[str, Any] | None:
+    """Atomically replace or clear one account's optional display name.
+
+    ``display_name`` is normalised and validated by :class:`DisplayNameField`
+    here so callers cannot store an empty or malformed value. Clearing the
+    field removes the key instead of writing an empty string.
+
+    Bootstrap account writes preserve the id materialized at startup.
+    """
+    with _users_write():
+        users = load_users()
+        record = users.get(username)
+        if record is None:
+            return None
+        if DisplayNameField.apply(record, display_name):
+            _write_users(users)
+        return deepcopy(record)
+
+
+def _lifecycle_actor(*, sync_provider: bool) -> str | None:
+    if sync_provider:
+        from deeptutor.access.provisioning import account_lifecycle_actor
+
+        return account_lifecycle_actor()
+    return None
+
+
+def _finish_disable(user_id: str, actor: str | None) -> None:
+    from deeptutor.access.streams import registry
+
+    try:
+        if actor is not None:
+            from deeptutor.access.provisioning import forbid_account
+
+            forbid_account(user_id, actor=actor)
+    finally:
+        # Provider failure cannot undo local denial or leave subscriptions alive.
+        registry.revoke(user_id=user_id)
+
+
+def set_disabled(user_id: str, disabled: bool, *, sync_provider: bool = True) -> bool:
+    """Disable locally first; enable the provider first. Never restore revoked sessions."""
+    actor = _lifecycle_actor(sync_provider=sync_provider)
+    with _users_write():
+        users = load_users()
+        record = next((value for value in users.values() if value.get("id") == user_id), None)
+        if record is None:
+            return False
+        if not disabled and actor is not None:
+            from deeptutor.access.provisioning import enable_account
+
+            enable_account(user_id, actor=actor)
+        if disabled:
+            record["session_generation"] = _session_generation(record) + 1
+        record["disabled"] = bool(disabled)
+        _write_users(users)
+        if disabled:
+            from .application_sessions import revoke_user_sessions
+
+            try:
+                if actor is None:
+                    revoke_user_sessions(user_id)
+                else:
+                    revoke_user_sessions(user_id, close_streams=False)
+            except Exception:
+                from deeptutor.access.streams import registry
+
+                registry.revoke(user_id=user_id)
+                raise
+    if disabled:
+        from deeptutor.access.account import AccountEvent, _emit
+
+        _emit(AccountEvent.disabled, user_id, utc_now())
+        _finish_disable(user_id, actor)
     return True
 
 
-def remove_book_permission_overrides(book_id: str) -> list[str]:
-    """Remove a deleted shared book from every explicit ACL.
-
-    Returns affected user ids for the deletion audit summary.
-    """
-
-    if not USERS_FILE.exists():
-        return []
-    affected: list[str] = []
-    with _USERS_WRITE_LOCK:
-        users = load_users()
-        changed = False
-        for record in users.values():
-            permission = normalize_book_permission(record.get("book_permission"))
-            books = permission.books_dict()
-            if book_id not in books:
-                continue
-            books.pop(book_id)
-            record["book_permission"] = public_permission_dict(
-                BookPermission(
-                    create=permission.create,
-                    default=permission.default,
-                    books=tuple(books.items()),
-                )
-            )
-            affected.append(str(record.get("id") or ""))
-            changed = True
-        if changed:
-            _write_users(users)
-    return affected
-
-
 def delete_user(username: str) -> bool:
-    if not USERS_FILE.exists():
-        return False
-    with _USERS_WRITE_LOCK:
+    actor = _lifecycle_actor(sync_provider=True)
+    with _users_write():
         users = load_users()
         record = users.get(username)
         if record is None:
             return False
         user_id = str(record.get("id") or "")
-        users.pop(username, None)
+        record["session_generation"] = _session_generation(record) + 1
+        record["disabled"] = True
         _write_users(users)
-    try:
-        from .guardians import revoke_relationships_for_user
+        from .application_sessions import revoke_user_sessions
 
-        # Route guards also revalidate both accounts, so a rare cleanup failure
-        # can never make a deleted-user relationship usable.
-        revoke_relationships_for_user(user_id, reason="user_deleted")
-    except Exception:
-        logger.exception("Could not revoke guardian relationships after user deletion")
+        try:
+            if actor is None:
+                revoke_user_sessions(user_id)
+            else:
+                revoke_user_sessions(user_id, close_streams=False)
+        except Exception:
+            from deeptutor.access.streams import registry
+
+            registry.revoke(user_id=user_id)
+            raise
+    # Keep the disabled record on a provider failure so retry uses the same id.
+    _finish_disable(user_id, actor)
+    with _users_write():
+        users = load_users()
+        if users.get(username, {}).get("id") != user_id:
+            return False
+        users.pop(username, None)
+        _write_users(users, retire_bootstrap=True if user_id == "env-admin" else None)
+    from deeptutor.access.account import AccountEvent, _emit
+
+    _emit(AccountEvent.deleted, user_id, utc_now())
     return True
 
 
 def set_password(username: str, hashed_password: str) -> dict[str, Any] | None:
     """Replace one account's password hash without changing its identity fields."""
-    if not USERS_FILE.exists():
-        return None
-    with _USERS_WRITE_LOCK:
+    with _users_write():
         users = load_users()
         record = users.get(username)
         if record is None:
@@ -409,9 +582,7 @@ def set_must_change_password(username: str, required: bool) -> bool:
     Set when an admin provisions the account, cleared once the owner proves
     they know the password and picks a new one.
     """
-    if not USERS_FILE.exists():
-        return False
-    with _USERS_WRITE_LOCK:
+    with _users_write():
         users = load_users()
         record = users.get(username)
         if record is None:
@@ -423,9 +594,7 @@ def set_must_change_password(username: str, required: bool) -> bool:
 
 def set_avatar(username: str, avatar: str) -> bool:
     """Update the avatar marker for an existing user. Returns True on success."""
-    if not USERS_FILE.exists():
-        return False
-    with _USERS_WRITE_LOCK:
+    with _users_write():
         users = load_users()
         if username not in users:
             return False
@@ -482,41 +651,16 @@ def delete_avatar_file(user_id: str) -> None:
 def set_role(username: str, role: Role) -> bool:
     if role not in VALID_ROLES:
         raise ValueError(f"role must be one of {sorted(VALID_ROLES)}")
-    if not USERS_FILE.exists():
-        return False
-    users = load_users()
-    if username not in users:
-        return False
-    users[username]["role"] = role
-    _write_users(users)
-    return True
-
-
-def set_preset(
-    username: str, preset: AccountPreset, *, expected_user_id: str | None = None
-) -> bool:
-    """Update an account's configuration preset without changing its role."""
-    if preset not in {"standard", "learner", "custom"}:
-        raise ValueError("preset must be 'standard', 'learner', or 'custom'")
-    if not USERS_FILE.exists():
-        return False
-    with _USERS_WRITE_LOCK:
+    with _users_write():
         users = load_users()
         if username not in users:
             return False
-        if (
-            expected_user_id is not None
-            and str(users[username].get("id") or "") != expected_user_id
-        ):
-            return False
-        users[username]["preset"] = preset
+        users[username]["role"] = role
         _write_users(users)
     return True
 
 
 def load_or_create_auth_secret() -> str:
-    migrate_legacy_multi_user_tree()
-    _migrate_secret()
     try:
         if SECRET_FILE.exists():
             existing = SECRET_FILE.read_text(encoding="utf-8").strip()

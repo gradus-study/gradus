@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Regression tests for #481 and the auth-dep refactor.
 
 When ``require_auth`` was declared as a sync ``def``, FastAPI dispatched it
@@ -12,8 +13,8 @@ These tests pin three invariants:
 1. ``require_auth`` and ``require_admin`` are declared ``async``.
 2. ``_install_current_user`` is the single point of truth for the
    payload-to-CurrentUser mapping used by both HTTP and WebSocket entry
-   points (``None`` → local admin, payload → ``user_from_token_payload``).
-3. With ``AUTH_ENABLED=true`` and a valid token, the user ContextVar set
+   points (missing identity denies, payload resolves a stored account).
+3. With a valid token, the user ContextVar set
    inside ``require_auth`` is visible from inside the endpoint, so
    ``get_path_service()`` resolves to the per-user workspace.
 """
@@ -24,6 +25,7 @@ import inspect
 
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
+import pytest
 
 
 def test_require_auth_is_async_def() -> None:
@@ -38,36 +40,24 @@ def test_require_auth_is_async_def() -> None:
     )
 
 
-def test_install_current_user_maps_none_to_local_admin() -> None:
-    """``_install_current_user(None)`` is the AUTH_ENABLED=false branch
-    for both HTTP and WS deps. It must install the local admin user so
-    that ``get_current_path_service()`` resolves to the admin workspace
-    rather than silently falling back through the None path."""
+def test_install_current_user_denies_missing_payload() -> None:
+    from deeptutor.access import Unauthenticated
     from deeptutor.api.routers.auth import _install_current_user
-    from deeptutor.multi_user.context import get_current_user_or_none, reset_current_user
-    from deeptutor.multi_user.models import LOCAL_ADMIN_ID, LOCAL_ADMIN_USERNAME
 
-    token = _install_current_user(None)
-    try:
-        user = get_current_user_or_none()
-        assert user is not None
-        assert user.id == LOCAL_ADMIN_ID
-        assert user.username == LOCAL_ADMIN_USERNAME
-        assert user.role == "admin"
-        assert user.scope.kind == "admin"
-    finally:
-        reset_current_user(token)
+    with pytest.raises(Unauthenticated):
+        _install_current_user(None)
 
 
-def test_install_current_user_maps_payload_to_scoped_user() -> None:
+def test_install_current_user_maps_payload_to_scoped_user(make_user) -> None:
     """``_install_current_user(payload)`` must produce a user-scoped
     CurrentUser whose workspace root lives under USERS_ROOT — the
     same shape that ``ws_require_auth`` and HTTP deps need to install."""
+    from deeptutor.access.account import get_current_user_or_none, reset_current_user
     from deeptutor.api.routers.auth import _install_current_user
-    from deeptutor.multi_user.context import get_current_user_or_none, reset_current_user
     from deeptutor.services.auth import TokenPayload
 
-    token = _install_current_user(TokenPayload(username="alice", role="user", user_id="u_alice"))
+    make_user("u_alice", username="alice")
+    token = _install_current_user(TokenPayload(username="alice", role="admin", user_id="u_alice"))
     try:
         user = get_current_user_or_none()
         assert user is not None
@@ -79,30 +69,20 @@ def test_install_current_user_maps_payload_to_scoped_user() -> None:
         reset_current_user(token)
 
 
-def test_local_admin_token_payload_matches_local_admin_user() -> None:
-    """The synthetic admin TokenPayload returned by ``require_admin`` when
-    AUTH_ENABLED=false must use the same identity constants as
-    ``local_admin_user()`` — drift between the two reintroduces the kind
-    of dual-source-of-truth bug that #481 lived in."""
-    from deeptutor.api.routers.auth import _local_admin_token_payload
-    from deeptutor.multi_user.models import LOCAL_ADMIN_ID, LOCAL_ADMIN_USERNAME
-    from deeptutor.multi_user.paths import local_admin_user
+def test_synthetic_admin_payload_factory_is_removed() -> None:
+    from deeptutor.api.routers import auth
 
-    tp = _local_admin_token_payload()
-    user = local_admin_user()
-    assert tp.username == LOCAL_ADMIN_USERNAME == user.username
-    assert tp.user_id == LOCAL_ADMIN_ID == user.id
-    assert tp.role == "admin" == user.role
+    assert not hasattr(auth, "_local_admin_token_payload")
 
 
-def test_require_auth_propagates_user_contextvar_to_endpoint(monkeypatch) -> None:
+def test_require_auth_propagates_user_contextvar_to_endpoint(monkeypatch, make_user) -> None:
     """End-to-end: a valid token through require_auth makes the user
     ContextVar visible to the endpoint."""
+    from deeptutor.access.account import get_current_user_or_none
     from deeptutor.api.routers import auth as auth_router
-    from deeptutor.multi_user.context import get_current_user_or_none
     from deeptutor.services.auth import TokenPayload
+    make_user("u_alice", username="alice")
 
-    monkeypatch.setattr(auth_router, "AUTH_ENABLED", True)
     monkeypatch.setattr(
         auth_router,
         "decode_token",
@@ -132,12 +112,12 @@ def test_require_auth_propagates_user_contextvar_to_endpoint(monkeypatch) -> Non
     assert body["scope_kind"] == "user"
 
 
-def test_require_auth_propagates_admin_contextvar_to_endpoint(monkeypatch) -> None:
+def test_require_auth_propagates_admin_contextvar_to_endpoint(monkeypatch, make_user) -> None:
+    from deeptutor.access.account import get_current_user_or_none
     from deeptutor.api.routers import auth as auth_router
-    from deeptutor.multi_user.context import get_current_user_or_none
     from deeptutor.services.auth import TokenPayload
+    make_user("u_root", username="root", role="admin")
 
-    monkeypatch.setattr(auth_router, "AUTH_ENABLED", True)
     monkeypatch.setattr(
         auth_router,
         "decode_token",
@@ -158,7 +138,7 @@ def test_require_auth_propagates_admin_contextvar_to_endpoint(monkeypatch) -> No
     assert resp.json() == {"role": "admin"}
 
 
-def test_path_service_resolves_per_user_workspace_through_dependency(monkeypatch, tmp_path) -> None:
+def test_path_service_resolves_per_user_workspace_through_dependency(monkeypatch, tmp_path, make_user) -> None:
     """The full chain that the reporter exercised in #481: a non-admin
     request lands on an endpoint that calls ``get_path_service()`` and
     that path service must point at ``data/users/<uid>/``, not the
@@ -167,8 +147,8 @@ def test_path_service_resolves_per_user_workspace_through_dependency(monkeypatch
     from deeptutor.multi_user import paths as mu_paths
     from deeptutor.services.auth import TokenPayload
     from deeptutor.services.path_service import get_path_service
+    make_user("u_alice", username="alice")
 
-    monkeypatch.setattr(auth_router, "AUTH_ENABLED", True)
     monkeypatch.setattr(mu_paths, "USERS_ROOT", tmp_path / "data" / "users")
     monkeypatch.setattr(mu_paths, "_path_services", {})
     monkeypatch.setattr(

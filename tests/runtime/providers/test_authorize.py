@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """MCP authorisation across caller kind × grant source.
 
 The matrix matters because the callers fail in different directions: an
@@ -44,34 +45,6 @@ def test_owned_servers_are_authorised_by_ownership_not_by_grant() -> None:
     )
     assert allowed.allows("mcp_mynotion_search")
     assert not allowed.allows("mcp_gh_search")
-
-
-def test_partner_is_governed_by_its_own_filter_not_the_user_grant() -> None:
-    scope = ToolScope(
-        owner_id="owner",
-        is_partner=True,
-        caller_whitelist=frozenset({"mcp_gh_search"}),
-    )
-    # Even an empty user grant must not narrow a partner: it has no account.
-    allowed = authorize_mcp_tools(scope=scope, user_grant=UNGRANTED)
-    assert allowed.names == frozenset({"mcp_gh_search"})
-
-
-def test_partner_with_empty_filter_gets_nothing() -> None:
-    scope = ToolScope(owner_id="owner", is_partner=True, caller_whitelist=frozenset())
-    allowed = authorize_mcp_tools(scope=scope, user_grant=ADMIN_GRANT)
-    assert allowed.names == frozenset()
-
-
-def test_partner_with_explicit_none_filter_is_unrestricted() -> None:
-    """An owner deliberately setting "no filter" is a legitimate allow-all.
-
-    The *default* denying is enforced where the partner config is defined, not
-    here — this function must keep the tri-state honest.
-    """
-    scope = ToolScope(owner_id="owner", is_partner=True, caller_whitelist=None)
-    allowed = authorize_mcp_tools(scope=scope, user_grant=UNGRANTED)
-    assert allowed.is_unrestricted
 
 
 def test_exclusive_capability_suppresses_every_configured_mcp_tool() -> None:

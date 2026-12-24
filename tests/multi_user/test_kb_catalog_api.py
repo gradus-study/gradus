@@ -1,0 +1,817 @@
+"""HTTP book catalogue: visibility, redaction, facets, pagination, queue merge."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import time
+from types import SimpleNamespace
+
+from fastapi import Depends, FastAPI
+import httpx
+import pytest
+
+pytestmark = pytest.mark.usefixtures("explicit_admin")
+
+from deeptutor.api.routers import kb_catalog
+from deeptutor.multi_user.context import reset_current_user, set_current_user
+from deeptutor.multi_user.models import CurrentUser
+from deeptutor.services.kb_catalog.books import DocMetaStore, IndexPageLengths, OcrPageCounts
+from deeptutor.services.ocr_incremental import service as ocr_service
+from tests.rag_fixtures import seed_ready_cheap_first_version
+
+SHA_CALCULUS = "1" * 64
+SHA_ALGEBRA = "2" * 64
+SHA_FAILED = "3" * 64
+SHA_EXCLUDED = "4" * 64
+SHA_QUEUED = "5" * 64
+SHA_PRIVATE = "6" * 64
+
+BOOK_KEYS = {
+    "book_id",
+    "kb_id",
+    "kb_name",
+    "kb_source",
+    "document_key",
+    "file_name",
+    "sha256",
+    "title",
+    "display_label",
+    "subtitle",
+    "authors",
+    "authors_et_al",
+    "translators",
+    "edition",
+    "year",
+    "publisher",
+    "isbn",
+    "kind",
+    "language",
+    "discipline",
+    "size",
+    "modified",
+    "page_count",
+    "has_text_layer",
+    "ocr",
+    "indexed",
+}
+OCR_KEYS = {"state", "gap_pages", "updated_at", "error", "attempts"}
+LIBRARY_KEYS = {"kb_id", "name", "source", "read_only", "available", "book_count", "ocr"}
+LIBRARY_OCR_KEYS = {"done", "partial", "queued", "running", "failed"}
+
+
+class UserInstaller:
+    """Install the request user in the event loop (a thread-pool dependency would lose it)."""
+
+    def __init__(self) -> None:
+        self.user: CurrentUser | None = None
+
+    async def __call__(self):
+        assert self.user is not None
+        token = set_current_user(self.user)
+        try:
+            yield self.user
+        finally:
+            reset_current_user(token)
+
+
+def make_kb(root: Path, name: str) -> Path:
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+
+    kb = root / name
+    (kb / "raw").mkdir(parents=True, exist_ok=True)
+    seed_ready_cheap_first_version(kb)
+    manager = KnowledgeBaseManager(base_dir=root)
+    manager.register_knowledge_base(name)
+    manager.config["knowledge_bases"][name]["visible_to_students"] = True
+    manager._save_config()
+    return kb
+
+
+def write_json(path: Path, payload: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def write_queue(state_dir: Path, keys: dict[str, str], rows: list[dict]) -> None:
+    files = []
+    for row in rows:
+        files.append(
+            {
+                "file_id": row["file_id"],
+                "kb_name": keys[row["kb"]],
+                "sha256": row["sha256"],
+                "name": row["name"],
+                "state": row["state"],
+                "batch_id": None,
+                "enqueued_at": 1.0,
+                "updated_at": row.get("updated_at", 2.0),
+                "error": row.get("error"),
+                "upload_refs": [],
+                "attempts": row.get("attempts", 0),
+                "has_gaps": row.get("has_gaps", False),
+                "gap_pages": row.get("gap_pages", []),
+            }
+        )
+    write_json(
+        state_dir / "queue.json",
+        {
+            "schema": "ocr_queue",
+            "version": 2,
+            "next_batch_seq": 0,
+            "batches": [],
+            "files": files,
+        },
+    )
+
+
+@pytest.fixture
+def catalog(mu_isolated_root, make_user, seed_user, monkeypatch):
+    from deeptutor.multi_user import paths as mu_paths
+    from deeptutor.multi_user.knowledge_access import (
+        admin_kb_manager,
+        current_kb_base_dir,
+    )
+
+    ocr_service.reset_for_tests()
+    DocMetaStore.reset_for_tests()
+    OcrPageCounts.reset_for_tests()
+    IndexPageLengths.reset_for_tests()
+    state_dir = ocr_service.default_state_dir()
+
+    accounts = {"admin": seed_user("admin", role="admin")}
+    for username in ("alice", "bob"):
+        accounts[username] = seed_user(username)
+    alice = make_user(accounts["alice"]["id"], username="alice")
+    bob = make_user(accounts["bob"]["id"], username="bob")
+    admin = make_user(accounts["admin"]["id"], username="admin", role="admin")
+    partner = make_user("partner_support", username="support")
+
+    admin_root = Path(mu_paths.ADMIN_WORKSPACE_ROOT) / "knowledge_bases"
+    shared_x = make_kb(admin_root, "shared-x")
+    shared_y = make_kb(admin_root, "shared-y")
+    (shared_x / "raw" / "calculus.pdf").write_bytes(b"%PDF-1.4 calculus")
+    (shared_x / "raw" / "algebra.pdf").write_bytes(b"%PDF-1.4 algebra")
+    (shared_x / "raw" / "calculus.compare.pdf").write_bytes(b"%PDF-1.4 compare")
+    (shared_y / "raw" / "failed.pdf").write_bytes(b"%PDF-1.4 failed")
+    write_json(
+        shared_x / "metadata.json",
+        {
+            "file_hashes": {
+                "calculus.pdf": SHA_CALCULUS,
+                "algebra.pdf": SHA_ALGEBRA,
+                "calculus.compare.pdf": SHA_EXCLUDED,
+            }
+        },
+    )
+    write_json(shared_y / "metadata.json", {"file_hashes": {"failed.pdf": SHA_FAILED}})
+    write_json(
+        shared_x / "doc_meta.json",
+        {
+            "calculus.pdf": {
+                "bib": {
+                    "title": "Calculus",
+                    "subtitle": "Vol. 1",
+                    "authors": [{"name": "Tom Apostol"}],
+                    "isbn": "0-306-40615-2",
+                    "discipline": "Mathematics",
+                    "kind": "book",
+                    # The OCR work entry (400) is the measured truth here.
+                    "page_count": 999,
+                }
+            },
+            "algebra.pdf": {
+                # A stock-built book: the length lives only in the published
+                # record, not in the incremental OCR work directory.
+                "bib": {
+                    "title": "Algebra",
+                    "authors": [{"name": "Michael Artin"}],
+                    "page_count": 512,
+                    "has_text_layer": True,
+                },
+                "tags": ["deprecated"],
+                "upload_refs": [{"file_id": "leak-me", "name": "algebra-private.pdf"}],
+            },
+            "calculus.compare.pdf": {"bib": {"title": "Calculus Compare"}},
+        },
+    )
+    write_json(
+        shared_y / "doc_meta.json",
+        {"failed.pdf": {"bib": {"title": "Failed Book", "discipline": "physics"}}},
+    )
+    write_json(
+        state_dir / "work" / SHA_CALCULUS[:16] / "meta.json",
+        {"sha256": SHA_CALCULUS, "page_count": 400},
+    )
+    keys = {"shared-x": "shared-x", "shared-y": "shared-y"}
+    write_queue(
+        state_dir,
+        keys,
+        [
+            {
+                "file_id": "row-calculus",
+                "kb": "shared-x",
+                "sha256": SHA_CALCULUS,
+                "name": "calculus.pdf",
+                "state": "ingested",
+                "has_gaps": True,
+                "gap_pages": [2],
+            },
+            {
+                "file_id": "row-excluded",
+                "kb": "shared-x",
+                "sha256": SHA_EXCLUDED,
+                "name": "calculus.compare.pdf",
+                "state": "excluded",
+            },
+            {
+                "file_id": "row-queued",
+                "kb": "shared-x",
+                "sha256": SHA_QUEUED,
+                "name": "new-book.pdf",
+                "state": "queued",
+            },
+            {
+                "file_id": "row-failed",
+                "kb": "shared-y",
+                "sha256": SHA_FAILED,
+                "name": "failed.pdf",
+                "state": "failed_or_manual",
+                "error": "engine failed at /srv/secret/path",
+                "attempts": 2,
+            },
+        ],
+    )
+
+    admin_kb_manager().register_subagent_connection("agent-private", "codex")
+
+    from tests.casdoor_fake import save_grant
+
+    save_grant(
+        accounts["alice"]["id"],
+        {"knowledge_bases": [{"resource_id": "admin:kb:shared-gone"}]},
+    )
+
+    token_alice = set_current_user(alice)
+    try:
+        alice_root = current_kb_base_dir()
+    finally:
+        reset_current_user(token_alice)
+    alice_kb = make_kb(alice_root, "alice-private")
+    (alice_kb / "raw" / "mine.pdf").write_bytes(b"%PDF-1.4 mine")
+    write_json(alice_kb / "metadata.json", {"file_hashes": {"mine.pdf": SHA_PRIVATE}})
+    write_json(alice_kb / "doc_meta.json", {"mine.pdf": {"bib": {"title": "My Private Notes"}}})
+
+    token_bob = set_current_user(bob)
+    try:
+        bob_root = current_kb_base_dir()
+    finally:
+        reset_current_user(token_bob)
+    bob_kb = make_kb(bob_root, "bob-private")
+    (bob_kb / "raw" / "bob.pdf").write_bytes(b"%PDF-1.4 bob")
+    write_json(bob_kb / "doc_meta.json", {"bob.pdf": {"bib": {"title": "Bob Only"}}})
+
+    installer = UserInstaller()
+    app = FastAPI()
+    app.include_router(
+        kb_catalog.router, prefix="/api/kb-catalog", dependencies=[Depends(installer)]
+    )
+    # This sandbox cannot join CPython's default-executor threads when an event
+    # loop closes, so the endpoint's ``asyncio.to_thread`` hop is replaced with a
+    # synchronous shim here. Production keeps the real off-loop read; only the
+    # place the synchronous work runs changes.
+    async def run_sync(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    monkeypatch.setattr(kb_catalog, "asyncio", SimpleNamespace(to_thread=run_sync))
+    yield SimpleNamespace(
+        app=app,
+        installer=installer,
+        alice=alice,
+        bob=bob,
+        admin=admin,
+        partner=partner,
+        state_dir=state_dir,
+        root=admin_root,
+        tmp=Path(mu_isolated_root),
+    )
+    ocr_service.reset_for_tests()
+    DocMetaStore.reset_for_tests()
+    OcrPageCounts.reset_for_tests()
+    IndexPageLengths.reset_for_tests()
+
+
+async def get(catalog, user, **params):
+    catalog.installer.user = user
+    transport = httpx.ASGITransport(app=catalog.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.get("/api/kb-catalog/books", params=params)
+
+
+async def presence(catalog, user, **params):
+    catalog.installer.user = user
+    transport = httpx.ASGITransport(app=catalog.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.get("/api/kb-catalog/book", params=params)
+
+
+def titles(payload: dict) -> set[str]:
+    return {item["title"] for item in payload["items"]}
+
+
+def test_legacy_course_books_resolve_only_in_owner_visible_libraries(catalog):
+    from deeptutor.learning.course_store import CourseStore
+    from deeptutor.learning.storage import LearningStore
+    from deeptutor.multi_user.knowledge_access import current_kb_base_dir
+
+    for name in ("shared-x", "shared-y"):
+        (catalog.root / name / "raw" / "same.pdf").write_bytes(b"synthetic")
+    token = set_current_user(catalog.alice)
+    try:
+        private = current_kb_base_dir() / "alice-private" / "raw"
+        (private / "unique.pdf").write_bytes(b"synthetic")
+        (private / "only-alice.pdf").write_bytes(b"synthetic")
+    finally:
+        reset_current_user(token)
+    token = set_current_user(catalog.bob)
+    try:
+        private = current_kb_base_dir() / "bob-private" / "raw"
+        (private / "unique.pdf").write_bytes(b"synthetic")
+        store = CourseStore(LearningStore(catalog.tmp / "synthetic-learning"))
+        course, _, _ = store.create_course(
+            canonical_name="Synthetic", discipline="math", user_id=catalog.bob.id,
+            books=["same.pdf", "unique.pdf", "only-alice.pdf"],
+        )
+        books = store.get_course(course.course_id).model_dump()["books"]
+        assert books == [
+            {"kb_name": None, "document_key": "same.pdf", "unresolved": True},
+            {"kb_name": "user:kb:bob-private", "document_key": "unique.pdf", "unresolved": False},
+            {"kb_name": None, "document_key": "only-alice.pdf", "unresolved": True},
+        ]
+    finally:
+        reset_current_user(token)
+
+
+@pytest.mark.asyncio
+async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog) -> None:
+    from deeptutor.services.kb_catalog.books import BookCatalog
+
+    listed = await presence(
+        catalog,
+        catalog.admin,
+        kb="admin:kb:shared-x",
+        document_key="calculus.pdf",
+    )
+    assert listed.status_code == 200
+    assert listed.json() == {
+        "book_id": BookCatalog.book_id("admin:kb:shared-x", "calculus.pdf"),
+        "present": True,
+    }
+
+    queued = await presence(
+        catalog,
+        catalog.admin,
+        kb="admin:kb:shared-x",
+        document_key="new-book.pdf",
+    )
+    assert queued.status_code == 200
+    assert queued.json() == {
+        "book_id": BookCatalog.book_id("admin:kb:shared-x", "new-book.pdf"),
+        "present": True,
+    }
+
+    deleted = await presence(
+        catalog,
+        catalog.admin,
+        kb="admin:kb:shared-x",
+        document_key="deleted.pdf",
+    )
+    assert deleted.status_code == 200
+    assert deleted.json() == {
+        "book_id": BookCatalog.book_id("admin:kb:shared-x", "deleted.pdf"),
+        "present": False,
+    }
+
+
+@pytest.mark.asyncio
+async def test_book_presence_hides_another_users_private_book(catalog) -> None:
+    listed = await presence(
+        catalog,
+        catalog.bob,
+        kb="user:kb:bob-private",
+        document_key="bob.pdf",
+    )
+    assert listed.status_code == 200
+    assert listed.json()["present"] is True
+
+    hidden = await presence(
+        catalog,
+        catalog.alice,
+        kb="user:kb:bob-private",
+        document_key="bob.pdf",
+    )
+    assert hidden.status_code == 200
+    assert hidden.json()["present"] is False
+
+
+@pytest.mark.asyncio
+async def test_book_presence_reads_one_document_without_assembling_the_library(
+    catalog, monkeypatch
+) -> None:
+    from deeptutor.services.kb_catalog.books import BookCatalog, OcrQueue
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("book presence must not assemble the catalogue")
+
+    monkeypatch.setattr(BookCatalog, "_libraries", forbidden)
+    monkeypatch.setattr(BookCatalog, "_items", forbidden)
+    monkeypatch.setattr(OcrQueue, "snapshot_all", forbidden)
+
+    raw = await presence(
+        catalog,
+        catalog.admin,
+        kb="admin:kb:shared-x",
+        document_key="calculus.pdf",
+    )
+    assert raw.json()["present"] is True
+
+    queued = await presence(
+        catalog,
+        catalog.admin,
+        kb="admin:kb:shared-x",
+        document_key="new-book.pdf",
+    )
+    assert queued.json()["present"] is True
+
+
+@pytest.mark.asyncio
+async def test_book_presence_is_absent_for_an_unavailable_library(catalog) -> None:
+    response = await presence(
+        catalog,
+        catalog.alice,
+        kb="admin:kb:shared-gone",
+        document_key="gone.pdf",
+    )
+    assert response.status_code == 200
+    assert response.json()["present"] is False
+
+
+@pytest.mark.asyncio
+async def test_admin_sees_every_own_book_with_ocr_details(catalog) -> None:
+    response = await get(catalog, catalog.admin)
+    assert response.status_code == 200
+    payload = response.json()
+    assert {"Calculus", "Algebra", "Failed Book"} <= titles(payload)
+
+    calculus = next(item for item in payload["items"] if item["title"] == "Calculus")
+    assert calculus["document_key"] == "calculus.pdf"
+    assert calculus["sha256"] == SHA_CALCULUS
+    assert calculus["ocr"]["state"] == "partial"
+    assert calculus["ocr"]["gap_pages"] == [2]
+    assert calculus["page_count"] == 400
+    assert calculus["authors"] == ["Tom Apostol"]
+    assert calculus["discipline"] == "math"
+    assert calculus["isbn"] == "0-306-40615-2"
+
+    algebra = next(item for item in payload["items"] if item["title"] == "Algebra")
+    assert algebra["ocr"]["state"] == "done"
+    assert algebra["page_count"] == 512
+    assert algebra["has_text_layer"] is True
+
+    failed = next(item for item in payload["items"] if item["title"] == "Failed Book")
+    assert failed["ocr"]["state"] == "failed"
+    assert failed["ocr"]["error"] == "engine failed at /srv/secret/path"
+    assert failed["ocr"]["attempts"] == 2
+
+    states = {item["ocr"]["state"] for item in payload["items"]}
+    assert "excluded" in states
+    assert "queued" in states
+    assert "My Private Notes" not in titles(payload)
+    assert "agent-private" not in {library["name"] for library in payload["libraries"]}
+
+
+@pytest.mark.asyncio
+async def test_an_administrator_may_write_to_the_shared_libraries(catalog) -> None:
+    payload = (await get(catalog, catalog.admin)).json()
+    writable = {lib["kb_id"] for lib in payload["libraries"] if not lib["read_only"]}
+    assert {"admin:kb:shared-x", "admin:kb:shared-y"} <= writable
+
+
+@pytest.mark.asyncio
+async def test_regular_user_reads_shared_libraries_without_error_details(catalog) -> None:
+    response = await get(catalog, catalog.alice)
+    assert response.status_code == 200
+    payload = response.json()
+    text = response.text
+
+    assert {"Calculus", "Algebra", "Failed Book", "My Private Notes"} <= titles(payload)
+    assert "Bob Only" not in titles(payload)
+    assert "agent-private" not in {library["name"] for library in payload["libraries"]}
+    assert not any(item["ocr"]["state"] == "excluded" for item in payload["items"])
+    for item in payload["items"]:
+        assert item["ocr"]["error"] is None
+        assert item["ocr"]["attempts"] is None
+
+    # A grant cannot expose a library whose owner metadata is unavailable.
+    assert "admin:kb:shared-gone" not in {lib["kb_id"] for lib in payload["libraries"]}
+    shared_x = next(lib for lib in payload["libraries"] if lib["kb_id"] == "admin:kb:shared-x")
+    assert shared_x["read_only"] is True
+    assert shared_x["ocr"]["done"] == 1
+    assert shared_x["ocr"]["partial"] == 1
+    assert shared_x["ocr"]["queued"] == 1
+
+    # Key whitelist: nothing outside the declared contract, no absolute path,
+    # no upload refs / tags / sources of any kind.
+    assert set(payload) == {"total", "offset", "limit", "items", "libraries", "disciplines"}
+    for item in payload["items"]:
+        assert set(item) == BOOK_KEYS
+        assert set(item["ocr"]) == OCR_KEYS
+    for library in payload["libraries"]:
+        assert set(library) == LIBRARY_KEYS
+        assert set(library["ocr"]) == LIBRARY_OCR_KEYS
+    for row in payload["disciplines"]:
+        assert set(row) == {"value", "count"}
+    assert str(catalog.tmp) not in text
+    assert "leak-me" not in text
+    assert "algebra-private.pdf" not in text
+    assert "/srv/secret/path" not in text
+
+
+@pytest.mark.asyncio
+async def test_excluded_raw_document_stays_admin_only(catalog) -> None:
+    """An excluded ``.compare.pdf`` still on disk must not read as ``done`` to a student."""
+    admin_payload = (await get(catalog, catalog.admin)).json()
+    excluded = [
+        item
+        for item in admin_payload["items"]
+        if item["document_key"] == "calculus.compare.pdf"
+    ]
+    assert len(excluded) == 1  # the queue row and the raw document are one book
+    assert excluded[0]["ocr"]["state"] == "excluded"
+    assert excluded[0]["title"] == "Calculus Compare"
+
+    student_payload = (await get(catalog, catalog.alice)).json()
+    assert not [
+        item for item in student_payload["items"] if item["document_key"] == "calculus.compare.pdf"
+    ]
+    assert "Calculus Compare" not in titles(student_payload)
+    assert all(item["ocr"]["state"] != "excluded" for item in student_payload["items"])
+
+
+@pytest.mark.asyncio
+async def test_unknown_and_invisible_library_share_one_404(catalog) -> None:
+    invisible = await get(catalog, catalog.alice, kb="user:kb:bob-private")
+    missing = await get(catalog, catalog.alice, kb="admin:kb:no-such-library")
+    internal = await get(catalog, catalog.alice, kb="admin:kb:agent-private")
+    assert invisible.status_code == missing.status_code == internal.status_code == 404
+    assert invisible.json() == missing.json() == internal.json()
+
+    visible = await get(catalog, catalog.alice, kb="admin:kb:shared-y")
+    assert visible.status_code == 200
+    assert titles(visible.json()) == {"Failed Book"}
+
+
+@pytest.mark.asyncio
+async def test_queue_only_upload_is_listed_without_a_document_key(catalog) -> None:
+    response = await get(catalog, catalog.alice, q="new book")
+    assert response.status_code == 200
+    items = [item for item in response.json()["items"] if item["file_name"] == "new-book.pdf"]
+    assert items and items[0]["document_key"] is None
+    assert items[0]["ocr"]["state"] == "queued"
+
+
+@pytest.mark.asyncio
+async def test_book_digest_reaches_readers(catalog) -> None:
+    """The page joins queue rows to books by ``sha256``."""
+    payload = (await get(catalog, catalog.alice)).json()
+    books = {item["document_key"]: item for item in payload["items"] if item["document_key"]}
+    assert books["calculus.pdf"]["sha256"] == SHA_CALCULUS
+    assert books["failed.pdf"]["sha256"] == SHA_FAILED
+    assert books["mine.pdf"]["sha256"] == SHA_PRIVATE
+
+    # A queued upload has no document yet: its digest comes from the queue row.
+    pending = next(item for item in payload["items"] if item["file_name"] == "new-book.pdf")
+    assert pending["document_key"] is None
+    assert pending["sha256"] == SHA_QUEUED
+
+    # A digest is a hex string for every reader; it never doubles as a path.
+    for item in payload["items"]:
+        digest = item["sha256"]
+        assert digest is None or (len(digest) == 64 and "/" not in digest)
+
+    admin_payload = (await get(catalog, catalog.admin)).json()
+    excluded = next(
+        item for item in admin_payload["items"] if item["document_key"] == "calculus.compare.pdf"
+    )
+    assert excluded["sha256"] == SHA_EXCLUDED
+
+
+@pytest.mark.asyncio
+async def test_pagination_limits_and_query_validation(catalog) -> None:
+    assert (await get(catalog, catalog.alice, limit=201)).status_code == 422
+    assert (await get(catalog, catalog.alice, q="x" * 201)).status_code == 422
+    assert (await get(catalog, catalog.alice, offset=-1)).status_code == 422
+
+    page = (await get(catalog, catalog.alice, limit=1, offset=1)).json()
+    assert page["limit"] == 1 and page["offset"] == 1
+    assert len(page["items"]) == 1
+    assert page["total"] >= 2
+
+
+@pytest.mark.asyncio
+async def test_facets_follow_search_but_library_counts_do_not(catalog) -> None:
+    full = (await get(catalog, catalog.alice, kb=["admin:kb:shared-x"])).json()
+    searched = (
+        await get(catalog, catalog.alice, kb=["admin:kb:shared-x"], q="calculus")
+    ).json()
+
+    assert full["libraries"] == searched["libraries"]
+    values = {row["value"] for row in searched["disciplines"]}
+    assert values == {"math"}
+    assert {"math", "unknown"} <= {row["value"] for row in full["disciplines"]}
+    assert titles(searched) == {"Calculus"}
+
+
+@pytest.mark.asyncio
+async def test_request_reads_no_book_content_and_caches_doc_meta(catalog, monkeypatch) -> None:
+    """600 books: no raw-file content read, no sha streaming, one doc_meta parse."""
+    from deeptutor.services.ocr_incremental import kb_hashes
+
+    shared = catalog.root / "shared-bulk"
+    (shared / "raw").mkdir(parents=True, exist_ok=True)
+    seed_ready_cheap_first_version(shared)
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+
+    manager = KnowledgeBaseManager(base_dir=catalog.root)
+    manager.register_knowledge_base("shared-bulk")
+    manager.config["knowledge_bases"]["shared-bulk"]["visible_to_students"] = True
+    manager._save_config()
+    entries = {}
+    hashes = {}
+    for index in range(600):
+        name = f"book-{index:03d}.pdf"
+        (shared / "raw" / name).write_bytes(b"%PDF-1.4 bulk")
+        sha = hashlib.sha256(name.encode()).hexdigest()
+        hashes[name] = sha
+        entries[name] = {"bib": {"title": f"Bulk Book {index:03d}", "discipline": "cs"}}
+    write_json(shared / "metadata.json", {"file_hashes": hashes})
+    write_json(shared / "doc_meta.json", entries)
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("a request path must not hash or read raw content")
+
+    monkeypatch.setattr(kb_hashes, "stream_sha256", forbidden)
+    raw_root = (shared / "raw").resolve()
+    original_open = Path.open
+    original_read_text = Path.read_text
+    doc_meta_reads = {"count": 0}
+
+    def guarded_open(self, *args, **kwargs):
+        if Path(self).resolve().is_relative_to(raw_root):
+            forbidden()
+        return original_open(self, *args, **kwargs)
+
+    def counting_read_text(self, *args, **kwargs):
+        if Path(self).name == "doc_meta.json":
+            doc_meta_reads["count"] += 1
+        if Path(self).resolve().is_relative_to(raw_root):
+            forbidden()
+        return original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", guarded_open)
+    monkeypatch.setattr(Path, "read_text", counting_read_text)
+
+    # One queue snapshot per request (not per library): ``list_files`` is called
+    # once, with ``kb_name=None``, and the rows are split in memory.
+    from deeptutor.services.ocr_incremental.queue import IncrementalQueue
+
+    queue_calls: list = []
+    original_list_files = IncrementalQueue.list_files
+
+    def counting_list_files(self, kb_name=None):
+        queue_calls.append(kb_name)
+        return original_list_files(self, kb_name)
+
+    monkeypatch.setattr(IncrementalQueue, "list_files", counting_list_files)
+
+    # The shared-library set is memoised: the admin catalog is listed a bounded
+    # number of times per request, not once per resolved library.
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+
+    admin_root = catalog.root.resolve()
+    admin_list_calls = {"n": 0}
+    original_list = KnowledgeBaseManager.list_knowledge_bases
+
+    def counting_list(self):
+        if Path(self.base_dir).resolve() == admin_root:
+            admin_list_calls["n"] += 1
+        return original_list(self)
+
+    monkeypatch.setattr(KnowledgeBaseManager, "list_knowledge_bases", counting_list)
+
+    started = time.perf_counter()
+    response = await get(catalog, catalog.alice)
+    elapsed = time.perf_counter() - started
+    assert response.status_code == 200
+    bulk = next(lib for lib in response.json()["libraries"] if lib["name"] == "shared-bulk")
+    assert bulk["book_count"] == 600
+    first = doc_meta_reads["count"]
+    assert first >= 1
+    assert queue_calls == [None]  # one whole-queue read, grouped in memory
+    cold_admin_lists = admin_list_calls["n"]
+    assert cold_admin_lists <= 2
+
+    queue_calls.clear()
+    admin_list_calls["n"] = 0
+    started = time.perf_counter()
+    again = await get(catalog, catalog.alice)
+    warm_elapsed = time.perf_counter() - started
+    assert again.status_code == 200
+    assert doc_meta_reads["count"] == first  # cache hit: no second parse
+    assert queue_calls == [None]  # still one snapshot on the warm request
+    assert admin_list_calls["n"] <= 2  # memoised, not per-library
+    print(
+        f"\nkb-catalog 600 books: cold={elapsed * 1000:.0f} ms warm={warm_elapsed * 1000:.0f} ms"
+        f" admin-lists cold={cold_admin_lists} warm={admin_list_calls['n']}"
+    )
+
+
+def write_page_catalog(kb: Path, books: list[tuple[str, str, int]]) -> None:
+    """Publish the index's page catalog the way ingest does."""
+    from deeptutor.services.rag.source_pages import SOURCE_SCHEMA_VERSION, persist_page_catalog
+
+    persist_page_catalog(
+        [
+            SimpleNamespace(
+                metadata={
+                    "file_name": key,
+                    "file_path": f"/private/{key}",
+                    "document_key": key,
+                    "source_digest": digest,
+                    "source_schema_version": SOURCE_SCHEMA_VERSION,
+                    "page_index": index,
+                    "page": index + 1,
+                    "page_label": f'"{index}"',
+                    "page_count": count,
+                    "page_status": "searchable",
+                }
+            )
+            for key, digest, count in books
+            for index in range(count)
+        ],
+        kb / "version-1",
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_length_no_record_holds_comes_from_the_published_index(catalog) -> None:
+    kb = catalog.root / "shared-x"
+    meta = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
+    del meta["algebra.pdf"]["bib"]["page_count"]
+    write_json(kb / "doc_meta.json", meta)
+
+    async def lengths() -> dict[str, int | None]:
+        payload = (await get(catalog, catalog.alice)).json()
+        return {item["title"]: item["page_count"] for item in payload["items"]}
+
+    assert (await lengths())["Algebra"] is None
+
+    write_page_catalog(
+        kb, [("calculus.pdf", SHA_CALCULUS, 7), ("algebra {2}.pdf", SHA_ALGEBRA, 31)]
+    )
+    found = await lengths()
+    assert found["Algebra"] == 31
+    # A measured length is never replaced by the index's.
+    assert found["Calculus"] == 400
+
+    # The index still describes a replaced file: its length proves nothing.
+    write_page_catalog(kb, [("algebra {2}.pdf", SHA_PRIVATE, 5)])
+    assert (await lengths())["Algebra"] is None
+
+
+@pytest.mark.asyncio
+async def test_the_page_catalog_is_read_once_and_only_when_a_length_is_missing(
+    catalog, monkeypatch
+) -> None:
+    scans: list[int] = []
+    pattern = IndexPageLengths._FIRST_PAGE
+
+    class Counted:
+        @staticmethod
+        def findall(data):
+            scans.append(len(data))
+            return pattern.findall(data)
+
+    monkeypatch.setattr(IndexPageLengths, "_FIRST_PAGE", Counted)
+    kb = catalog.root / "shared-x"
+    write_page_catalog(kb, [("algebra.pdf", SHA_ALGEBRA, 31)])
+    await get(catalog, catalog.alice, kb="admin:kb:shared-x")
+    assert scans == []
+
+    meta = json.loads((kb / "doc_meta.json").read_text(encoding="utf-8"))
+    del meta["algebra.pdf"]["bib"]["page_count"]
+    write_json(kb / "doc_meta.json", meta)
+    for _ in range(3):
+        await get(catalog, catalog.alice, kb="admin:kb:shared-x")
+    assert len(scans) == 1

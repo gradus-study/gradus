@@ -1,0 +1,362 @@
+[
+ {
+  "type": "progress",
+  "source": "chat",
+  "stage": "r",
+  "content": "read_file failed: 500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "current": 0,
+   "total": 0,
+   "call_id": "iter-0-tool-0-47c4a9abcf",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-47c4a9abcf",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "read_file",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "call_status",
+   "call_state": "error",
+   "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+  }
+ },
+ {
+  "type": "tool_result",
+  "source": "chat",
+  "stage": "r",
+  "content": "read_file 执行失败：500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "tool": "read_file",
+   "call_id": "iter-0-tool-0-47c4a9abcf",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-47c4a9abcf",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "read_file",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "tool_result",
+   "tool_metadata": {
+    "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+   }
+  }
+ },
+ {
+  "type": "progress",
+  "source": "chat",
+  "stage": "r",
+  "content": "web_search failed: 500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "current": 0,
+   "total": 0,
+   "call_id": "iter-0-tool-0-68a0bdd74a",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-68a0bdd74a",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "web_search",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "call_status",
+   "call_state": "error",
+   "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+  }
+ },
+ {
+  "type": "tool_result",
+  "source": "chat",
+  "stage": "r",
+  "content": "web_search 执行失败：500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "tool": "web_search",
+   "call_id": "iter-0-tool-0-68a0bdd74a",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-68a0bdd74a",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "web_search",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "tool_result",
+   "tool_metadata": {
+    "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+   }
+  }
+ },
+ {
+  "type": "progress",
+  "source": "chat",
+  "stage": "r",
+  "content": "read_file failed: 500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "current": 0,
+   "total": 0,
+   "call_id": "iter-0-tool-0-5e7e4c950a",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-5e7e4c950a",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "read_file",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "call_status",
+   "call_state": "error",
+   "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+  }
+ },
+ {
+  "type": "tool_result",
+  "source": "chat",
+  "stage": "r",
+  "content": "read_file failed: 500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "tool": "read_file",
+   "call_id": "iter-0-tool-0-5e7e4c950a",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-5e7e4c950a",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "read_file",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "tool_result",
+   "tool_metadata": {
+    "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+   }
+  }
+ },
+ {
+  "type": "progress",
+  "source": "chat",
+  "stage": "r",
+  "content": "web_search failed: 500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "current": 0,
+   "total": 0,
+   "call_id": "iter-0-tool-0-d7f49d8c1f",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-d7f49d8c1f",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "web_search",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "call_status",
+   "call_state": "error",
+   "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+  }
+ },
+ {
+  "type": "tool_result",
+  "source": "chat",
+  "stage": "r",
+  "content": "web_search failed: 500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "tool": "web_search",
+   "call_id": "iter-0-tool-0-d7f49d8c1f",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-d7f49d8c1f",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "web_search",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "tool_result",
+   "tool_metadata": {
+    "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+   }
+  }
+ },
+ {
+  "type": "error",
+  "source": "chat",
+  "stage": "r",
+  "content": "Retrieve failed: 500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "call_id": "r",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-d711193bcb",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "rag",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "call_status",
+   "call_state": "error",
+   "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+  }
+ },
+ {
+  "type": "tool_result",
+  "source": "chat",
+  "stage": "r",
+  "content": "rag 执行失败：500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "tool": "rag",
+   "call_id": "iter-0-tool-0-d711193bcb",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-d711193bcb",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "rag",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "tool_result",
+   "tool_metadata": {
+    "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+   }
+  }
+ },
+ {
+  "type": "error",
+  "source": "chat",
+  "stage": "r",
+  "content": "Retrieve failed: 500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "call_id": "r",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-7c5669a573",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "rag",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "call_status",
+   "call_state": "error",
+   "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+  }
+ },
+ {
+  "type": "tool_result",
+  "source": "chat",
+  "stage": "r",
+  "content": "rag failed: 500 for http://10.0.0.7:8900/x opening /srv/app/data",
+  "metadata": {
+   "tool": "rag",
+   "call_id": "iter-0-tool-0-7c5669a573",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-7c5669a573",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "rag",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "tool_result",
+   "tool_metadata": {
+    "error": "500 for http://10.0.0.7:8900/x opening /srv/app/data"
+   }
+  }
+ },
+ {
+  "type": "progress",
+  "source": "chat",
+  "stage": "r",
+  "content": "exec failed: [Errno 2] No such file or directory: '/proc/nowhere'",
+  "metadata": {
+   "current": 0,
+   "total": 0,
+   "call_id": "iter-0-tool-0-4c7a52b083",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-4c7a52b083",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "exec",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "call_status",
+   "call_state": "error",
+   "error": "[Errno 2] No such file or directory: '/proc/nowhere'"
+  }
+ },
+ {
+  "type": "tool_result",
+  "source": "chat",
+  "stage": "r",
+  "content": "exec failed: [Errno 2] No such file or directory: '/proc/nowhere'",
+  "metadata": {
+   "tool": "exec",
+   "call_id": "iter-0-tool-0-4c7a52b083",
+   "phase": "r",
+   "label": "Tool call",
+   "call_kind": "tool_planning",
+   "trace_id": "iter-0-tool-0-4c7a52b083",
+   "trace_role": "tool",
+   "trace_group": "tool_call",
+   "tool_call_id": "c",
+   "tool_name": "exec",
+   "tool_index": 0,
+   "iteration_index": 0,
+   "session_id": "s",
+   "turn_id": "",
+   "trace_kind": "tool_result",
+   "tool_metadata": {
+    "error": "[Errno 2] No such file or directory: '/proc/nowhere'"
+   }
+  }
+ }
+]

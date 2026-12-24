@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Owner-bound LLM profiles an ordinary user signed in for themselves.
 
 An owner-bound profile — an OpenAI Codex OAuth login, today — authenticates
@@ -66,8 +67,8 @@ def _personal_catalog_profiles() -> list[dict[str, Any]]:
     the shared catalog they manage, and overlaying them would duplicate
     every model in their own option list.
     """
-    from .context import get_current_user_or_none
-    from .model_access import is_owner_bound
+    from deeptutor.access.account import get_current_user_or_none
+    from deeptutor.access.models import is_owner_bound
 
     user = get_current_user_or_none()
     if user is None or user.is_admin:
@@ -88,15 +89,17 @@ def _personal_catalog_profiles() -> list[dict[str, Any]]:
     ]
 
 
-def personal_llm_rows() -> list[dict[str, Any]]:
+def personal_llm_rows(*, profiles: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     """Personal models in the row shape ``redacted_model_access`` returns.
 
     ``source="personal"`` is what tells the frontend these came from the
     user's own sign-in rather than an administrator's grant, so it can offer
     them a connect/disconnect card instead of a read-only assignment.
+    Explicit profiles are already validated by the owner metadata adapter;
+    the default path retains the existing account and credential checks.
     """
     rows: list[dict[str, Any]] = []
-    for profile in _personal_catalog_profiles():
+    for profile in _personal_catalog_profiles() if profiles is None else profiles:
         profile_id = str(profile.get("id") or "")
         for model in profile.get("models", []) or []:
             if not isinstance(model, dict):

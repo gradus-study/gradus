@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the ContextBuilder and its helper functions."""
 
 from __future__ import annotations
@@ -10,7 +11,9 @@ import pytest
 from deeptutor.services.session.context_builder import (
     MAX_HISTORY_PLAN_TOKENS,
     MAX_RAW_REBUILD_TOKENS,
+    CONDENSE_RETRY_GROWTH_TOKENS,
     MAX_SUMMARY_OUTPUT_TOKENS,
+    SUMMARY_GENERATION_TOKENS,
     ContextBuilder,
     ContextBuildResult,
     build_history_text,
@@ -178,15 +181,11 @@ class TestContextBuilderBudgets:
         builder = ContextBuilder(store=MagicMock(), summary_target_ratio=0.40)
         assert builder._summary_budget(MAX_HISTORY_PLAN_TOKENS) == (MAX_SUMMARY_OUTPUT_TOKENS)
 
-    def test_summary_budget_respects_configured_output_limit(self) -> None:
+    def test_summary_budget_is_not_capped_by_the_chat_output_limit(self) -> None:
         builder = ContextBuilder(store=MagicMock(), summary_target_ratio=0.40)
-        cfg = self._make_llm_config(4096, context_window=983_616)
-        assert builder._summary_budget(MAX_HISTORY_PLAN_TOKENS, cfg) == 4096
-
-    def test_summary_budget_can_follow_small_generation_limit(self) -> None:
-        builder = ContextBuilder(store=MagicMock(), summary_target_ratio=0.40)
-        cfg = self._make_llm_config(50, context_window=983_616)
-        assert builder._summary_budget(MAX_HISTORY_PLAN_TOKENS, cfg) == 50
+        for chat_limit in (4096, 50):
+            cfg = self._make_llm_config(chat_limit, context_window=983_616)
+            assert builder._summary_budget(MAX_HISTORY_PLAN_TOKENS, cfg) == MAX_SUMMARY_OUTPUT_TOKENS
 
     def test_recent_budget(self) -> None:
         builder = ContextBuilder(store=MagicMock(), summary_target_ratio=0.40)
@@ -473,7 +472,7 @@ class TestContextBuilderBuild:
             result = await builder.build(session_id="s1", llm_config=cfg)
 
         assert result.budget == MAX_HISTORY_PLAN_TOKENS
-        assert builder._summarize.call_args.kwargs["summary_budget"] == 4096
+        assert builder._summarize.call_args.kwargs["summary_budget"] == MAX_SUMMARY_OUTPUT_TOKENS
         assert select_recent.call_args.args[1] == int(MAX_HISTORY_PLAN_TOKENS * 0.60)
         store.update_summary.assert_awaited_once_with("s1", "SUMMARY", 1)
 
@@ -521,7 +520,9 @@ class TestContextBuilderSummarize:
             )
 
         assert summary == "short summary"
-        assert captured["max_tokens"] == 50
+        # The output limit is the summary's own, not the budget and not the chat model's max_tokens.
+        assert captured["max_tokens"] == SUMMARY_GENERATION_TOKENS == 16_384
+        assert captured["reasoning_effort"] == "low"
         assert "under 40 tokens" in captured["user_prompt"]
 
     @pytest.mark.asyncio
@@ -689,3 +690,105 @@ class TestContextBuilderSummarizePaths:
         assert result.conversation_summary == ""
         assert all(m["role"] != "system" for m in result.conversation_history)
         store.update_summary.assert_not_called()
+
+
+def _failing_history(extra: int = 0) -> list[dict[str, Any]]:
+    messages = [
+        {"id": 1, "role": "user", "content": "old " * 100},
+        {"id": 2, "role": "assistant", "content": "older reply " * 100},
+        {"id": 3, "role": "user", "content": "mid " * 400},
+        {"id": 4, "role": "assistant", "content": "recent answer"},
+    ]
+    if extra:
+        messages.append({"id": 5, "role": "user", "content": "grow " * extra})
+        messages.append({"id": 6, "role": "assistant", "content": "ok"})
+    return messages
+
+
+class TestCondensationBackoff:
+    @pytest.mark.asyncio
+    async def test_a_failed_condensation_is_not_retried_every_turn(self) -> None:
+        store = _make_store(_failing_history(), summary="OLD SUMMARY", up_to=2)
+        builder = ContextBuilder(store=store)
+        builder._summarize = AsyncMock(side_effect=RuntimeError("provider truncated"))
+
+        first = await builder.build(session_id="s1", llm_config=_small_window_cfg())
+        again = await builder.build(session_id="s1", llm_config=_small_window_cfg())
+
+        assert builder._summarize.await_count == 1
+        store.update_summary.assert_not_called()
+        # The skipped turn still degrades the same way.
+        assert again.conversation_summary == first.conversation_summary == "OLD SUMMARY"
+
+    @pytest.mark.asyncio
+    async def test_it_retries_after_the_history_grew_enough(self) -> None:
+        store = _make_store(_failing_history(), summary="OLD SUMMARY", up_to=2)
+        builder = ContextBuilder(store=store)
+        builder._summarize = AsyncMock(side_effect=RuntimeError("provider truncated"))
+        await builder.build(session_id="s1", llm_config=_small_window_cfg())
+
+        grown = _failing_history(extra=CONDENSE_RETRY_GROWTH_TOKENS * 2)
+        store.get_messages_for_context = AsyncMock(return_value=grown)
+        builder._summarize = AsyncMock(return_value=("NEW SUMMARY", []))
+        result = await builder.build(session_id="s1", llm_config=_small_window_cfg())
+
+        assert builder._summarize.await_count == 1
+        assert result.conversation_summary == "NEW SUMMARY"
+        # Success clears the backoff: the next overflow condenses at once.
+        builder._summarize.reset_mock()
+        store.get_session = AsyncMock(
+            return_value={"id": "s1", "compressed_summary": "NEW SUMMARY", "summary_up_to_msg_id": 2}
+        )
+        store.get_messages_for_context = AsyncMock(return_value=_failing_history())
+        await builder.build(session_id="s1", llm_config=_small_window_cfg())
+        assert builder._summarize.await_count == 1
+
+    @pytest.mark.asyncio
+    async def test_backoff_is_per_session(self) -> None:
+        store = _make_store(_failing_history(), summary="OLD SUMMARY", up_to=2)
+        builder = ContextBuilder(store=store)
+        builder._summarize = AsyncMock(side_effect=RuntimeError("provider truncated"))
+        await builder.build(session_id="s1", llm_config=_small_window_cfg())
+        await builder.build(session_id="s2", llm_config=_small_window_cfg())
+
+        assert builder._summarize.await_count == 2
+
+
+class TestSummaryModelScope:
+    @pytest.mark.asyncio
+    async def test_a_pinned_summary_model_drops_the_chat_replay_prefix(self) -> None:
+        from contextlib import contextmanager
+
+        seen: dict[str, Any] = {}
+
+        async def _stream_llm(**kwargs: Any):
+            seen.update(kwargs)
+            yield "summary"
+
+        agent = MagicMock()
+        agent.stream_llm = _stream_llm
+        scoped = MagicMock()
+        scoped.reasoning_effort = "medium"
+
+        @contextmanager
+        def _scope(kind):
+            seen["kind"] = str(kind)
+            yield scoped
+
+        builder = ContextBuilder(store=MagicMock())
+        with (
+            patch("deeptutor.services.session.context_builder._ContextSummaryAgent", return_value=agent),
+            patch("deeptutor.services.model_selection.tasks.task_llm_scope", _scope),
+        ):
+            await builder._summarize(
+                session_id="s1",
+                language="en",
+                source_text="User: hi",
+                summary_budget=100,
+                replay_request={"messages": [{"role": "system", "content": "x"}], "tools": None},
+            )
+
+        assert seen["kind"] == "session_summary"
+        assert "messages" not in seen  # no chat prefix replayed into another model
+        assert seen["reasoning_effort"] == "medium"
+        assert seen["max_tokens"] == SUMMARY_GENERATION_TOKENS

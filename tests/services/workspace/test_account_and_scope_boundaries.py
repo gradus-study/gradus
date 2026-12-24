@@ -1,9 +1,9 @@
+# Modified by the Gradus project, 2026.
 """Account-level stores stay shared; workspace-bound work stays in its workspace."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 
 import pytest
 
@@ -15,9 +15,9 @@ from tests.services.workspace.test_data_scope import account as account
 
 @pytest.mark.asyncio
 async def test_cron_reminder_runs_in_the_workspace_it_was_scheduled_from(account, monkeypatch):
+    from deeptutor.access.account import get_current_user
     from deeptutor.core.stream import StreamEvent, StreamEventType
     from deeptutor.multi_user import paths
-    from deeptutor.multi_user.context import get_current_user
     from deeptutor.runtime import turn_engine
     from deeptutor.services.cron import executor
     from deeptutor.services.cron.service import CronJob, CronOwner, CronSchedule
@@ -40,7 +40,12 @@ async def test_cron_reminder_runs_in_the_workspace_it_was_scheduled_from(account
         name="Study",
         message="Study vectors",
         schedule=CronSchedule(kind="every", every_seconds=3600),
-        owner=CronOwner(kind="chat", session_id=session["id"], workspace_id=target),
+        owner=CronOwner(
+            kind="chat",
+            session_id=session["id"],
+            workspace_id=target,
+            user_id=get_current_user().id,
+        ),
     )
     assert await executor._execute_chat_job(job) == ("ok", None)
     with workspace_context(target):
@@ -55,31 +60,8 @@ async def _noop():
     return None
 
 
-def test_partner_groups_are_shared_and_adopt_groups_once_stored_per_workspace(account):
-    from deeptutor.multi_user.context import get_current_user
-    from deeptutor.services.partner_groups import store as group_store
-    from deeptutor.services.partner_groups.models import PartnerGroupConfig
-
-    target = account.create_workspace("Groups")["workspace_id"]
-    owner = get_current_user().id
-    with workspace_context(target):
-        legacy_root = get_current_path_service().get_user_root() / "partner_groups"
-    legacy = PartnerGroupConfig(group_id="study-circle", name="Study circle", owner_id=owner)
-    (legacy_root / "study-circle").mkdir(parents=True)
-    (legacy_root / "study-circle" / "config.json").write_text(
-        json.dumps(legacy.to_dict()), encoding="utf-8"
-    )
-    group_store._ADOPTED.clear()
-    for scope in ("", target):
-        with workspace_context(scope):
-            assert [group.group_id for group in group_store.PartnerGroupStore().list()] == [
-                "study-circle"
-            ]
-    assert not (legacy_root / "study-circle").exists()
-
-
 def test_knowledge_library_lists_only_the_viewing_workspace(account, monkeypatch):
-    from deeptutor.multi_user import knowledge_access
+    from deeptutor.access import knowledge as knowledge_access
     from deeptutor.services.workspace import knowledge
 
     catalog = [
@@ -102,21 +84,6 @@ def test_knowledge_library_lists_only_the_viewing_workspace(account, monkeypatch
             assert names == expected
     finally:
         knowledge.library_request.reset(request)
-
-
-def test_learning_journal_moves_with_workspace_data(account):
-    from deeptutor.services.path_service import get_path_service
-    from deeptutor.services.workspace.data_migration import FEATURES, _feature_path
-
-    target = account.create_workspace("Journal")["workspace_id"]
-    assert "learning_journal" in FEATURES
-    seen = set()
-    for scope in ("", target):
-        with workspace_context(scope):
-            paths = get_path_service()
-            assert _feature_path(paths, "learning_journal") == paths.get_learning_journal_dir()
-            seen.add(paths.get_learning_journal_dir())
-    assert len(seen) == 2
 
 
 def test_dashboard_rows_name_the_request_workspace(account):
@@ -148,26 +115,3 @@ def test_personas_are_shared_and_adopt_personas_written_in_a_workspace(account):
             names = [item.name for item in persona_service.get_persona_service().list_personas()]
             assert "coach" in names
     assert not legacy.exists()
-
-
-@pytest.mark.asyncio
-async def test_page_chats_name_their_book_without_looking_recently_used(account, monkeypatch):
-    from types import SimpleNamespace
-
-    from deeptutor.book import chat_sessions
-
-    store = get_sqlite_session_store()
-    session = await store.create_session(title="Page chat")
-    before = (await store.get_session(session["id"]))["updated_at"]
-    book = SimpleNamespace(id="bk_1", metadata={"page_chat_sessions": {"pg_1": session["id"]}})
-    monkeypatch.setattr(
-        "deeptutor.multi_user.book_access.accessible_books",
-        lambda: [(book, SimpleNamespace(is_shared=False))],
-    )
-    assert await chat_sessions.adopt_book_chat_sessions(store) == 1
-    tagged = await store.get_session(session["id"])
-    assert tagged["preferences"]["book_id"] == "bk_1"
-    assert tagged["preferences"]["book_page_id"] == "pg_1"
-    assert tagged["updated_at"] == before
-    # Adoption is idempotent: nothing left to tag.
-    assert await chat_sessions.adopt_book_chat_sessions(store) == 0

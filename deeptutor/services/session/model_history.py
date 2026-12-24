@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Private, versioned model messages retained independently of display text.
 
 Each assistant row owns one complete turn, including its prepared user input,
@@ -13,6 +14,8 @@ from typing import Any
 
 MODEL_TURN_KEY = "model_turn"
 MODEL_TURN_VERSION = 1
+# Capability of learning-mode replies; they carry no model turn but still answer the row before them.
+TUTOR_CAPABILITY = "tm_mastery"
 # Structured Little Tutor source, written beside ``model_turn`` on the
 # assistant row. Unlike the prompt text, it is a stable identity: the backfill
 # can read it without parsing localized instructions.
@@ -118,13 +121,18 @@ def model_turn(row: dict[str, Any]) -> dict[str, Any] | None:
     )
 
 
+def _joins_user(row: dict[str, Any]) -> bool:
+    """A reply that belongs with its question: a model turn, or a learning-mode reply (no model turn)."""
+    return model_turn(row) is not None or row.get("capability") == TUTOR_CAPABILITY
+
+
 def history_groups(rows: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """Keep an admitted user and its assistant together across budget cuts."""
     groups: list[list[dict[str, Any]]] = []
     for row in rows:
         if (
             row.get("role") == "assistant"
-            and model_turn(row) is not None
+            and _joins_user(row)
             and groups
             and groups[-1][-1].get("role") == "user"
         ):

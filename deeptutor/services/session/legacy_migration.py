@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Idempotent migration of the removed v1 JSON chat session store."""
 
 from __future__ import annotations
@@ -231,29 +232,12 @@ class LegacyChatSessionMigrator:
 async def migrate_all_legacy_chat_scopes(*, dry_run: bool = False) -> list[dict[str, Any]]:
     """Migrate the removed JSON store for admin and every local user scope."""
 
-    from deeptutor.multi_user.identity import list_user_info
-    from deeptutor.multi_user.models import CurrentUser
-    from deeptutor.multi_user.paths import (
-        local_admin_user,
-        scope_for_user,
-        user_context,
-    )
+    from deeptutor.access.account import registered_users
+    from deeptutor.multi_user.paths import user_context
     from deeptutor.services.path_service import get_path_service
     from deeptutor.services.session import get_session_store
 
-    users = [local_admin_user()]
-    for record in list_user_info():
-        user_id = str(record.get("id") or "").strip()
-        role = str(record.get("role") or "user")
-        if user_id and role != "admin":
-            users.append(
-                CurrentUser(
-                    id=user_id,
-                    username=str(record.get("username") or user_id),
-                    role="user",
-                    scope=scope_for_user(user_id, is_admin=False),
-                )
-            )
+    users = registered_users()
 
     reports: list[dict[str, Any]] = []
     seen_scopes: set[str] = set()

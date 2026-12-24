@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Generated behavior slice of the unified turn runtime."""
 
 from __future__ import annotations
@@ -7,14 +8,17 @@ from collections.abc import AsyncIterator, Callable
 import contextlib
 import hashlib
 import inspect
-import json
 import logging
 import time
 from typing import TYPE_CHECKING, Any
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
+from deeptutor.runtime.coordination.heartbeat import LeaseHeartbeat
+from deeptutor.services.public_errors import stored_error_text
 from deeptutor.services.session.protocol import SessionStoreProtocol
 from deeptutor.services.session.scope import store_scope
+from deeptutor.services.session.stored_failures import READER_TEXT, with_shown_failure
+from deeptutor.services.session.turn_providers import TurnCompositionProviders
 
 from .._turn_runtime_shared import (
     _coerce_bool,
@@ -25,7 +29,6 @@ from .inbox import TurnInbox
 
 if TYPE_CHECKING:
     from deeptutor.runtime.coordination import RuntimeCoordinator
-    from deeptutor.services.app_update import UpdateJob
 
 logger = logging.getLogger(__name__)
 _SUBSCRIPTION_POLL_SECONDS = 5.0
@@ -39,24 +42,33 @@ class TurnLifecycle:
         coordinator: RuntimeCoordinator | None = None,
         owner_id: str = "",
         turn_engine: Any | None = None,
+        explanation_history_factory: Callable | None = None,
+        composition_providers: TurnCompositionProviders | None = None,
     ) -> None:
         from deeptutor.services.session import get_session_store
 
         self.store = store or get_session_store()
         self.coordinator = coordinator
         self.owner_id = owner_id
+        self._explanation_history_factory = explanation_history_factory
         if turn_engine is None:
             from deeptutor.runtime.turn_engine import get_turn_engine
 
             turn_engine = get_turn_engine()
         self.turn_engine = turn_engine
+        if composition_providers is None:
+            composition_providers = getattr(turn_engine, "composition_providers", None)
+        if composition_providers is None:
+            from deeptutor.runtime.turn_engine import get_turn_engine
+
+            composition_providers = get_turn_engine().composition_providers
+        self._composition_providers = composition_providers
         scope_digest = hashlib.sha256(
             store_scope(self.store).cache_key.encode("utf-8")
         ).hexdigest()[:16]
         self._coordination_scope = scope_digest
         self._lock = asyncio.Lock()
         self._executions: dict[str, _TurnExecution] = {}
-        self._accepting_turns = True
         # Per-turn reply queues used by tools that pause the agentic
         # loop (e.g. ``ask_user``). Queue is created in ``_run_turn``
         # before the orchestrator is invoked and cleaned up in the
@@ -69,11 +81,15 @@ class TurnLifecycle:
         # frontend sends the v2 ``ask_user`` shape.
         self._inboxes: dict[str, TurnInbox] = {}
         self._reply_queues: dict[str, asyncio.Queue[dict[str, Any] | None]] = {}
+        self.store.turn_runtime_control = self
+        turn_changes = getattr(self.store, "turn_change_lifecycle", None)
+        refresh_runtime = getattr(turn_changes, "refresh_runtime", None)
+        if callable(refresh_runtime):
+            refresh_runtime()
 
     async def close(self, *, drain_timeout_seconds: float = 0.0) -> None:
-        """Stop accepting work and deterministically release runtime resources."""
+        """Stop the running turns and deterministically release runtime resources."""
         async with self._lock:
-            self._accepting_turns = False
             executions = list(self._executions.values())
             reply_queues = list(self._reply_queues.values())
             self._reply_queues.clear()
@@ -85,9 +101,10 @@ class TurnLifecycle:
                 with contextlib.suppress(asyncio.QueueFull):
                     subscriber.queue.put_nowait(None)
             execution.subscribers.clear()
-            if execution.task is not None and not execution.task.done():
+            task = execution.task or execution.preparation_task
+            if task is not None and not task.done():
                 execution.shutdown_requested = True
-                tasks.append(execution.task)
+                tasks.append(task)
         for queue in reply_queues:
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(None)
@@ -99,6 +116,9 @@ class TurnLifecycle:
             for task in pending:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+        cleanup_tasks = [e.cleanup_task for e in executions if e.cleanup_task is not None]
+        if cleanup_tasks:
+            await asyncio.gather(*cleanup_tasks, return_exceptions=True)
         async with self._lock:
             self._executions.clear()
 
@@ -130,58 +150,6 @@ class TurnLifecycle:
                 for execution in self._executions.values()
             )
 
-    async def reserve_managed_update(
-        self,
-        reserve: Callable[[], UpdateJob],
-    ) -> UpdateJob | None:
-        """Atomically reserve an update only while this process is idle.
-
-        The same lock publishes new turn ownership. Once ``reserve`` creates
-        the durable update marker, later turns are rejected until the launcher
-        replaces this process. A failed handoff removes that marker, allowing
-        the next turn request to thaw the runtime automatically.
-        """
-        async with self._lock:
-            if any(
-                execution.task is None or not execution.task.done()
-                for execution in self._executions.values()
-            ):
-                return None
-            job = reserve()
-            self._accepting_turns = False
-            return job
-
-    @staticmethod
-    def _managed_update_is_active() -> bool:
-        from deeptutor.services.app_update import UpdateJobStore, update_store_root
-
-        store = UpdateJobStore(update_store_root())
-        try:
-            job = store.load()
-        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
-            return False
-        return store.active_path.exists() and job.status in {
-            "pending",
-            "handoff",
-            "running",
-            "restarting",
-        }
-
-    def _turns_blocked_for_update_locked(self) -> bool:
-        if self._accepting_turns:
-            return False
-        if not self._managed_update_is_active():
-            self._accepting_turns = True
-            return False
-        return True
-
-    async def _ensure_accepting_turns(self) -> None:
-        async with self._lock:
-            if self._turns_blocked_for_update_locked():
-                raise RuntimeError(
-                    "DeepTutor is preparing an update; try again after it reconnects"
-                )
-
     async def _has_live_execution(self, turn_id: str) -> bool:
         """Whether this process still owns the turn's in-memory runner."""
         async with self._lock:
@@ -193,6 +161,131 @@ class TurnLifecycle:
             # not falsely fail a turn that is still owned by this process.
             return execution.task is None or not execution.task.done()
 
+    async def _release_turn_lease(self, execution: _TurnExecution) -> None:
+        """Release admission after terminal persistence and before ``done``."""
+        if execution.lease is None or self.coordinator is None or execution.lease_released:
+            return
+
+        if execution.lease_heartbeat is not None:
+            await execution.lease_heartbeat.close()
+            execution.lease_lost |= execution.lease_heartbeat.lost.is_set()
+            execution.lease_heartbeat = None
+
+        coordination_task = execution.coordination_task
+        if (
+            coordination_task is not None
+            and coordination_task is not asyncio.current_task()
+            and not coordination_task.done()
+        ):
+            coordination_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await coordination_task
+
+        if (
+            execution.turn_admitted
+            and not execution.terminal_persisted
+            and not execution.lease_lost
+        ):
+            execution.lease_lost = True
+            logger.warning(
+                "Turn %s terminal persistence was not confirmed; leaving lease for recovery",
+                execution.turn_id,
+            )
+        if execution.lease_lost:
+            # Redis recovery discovers abandoned rows through the expiry index.
+            # Releasing an unproven lease would remove that candidate before
+            # recovery can persist worker_lost. Let it expire instead.
+            return
+
+        try:
+            await self.coordinator.release_turn(execution.lease)
+        except Exception:
+            # The finalizer retries this idempotently if release is transiently
+            # unavailable. A lease TTL/recovery path remains the last resort.
+            logger.warning(
+                "Turn lease release failed before DONE for %s",
+                execution.turn_id,
+                exc_info=True,
+            )
+            return
+        execution.lease_released = True
+
+    def _start_turn_heartbeat(self, execution: _TurnExecution) -> None:
+        if self.coordinator is None or execution.lease is None:
+            return
+
+        def lost() -> None:
+            execution.lease_lost = True
+            task = execution.task or execution.preparation_task
+            if task is not None and not task.done():
+                task.cancel()
+
+        execution.lease_heartbeat = LeaseHeartbeat(
+            self.coordinator,
+            execution.lease,
+            min(10.0, float(getattr(self.coordinator, "lease_ttl_seconds", 30.0)) / 3),
+            lost,
+        )
+        execution.lease_heartbeat.start()
+
+    @staticmethod
+    def _check_turn_ownership(execution: _TurnExecution) -> None:
+        if execution.lease_heartbeat is not None and execution.lease_heartbeat.lost.is_set():
+            execution.lease_lost = True
+        if execution.lease_lost:
+            raise asyncio.CancelledError
+
+    def _turn_task_done(self, execution: _TurnExecution, task: asyncio.Task[None]) -> None:
+        # Cancellation before the coroutine's first step skips its finally.
+        # The owner marker distinguishes that case from a finalized runner.
+        if (
+            execution.lease_heartbeat is not None
+            and self._executions.get(execution.turn_id) is execution
+        ):
+            execution.cleanup_task = asyncio.create_task(
+                self._cleanup_unstarted_turn(execution, task)
+            )
+
+    async def _cleanup_unstarted_turn(
+        self, execution: _TurnExecution, task: asyncio.Task[None]
+    ) -> None:
+        status = "cancelled" if task.cancelled() else "failed"
+        error = "Turn cancelled" if task.cancelled() else str(task.exception() or "")
+        if execution.shutdown_requested:
+            status, error = "failed", "Server shutdown interrupted this turn"
+        try:
+            if not execution.lease_lost:
+                transitioned = await self._transition_execution(
+                    execution,
+                    status,
+                    error,
+                    failure_code="server_shutdown" if execution.shutdown_requested else "",
+                    retryable=execution.shutdown_requested,
+                )
+                if not transitioned:
+                    execution.lease_lost = True
+                    return
+                await self._release_turn_lease(execution)
+                await self._publish_live_event(
+                    execution,
+                    StreamEvent(
+                        type=StreamEventType.DONE,
+                        source=execution.capability,
+                        metadata={"status": status},
+                    ),
+                )
+                await self._flush_buffered_events(execution)
+        finally:
+            if isinstance(execution.payload.get("_tm_course"), dict):
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await asyncio.shield(self._finish_course_turn(execution.turn_id, status=status))
+            await self._release_turn_lease(execution)
+            async with self._lock:
+                self._executions.pop(execution.turn_id, None)
+                for subscriber in execution.subscribers:
+                    with contextlib.suppress(asyncio.QueueFull):
+                        subscriber.queue.put_nowait(None)
+
     async def _transition_execution(
         self,
         execution: _TurnExecution,
@@ -202,6 +295,7 @@ class TurnLifecycle:
         failure_code: str = "",
         retryable: bool = False,
     ) -> bool:
+        self._check_turn_ownership(execution)
         # A turn parked on ``ask_user`` sits at ``waiting_input``, and the
         # waiter's ``finally`` fires its restore to ``running`` through
         # ``asyncio.shield`` — fire-and-forget, so on a cancellation it races
@@ -225,19 +319,19 @@ class TurnLifecycle:
                 failure_code=failure_code,
                 retryable=retryable,
             ):
+                execution.terminal_persisted = True
                 return True
+        logger.warning(
+            "Turn %s terminal persistence was rejected",
+            execution.turn_id,
+        )
         return False
 
     async def _coordinate_execution(self, execution: _TurnExecution) -> None:
-        """Renew ownership and consume commands addressed to this worker."""
+        """Consume commands; the admission heartbeat owns lease renewal."""
         if self.coordinator is None or execution.lease is None:
             return
         lease = execution.lease
-        renew_interval = max(
-            0.25,
-            min(10.0, float(getattr(self.coordinator, "lease_ttl_seconds", 30.0)) / 3),
-        )
-        renew_at = time.monotonic() + renew_interval
         command_cursor = "0-0"
         try:
             while execution.task is None or not execution.task.done():
@@ -246,8 +340,9 @@ class TurnLifecycle:
                 )
                 for command_cursor, command in commands:
                     if command.kind == "cancel":
-                        if execution.task is not None:
-                            execution.task.cancel()
+                        task = execution.task or execution.preparation_task
+                        if task is not None:
+                            task.cancel()
                         return
                     if command.kind == "submit_user_reply":
                         delivered = await self.submit_user_reply(
@@ -285,16 +380,6 @@ class TurnLifecycle:
                             str(command.payload.get("content") or ""),
                             withdraw=str(command.payload.get("withdraw") or "") or None,
                         )
-                if time.monotonic() >= renew_at:
-                    renewed = await self.coordinator.renew_turn(lease)
-                    if renewed is None:
-                        execution.lease_lost = True
-                        if execution.task is not None:
-                            execution.task.cancel()
-                        return
-                    lease = renewed
-                    execution.lease = renewed
-                    renew_at = time.monotonic() + renew_interval
                 await asyncio.sleep(0.1)
         except asyncio.CancelledError:
             raise
@@ -303,13 +388,15 @@ class TurnLifecycle:
             # Python coroutine; the leader recovery service writes the durable
             # retryable failure after Redis becomes available again.
             execution.lease_lost = True
-            if execution.task is not None:
-                execution.task.cancel()
+            task = execution.task or execution.preparation_task
+            if task is not None:
+                task.cancel()
 
     async def cancel_turn(self, turn_id: str) -> bool:
         async with self._lock:
             execution = self._executions.get(turn_id)
-        if execution is None or execution.task is None or execution.task.done():
+        task = (execution.task or execution.preparation_task) if execution is not None else None
+        if task is None or task.done():
             if self.coordinator is not None:
                 return False
             turn = await self.store.get_turn(turn_id)
@@ -317,14 +404,44 @@ class TurnLifecycle:
                 return False
             await self.store.update_turn_status(turn_id, "cancelled", "Turn cancelled")
             return True
-        execution.task.cancel()
+        task.cancel()
         # Wait for the task to finish so its finally block (including save)
         # completes before the caller proceeds.
         try:
-            await execution.task
+            await task
         except asyncio.CancelledError:
             pass
+        if execution.cleanup_task is not None:
+            await execution.cleanup_task
         return True
+
+    async def awaiting_user_reply(self, turn_id: str) -> bool:
+        turn = await self.store.get_turn(turn_id)
+        return str((turn or {}).get("status") or "") == "waiting_input"
+
+    async def cancel_turn_and_wait(self, turn_id: str) -> bool:
+        if self.coordinator is None:
+            return await self.cancel_turn(turn_id)
+        active = {"queued", "running", "waiting_input"}
+        turn = await self.store.get_turn(turn_id)
+        if str((turn or {}).get("status") or "") not in active:
+            return await self.coordinator.get_lease(turn_id) is None
+        if await self.coordinator.get_lease(turn_id) is None:
+            return await self.store.transition_turn(
+                turn_id,
+                "cancelled",
+                expected_status=turn["status"],
+                fencing_token=turn.get("fencing_token"),
+            )
+        await self.coordinator.submit_command(turn_id, "cancel", {})
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            turn = await self.store.get_turn(turn_id)
+            if str((turn or {}).get("status") or "") not in active:
+                if await self.coordinator.get_lease(turn_id) is None:
+                    return True
+            await asyncio.sleep(0.05)
+        return False
 
     def deliver_user_input(
         self,
@@ -400,7 +517,7 @@ class TurnLifecycle:
                 "turn_terminal"
             ):
                 terminal_error_yielded = True
-            return item
+            return with_shown_failure(item)
 
         for item in backlog:
             last_seq = max(last_seq, int(item.get("seq") or 0))
@@ -563,7 +680,9 @@ class TurnLifecycle:
             raw_status = str(turn.get("status") or "").strip()
             if raw_status in {"failed", "cancelled", "completed"}:
                 status = raw_status
-            error_text = str(turn.get("error") or "").strip()
+            error_text = stored_error_text(
+                str(turn.get("error") or ""), str(turn.get("failure_code") or "")
+            )
             if error_text:
                 error = error_text
         metadata: dict[str, Any] = {"status": status, "synthesized": True}
@@ -594,7 +713,9 @@ class TurnLifecycle:
         seq: int,
     ) -> dict[str, Any] | None:
         """Build a terminal ERROR event from a failed persisted turn."""
-        error = str((turn or {}).get("error") or "").strip()
+        error = stored_error_text(
+            str((turn or {}).get("error") or ""), str((turn or {}).get("failure_code") or "")
+        )
         if not error:
             return None
         return {
@@ -651,6 +772,40 @@ class TurnLifecycle:
             ),
         )
 
+    async def _publish_course_opening(self, execution: _TurnExecution, context: Any) -> None:
+        """Course proposal and ``SESSION_META {tm_course}`` before the first content."""
+        from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
+
+        for event in await compose_turn_changes(self.store).hooks.opening_events(context):
+            await self._publish_live_event(execution, event)
+
+    async def _publish_course_closing(self, execution: _TurnExecution) -> None:
+        """After content and before done: a shift proposal or a late name suggestion."""
+        from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
+
+        try:
+            events = await compose_turn_changes(self.store).hooks.closing_events(execution.turn_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning(
+                "course closing events failed for turn %s", execution.turn_id, exc_info=True
+            )
+            return
+        for event in events:
+            await self._publish_live_event(execution, event)
+
+    async def _finish_course_turn(
+        self, turn_id: str, *, status: str = "", message_id: Any = None
+    ) -> None:
+        """Close the teaching turn's course record; the binding itself stays."""
+        from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
+
+        with contextlib.suppress(Exception):
+            await compose_turn_changes(self.store).hooks.finish(
+                turn_id, status=status, message_id=message_id
+            )
+
     async def _publish_mastery_mode_change(
         self,
         execution: _TurnExecution,
@@ -683,6 +838,7 @@ class TurnLifecycle:
         execution: _TurnExecution,
         event: StreamEvent,
     ) -> dict[str, Any]:
+        self._check_turn_ownership(execution)
         if event.type == StreamEventType.DONE:
             from deeptutor.services.llm.metrics import current_usage
 
@@ -692,6 +848,10 @@ class TurnLifecycle:
                     event.metadata = {**event.metadata, "usage_summary": summary}
             if not event.metadata.get("status"):
                 event.metadata = {**event.metadata, "status": "completed"}
+        elif event.type in {StreamEventType.ERROR, StreamEventType.TOOL_RESULT} or (
+            event.type == StreamEventType.PROGRESS and event.metadata.get("call_state") == "error"
+        ):
+            event.metadata = {**event.metadata, READER_TEXT: True}
         event.session_id = execution.session_id
         event.turn_id = execution.turn_id
         payload = event.to_dict()

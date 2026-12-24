@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from copy import deepcopy
@@ -225,6 +226,8 @@ async def test_summary_instruction_is_appended_after_original_messages_and_tools
 @pytest.mark.asyncio
 async def test_summary_replay_projects_duplicate_images_without_losing_provider_state(monkeypatch):
     captured = {}
+
+    monkeypatch.setattr("deeptutor.agents.base_agent.get_agent_params", lambda _module: {})
 
     async def stream(_self, **kwargs):
         captured.update(kwargs)

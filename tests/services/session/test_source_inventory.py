@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Unit tests for the cumulative source inventory used by the chat capability."""
 
 from __future__ import annotations
@@ -6,7 +7,6 @@ from typing import Any
 
 import pytest
 
-from deeptutor.reading.references import ResolvedReadingSource
 from deeptutor.services.session.source_inventory import (
     SourceEntry,
     SourceInventory,
@@ -197,7 +197,6 @@ async def test_build_inventory_fresh_attachments_only() -> None:
             {"id": "a1", "type": "pdf", "filename": "x.pdf", "extracted_text": "PDF body"},
             {"id": "img", "type": "image", "filename": "p.png", "extracted_text": ""},  # skipped
         ],
-        fresh_notebook_records=[],
         fresh_book_context_text="",
         fresh_book_references=[],
         fresh_history_session_ids=[],
@@ -208,81 +207,36 @@ async def test_build_inventory_fresh_attachments_only() -> None:
 
 
 @pytest.mark.asyncio
-async def test_partner_group_reference_is_a_structured_bounded_source(monkeypatch) -> None:
-    from deeptutor.services import partner_groups as partner_groups_service
-
-    calls: list[tuple[str, str, str]] = []
-
-    class FakeGroups:
-        def referenced_transcript(self, group_id, session_key, *, language):
-            calls.append((group_id, session_key, language))
-            return (
-                "[Partner Group]\nAda: public answer\nBob: another public answer",
-                "Study panel: First question",
-            )
-
-    monkeypatch.setattr(
-        partner_groups_service,
-        "get_partner_group_manager",
-        lambda: FakeGroups(),
+async def test_old_generated_book_snapshot_is_removed_without_resolving_content():
+    store = FakeStore(
+        messages=[
+            {
+                "id": 1,
+                "role": "user",
+                "parent_message_id": None,
+                "metadata": {
+                    "request_snapshot": {
+                        "bookReferences": [{"book_id": "bk_deleted", "page_ids": ["p1"]}]
+                    }
+                },
+            }
+        ]
     )
-    inv = await build_inventory(
-        FakeStore(),
-        session_id="home-session",
-        leaf_message_id=None,
-        current_turn_ordinal=1,
+    inventory = await build_inventory(
+        store,
+        session_id="old-session",
+        leaf_message_id=1,
+        current_turn_ordinal=2,
         fresh_attachment_records=[],
-        fresh_notebook_records=[],
         fresh_book_context_text="",
         fresh_book_references=[],
         fresh_history_session_ids=[],
         fresh_question_entry_ids=[],
-        fresh_partner_group_references=[
-            {"group_id": "study-panel", "session_key": "pg-thread"},
-            {"group_id": "", "session_key": "ignored"},
-        ],
-        language="zh",
     )
-
-    assert calls == [("study-panel", "pg-thread", "zh")]
-    assert len(inv.entries) == 1
-    assert inv.entries[0].sid.startswith("pg-")
-    assert inv.entries[0].kind == "partner_group"
-    assert inv.entries[0].name == "Study panel: First question"
-    assert "Ada: public answer" in inv.entries[0].full_text
-
-
-def test_partner_group_reference_request_contract_is_normalized_and_snapshotted() -> None:
-    from deeptutor.services.session.turn_runtime import (
-        _partner_group_references,
-        _request_snapshot_metadata,
-    )
-
-    references = _partner_group_references(
-        [
-            {"group_id": " study-panel ", "session_key": " thread-a "},
-            {"group_id": "study-panel", "session_key": "thread-a"},
-            {"group_id": "", "session_key": "ignored"},
-        ]
-    )
-    assert references == [{"group_id": "study-panel", "session_key": "thread-a"}]
-
-    metadata = _request_snapshot_metadata(
-        payload={},
-        content="Use the attached panel",
-        capability="chat",
-        config={},
-        attachments=[],
-        notebook_references=[],
-        history_references=[],
-        partner_group_references=references,
-        question_notebook_references=[],
-        book_references=[],
-        persona="",
-        memory_references=[],
-        llm_selection=None,
-    )
-    assert metadata["request_snapshot"]["partnerGroupReferences"] == references
+    manifest, source_index = render_manifest(inventory)
+    assert source_index == {}
+    assert "removed material" in manifest
+    assert inventory.entries[0].full_text == ""
 
 
 @pytest.mark.asyncio
@@ -321,7 +275,6 @@ async def test_build_inventory_historical_attachment_visible_to_next_turn() -> N
         leaf_message_id=None,  # legacy linear; lineage walker returns all
         current_turn_ordinal=2,
         fresh_attachment_records=[],
-        fresh_notebook_records=[],
         fresh_book_context_text="",
         fresh_book_references=[],
         fresh_history_session_ids=[],
@@ -397,7 +350,6 @@ async def test_build_inventory_branch_isolated() -> None:
         leaf_message_id=4,
         current_turn_ordinal=3,
         fresh_attachment_records=[],
-        fresh_notebook_records=[],
         fresh_book_context_text="",
         fresh_book_references=[],
         fresh_history_session_ids=[],
@@ -438,7 +390,6 @@ async def test_build_inventory_fresh_shadows_historical_on_same_sid() -> None:
                 "mime_type": "application/pdf",
             }
         ],
-        fresh_notebook_records=[],
         fresh_book_context_text="",
         fresh_book_references=[],
         fresh_history_session_ids=[],
@@ -446,107 +397,6 @@ async def test_build_inventory_fresh_shadows_historical_on_same_sid() -> None:
     )
     assert inv.entries[0].fresh is True
     assert inv.entries[0].full_text == "fresh body"
-
-
-@pytest.mark.asyncio
-async def test_build_inventory_adds_server_resolved_reading_units(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from deeptutor.reading import references
-
-    seen: list[dict[str, Any]] = []
-
-    def resolve(refs: list[dict[str, Any]]) -> list[ResolvedReadingSource]:
-        seen.extend(refs)
-        return [
-            ResolvedReadingSource(
-                source_id="rd-abcdef0123456789-r3-2",
-                name="Source book — Chapter 2",
-                full_text="trusted chapter text",
-            )
-        ]
-
-    monkeypatch.setattr(references, "resolve_reading_sources", resolve)
-    inv = await build_inventory(
-        FakeStore(),
-        session_id="s1",
-        leaf_message_id=None,
-        current_turn_ordinal=1,
-        fresh_attachment_records=[],
-        fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
-        fresh_history_session_ids=[],
-        fresh_question_entry_ids=[],
-        fresh_reading_references=[
-            {"material_id": "abcdef0123456789", "revision": 3, "locators": [2]}
-        ],
-    )
-
-    assert seen == [{"material_id": "abcdef0123456789", "revision": 3, "locators": [2]}]
-    assert inv.entries[0].sid == "rd-abcdef0123456789-r3-2"
-    assert inv.entries[0].kind == "reading"
-    assert inv.entries[0].fresh is True
-
-
-@pytest.mark.asyncio
-async def test_historical_reading_units_are_re_resolved_from_snapshot(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from deeptutor.reading import references
-
-    monkeypatch.setattr(
-        references,
-        "resolve_reading_sources",
-        lambda refs: (
-            [
-                ResolvedReadingSource(
-                    source_id="rd-abcdef0123456789-r2-1",
-                    name="Source book — Chapter 1",
-                    full_text="current stored chapter text",
-                )
-            ]
-            if refs
-            else []
-        ),
-    )
-    store = FakeStore(
-        messages=[
-            {
-                "id": 1,
-                "role": "user",
-                "parent_message_id": None,
-                "attachments": [],
-                "metadata": {
-                    "request_snapshot": {
-                        "readingReferences": [
-                            {
-                                "material_id": "abcdef0123456789",
-                                "revision": 2,
-                                "locators": [1],
-                            }
-                        ]
-                    }
-                },
-            }
-        ]
-    )
-
-    inv = await build_inventory(
-        store,
-        session_id="s1",
-        leaf_message_id=None,
-        current_turn_ordinal=2,
-        fresh_attachment_records=[],
-        fresh_notebook_records=[],
-        fresh_book_context_text="",
-        fresh_book_references=[],
-        fresh_history_session_ids=[],
-        fresh_question_entry_ids=[],
-    )
-
-    assert inv.entries[0].fresh is False
-    assert inv.entries[0].full_text == "current stored chapter text"
 
 
 # ---------------------------------------------------------------------------
@@ -617,92 +467,6 @@ def test_serialize_returns_empty_when_no_content() -> None:
     meta = {"session_id": "imported_x"}
     assert serialize_referenced_transcript(meta, [{"role": "user", "content": "  "}]) == ""
     assert serialize_referenced_transcript(meta, []) == ""
-
-
-# ---------------------------------------------------------------------------
-# Partner session references (partner:{pid}:{session_key})
-# ---------------------------------------------------------------------------
-
-
-def test_serialize_partner_transcript_uses_partner_name() -> None:
-    """A partner transcript is framed as a third party under the partner's own
-    name (not the generic 'external AI assistant')."""
-    meta = {"preferences": {"import": {"source": "partner"}}, "partner_name": "Panda Kate"}
-    out = serialize_referenced_transcript(
-        meta, [{"role": "assistant", "content": "hi"}], language="en"
-    )
-    assert "Panda Kate" in out
-    assert "## Panda Kate" in out
-
-
-class _FakePartnerManager:
-    def __init__(self, *, exists=True, messages=None, name="Panda Kate") -> None:
-        self._exists = exists
-        self._messages = messages or []
-        self._name = name
-
-    def partner_exists(self, pid):
-        return self._exists
-
-    def get_history(self, pid, *, session_key, limit=100):
-        return list(self._messages)
-
-    def load_config(self, pid):
-        cfg = type("Cfg", (), {})()
-        cfg.name = self._name
-        return cfg
-
-
-def _patch_partner(monkeypatch, manager, *, is_admin=True):
-    import deeptutor.multi_user.context as ctx
-    import deeptutor.services.partners as partners_pkg
-
-    monkeypatch.setattr(partners_pkg, "get_partner_manager", lambda: manager)
-    user = type("U", (), {"is_admin": is_admin})()
-    monkeypatch.setattr(ctx, "get_current_user", lambda: user)
-
-
-@pytest.mark.asyncio
-async def test_load_history_session_resolves_partner_reference(monkeypatch) -> None:
-    from deeptutor.services.session.source_inventory import _load_history_session
-
-    manager = _FakePartnerManager(
-        messages=[
-            {"role": "user", "content": "我最近做了什么"},
-            {"role": "assistant", "content": "你最近在配置 DeepTutor。"},
-        ]
-    )
-    _patch_partner(monkeypatch, manager, is_admin=True)
-
-    # The session_key itself contains a colon (web:abc) — only the pid is split.
-    text, title = await _load_history_session(
-        FakeStore(), "partner:panda-kate:web:abc", language="zh"
-    )
-    assert "Panda Kate" in text  # framed under the partner's name
-    assert "我最近做了什么" in text
-    assert title == "我最近做了什么"
-
-
-@pytest.mark.asyncio
-async def test_load_history_session_partner_blocked_for_non_admin(monkeypatch) -> None:
-    from deeptutor.services.session.source_inventory import _load_history_session
-
-    manager = _FakePartnerManager(messages=[{"role": "user", "content": "secret"}])
-    _patch_partner(monkeypatch, manager, is_admin=False)
-
-    text, title = await _load_history_session(FakeStore(), "partner:paul:dt-1", language="en")
-    assert text == "" and title == ""  # partner data is admin-scoped
-
-
-@pytest.mark.asyncio
-async def test_load_history_session_partner_missing_returns_empty(monkeypatch) -> None:
-    from deeptutor.services.session.source_inventory import _load_history_session
-
-    manager = _FakePartnerManager(exists=False)
-    _patch_partner(monkeypatch, manager, is_admin=True)
-
-    text, _ = await _load_history_session(FakeStore(), "partner:ghost:dt-1")
-    assert text == ""
 
 
 # ---------------------------------------------------------------------------
@@ -911,7 +675,6 @@ async def test_fresh_attachment_without_extracted_text_shows_a_reason() -> None:
                 "extracted_text": "",
             }
         ],
-        fresh_notebook_records=[],
         fresh_book_context_text="",
         fresh_book_references=[],
         fresh_history_session_ids=[],
@@ -955,7 +718,6 @@ async def test_historical_attachment_without_extracted_text_shows_a_reason() -> 
         leaf_message_id=None,
         current_turn_ordinal=2,
         fresh_attachment_records=[],
-        fresh_notebook_records=[],
         fresh_book_context_text="",
         fresh_book_references=[],
         fresh_history_session_ids=[],
@@ -1049,3 +811,66 @@ def test_the_reinject_cap_is_clamped_into_a_sane_range() -> None:
     low, high = CHAT_PRIOR_IMAGE_REINJECT_RANGE
     assert low == 0, "0 must stay reachable: it is how the feature is turned off"
     assert low <= DEFAULT_SYSTEM_SETTINGS["chat_prior_image_reinject_max"] <= high
+
+
+def test_retired_partner_fields_are_not_snapshotted() -> None:
+    from deeptutor.services.session.turn_runtime import (
+        _request_snapshot_metadata,
+    )
+
+    metadata = _request_snapshot_metadata(
+        payload={},
+        content="Use the attached panel",
+        capability="chat",
+        config={},
+        attachments=[],
+        history_references=[],
+        question_notebook_references=[],
+        book_references=[],
+        persona="",
+        llm_selection=None,
+    )
+    assert "partnerGroupReferences" not in metadata["request_snapshot"]
+
+
+NO_TEXT = "No text was found in this file."
+TOO_LONG = "The PDF has more than 150 pages."
+
+
+@pytest.mark.parametrize("fresh", [True, False])
+@pytest.mark.parametrize(
+    "state, error, said",
+    [
+        ("parsed", None, "long file"),
+        ("parsed", NO_TEXT, NO_TEXT),
+        ("failed", TOO_LONG, TOO_LONG),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_file_without_text_in_the_message_gets_its_own_reason(
+    fresh, state, error, said
+) -> None:
+    record = {
+        "id": "att-long",
+        "type": "file",
+        "filename": "manual.pdf",
+        "mime_type": "application/pdf",
+        "extracted_text": "",
+        "parse_state": state,
+        **({"extraction_error": error} if error else {}),
+    }
+    earlier = {"id": 1, "role": "user", "content": "first", "parent_message_id": None}
+    inv = await build_inventory(
+        FakeStore(messages=[] if fresh else [{**earlier, "attachments": [record]}]),
+        session_id="s1",
+        leaf_message_id=None,
+        current_turn_ordinal=2,
+        fresh_attachment_records=[record] if fresh else [],
+        fresh_book_context_text="",
+        fresh_book_references=[],
+        fresh_history_session_ids=[],
+        fresh_question_entry_ids=[],
+    )
+    manifest, _ = render_manifest(inv)
+    assert "manual.pdf" in manifest and said in manifest
+    assert "scanned" not in manifest and ("long file" in manifest) == (said == "long file")

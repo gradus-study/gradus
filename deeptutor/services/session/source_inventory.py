@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Branch-isolated, cumulative source inventory for the chat capability.
 
 The chat pipeline shows the LLM an "Attached Sources" manifest each turn.
@@ -29,8 +30,8 @@ mount ``ReadSourceTool`` itself.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-import hashlib
 import logging
 from typing import Any, Sequence
 
@@ -52,7 +53,7 @@ class SourceEntry:
     """One row in the per-turn Attached Sources manifest."""
 
     sid: str
-    kind: str  # notebook | book | reading | history | partner_group | question | attachment
+    kind: str  # book | history | question | attachment
     name: str
     full_text: str
     fresh: bool
@@ -119,33 +120,25 @@ async def build_inventory(
     leaf_message_id: int | str | None,
     current_turn_ordinal: int,
     fresh_attachment_records: Sequence[dict[str, Any]],
-    fresh_notebook_records: Sequence[dict[str, Any]],
     fresh_book_context_text: str,
     fresh_book_references: Sequence[dict[str, Any]],
     fresh_history_session_ids: Sequence[Any],
     fresh_question_entry_ids: Sequence[Any],
-    fresh_partner_group_references: Sequence[Any] = (),
-    fresh_reading_references: Sequence[dict[str, Any]] = (),
     language: str = "en",
 ) -> SourceInventory:
     """Compose the session-cumulative inventory for one chat turn.
 
     Fresh refs are added first (so they shadow historical entries on the
     same sid); historical refs are then collected from the active branch's
-    ancestor messages. The caller passes already-resolved notebook records
-    and the already-rendered book context — keeping side-effects (LLM
-    summarisation, file I/O) under the caller's control rather than buried
-    inside this module.
+    ancestor messages. Legacy generated-book
+    references produce unavailable rows; their context text is ignored.
     """
     inv = SourceInventory()
     _add_fresh(
         inv,
         current_turn_ordinal=current_turn_ordinal,
         attachment_records=fresh_attachment_records,
-        notebook_records=fresh_notebook_records,
-        book_context_text=fresh_book_context_text,
         book_references=fresh_book_references,
-        reading_references=fresh_reading_references,
     )
     # History + question entries are async (per-id store fetches), keep them
     # in a separate phase so the sync fresh additions don't block.
@@ -153,12 +146,6 @@ async def build_inventory(
         inv,
         store=store,
         history_session_ids=fresh_history_session_ids,
-        current_turn_ordinal=current_turn_ordinal,
-        language=language,
-    )
-    _add_fresh_partner_groups(
-        inv,
-        references=fresh_partner_group_references,
         current_turn_ordinal=current_turn_ordinal,
         language=language,
     )
@@ -263,55 +250,11 @@ def _add_fresh(
     *,
     current_turn_ordinal: int,
     attachment_records: Sequence[dict[str, Any]],
-    notebook_records: Sequence[dict[str, Any]],
-    book_context_text: str,
     book_references: Sequence[dict[str, Any]],
-    reading_references: Sequence[dict[str, Any]],
 ) -> None:
-    """Add the synchronously-available fresh sources (notebook records,
-    book pages, attachments)."""
-    for rec in notebook_records:
-        rid = str(rec.get("id", "") or "").strip()
-        full = str(rec.get("output", "") or "")
-        if not rid or not full.strip():
-            continue
-        inv.add(
-            SourceEntry(
-                sid=f"nb-{rid}",
-                kind="notebook",
-                name=str(rec.get("title") or rec.get("name") or "Untitled record"),
-                full_text=full,
-                fresh=True,
-                first_seen_turn=current_turn_ordinal,
-            )
-        )
+    """Add resolved sources and unavailable rows for retired generated books."""
+    _add_removed_books(inv, book_references, fresh=True, turn_ordinal=current_turn_ordinal)
 
-    # Books: split the cumulative ``build_book_context`` output by the
-    # ``---`` section separator so each book gets its own ``bk-{book_id}``
-    # sid. The order in ``book_references`` matches the order
-    # ``build_book_context`` produces sections in, so we can zip them.
-    book_sections = _split_book_sections(book_context_text)
-    for ref, section in zip(book_references, book_sections, strict=False):
-        book_id = str(ref.get("book_id") or "").strip()
-        if not book_id or not section.strip():
-            continue
-        inv.add(
-            SourceEntry(
-                sid=f"bk-{book_id}",
-                kind="book",
-                name=_extract_book_title(section, fallback=f"Book {book_id}"),
-                full_text=section,
-                fresh=True,
-                first_seen_turn=current_turn_ordinal,
-            )
-        )
-
-    _add_reading_sources(
-        inv,
-        references=reading_references,
-        fresh=True,
-        turn_ordinal=current_turn_ordinal,
-    )
 
     for record in attachment_records:
         if str(record.get("type", "")).lower() == "image":
@@ -337,10 +280,7 @@ def _add_fresh(
                     full_text="",
                     fresh=True,
                     first_seen_turn=current_turn_ordinal,
-                    availability_note=(
-                        "text extraction produced no content for this file "
-                        "(scanned or unsupported format); it cannot be quoted"
-                    ),
+                    availability_note=_no_text_note(record),
                 )
             )
             continue
@@ -413,33 +353,18 @@ async def _add_fresh_questions(
         )
 
 
-def _add_fresh_partner_groups(
-    inv: SourceInventory,
-    *,
-    references: Sequence[Any],
-    current_turn_ordinal: int,
-    language: str,
-) -> None:
-    for raw in references:
-        ref = _partner_group_reference(raw)
-        if ref is None:
-            continue
-        text, name = _load_partner_group_reference(ref, language=language)
-        if not text:
-            continue
-        inv.add(
-            SourceEntry(
-                sid=_partner_group_source_id(ref),
-                kind="partner_group",
-                name=name,
-                full_text=text,
-                fresh=True,
-                first_seen_turn=current_turn_ordinal,
-            )
-        )
-
-
 # ----- Historical source collection ---------------------------------------
+
+
+def _no_text_note(record: Mapping[str, Any]) -> str:
+    if reason := str(record.get("extraction_error") or "").strip():
+        return f"the text of this file is not available: {reason}"
+    if record.get("parse_state") == "parsed":
+        return "this file was read; the text of a long file is not included here"
+    return (
+        "text extraction produced no content for this file "
+        "(scanned or unsupported format); it cannot be quoted"
+    )
 
 
 async def _add_historical(
@@ -460,7 +385,11 @@ async def _add_historical(
             continue
         user_turn_ordinal += 1
         await _collect_from_user_message(
-            inv, store=store, msg=msg, turn_ordinal=user_turn_ordinal, language=language
+            inv,
+            store=store,
+            msg=msg,
+            turn_ordinal=user_turn_ordinal,
+            language=language,
         )
 
 
@@ -503,10 +432,7 @@ async def _collect_from_user_message(
                     full_text="",
                     fresh=False,
                     first_seen_turn=turn_ordinal,
-                    availability_note=(
-                        "text extraction produced no content for this file "
-                        "(scanned or unsupported format); it cannot be quoted"
-                    ),
+                    availability_note=_no_text_note(att),
                 )
             )
             continue
@@ -525,66 +451,10 @@ async def _collect_from_user_message(
     if not isinstance(snap, dict):
         return
 
-    # Notebook records — re-resolve through the notebook service.
-    notebook_refs = snap.get("notebookReferences") or []
-    if notebook_refs:
-        from deeptutor.services.notebook import get_notebook_manager
-
-        try:
-            records = get_notebook_manager().get_records_by_references(list(notebook_refs))
-        except Exception:
-            records = []
-        for rec in records:
-            rid = str(rec.get("id", "") or "").strip()
-            if not rid:
-                continue
-            sid = f"nb-{rid}"
-            if sid in inv:
-                continue
-            full = str(rec.get("output", "") or "")
-            if not full.strip():
-                continue
-            inv.add(
-                SourceEntry(
-                    sid=sid,
-                    kind="notebook",
-                    name=str(rec.get("title") or rec.get("name") or "Untitled record"),
-                    full_text=full,
-                    fresh=False,
-                    first_seen_turn=turn_ordinal,
-                )
-            )
-
-    # Books — one source per book_id (union of page ranges across all
-    # turns is implicit because we always pull the *current* book reference
-    # to render).
-    for ref in snap.get("bookReferences") or []:
-        book_id = str((ref or {}).get("book_id") or "").strip()
-        if not book_id:
-            continue
-        sid = f"bk-{book_id}"
-        if sid in inv:
-            continue
-        section_text, name = _resolve_book_section(ref)
-        if not section_text.strip():
-            continue
-        inv.add(
-            SourceEntry(
-                sid=sid,
-                kind="book",
-                name=name,
-                full_text=section_text,
-                fresh=False,
-                first_seen_turn=turn_ordinal,
-            )
-        )
-
-    _add_reading_sources(
-        inv,
-        references=snap.get("readingReferences") or [],
-        fresh=False,
-        turn_ordinal=turn_ordinal,
+    _add_removed_books(
+        inv, snap.get("bookReferences") or [], fresh=False, turn_ordinal=turn_ordinal
     )
+
 
     # History sessions — async, one store fetch per id.
     for raw in snap.get("historyReferences") or []:
@@ -601,30 +471,6 @@ async def _collect_from_user_message(
             SourceEntry(
                 sid=sid,
                 kind="history",
-                name=name,
-                full_text=text,
-                fresh=False,
-                first_seen_turn=turn_ordinal,
-            )
-        )
-
-    # Partner Group transcripts are public speaker/content rows only. Their
-    # service resolver applies ownership and the same absolute transcript cap
-    # used by live Group context; persisted private ``events`` never enter it.
-    for raw in snap.get("partnerGroupReferences") or []:
-        ref = _partner_group_reference(raw)
-        if ref is None:
-            continue
-        sid = _partner_group_source_id(ref)
-        if sid in inv:
-            continue
-        text, name = _load_partner_group_reference(ref, language=language)
-        if not text:
-            continue
-        inv.add(
-            SourceEntry(
-                sid=sid,
-                kind="partner_group",
                 name=name,
                 full_text=text,
                 fresh=False,
@@ -693,6 +539,27 @@ async def _load_lineage(
         safety -= 1
     chain.reverse()
     return chain
+
+
+async def earlier_file_ids(
+    store: SessionStoreProtocol, session_id: str, leaf_message_id: int | str
+) -> set[str]:
+    """Return the ids of the files sent on the branch that ends with this message.
+
+    0 is the place before the first message. A message that is gone raises LookupError: an empty
+    answer would say that no file was sent.
+    """
+    if not leaf_message_id:
+        return set()
+    lineage = await _load_lineage(store, session_id, leaf_message_id)
+    if not lineage:
+        raise LookupError("The message this turn continues is no longer in the conversation")
+    return {
+        str(record.get("id") or "")
+        for message in lineage
+        if message.get("role") == "user"
+        for record in message.get("attachments") or []
+    }
 
 
 # ----- Prior-image collection (#1438) -------------------------------------
@@ -764,86 +631,25 @@ async def collect_prior_image_attachments(
 # ----- Per-type resolvers shared by fresh + historical paths --------------
 
 
-def _add_reading_sources(
-    inv: SourceInventory,
-    *,
-    references: Sequence[dict[str, Any]],
-    fresh: bool,
-    turn_ordinal: int,
+
+
+def _add_removed_books(
+    inv: SourceInventory, references: Sequence[dict[str, Any]], *, fresh: bool, turn_ordinal: int
 ) -> None:
-    """Resolve reading locators from the active user's store.
-
-    Persisted chat metadata never supplies source text. Re-resolution here
-    preserves user isolation and makes a deleted material disappear from later
-    turns instead of leaving a stale or spoofable copy in session metadata.
-    """
-
-    if not references:
-        return
-    from deeptutor.modules.catalog import module_enabled
-
-    if not module_enabled("reading"):
-        return
-    from deeptutor.reading.references import resolve_reading_sources
-
-    for source in resolve_reading_sources(list(references)):
-        if source.source_id in inv and not fresh:
-            continue
-        inv.add(
-            SourceEntry(
-                sid=source.source_id,
-                kind="reading",
-                name=source.name,
-                full_text=source.full_text,
-                fresh=fresh,
-                first_seen_turn=turn_ordinal,
+    for ref in references:
+        book_id = str((ref or {}).get("book_id") or "").strip()
+        if book_id:
+            inv.add(
+                SourceEntry(
+                    sid=f"bk-{book_id}",
+                    kind="book",
+                    name="Removed material",
+                    full_text="",
+                    fresh=fresh,
+                    first_seen_turn=turn_ordinal,
+                    availability_note="removed material",
+                )
             )
-        )
-
-
-def _split_book_sections(book_context_text: str) -> list[str]:
-    """Split the output of ``build_book_context`` back into per-book
-    sections. ``build_book_context`` joins sections with ``"\\n\\n---\\n\\n"``;
-    we split on the same separator. Returns an empty list when input is
-    empty."""
-    if not book_context_text.strip():
-        return []
-    return [seg for seg in book_context_text.split("\n\n---\n\n") if seg.strip()]
-
-
-def _extract_book_title(section: str, *, fallback: str) -> str:
-    """``_serialize_book_header`` prefixes every section with
-    ``# Book: <title>`` — extract that here for the manifest's name field."""
-    first_line = section.lstrip().split("\n", 1)[0]
-    prefix = "# Book: "
-    if first_line.startswith(prefix):
-        return first_line[len(prefix) :].strip() or fallback
-    return fallback
-
-
-def _resolve_book_section(book_reference: dict[str, Any]) -> tuple[str, str]:
-    """Resolve a single book reference into its serialized section + title.
-
-    Used by the historical-collection path where each past turn's book
-    reference is rendered independently (so the per-book ``bk-{book_id}``
-    source id stays stable). Returns ``("", "")`` on failure.
-    """
-    from deeptutor.modules.catalog import module_enabled
-
-    if not module_enabled("books"):
-        return "", ""
-    from deeptutor.book.context import build_book_context
-
-    try:
-        result = build_book_context([book_reference])
-    except Exception:
-        logger.debug("Failed to resolve historical book reference", exc_info=True)
-        return "", ""
-    text = (result.text or "").strip()
-    if not text:
-        return "", ""
-    name = _extract_book_title(text, fallback=f"Book {book_reference.get('book_id', '?')}")
-    return text, name
 
 
 # Human labels for the external agents a session can be imported from. The
@@ -861,16 +667,11 @@ def _imported_agent_label(meta: dict[str, Any], lang: str) -> str | None:
 
     A referenced session is "imported" when its id carries the ``imported_``
     prefix or its preferences hold the ``import`` block written at import time.
-    A referenced *partner* session (resolved by :func:`_load_partner_session`)
-    carries ``source == "partner"`` and is framed with the partner's own name.
     """
     prefs = meta.get("preferences") if isinstance(meta, dict) else None
     import_meta = prefs.get("import") if isinstance(prefs, dict) else None
     source = str((import_meta or {}).get("source") or "").strip().lower()
     sid = str(meta.get("session_id") or meta.get("id") or "")
-    if source == "partner":
-        name = str(meta.get("partner_name") or "").strip()
-        return name or ("伙伴" if lang == "zh" else "a partner")
     if not source and not sid.startswith("imported_"):
         return None
     if source in _EXTERNAL_AGENT_LABELS:
@@ -950,89 +751,6 @@ def serialize_referenced_transcript(
     return header + "\n\n" + "\n\n".join(lines)
 
 
-# A referenced *partner* session: ``partner:{partner_id}:{session_key}``. The
-# session_key itself may contain ``:`` (e.g. ``web:abc``), so only the partner
-# id is split off — partner ids are colon-free slugs.
-_PARTNER_REF_PREFIX = "partner:"
-
-
-def _load_partner_session(ref: str, *, language: str = "en") -> tuple[str, str]:
-    """Resolve a ``partner:{pid}:{session_key}`` reference into transcript + title.
-
-    Partner conversations live in the admin-scoped ``PartnerSessionStore`` (one
-    JSONL per session under ``data/partners/<id>/sessions/``), not the main
-    session store — so they resolve here through the partner manager rather than
-    ``store.get_session``. Gated to admins: partner data is admin-scoped (the
-    whole partners API is admin-gated), and this read runs inside the user's
-    turn, so a non-admin must not be able to pull a partner's transcript by
-    hand-crafting a reference id. Returns ``("", "")`` on any miss.
-    """
-    rest = ref[len(_PARTNER_REF_PREFIX) :]
-    pid, _, session_key = rest.partition(":")
-    pid, session_key = pid.strip(), session_key.strip()
-    if not pid or not session_key:
-        return "", ""
-
-    from deeptutor.multi_user.context import get_current_user
-
-    if not get_current_user().is_admin:
-        return "", ""
-    try:
-        from deeptutor.services.partners import get_partner_manager
-
-        manager = get_partner_manager()
-        if not manager.partner_exists(pid):
-            return "", ""
-        messages = manager.get_history(pid, session_key=session_key, limit=400)
-        config = manager.load_config(pid)
-    except Exception:
-        logger.debug("Failed to resolve partner session %r", ref, exc_info=True)
-        return "", ""
-
-    partner_name = (getattr(config, "name", "") or pid).strip()
-    meta = {"preferences": {"import": {"source": "partner"}}, "partner_name": partner_name}
-    transcript = serialize_referenced_transcript(meta, messages, language=language)
-    if not transcript:
-        return "", ""
-    opener = next((m for m in messages if str(m.get("role")) == "user"), None)
-    first_line = str((opener or {}).get("content", "") or "").strip().splitlines()
-    title = (first_line[0][:60].strip() if first_line else "") or partner_name
-    return transcript, title
-
-
-def _partner_group_reference(raw: Any) -> dict[str, str] | None:
-    if not isinstance(raw, dict):
-        return None
-    group_id = str(raw.get("group_id") or "").strip()
-    session_key = str(raw.get("session_key") or "").strip()
-    if not group_id or not session_key:
-        return None
-    return {"group_id": group_id[:80], "session_key": session_key[:120]}
-
-
-def _partner_group_source_id(ref: dict[str, str]) -> str:
-    composite = f"{ref['group_id']}\0{ref['session_key']}".encode()
-    return "pg-" + hashlib.sha256(composite).hexdigest()[:20]
-
-
-def _load_partner_group_reference(
-    ref: dict[str, str],
-    *,
-    language: str,
-) -> tuple[str, str]:
-    try:
-        from deeptutor.services.partner_groups import get_partner_group_manager
-
-        return get_partner_group_manager().referenced_transcript(
-            ref["group_id"],
-            ref["session_key"],
-            language=language,
-        )
-    except Exception:
-        logger.debug("Failed to resolve Partner Group reference %r", ref, exc_info=True)
-        return "", ""
-
-
 async def _load_history_session(
     store: SessionStoreProtocol,
     history_session_id: str,
@@ -1041,12 +759,7 @@ async def _load_history_session(
 ) -> tuple[str, str]:
     """Fetch and serialize a referenced history session into transcript +
     title. Returns ``("", "")`` when the session is empty or missing.
-
-    A ``partner:`` reference resolves through the partner store instead of the
-    main session store (see :func:`_load_partner_session`).
     """
-    if history_session_id.startswith(_PARTNER_REF_PREFIX):
-        return _load_partner_session(history_session_id, language=language)
     try:
         meta = await store.get_session(history_session_id)
     except Exception:

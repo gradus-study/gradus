@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """HTTP calendar authentication, account isolation and workspace projections."""
 
 from fastapi import Depends, FastAPI
@@ -11,8 +12,9 @@ from deeptutor.services.workspace.activity import WorkspaceActivityMiddleware
 
 
 @pytest.fixture
-def client(mu_isolated_root, monkeypatch):
-    monkeypatch.setattr(auth, "AUTH_ENABLED", True)
+def client(mu_isolated_root, monkeypatch, make_user):
+    make_user("alice", username="alice")
+    make_user("bob", username="bob")
     monkeypatch.setattr(
         auth,
         "decode_token",
@@ -28,9 +30,7 @@ def client(mu_isolated_root, monkeypatch):
         (calendar.router, "/api/calendar"),
         (task_board.router, "/api/task-board"),
     ]:
-        app.include_router(
-            router, prefix=prefix, dependencies=[Depends(auth.require_learning_surface)]
-        )
+        app.include_router(router, prefix=prefix, dependencies=[Depends(auth.require_auth)])
     with TestClient(app) as c:
         yield c
 
@@ -225,22 +225,3 @@ def test_automation_projection_and_cancellation_enforce_owner_and_workspace(
     assert client.delete(url, headers=h("bob")).status_code == 404
     assert client.delete(url, headers=h(), params={"dt_workspace": second}).status_code == 404
     assert client.delete(url, headers=h(), params={"dt_workspace": first}).json() == {"ok": True}
-
-
-def test_calendar_learning_policy_gate(client, monkeypatch):
-    from deeptutor.multi_user.grants import learner_grant, save_grant
-    from deeptutor.multi_user.identity import save_user
-
-    save_user("admin", "placeholder", role="admin")
-    learner = save_user("alice", "placeholder", preset="learner")
-    monkeypatch.setattr(
-        auth,
-        "decode_token",
-        lambda token: TokenPayload(username="alice", role="user", user_id=learner["id"]),
-    )
-    grant = learner_grant(learner["id"])
-    save_grant(learner["id"], grant)
-    assert client.get("/api/calendar/calendars", headers=h()).status_code == 200
-    grant["learning_policy"]["allowed_surfaces"] = ["reading"]
-    save_grant(learner["id"], grant)
-    assert client.get("/api/calendar/calendars", headers=h()).status_code == 403

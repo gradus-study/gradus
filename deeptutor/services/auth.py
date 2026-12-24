@@ -1,35 +1,16 @@
-"""
-Authentication service for DeepTutor.
-
-Disabled by default (auth.enabled=false) so localhost users are unaffected.
-When enabled, guards all API routes with JWT bearer tokens.
-
-Quick setup (single user via data/user/settings/auth.json):
-    1. Set enabled=true
-    2. Set username=<your username>
-    3. Generate a password hash:
-           python -c "from deeptutor.services.auth import hash_password; print(hash_password('yourpassword'))"
-       Paste the output into password_hash=<hash>
-
-Multi-user setup (recommended):
-    Enable auth and leave username/password_hash empty.
-    Navigate to /register in the browser. The first user to register is granted
-    admin privileges and can manage other users from /admin/users.
-
-    Users are stored in data/user/auth_users.json:
-        {
-            "alice": {"hash": "$2b$12$...", "role": "admin", "created_at": "2026-..."},
-            "bob":   {"hash": "$2b$12$...", "role": "user",  "created_at": "2026-..."}
-        }
-"""
+# Modified by the Gradus project, 2026.
+"""Application sessions for Casdoor-authenticated accounts."""
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+import hashlib
 import logging
-from typing import Any
+import os
+import secrets
+import sqlite3
+import time
 
-from deeptutor.multi_user.models import AccountPreset, Role
-from deeptutor.services.config import load_auth_settings, load_integrations_settings
+from deeptutor.multi_user.models import Role
+from deeptutor.services.config import load_auth_settings
 
 logger = logging.getLogger(__name__)
 
@@ -38,27 +19,14 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 _AUTH_SETTINGS = load_auth_settings()
-_INTEGRATIONS_SETTINGS = load_integrations_settings()
 
-AUTH_ENABLED: bool = bool(_AUTH_SETTINGS["enabled"])
-AUTH_USERNAME: str = str(_AUTH_SETTINGS["username"])
-AUTH_PASSWORD_HASH: str = str(_AUTH_SETTINGS["password_hash"])
-AUTH_SECRET: str = ""
+AUTH_ENABLED: bool = True
 TOKEN_EXPIRE_HOURS: int = int(_AUTH_SETTINGS["token_expire_hours"])
 
-# PocketBase auth mode — active when integrations.pocketbase_url is set and auth is enabled.
-# When enabled, login/register proxy to PocketBase and token validation uses
-# PocketBase's auth-refresh endpoint (cached in memory — no static secret needed).
-POCKETBASE_BASE_URL: str = str(_INTEGRATIONS_SETTINGS["pocketbase_url"]).rstrip("/")
-POCKETBASE_ENABLED: bool = bool(POCKETBASE_BASE_URL) and AUTH_ENABLED
-
 _ALGORITHM = "HS256"
-
-
-if AUTH_ENABLED and not POCKETBASE_ENABLED and not AUTH_SECRET:
-    from deeptutor.multi_user.identity import load_or_create_auth_secret
-
-    AUTH_SECRET = load_or_create_auth_secret()
+SESSION_ISSUER = "gradus"
+SESSION_AUDIENCE = "gradus-app"
+_SESSION_CLAIMS = frozenset({"sub", "iss", "aud", "iat", "exp", "jti"})
 
 
 # ---------------------------------------------------------------------------
@@ -68,13 +36,14 @@ if AUTH_ENABLED and not POCKETBASE_ENABLED and not AUTH_SECRET:
 
 @dataclass
 class TokenPayload:
-    """Decoded JWT payload."""
+    """Current account projection after JWT and session validation."""
 
     username: str
     role: str
     user_id: str = ""
     device_credential_id: str = ""
     device_session_nonce: str = ""
+    device_session_nonce_hash: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -100,59 +69,27 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# User store — multi-user JSON store plus optional auth.json bootstrap user
+# Local account projection
 # ---------------------------------------------------------------------------
 
 
-def _make_user_record(
-    hashed: str,
-    role: str = "user",
-    created_at: str = "",
-    preset: str = "standard",
-) -> dict[str, Any]:
-    """Build a canonical user record dict for legacy callers/tests."""
-    from deeptutor.multi_user.identity import new_user_id
-
-    return {
-        "id": new_user_id(),
-        "hash": hashed,
-        "role": role,
-        "created_at": created_at or datetime.now(timezone.utc).isoformat(),
-        "disabled": False,
-        "avatar": "",
-        "preset": preset,
-    }
-
-
 def _load_users() -> dict[str, dict]:
-    """
-    Load the user store, migrating old flat format if needed.
-
-    Priority:
-      1. multi-user identity store
-      2. auth.json username + password_hash — single-user bootstrap user
-
-    Old format: {"alice": "$2b$12$..."}
-    New format: {"alice": {"hash": "...", "role": "admin", "created_at": "..."}}
-    """
+    """Read the local account projection without bootstrap credentials."""
     from deeptutor.multi_user.identity import load_users
 
-    return load_users(AUTH_USERNAME, AUTH_PASSWORD_HASH)
-
-
-def is_first_user() -> bool:
-    """Return True when no users exist yet (first registration will become admin)."""
-    return len(_load_users()) == 0
+    return load_users()
 
 
 def add_user(
     username: str,
     plain_password: str,
     role: Role = "user",
-    preset: AccountPreset = "standard",
-) -> None:
+) -> str:
     """
-    Add or update a user in data/user/auth_users.json.
+    Create a user in data/user/auth_users.json and return the stored login name.
+
+    Creating never overwrites: a taken name (any letter case, bootstrap admin
+    included) raises ``UsernameConflict``. The stored identifier is lower-case.
 
     The role defaults to 'user'. Pass role='admin' to elevate. When the store
     is empty the first user is automatically promoted to 'admin' regardless of
@@ -166,21 +103,22 @@ def add_user(
         username,
         hash_password(plain_password),
         role=role,
-        preset=preset,
+        create_only=True,
     )
+    stored = username.strip().lower()
     logger.info(
-        "User '%s' saved with role=%r preset=%r",
-        username,
+        "User '%s' saved with role=%r",
+        stored,
         record.get("role", "user"),
-        record.get("preset", "standard"),
     )
+    return stored
 
 
 def list_users() -> list[dict]:
     """Return a list of user info dicts (username, role, created_at) — no hashes."""
     from deeptutor.multi_user.identity import list_user_info
 
-    return list_user_info(AUTH_USERNAME, AUTH_PASSWORD_HASH)
+    return list_user_info()
 
 
 def delete_user(username: str) -> bool:
@@ -238,18 +176,18 @@ def get_user_info(username: str) -> dict | None:
     return None
 
 
-def get_learner_profile(username: str) -> dict[str, Any] | None:
-    """Return the structured learner profile for an existing account."""
-    from deeptutor.multi_user.identity import get_learner_profile as _get_profile
+def get_about_me(username: str) -> dict[str, str] | None:
+    """Return the account's saved 关于我."""
+    from deeptutor.multi_user.identity import get_about_me as _get_about_me
 
-    return _get_profile(username)
+    return _get_about_me(username)
 
 
-def set_learner_profile(username: str, profile: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Replace the structured learner profile for an existing account."""
-    from deeptutor.multi_user.identity import set_learner_profile as _set_profile
+def set_about_me(username: str, about_me: dict[str, str]) -> dict[str, str] | None:
+    """Replace the account's saved 关于我."""
+    from deeptutor.multi_user.identity import set_about_me as _set_about_me
 
-    return _set_profile(username, profile)
+    return _set_about_me(username, about_me)
 
 
 # ---------------------------------------------------------------------------
@@ -264,200 +202,227 @@ def create_token(
     device_credential_id: str = "",
     device_session_nonce: str = "",
 ) -> str:
-    """Create a signed JWT for the given username and role."""
-    from jose import jwt
-
+    """Compatibility entry for local callers; account state supplies identity and role."""
     if not user_id:
         record = _load_users().get(username) or {}
         user_id = str(record.get("id") or "")
+    return issue_session(
+        user_id,
+        device_credential_id=device_credential_id,
+        device_session_nonce=device_session_nonce,
+    )
 
-    payload = {
-        "sub": username,
-        "role": role,
-        "uid": user_id,
-        "dcid": device_credential_id,
-        "dcs": device_session_nonce,
-        "exp": datetime.now(timezone.utc) + timedelta(hours=TOKEN_EXPIRE_HOURS),
-        "iat": datetime.now(timezone.utc),
+
+#: Renewal cannot carry one login past this; then the person signs in again.
+MAX_LOGIN_SECONDS = 180 * 86400
+
+
+def session_ttl_seconds() -> int:
+    configured = os.environ.get("GRADUS_SESSION_TTL_SECONDS", "").strip()
+    value = int(configured) if configured else TOKEN_EXPIRE_HOURS * 3600
+    if value <= 0:
+        raise ValueError("Application session TTL must be positive")
+    return min(value, MAX_LOGIN_SECONDS)
+
+
+def session_seconds_left(token: str) -> int:
+    """Lifetime of a token issued here, for its cookie."""
+    from jose import jwt
+
+    return int(jwt.get_unverified_claims(token)["exp"]) - int(time.time())
+
+
+def _session_signing_key() -> str:
+    key = os.environ.get("GRADUS_SESSION_SIGNING_KEY", "")
+    if not key:
+        raise RuntimeError("GRADUS_SESSION_SIGNING_KEY is required")
+    return key
+
+
+def issue_session(
+    user_id: str,
+    *,
+    device_credential_id: str = "",
+    device_session_nonce: str = "",
+    device_session_nonce_hash: str = "",
+    source_session_digest: str | None = None,
+    encrypted_id_token: bytes | None = None,
+    renews_source: bool = False,
+    latest_expiry: int | None = None,
+) -> str:
+    """Issue a fixed-expiry identity JWT only after its server session is committed."""
+    from jose import jwt
+
+    from deeptutor.access.account import Unauthenticated, resolve_user
+    from deeptutor.multi_user.application_sessions import (
+        InactiveSourceSession,
+        active_session,
+        register_session,
+        revoke_session,
+    )
+    from deeptutor.multi_user.device_credentials import validate_device_token
+    from deeptutor.multi_user.identity import get_session_generation
+
+    key = _session_signing_key()
+    resolve_user(user_id)
+    generation = get_session_generation(user_id)
+    if source_session_digest is not None:
+        source = active_session(source_session_digest)
+        if source is None or source.user_id != user_id or source.session_generation != generation:
+            raise InactiveSourceSession("Source session is no longer active")
+        device_credential_id = source.device_credential_id
+        device_session_nonce = ""
+        device_session_nonce_hash = source.device_session_nonce_hash
+    nonce_hash = (
+        hashlib.sha256(device_session_nonce.encode()).hexdigest()
+        if device_session_nonce
+        else device_session_nonce_hash
+    )
+    if device_credential_id or nonce_hash:
+        if not device_credential_id or not validate_device_token(
+            user_id, device_credential_id, session_nonce_hash=nonce_hash
+        ):
+            raise Unauthenticated("Device session is no longer active")
+    now = int(time.time())
+    expires_at = now + session_ttl_seconds()
+    if latest_expiry is not None:
+        expires_at = min(expires_at, latest_expiry)
+    claims = {
+        "sub": user_id,
+        "iss": SESSION_ISSUER,
+        "aud": SESSION_AUDIENCE,
+        "iat": now,
+        "exp": expires_at,
+        "jti": secrets.token_urlsafe(32),
     }
-    return jwt.encode(payload, AUTH_SECRET, algorithm=_ALGORITHM)
+    token = jwt.encode(claims, key, algorithm=_ALGORITHM)
+    register_session(
+        token,
+        user_id=user_id,
+        created_at=now,
+        expires_at=claims["exp"],
+        device_credential_id=device_credential_id,
+        device_session_nonce_hash=nonce_hash,
+        session_generation=generation,
+        source_session_digest=source_session_digest,
+        encrypted_id_token=encrypted_id_token,
+        renews_source=renews_source,
+    )
+    # A concurrent disable must not leave a usable token after its revoke pass.
+    try:
+        resolve_user(user_id)
+        if get_session_generation(user_id) != generation:
+            raise Unauthenticated("Account sessions were revoked during issuance")
+    except Unauthenticated:
+        revoke_session(token)
+        raise
+    return token
+
+
+def renew_session(token: str) -> str | None:
+    """A successor for a session past half its life, or None to keep using this one.
+
+    The old token stays valid until its own expiry, so requests and streams that
+    already carry it are not cut off.
+    """
+    from deeptutor.access.account import Unauthenticated
+    from deeptutor.core.errors import AccessError
+    from deeptutor.multi_user.application_sessions import (
+        InactiveSourceSession,
+        RecentlyRenewed,
+        active_session,
+        login_started_at,
+        token_digest,
+    )
+
+    digest = token_digest(token)
+    try:
+        session = active_session(digest)
+        now = int(time.time())
+        if (
+            session is None
+            or 2 * (session.expires_at - now) >= session.expires_at - session.created_at
+        ):
+            return None
+        started_at = login_started_at(digest)
+        if started_at is None:
+            return None
+        latest_expiry = started_at + MAX_LOGIN_SECONDS
+        if min(now + session_ttl_seconds(), latest_expiry) <= session.expires_at:
+            return None
+        return issue_session(
+            session.user_id,
+            source_session_digest=digest,
+            renews_source=True,
+            latest_expiry=latest_expiry,
+        )
+    except (InactiveSourceSession, RecentlyRenewed, Unauthenticated):
+        return None
+    except (AccessError, sqlite3.Error, OSError, RuntimeError, ValueError) as exc:
+        # The request itself was authorized; it is answered and a later one tries again.
+        logger.warning("Could not renew an application session: %s", type(exc).__name__)
+        return None
 
 
 def decode_token(token: str) -> TokenPayload | None:
-    """
-    Validate a token and return a TokenPayload, or None if invalid.
-
-    - PocketBase mode: calls PocketBase's auth-refresh endpoint (cached in
-      memory for 60 s, so only the first request per token per minute makes
-      a network call). No static JWT secret required.
-    - Standard mode: local in-memory jwt.decode() using AUTH_SECRET — zero
-      network calls, same as before.
-    """
-    if not token:
-        return None
-
-    if POCKETBASE_ENABLED:
-        from deeptutor.services.pocketbase_client import validate_pb_token
-
-        payload = validate_pb_token(token)
-        if payload is None:
-            return None
-        return TokenPayload(
-            username=payload["username"],
-            role=payload.get("role", "user"),
-            user_id=str(payload.get("id") or payload.get("uid") or payload.get("user_id") or ""),
-        )
-
-    # Standard JWT + bcrypt mode
+    """Validate identity JWT, active session state, then the current enabled account."""
     from jose import JWTError, jwt
 
-    if not AUTH_SECRET:
-        return None
+    from deeptutor.access.account import Unauthenticated, resolve_user
+    from deeptutor.multi_user.application_sessions import active_session, token_digest
+    from deeptutor.multi_user.identity import get_session_generation
 
+    if not token:
+        return None
     try:
-        payload = jwt.decode(token, AUTH_SECRET, algorithms=[_ALGORITHM])
-        username = payload.get("sub")
-        if not username:
+        payload = jwt.decode(
+            token,
+            _session_signing_key(),
+            algorithms=[_ALGORITHM],
+            issuer=SESSION_ISSUER,
+            audience=SESSION_AUDIENCE,
+        )
+        if set(payload) != _SESSION_CLAIMS:
             return None
-        user_id = str(payload.get("uid") or "")
-        if not user_id:
-            record = _load_users().get(str(username)) or {}
-            user_id = str(record.get("id") or "")
-        device_credential_id = str(payload.get("dcid") or "")
-        device_session_nonce = str(payload.get("dcs") or "")
-        if device_credential_id:
+        if any(not isinstance(payload[k], str) or not payload[k] for k in ("sub", "jti")):
+            return None
+        if any(type(payload[k]) is not int for k in ("iat", "exp")):
+            return None
+        now = int(time.time())
+        if payload["iat"] > now or payload["exp"] <= now or payload["exp"] <= payload["iat"]:
+            return None
+        user_id = payload["sub"]
+        session = active_session(token_digest(token))
+        if (
+            session is None
+            or session.user_id != user_id
+            or session.created_at != payload["iat"]
+            or session.expires_at != payload["exp"]
+        ):
+            return None
+        user = resolve_user(user_id)
+        if session.session_generation != get_session_generation(user_id):
+            return None
+        if session.device_credential_id:
             from deeptutor.multi_user.device_credentials import validate_device_token
 
             if not validate_device_token(
                 user_id,
-                device_credential_id,
-                device_session_nonce,
+                session.device_credential_id,
+                session_nonce_hash=session.device_session_nonce_hash,
             ):
                 return None
         return TokenPayload(
-            username=username,
-            role=payload.get("role", "user"),
+            username=user.username,
+            role=user.role,
             user_id=user_id,
-            device_credential_id=device_credential_id,
-            device_session_nonce=device_session_nonce,
+            device_credential_id=session.device_credential_id,
+            device_session_nonce_hash=session.device_session_nonce_hash,
         )
-    except JWTError:
-        return None
-
-
-# ---------------------------------------------------------------------------
-# PocketBase auth helpers
-# ---------------------------------------------------------------------------
-
-
-def authenticate_pb(username: str, password: str) -> tuple[TokenPayload, str] | None:
-    """
-    Authenticate against PocketBase and return (TokenPayload, raw_pb_token).
-
-    Only called when POCKETBASE_ENABLED=True.
-    Returns None on failure.
-    The raw token is the PocketBase JWT string to be stored in the cookie.
-
-    PocketBase requires an email address; plain usernames are mapped to
-    <username>@deeptutor.local to match the email used at registration.
-    """
-    try:
-        from deeptutor.services.pocketbase_client import get_pb_client
-
-        pb = get_pb_client()
-        result = pb.collection("users").auth_with_password(username, password)
-        token: str = result.token
-        record = result.record
-        username = (
-            getattr(record, "email", None)
-            or getattr(record, "name", None)
-            or getattr(record, "id", "unknown")
-        )
-        # PocketBase has no built-in "role" field by default; treat all as "user".
-        # Admins authenticated via PocketBase admin panel use a separate endpoint.
-        role = getattr(record, "role", "user") or "user"
-        user_id = str(getattr(record, "id", "") or "")
-        return TokenPayload(username=str(username), role=str(role), user_id=user_id), token
-    except Exception as exc:
-        logger.warning(f"PocketBase authentication failed: {exc}")
-        return None
-
-
-def register_pb(username: str, email: str, password: str) -> dict | None:
-    """
-    Create a new user in PocketBase.
-
-    Returns the created user record dict or None on failure.
-    """
-    try:
-        from deeptutor.services.pocketbase_client import get_pb_client
-
-        pb = get_pb_client()
-        record = pb.collection("users").create(
-            {
-                "username": username,
-                "email": email,
-                "password": password,
-                "passwordConfirm": password,
-            }
-        )
-        return {"id": record.id, "username": username, "email": email}
-    except Exception as exc:
-        logger.warning(f"PocketBase registration failed: {exc}")
+    except (JWTError, Unauthenticated, RuntimeError, OSError, ValueError, TypeError):
         return None
 
 
 # ---------------------------------------------------------------------------
 # Main auth entry point
 # ---------------------------------------------------------------------------
-
-
-def authenticate(username: str, password: str) -> TokenPayload | None:
-    """
-    Validate credentials. Returns a TokenPayload on success, None on failure.
-
-    When auth is disabled, always returns a dummy admin payload so that
-    callers don't need to special-case the disabled state.
-    """
-    if not AUTH_ENABLED:
-        return TokenPayload(username=username or "local", role="admin", user_id="local-admin")
-
-    users = _load_users()
-    if not users:
-        logger.warning(
-            "No users configured — login will always fail. "
-            "Navigate to /register to create your first account."
-        )
-        return None
-
-    record = users.get(username)
-    if not record:
-        return None
-
-    hashed = record.get("hash", "") if isinstance(record, dict) else record
-    if not verify_password(password, hashed):
-        return None
-
-    role = record.get("role", "user") if isinstance(record, dict) else "user"
-    user_id = str(record.get("id") or "") if isinstance(record, dict) else ""
-    return TokenPayload(username=username, role=role, user_id=user_id)
-
-
-def authenticate_device(pairing_code: str, pin: str) -> TokenPayload | None:
-    """Exchange a learner device credential for the account's normal JWT identity."""
-
-    if not AUTH_ENABLED or POCKETBASE_ENABLED:
-        return None
-    from deeptutor.multi_user.device_credentials import begin_device_session
-
-    session = begin_device_session(pairing_code, pin)
-    if session is None:
-        return None
-    _view, username, role, user_id, session_nonce = session
-    return TokenPayload(
-        username=username,
-        role=role,
-        user_id=user_id,
-        device_credential_id=str(_view["id"]),
-        device_session_nonce=session_nonce,
-    )

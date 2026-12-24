@@ -1,8 +1,10 @@
+# Modified by the Gradus project, 2026.
 """Generated behavior slice of the unified turn runtime."""
 
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Callable
 import contextlib
 from contextvars import Token
@@ -10,6 +12,7 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
+from deeptutor.services.public_errors import error_text
 from deeptutor.services.session.artifact_attachments import (
     artifact_attachments,
     fill_preview_text,
@@ -20,7 +23,6 @@ from deeptutor.services.session.provider_response_state import (
 )
 from deeptutor.services.session.workspace_preferences import (
     WORKSPACE_MODE_MASTERY,
-    WORKSPACE_MODE_READING,
 )
 from deeptutor.services.workspace.activity import workspace_writer
 
@@ -30,20 +32,11 @@ from .._turn_runtime_shared import (
     _clip_text,
     _count_branch_user_turns,
     _extract_followup_question_context,
-    _extract_memory_references,
     _extract_side_chat_context,
     _format_followup_question_context,
     _format_side_chat_context,
-    _mastery_action_context,
+    _mastery_loop_managed,
     _mastery_path_id,
-    _partner_group_references,
-    _reading_action_context,
-    _reading_material_id,
-    _reading_material_revision,
-    _reading_references,
-    _reading_viewport,
-    _reading_viewport_image_attachments,
-    _reading_workspace_id,
     _repair_chinese_emphasis_for_persistence,
     _request_snapshot_metadata,
     _resolve_side_chat_context,
@@ -51,7 +44,6 @@ from .._turn_runtime_shared import (
     _resolve_turn_outcome,
     _should_capture_assistant_content,
     _stamp_content_offset,
-    _topic_material_manifest,
     _TurnExecution,
     _workspace_mode,
 )
@@ -59,14 +51,47 @@ from ..quote_attachments import is_quote, quote_block, read_quotes, with_quotes
 from .inbox import TurnInbox
 
 if TYPE_CHECKING:
+    from deeptutor.learning.turn_hooks import CardTurnOutcome
     from deeptutor.runtime.coordination import RuntimeCoordinator
     from deeptutor.services.llm.config import LLMConfig
     from deeptutor.services.session.protocol import SessionStoreProtocol
 
 logger = logging.getLogger(__name__)
 
+#: A teaching turn waits this long for the files it brings, never for those of earlier turns.
+#: The tutor says which files are still being read.
+TEACHING_PARSE_WAIT_S = 5.0
+
+
+def _card_inputs(answer: Any, skip: Any):
+    """Project untrusted card payloads onto the academic card value contract."""
+    from deeptutor.learning.turn_hooks import CardAnswer, CardSkip
+
+    answer_value = None
+    skip_value = None
+    if isinstance(answer, dict) and answer.get("question_id"):
+        answer_value = CardAnswer(
+            question_id=str(answer["question_id"]),
+            text=str(answer.get("text") or ""),
+            answers=answer.get("answers") if isinstance(answer.get("answers"), dict) else None,
+        )
+    if isinstance(skip, dict) and skip.get("question_id"):
+        skip_value = CardSkip(question_id=str(skip["question_id"]))
+    return answer_value, skip_value
+
+
+def _mastery_mode_after_turn(context: Any) -> str:
+    """The announced mode may be pending while an outline-only turn finishes."""
+    metadata = context.metadata
+    return str(
+        metadata.get("pending_mastery_session_mode") or metadata.get("mastery_session_mode") or ""
+    )
+
 
 class TurnExecutor:
+    #: The persisted assistant-metadata key carrying a learning turn's focus facts.
+    FOCUS_METADATA_KEY = "tm_turn_focus"
+
     if TYPE_CHECKING:
         store: SessionStoreProtocol
         coordinator: RuntimeCoordinator | None
@@ -84,21 +109,14 @@ class TurnExecutor:
             event: StreamEvent,
         ) -> dict[str, Any]: ...
 
-        async def _grade_submitted_card_answer(
+        async def _grade_or_skip(
             self,
             execution: _TurnExecution,
             *,
             path_id: str,
             answer: dict[str, Any],
-        ) -> dict[str, Any] | None: ...
-
-        async def _skip_card_question(
-            self,
-            execution: _TurnExecution,
-            *,
-            path_id: str,
             skip: dict[str, Any],
-        ) -> dict[str, Any] | None: ...
+        ) -> CardTurnOutcome: ...
 
         async def _publish_mastery_path_change(
             self,
@@ -120,6 +138,13 @@ class TurnExecutor:
 
         async def _flush_buffered_events(self, execution: _TurnExecution) -> None: ...
 
+        async def _publish_course_closing(self, execution: _TurnExecution) -> None: ...
+
+        @staticmethod
+        async def _finish_course_turn(
+            turn_id: str, *, status: str = "", message_id: Any = None
+        ) -> None: ...
+
         async def _transition_execution(
             self,
             execution: _TurnExecution,
@@ -130,6 +155,8 @@ class TurnExecutor:
             retryable: bool = False,
         ) -> bool: ...
 
+        async def _release_turn_lease(self, execution: _TurnExecution) -> None: ...
+
         async def _maybe_generate_session_title(
             self,
             *,
@@ -139,13 +166,81 @@ class TurnExecutor:
         ) -> None: ...
 
     @workspace_writer
+    async def _read_new_files(
+        self, session_id: str, records: list[dict[str, Any]], new_ids: set[str]
+    ) -> None:
+        """Queue the parse of the new documents and name those the built-in extractor reads.
+
+        A file whose turn stopped before this step counts as new.
+        """
+        from deeptutor.services.config.runtime_settings import get_chat_attachment_limits
+        from deeptutor.services.rag import attachment_parse_status
+        from deeptutor.services.session.attachments import (
+            attachment_is_image,
+            queue_attachment_parse,
+            resolve_attachment_original,
+        )
+
+        limits = get_chat_attachment_limits()
+        for record in records:
+            filename, mime_type = record["filename"], record["mime_type"]
+            if not record["id"] or is_quote(record) or record["type"] == "image":
+                continue
+            if record["id"] not in new_ids and await asyncio.to_thread(
+                attachment_parse_status, session_id, record["id"]
+            ):
+                continue
+            path = resolve_attachment_original(session_id, record["id"], filename)
+            try:
+                if path is None:
+                    raise FileNotFoundError("the original is gone")
+                size = (await asyncio.to_thread(path.stat)).st_size
+            except OSError as exc:
+                logger.warning("attachment %s could not be read: %s", record["id"], exc)
+                continue
+            if not attachment_is_image(filename, mime_type):
+                await queue_attachment_parse(session_id, record["id"], filename, mime_type, path)
+            if size <= limits.max_file_bytes:
+                record["path"] = str(path)
+
     async def _run_turn(self, execution: _TurnExecution) -> None:
         payload = execution.payload
         session_id = execution.session_id
         capability_name = execution.capability
         workspace_mode = _workspace_mode(payload.get("workspace_mode"), capability=capability_name)
-        mastery_lease_managed = bool(payload.get("mastery_path_lease_managed"))
+        mastery_loop_managed = _mastery_loop_managed(workspace_mode, capability_name)
         turn_id = execution.turn_id
+        # A tm_mastery turn carries its course block and owns a course turn record.
+        course_block = payload.get("_tm_course")
+        course_turn_status = ""
+        course_message_id: Any = None
+        # What this turn saved, for the DONE of any ending. ``None`` is unsaved.
+        new_user_message_id: int | str | None = None
+        assistant_message_id: int | str | None = None
+        branch_parent_explicit = False
+        branch_parent_id: int | None = None
+
+        def _persisted_ids() -> dict[str, Any]:
+            """Saved row ids for DONE, so the page can swap its optimistic ones in place."""
+            # An edit commits its question at admission, before this task runs.
+            sent = new_user_message_id or execution.branch_user_message_id
+            question = sent
+            if question is None and payload.get("regenerate"):
+                question = payload.get("regenerated_from_message_id")
+            ids = {
+                key: value
+                for key, value in (
+                    ("user_message_id", question),
+                    ("assistant_message_id", assistant_message_id),
+                )
+                if value
+            }
+            if sent and branch_parent_explicit:
+                # ``None`` is a real answer here: the message is a root. A page
+                # that expected another parent reloads the turns it missed.
+                ids["parent_message_id"] = branch_parent_id
+            return ids
+
         attachments = []
         attachment_records = []
         assistant_events: list[dict[str, Any]] = []
@@ -235,18 +330,8 @@ class TurnExecutor:
             )
         )
         try:
-            # A queued turn may start after a learner's material grant changes.
-            # Recheck before prompt construction and reading-tool execution.
-            material_id = _reading_material_id(payload.get("reading_material_id"))
-            if material_id:
-                from deeptutor.multi_user.learning_access import assert_learning_material
-
-                assert_learning_material(material_id)
             from deeptutor.agents.notebook import NotebookAnalysisAgent
             from deeptutor.core.context import Attachment, TurnRuntimeContext, UnifiedContext
-            from deeptutor.core.source_context import SourceContext
-            from deeptutor.modules.catalog import require_module
-            from deeptutor.services.learning_journal import get_learning_journal_store
             from deeptutor.services.model_selection.runtime import (
                 activate_llm_selection,
             )
@@ -270,15 +355,14 @@ class TurnExecutor:
             persist_user_message = bool(payload.get("persist_user_message", True))
             is_regenerate = bool(payload.get("regenerate", False))
             raw_user_content = str(payload.get("content", "") or "")
-            # Edit-branching tip: when the FE includes ``parent_message_id``
-            # (even as ``null``), the new user message attaches at that
-            # exact parent — creating a sibling of any existing children
-            # and forcing LLM context to come from that parent's ancestor
-            # chain only. When the key is absent (legacy callers), the
-            # store auto-appends to the latest message in the session.
+            # When the payload holds ``parent_message_id`` (even as ``null``),
+            # the new user message attaches at that exact parent and the LLM
+            # context comes from its ancestor chain only. Admission already
+            # resolved it: an edit's own parent, or the newest message below
+            # the one an ordinary send named. When the key is absent, the store
+            # auto-appends to the latest message in the session.
             branch_parent_explicit = "parent_message_id" in payload
             branch_parent_raw = payload.get("parent_message_id")
-            branch_parent_id: int | None
             if branch_parent_explicit:
                 try:
                     branch_parent_id = (
@@ -289,51 +373,22 @@ class TurnExecutor:
                     branch_parent_explicit = False
             else:
                 branch_parent_id = None
-            notebook_references = payload.get("notebook_references", []) or []
             history_references = payload.get("history_references", []) or []
-            partner_group_references = _partner_group_references(
-                payload.get("partner_group_references")
-            )
             question_notebook_references = payload.get("question_notebook_references", []) or []
-            book_context_result = SourceContext()
-            if payload.get("book_references"):
-                require_module("books")
-                from deeptutor.book.context import build_book_context
-
-                book_context_result = build_book_context(payload["book_references"])
-            if notebook_references:
-                require_module("notebook")
-                from deeptutor.services.notebook import get_notebook_manager
-
-            book_references = book_context_result.references
-            reading_references = _reading_references(payload.get("reading_references"))
-            memory_references = _extract_memory_references(payload)
-            notebook_context = ""
+            book_references = []
             history_context = ""
             question_bank_context = ""
-            book_context = book_context_result.text
 
-            import base64 as _b64
             import uuid as _uuid
 
+            from deeptutor.services.session.attachments import (
+                attachment_is_image,
+                resolve_attachment_original,
+            )
             from deeptutor.services.storage import get_attachment_store
 
-            for item in payload.get("attachments", []):
-                record = {
-                    "type": item.get("type", "file"),
-                    "url": item.get("url", ""),
-                    "base64": item.get("base64", ""),
-                    "filename": item.get("filename", ""),
-                    "mime_type": item.get("mime_type", ""),
-                    "id": item.get("id", "") or _uuid.uuid4().hex[:12],
-                }
-                attachment_records.append(record)
-
-            # Persist original bytes to the attachment store before extraction
-            # so the frontend preview drawer can fetch the file later. The
-            # extractor will clear base64 on documents to keep DB rows lean,
-            # but the URL we record here outlives that pruning. Upload errors
-            # are non-fatal — extraction still runs from the in-memory base64.
+            # Admission has put every file into the conversation.
+            attachment_records = [dict(item) for item in payload.get("attachments") or []]
             attachment_store = get_attachment_store()
             materialize_session = getattr(attachment_store, "materialize_session", None)
             if callable(materialize_session):
@@ -341,64 +396,42 @@ class TurnExecutor:
                     await materialize_session(session_id)
                 except OSError as exc:
                     logger.warning("could not move previous attachments into workspace: %s", exc)
-            for record in attachment_records:
-                if record.get("url"):
-                    continue  # already hosted (e.g. legacy URL)
-                b64 = record.get("base64") or ""
-                if not b64:
-                    continue
-                try:
-                    raw_bytes = _b64.b64decode(b64, validate=False)
-                except Exception as exc:
-                    logger.warning(
-                        "skipping attachment upload for %r: invalid base64 (%s)",
-                        record.get("filename"),
-                        exc,
-                    )
-                    continue
-                try:
-                    record["url"] = await attachment_store.put(
-                        session_id=session_id,
-                        attachment_id=record["id"],
-                        filename=record.get("filename", "") or "file",
-                        data=raw_bytes,
-                        mime_type=record.get("mime_type", "") or "",
-                    )
-                except Exception as exc:
-                    logger.warning(
-                        "attachment store rejected %r: %s",
-                        record.get("filename"),
-                        exc,
-                    )
+            await self._read_new_files(
+                session_id, attachment_records, set(payload.get("_new_attachment_ids") or ())
+            )
 
-            from deeptutor.utils.document_extractor import extract_documents_from_records
+            from deeptutor.utils.document_extractor import extract_chat_documents
 
             # Keep the built-in extractor as a graceful fallback, then replace
-            # every PDF's result with the configured parser output. Running the
-            # configured parser regardless of a native text layer is what lets
-            # OCR/layout engines see scanned pages and figures.
+            # each PDF's result with the configured parser output. OCR/layout
+            # engines still see scanned pages and figures even with native text.
             # A quote is text the learner pointed at, not a document: read it
             # back as-is and keep it out of extraction.
             quotes = read_quotes(attachment_records)
             quote_records = [r for r in attachment_records if is_quote(r)]
-            document_texts, attachment_records = extract_documents_from_records(
-                [r for r in attachment_records if not is_quote(r)]
+            document_texts, attachment_records = await extract_chat_documents(
+                [r for r in attachment_records if not is_quote(r)],
+                # A tm_mastery turn skips the configured parser, which
+                # is the only reader of the retained native Markdown.
+                retain_native_pdf_markdown=False,
             )
             attachment_records = quote_records + attachment_records
             pdf_records = [
                 record
                 for record in attachment_records
-                if str(record.get("filename") or "").lower().endswith(".pdf")
+                if record.get("type") != "image" and not is_quote(record)
             ]
             pdf_names = {
                 str(record.get("id") or ""): str(record.get("filename") or "PDF attachment")
                 for record in pdf_records
             }
-            from deeptutor.services.session.attachment_parsing import parse_chat_pdf_attachments
+            from deeptutor.services.rag import parse_attachment_records
 
             loop = asyncio.get_running_loop()
 
-            def _attachment_progress(attachment_id: str, phase: str, message: str) -> None:
+            def _attachment_progress(
+                attachment_id: str, phase: str, message: str, metadata: dict | None = None
+            ) -> None:
                 loop.call_soon_threadsafe(
                     lambda: asyncio.create_task(
                         self._publish_live_event(
@@ -412,6 +445,7 @@ class TurnExecutor:
                                     "attachment_id": attachment_id,
                                     "filename": pdf_names.get(attachment_id, "PDF attachment"),
                                     "phase": phase,
+                                    **(metadata or {}),
                                 },
                             ),
                         )
@@ -421,36 +455,39 @@ class TurnExecutor:
             for record in pdf_records:
                 _attachment_progress(
                     str(record.get("id") or ""),
-                    "received",
-                    "PDF uploaded to DeepTutor",
+                    "pending",
+                    "",
                 )
 
-            attachment_records, document_texts = await parse_chat_pdf_attachments(
+            teaching = capability_name == "tm_mastery"
+            # The message whose branch this turn continues. 0 is a first question, which has nothing
+            # before it; a caller that names no parent continues the newest message.
+            earlier_leaf_id: int | str
+            if is_regenerate and payload.get("regenerated_from_message_id") is not None:
+                earlier_leaf_id = payload["regenerated_from_message_id"]
+            elif branch_parent_explicit:
+                earlier_leaf_id = branch_parent_id or 0
+            else:
+                last_message = await self.store.get_last_message(session_id)
+                earlier_leaf_id = last_message["id"] if last_message else 0
+            earlier_ids: set[str] | None = None
+            if not teaching:
+                from deeptutor.services.session.source_inventory import earlier_file_ids
+
+                earlier_ids = await earlier_file_ids(self.store, session_id, earlier_leaf_id)
+            attachment_records, document_texts = await parse_attachment_records(
                 attachment_records,
                 attachment_store=attachment_store,
                 session_id=session_id,
                 document_texts=document_texts,
+                attachment_is_image=attachment_is_image,
+                resolve_attachment_original=resolve_attachment_original,
                 on_progress=_attachment_progress,
+                wait_timeout_s=TEACHING_PARSE_WAIT_S if teaching else None,
+                # Earlier files are still checked once: a handout turn's tutor only searches them.
+                wait_for_earlier=not teaching,
+                earlier_ids=earlier_ids,
             )
-
-            # Immersive reading: the page the user is currently looking at
-            # rides along as image attachments, so a vision model sees what
-            # the question is about. A drawn page (vector diagram — common in
-            # slide-exported PDFs) leads with a full-page render, since its
-            # figures only exist as vectors and the embedded rasters alone
-            # would be meaningless fragments; the page's embedded figures
-            # follow. Total stays within READING_VIEWPORT_MAX_IMAGES (the
-            # render takes one slot). Keyed on the resolved workspace mode —
-            # the web composer sends capability "chat" with workspace_mode
-            # "immersive_reading", and the mode resolver falls back to the
-            # capability name for direct callers, so both shapes land here.
-            if workspace_mode == "immersive_reading":
-                attachment_records.extend(
-                    _reading_viewport_image_attachments(
-                        _reading_material_id(payload.get("reading_material_id")),
-                        _reading_viewport(payload.get("reading_viewport")),
-                    )
-                )
 
             # Embedded images harvested out of office documents during
             # extraction arrive with base64 and no URL — host them too so
@@ -460,7 +497,7 @@ class TurnExecutor:
                 if record.get("url") or not record.get("base64"):
                     continue
                 try:
-                    raw_bytes = _b64.b64decode(record["base64"], validate=False)
+                    raw_bytes = base64.b64decode(record["base64"], validate=False)
                 except Exception as exc:
                     logger.warning(
                         "skipping embedded-image upload for %r: invalid base64 (%s)",
@@ -514,7 +551,8 @@ class TurnExecutor:
             # Text attachments are not repeated here — the source inventory's
             # historical walk already serves them. A side chat is deliberately
             # isolated from its own conversation's context.
-            if not side_chat_context:
+            # A tm_mastery turn opts out: it sends the branch's files by reference.
+            if not side_chat_context and capability_name != "tm_mastery":
                 from deeptutor.services.session.source_inventory import (
                     collect_prior_image_attachments,
                 )
@@ -522,7 +560,7 @@ class TurnExecutor:
                 prior_images = await collect_prior_image_attachments(
                     self.store,
                     session_id=session_id,
-                    leaf_message_id=branch_parent_id,
+                    leaf_message_id=earlier_leaf_id,
                     exclude_urls={
                         str(r.get("url") or "") for r in attachment_records if r.get("url")
                     },
@@ -550,12 +588,21 @@ class TurnExecutor:
             # history and is inserted exactly once. Selection tutoring is
             # intentionally different: its source passage remains a per-turn
             # sidebar context and must not be copied into chat history.
-            if followup_question_context:
-                existing_messages = await self.store.get_messages_for_context(
-                    session_id, leaf_message_id=branch_parent_id
+            history_leaf_id = earlier_leaf_id
+            if not earlier_leaf_id:
+                # Every version of the first question follows the same saved context.
+                history_leaf_id = next(
+                    (
+                        message["id"]
+                        for message in await self.store.get_messages(session_id)
+                        if message.get("role") == "system"
+                        and message.get("parent_message_id") is None
+                        and not (message.get("metadata") or {}).get("notice")
+                    ),
+                    0,
                 )
-                if not existing_messages:
-                    await self.store.add_message(
+                if followup_question_context and not history_leaf_id:
+                    history_leaf_id = await self.store.add_message(
                         session_id=session_id,
                         role="system",
                         content=_format_followup_question_context(
@@ -563,6 +610,7 @@ class TurnExecutor:
                             language=str(payload.get("language", "en") or "en"),
                         ),
                         capability=capability_name or "chat",
+                        parent_message_id=None,
                     )
 
             llm_config, llm_scope_token = activate_llm_selection(payload.get("llm_selection"))
@@ -577,55 +625,58 @@ class TurnExecutor:
                     return
                 await self._publish_live_event(execution, event)
 
+            history_budget = {}
+            if workspace_mode == WORKSPACE_MODE_MASTERY:
+                from deeptutor.services.llm.context_window import resolve_effective_context_window
+                from deeptutor.services.session.ports import HistoryBudget
+
+                binding = getattr(llm_config, "binding", None)
+                history_budget["budget"] = HistoryBudget(
+                    resolve_effective_context_window(
+                        context_window=getattr(llm_config, "context_window", None),
+                        model=str(getattr(llm_config, "model", "") or ""),
+                        max_tokens=getattr(llm_config, "max_tokens", None),
+                    ),
+                    getattr(llm_config, "max_tokens", 4096),
+                    {"provider": binding, "model": llm_config.model}
+                    if isinstance(binding, str)
+                    else None,
+                )
+            else:
+                history_budget["llm_config"] = llm_config
+            if is_regenerate and payload.get("regenerated_from_message_id") is not None:
+                # The saved question is this turn's message, so the history ends before it.
+                branch = await self.store.get_messages_for_context(
+                    session_id, leaf_message_id=int(payload["regenerated_from_message_id"])
+                )
+                history_leaf_id = branch[-2]["id"] if len(branch) > 1 else 0
             history_result = await builder.build(
                 session_id=session_id,
-                llm_config=llm_config,
+                **history_budget,
                 language=payload.get("language", "en"),
                 on_event=_emit_context_event,
-                leaf_message_id=branch_parent_id,
+                leaf_message_id=history_leaf_id,
             )
-            memory_context = ""
-            if memory_references:
-                require_module("memory")
-                from deeptutor.services.memory import get_memory_store
-
-                memory_context = get_memory_store().read_l3_concat()
-
-            # One snapshot per turn; selected-text tutoring stays independent
-            # of an unrelated mission from earlier conversations (#1407).
-            learning_journal_context = ""
-            if not side_chat_context:
-                try:
-                    learning_journal_context = get_learning_journal_store().injection_markdown()
-                except (OSError, ValueError):
-                    logger.exception("Unable to read the learning journal; preserving its file")
-
             # Persona: at most one behaviour preset per turn, eagerly
             # injected (a persona must shape the voice from the first
             # token). Resolution: the user's own workspace first, then
             # admin-authored presets for every role (personas carry no
             # privileged workflow, so no grant gate applies).
-            from deeptutor.multi_user.context import get_current_user
-            from deeptutor.services.persona import (
-                get_persona_service,
-                load_visible_for_context,
-            )
+            from deeptutor.access.account import get_current_user
 
             current_user = get_current_user()
-            learner_profile_prompt = ""
-            if not current_user.is_admin:
-                from deeptutor.multi_user.identity import get_user_by_id
-                from deeptutor.multi_user.learner_profile import prompt_block
-
-                account = get_user_by_id(current_user.id)
-                if account and str(account[1].get("preset") or "standard") == "learner":
-                    learner_profile_prompt = prompt_block(account[1].get("learner_profile"))
+            # An empty request means "the user's default voice": the persona
+            # page's 设为默认 stores one per user. A stale slug (deleted
+            # persona) resolves to no context below and the turn proceeds.
             requested_persona = str(payload.get("persona") or "").strip()
-            persona_context = (
-                load_visible_for_context(
-                    requested_persona,
-                    workspace=get_persona_service(),
+            if not requested_persona:
+                from deeptutor.services.settings.persona_default import (
+                    persona_default_settings,
                 )
+
+                requested_persona = persona_default_settings.default_persona()
+            persona_context = (
+                self._composition_providers.persona_context(requested_persona)
                 if requested_persona
                 else ""
             )
@@ -633,7 +684,7 @@ class TurnExecutor:
 
             from deeptutor.services.skill.runtime import skill_manifest
 
-            skills_manifest = skill_manifest()
+            skills_manifest = await asyncio.to_thread(skill_manifest)
 
             # Chat capability uses the lightweight manifest + read_source
             # affordance (no upstream LLM call, no wholesale-dump into the
@@ -651,50 +702,28 @@ class TurnExecutor:
                     render_manifest,
                 )
 
-                resolved_notebook_records = (
-                    get_notebook_manager().get_records_by_references(notebook_references)
-                    if notebook_references
-                    else []
-                )
                 # Current turn ordinal = (#user messages on this branch's
                 # ancestor chain) + 1. ``_count_branch_user_turns`` walks
                 # the same lineage the inventory builder uses, so we agree
                 # on what "turn N" means for the historical labels.
                 current_turn_ordinal = (
-                    await _count_branch_user_turns(self.store, session_id, branch_parent_id) + 1
+                    await _count_branch_user_turns(self.store, session_id, earlier_leaf_id) + 1
                 )
                 inventory = await build_inventory(
                     self.store,
                     session_id=session_id,
-                    leaf_message_id=branch_parent_id,
+                    leaf_message_id=earlier_leaf_id,
                     current_turn_ordinal=current_turn_ordinal,
                     fresh_attachment_records=attachment_records,
-                    fresh_notebook_records=resolved_notebook_records,
-                    fresh_book_context_text=book_context,
+                    fresh_book_context_text="",
                     fresh_book_references=book_references,
                     fresh_history_session_ids=history_references,
                     fresh_question_entry_ids=question_notebook_references,
-                    fresh_partner_group_references=partner_group_references,
-                    fresh_reading_references=reading_references,
                     language=str(payload.get("language", "en") or "en"),
                 )
                 source_manifest_text, source_index = render_manifest(inventory)
                 effective_user_message = with_quotes(raw_user_content, quotes)
             else:
-                if notebook_references:
-                    referenced_records = get_notebook_manager().get_records_by_references(
-                        notebook_references
-                    )
-                    if referenced_records:
-                        analysis_agent = NotebookAnalysisAgent(
-                            language=str(payload.get("language", "en") or "en")
-                        )
-                        notebook_context = await analysis_agent.analyze(
-                            user_question=raw_user_content,
-                            records=referenced_records,
-                            emit=_emit_context_event,
-                        )
-
                 if history_references:
                     from deeptutor.services.session.source_inventory import (
                         serialize_referenced_transcript,
@@ -724,6 +753,10 @@ class TurnExecutor:
                         history_summary = str(
                             history_session.get("compressed_summary", "") or ""
                         ).strip()
+                        summarized_to = str(history_session.get("summary_up_to_msg_id") or "")
+                        if summarized_to not in {str(row["id"]) for row in history_messages}:
+                            # It may describe a version of the conversation that was replaced.
+                            history_summary = ""
                         if not history_summary:
                             history_summary = _clip_text(
                                 " ".join(
@@ -789,12 +822,9 @@ class TurnExecutor:
                 context_parts: list[str] = []
                 if quotes:
                     context_parts.append(quote_block(quotes))
-                if document_texts:
+                # Extracted attachment text never enters the tm student message.
+                if document_texts and capability_name != "tm_mastery":
                     context_parts.append("[Attached Documents]\n" + "\n\n".join(document_texts))
-                if book_context:
-                    context_parts.append(f"[Book Context]\n{book_context}")
-                if notebook_context:
-                    context_parts.append(f"[Notebook Context]\n{notebook_context}")
                 if history_context:
                     context_parts.append(f"[History Context]\n{history_context}")
                 if question_bank_context:
@@ -817,7 +847,7 @@ class TurnExecutor:
             # index (``mastery_topic_source_index``) that only
             # ``MasteryLoopCapability`` wires to ``read_source``, so the manifest
             # (rendered into ``context.source_manifest`` below) is the only thing
-            # every turn pays for; reading a material is the tutor's own call.
+            # every turn pays for; source lookup is the tutor's own call.
             #
             # Guarded on an empty chat-path index so materials the learner
             # attached to *this turn* (which took the chat path above) always win.
@@ -825,9 +855,15 @@ class TurnExecutor:
             if workspace_mode == WORKSPACE_MODE_MASTERY and not source_index:
                 topic_path_id = _mastery_path_id(payload.get("mastery_path_id"))
                 if topic_path_id:
-                    source_manifest_text, mastery_topic_source_index = await asyncio.to_thread(
-                        _topic_material_manifest, topic_path_id
+                    from deeptutor.services.session.turn_change_lifecycle import (
+                        compose_turn_changes,
                     )
+
+                    materials = await compose_turn_changes(self.store).hooks.topic_manifest(
+                        topic_path_id
+                    )
+                    source_manifest_text = materials.manifest
+                    mastery_topic_source_index = dict(materials.source_index)
 
             # A card answer rides in on this turn's message, because posing a
             # question ends its turn. Rule on it before the tutor starts: the
@@ -836,60 +872,42 @@ class TurnExecutor:
             mastery_card_grade: dict[str, Any] | None = None
             mastery_card_skip: dict[str, Any] | None = None
             if workspace_mode == WORKSPACE_MODE_MASTERY:
-                mastery_card_grade = await self._grade_submitted_card_answer(
-                    execution,
-                    path_id=_mastery_path_id(payload.get("mastery_path_id")),
-                    answer=payload.get("mastery_answer") or {},
+                from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
+
+                answer_value, skip_value = _card_inputs(
+                    payload.get("mastery_answer"), payload.get("mastery_skip")
                 )
-                # And its counterpart: a question the learner declined instead
-                # of answering. Dropped here for the same reason a card answer
-                # is graded here — the path must already be clear of it when
-                # the tutor reads its first mastery_status.
-                mastery_card_skip = await self._skip_card_question(
-                    execution,
+                outcome = await compose_turn_changes(self.store).hooks.grade_or_skip(
+                    session_id=session_id,
+                    turn_id=turn_id,
                     path_id=_mastery_path_id(payload.get("mastery_path_id")),
-                    skip=payload.get("mastery_skip") or {},
+                    answer=answer_value,
+                    skip=skip_value,
+                    course_block=course_block,
+                    superseded_turn_id=execution.superseded_turn_id,
+                    abandoned_refs=execution.abandoned_refs,
                 )
+                for event in outcome.events:
+                    await self._publish_live_event(execution, event)
+                mastery_card_grade, mastery_card_skip = outcome.grade, outcome.skip
 
             # Agentic actions receive workspace behavior through loop
-            # capabilities and tools. Standalone pipelines (Quiz, Research,
-            # Visualize) cannot call those hooks, so give them a bounded,
+            # capabilities and tools. Standalone pipelines (Quiz, Research)
+            # cannot call those hooks, so give them a bounded,
             # explicit snapshot of the same workspace instead.
             if not is_chat_capability and capability_name not in {
-                "ask_questions",
-                "deep_solve",
-                "immersive_reading",
                 "mastery_path",
+                "tm_mastery",
             }:
                 workspace_context = ""
-                if workspace_mode == WORKSPACE_MODE_READING:
-                    workspace_context = await asyncio.to_thread(
-                        _reading_action_context,
-                        _reading_material_id(payload.get("reading_material_id")),
-                        _reading_viewport(payload.get("reading_viewport")),
-                        raw_user_content,
-                    )
-                elif workspace_mode == WORKSPACE_MODE_MASTERY:
-                    workspace_context = await asyncio.to_thread(
-                        _mastery_action_context,
+                if workspace_mode == WORKSPACE_MODE_MASTERY:
+                    from deeptutor.learning.turn_hooks import TopicManifest
+
+                    workspace_context = await compose_turn_changes(
+                        self.store
+                    ).hooks.topic_action_context(
                         _mastery_path_id(payload.get("mastery_path_id")),
-                        source_manifest_text,
-                        mastery_topic_source_index,
-                    )
-                # Audio overview reads the page itself and takes the message as
-                # its topic, so the page must not be folded into the message.
-                elif payload.get("note_document_id") and capability_name != "audio_overview":
-                    from deeptutor.modules.catalog import require_module
-
-                    require_module("co-writer")
-                    from deeptutor.capabilities.notes.capability import note_action_context
-
-                    workspace_context = await asyncio.to_thread(
-                        note_action_context,
-                        str(payload.get("note_document_id")),
-                        payload.get("note_generation") or {},
-                        session_id=session_id,
-                        language=str(payload.get("language", "en") or "en"),
+                        materials=TopicManifest(source_manifest_text, mastery_topic_source_index),
                     )
                 if workspace_context:
                     effective_user_message = (
@@ -900,53 +918,54 @@ class TurnExecutor:
             conversation_history = list(history_result.conversation_history)
             conversation_context_text = history_result.context_text
 
-            # SQLite returns integer rowids; PocketBase returns its string
-            # record ids. Both are opaque to this layer — they only flow into
-            # ``parent_message_id`` chaining and the DONE reconcile metadata.
-            new_user_message_id: int | str | None = None
             if persist_user_message:
+                message_metadata = {
+                    **_request_snapshot_metadata(
+                        payload=payload,
+                        content=raw_user_content,
+                        capability=capability_name,
+                        config=request_config,
+                        attachments=persisted_attachment_records,
+                        history_references=history_references,
+                        question_notebook_references=question_notebook_references,
+                        book_references=book_references,
+                        persona=active_persona,
+                        llm_selection=payload.get("llm_selection"),
+                    ),
+                    "turn_id": turn_id,
+                }
                 # Pass parent explicitly only when the FE pinned it (covers
                 # both branched edits with a positive id and root edits
                 # with explicit null). Otherwise let the store auto-append.
                 parent_kwargs: dict[str, Any] = (
                     {"parent_message_id": branch_parent_id} if branch_parent_explicit else {}
                 )
-                new_user_message_id = await self.store.add_message(
-                    session_id=session_id,
-                    role="user",
-                    content=raw_user_content,
-                    capability=capability_name,
-                    attachments=persisted_attachment_records,
-                    metadata={
-                        **_request_snapshot_metadata(
-                            payload=payload,
-                            content=raw_user_content,
-                            capability=capability_name,
-                            config=request_config,
-                            attachments=persisted_attachment_records,
-                            notebook_references=notebook_references,
-                            history_references=history_references,
-                            partner_group_references=partner_group_references,
-                            question_notebook_references=question_notebook_references,
-                            book_references=book_references,
-                            reading_references=reading_references,
-                            persona=active_persona,
-                            memory_references=memory_references,
-                            llm_selection=payload.get("llm_selection"),
-                        ),
-                        # A recovered worker_lost turn may never have an
-                        # assistant row. Keep its exact user-row association.
-                        "turn_id": turn_id,
-                    },
-                    **parent_kwargs,
-                )
+                if execution.branch_user_message_id is not None:
+                    new_user_message_id = execution.branch_user_message_id
+                    await asyncio.to_thread(
+                        self.store.complete_branch_message,
+                        session_id,
+                        new_user_message_id,
+                        turn_id,
+                        attachments=persisted_attachment_records,
+                        metadata=message_metadata,
+                    )
+                else:
+                    new_user_message_id = await self.store.add_message(
+                        session_id=session_id,
+                        role="user",
+                        content=raw_user_content,
+                        capability=capability_name,
+                        attachments=persisted_attachment_records,
+                        metadata=message_metadata,
+                        **parent_kwargs,
+                    )
 
             if not side_chat_context:
-                from deeptutor.services.task_board import get_task_board_store
                 from deeptutor.services.workspace.context import current_workspace_id
 
                 task_context = await asyncio.to_thread(
-                    get_task_board_store(migrate_legacy=False).context_text,
+                    self._composition_providers.task_context,
                     current_workspace_id(),
                     session_id,
                 )
@@ -957,16 +976,13 @@ class TurnExecutor:
                 user_message=effective_user_message,
                 conversation_history=conversation_history,
                 enabled_tools=payload.get("tools"),
-                # A side chat stays isolated from global memory and every
-                # other auto-mounted built-in.
+                # A side chat stays isolated from every other auto-mounted built-in.
                 allowed_builtin_tools=[] if side_chat_context else None,
                 active_capability=payload.get("capability"),
                 knowledge_bases=payload.get("knowledge_bases", []),
                 attachments=attachments,
                 config_overrides=request_config,
                 language=payload.get("language", "en"),
-                memory_context=memory_context,
-                learning_journal_context=learning_journal_context,
                 persona_context=persona_context,
                 sidebar_context=sidebar_system_context,
                 skills_manifest=skills_manifest,
@@ -978,8 +994,6 @@ class TurnExecutor:
                     wait_for_user_reply=_wait_for_user_reply,
                     drain_user_inputs=inbox.drain,
                     subagent_consult_budget=payload.get("subagent_consult_budget"),
-                    consult_partner_id=payload.get("consult_partner_id"),
-                    partner_discussion_group_id=payload.get("partner_discussion_group_id"),
                     answer_by=payload.get("answer_by"),
                     workspace=get_content_workspace_service().create_runtime_context(
                         capability=capability_name,
@@ -994,17 +1008,12 @@ class TurnExecutor:
                     "conversation_context_text": conversation_context_text,
                     "history_token_count": history_result.token_count,
                     "history_budget": history_result.budget,
-                    "reply_language_fixed": bool(payload.get("_reply_language_fixed")),
                     "turn_id": turn_id,
                     "question_followup_context": followup_question_context or {},
                     "side_chat_context": side_chat_context or {},
-                    "notebook_references": notebook_references,
                     "history_references": history_references,
-                    "partner_group_references": partner_group_references,
                     "question_notebook_references": question_notebook_references,
                     "book_references": book_references,
-                    "reading_references": reading_references,
-                    "learner_profile_prompt": learner_profile_prompt,
                     "mastery_path_id": _mastery_path_id(payload.get("mastery_path_id")),
                     "mastery_mode": workspace_mode == WORKSPACE_MODE_MASTERY,
                     # What this conversation is doing. It picks the tutor's
@@ -1021,31 +1030,33 @@ class TurnExecutor:
                     # graded or not: "A" is an answer, not something to search.
                     "mastery_card_answered": workspace_mode == WORKSPACE_MODE_MASTERY
                     and bool(payload.get("mastery_answer")),
-                    "mastery_path_lease_managed": mastery_lease_managed,
-                    # Immersive reading: the open material activates the reading
-                    # capability and binds its tools; the viewport tells the
-                    # model where the user is actually looking.
-                    "note_document_id": payload.get("note_document_id"),
-                    "note_generation": payload.get("note_generation") or {},
+                    # Course identity v1 and the regenerated turn.
+                    **({"course": dict(course_block)} if isinstance(course_block, dict) else {}),
+                    # The learner's own words, against which a learner_quote must be verbatim
+                    # (the user_message above may carry book or quote context).
+                    **(
+                        {
+                            "learner_message": raw_user_content,
+                            # The abandoned edit branch, re-applied when the turn's events are written.
+                            "tm_abandoned_refs": (
+                                {
+                                    "turn_ids": list(execution.abandoned_refs.turn_ids),
+                                    "message_ids": list(execution.abandoned_refs.message_ids),
+                                }
+                                if execution.abandoned_refs
+                                else {}
+                            ),
+                        }
+                        if isinstance(course_block, dict)
+                        else {}
+                    ),
+                    "superseded_turn_id": (execution.superseded_turn_id),
                     # What this conversation is authoring, for the creator
                     # loop extension (deeptutor.capabilities.creator). Empty
                     # string, like every other turn-kind flag here, means
                     # "not active" rather than absent.
                     "create_target": payload.get("create_target") or "",
-                    "reading_material_id": _reading_material_id(payload.get("reading_material_id")),
-                    "reading_material_revision": _reading_material_revision(
-                        payload.get("reading_material_revision")
-                    ),
-                    "reading_workspace_id": _reading_workspace_id(
-                        payload.get("reading_workspace_id")
-                    ),
-                    "immersive_reading_mode": workspace_mode == WORKSPACE_MODE_READING,
-                    "reading_viewport": _reading_viewport(payload.get("reading_viewport")),
-                    "book_context": book_context,
-                    "book_context_warnings": book_context_result.warnings,
-                    "memory_references": memory_references,
                     "question_bank_context": question_bank_context,
-                    "memory_context": memory_context,
                     "active_persona": active_persona,
                     "llm_selection": payload.get("llm_selection") or {},
                     "llm_model": str(getattr(llm_config, "model", "") or ""),
@@ -1069,7 +1080,6 @@ class TurnExecutor:
                     },
                 },
             )
-
             pending_done_event: StreamEvent | None = None
             async for event in self.turn_engine.execute(context):
                 if event.type == StreamEventType.SESSION:
@@ -1106,6 +1116,10 @@ class TurnExecutor:
                 context.runtime.provider_response_state
             )
             assistant_provider_metadata = {
+                # Which turn produced this answer, so a regenerate or delete finds its cards.
+                "turn_id": turn_id,
+                # The row still names tm_mastery, so a retry starts with teaching again.
+                **({"answered_by": "academic"} if context.runtime.academic_request else {}),
                 **(
                     {"provider_response_state": provider_response_state}
                     if provider_response_state
@@ -1114,7 +1128,15 @@ class TurnExecutor:
                 **(
                     {"model_turn": context.runtime.model_turn} if context.runtime.model_turn else {}
                 ),
-            } or None
+                # The turn's focus facts (kp, relation, navigation) for the session summary.
+                **(
+                    {self.FOCUS_METADATA_KEY: context.metadata[self.FOCUS_METADATA_KEY]}
+                    if capability_name == "tm_mastery"
+                    and isinstance(context.metadata, dict)
+                    and isinstance(context.metadata.get(self.FOCUS_METADATA_KEY), dict)
+                    else {}
+                ),
+            }
             if side_chat_context:
                 # Persist the identity beside the prompt so a future backfill
                 # does not have to parse localized instructions. The preference
@@ -1139,7 +1161,7 @@ class TurnExecutor:
                 capability_name=capability_name,
                 started_on=_mastery_path_id(payload.get("mastery_path_id")),
                 ended_on=str(context.metadata.get("mastery_path_id") or ""),
-                mastery_mode=mastery_lease_managed,
+                mastery_mode=mastery_loop_managed,
             )
             # …and it may have changed what the conversation is *doing*
             # (``mastery_mode``). Same reason as the path above: the stored
@@ -1147,8 +1169,11 @@ class TurnExecutor:
             await self._publish_mastery_mode_change(
                 execution,
                 started_in=str(payload.get("mastery_session_mode") or ""),
-                ended_in=str(context.metadata.get("mastery_session_mode") or ""),
+                ended_in=_mastery_mode_after_turn(context),
             )
+            if isinstance(course_block, dict):
+                # After the content, before done (shift proposal, late name suggestion).
+                await self._publish_course_closing(execution)
 
             # Office binaries the browser cannot render need their text pulled
             # out now, while the files are still on disk, or their preview card
@@ -1192,10 +1217,8 @@ class TurnExecutor:
                     metadata=assistant_provider_metadata,
                 )
             elif is_regenerate and payload.get("regenerated_from_message_id") is not None:
-                # Regenerate reuses the saved user row. PocketBase ids are
-                # strings, so they cannot travel through the SQLite-only
-                # parent_message_id request field, but the assistant still
-                # needs an explicit link to hide an older failed attempt.
+                # Regenerate reuses the saved user row; keep its explicit
+                # link to hide an older failed attempt.
                 assistant_message_id = await self.store.add_message(
                     session_id=session_id,
                     role="assistant",
@@ -1217,6 +1240,7 @@ class TurnExecutor:
                     metadata=assistant_provider_metadata,
                 )
             await self.store.link_turn_message(turn_id, assistant_message_id)
+            course_message_id = assistant_message_id
             turn_status, turn_error = _resolve_turn_outcome(
                 assistant_events,
                 pending_done_event,
@@ -1237,56 +1261,7 @@ class TurnExecutor:
                 pending_done_event.metadata["error_code"] = failure_code
             if retryable:
                 pending_done_event.metadata["retryable"] = True
-            # Attach the persisted row ids so the frontend can reconcile its
-            # optimistic (negative) message ids with a targeted in-place swap
-            # instead of refetching and re-rendering the whole session.
-            accepted_user_message_id = new_user_message_id
-            if accepted_user_message_id is None and is_regenerate:
-                accepted_user_message_id = payload.get("regenerated_from_message_id")
-            persisted_ids = {
-                key: value
-                for key, value in (
-                    ("user_message_id", accepted_user_message_id),
-                    ("assistant_message_id", assistant_message_id),
-                )
-                if value
-            }
-            if persisted_ids:
-                pending_done_event.metadata = {**pending_done_event.metadata, **persisted_ids}
-            # A learning block's "Generate" ran a pipeline that cannot propose
-            # edits itself; file its result on that block before DONE, so the
-            # page finds the review as soon as it hears the turn ended.
-            note_generation = payload.get("note_generation") or {}
-            if (
-                turn_status == "completed"
-                and capability_name != "chat"
-                and note_generation.get("block_id")
-                and payload.get("note_document_id")
-            ):
-                from deeptutor.modules.catalog import require_module
-
-                require_module("co-writer")
-                from deeptutor.capabilities.notes.generation import propose_generated_block
-
-                zh = str(payload.get("language", "en") or "en").startswith("zh")
-                try:
-                    await asyncio.to_thread(
-                        propose_generated_block,
-                        note_document_id=str(payload.get("note_document_id")),
-                        generation=note_generation,
-                        events=assistant_events,
-                        response=assistant_content,
-                        turn_id=turn_id,
-                        explanation=(
-                            "为这个块生成的内容，替换前请先确认。"
-                            if zh
-                            else "Generated for this block. Review before replacing."
-                        ),
-                    )
-                except Exception:
-                    logger.warning(
-                        "Filing the generated note block failed for turn %s", turn_id, exc_info=True
-                    )
+            pending_done_event.metadata = {**pending_done_event.metadata, **_persisted_ids()}
             # Commit all non-terminal events and the terminal row before DONE
             # becomes visible. The DONE envelope itself is then appended and
             # synchronously flushed, so a reconnect can never observe a
@@ -1302,6 +1277,11 @@ class TurnExecutor:
             if not transitioned:
                 execution.lease_lost = True
                 raise asyncio.CancelledError
+            if turn_status in {"failed", "cancelled"}:
+                course_turn_status = turn_status
+            # The terminal row is durable, so release admission before DONE
+            # lets a client immediately submit its next turn.
+            await self._release_turn_lease(execution)
             await self._publish_live_event(execution, pending_done_event)
             stream_done_sent = True
             await self._flush_buffered_events(execution)
@@ -1339,6 +1319,9 @@ class TurnExecutor:
             # targeted in-place swap is unreachable).
             await self._flush_buffered_events(execution)
         except asyncio.CancelledError:
+            if not stream_done_sent:
+                # A turn whose DONE already went out keeps its terminal status.
+                course_turn_status = "cancelled"
             if execution.lease_lost:
                 # The owner can no longer prove it holds the fencing token.
                 # Do not publish or persist anything else; leader recovery
@@ -1387,8 +1370,18 @@ class TurnExecutor:
                             capability=capability_name,
                             events=[],
                             attachments=generated_attachments or None,
+                            **(
+                                {"parent_message_id": question}
+                                if (question := _persisted_ids().get("user_message_id"))
+                                else {}
+                            ),
                             metadata=(
                                 {
+                                    **(
+                                        {"answered_by": "academic"}
+                                        if context and context.runtime.academic_request
+                                        else {}
+                                    ),
                                     **(
                                         {"provider_response_state": provider_response_state}
                                         if provider_response_state
@@ -1418,6 +1411,7 @@ class TurnExecutor:
                     retryable=retryable,
                 )
             if not stream_done_sent and transitioned:
+                await self._release_turn_lease(execution)
                 await self._publish_live_event(
                     execution,
                     StreamEvent(
@@ -1427,6 +1421,7 @@ class TurnExecutor:
                             "status": terminal_status,
                             "error_code": failure_code,
                             "retryable": retryable,
+                            **_persisted_ids(),
                         },
                     ),
                 )
@@ -1435,15 +1430,19 @@ class TurnExecutor:
                     await self._flush_buffered_events(execution)
             raise
         except Exception as exc:
+            if not course_turn_status:
+                course_turn_status = "failed"
             failure_code = str(getattr(exc, "error_code", "") or "")
             retryable_attr = getattr(exc, "retryable", None)
             retryable = retryable_attr if isinstance(retryable_attr, bool) else False
             resolved_failure_code = failure_code or "internal_error"
             resolved_retryable = retryable if failure_code else True
+            shown_error = error_text(exc, language=str(payload.get("language", "en") or "en"))
             if stream_done_sent:
                 logger.error(
-                    "Post-stream persistence for turn %s failed: %s",
+                    "Post-stream persistence for turn %s failed, shown as %r: %s",
                     turn_id,
+                    shown_error,
                     exc,
                     exc_info=True,
                 )
@@ -1456,18 +1455,20 @@ class TurnExecutor:
                     await self._transition_execution(
                         execution,
                         "failed",
-                        str(exc),
+                        shown_error,
                         failure_code=resolved_failure_code,
                         retryable=resolved_retryable,
                     )
             else:
-                logger.error("Turn %s failed: %s", turn_id, exc, exc_info=True)
+                logger.error(
+                    "Turn %s failed, shown as %r: %s", turn_id, shown_error, exc, exc_info=True
+                )
                 await self._publish_live_event(
                     execution,
                     StreamEvent(
                         type=StreamEventType.ERROR,
                         source=capability_name,
-                        content=str(exc),
+                        content=shown_error,
                         metadata={
                             "turn_terminal": True,
                             "status": "failed",
@@ -1476,6 +1477,14 @@ class TurnExecutor:
                         },
                     ),
                 )
+                await self._transition_execution(
+                    execution,
+                    "failed",
+                    shown_error,
+                    failure_code=resolved_failure_code,
+                    retryable=resolved_retryable,
+                )
+                await self._release_turn_lease(execution)
                 await self._publish_live_event(
                     execution,
                     StreamEvent(
@@ -1485,18 +1494,12 @@ class TurnExecutor:
                             "status": "failed",
                             "error_code": resolved_failure_code,
                             "retryable": resolved_retryable,
+                            **_persisted_ids(),
                         },
                     ),
                 )
                 with contextlib.suppress(Exception):
                     await self._flush_buffered_events(execution)
-                await self._transition_execution(
-                    execution,
-                    "failed",
-                    str(exc),
-                    failure_code=resolved_failure_code,
-                    retryable=resolved_retryable,
-                )
         finally:
             if usage_token is not None:
                 current_usage.reset(usage_token)
@@ -1512,16 +1515,12 @@ class TurnExecutor:
             # accumulating on a dead turn.
             self._reply_queues.pop(turn_id, None)
             self._inboxes.pop(turn_id, None)
-            if bool(payload.get("mastery_path_lease_managed")):
-                from deeptutor.learning.storage import LearningStore
-
-                # By turn, not by the path the turn started on: mastery_switch
-                # can move a turn onto a different path mid-flight, and freeing
-                # the original id would release someone else's lease while
-                # leaking the one this turn actually holds.
-                with contextlib.suppress(Exception):
+            if isinstance(course_block, dict):
+                with contextlib.suppress(asyncio.CancelledError, Exception):
                     await asyncio.shield(
-                        asyncio.to_thread(LearningStore().release_leases_for_turn, turn_id)
+                        self._finish_course_turn(
+                            turn_id, status=course_turn_status, message_id=course_message_id
+                        )
                     )
             async with self._lock:
                 current = self._executions.get(turn_id)
@@ -1530,18 +1529,7 @@ class TurnExecutor:
                         with contextlib.suppress(asyncio.QueueFull):
                             subscriber.queue.put_nowait(None)
                     self._executions.pop(turn_id, None)
-            coordination_task = execution.coordination_task
-            if (
-                coordination_task is not None
-                and coordination_task is not asyncio.current_task()
-                and not coordination_task.done()
-            ):
-                coordination_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await coordination_task
-            if execution.lease is not None and self.coordinator is not None:
-                with contextlib.suppress(Exception):
-                    await self.coordinator.release_turn(execution.lease)
+            await self._release_turn_lease(execution)
             # Release turn-owned references here and let Python's generational
             # GC manage ordinary chat allocations. A full gc.collect() in a
             # worker thread still holds the GIL and delays this turn's DONE

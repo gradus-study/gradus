@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Who may drive the Codex OAuth lifecycle (issue #781).
 
 These five endpoints act on the *caller's own* credentials — the store, the
@@ -21,7 +22,7 @@ import pytest
 
 from deeptutor.api.routers import settings as settings_router
 from deeptutor.multi_user.models import CurrentUser, UserScope
-from deeptutor.services.partners.scope import PARTNER_USER_PREFIX
+from tests.account_fixtures import persist_account
 
 CODEX_ROUTES = [
     ("post", "/api/settings/providers/openai-codex/oauth/start"),
@@ -68,12 +69,12 @@ class _Service:
 
 
 def _user(uid: str, *, role: str, root) -> CurrentUser:
-    return CurrentUser(
+    return persist_account(CurrentUser(
         id=uid,
         username=uid,
         role=role,
         scope=UserScope(kind="user", user_id=uid, root=root),
-    )
+    ))
 
 
 @pytest.fixture
@@ -118,29 +119,3 @@ def test_an_ordinary_user_sets_their_own_codex_reasoning_effort(
 
     assert response.status_code == 200
     assert service.calls == [f"reasoning:{model}:{reasoning_effort}"]
-
-
-@pytest.mark.parametrize(("method", "path"), CODEX_ROUTES)
-def test_a_partner_is_refused(client, tmp_path, method, path) -> None:
-    """A partner inherits its owner's login at call time; letting it in here
-    would let it sign that person out."""
-    test_client, service, current = client
-    current["user"] = _user(f"{PARTNER_USER_PREFIX}ada", role="user", root=tmp_path / "partner-ada")
-
-    response = getattr(test_client, method)(path)
-
-    assert response.status_code == 403
-    assert service.calls == []
-
-
-def test_a_partner_cannot_change_their_owners_reasoning_effort(client, tmp_path) -> None:
-    test_client, service, current = client
-    current["user"] = _user(f"{PARTNER_USER_PREFIX}ada", role="user", root=tmp_path / "partner-ada")
-
-    response = test_client.post(
-        "/api/settings/providers/openai-codex/models/reasoning-effort",
-        json={"model": "gpt-5.6-sol", "reasoning_effort": "high"},
-    )
-
-    assert response.status_code == 403
-    assert service.calls == []

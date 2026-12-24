@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """MCP OAuth: where the grant lives, and who is allowed to complete one.
 
 A refresh token here authorises *a person's* account on a third-party service, so
@@ -18,7 +19,7 @@ from deeptutor.services.mcp import oauth
 
 
 @pytest.fixture(autouse=True)
-def roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_user) -> Path:
     from deeptutor.multi_user import paths
 
     admin_root = (tmp_path / "data").resolve()
@@ -27,6 +28,8 @@ def roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(paths, "SYSTEM_ROOT", admin_root / "system")
     monkeypatch.setattr(paths, "_path_services", {})
     admin_root.mkdir(parents=True, exist_ok=True)
+    make_user("u_ada")
+    make_user("u_bob")
     return admin_root
 
 
@@ -269,4 +272,5 @@ def test_the_client_registration_declares_exactly_one_redirect(monkeypatch) -> N
         f"https://x.example{oauth.CALLBACK_PATH}"
     ]
     assert "refresh_token" in metadata.grant_types, "without it every session needs re-consent"
-    assert metadata.client_name == "DeepTutor"
+    assert metadata.client_name == "Gradus"
+    assert metadata.client_uri is None, "optional, and there is no public page to name"

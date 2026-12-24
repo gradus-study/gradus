@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Router-level tests for the self-service profile/avatar endpoints.
 
 These mount the real auth router on a throwaway FastAPI app with
@@ -29,14 +30,14 @@ def profile_client(mu_isolated_root, monkeypatch):
     Returns ``(client, users)`` where ``users`` maps username → stored record.
     Valid bearer tokens: ``admin-token`` (alice), ``user-token`` (bob), and
     ``ghost-token`` (a valid JWT whose user is absent from the local store,
-    mirroring PocketBase-backed identities).
+    exercising missing local accounts).
     """
     import deeptutor.api.routers.auth as auth_router
     from deeptutor.multi_user.identity import save_user
     from deeptutor.services.auth import TokenPayload
 
     alice = save_user("alice", "$2b$12$placeholder", role="admin")
-    bob = save_user("bob", "$2b$12$placeholder", role="user", preset="learner")
+    bob = save_user("bob", "$2b$12$placeholder", role="user")
     standard = save_user("sam", "$2b$12$placeholder", role="user")
 
     tokens = {
@@ -45,7 +46,6 @@ def profile_client(mu_isolated_root, monkeypatch):
         "standard-token": TokenPayload(username="sam", role="user", user_id=standard["id"]),
         "ghost-token": TokenPayload(username="ghost", role="user", user_id="u_ghost"),
     }
-    monkeypatch.setattr(auth_router, "AUTH_ENABLED", True)
     monkeypatch.setattr(auth_router, "decode_token", lambda token: tokens.get(token))
 
     app = FastAPI()
@@ -76,14 +76,10 @@ def test_get_profile_returns_own_record(profile_client):
     assert body["avatar"] == ""
 
 
-def test_get_profile_falls_back_to_token_claims(profile_client):
-    """Identities without a local record (PocketBase mode) still render."""
+def test_get_profile_denies_unknown_token_identity(profile_client):
     client, _ = profile_client
     response = client.get("/api/auth/profile", headers=_auth("ghost-token"))
-    assert response.status_code == 200
-    body = response.json()
-    assert body["username"] == "ghost"
-    assert body["id"] == "u_ghost"
+    assert response.status_code == 401
 
 
 def test_put_profile_sets_marker_on_own_record_only(profile_client):
@@ -101,61 +97,84 @@ def test_put_profile_sets_marker_on_own_record_only(profile_client):
     assert users["alice"]["avatar"] == ""
 
 
-def test_learner_profile_endpoints_are_self_service(profile_client):
+def test_about_me_endpoints_are_self_service(profile_client):
     from deeptutor.multi_user.identity import load_users
 
     client, _ = profile_client
-    url = "/api/auth/profile/learner-profile"
+    url = "/api/auth/profile/about_me"
+    empty = {"address": "", "free_text": ""}
 
     assert client.get(url).status_code == 401
-    assert client.get(url, headers=_auth("user-token")).json() == {"learner_profile": None}
-    assert client.get(url, headers=_auth("admin-token")).status_code == 403
-    assert client.get(url, headers=_auth("standard-token")).status_code == 403
-    assert client.get(url, headers=_auth("ghost-token")).status_code == 404
+    assert client.put(url, json=empty).status_code == 401
+    assert client.get(url, headers=_auth("user-token")).json() == empty
+    assert client.get(url, headers=_auth("admin-token")).json() == empty
+    assert client.get(url, headers=_auth("standard-token")).json() == empty
+    assert client.get(url, headers=_auth("ghost-token")).status_code == 401
 
     response = client.put(
         url,
         headers=_auth("user-token"),
-        json={"age": 9, "grade_level": "  primary_4  ", "language": "zh-CN"},
+        json={"address": "小林", "free_text": "  我学数学。\n喜欢先看定义。  "},
     )
     assert response.status_code == 200
-    assert response.json() == {
-        "learner_profile": {
-            "schema_version": 1,
-            "age": 9,
-            "grade_level": "primary_4",
-            "language": "zh-CN",
-        }
-    }
+    assert response.json() == {"address": "小林", "free_text": "  我学数学。\n喜欢先看定义。  "}
     assert client.get(url, headers=_auth("user-token")).json() == response.json()
-    assert load_users()["bob"]["learner_profile"]["grade_level"] == "primary_4"
-    assert load_users()["alice"]["learner_profile"] is None
+    users = load_users()
+    assert users["bob"]["about_me"] == response.json()
+    assert users["alice"].get("about_me") is None
+    assert users["sam"].get("about_me") is None
 
-    cleared = client.put(url, headers=_auth("user-token"), json={})
+    cleared = client.put(url, headers=_auth("user-token"), json=empty)
     assert cleared.status_code == 200
-    assert cleared.json() == {"learner_profile": None}
+    assert cleared.json() == empty
 
-    invalid = client.put(url, headers=_auth("user-token"), json={"grade_level": " "})
+    invalid = client.put(
+        url, headers=_auth("user-token"), json={"address": " padded", "free_text": ""}
+    )
     assert invalid.status_code == 422
 
 
-def test_admin_learner_profile_endpoints_are_scoped_to_ordinary_users(profile_client):
+def test_about_me_has_no_admin_write_route_or_retired_routes(profile_client):
     client, _ = profile_client
-    url = "/api/auth/users/bob/learner-profile"
+    for url in (
+        "/api/auth/users/bob/about_me",
+        "/api/auth/users/bob/learner-profile",
+        "/api/auth/profile/learner-profile",
+    ):
+        assert client.get(url, headers=_auth("admin-token")).status_code == 404
+        assert client.put(url, headers=_auth("admin-token"), json={}).status_code == 404
 
-    assert client.get(url, headers=_auth("user-token")).status_code == 403
-    assert client.get(url, headers=_auth("admin-token")).json() == {"learner_profile": None}
 
-    response = client.put(
-        url, headers=_auth("admin-token"), json={"age": 10, "explanation_style": "concrete"}
-    )
+@pytest.mark.parametrize(
+    "value",
+    [
+        {},
+        {"address": "only one field"},
+        {"address": "", "free_text": None},
+        {"address": "", "free_text": "", "user_id": "alice"},
+        {"address": "a\nb", "free_text": ""},
+        {"address": "x" * 41, "free_text": ""},
+        {"address": "", "free_text": "x" * 2001},
+    ],
+)
+def test_about_me_rejects_invalid_replacements(profile_client, value):
+    client, _ = profile_client
+    response = client.put("/api/auth/profile/about_me", headers=_auth("user-token"), json=value)
+    assert response.status_code == 422
+    assert client.get("/api/auth/profile/about_me", headers=_auth("user-token")).json() == {
+        "address": "",
+        "free_text": "",
+    }
+
+
+def test_about_me_logs_only_lengths(profile_client, mu_isolated_root):
+    client, _ = profile_client
+    value = {"address": "SYNTHETIC-PRIVATE-NAME", "free_text": "SYNTHETIC-PRIVATE-TEXT"}
+    response = client.put("/api/auth/profile/about_me", headers=_auth("user-token"), json=value)
     assert response.status_code == 200
-    assert response.json()["learner_profile"]["age"] == 10
-    assert client.get(url, headers=_auth("admin-token")).json() == response.json()
-
-    admin_url = "/api/auth/users/alice/learner-profile"
-    assert client.get(admin_url, headers=_auth("admin-token")).status_code == 404
-    assert client.put(admin_url, headers=_auth("admin-token"), json={"age": 10}).status_code == 404
+    audit = (mu_isolated_root / "data/system/audit/usage.jsonl").read_text()
+    assert "address_length" in audit and "free_text_length" in audit
+    assert value["address"] not in audit and value["free_text"] not in audit
 
 
 def test_put_profile_rejects_img_and_malformed_markers(profile_client):
@@ -219,19 +238,6 @@ def test_upload_avatar_enforces_size_cap(profile_client):
         files={"file": ("big.png", oversized, "image/png")},
     )
     assert response.status_code == 413
-
-
-def test_upload_avatar_disabled_in_pocketbase_mode(profile_client, monkeypatch):
-    import deeptutor.api.routers.auth as auth_router
-
-    client, _ = profile_client
-    monkeypatch.setattr(auth_router, "POCKETBASE_ENABLED", True)
-    response = client.put(
-        "/api/auth/profile/avatar",
-        headers=_auth("user-token"),
-        files={"file": ("photo.png", PNG_BYTES, "image/png")},
-    )
-    assert response.status_code == 400
 
 
 def test_delete_avatar_removes_file_and_resets_marker(profile_client):

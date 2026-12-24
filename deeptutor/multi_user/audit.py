@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Audit log for resource access and admin actions in the multi-user layer."""
 
 from __future__ import annotations
@@ -6,8 +7,9 @@ from datetime import datetime, timezone
 import json
 from typing import Any
 
+from deeptutor.access.account import get_current_user
+
 from . import paths
-from .context import get_current_user
 
 # Keep the legacy module-level hook for callers and tests that redirect the
 # audit root directly; path resolution remains dynamic per call.
@@ -81,28 +83,6 @@ def log_admin_action(
     }
     if target_user_id:
         payload["target_user_id"] = target_user_id
-    if summary:
-        payload["summary"] = summary
-    _write(payload)
-
-
-def log_guardian_action(
-    action: str,
-    guardian_user_id: str,
-    learner_user_id: str,
-    summary: dict[str, Any] | None = None,
-) -> None:
-    """Record an action performed through an explicit guardian relationship."""
-    user = get_current_user()
-    payload: dict[str, Any] = {
-        "time": datetime.now(timezone.utc).isoformat(),
-        "actor_id": user.id,
-        "actor_username": user.username,
-        "actor_role": user.role,
-        "action": action,
-        "guardian_user_id": guardian_user_id,
-        "learner_user_id": learner_user_id,
-    }
     if summary:
         payload["summary"] = summary
     _write(payload)

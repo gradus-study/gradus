@@ -1,9 +1,10 @@
-"""Revocable device credentials for local learner accounts."""
+# Modified by the Gradus project, 2026.
+"""Revocable device credentials for local user accounts."""
 
 from __future__ import annotations
 
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import json
 import secrets
@@ -158,8 +159,6 @@ def _active_account(user_id: str) -> tuple[str, dict[str, Any]] | None:
     username, record = account
     if str(record.get("role") or "user") == "admin" or bool(record.get("disabled")):
         return None
-    if str(record.get("preset") or "standard") != "learner":
-        return None
     return username, record
 
 
@@ -205,57 +204,7 @@ def _charge_previous_lease(record: dict[str, Any], now: datetime) -> None:
     )
 
 
-def issue_device_credential(
-    *,
-    user_id: str,
-    device_name: str,
-    expires_at: datetime,
-    daily_limit_minutes: int,
-    now: datetime | None = None,
-) -> tuple[dict[str, Any], str, str]:
-    """Create a credential and return its public view, code, and one-time PIN."""
 
-    current = now or utc_now()
-    if _active_account(user_id) is None:
-        raise ValueError("Device credentials require an active learner account.")
-    if expires_at <= current:
-        raise ValueError("Device credential expiry must be in the future.")
-    if expires_at - current > timedelta(days=365):
-        raise ValueError("Device credential expiry cannot exceed 365 days.")
-    if not (MIN_DAILY_LIMIT_MINUTES <= daily_limit_minutes <= MAX_DAILY_LIMIT_MINUTES):
-        raise ValueError("Daily limit must be between 5 and 1440 minutes.")
-    device = device_name.strip() or "Device"
-    if len(device) > 80:
-        raise ValueError("Device name cannot exceed 80 characters.")
-
-    from deeptutor.services.auth import hash_password
-
-    pairing_code = f"dc_{secrets.token_urlsafe(24)}"
-    pin = f"{secrets.randbelow(1_000_000):06d}"
-    record = {
-        "id": f"dc_{uuid4().hex}",
-        "user_id": user_id,
-        "device_name": device,
-        "pairing_code_hash": _hash_pairing_code(pairing_code),
-        "pin_hash": hash_password(pin),
-        "created_at": _iso(current),
-        "expires_at": _iso(expires_at),
-        "daily_limit_minutes": daily_limit_minutes,
-        "last_login_at": "",
-        "last_heartbeat_at": "",
-        "usage_day": "",
-        "used_seconds": 0,
-        "session_nonce_hash": "",
-        "failed_pin_attempts": 0,
-        "pin_locked_until": "",
-        "revoked_at": None,
-        "revoked_by": "",
-    }
-    with _DEVICE_WRITE_LOCK:
-        records = _load_records()
-        records.append(record)
-        _write_records(records)
-    return _public_record(record), pairing_code, pin
 
 
 def list_device_credentials(
@@ -269,62 +218,16 @@ def list_device_credentials(
     ]
 
 
-def begin_device_session(
-    pairing_code: str, pin: str, now: datetime | None = None
-) -> tuple[dict[str, Any], str, str, str, str] | None:
-    """Verify a code and PIN, then start a bounded heartbeat session."""
-
-    current = now or utc_now()
-    pairing_hash = _hash_pairing_code(pairing_code)
-    from deeptutor.services.auth import verify_password
-
-    with _DEVICE_WRITE_LOCK:
-        records = _load_records()
-        record = next(
-            (item for item in records if item["pairing_code_hash"] == pairing_hash),
-            None,
-        )
-        if record is None or not secrets.compare_digest(record["pairing_code_hash"], pairing_hash):
-            return None
-        account = _active_account(record["user_id"])
-        if account is None:
-            return None
-        if record["revoked_at"] is not None:
-            return None
-        expires_at = _parse_iso(record["expires_at"])
-        if expires_at is None or expires_at <= current:
-            return None
-        locked_until = _parse_iso(record["pin_locked_until"])
-        if locked_until is not None and locked_until > current:
-            return None
-        if not verify_password(pin, record["pin_hash"]):
-            record["failed_pin_attempts"] += 1
-            if record["failed_pin_attempts"] >= MAX_PIN_ATTEMPTS:
-                record["pin_locked_until"] = _iso(current + timedelta(seconds=PIN_LOCKOUT_SECONDS))
-            _write_records(records)
-            return None
-        record["failed_pin_attempts"] = 0
-        record["pin_locked_until"] = ""
-        _charge_previous_lease(record, current)
-        if record["used_seconds"] >= record["daily_limit_minutes"] * 60:
-            _write_records(records)
-            return None
-        session_nonce = secrets.token_urlsafe(32)
-        record["session_nonce_hash"] = _hash_session_nonce(session_nonce)
-        record["last_login_at"] = _iso(current)
-        record["last_heartbeat_at"] = _iso(current)
-        _write_records(records)
-        username, user_record = account
-        return (
-            _public_record(record),
-            username,
-            str(user_record.get("role") or "user"),
-            record["user_id"],
-            session_nonce,
-        )
 
 
-def validate_device_token(user_id: str, credential_id: str, session_nonce: str) -> bool:
+
+def validate_device_token(
+    user_id: str,
+    credential_id: str,
+    session_nonce: str = "",
+    *,
+    session_nonce_hash: str = "",
+) -> bool:
     record = next(
         (item for item in _load_records() if item["id"] == credential_id),
         None,
@@ -332,10 +235,10 @@ def validate_device_token(user_id: str, credential_id: str, session_nonce: str) 
     return (
         record is not None
         and record["user_id"] == user_id
-        and bool(session_nonce)
+        and bool(session_nonce or session_nonce_hash)
         and secrets.compare_digest(
             record["session_nonce_hash"],
-            _hash_session_nonce(session_nonce),
+            _hash_session_nonce(session_nonce) if session_nonce else session_nonce_hash,
         )
         and _is_usable(record, utc_now())
     )
@@ -345,7 +248,8 @@ def heartbeat_device_credential(
     credential_id: str,
     *,
     user_id: str,
-    session_nonce: str,
+    session_nonce: str = "",
+    session_nonce_hash: str = "",
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Advance daily usage and refresh the server heartbeat lease."""
@@ -357,9 +261,11 @@ def heartbeat_device_credential(
             (item for item in records if item["id"] == credential_id),
             None,
         )
-        nonce_matches = bool(record and session_nonce) and secrets.compare_digest(
+        nonce_matches = bool(
+            record and (session_nonce or session_nonce_hash)
+        ) and secrets.compare_digest(
             record["session_nonce_hash"],
-            _hash_session_nonce(session_nonce),
+            _hash_session_nonce(session_nonce) if session_nonce else session_nonce_hash,
         )
         if (
             record is None
@@ -431,9 +337,7 @@ __all__ = [
     "HEARTBEAT_TIMEOUT_SECONDS",
     "MAX_PIN_ATTEMPTS",
     "PIN_LOCKOUT_SECONDS",
-    "begin_device_session",
     "heartbeat_device_credential",
-    "issue_device_credential",
     "list_device_credentials",
     "revoke_device_credential",
     "revoke_device_credentials_for_user",

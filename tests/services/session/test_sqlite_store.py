@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -10,6 +11,24 @@ import pytest
 
 from deeptutor.services.path_service import PathService
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
+
+@pytest.mark.asyncio
+async def test_historical_question_session_reopens_without_capability(tmp_path):
+    path = tmp_path / "legacy.db"
+    store = SQLiteSessionStore(path)
+    session = await store.create_session(title="Historical quiz")
+    await store.add_message(
+        session["id"],
+        "assistant",
+        "Archived question",
+        capability="deep_question",
+        metadata={"results": [{"question": "2+2?", "answer": "4"}]},
+    )
+    reopened = await SQLiteSessionStore(path).get_session_with_messages(session["id"])
+    assert reopened["messages"][0]["capability"] == "deep_question"
+    assert reopened["messages"][0]["content"] == "Archived question"
+    assert reopened["messages"][0]["metadata"]["results"][0]["answer"] == "4"
 
 
 def test_sqlite_store_defaults_to_data_user_chat_history_db(tmp_path: Path) -> None:
@@ -184,15 +203,6 @@ def test_store_migrates_legacy_workspace_ownership_without_reordering(
             {"capability": "mastery_path", "mastery_path_id": "topic-1"},
         ),
         (
-            "reading",
-            40.0,
-            {
-                "capability": "immersive_reading",
-                "session_kind": "immersive_reading",
-                "reading_workspace_id": "reading-1",
-            },
-        ),
-        (
             "stale-chat",
             30.0,
             {"capability": "chat", "mastery_path_id": "topic-stale"},
@@ -238,7 +248,6 @@ def test_store_migrates_legacy_workspace_ownership_without_reordering(
 
     assert [row["id"] for row in listed] == [row[0] for row in rows]
     assert by_id["mastery"]["preferences"]["workspace_mode"] == "mastery_path"
-    assert by_id["reading"]["preferences"]["workspace_mode"] == "immersive_reading"
     assert "workspace_mode" not in by_id["stale-chat"]["preferences"]
     assert by_id["left-workspace"]["preferences"]["workspace_mode"] == ""
     with sqlite3.connect(db_path) as conn:
@@ -315,38 +324,6 @@ def test_get_session_summaries_batches_counts_and_latest_visible_message(
     assert by_id[first["id"]]["last_message"] == "Latest answer"
     assert by_id[second["id"]]["message_count"] == 0
     assert by_id[second["id"]]["last_message"] == ""
-
-
-def test_generic_history_lists_immersive_reading_sessions_with_their_collection(
-    store: SQLiteSessionStore,
-) -> None:
-    """Reading conversations are listed, carrying where they belong.
-
-    They used to be filtered out of history entirely, which left a learner no
-    route back to one except by reopening its collection. They are listed now,
-    and the sidebar files them under their collection — which only works if
-    both routing signals survive the summary, so assert on those rather than
-    merely on the row being present.
-    """
-    chat = asyncio.run(store.create_session(title="Regular chat"))
-    reading = asyncio.run(store.create_session(title="Reading conversation"))
-    asyncio.run(
-        store.update_session_preferences(
-            reading["id"],
-            {
-                "session_kind": "immersive_reading",
-                "reading_workspace_id": "rw_private",
-            },
-        )
-    )
-
-    listed = asyncio.run(store.list_sessions())
-
-    assert {row["id"] for row in listed} == {chat["id"], reading["id"]}
-    row = next(row for row in listed if row["id"] == reading["id"])
-    assert row["preferences"]["session_kind"] == "immersive_reading"
-    assert row["preferences"]["reading_workspace_id"] == "rw_private"
-    assert row["preferences"]["workspace_mode"] == "immersive_reading"
 
 
 # ── Notebook entries ──────────────────────────────────────────────
@@ -633,13 +610,13 @@ def test_notebook_review_metadata_filters_and_transitions(
                 },
                 {
                     "question_id": "q2",
-                    "question": "Reading?",
+                    "question": "Second?",
                     "is_correct": True,
-                    "source": "immersive_reading",
-                    "material_id": "book-1",
-                    "material_title": "EPUB",
-                    "section_id": "page-1",
-                    "section_title": "Page 1",
+                    "source": "mastery_path",
+                    "material_id": "path-2",
+                    "material_title": "Geometry",
+                    "section_id": "kp-2",
+                    "section_title": "Angles",
                 },
             ],
         )
@@ -662,9 +639,9 @@ def test_notebook_review_metadata_filters_and_transitions(
             "unresolved_count": 1,
         },
         {
-            "source": "immersive_reading",
-            "material_id": "book-1",
-            "material_title": "EPUB",
+            "source": "mastery_path",
+            "material_id": "path-2",
+            "material_title": "Geometry",
             "entry_count": 1,
             "unresolved_count": 0,
         },
@@ -1107,7 +1084,7 @@ def test_delete_regenerated_answer_leaves_parked_turn_and_shared_question(
     asyncio.run(
         store.transition_turn(regenerated_turn["id"], "completed", expected_status="running")
     )
-    waiting = asyncio.run(store.begin_turn(sid, capability="ask_questions"))
+    waiting = asyncio.run(store.begin_turn(sid, capability="chat"))
     asyncio.run(store.add_message(sid, "user", "q2", metadata={"turn_id": waiting["id"]}))
     asyncio.run(store.transition_turn(waiting["id"], "waiting_input", expected_status="running"))
 
@@ -1258,3 +1235,23 @@ def test_branch_context_messages_carry_private_metadata(store: SQLiteSessionStor
     messages = asyncio.run(store.get_messages_for_context(session["id"], leaf_message_id=leaf))
 
     assert messages[-1]["metadata"]["provider_response_state"] == state
+
+
+def test_deleting_a_summarized_message_clears_the_stored_summary(store: SQLiteSessionStore) -> None:
+    sid, ids = _seed_chat(store, turns=3)
+    u1, a1, u2, a2, u3, a3 = ids
+    asyncio.run(store.update_summary(sid, "SUMMARY OF TURNS 1-2", a2))
+
+    # A message after the watermark was never folded in: the summary stays.
+    asyncio.run(store.delete_turn_by_message(sid, u3))
+    session = asyncio.run(store.get_session(sid))
+    assert (session["compressed_summary"], session["summary_up_to_msg_id"]) == (
+        "SUMMARY OF TURNS 1-2",
+        a2,
+    )
+
+    # A message the summary folded in: the summary goes with the watermark and is rebuilt.
+    result = asyncio.run(store.delete_turn_by_message(sid, u1))
+    assert result["deleted"] is True
+    session = asyncio.run(store.get_session(sid))
+    assert (session["compressed_summary"], session["summary_up_to_msg_id"]) == ("", 0)

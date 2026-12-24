@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Build budgeted conversation history for unified chat sessions."""
 
 from __future__ import annotations
@@ -8,15 +9,13 @@ import logging
 import os
 import re
 from typing import Any, Awaitable, Callable
+import weakref
 
 from deeptutor.agents.base_agent import BaseAgent
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.trace import build_trace_metadata, merge_trace_metadata, new_call_id
 from deeptutor.services.llm.config import LLMConfig
-from deeptutor.services.llm.context_window import (
-    coerce_positive_int,
-    resolve_effective_context_window,
-)
+from deeptutor.services.llm.context_window import resolve_effective_context_window
 from deeptutor.services.llm.image_replay import deduplicate_user_images
 from deeptutor.services.llm.types import StreamOutcome
 from deeptutor.services.prompt.language import language_label
@@ -45,11 +44,32 @@ TRUNCATION_GUARD_RATIO = 0.95
 # windows: a 1M-token window would otherwise reserve hundreds of thousands of
 # tokens for chat history and ask the summarizer for a six-figure response.
 # Keep the rolling-summary strategy, but bound its history plan, summary
-# output, and raw-rebuild eligibility threshold. The summary ceiling is also
-# constrained by the active generation limit when that setting is lower.
+# output, and raw-rebuild eligibility threshold.
 MAX_HISTORY_PLAN_TOKENS = 131_072
 MAX_SUMMARY_OUTPUT_TOKENS = 16_384
 MAX_RAW_REBUILD_TOKENS = 131_072
+
+#: Output limit of one summary call. Independent of the chat model's ``max_tokens``: a reasoning model
+#: spends hidden tokens against the same limit, and a chat limit of 4096 left an empty body.
+SUMMARY_GENERATION_TOKENS = MAX_SUMMARY_OUTPUT_TOKENS
+#: The summary is bookkeeping, not reasoning work.
+SUMMARY_REASONING_EFFORT = "low"
+#: After a failed condensation, retry only once the unsummarized history has grown by this many tokens.
+CONDENSE_RETRY_GROWTH_TOKENS = 4096
+#: Per store (so a store's sessions never see another's), per session: the unsummarized history size
+#: at the last failed condensation. Process-local; a restart simply allows one retry.
+_CONDENSE_FAILURES: weakref.WeakKeyDictionary[Any, dict[str, int]] = weakref.WeakKeyDictionary()
+
+
+class _CondenseBackoff(Exception):
+    """Internal: skip this turn's condensation, the history has not grown enough since it failed."""
+
+
+def _condense_failures(store: Any) -> dict[str, int] | None:
+    try:
+        return _CONDENSE_FAILURES.setdefault(store, {})
+    except TypeError:  # an unhashable or non-weakref-able store: no backoff
+        return None
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +94,10 @@ _CLOSED_THINK_RE = re.compile(
 _OPEN_THINK_RE = re.compile(r"^<\s*think(?:ing)?\b[^>]*>", re.IGNORECASE | re.DOTALL)
 _SUMMARY_SECTION_RE = re.compile(r"(?m)^[ \t]{0,3}#{1,6}[ \t]")
 _MIN_SALVAGED_CHARS = 200
+
+#: Quiet course-draft transcript lines. Stored as ``system`` rows for the learner to
+#: see, but never replayed to the model nor folded into the rolling summary.
+_DRAFT_NOTICE_KINDS = frozenset({"draft_edit_summary", "draft_abandoned", "draft_restored"})
 
 
 def sanitize_summary(text: str) -> str:
@@ -102,16 +126,18 @@ def sanitize_summary(text: str) -> str:
 
 
 def count_tokens(text: str) -> int:
-    """Estimate token count with tiktoken when available."""
+    """Count tokens with the local vocabulary; estimate from the length without one."""
     if not text:
         return 0
-    try:
-        import tiktoken
+    from deeptutor.utils.token_vocabulary import local_encoding
 
-        encoding = tiktoken.get_encoding("cl100k_base")
-        return len(encoding.encode(text))
-    except Exception:
-        return max(1, len(text) // 4)
+    encoding = local_encoding()
+    try:
+        if encoding is not None:
+            return len(encoding.encode(text))
+    except Exception:  # noqa: BLE001 - e.g. special-token text is refused by the encoder
+        pass
+    return max(1, len(text) // 4)
 
 
 def _count_model_context_tokens(value: Any) -> int:
@@ -172,6 +198,13 @@ def expand_message_context(message: dict[str, Any]) -> list[dict[str, Any]]:
     """Expand one stored row into its true assistant/user chronology."""
     role = str(message.get("role", "user"))
     content = str(message.get("content", "") or "")
+    # A course-draft notice is a quiet transcript line for the learner, not model
+    # context. Drop it here so neither engine replays it into the prompt (the native engine expands
+    # system rows) nor the rolling summariser folds learner-typed text into the summary. The draft
+    # itself reaches the tutor through ``mastery_status`` instead.
+    metadata = message.get("metadata")
+    if isinstance(metadata, dict) and metadata.get("notice") in _DRAFT_NOTICE_KINDS:
+        return []
     blocks = extract_ask_user_clarification_blocks(message)
     if role != "assistant" or not blocks:
         return [{"role": role, "content": content}] if content.strip() else []
@@ -222,7 +255,7 @@ def build_history_text(history: list[dict[str, Any]]) -> str:
     return "\n\n".join(lines)
 
 
-def _provider_response_state_tokens(message: dict[str, Any]) -> int:
+def _provider_response_replay_cost(message: dict[str, Any]) -> int:
     metadata = message.get("metadata")
     state = normalize_provider_response_state(
         metadata.get("provider_response_state") if isinstance(metadata, dict) else None
@@ -293,13 +326,9 @@ class ContextBuilder:
         return min(ratio_budget, MAX_HISTORY_PLAN_TOKENS)
 
     def _summary_budget(self, budget: int, llm_config: LLMConfig | None = None) -> int:
+        # The summary has its own output limit; the chat model's max_tokens does not bound it.
         ratio_budget = max(96, int(budget * self.summary_target_ratio))
-        output_cap = MAX_SUMMARY_OUTPUT_TOKENS
-        if llm_config is not None:
-            generation_limit = coerce_positive_int(getattr(llm_config, "max_tokens", None))
-            if generation_limit is not None:
-                output_cap = min(output_cap, generation_limit)
-        return min(ratio_budget, output_cap)
+        return min(ratio_budget, MAX_SUMMARY_OUTPUT_TOKENS)
 
     def _recent_budget(self, budget: int) -> int:
         # Keep the original ratio-based split independent of the summarizer's
@@ -379,7 +408,7 @@ class ContextBuilder:
                 content = str(item.get("content", "") or "")
                 clarification = extract_ask_user_clarifications(item)
                 tokens += count_tokens(f"{content}\n{clarification}" if clarification else content)
-                tokens += _provider_response_state_tokens(item)
+                tokens += _provider_response_replay_cost(item)
             if selected and total + tokens > recent_budget:
                 break
             selected[0:0] = group
@@ -408,10 +437,23 @@ class ContextBuilder:
                 tokens += _count_model_context_tokens(pending)
             return tokens
         return count_tokens(build_history_text(self._build_history(summary, messages))) + sum(
-            _provider_response_state_tokens(row) for row in messages
+            _provider_response_replay_cost(row) for row in messages
         )
 
-    async def _summarize(
+    async def _summarize(self, **kwargs: Any) -> tuple[str, list[StreamEvent]]:
+        """Condense on the session-summary model (the conversation's own unless pinned in settings)."""
+        from deeptutor.services.model_selection.tasks import TaskKind, task_llm_scope
+
+        with task_llm_scope(TaskKind.SESSION_SUMMARY) as scoped:
+            if scoped is not None:
+                # A pinned model is another route: the warm prefix and provider state of the chat do not apply.
+                kwargs["replay_request"] = None
+            effort = (getattr(scoped, "reasoning_effort", None) if scoped is not None else None) or (
+                SUMMARY_REASONING_EFFORT
+            )
+            return await self._summarize_on_scope(reasoning_effort=effort, **kwargs)
+
+    async def _summarize_on_scope(
         self,
         *,
         session_id: str,
@@ -421,6 +463,7 @@ class ContextBuilder:
         generation_budget: int | None = None,
         on_event: Callable[[StreamEvent], Awaitable[None]] | None = None,
         replay_request: dict[str, Any] | None = None,
+        reasoning_effort: str | None = None,
     ) -> tuple[str, list[StreamEvent]]:
         events: list[StreamEvent] = []
         if not source_text.strip():
@@ -554,7 +597,8 @@ class ContextBuilder:
             async for _c in agent.stream_llm(
                 user_prompt=user_prompt,
                 system_prompt=system_prompt,
-                max_tokens=generation_budget or summary_budget,
+                max_tokens=generation_budget or SUMMARY_GENERATION_TOKENS,
+                reasoning_effort=reasoning_effort,
                 stage="summarize_context",
                 trace_meta=trace_meta,
                 outcome=outcome,
@@ -763,7 +807,14 @@ class ContextBuilder:
                         if key != "_context_snapshot"
                     }
                 )
+        failures = _condense_failures(self.store)
+        failed_at = failures.get(session_id) if failures is not None else None
+        backing_off = (
+            failed_at is not None and current_tokens < failed_at + CONDENSE_RETRY_GROWTH_TOKENS
+        )
         try:
+            if backing_off:
+                raise _CondenseBackoff
             self._summary_rows = older_unsummarized
             self._summary_prior = stored_summary
             summary_kwargs: dict[str, Any] = (
@@ -777,15 +828,20 @@ class ContextBuilder:
                 on_event=on_event,
                 **summary_kwargs,
             )
+            if failures is not None:
+                failures.pop(session_id, None)
         except Exception as exc:
             summarize_ok = False
             new_summary = ""
             events = []
-            # Keep private transcript/provider details out of diagnostics.
-            logger.warning(
-                "Context condensation failed (%s); bounding recent history without advancing its watermark",
-                type(exc).__name__,
-            )
+            if not isinstance(exc, _CondenseBackoff):
+                if failures is not None:
+                    failures[session_id] = current_tokens
+                # Keep private transcript/provider details out of diagnostics.
+                logger.warning(
+                    "Context condensation failed (%s); bounding recent history without advancing its watermark",
+                    type(exc).__name__,
+                )
 
         if summarize_ok and new_summary:
             # Advance the watermark only on a successful summarize — never
@@ -826,6 +882,8 @@ class ContextBuilder:
 __all__ = [
     "ContextBuildResult",
     "ContextBuilder",
+    "CONDENSE_RETRY_GROWTH_TOKENS",
+    "SUMMARY_GENERATION_TOKENS",
     "TRUNCATION_GUARD_RATIO",
     "build_history_text",
     "count_tokens",

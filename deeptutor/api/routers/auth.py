@@ -1,15 +1,20 @@
+# Modified by the Gradus project, 2026.
 """Auth router — login, logout, status, registration, profile, and user-management endpoints."""
 
+import asyncio
+import base64
 from contextvars import Token as _CtxToken
 import csv
-from datetime import datetime, timedelta, timezone
+from dataclasses import replace
 import io
 import ipaddress
 import logging
 import os
 import re
 import secrets
-import time
+import sqlite3
+from typing import Literal
+from urllib.parse import urlencode, urlsplit
 
 from fastapi import (
     APIRouter,
@@ -24,70 +29,59 @@ from fastapi import (
     WebSocket,
     status,
 )
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from deeptutor.services.config import load_auth_settings
+from deeptutor.services.config.origins import browser_origin_allowed
 
-# SameSite=None lets the cookie work when the browser accesses the frontend via
-# 127.0.0.1 and the backend via localhost (different origins on the same machine).
-# Browsers require Secure=True for SameSite=None, but that needs HTTPS — so in
-# local dev we fall back to SameSite=Lax and tell users to use localhost:// URLs.
 _SECURE = bool(load_auth_settings()["cookie_secure"])
-_SAMESITE = "none" if _SECURE else "lax"
 
-from deeptutor.multi_user.audit import log_admin_action, log_usage
-from deeptutor.multi_user.context import (
-    reset_current_user,
-    set_current_user,
-    user_from_token_payload,
+from deeptutor.access import Unauthenticated
+from deeptutor.access.account import user_from_token_payload
+from deeptutor.access.casdoor_client import Denied
+from deeptutor.multi_user import oidc, oidc_state
+from deeptutor.multi_user.about_me import AboutMe
+from deeptutor.multi_user.application_sessions import (
+    revoke_and_take_id_token,
+    revoke_session,
 )
+from deeptutor.multi_user.audit import log_admin_action, log_usage
+from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.device_credentials import (
     heartbeat_device_credential,
-    issue_device_credential,
     list_device_credentials,
     revoke_device_credential,
 )
-from deeptutor.multi_user.identity import get_user_by_id
-from deeptutor.multi_user.learning_access import learning_policy_for_user
-from deeptutor.multi_user.models import AccountPreset
-from deeptutor.multi_user.paths import local_admin_user
+from deeptutor.multi_user.display_name import (
+    AdminCreateDisplayName,
+    DisplayNameField,
+    DisplayNameRecordMissing,
+    InvalidDisplayName,
+)
+from deeptutor.multi_user.identity import (
+    UsernameConflict,
+    UserStoreUnavailable,
+    get_user_by_id,
+)
 from deeptutor.multi_user.session_handoff import (
-    CODE_LIFETIME_SECONDS,
-    TICKET_LIFETIME_SECONDS,
     HandoffError,
-    HandoffRateLimited,
-    HandoffRejected,
     canonical_host,
-    decrypt_ticket_payload,
-    encrypt_ticket_payload,
-    get_session_handoff_store,
-    hash_secret,
     is_loopback_host,
-    public_origin,
 )
 from deeptutor.services.auth import (
-    AUTH_ENABLED,
-    POCKETBASE_ENABLED,
-    TOKEN_EXPIRE_HOURS,
     TokenPayload,
     add_user,
-    authenticate,
-    authenticate_device,
-    authenticate_pb,
-    create_token,
     decode_token,
     delete_user,
+    get_about_me,
     get_user_info,
-    is_first_user,
+    issue_session,
     list_users,
-    register_pb,
+    session_ttl_seconds,
+    set_about_me,
     set_avatar,
-    set_learner_profile,
     set_role,
-)
-from deeptutor.services.auth import (
-    get_learner_profile as load_learner_profile,
 )
 from deeptutor.services.codex_auth.contracts import CodexAuthError
 from deeptutor.services.codex_auth.service import deliver_codex_oauth_callback
@@ -98,7 +92,6 @@ router = APIRouter()
 
 _COOKIE_NAME = "dt_token"
 AUTH_COOKIE_NAME = _COOKIE_NAME
-_COOKIE_MAX_AGE = TOKEN_EXPIRE_HOURS * 3600
 _USER_IMPORT_MAX_BYTES = 2 * 1024 * 1024
 _USER_IMPORT_MAX_ROWS = 500
 _USER_BATCH_MAX_ROWS = 500
@@ -127,22 +120,59 @@ def _trusted_proxy_ips() -> frozenset[str]:
 TRUSTED_FRONTEND_PROXY_IPS = _trusted_proxy_ips()
 
 
-def _cookie_attrs() -> dict:
-    """Attribute set shared by ``login``'s ``set_cookie`` and ``logout``'s
-    ``delete_cookie``.
-
-    The deletion ``Set-Cookie`` must carry the same attributes as the one
-    that created the cookie — ``delete_cookie`` defaults ``secure=False``,
-    which browsers reject when paired with ``SameSite=None``, silently
-    keeping the old cookie. See #623. Reads the module globals at call time
-    so tests can monkeypatch ``_SECURE``/``_SAMESITE``.
-    """
+def _cookie_attrs(request: Request) -> dict:
+    """Host-only cookies use matching attributes for issuance and deletion."""
     return {
         "key": _COOKIE_NAME,
         "httponly": True,
-        "samesite": _SAMESITE,
-        "secure": _SECURE,
+        "samesite": "lax",
+        "secure": True,
+        "path": "/",
     }
+
+
+def _check_cookie_origin(request: Request, authorization: str | None, cookie: str | None) -> None:
+    if (
+        not cookie
+        or _bearer_token_from_header(authorization)
+        or request.method
+        in {
+            "GET",
+            "HEAD",
+            "OPTIONS",
+        }
+    ):
+        return
+    origin = request.headers.get("origin")
+    if origin is None:
+        try:
+            referer = urlsplit(request.headers.get("referer", ""))
+            if (
+                referer.scheme in {"http", "https"}
+                and referer.hostname
+                and referer.username is None
+                and referer.password is None
+            ):
+                # Accessing port rejects malformed authority values.
+                referer.port
+                origin = f"{referer.scheme}://{referer.netloc}"
+        except ValueError:
+            origin = None
+    if not browser_origin_allowed(origin):
+        raise HTTPException(status_code=403, detail="Request Origin is not allowed")
+
+
+def _issue_application_session(user_id: str, **device_binding: str) -> str:
+    try:
+        return issue_session(user_id, **device_binding)
+    except Unauthenticated as exc:
+        raise HTTPException(
+            status_code=401,
+            detail="Account or device session is no longer active",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    except (RuntimeError, ValueError, OSError, sqlite3.Error) as exc:
+        raise HTTPException(status_code=503, detail="Application sessions are unavailable") from exc
 
 
 def _request_frontend_host(request: Request) -> str:
@@ -179,6 +209,153 @@ def _require_private_frontend(request: Request) -> None:
 
 def _no_store(response: Response) -> None:
     response.headers["Cache-Control"] = "no-store"
+
+
+def _require_oidc() -> None:
+    pass
+
+
+def _oidc_cookie(response: Response, key: str, value: str | None, ttl: int = 600) -> None:
+    attributes = dict(key=key, secure=True, httponly=True, samesite="lax", path="/")
+    if value is None:
+        response.delete_cookie(**attributes)
+    else:
+        response.set_cookie(value=value, max_age=ttl, **attributes)
+
+
+def _oidc_headers(response: Response) -> None:
+    _no_store(response)
+    response.headers["Referrer-Policy"] = "no-referrer"
+
+
+class AccountConfigResponse(BaseModel):
+    account_backend: Literal["casdoor"]
+    oidc_enabled: bool
+
+
+class LogoutResponse(BaseModel):
+    ok: bool
+    continuation_url: str | None = None
+    sso_cookie_may_remain: bool | None = None
+
+
+@router.get("/config", response_model=AccountConfigResponse)
+def account_config(response: Response) -> AccountConfigResponse:
+    _no_store(response)
+    return AccountConfigResponse(account_backend="casdoor", oidc_enabled=True)
+
+
+@router.get("/oidc/login")
+def oidc_login(request: Request, next: str = "/") -> Response:
+    _require_oidc()
+    try:
+        location, binding = oidc.client().begin(next)
+    except (oidc.OIDCRejected, Denied, OSError, sqlite3.Error):
+        raise HTTPException(
+            400,
+            "Unable to start unified account login",
+            headers={
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+            },
+        ) from None
+    response = RedirectResponse(location, status_code=303)
+    _oidc_cookie(response, oidc.LOGIN_COOKIE, binding)
+    _oidc_headers(response)
+    return response
+
+
+@router.get("/oidc/callback")
+def oidc_callback(request: Request) -> Response:
+    _require_oidc()
+    try:
+        if (
+            len(request.query_params.getlist("state")) != 1
+            or len(request.query_params.getlist("code")) != 1
+            or "error" in request.query_params
+        ):
+            raise oidc.OIDCRejected("Invalid callback parameters")
+        token, target = oidc.client().complete(
+            request.query_params["code"],
+            request.query_params["state"],
+            request.cookies.get(oidc.LOGIN_COOKIE, ""),
+        )
+        # Before the new cookie leaves: a late answer to the earlier login must not
+        # renew it over this one and put the browser back into that account.
+        if replaced := request.cookies.get(_COOKIE_NAME):
+            revoke_session(replaced)
+        response = RedirectResponse(target, status_code=303)
+        response.set_cookie(value=token, max_age=session_ttl_seconds(), **_cookie_attrs(request))
+    except UserStoreUnavailable:
+        response = HTMLResponse(
+            "Account service is temporarily unavailable. Please try again later.", status_code=503
+        )
+    except (oidc.OIDCRejected, Denied, Unauthenticated, OSError, sqlite3.Error, RuntimeError):
+        response = HTMLResponse(
+            "Unified account login was rejected. Please sign in again.", status_code=400
+        )
+    _oidc_cookie(response, oidc.LOGIN_COOKIE, None)
+    _oidc_headers(response)
+    return response
+
+
+@router.get("/oidc/logout/continue")
+def oidc_logout_continue(request: Request) -> Response:
+    _require_oidc()
+    try:
+        if len(request.query_params.getlist("state")) != 1:
+            raise oidc.OIDCRejected("Invalid logout state")
+        binding = request.cookies.get(oidc.LOGOUT_COOKIE, "")
+        transaction = oidc_state.consume("logout", request.query_params["state"], binding)
+        config = oidc.OIDCConfig.from_env()
+        id_token = oidc_state.decrypt(
+            base64.b64decode(transaction["encrypted_id_token"]),
+            "id_token:" + transaction["user_id"],
+        )
+        state = oidc_state.create("logout_return", binding, {}, ttl=120)
+        location = (
+            config.issuer.rstrip("/")
+            + "/api/logout?"
+            + urlencode(
+                {
+                    "id_token_hint": id_token,
+                    "post_logout_redirect_uri": config.post_logout_uri,
+                    "state": state,
+                }
+            )
+        )
+        response = RedirectResponse(location, status_code=303)
+        _oidc_cookie(response, oidc.LOGOUT_COOKIE, binding, ttl=120)
+    except (oidc.OIDCRejected, ValueError, KeyError, OSError, sqlite3.Error):
+        response = HTMLResponse(
+            "Logout continuation is invalid or expired. Local logout is complete; the SSO cookie may remain.",
+            status_code=400,
+        )
+        _oidc_cookie(response, oidc.LOGOUT_COOKIE, None)
+    _oidc_headers(response)
+    return response
+
+
+@router.get("/oidc/logout/callback")
+def oidc_logout_callback(request: Request) -> Response:
+    _require_oidc()
+    try:
+        if len(request.query_params.getlist("state")) != 1:
+            raise oidc.OIDCRejected("Invalid logout state")
+        oidc_state.consume(
+            "logout_return",
+            request.query_params["state"],
+            request.cookies.get(oidc.LOGOUT_COOKIE, ""),
+        )
+        response = RedirectResponse("/login", status_code=303)
+    except oidc.OIDCRejected:
+        response = HTMLResponse(
+            "Invalid or expired logout state. Local logout is complete; the SSO cookie may remain.",
+            status_code=400,
+        )
+    _oidc_cookie(response, oidc.LOGOUT_COOKIE, None)
+    _oidc_headers(response)
+    return response
 
 
 # ---------------------------------------------------------------------------
@@ -223,8 +400,7 @@ class RegisterRequest(BaseModel):
         v = v.strip()
         if not v:
             raise ValueError("Username or email cannot be empty")
-        # Accept standard email addresses (used by PocketBase mode) or plain
-        # usernames (used by the built-in SQLite/JSON auth mode).
+        # Accept standard email addresses or plain usernames.
         #
         # Usernames may be written in Chinese: deployments that create
         # accounts from a staff roster use real names like "于冬阳", and the
@@ -277,6 +453,12 @@ class ChangePasswordRequest(BaseModel):
         return v
 
 
+class DisplayNameRequest(BaseModel):
+    """Payload for the PUT /profile/display-name endpoint."""
+
+    display_name: str = Field(max_length=200)
+
+
 class AdminResetPasswordRequest(BaseModel):
     """Payload for the admin PUT /users/{username}/password endpoint."""
 
@@ -311,10 +493,10 @@ class SetRoleRequest(BaseModel):
 class AdminCreateUserRequest(RegisterRequest):
     """Admin user-creation payload.
 
-    A preset configures an ordinary account; it never becomes a third role.
+    ``display_name`` is optional and follows the self-service validation.
     """
 
-    preset: AccountPreset = "standard"
+    display_name: str | None = Field(default=None, max_length=200)
 
 
 class AdminBatchDeleteRequest(BaseModel):
@@ -347,8 +529,7 @@ class AuthStatusResponse(BaseModel):
     role: str | None = None
     is_admin: bool = False
     avatar: str = ""
-    preset: AccountPreset | None = None
-    learning_policy: dict | None = None
+    display_name: str | None = None
 
 
 class UserInfo(BaseModel):
@@ -360,18 +541,9 @@ class UserInfo(BaseModel):
     created_at: str
     disabled: bool = False
     avatar: str = ""
-    preset: AccountPreset = "standard"
+    display_name: str | None = None
     must_change_password: bool = False
     can_change_password: bool = False
-
-
-class LearnerProfileRequest(BaseModel):
-    age: int | None = Field(default=None, ge=3, le=120)
-    grade_level: str | None = Field(default=None, max_length=80)
-    curriculum: str | None = Field(default=None, max_length=80)
-    language: str | None = Field(default=None, max_length=80)
-    reading_level: str | None = Field(default=None, max_length=80)
-    explanation_style: str | None = Field(default=None, max_length=80)
 
 
 # Markers settable through PUT /profile. Image markers ("img:<version>") are
@@ -435,9 +607,8 @@ def _install_current_user(payload: TokenPayload | None) -> _CtxToken:
     """Install the request-local current-user ContextVar from an auth result.
 
     Single point of truth for ``payload → CurrentUser`` so HTTP and WebSocket
-    entry points produce identical user objects. ``payload is None`` means
-    "no JWT was required" (AUTH_ENABLED=false) and resolves to the local
-    admin user; a non-None payload resolves through ``user_from_token_payload``.
+    entry points resolve the same stored account. A missing or unknown
+    identity raises Unauthenticated.
 
     Returns the ContextVar reset token. HTTP callers ignore it (the request
     ends with the task, so the var is GC'd with the task context). WebSocket
@@ -445,11 +616,19 @@ def _install_current_user(payload: TokenPayload | None) -> _CtxToken:
     because a WS connection outlives the dependency-resolution task.
 
     ⚠ Invariant: every authenticated entry point MUST call this before the
-    handler runs. Skipping it leaves ``get_current_path_service()`` falling
-    back to the admin workspace — the silent-routing root cause of #481.
+    handler runs. Unscoped account access is denied.
     """
-    user = local_admin_user() if payload is None else user_from_token_payload(payload)
+    user = user_from_token_payload(payload)
     return set_current_user(user)
+
+
+def _offer_renewal(request: Request, authorization: str | None, cookie: str | None) -> None:
+    """Let the response renew a browser's session; bearer clients keep their token."""
+    if cookie and _bearer_token_from_header(authorization) is None:
+        request.scope.setdefault("state", {})["renewable_session"] = (
+            cookie,
+            _cookie_attrs(request),
+        )
 
 
 async def require_auth(
@@ -458,7 +637,7 @@ async def require_auth(
     request: Request = None,
 ) -> TokenPayload | None:
     """
-    FastAPI dependency that enforces authentication when AUTH_ENABLED=true.
+    FastAPI dependency that requires a valid stored account.
 
     Accepts the JWT from either:
       - Authorization: Bearer <token> header
@@ -468,8 +647,8 @@ async def require_auth(
     function stays usable from WebSocket call sites that don't go through
     FastAPI's standard HTTP request lifecycle.
 
-    Returns the authenticated TokenPayload, or None if auth is disabled.
-    Raises HTTP 401 if auth is enabled but the token is missing or invalid.
+    Returns the authenticated TokenPayload.
+    Raises HTTP 401 if the token is missing or invalid.
 
     Declared ``async def`` so the ``set_current_user`` call runs in the same
     asyncio context as the endpoint. A sync dependency is dispatched via
@@ -479,12 +658,9 @@ async def require_auth(
     endpoint to read the unset default. That regression was the root cause
     of #481.
     """
-    if not AUTH_ENABLED:
-        _install_current_user(None)
-        _install_request_workspace(request)
-        return None
-
     token = _extract_token(authorization, dt_token)
+    if request is not None:
+        _check_cookie_origin(request, authorization, dt_token)
     if not token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -500,8 +676,60 @@ async def require_auth(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    _install_current_user(payload)
+    try:
+        _install_current_user(payload)
+        user = user_from_token_payload(payload)
+        payload = replace(payload, username=user.username, role=user.role)
+    except Unauthenticated as exc:
+        raise HTTPException(
+            status_code=401,
+            detail=str(exc),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    if request is not None and request.scope.get("state", {}).get("stream_guard"):
+        from deeptutor.access.streams import bind_session
+
+        try:
+            bind_session(request.scope, token, payload.user_id)
+        except Unauthenticated:
+            raise HTTPException(
+                status_code=401, detail="Application session is no longer active"
+            ) from None
+    if request is not None:
+        _offer_renewal(request, authorization, dt_token)
     _install_request_workspace(request)
+    return payload
+
+
+async def optional_auth(
+    request: Request,
+) -> TokenPayload | None:
+    """Resolve a session when one is present, without rejecting anonymous callers.
+
+    Public bootstrap endpoints need to know whether the caller has an account
+    so they can distinguish "this account has no language preference yet" from
+    a login page with no account at all. Invalid or absent tokens are simply
+    anonymous; they never turn a public read into a 401.
+
+    Reads the request directly (rather than declaring ``Authorization``/cookie
+    parameters) so the public endpoint's OpenAPI contract does not advertise
+    auth inputs it accepts but does not require.
+    """
+    authorization = request.headers.get("authorization")
+    dt_token = request.cookies.get(_COOKIE_NAME)
+    _check_cookie_origin(request, authorization, dt_token)
+    token = _extract_token(authorization, dt_token)
+    payload = decode_token(token) if token else None
+    if payload is not None:
+        try:
+            _install_current_user(payload)
+            from deeptutor.access.streams import bind_session
+
+            if request.scope.get("state", {}).get("stream_guard"):
+                bind_session(request.scope, token, payload.user_id)
+        except Unauthenticated:
+            return None
+        _offer_renewal(request, authorization, dt_token)
     return payload
 
 
@@ -587,6 +815,13 @@ async def ws_require_auth(ws: WebSocket) -> _CtxToken | _WsAuthFailed:
     Must be called **before** ``ws.accept()`` so the server can reject
     unauthenticated upgrades cleanly.
 
+    Also installs the upgrade request's ``Accept-Language`` for the socket's
+    task. The HTTP middleware never sees a websocket scope, so without this a
+    fresh account whose browser has not finished persisting its language
+    (or any turn path that omits an explicit language) would fall back to
+    English mid-conversation. Context variables are copied into tasks spawned
+    from this one, so subscriptions and turn workers inherit the header.
+
     Returns a ContextVar reset token on success, or ``ws_auth_failed``
     on failure (the WebSocket is already closed — the caller should
     ``return`` immediately).
@@ -602,20 +837,49 @@ async def ws_require_auth(ws: WebSocket) -> _CtxToken | _WsAuthFailed:
         finally:
             reset_current_user(user_token)
     """
-    payload = None
-    if AUTH_ENABLED:
-        token = ws.query_params.get("token") or ws.cookies.get(_COOKIE_NAME)
+    token = (
+        _bearer_token_from_header(ws.headers.get("authorization"))
+        or ws.query_params.get("token")
+        or ws.cookies.get(_COOKIE_NAME)
+    )
+    try:
         payload = decode_token(token) if token else None
-        if not payload:
-            await ws.close(code=4001)
-            return ws_auth_failed
-    user_token = _install_current_user(payload)
+        user_token = _install_current_user(payload)
+    except UserStoreUnavailable:
+        # 1011 (server error), not 4001: the session itself may still be valid.
+        await ws.close(code=1011)
+        return ws_auth_failed
+    except Unauthenticated:
+        await ws.close(code=4001)
+        return ws_auth_failed
+    origin = ws.headers.get("origin")
+    if origin is not None and not browser_origin_allowed(origin):
+        reset_current_user(user_token)
+        await ws.close(code=4003)
+        return ws_auth_failed
+    from deeptutor.services.settings.interface_settings import (
+        set_request_accept_language,
+    )
+
+    # Not reset explicitly: this runs in the socket's own task, and the value
+    # must stay visible for the whole connection rather than just the upgrade.
+    set_request_accept_language(ws.headers.get("accept-language"))
     try:
         _install_request_workspace(ws)
     except HTTPException:
         reset_current_user(user_token)
         await ws.close(code=4004)
         return ws_auth_failed
+    from deeptutor.access.streams import bind_session
+
+    scope = getattr(ws, "scope", {})
+    if scope.get("state", {}).get("stream_guard"):
+        try:
+            bind_session(scope, token, payload.user_id)
+        except Unauthenticated:
+            reset_current_user(user_token)
+            await ws.close(code=4001)
+            return ws_auth_failed
     return user_token
 
 
@@ -626,192 +890,17 @@ async def require_admin(
     FastAPI dependency that requires the caller to be an admin.
 
     Raises HTTP 403 if the authenticated user is not an admin.
-    When AUTH_ENABLED=false, all requests are treated as admin.
 
     ``async def`` mirrors ``require_auth`` so the dependency chain stays on
     the event loop and the user ContextVar set by ``require_auth`` is visible
     to the endpoint.
     """
-    if not AUTH_ENABLED:
-        return _local_admin_token_payload()
-
     if payload is None or payload.role != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin access required",
         )
     return payload
-
-
-_LEARNER_KB_READ_ROUTES = frozenset(
-    {
-        "/api/knowledge-bases",
-        "/api/knowledge-bases/list",
-        "/api/knowledge-bases/{kb_name}",
-        "/api/knowledge-bases/{kb_name}/files",
-        "/api/knowledge-bases/{kb_name}/files/{filename:path}",
-        "/api/knowledge-bases/{kb_name}/file-preview-text/{filename:path}",
-        "/api/knowledge-bases/{kb_name}/visual-assets/{asset_id}",
-        "/api/knowledge-bases/{kb_name}/indexing-run",
-        "/api/knowledge-bases/{kb_name}/indexing-readiness",
-        "/api/knowledge-bases/{kb_name}/progress",
-    }
-)
-
-
-_PERSONAL_PAGE_ROUTES = frozenset(
-    {
-        ("GET", "/api/settings/display"),
-        ("GET", "/api/settings/page-customization"),
-        ("PUT", "/api/settings/page-customization/chat"),
-        ("PUT", "/api/settings/page-customization/learning"),
-    }
-)
-
-
-_LEARNER_SETTINGS_WRITE_ROUTES = frozenset(
-    {
-        # UI preferences resolve through the per-user path service into the
-        # caller's OWN workspace (interface.json) — saving theme/language is
-        # safe for learning accounts.
-        ("PUT", "/api/settings/ui"),
-        *_PERSONAL_PAGE_ROUTES,
-        # Per-user settings draft document. Applying a draft to the runtime
-        # catalog stays admin-gated in the endpoint itself.
-        ("PUT", "/api/settings/draft"),
-        ("DELETE", "/api/settings/draft"),
-        # Workspace self-management: the caller's own registrations inside
-        # their own scope directory. Data migration/export/root-migration
-        # routes under the same prefix stay denied — they move data across
-        # scopes and carry no internal admin gate.
-        ("PUT", "/api/settings/workspace"),
-        ("POST", "/api/settings/workspace/validate"),
-        ("POST", "/api/settings/workspace/registrations"),
-        ("PATCH", "/api/settings/workspace/registrations/{workspace_id}"),
-    }
-)
-
-
-def _learning_surface_for_path(
-    path: str, method: str = "GET", *, route_path: str | None = None
-) -> str:
-    normalized = "/" + str(path or "").lstrip("/")
-    for root, surface in (
-        ("/api/reading", "reading"),
-        ("/api/courses", "reading"),
-        ("/api/dashboard/learning-library/materials", "reading"),
-        ("/api/dashboard/learning-library/reading", "reading"),
-        ("/api/books", "books"),
-        ("/api/dashboard/learning-library/books", "books"),
-        ("/api/dashboard/learning-library/mastery", "chat"),
-        ("/api/chat", "chat"),
-        ("/api/question", "chat"),
-        ("/api/question-notebook", "chat"),
-        ("/api/sessions", "chat"),
-        # Task cards are private to the learner's current content workspace.
-        ("/api/task-board", "chat"),
-        ("/api/calendar", "chat"),
-        # Mastery Path progress/topics are the learner's own per-user data;
-        # the router already scopes every record to the current account, so
-        # all methods (including progress PATCH/POST) belong to "chat".
-        ("/api/mastery-paths", "chat"),
-    ):
-        if normalized == root or normalized.startswith(f"{root}/"):
-            return surface
-    # Match the resolved route template, not just the URL prefix: this keeps
-    # admin diagnostics and engine configuration GETs out of the learner shell.
-    if (
-        method.upper() == "GET"
-        and (normalized == "/api/knowledge-bases" or normalized.startswith("/api/knowledge-bases/"))
-        and route_path in _LEARNER_KB_READ_ROUTES
-    ):
-        return "reading"
-    # Learner-safe settings/workspace writes, matched on the resolved route
-    # template like the KB reads above: the same URL prefixes also host
-    # admin-grade operations (catalog apply, data migration), so a plain
-    # prefix match would open too much.
-    if route_path and (method.upper(), route_path) in _LEARNER_SETTINGS_WRITE_ROUTES:
-        return "chat"
-    # Choosing the model for a chat turn is part of chat. The handler is
-    # already grant-filtered. Match this exact path only: a prefix of
-    # /api/settings would also open catalog writes on the same router (#1222).
-    if method.upper() == "GET" and normalized == "/api/settings/llm-options":
-        return "chat"
-    return ""
-
-
-def _resolved_route_path(request: Request) -> str | None:
-    """Keep include-time prefixes across FastAPI's flat and lazy routers."""
-    # Lazy router inclusion retains the original route in scope["route"].
-    # Its path omits include_router prefixes; the effective context owns the
-    # full matched template. Direct routes and older releases use the route.
-    fastapi_scope = request.scope.get("fastapi")
-    if isinstance(fastapi_scope, dict):
-        context = fastapi_scope.get("effective_route_context")
-        path = getattr(context, "path", None)
-        if isinstance(path, str):
-            return path
-    path = getattr(request.scope.get("route"), "path", None)
-    return path if isinstance(path, str) else None
-
-
-async def require_learning_surface(
-    request: Request,
-    _: TokenPayload | None = Depends(require_auth),
-) -> None:
-    """Second-stage default-deny guard for configured learning accounts."""
-    from deeptutor.multi_user.learning_access import (
-        assert_learning_surface,
-        learning_surface_allowed,
-    )
-
-    route_path = _resolved_route_path(request)
-    # Personal presentation does not grant a learning surface. Any authenticated
-    # learner may read typography and customize these pages, including reading-only accounts.
-    if (request.method, route_path) in _PERSONAL_PAGE_ROUTES:
-        return
-    # The landing page combines independent learning surfaces (#1987). Admit
-    # any granted surface; the handler filters its readers with the same policy.
-    if (
-        request.method == "GET"
-        and request.url.path == "/api/dashboard/learning-index"
-        and route_path == "/api/dashboard/learning-index"
-        and any(learning_surface_allowed(surface) for surface in ("books", "chat", "reading"))
-    ):
-        return
-
-    # This aggregate filters each source by the current policy itself. Exact
-    # GET only: it must never open the rest of the dashboard to learners.
-    if request.method == "GET" and request.url.path == "/api/dashboard/learning-index":
-        return
-
-    try:
-        assert_learning_surface(
-            _learning_surface_for_path(
-                request.url.path,
-                request.method,
-                route_path=route_path,
-            )
-        )
-    except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
-
-
-def _local_admin_token_payload() -> TokenPayload:
-    """Synthetic admin payload used when AUTH_ENABLED=false.
-
-    Mirrors the local admin identity (LOCAL_ADMIN_USERNAME / LOCAL_ADMIN_ID)
-    so audit logs and self-reference checks behave the same as in multi-user
-    mode. Values are kept aligned with ``local_admin_user()`` in
-    ``deeptutor/multi_user/paths.py``.
-    """
-    from deeptutor.multi_user.models import LOCAL_ADMIN_ID, LOCAL_ADMIN_USERNAME
-
-    return TokenPayload(
-        username=LOCAL_ADMIN_USERNAME,
-        role="admin",
-        user_id=LOCAL_ADMIN_ID,
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -854,42 +943,15 @@ async def auth_status(
     dt_token: str | None = Cookie(default=None, alias=_COOKIE_NAME),
 ) -> AuthStatusResponse:
     """Return whether auth is enabled and whether the current request is authenticated."""
-    if not AUTH_ENABLED:
-        return AuthStatusResponse(
-            enabled=False,
-            authenticated=True,
-            user_id="local-admin",
-            username="local",
-            role="admin",
-            is_admin=True,
-            preset="standard",
-        )
-
     token = _extract_token(authorization, dt_token)
     payload = decode_token(token) if token else None
     avatar = ""
-    preset: AccountPreset | None = None
-    learning_policy = None
+    display_name: str | None = None
     if payload is not None:
         info = get_user_info(payload.username)
         if info:
             avatar = str(info.get("avatar") or "")
-            raw_preset = str(info.get("preset") or "standard")
-            if raw_preset == "learner":
-                preset = "learner"
-            elif raw_preset == "custom":
-                preset = "custom"
-            else:
-                preset = "standard"
-        learning_policy = learning_policy_for_user(
-            payload.user_id,
-            is_admin=payload.role == "admin",
-        )
-        # Guardians may attach a policy to a standard or custom account. That
-        # policy, not the stored label, is what the runtime must enforce and
-        # what clients need to render the scoped experience.
-        if learning_policy is not None and preset != "learner":
-            preset = "learner"
+            display_name = DisplayNameField.read(info)
     return AuthStatusResponse(
         enabled=True,
         authenticated=payload is not None,
@@ -898,293 +960,19 @@ async def auth_status(
         role=payload.role if payload else None,
         is_admin=payload.role == "admin" if payload else False,
         avatar=avatar,
-        preset=preset,
-        learning_policy=learning_policy,
+        display_name=display_name,
     )
-
-
-@router.post("/login")
-async def login(body: LoginRequest, request: Request, response: Response) -> dict:
-    """Validate credentials and set a JWT cookie."""
-    if not AUTH_ENABLED:
-        return {"ok": True, "message": "Auth is disabled — no login required."}
-
-    _require_private_frontend(request)
-    _no_store(response)
-
-    if POCKETBASE_ENABLED:
-        # PocketBase mode: email = username field for backwards-compat with the
-        # existing LoginRequest schema; users can pass their email as "username".
-        pb_result = authenticate_pb(body.username, body.password)
-        if not pb_result:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Incorrect email or password",
-            )
-        payload, pb_token = pb_result
-        response.set_cookie(value=pb_token, max_age=_COOKIE_MAX_AGE, **_cookie_attrs())
-        logger.info(f"User '{payload.username}' logged in via PocketBase (role={payload.role!r})")
-        return {
-            "ok": True,
-            "user_id": payload.user_id,
-            "username": payload.username,
-            "role": payload.role,
-            "is_admin": payload.role == "admin",
-        }
-
-    # Standard JWT + bcrypt mode
-    result = authenticate(body.username, body.password)
-    if not result:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
-        )
-
-    token = create_token(result.username, result.role, result.user_id)
-    response.set_cookie(value=token, max_age=_COOKIE_MAX_AGE, **_cookie_attrs())
-
-    logger.info(f"User '{result.username}' logged in (role={result.role!r})")
-    return {
-        "ok": True,
-        "user_id": result.user_id,
-        "username": result.username,
-        "role": result.role,
-        "is_admin": result.role == "admin",
-        "must_change_password": bool(
-            (get_user_info(result.username) or {}).get("must_change_password", False)
-        ),
-    }
-
-
-def _require_builtin_device_auth() -> None:
-    if not AUTH_ENABLED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Device credentials require built-in authentication.",
-        )
-    if POCKETBASE_ENABLED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Device credentials are not supported in PocketBase mode.",
-        )
-
-
-@router.post("/device-login")
-async def device_login(body: DeviceLoginRequest, response: Response) -> dict:
-    """Exchange a device pairing code and PIN for the account's normal cookie."""
-
-    _require_builtin_device_auth()
-    payload = authenticate_device(body.pairing_code, body.pin)
-    if payload is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect device credentials",
-        )
-
-    token = create_token(
-        payload.username,
-        payload.role,
-        payload.user_id,
-        device_credential_id=payload.device_credential_id,
-        device_session_nonce=payload.device_session_nonce,
-    )
-    response.set_cookie(value=token, max_age=_COOKIE_MAX_AGE, **_cookie_attrs())
-    logger.info(f"User '{payload.username}' logged in with a device credential")
-    return {
-        "ok": True,
-        "user_id": payload.user_id,
-        "username": payload.username,
-        "role": payload.role,
-        "is_admin": payload.role == "admin",
-        "device_credential_id": payload.device_credential_id,
-    }
-
-
-@router.post("/session-handoff")
-async def create_session_handoff(
-    body: SessionHandoffCreateRequest,
-    request: Request,
-    response: Response,
-    authorization: str | None = Header(default=None, alias="Authorization"),
-    dt_token: str | None = Cookie(default=None, alias=_COOKIE_NAME),
-    payload: TokenPayload | None = Depends(require_auth),
-) -> dict:
-    """Create a host-bound, one-time pairing code from the private origin."""
-
-    _no_store(response)
-    if not AUTH_ENABLED or payload is None or not PRIVATE_LOGIN_HOSTS:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Session handoff requires authentication and configured private login hosts.",
-        )
-    _require_private_frontend(request)
-
-    try:
-        target_origin = public_origin(body.public_origin)
-        target_host = canonical_host(target_origin.removeprefix("https://"))
-        now = int(time.time())
-        ticket_claims: dict[str, object] = {
-            "nonce": secrets.token_urlsafe(24),
-            "host": target_host,
-            # Rotated at code exchange; this initial upper bound cannot expire
-            # before a valid pairing code is presented.
-            "exp": now + CODE_LIFETIME_SECONDS + TICKET_LIFETIME_SECONDS,
-        }
-        if POCKETBASE_ENABLED:
-            ticket_claims.update(
-                {"mode": "pocketbase", "token": _extract_token(authorization, dt_token)}
-            )
-        else:
-            ticket_claims.update(
-                {
-                    "mode": "builtin",
-                    "username": payload.username,
-                    "role": payload.role,
-                    "user_id": payload.user_id,
-                    "device_credential_id": payload.device_credential_id,
-                    "device_session_nonce": payload.device_session_nonce,
-                }
-            )
-        ticket = encrypt_ticket_payload(ticket_claims)
-        record = get_session_handoff_store().create(
-            encrypted_ticket=ticket,
-            ticket_hash=hash_secret(ticket),
-            public_host=target_host,
-            rate_key=payload.user_id or payload.username,
-        )
-    except HandoffRateLimited:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many handoff requests. Try again later.",
-        )
-    except HandoffError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Enter a valid HTTPS public origin",
-        )
-
-    logger.info(
-        "Created session handoff for user=%s target_host=%s",
-        payload.username,
-        target_host,
-    )
-    return {
-        "ok": True,
-        "code": record.code,
-        "handoff_url": f"{target_origin}/handoff?code={record.code}",
-        "expires_at": record.expires_at,
-        "expires_in": CODE_LIFETIME_SECONDS,
-    }
-
-
-@router.post("/session-handoff/exchange")
-async def exchange_session_handoff(
-    body: SessionHandoffExchangeRequest,
-    request: Request,
-    response: Response,
-) -> dict:
-    """Consume a pairing code and return a short-lived ticket in the response body."""
-
-    _no_store(response)
-    host = _request_frontend_host(request)
-    if not host:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Pairing request has no valid frontend host",
-        )
-    try:
-        ticket = get_session_handoff_store().exchange(
-            code=body.code,
-            public_host=host,
-        )
-    except HandoffRateLimited:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many handoff requests. Try again later.",
-        )
-    except HandoffError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Pairing code is invalid, expired, or already used",
-        )
-    logger.info("Exchanged session handoff code for host=%s", host)
-    return {"ok": True, "ticket": ticket}
-
-
-@router.post("/session-handoff/complete")
-async def complete_session_handoff(
-    body: SessionHandoffCompleteRequest,
-    request: Request,
-    response: Response,
-) -> dict:
-    """Consume a ticket once and issue the normal HttpOnly session cookie."""
-
-    _no_store(response)
-    host = _request_frontend_host(request)
-    if not host:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Handoff request has no valid frontend host",
-        )
-    try:
-        ticket = get_session_handoff_store().consume_ticket(
-            ticket=body.ticket,
-            public_host=host,
-        )
-        claims = decrypt_ticket_payload(ticket)
-        if str(claims.get("host")) != host:
-            raise HandoffRejected("Invalid handoff ticket")
-        try:
-            expires_at = int(claims.get("exp"))
-        except (TypeError, ValueError):
-            raise HandoffRejected("Invalid handoff ticket") from None
-        if expires_at <= int(time.time()):
-            raise HandoffRejected("Invalid handoff ticket")
-
-        mode = str(claims.get("mode"))
-        if mode == "pocketbase":
-            token = str(claims.get("token") or "")
-            if not token or decode_token(token) is None:
-                raise HandoffRejected("Invalid handoff ticket")
-        elif mode == "builtin":
-            token = create_token(
-                str(claims.get("username") or ""),
-                str(claims.get("role") or "user"),
-                str(claims.get("user_id") or ""),
-                device_credential_id=str(claims.get("device_credential_id") or ""),
-                device_session_nonce=str(claims.get("device_session_nonce") or ""),
-            )
-        else:
-            raise HandoffRejected("Invalid handoff ticket")
-    except HandoffRateLimited:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="Too many handoff requests. Try again later.",
-        )
-    except HandoffError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Handoff ticket is invalid, expired, or already used",
-        )
-
-    response.set_cookie(value=token, max_age=_COOKIE_MAX_AGE, **_cookie_attrs())
-    logger.info("Completed session handoff for host=%s", host)
-    return {"ok": True}
 
 
 @router.post("/device/heartbeat")
 async def device_heartbeat(
+    request: Request,
     response: Response,
     payload: TokenPayload | None = Depends(require_auth),
 ) -> dict:
     """Refresh a device lease and account bounded daily usage."""
 
-    if not AUTH_ENABLED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Device credentials require built-in authentication.",
-        )
-    if payload is None or not payload.device_credential_id or not payload.device_session_nonce:
+    if payload is None or not payload.device_credential_id or not payload.device_session_nonce_hash:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This session does not use a device credential.",
@@ -1193,10 +981,10 @@ async def device_heartbeat(
         device = heartbeat_device_credential(
             payload.device_credential_id,
             user_id=payload.user_id,
-            session_nonce=payload.device_session_nonce,
+            session_nonce_hash=payload.device_session_nonce_hash,
         )
     except ValueError:
-        response.delete_cookie(**_cookie_attrs())
+        response.delete_cookie(**_cookie_attrs(request))
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Device session is no longer active",
@@ -1204,98 +992,40 @@ async def device_heartbeat(
     return {"ok": not device.pop("limit_reached"), **device}
 
 
-@router.post("/logout")
-async def logout(response: Response) -> dict:
-    """Clear the JWT cookie.
-
-    Deletion attributes mirror ``login`` structurally via ``_cookie_attrs()``
-    (see the rationale there and #623).
-    """
-    response.delete_cookie(**_cookie_attrs())
-    return {"ok": True}
-
-
-@router.post("/register", status_code=status.HTTP_201_CREATED)
-async def register(body: RegisterRequest, request: Request, response: Response) -> dict:
-    """
-    Bootstrap-only registration.
-
-    Public endpoint that creates the *first* admin account when the user store
-    is empty. Once an admin exists, this endpoint is closed; further accounts
-    must be created by an admin via ``POST /api/auth/users``.
-
-    Only available when AUTH_ENABLED=true.
-    """
-    if not AUTH_ENABLED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Auth is disabled — registration is not available.",
-        )
-
-    _require_private_frontend(request)
+@router.post("/logout", response_model=LogoutResponse, response_model_exclude_unset=True)
+async def logout(request: Request, response: Response) -> dict:
+    """Revoke the selected session before clearing its browser cookie."""
+    authorization = request.headers.get("authorization")
+    cookie = request.cookies.get(_COOKIE_NAME)
+    _check_cookie_origin(request, authorization, cookie)
+    token = _extract_token(authorization, cookie)
+    material = None
+    if token:
+        material = revoke_and_take_id_token(token)
     _no_store(response)
-
-    if POCKETBASE_ENABLED:
-        # PocketBase deployments are documented as single-user. Keep registration
-        # closed and require admins to provision users in the PocketBase admin UI.
-        if not is_first_user():
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Self-registration is closed. Ask an administrator to create your account.",
+    response.delete_cookie(**_cookie_attrs(request))
+    _oidc_headers(response)
+    result = {"ok": True, "continuation_url": None, "sso_cookie_may_remain": True}
+    if material:
+        try:
+            binding = secrets.token_urlsafe(32)
+            handle = oidc_state.create(
+                "logout",
+                binding,
+                {
+                    "user_id": material[0],
+                    "encrypted_id_token": base64.b64encode(material[1]).decode(),
+                },
+                ttl=120,
             )
-        result = register_pb(username=body.username, email=body.username, password=body.password)
-        if not result:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Registration failed — username or email may already be taken.",
+            _oidc_cookie(response, oidc.LOGOUT_COOKIE, binding, ttl=120)
+            result["continuation_url"] = "/api/auth/oidc/logout/continue?" + urlencode(
+                {"state": handle}
             )
-        logger.info(f"First user registered via PocketBase: '{body.username}'")
-        return {
-            "ok": True,
-            "user_id": result.get("id", ""),
-            "username": body.username,
-            "role": "user",
-            "is_first_user": True,
-            "is_admin": False,
-        }
-
-    # Standard mode — only allowed before the first admin exists.
-    if not is_first_user():
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Self-registration is closed. Ask an administrator to create your account.",
-        )
-
-    existing = {u["username"] for u in list_users()}
-    if body.username in existing:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Username already taken",
-        )
-
-    add_user(body.username, body.password)
-    user_id = ""
-    role = "user"
-    for item in list_users():
-        if item.get("username") == body.username:
-            user_id = str(item.get("id") or "")
-            role = str(item.get("role") or "user")
-            break
-    logger.info(f"First user (admin) registered: '{body.username}'")
-    return {
-        "ok": True,
-        "user_id": user_id,
-        "username": body.username,
-        "role": role,
-        "is_first_user": True,
-        "is_admin": role == "admin",
-    }
-
-
-@router.get("/is_first_user")
-async def check_is_first_user() -> dict:
-    """Return whether the user store is empty (used by the register UI)."""
-    return {"is_first_user": is_first_user() if AUTH_ENABLED else False}
+        except (oidc.OIDCRejected, OSError, sqlite3.Error):
+            # The local revocation is already committed even if continuation setup fails.
+            pass
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -1325,10 +1055,10 @@ def _sniff_image(data: bytes) -> str | None:
 
 def _require_profile_identity(payload: TokenPayload | None) -> TokenPayload:
     """Shared guard for the self-service profile endpoints."""
-    if not AUTH_ENABLED or payload is None:
+    if payload is None:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Auth is disabled — profiles are not available.",
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated.",
         )
     return payload
 
@@ -1341,15 +1071,35 @@ async def get_profile(
     current = _require_profile_identity(payload)
     info = get_user_info(current.username)
     if info is None:
-        # PocketBase-backed identities have no local record; fall back to the
-        # token claims so the profile page still renders.
-        return UserInfo(
-            id=current.user_id,
-            username=current.username,
-            role=current.role,
-            created_at="",
-        )
-    return UserInfo(**info, can_change_password=not POCKETBASE_ENABLED)
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return UserInfo(**info, can_change_password=True)
+
+
+@router.put("/profile/display-name")
+async def update_display_name(
+    body: DisplayNameRequest,
+    payload: TokenPayload | None = Depends(require_auth),
+) -> dict:
+    """Set or clear the current user's display name.
+
+    This is a self-service endpoint: it resolves the account exactly like the
+    other ``/profile/*`` routes. A token whose account has disappeared gets 404.
+    """
+    current = _require_profile_identity(payload)
+    try:
+        normalized = DisplayNameField.normalize(body.display_name)
+    except InvalidDisplayName as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    from deeptutor.multi_user.identity import set_display_name
+
+    record = set_display_name(current.username, normalized)
+    if record is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return {"ok": True, "display_name": DisplayNameField.read(record)}
 
 
 @router.put("/profile")
@@ -1381,15 +1131,9 @@ async def upload_avatar(
     """Upload an avatar image for the current user.
 
     The client is expected to crop/resize before uploading; the server only
-    enforces a size cap and validates the format by magic bytes. Not available
-    in PocketBase mode (those identities have no local user record).
+    enforces a size cap and validates the format by magic bytes.
     """
     current = _require_profile_identity(payload)
-    if POCKETBASE_ENABLED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Avatar upload is not available in PocketBase mode.",
-        )
     if not current.user_id or not _USER_ID_RE.match(current.user_id):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1476,14 +1220,6 @@ async def get_avatar_image(
 # ---------------------------------------------------------------------------
 
 
-def _require_local_password_auth() -> None:
-    if not AUTH_ENABLED or POCKETBASE_ENABLED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password changes are only available for local authenticated accounts.",
-        )
-
-
 @router.put("/profile/password", status_code=status.HTTP_200_OK)
 async def change_password(
     body: ChangePasswordRequest,
@@ -1492,12 +1228,10 @@ async def change_password(
     """Change the current user's own password.
 
     The current password is required so that a stolen session alone cannot
-    take the account over. Existing JWTs remain valid until they expire —
-    tokens are stateless, which is the same trade-off the rest of the app
-    already makes.
+    take the account over. Password changes preserve existing sessions;
+    their fixed expiry and explicit revocation still apply.
     """
     current = _require_profile_identity(payload)
-    _require_local_password_auth()
 
     from deeptutor.multi_user.identity import get_user
     from deeptutor.multi_user.identity import set_password as _set_password
@@ -1536,7 +1270,6 @@ async def list_devices(
 ) -> dict:
     """List local device credential metadata without credential secrets."""
 
-    _require_builtin_device_auth()
     credentials = list_device_credentials(user_id=user_id, include_revoked=include_revoked)
     users = {str(user.get("id") or ""): str(user.get("username") or "") for user in list_users()}
     return {
@@ -1546,52 +1279,11 @@ async def list_devices(
     }
 
 
-@router.post("/devices", status_code=status.HTTP_201_CREATED)
-async def issue_device(
-    body: DeviceCredentialCreateRequest,
-    current: TokenPayload = Depends(require_admin),
-) -> dict:
-    """Issue a revocable device credential for an ordinary local account."""
-
-    _require_builtin_device_auth()
-    if get_user_by_id(body.user_id) is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    try:
-        device, pairing_code, pin = issue_device_credential(
-            user_id=body.user_id,
-            device_name=body.device_name,
-            expires_at=datetime.now(timezone.utc) + timedelta(days=body.expires_in_days),
-            daily_limit_minutes=body.daily_limit_minutes,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    log_admin_action(
-        "device_credential_issue",
-        target_user_id=body.user_id,
-        summary={
-            "device_credential_id": device["id"],
-            "device_name": device["device_name"],
-            "expires_at": device["expires_at"],
-            "daily_limit_minutes": device["daily_limit_minutes"],
-        },
-    )
-    logger.info(
-        f"Admin '{current.username if current else 'local'}' issued device "
-        f"credential {device['id']} for user id '{body.user_id}'"
-    )
-    return {
-        "device": device,
-        "pairing_code": pairing_code,
-        "pin": pin,
-    }
-
-
 @router.delete("/devices/{device_credential_id}")
 async def revoke_device(
     device_credential_id: str,
     current: TokenPayload = Depends(require_admin),
 ) -> dict:
-    _require_builtin_device_auth()
     device = revoke_device_credential(
         device_credential_id,
         revoked_by=str(current.user_id if current else ""),
@@ -1615,101 +1307,41 @@ async def get_users(_: TokenPayload = Depends(require_admin)) -> list[UserInfo]:
     return [UserInfo(**u) for u in list_users()]
 
 
-def _require_local_learner(current: TokenPayload) -> tuple[str, dict]:
-    """Resolve a self-service profile request to its local learner account."""
-
-    if current.role == "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Learner profile required"
-        )
+def _require_local_account(current: TokenPayload) -> tuple[str, dict]:
+    """Resolve a self-service request to its authenticated local account."""
     account = get_user_by_id(current.user_id)
     if account is None or account[0] != current.username:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    if str(account[1].get("preset") or "standard") != "learner":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN, detail="Learner profile required"
-        )
     return account
 
 
-@router.get("/profile/learner-profile")
-async def get_current_learner_profile(current: TokenPayload = Depends(require_auth)) -> dict:
-    """Return the authenticated learner's own profile."""
-    _require_local_learner(current)
-    profile = load_learner_profile(current.username)
-    return {"learner_profile": profile}
+@router.get("/profile/about_me", response_model=AboutMe)
+async def get_current_about_me(current: TokenPayload = Depends(require_auth)) -> AboutMe:
+    """Return the authenticated account's saved 关于我."""
+    _require_local_account(current)
+    value = get_about_me(current.username)
+    if value is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return AboutMe.model_validate(value)
 
 
-@router.put("/profile/learner-profile")
-async def put_current_learner_profile(
-    body: LearnerProfileRequest,
+@router.put("/profile/about_me", response_model=AboutMe)
+async def put_current_about_me(
+    body: AboutMe,
     current: TokenPayload = Depends(require_auth),
-) -> dict:
-    """Update only the authenticated learner's own profile."""
-    _require_local_learner(current)
-    from deeptutor.multi_user.learner_profile import normalize_profile
-
-    try:
-        profile = normalize_profile(body.model_dump(exclude_none=True))
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-        ) from exc
-    updated = set_learner_profile(current.username, profile)
+) -> AboutMe:
+    """Replace only the authenticated account's 关于我, preserving its text exactly."""
+    _require_local_account(current)
+    updated = set_about_me(current.username, body.model_dump())
+    if updated is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     log_usage(
-        "learner_profile",
+        "about_me",
         current.user_id,
         "self_update",
-        {"fields": sorted(profile or {})},
+        {"address_length": len(body.address), "free_text_length": len(body.free_text)},
     )
-    return {"learner_profile": updated}
-
-
-@router.get("/users/{username}/learner-profile")
-async def get_learner_profile(username: str, _: TokenPayload = Depends(require_admin)) -> dict:
-    """Return the structured profile managed for an ordinary learner."""
-    from deeptutor.multi_user.identity import get_user
-
-    user = get_user(username)
-    if (
-        user is None
-        or str(user.get("role") or "user") == "admin"
-        or str(user.get("preset") or "standard") != "learner"
-    ):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    return {"learner_profile": user.get("learner_profile")}
-
-
-@router.put("/users/{username}/learner-profile")
-async def put_learner_profile(
-    username: str,
-    body: LearnerProfileRequest,
-    current: TokenPayload = Depends(require_admin),
-) -> dict:
-    from deeptutor.multi_user.identity import get_user
-    from deeptutor.multi_user.learner_profile import normalize_profile
-
-    user = get_user(username)
-    if (
-        user is None
-        or str(user.get("role") or "user") == "admin"
-        or str(user.get("preset") or "standard") != "learner"
-    ):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    try:
-        profile = normalize_profile(body.model_dump(exclude_none=True))
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
-        ) from exc
-    updated = set_learner_profile(username, profile)
-    log_admin_action(
-        "learner_profile_update",
-        target_user_id=str(user.get("id") or ""),
-        summary={"fields": sorted(profile or {})},
-    )
-    logger.info("Admin '%s' updated learner profile for '%s'", current.username, username)
-    return {"learner_profile": updated}
+    return AboutMe.model_validate(updated)
 
 
 def _validation_message(exc: ValidationError) -> str:
@@ -1727,89 +1359,62 @@ def _create_admin_user(
     """Create one ordinary account through the shared admin provision path."""
     actor = current.username if current else "local"
 
-    if POCKETBASE_ENABLED:
-        if body.preset != "standard":
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Only the standard preset is available in PocketBase mode.",
-            )
-        result = register_pb(username=body.username, email=body.username, password=body.password)
-        if not result:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="Failed to create user — username may already be taken.",
-            )
-        logger.info("Admin '%s' created PocketBase user '%s'", actor, body.username)
-        return {
-            "ok": True,
-            "user_id": result.get("id", ""),
-            "username": body.username,
-            "role": "user",
-            "is_admin": False,
-            "preset": "standard",
-        }
+    try:
+        display_name = AdminCreateDisplayName.resolve(body.display_name)
+    except InvalidDisplayName as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
 
-    if any(item.get("username") == body.username for item in list_users()):
+    folded_name = body.username.strip().lower()
+    if any(str(item.get("username") or "").lower() == folded_name for item in list_users()):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already taken")
 
-    add_user(body.username, body.password, preset=body.preset)
+    try:
+        stored_username = add_user(body.username, body.password)
+    except UsernameConflict as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Username already taken"
+        ) from exc
     created = next(
-        (item for item in list_users() if item.get("username") == body.username),
+        (item for item in list_users() if item.get("username") == stored_username),
         None,
     )
     user_id = str(created.get("id") or "") if created else ""
     role = str(created.get("role") or "user") if created else "user"
-    preset = str(created.get("preset") or "standard") if created else "standard"
 
     if role != "user":
-        delete_user(body.username)
+        delete_user(stored_username)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Only non-admin users can be provisioned by this endpoint.",
         )
 
-    if preset == "learner":
-        from deeptutor.multi_user.grants import learner_grant, save_grant
-
-        try:
-            save_grant(user_id, learner_grant(user_id))
-        except Exception as exc:
-            rolled_back = False
-            try:
-                rolled_back = delete_user(body.username)
-            except Exception:
-                logger.exception(
-                    "Failed to roll back user '%s' after learner grant initialization failed",
-                    body.username,
-                )
-            if not rolled_back:
-                logger.error(
-                    "Learner account '%s' may remain after grant initialization failed",
-                    body.username,
-                )
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="The learner preset could not be initialized.",
-            ) from exc
+    try:
+        stored_display_name = AdminCreateDisplayName.apply(stored_username, display_name)
+    except DisplayNameRecordMissing as exc:
+        # The record vanished between creation and the name write (e.g. a
+        # concurrent delete); report it like the self-service route does.
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found") from exc
 
     from deeptutor.multi_user.identity import set_must_change_password
 
-    set_must_change_password(body.username, True)
+    set_must_change_password(stored_username, True)
     logger.info(
-        "Admin '%s' created user '%s' (role=%r, preset=%r)",
+        "Admin '%s' created user '%s' (role=%r)",
         actor,
-        body.username,
+        stored_username,
         role,
-        preset,
     )
     return {
         "ok": True,
         "user_id": user_id,
-        "username": body.username,
+        "username": stored_username,
         "role": role,
         "is_admin": False,
-        "preset": preset,
         "must_change_password": True,
+        "display_name": stored_display_name,
     }
 
 
@@ -1819,11 +1424,6 @@ async def admin_create_user(
     current: TokenPayload = Depends(require_admin),
 ) -> dict:
     """Admin-only: create one ordinary user account."""
-    if not AUTH_ENABLED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Auth is disabled — user creation is not available.",
-        )
     return _create_admin_user(body, current)
 
 
@@ -1837,12 +1437,6 @@ async def admin_import_users(
     The response is row-oriented so one invalid record does not erase the
     context of the valid records around it. Passwords are never returned.
     """
-    if not AUTH_ENABLED:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Auth is disabled — user import is not available.",
-        )
-
     content = await file.read(_USER_IMPORT_MAX_BYTES + 1)
     await file.close()
     if len(content) > _USER_IMPORT_MAX_BYTES:
@@ -1860,11 +1454,11 @@ async def admin_import_users(
 
     reader = csv.DictReader(io.StringIO(text, newline=""))
     fieldnames = [str(name or "").strip().lower() for name in reader.fieldnames or []]
-    expected = ["username", "password", "preset"]
+    expected = ["username", "password"]
     if fieldnames != expected:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="CSV header must be exactly: username,password,preset",
+            detail="CSV header must be exactly: username,password",
         )
     # DictReader keeps the original header spelling as dictionary keys.
     reader.fieldnames = expected
@@ -1898,7 +1492,6 @@ async def admin_import_users(
             body = AdminCreateUserRequest(
                 username=username,
                 password=str(row.get("password") or ""),
-                preset=str(row.get("preset") or "").strip() or "standard",
             )
         except ValidationError as exc:
             results.append(
@@ -1955,7 +1548,12 @@ def _delete_admin_user(username: str, current: TokenPayload | None) -> tuple[int
     # Capture the id before the record disappears so the avatar file can go too.
     info = get_user_info(username)
 
-    removed = delete_user(username)
+    from deeptutor.access.provisioning import ProvisioningError
+
+    try:
+        removed = delete_user(username)
+    except ProvisioningError as exc:
+        return 503, str(exc)
     if not removed:
         return 404, "User not found"
 
@@ -1976,7 +1574,7 @@ async def remove_user(
     current: TokenPayload = Depends(require_admin),
 ) -> dict:
     """Delete a user. Admins cannot delete their own account."""
-    status_code, detail = _delete_admin_user(username, current)
+    status_code, detail = await asyncio.to_thread(_delete_admin_user, username, current)
     if status_code != 200:
         raise HTTPException(status_code=status_code, detail=detail)
     return {"ok": True}
@@ -1990,7 +1588,7 @@ async def batch_remove_users(
     """Delete selected users and report each outcome separately."""
     results: list[dict] = []
     for username in body.usernames:
-        _status_code, detail = _delete_admin_user(username, current)
+        _status_code, detail = await asyncio.to_thread(_delete_admin_user, username, current)
         results.append({"username": username, "ok": not detail, "error": detail or None})
 
     deleted_count = sum(1 for result in results if result["ok"])
@@ -2043,7 +1641,6 @@ async def admin_reset_password(
     Intended for colleagues who forgot theirs. An admin changing their own
     password should use PUT /profile/password, which also checks the old one.
     """
-    _require_local_password_auth()
 
     from deeptutor.multi_user.identity import set_must_change_password
     from deeptutor.multi_user.identity import set_password as _set_password

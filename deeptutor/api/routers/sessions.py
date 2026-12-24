@@ -1,39 +1,40 @@
+# Modified by the Gradus project, 2026.
 """
 Unified session history API.
 """
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import re
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field, field_validator
 
 from deeptutor.core.turn_request import TurnRequest
-from deeptutor.modules.catalog import module_enabled
-from deeptutor.response_languages import validate_reply_language_override
+from deeptutor.services.i18n import t
+from deeptutor.services.public_errors import stored_error_text
 from deeptutor.services.session import get_session_store, get_sqlite_session_store
+from deeptutor.services.session.attachments import get_attachment_store
+from deeptutor.services.session.message_files import AttachmentRefused
 from deeptutor.services.session.organization import (
     list_all_sessions_snapshot,
     validate_parent_assignment,
 )
+from deeptutor.services.session.protocol import ConversationChanged
 from deeptutor.services.session.provider_response_state import (
     redact_private_message_metadata as _redact_provider_state_metadata,
 )
 from deeptutor.services.session.search import MAX_SEARCH_QUERY_CHARS
+from deeptutor.services.session.stored_failures import with_shown_failures
 from deeptutor.services.session.thread_attribution import (
     BACKFILL_ATTEMPTED_KEY,
     parent_message_role,
 )
-from deeptutor.services.storage.attachment_store import get_attachment_store
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-_LEGACY_TIMED_MEDIA_ID = re.compile(r"^[0-9a-f]{16,64}$")
 
 
 def _turn_application_service():
@@ -75,6 +76,13 @@ async def replace_submission(body: SubmissionReplacementRequest):
         )
     except NotImplementedError as exc:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
+    except ConversationChanged as exc:
+        # The page reads the conversation again and keeps the text as unsent.
+        detail = {"code": "conversation_changed", "message": t("api.conversation_changed")}
+        raise HTTPException(status_code=409, detail=detail) from exc
+    except AttachmentRefused as exc:
+        detail = {"code": exc.error_code, "message": str(exc), "attachments": exc.items}
+        raise HTTPException(status_code=409, detail=detail) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -98,21 +106,12 @@ class SessionOrganizationRequest(BaseModel):
 
     workspace_id: str | None = None
     parent_session_id: str | None = None
-    session_kind: Literal["chat", "selection_tutor", "immersive_reading"] | None = None
+    session_kind: Literal["chat", "selection_tutor", ] | None = None
     pinned: bool | None = None
     archived: bool | None = None
     # Which message a Little Tutor thread is filed under; null detaches it from
     # its message without deleting the thread.
     tutor_source_message_id: int | str | None = None
-
-
-class SessionReplyLanguageRequest(BaseModel):
-    language: str | None
-
-    @field_validator("language")
-    @classmethod
-    def _supported_language(cls, value: str | None) -> str | None:
-        return validate_reply_language_override(value)
 
 
 class QuizResultItem(BaseModel):
@@ -158,94 +157,6 @@ def _format_quiz_results_message(answers: list[QuizResultItem]) -> str:
         lines.append(f"{idx}. {qid}Q: {question} -> Answered: {user_answer}{suffix}")
     lines.append(f"Score: {correct}/{total} ({score_pct}%)")
     return "\n".join(lines)
-
-
-def _legacy_watching_media_id(preferences: dict[str, Any]) -> str:
-    watching = (
-        preferences.get("workspace_mode") == "immersive_watching"
-        or preferences.get("capability") == "immersive_watching"
-        or preferences.get("session_kind") == "immersive_watching"
-    )
-    if not watching:
-        return ""
-    candidate = str(preferences.get("timed_media_id") or "").strip().lower()
-    return candidate if _LEGACY_TIMED_MEDIA_ID.fullmatch(candidate) else ""
-
-
-async def _normalize_legacy_watching_session(
-    store: Any,
-    session: dict[str, Any],
-    *,
-    persist: bool,
-) -> bool:
-    preferences = session.get("preferences") if isinstance(session.get("preferences"), dict) else {}
-    from deeptutor.video_learning.service import TimedMediaNotFound
-
-    timed_media_id = _legacy_watching_media_id(preferences)
-    if not timed_media_id:
-        for message in reversed(session.get("messages") or []):
-            metadata = message.get("metadata") or {}
-            snapshot = metadata.get("request_snapshot") or metadata.get("requestSnapshot") or {}
-            recovered = snapshot.get("timedMediaId") or snapshot.get("timed_media_id")
-            candidate = _legacy_watching_media_id({**preferences, "timed_media_id": recovered})
-            if candidate:
-                timed_media_id = candidate
-                break
-    if not timed_media_id:
-        normalized = {
-            **preferences,
-            "capability": "chat",
-            "workspace_mode": "",
-            "session_kind": "chat",
-            "legacy_watching_unavailable": True,
-        }
-        session["preferences"] = normalized
-        if persist:
-            await store.update_session_preferences(str(session.get("id")), normalized)
-        return True
-    try:
-        from deeptutor.video_learning.reading_migration import WatchingToReadingMigration
-
-        migrated = await WatchingToReadingMigration().migrate(
-            timed_media_id,
-            session_id=str(session.get("id") or ""),
-            session_title=str(session.get("title") or "Imported video conversation"),
-        )
-    except TimedMediaNotFound:
-        normalized = {
-            **preferences,
-            "capability": "chat",
-            "workspace_mode": "",
-            "session_kind": "chat",
-            "legacy_watching_unavailable": True,
-        }
-        normalized.pop("timed_media_viewport", None)
-        session["preferences"] = normalized
-        if persist:
-            await store.update_session_preferences(str(session.get("id")), normalized)
-        return True
-    except Exception:
-        logger.warning(
-            "Could not migrate legacy Watching session %s to Reading",
-            session.get("id"),
-            exc_info=True,
-        )
-        return False
-    normalized = {
-        **preferences,
-        "capability": "chat",
-        "workspace_mode": "immersive_reading",
-        "session_kind": "immersive_reading",
-        "reading_workspace_id": migrated.reading_workspace_id,
-        "reading_material_id": migrated.reading_material_id,
-        # Kept as provenance and a provider-cache pointer; it is no longer routing state.
-        "timed_media_id": timed_media_id,
-    }
-    normalized.pop("timed_media_viewport", None)
-    session["preferences"] = normalized
-    if persist:
-        await store.update_session_preferences(str(session.get("id")), normalized)
-    return True
 
 
 @router.get("")
@@ -346,27 +257,15 @@ def _attach_orphaned_failed_turns(
             )
         if match is None:
             continue
-        user_index, user = match
-        next_user_index = next((index for index, _ in users if index > user_index), len(messages))
+        _, user = match
         # A subsequent retry may have answered this same user row. Its real
         # assistant bubble wins; showing an earlier failure beside it would
-        # tell the learner that the answered question is still broken. Legacy
-        # PocketBase rows have no parent link, so use their linear position
-        # only when the parent field is absent, and only after the failure.
+        # tell the learner that the answered question is still broken.
         if any(
             message.get("role") == "assistant"
-            and (
-                (
-                    str(message.get("parent_message_id") or "") == str(user.get("id") or "")
-                    and float(message.get("created_at") or 0) >= started
-                )
-                or (
-                    "parent_message_id" not in message
-                    and user_index < index < next_user_index
-                    and float(message.get("created_at") or 0) >= finished
-                )
-            )
-            for index, message in enumerate(messages)
+            and str(message.get("parent_message_id") or "") == str(user.get("id") or "")
+            and float(message.get("created_at") or 0) >= started
+            for message in messages
         ):
             continue
         metadata = user.get("metadata")
@@ -378,7 +277,9 @@ def _attach_orphaned_failed_turns(
             continue
         metadata["orphaned_failed_turn"] = {
             "turn_id": turn_id,
-            "error": str(turn.get("error") or ""),
+            "error": stored_error_text(
+                str(turn.get("error") or ""), str(turn.get("failure_code") or "")
+            ),
             "failure_code": str(turn.get("failure_code") or ""),
             "retryable": bool(turn.get("retryable")),
             "finished_at": finished,
@@ -428,31 +329,6 @@ async def list_recycle_bin(
     return {"sessions": sessions}
 
 
-@router.post("/{session_id}/migrate-watching")
-async def migrate_watching_session(session_id: str):
-    from deeptutor.services.workspace.activity import workspace_writer
-
-    @workspace_writer
-    async def migrate():
-        store = get_session_store()
-        session = await store.get_session_with_messages(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
-        preferences = session.get("preferences") or {}
-        if any(
-            preferences.get(key) == "immersive_watching"
-            for key in ("capability", "workspace_mode", "session_kind")
-        ):
-            if not await _normalize_legacy_watching_session(store, session, persist=True):
-                raise HTTPException(
-                    status_code=409,
-                    detail="The legacy video could not be opened in Reading. The original conversation is preserved.",
-                )
-        return await get_session(session_id)
-
-    return await migrate()
-
-
 @router.get("/{session_id}")
 async def get_session(session_id: str):
     store = get_session_store()
@@ -463,6 +339,8 @@ async def get_session(session_id: str):
         session.get("messages", []), await store.list_orphaned_failed_turns(session_id)
     )
     _redact_private_message_metadata(session.get("messages", []))
+    for message in session.get("messages", []):
+        message["events"] = with_shown_failures(message.get("events"))
     _truncate_oversized_events(session.get("messages", []))
     return session
 
@@ -523,15 +401,7 @@ async def get_message_events(
     trace = await store.get_message_trace(session_id, message_id, after_seq, limit)
     if trace is None:
         raise HTTPException(status_code=404, detail="Message not found")
-    return trace
-
-
-@router.get("/{session_id}/ask-hint")
-async def get_session_ask_hint(session_id: str) -> dict[str, Any]:
-    """One line the user is likely to type next, for the home composer placeholder."""
-    from deeptutor.services.chat_hints import get_ask_hint
-
-    return await get_ask_hint(session_id)
+    return {**trace, "events": with_shown_failures(trace["events"])}
 
 
 @router.patch("/{session_id}")
@@ -540,33 +410,7 @@ async def rename_session(session_id: str, payload: SessionRenameRequest):
     updated = await store.update_session_title(session_id, payload.title)
     if not updated:
         raise HTTPException(status_code=404, detail="Session not found")
-    # The reader keeps its own list of a collection's conversations; the
-    # sidebar is where they are renamed, so the list has to hear about it.
-    try:
-        if module_enabled("reading"):
-            from deeptutor.reading.catalog_store import ReadingCatalogStore
-
-            await asyncio.to_thread(
-                ReadingCatalogStore().retitle_session, session_id, payload.title
-            )
-    except Exception:
-        logger.exception("failed to retitle reading conversation %s", session_id)
     session = await store.get_session(session_id)
-    return {"session": session}
-
-
-@router.patch("/{session_id}/reply-language")
-async def update_session_reply_language(session_id: str, payload: SessionReplyLanguageRequest):
-    """Fix this conversation's reply language, or return to the account default."""
-    store = get_session_store()
-    if await store.get_session(session_id) is None:
-        raise HTTPException(status_code=404, detail="Session not found")
-    updated = await store.update_session_preferences(
-        session_id, {"reply_language_override": payload.language}
-    )
-    session = await store.get_session(session_id)
-    if not updated or session is None:
-        raise HTTPException(status_code=404, detail="Session not found")
     return {"session": session}
 
 
@@ -726,31 +570,9 @@ async def delete_session(session_id: str):
                         detail="Active conversation turn could not be stopped before deletion",
                     )
     for target in reversed(ordered):
-        if not await store.delete_session(target):
+        if not await store.delete_session(target, operation="sidebar"):
             raise HTTPException(status_code=409, detail="Unable to delete conversation")
-        await _cleanup_deleted_session(target)
     return {"deleted": True, "session_id": session_id}
-
-
-async def _cleanup_deleted_session(session_id: str) -> None:
-    try:
-        if module_enabled("mastery"):
-            from deeptutor.learning.storage import LearningStore
-
-            await asyncio.to_thread(LearningStore().detach_session, session_id)
-    except Exception:
-        logger.exception("failed to detach mastery paths for session %s", session_id)
-    try:
-        await get_attachment_store().delete_session(session_id)
-    except Exception:
-        logger.exception("failed to clean up attachments for session %s", session_id)
-    try:
-        if module_enabled("reading"):
-            from deeptutor.reading.catalog_store import ReadingCatalogStore
-
-            await asyncio.to_thread(ReadingCatalogStore().forget_session, session_id)
-    except Exception:
-        logger.exception("failed to detach reading collections for session %s", session_id)
 
 
 @router.post("/{session_id}/restore")
@@ -769,15 +591,6 @@ async def purge_session(session_id: str):
     purged = await store.hard_delete_session(session_id)
     if not purged:
         raise HTTPException(status_code=404, detail="Session not found in recycle bin")
-    await _cleanup_deleted_session(session_id)
-    from deeptutor.services.task_board import get_task_board_store
-    from deeptutor.services.workspace.context import current_workspace_id
-
-    await asyncio.to_thread(
-        get_task_board_store(migrate_legacy=False).remove_session,
-        current_workspace_id(),
-        session_id,
-    )
     return {"purged": True, "session_id": session_id}
 
 
@@ -824,6 +637,7 @@ async def record_quiz_results(session_id: str, payload: QuizResultsRequest):
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found")
     content = _format_quiz_results_message(payload.answers)
+    # QuizViewer still submits answers to historical quizzes; retain their legacy capability.
     await store.add_message(
         session_id=session_id,
         role="user",

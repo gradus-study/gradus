@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -15,22 +16,13 @@ def test_delete_session_cleans_only_current_user_artifacts(as_user, monkeypatch)
     session_id = "shared-session-id"
     attachment_id = "upload-1"
 
-    class _SessionStore:
-        async def get_session(self, candidate: str) -> dict[str, str] | None:
-            """The router looks the row up first, so a 404 can't be deleted."""
-            return {"session_id": candidate} if candidate == session_id else None
-
-        async def list_sessions(self, *, limit: int, offset: int) -> list[dict[str, str]]:
-            return [{"session_id": session_id}][offset : offset + limit]
-
-        async def delete_session(self, candidate: str) -> bool:
-            return candidate == session_id
-
-    monkeypatch.setattr(sessions_router, "get_session_store", lambda: _SessionStore())
     reset_attachment_store()
 
     async def _seed(uid: str) -> None:
         with as_user(uid):
+            from deeptutor.services.session import get_session_store
+
+            await get_session_store().create_session(session_id=session_id)
             LearningStore().save(LearningProgress(book_id=session_id))
             await get_attachment_store().put(
                 session_id=session_id,

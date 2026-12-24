@@ -1,10 +1,9 @@
+# Modified by the Gradus project, 2026.
 """Create-mode (``create_target``) session plumbing: persist, explicit clear,
 regenerate restore, and the Resend replay table.
 
-Mirrors the harnesses already proven for persona/note_document_id in
-``test_capability_routing.py`` (full ``start_turn`` with a fake orchestrator
-capturing ``context.metadata``) and ``test_regenerate.py`` (a fake
-``start_turn`` recorder feeding ``regenerate_last_turn``).
+Uses the shared real-runtime harness for persona and the
+``test_regenerate.py`` recorder for ``regenerate_last_turn``.
 """
 
 from __future__ import annotations
@@ -17,87 +16,9 @@ from unittest.mock import patch
 
 import pytest
 
-from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
-from deeptutor.services.skill.service import SkillService
-
-
-async def _noop_async(*_args, **_kwargs):
-    return None
-
-
-def _fake_persona_service() -> SimpleNamespace:
-    return SimpleNamespace(load_for_context=lambda _name: "")
-
-
-def _configure_runtime(monkeypatch: pytest.MonkeyPatch, captured: dict, tmp_path: Path) -> None:
-    class FakeContextBuilder:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def build(self, **_kwargs):
-            return SimpleNamespace(
-                conversation_history=[],
-                conversation_summary="",
-                context_text="",
-                token_count=0,
-                budget=0,
-            )
-
-    class FakeOrchestrator:
-        async def handle(self, context):
-            captured["metadata"] = context.metadata
-            yield StreamEvent(
-                type=StreamEventType.CONTENT,
-                content="ok",
-                metadata={"call_kind": "llm_final_response"},
-            )
-            yield StreamEvent(
-                type=StreamEventType.DONE,
-                source=context.active_capability,
-                metadata={},
-            )
-
-    monkeypatch.setattr(
-        "deeptutor.services.config.runtime_settings.load_system_settings",
-        lambda: {"capability_routing_enabled": False},
-    )
-    monkeypatch.setattr("deeptutor.services.llm.config.get_llm_config", lambda: SimpleNamespace())
-    monkeypatch.setattr(
-        "deeptutor.services.session.context_builder.ContextBuilder", FakeContextBuilder
-    )
-    monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", FakeOrchestrator)
-    monkeypatch.setattr(
-        "deeptutor.services.memory.get_memory_store",
-        lambda: SimpleNamespace(read_l3_concat=lambda: "", emit=_noop_async),
-    )
-    monkeypatch.setattr(
-        "deeptutor.services.skill.get_skill_service",
-        lambda: SkillService(root=tmp_path / "skills", builtin_root=None),
-    )
-    monkeypatch.setattr("deeptutor.services.persona.get_persona_service", _fake_persona_service)
-
-
-async def _run_turn(runtime: TurnRuntimeManager, payload: dict) -> tuple[dict, dict]:
-    session, turn = await runtime.start_turn(
-        {
-            "type": "start_turn",
-            "tools": [],
-            "knowledge_bases": [],
-            "attachments": [],
-            "language": "en",
-            "capability": "chat",
-            "content": "hello",
-            **payload,
-        }
-    )
-    async for _event in runtime.subscribe_turn(turn["id"], after_seq=0):
-        pass
-    detail = await runtime.store.get_session(session["id"])
-    assert detail is not None
-    return turn, detail
-
+from tests.services.session.runtime_test_helpers import _configure_runtime, _run_turn
 
 # ---------------------------------------------------------------------------
 # Persist + explicit clear (TurnRequestPreparer.start_turn)
@@ -170,8 +91,10 @@ class _FakeStartTurnRecorder:
         *,
         replace_assistant_message_id: int | str | None = None,
         persist_llm_selection_only: bool = False,
+        saved_attachments: list[dict[str, Any]] | None = None,
     ) -> tuple[dict, dict]:
         self.calls.append(payload)
+        self.attachments = saved_attachments
         if replace_assistant_message_id is not None:
             await self.store.delete_message(replace_assistant_message_id)
         return (
@@ -220,7 +143,7 @@ class TestRegenerateRestore:
         )
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(runtime.regenerate_last_turn(sid, overrides={"create_target": ""}))
         assert recorder.calls[0]["create_target"] is None
 
@@ -234,7 +157,7 @@ class TestRegenerateRestore:
         )
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(runtime.regenerate_last_turn(sid))
         assert recorder.calls[0]["create_target"] == "skill"
 
@@ -242,7 +165,7 @@ class TestRegenerateRestore:
         sid = _seed_session(store, preferences={"create_target": "persona"})
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(runtime.regenerate_last_turn(sid))
         assert recorder.calls[0]["create_target"] == "persona"
 
@@ -250,7 +173,7 @@ class TestRegenerateRestore:
         sid = _seed_session(store)
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(runtime.regenerate_last_turn(sid))
         assert recorder.calls[0]["create_target"] is None
 
@@ -260,7 +183,7 @@ class TestResendReplayTable:
         sid = _seed_session(store, user_metadata={"request_snapshot": {"createTarget": "persona"}})
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(runtime.regenerate_last_turn(sid, overrides={"replay_snapshot": True}))
         assert recorder.calls[0]["create_target"] == "persona"
 
@@ -270,7 +193,7 @@ class TestResendReplayTable:
         sid = _seed_session(store, user_metadata={"request_snapshot": {"createTarget": "persona"}})
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(
                 runtime.regenerate_last_turn(
                     sid, overrides={"replay_snapshot": True, "create_target": ""}

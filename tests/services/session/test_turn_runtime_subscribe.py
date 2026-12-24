@@ -1,7 +1,7 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
-import threading
 from types import SimpleNamespace
 
 import pytest
@@ -20,6 +20,9 @@ from deeptutor.services.session.turns import lifecycle as lifecycle_module
 
 def _isolate_learning_store(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
     def _init(self, root=None):
+        from tests.account_fixtures import current_learning_scope
+
+        self._scope = current_learning_scope()
         self._root = tmp_path / "learning"
         self._root.mkdir(parents=True, exist_ok=True)
 
@@ -122,20 +125,6 @@ async def test_has_live_executions_counts_placeholders_and_running_tasks(tmp_pat
 
     await task
     assert await runtime.has_live_executions() is False
-
-
-@pytest.mark.asyncio
-async def test_managed_update_reservation_is_atomic_with_turn_ownership(tmp_path) -> None:
-    runtime = TurnRuntimeManager(SQLiteSessionStore(tmp_path / "chat_history.db"))
-    reserved = object()
-
-    assert await runtime.reserve_managed_update(lambda: reserved) is reserved
-    runtime._managed_update_is_active = lambda: True  # type: ignore[method-assign]
-    with pytest.raises(RuntimeError, match="preparing an update"):
-        await runtime._ensure_accepting_turns()
-
-    runtime._managed_update_is_active = lambda: False  # type: ignore[method-assign]
-    await runtime._ensure_accepting_turns()
 
 
 @pytest.mark.asyncio
@@ -963,7 +952,6 @@ async def test_card_answer_is_committed_before_the_turn_runs(
     assert committed.user_answer == "C"
 
     await runtime.cancel_turn(turn["id"])
-    LearningStore().release_path_lease("shared", turn_id=turn["id"])
 
 
 @pytest.mark.asyncio
@@ -993,10 +981,13 @@ async def test_card_answer_is_ruled_on_before_the_tutor_speaks(
     _, turn = await runtime.start_turn(_mastery_payload(session["id"], "shared"))
     execution = runtime._executions[turn["id"]]
 
-    grade = await runtime._grade_submitted_card_answer(
+    from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
+
+    grade = await compose_turn_changes(store).hooks.execution._grade_submitted_card_answer(
         execution,
         path_id="shared",
         answer={"question_id": interaction.interaction_id, "text": "C"},
+        publish=runtime._publish_live_event,
     )
 
     assert grade is not None
@@ -1017,7 +1008,6 @@ async def test_card_answer_is_ruled_on_before_the_tutor_speaks(
     assert carried["is_correct"] is True
 
     await runtime.cancel_turn(turn["id"])
-    LearningStore().release_path_lease("shared", turn_id=turn["id"])
 
 
 @pytest.mark.asyncio
@@ -1049,16 +1039,21 @@ async def test_declining_a_card_drops_the_question_before_the_tutor_speaks(
 
     # A card that is no longer the open question drops nothing: by then it is
     # one the learner cannot have been declining.
+    from deeptutor.services.session.turn_change_lifecycle import compose_turn_changes
+
+    adapter = compose_turn_changes(store).hooks.execution
     assert (
-        await runtime._skip_card_question(
-            execution, path_id="shared", skip={"question_id": "some-other-question"}
+        await adapter._skip_card_question(
+            execution, path_id="shared", skip={"question_id": "some-other-question"},
+            publish=runtime._publish_live_event,
         )
         is None
     )
     assert LearningService().store.get_active_interaction("shared") is not None
 
-    skip = await runtime._skip_card_question(
-        execution, path_id="shared", skip={"question_id": interaction.interaction_id}
+    skip = await adapter._skip_card_question(
+        execution, path_id="shared", skip={"question_id": interaction.interaction_id},
+        publish=runtime._publish_live_event,
     )
 
     assert skip is not None
@@ -1076,13 +1071,13 @@ async def test_declining_a_card_drops_the_question_before_the_tutor_speaks(
     assert len(published) == 1
 
     await runtime.cancel_turn(turn["id"])
-    LearningStore().release_path_lease("shared", turn_id=turn["id"])
 
 
 @pytest.mark.asyncio
-async def test_mastery_path_allows_only_one_live_turn_across_sessions(
+async def test_a_conversation_admits_one_turn_at_a_time_without_a_path_lease(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
+    """The session's active-turn guard admits one turn; paths take no lease."""
     _isolate_learning_store(monkeypatch, tmp_path)
     store = SQLiteSessionStore(tmp_path / "chat_history.db")
     runtime = TurnRuntimeManager(store)
@@ -1095,22 +1090,22 @@ async def test_mastery_path_allows_only_one_live_turn_across_sessions(
 
     monkeypatch.setattr(runtime, "_run_turn", _hold_turn)
     _, first_turn = await runtime.start_turn(_mastery_payload(first_session["id"], "shared"))
-
-    with pytest.raises(RuntimeError, match="mastery_path_busy"):
-        await runtime.start_turn(_mastery_payload(second_session["id"], "shared"))
-
-    lease = LearningStore().get_path_lease("shared")
-    assert lease is not None
-    assert lease.turn_id == first_turn["id"]
-    rejected = await store.get_active_turn(second_session["id"])
-    assert rejected is None
+    racing = await asyncio.gather(
+        runtime.start_turn(_mastery_payload(first_session["id"], "shared")),
+        return_exceptions=True,
+    )
+    assert isinstance(racing[0], RuntimeError)
+    assert (await store.get_active_turn(first_session["id"]))["id"] == first_turn["id"]
+    # Another conversation on the same path is guarded by academic transactions only.
+    _, second_turn = await runtime.start_turn(_mastery_payload(second_session["id"], "shared"))
+    assert (await store.get_turn(second_turn["id"]))["status"] == "running"
 
     await runtime.cancel_turn(first_turn["id"])
-    LearningStore().release_path_lease("shared", turn_id=first_turn["id"])
+    await runtime.cancel_turn(second_turn["id"])
 
 
 @pytest.mark.asyncio
-async def test_chat_action_inside_mastery_keeps_path_binding_and_lease(
+async def test_chat_action_inside_mastery_keeps_path_binding(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:
     _isolate_learning_store(monkeypatch, tmp_path)
@@ -1125,16 +1120,12 @@ async def test_chat_action_inside_mastery_keeps_path_binding_and_lease(
     monkeypatch.setattr(runtime, "_run_turn", _hold_turn)
     _, turn = await runtime.start_turn(_mastery_chat_payload(session["id"], "shared"))
 
-    lease = LearningStore().get_path_lease("shared")
-    assert lease is not None
-    assert lease.turn_id == turn["id"]
     detail = await store.get_session(session["id"])
     assert detail is not None
     assert detail["preferences"]["workspace_mode"] == "mastery_path"
     assert detail["preferences"]["capability"] == "chat"
 
     await runtime.cancel_turn(turn["id"])
-    LearningStore().release_path_lease("shared", turn_id=turn["id"])
 
 
 @pytest.mark.asyncio
@@ -1159,165 +1150,6 @@ async def test_mastery_turn_rejects_session_from_an_unrelated_topic(
     assert detail["preferences"]["mastery_path_id"] == "topic-a"
     assert await store.get_active_turn(session["id"]) is None
     assert LearningStore().path_id_for_session(session["id"]) == "topic-a"
-
-
-@pytest.mark.asyncio
-async def test_mastery_turn_takes_over_a_path_parked_on_ask_user(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """A turn waiting on the learner must not lock the path forever."""
-    _isolate_learning_store(monkeypatch, tmp_path)
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    first_session = await store.ensure_session("session-1")
-    second_session = await store.ensure_session("session-2")
-    parked = asyncio.Event()
-
-    async def _park_turn(execution) -> None:
-        # Mirrors the real turn: flag the ask_user pause, then wait for a
-        # reply that never comes, then finalize like ``_run_turn`` does.
-        execution.awaiting_user_reply = True
-        try:
-            await parked.wait()
-        finally:
-            execution.awaiting_user_reply = False
-            await store.update_turn_status(execution.turn_id, "cancelled", "Turn cancelled")
-            async with runtime._lock:
-                runtime._executions.pop(execution.turn_id, None)
-
-    monkeypatch.setattr(runtime, "_run_turn", _park_turn)
-    _, parked_turn = await runtime.start_turn(_mastery_payload(first_session["id"], "shared"))
-    while not runtime._executions[parked_turn["id"]].awaiting_user_reply:
-        await asyncio.sleep(0)
-
-    _, resuming_turn = await runtime.start_turn(_mastery_payload(second_session["id"], "shared"))
-
-    superseded = await store.get_turn(parked_turn["id"])
-    assert superseded is not None
-    assert superseded["status"] == "cancelled"
-    lease = LearningStore().get_path_lease("shared")
-    assert lease is not None
-    assert lease.turn_id == resuming_turn["id"]
-    assert lease.session_id == second_session["id"]
-
-    parked.set()
-    await runtime.cancel_turn(resuming_turn["id"])
-    LearningStore().release_path_lease("shared", turn_id=resuming_turn["id"])
-
-
-@pytest.mark.asyncio
-async def test_racing_mastery_start_does_not_steal_pre_task_lease(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    """The execution marker must exist before the lease acquisition yields."""
-    _isolate_learning_store(monkeypatch, tmp_path)
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    first_session = await store.ensure_session("session-1")
-    second_session = await store.ensure_session("session-2")
-    hold_turn = asyncio.Event()
-
-    async def _hold_turn(_execution):
-        await hold_turn.wait()
-
-    monkeypatch.setattr(runtime, "_run_turn", _hold_turn)
-    original_acquire = LearningStore.acquire_path_lease
-    first_acquired = threading.Event()
-    release_first_start = threading.Event()
-    acquisition_count = 0
-    count_lock = threading.Lock()
-
-    def _controlled_acquire(self, *args, **kwargs):
-        nonlocal acquisition_count
-        lease = original_acquire(self, *args, **kwargs)
-        with count_lock:
-            acquisition_count += 1
-            is_first = acquisition_count == 1
-        if is_first:
-            first_acquired.set()
-            release_first_start.wait(timeout=5)
-        return lease
-
-    monkeypatch.setattr(LearningStore, "acquire_path_lease", _controlled_acquire)
-    first_start = asyncio.create_task(
-        runtime.start_turn(_mastery_payload(first_session["id"], "shared"))
-    )
-    assert await asyncio.to_thread(first_acquired.wait, 5)
-
-    with pytest.raises(RuntimeError, match="mastery_path_busy"):
-        await asyncio.wait_for(
-            runtime.start_turn(_mastery_payload(second_session["id"], "shared")),
-            timeout=2,
-        )
-
-    release_first_start.set()
-    _, first_turn = await first_start
-    persisted = await store.get_turn(first_turn["id"])
-    assert persisted is not None
-    assert persisted["status"] == "running"
-    assert LearningStore().get_path_lease("shared").turn_id == first_turn["id"]
-
-    await runtime.cancel_turn(first_turn["id"])
-
-
-@pytest.mark.asyncio
-async def test_mastery_path_does_not_steal_apparently_orphaned_lease(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    _isolate_learning_store(monkeypatch, tmp_path)
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    stale_session = await store.ensure_session("stale-session")
-    stale_turn = await store.create_turn(stale_session["id"], capability="mastery_path")
-    LearningStore().acquire_path_lease(
-        "shared",
-        stale_session["id"],
-        stale_turn["id"],
-    )
-
-    runtime = TurnRuntimeManager(store)
-    new_session = await store.ensure_session("new-session")
-    hold = asyncio.Event()
-
-    async def _hold_turn(_execution):
-        await hold.wait()
-
-    monkeypatch.setattr(runtime, "_run_turn", _hold_turn)
-    with pytest.raises(RuntimeError, match="mastery_path_busy"):
-        await runtime.start_turn(_mastery_payload(new_session["id"], "shared"))
-
-    persisted = await store.get_turn(stale_turn["id"])
-    lease = LearningStore().get_path_lease("shared")
-    assert persisted is not None
-    assert persisted["status"] == "running"
-    assert lease is not None
-    assert lease.turn_id == stale_turn["id"]
-    LearningStore().release_path_lease("shared", turn_id=stale_turn["id"])
-
-
-@pytest.mark.asyncio
-async def test_mastery_turn_cannot_steal_administrative_path_lease(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-) -> None:
-    _isolate_learning_store(monkeypatch, tmp_path)
-    learning_store = LearningStore()
-    learning_store.acquire_path_lease(
-        "shared",
-        "__path_api__",
-        "api-operation",
-        bind_session=False,
-    )
-    store = SQLiteSessionStore(tmp_path / "chat_history.db")
-    runtime = TurnRuntimeManager(store)
-    session = await store.ensure_session("session-1")
-
-    try:
-        with pytest.raises(RuntimeError, match="mastery_path_busy"):
-            await runtime.start_turn(_mastery_payload(session["id"], "shared"))
-        lease = learning_store.get_path_lease("shared")
-        assert lease is not None
-        assert lease.turn_id == "api-operation"
-    finally:
-        learning_store.release_path_lease("shared", turn_id="api-operation")
 
 
 @pytest.mark.asyncio
@@ -1430,3 +1262,21 @@ async def test_context_preparation_usage_is_included_in_durable_turn_total(
     stored = next(e for e in messages[-1]["events"] if e["type"] == "done")
     assert stored["metadata"]["usage_summary"] == done["metadata"]["usage_summary"]
     assert current_usage.get() is None
+
+
+@pytest.mark.asyncio
+async def test_a_raw_failure_stored_by_an_older_version_is_not_replayed(tmp_path) -> None:
+    store = SQLiteSessionStore(tmp_path / "chat_history.db")
+    runtime = TurnRuntimeManager(store)
+    session = await store.ensure_session(None)
+    turn = await store.create_turn(session["id"], capability="chat")
+    raw = "refused http://10.0.0.7:8080"
+    assert await store.transition_turn(
+        turn["id"], "failed", error=raw, failure_code="internal_error"
+    )
+
+    events = [event async for event in runtime.subscribe_turn(turn["id"], after_seq=0)]
+
+    assert [event["type"] for event in events] == ["error", "done"]
+    assert "10.0.0.7" not in str(events)
+    assert events[0]["content"] == events[1]["metadata"]["error"] != ""

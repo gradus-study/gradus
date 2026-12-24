@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the chat regenerate-last-turn flow.
 
 Covers the SQLite store helpers added for tail rollback as well as the
@@ -23,6 +24,7 @@ from deeptutor.services.session.turn_runtime import (
     TurnRuntimeManager,
     _extract_regenerate_flag,
 )
+from deeptutor.services.settings import interface_settings
 
 
 async def _noop_refresh(**_kwargs):
@@ -133,8 +135,10 @@ class _FakeStartTurnRecorder:
         *,
         replace_assistant_message_id: int | str | None = None,
         persist_llm_selection_only: bool = False,
+        saved_attachments: list[dict[str, Any]] | None = None,
     ) -> tuple[dict, dict]:
         self.calls.append(payload)
+        self.attachments = saved_attachments
         if replace_assistant_message_id is not None:
             self.replaced_assistant_ids.append(replace_assistant_message_id)
             await self.store.delete_message(replace_assistant_message_id)
@@ -196,7 +200,7 @@ class TestRegenerateLastTurn:
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
 
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(runtime.regenerate_last_turn(sid))
 
         assert len(recorder.calls) == 1
@@ -207,7 +211,7 @@ class TestRegenerateLastTurn:
         assert payload["tools"] == ["rag"]
         assert payload["knowledge_bases"] == ["kb1"]
         assert payload["language"] == "en"
-        assert payload["attachments"] == [{"type": "file", "filename": "a.pdf"}]
+        assert [(a["type"], a["filename"]) for a in recorder.attachments] == [("file", "a.pdf")]
         assert payload["persist_user_message"] is False
         assert payload["regenerate"] is True
         assert payload["regenerated_from_message_id"] == user_id
@@ -225,7 +229,7 @@ class TestRegenerateLastTurn:
         valid TurnRequest on regenerate.
 
         #1484: regenerate echoed the stored message-row attachments verbatim,
-        whose extra fields OutgoingAttachment forbids, so start_turn's
+        whose extra fields the request model forbids, so start_turn's
         TurnRequest validation raised and the WS closed with no terminal
         event — the UI hung on "Thinking..." forever.
         """
@@ -255,7 +259,7 @@ class TestRegenerateLastTurn:
         )
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(
                 runtime.regenerate_last_turn(
                     sid,
@@ -268,12 +272,12 @@ class TestRegenerateLastTurn:
         payload = recorder.calls[0]
         # The payload must validate against the wire contract...
         TurnRequest.model_validate(payload)
-        # ...with the extra fields stripped to the allowed attachment shape.
-        assert payload["attachments"] == [
+        # ...and the files travel beside it, without what the last turn read from them.
+        assert "attachments" not in payload
+        assert recorder.attachments == [
             {
                 "type": "file",
                 "url": "/files/attachments/s1/att-1/a.pdf",
-                "base64": "",
                 "filename": "a.pdf",
                 "mime_type": "application/pdf",
                 "id": "att-1",
@@ -285,20 +289,25 @@ class TestRegenerateLastTurn:
         self, store: SQLiteSessionStore, replay_snapshot: bool
     ) -> None:
         snapshot = {
-            "capability": "deep_solve",
+            "capability": "chat",
             "enabledTools": ["web_search"],
             "knowledgeBases": ["old-kb"],
             "language": "zh",
-            "config": {"steps": 3},
+            "config": {
+                "steps": 3,
+                "consult_partner_id": "old-partner",
+                "partner_discussion_group_id": "old-group",
+                "partner_group_references": [{"group_id": "old-group", "session_key": "s1"}],
+                "answer_by": "partner:retired",
+            },
+            "consultPartnerId": "old-partner",
+            "partnerDiscussionGroupId": "old-group",
+            "answerBy": "partner:retired",
             "notebookReferences": [{"notebook_id": "notebook-1", "record_ids": ["r1"]}],
             "historyReferences": ["earlier-session"],
             "partnerGroupReferences": [{"group_id": "group-1", "session_key": "s1"}],
             "questionNotebookReferences": [42],
             "bookReferences": [{"book_id": "book-1", "page_ids": ["p1"]}],
-            "readingReferences": [
-                {"material_id": "0123456789abcdef", "revision": 2, "locators": [1]}
-            ],
-            "memoryReferences": ["summary"],
             "skills": [],
             "mcp": ["server-1"],
             "persona": "",
@@ -327,7 +336,7 @@ class TestRegenerateLastTurn:
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
         overrides = {"replay_snapshot": True} if replay_snapshot else None
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(runtime.regenerate_last_turn(sid, overrides=overrides))
 
         payload = recorder.calls[0]
@@ -342,19 +351,22 @@ class TestRegenerateLastTurn:
             assert "persona" not in payload
             return
 
-        assert payload["capability"] == "deep_solve"
+        assert payload["capability"] == "chat"
         assert payload["preserve_session_preferences"] is True
         assert payload["tools"] == ["web_search"]
         assert payload["knowledge_bases"] == ["old-kb"]
-        assert payload["language"] == "zh"
+        assert payload["language"] == "en"
         assert payload["config"] == {"steps": 3}
-        assert payload["notebook_references"] == snapshot["notebookReferences"]
+        assert "notebook_references" not in payload
         assert payload["history_references"] == snapshot["historyReferences"]
-        assert payload["partner_group_references"] == snapshot["partnerGroupReferences"]
+        assert "partner_group_references" not in payload
+        assert "consult_partner_id" not in payload
+        assert "partner_discussion_group_id" not in payload
+        assert not payload.get("answer_by")
+        saved = asyncio.run(store.get_last_message(sid, role="user"))
+        assert saved["metadata"]["request_snapshot"] == snapshot
         assert payload["question_notebook_references"] == [42]
         assert payload["book_references"] == snapshot["bookReferences"]
-        assert payload["reading_references"] == snapshot["readingReferences"]
-        assert payload["memory_references"] == ["summary"]
         assert payload["skills"] == []
         assert payload["mcp"] == ["server-1"]
         assert payload["persona"] == ""
@@ -368,6 +380,7 @@ class TestRegenerateLastTurn:
     def test_resend_overrides_saved_fields_including_empty_values(
         self, store: SQLiteSessionStore
     ) -> None:
+        interface_settings.replace_ui_settings({"response_language": "fr"})
         sid, _, _ = _seed_session(
             store,
             user_metadata={
@@ -376,7 +389,6 @@ class TestRegenerateLastTurn:
                     "knowledgeBases": ["old-kb"],
                     "language": "zh",
                     "config": {"steps": 3},
-                    "memoryReferences": ["summary"],
                     "persona": "socratic",
                     "llmSelection": {"profile_id": "old-profile", "model_id": "old-model"},
                 }
@@ -384,7 +396,7 @@ class TestRegenerateLastTurn:
         )
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(
                 runtime.regenerate_last_turn(
                     sid,
@@ -394,7 +406,6 @@ class TestRegenerateLastTurn:
                         "knowledge_bases": [],
                         "language": "fr",
                         "config": {},
-                        "memory_references": [],
                         "persona": "",
                         "llm_selection": {"profile_id": "new-profile", "model_id": "new-model"},
                     },
@@ -405,14 +416,13 @@ class TestRegenerateLastTurn:
         assert payload["knowledge_bases"] == []
         assert payload["language"] == "fr"
         assert payload["config"] == {}
-        assert payload["memory_references"] == []
         assert payload["persona"] == ""
         assert payload["llm_selection"] == {
             "profile_id": "new-profile",
             "model_id": "new-model",
         }
 
-    def test_regenerate_preserves_pocketbase_message_id(self, store: SQLiteSessionStore) -> None:
+    def test_regenerate_preserves_message_id(self, store: SQLiteSessionStore) -> None:
         sid, _, _ = _seed_session(store, assistant_content=None)
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
@@ -420,8 +430,8 @@ class TestRegenerateLastTurn:
 
         async def last_message(_session_id: str, role: str | None = None):
             if role == "user":
-                return {"id": "pbRecord123abc", "role": "user", "content": "try again"}
-            return {"id": "pbAnswer123abc", "role": "assistant", "content": "old answer"}
+                return {"id": 123, "role": "user", "content": "try again"}
+            return {"id": 124, "role": "assistant", "content": "old answer"}
 
         async def delete_message(message_id: int | str) -> bool:
             deleted_ids.append(str(message_id))
@@ -430,14 +440,14 @@ class TestRegenerateLastTurn:
         with (
             patch.object(store, "get_last_message", new=last_message),
             patch.object(store, "delete_message", new=delete_message),
-            patch.object(runtime, "start_turn", new=recorder),
+            patch.object(runtime, "_start_turn", new=recorder),
         ):
             asyncio.run(runtime.regenerate_last_turn(sid, overrides={"replay_snapshot": True}))
 
         payload = recorder.calls[0]
-        assert payload["regenerated_from_message_id"] == "pbRecord123abc"
-        assert recorder.replaced_assistant_ids == ["pbAnswer123abc"]
-        assert deleted_ids == ["pbAnswer123abc"]
+        assert payload["regenerated_from_message_id"] == 123
+        assert recorder.replaced_assistant_ids == [124]
+        assert deleted_ids == ["124"]
 
     def test_validation_failure_preserves_existing_assistant_message(
         self, store: SQLiteSessionStore
@@ -456,7 +466,7 @@ class TestRegenerateLastTurn:
         remaining = asyncio.run(store.get_messages(sid))
         assert [message["id"] for message in remaining] == [user_id, assistant_id]
 
-    @pytest.mark.parametrize("rejected_at", ["capability", "workspace", "llm"])
+    @pytest.mark.parametrize("rejected_at", ["workspace", "llm"])
     @pytest.mark.parametrize("replay_snapshot", [False, True])
     def test_admission_rejection_preserves_existing_assistant_message(
         self,
@@ -472,22 +482,25 @@ class TestRegenerateLastTurn:
         def reject(*_args: Any, **_kwargs: Any) -> None:
             raise PermissionError(f"{rejected_at} access revoked")
 
-        if rejected_at == "capability":
-            monkeypatch.setattr(
-                "deeptutor.multi_user.learning_access.apply_learning_policy", reject
-            )
-        elif rejected_at == "workspace":
+        if rejected_at == "workspace":
             asyncio.run(store.update_session_preferences(sid, {"workspace_id": "revoked"}))
             monkeypatch.setattr(
                 "deeptutor.services.workspace.get_content_workspace_service", reject
             )
+            from deeptutor.services.workspace import context as workspace
+
+            monkeypatch.setattr(workspace, "get_workspace_scope", lambda: None)
         else:
             overrides["llm_selection"] = {
                 "profile_id": "revoked-profile",
                 "model_id": "revoked-model",
             }
+
+            async def reject_selection(*args, **kwargs):
+                reject(*args, **kwargs)
+
             monkeypatch.setattr(
-                "deeptutor.multi_user.model_access.apply_allowed_llm_selection", reject
+                "deeptutor.access.models.aapply_allowed_llm_selection", reject_selection
             )
 
         with pytest.raises((RuntimeError, PermissionError), match="access revoked"):
@@ -508,10 +521,10 @@ class TestRegenerateLastTurn:
         sid, user_id, assistant_id = _seed_session(store)
         runtime = TurnRuntimeManager(store=store)
 
-        async def refuse_delete(_message_id: int | str) -> bool:
-            return False
+        def refuse_delete(_connection, _change, _mutation) -> None:
+            raise RuntimeError("Unable to replace the previous assistant message")
 
-        monkeypatch.setattr(store, "delete_message", refuse_delete)
+        monkeypatch.setattr(store, "_apply_turn_mutation", refuse_delete)
         with pytest.raises(RuntimeError, match="Unable to replace the previous assistant"):
             asyncio.run(runtime.regenerate_last_turn(sid))
 
@@ -533,7 +546,7 @@ class TestRegenerateLastTurn:
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
 
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(runtime.regenerate_last_turn(sid))
 
         assert recorder.calls[0]["book_references"] == [
@@ -548,55 +561,17 @@ class TestRegenerateLastTurn:
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
 
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(runtime.regenerate_last_turn(sid))
 
         assert recorder.calls[0]["mastery_path_id"] == "path-1"
-
-    def test_replays_note_page_and_learning_block_from_request_snapshot(
-        self, store: SQLiteSessionStore
-    ) -> None:
-        sid, _, _ = _seed_session(
-            store,
-            user_metadata={
-                "request_snapshot": {
-                    "noteDocumentId": "0c2d24985c4f",
-                    "noteGeneration": {"block_id": "timeline-learning", "kind": "timeline"},
-                }
-            },
-        )
-        runtime = TurnRuntimeManager(store=store)
-        recorder = _FakeStartTurnRecorder(store)
-
-        with patch.object(runtime, "start_turn", new=recorder):
-            asyncio.run(runtime.regenerate_last_turn(sid))
-
-        assert recorder.calls[0]["note_document_id"] == "0c2d24985c4f"
-        assert recorder.calls[0]["note_generation"] == {
-            "block_id": "timeline-learning",
-            "kind": "timeline",
-        }
-
-    def test_note_companion_answer_without_snapshot_keeps_its_page(
-        self, store: SQLiteSessionStore
-    ) -> None:
-        sid, _, _ = _seed_session(store)
-        asyncio.run(store.update_session_preferences(sid, {"note_document_id": "0c2d24985c4f"}))
-        runtime = TurnRuntimeManager(store=store)
-        recorder = _FakeStartTurnRecorder(store)
-
-        with patch.object(runtime, "start_turn", new=recorder):
-            asyncio.run(runtime.regenerate_last_turn(sid))
-
-        assert recorder.calls[0]["note_document_id"] == "0c2d24985c4f"
-        assert recorder.calls[0]["note_generation"] is None
 
     def test_user_tail_is_kept_and_no_delete(self, store: SQLiteSessionStore) -> None:
         sid, user_id, _ = _seed_session(store, assistant_content=None)
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
 
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(runtime.regenerate_last_turn(sid))
 
         assert len(recorder.calls) == 1
@@ -617,6 +592,13 @@ class TestRegenerateLastTurn:
             asyncio.run(runtime.regenerate_last_turn("does-not-exist"))
         assert str(exc.value) == "nothing_to_regenerate"
 
+    def test_empty_session_id_does_not_create_turn_lock(self, store: SQLiteSessionStore) -> None:
+        runtime = TurnRuntimeManager(store=store)
+        before = {path.name for path in store.db_path.parent.iterdir()}
+        with pytest.raises(RuntimeError, match="nothing_to_regenerate"):
+            asyncio.run(runtime.regenerate_last_turn("  "))
+        assert {path.name for path in store.db_path.parent.iterdir()} == before
+
     def test_active_running_turn_raises_busy(self, store: SQLiteSessionStore) -> None:
         sid, _, _ = _seed_session(store)
         # Create a running turn directly via the store.
@@ -628,7 +610,7 @@ class TestRegenerateLastTurn:
         assert str(exc.value) == "regenerate_busy"
 
     @pytest.mark.asyncio
-    async def test_end_to_end_skips_memory_refresh_and_no_duplicate_user(
+    async def test_end_to_end_regenerate_does_not_duplicate_user(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
@@ -637,8 +619,6 @@ class TestRegenerateLastTurn:
 
         - The original user message is preserved (no duplicate row).
         - The previous assistant message is replaced.
-        - ``memory_store.emit`` is **not** invoked for the regenerate turn
-          (it would have been invoked for the original).
         - The new SESSION event carries ``regenerate``/``regenerated_from_message_id``.
         """
         store = SQLiteSessionStore(tmp_path / "regen_e2e.db")
@@ -648,7 +628,9 @@ class TestRegenerateLastTurn:
             def __init__(self, *_args, **_kwargs) -> None:
                 pass
 
-            async def build(self, **_kwargs):
+            async def build(self, *, session_id, leaf_message_id, **_kwargs):
+                rows = await store.get_messages_for_context(session_id, leaf_message_id)
+                histories.append([row["content"] for row in rows])
                 return SimpleNamespace(
                     conversation_history=[],
                     conversation_summary="",
@@ -657,6 +639,7 @@ class TestRegenerateLastTurn:
                     budget=0,
                 )
 
+        histories: list[list[str]] = []
         responses = iter(["original answer", "regenerated answer", "resent answer"])
 
         class FakeOrchestrator:
@@ -670,11 +653,6 @@ class TestRegenerateLastTurn:
                 )
                 yield StreamEvent(type=StreamEventType.DONE, source="chat")
 
-        refresh_calls: list[Any] = []
-
-        async def tracking_emit(event):
-            refresh_calls.append(event)
-
         monkeypatch.setattr(
             "deeptutor.services.llm.config.get_llm_config", lambda: SimpleNamespace()
         )
@@ -683,15 +661,8 @@ class TestRegenerateLastTurn:
             FakeContextBuilder,
         )
         monkeypatch.setattr("deeptutor.runtime.orchestrator.ChatOrchestrator", FakeOrchestrator)
-        monkeypatch.setattr(
-            "deeptutor.services.memory.get_memory_store",
-            lambda: SimpleNamespace(
-                read_l3_concat=lambda: "",
-                emit=tracking_emit,
-            ),
-        )
 
-        # First turn — populates user + assistant rows and triggers memory refresh.
+        # First turn — populates user + assistant rows.
         session, first_turn = await runtime.start_turn(
             {
                 "type": "start_turn",
@@ -713,9 +684,7 @@ class TestRegenerateLastTurn:
         assert [m["role"] for m in before] == ["user", "assistant"]
         assert before[1]["content"] == "original answer"
         original_user_id = before[0]["id"]
-        first_turn_refresh_count = len(refresh_calls)
-
-        # Regenerate — must not duplicate user, must replace assistant, must skip memory refresh.
+        # Regenerate — must not duplicate user and must replace the assistant.
         _, regen_turn = await runtime.regenerate_last_turn(sid)
         events = []
         async for event in runtime.subscribe_turn(regen_turn["id"], after_seq=0):
@@ -730,9 +699,6 @@ class TestRegenerateLastTurn:
         assert [m["role"] for m in after] == ["user", "assistant"]
         assert after[0]["id"] == original_user_id
         assert after[1]["content"] == "regenerated answer"
-        # Memory refresh count must not increase on regenerate.
-        assert len(refresh_calls) == first_turn_refresh_count
-
         # Resend replays the saved request, but a setting changed since that
         # request must remain the conversation setting for later turns.
         await store.update_session_preferences(sid, {"language": "zh"})
@@ -743,12 +709,15 @@ class TestRegenerateLastTurn:
             pass
         assert (await store.get_session(sid))["preferences"]["language"] == "zh"
         assert (await store.get_messages(sid))[-1]["content"] == "resent answer"
+        # The question reaches the model as this turn's message, never as history too.
+        assert histories == [[], [], []]
 
     @pytest.mark.asyncio
     async def test_resend_persists_the_recovered_model_only(
         self,
         monkeypatch: pytest.MonkeyPatch,
         tmp_path: Path,
+        casdoor_models,
     ) -> None:
         """A Resend writes back the model it ran with, and nothing else.
 
@@ -756,6 +725,17 @@ class TestRegenerateLastTurn:
         model the user selected now is the one the conversation keeps, while
         the failed turn's other preferences stay where they are (#2105).
         """
+        casdoor_models(
+            {
+                "services": {
+                    "llm": {
+                        "profiles": [
+                            {"id": "p-new", "binding": "openai", "models": [{"id": "m-new"}]},
+                        ]
+                    }
+                }
+            }
+        )
         store = SQLiteSessionStore(tmp_path / "regen_model.db")
         runtime = TurnRuntimeManager(store)
 
@@ -839,11 +819,12 @@ class TestRegenerateLastTurn:
         assert preferences["tools"] == ["rag"]
 
     def test_overrides_take_precedence(self, store: SQLiteSessionStore) -> None:
+        interface_settings.replace_ui_settings({"response_language": "zh"})
         sid, _, _ = _seed_session(store)
         runtime = TurnRuntimeManager(store=store)
         recorder = _FakeStartTurnRecorder(store)
 
-        with patch.object(runtime, "start_turn", new=recorder):
+        with patch.object(runtime, "_start_turn", new=recorder):
             asyncio.run(
                 runtime.regenerate_last_turn(
                     sid,

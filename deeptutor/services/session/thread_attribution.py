@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Recover which message a pre-attribution Little Tutor thread came from.
 
 ``tutor_source_message_id`` is written when a side chat is opened, but threads
@@ -72,10 +73,6 @@ def _normalized(text: str) -> str:
 
 
 def _store_key(store: Any) -> str:
-    scope = getattr(store, "store_scope", None)
-    scope_key = getattr(scope, "cache_key", "") if scope is not None else ""
-    if scope_key:
-        return f"pocketbase:{scope_key}"
     db_path = getattr(store, "db_path", None)
     if db_path is not None:
         return f"sqlite:{db_path}"

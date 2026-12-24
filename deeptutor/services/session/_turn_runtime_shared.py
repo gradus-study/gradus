@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Turn-level runtime manager for unified chat streaming.
 """
@@ -5,16 +6,16 @@ Turn-level runtime manager for unified chat streaming.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 import logging
-import math
 import re
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 import unicodedata
 
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.services.llm.utils import clean_thinking_tags
+from deeptutor.services.session.events import AbandonedTurnRefs
 from deeptutor.services.session.protocol import SessionStoreProtocol
 from deeptutor.services.session.workspace_preferences import (
     WORKSPACE_MODE_MASTERY,
@@ -23,11 +24,9 @@ from deeptutor.services.session.workspace_preferences import (
 
 if TYPE_CHECKING:
     from deeptutor.runtime.coordination import TurnLease
+    from deeptutor.runtime.coordination.heartbeat import LeaseHeartbeat
 
 logger = logging.getLogger(__name__)
-
-MemoryReference = Literal["recent", "profile", "scope", "preferences", "summary"]
-
 
 # Content call_kinds that make up the persisted answer. The chat agent loop
 # streams every round's text as ``content`` with ``agent_loop_round``, and all
@@ -107,15 +106,75 @@ def _assemble_persisted_answer(
     return clean_thinking_tags("".join(text for _call_id, text in content_segments))
 
 
-_FENCED_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
-_INLINE_CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
-_MATH_SPAN_RE = re.compile(
-    r"\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\n])*?(?<!\s)\$"
-)
-# One left-to-right pass, so a span is never masked inside another (a `$` in code is not math).
-_PROTECTED_SPAN_RE = re.compile(
-    "|".join(p.pattern for p in (_FENCED_CODE_BLOCK_RE, _INLINE_CODE_SPAN_RE, _MATH_SPAN_RE))
-)
+_INLINE_MATH_BOUNDARY_RE = re.compile(r"\\[^\n]|(?P<boundary>\$|\n)")
+
+
+def _protected_spans(content: str) -> Iterator[tuple[int, int]]:
+    """Yield nonoverlapping code and math spans in linear time."""
+    next_closers: dict[str, int] = {}
+
+    def find_closer(delimiter: str, start: int) -> int:
+        # Searches for each fixed delimiter only advance. Cache failures too,
+        # otherwise every unclosed opener would scan the remaining suffix.
+        position = next_closers.get(delimiter)
+        if position is None or (position != -1 and position < start):
+            position = content.find(delimiter, start)
+            next_closers[delimiter] = position
+        return position
+
+    # Escape pairs consume backslashes exactly once; a newline stops inline math.
+    inline_boundaries = _INLINE_MATH_BOUNDARY_RE.finditer(content)
+    inline_boundary = -1
+    inline_fallback = -1
+    cursor = 0
+    while cursor < len(content):
+        end = -1
+        character = content[cursor]
+        if character == "`":
+            if content.startswith("```", cursor):
+                closer = find_closer("```", cursor + 3)
+                if closer != -1:
+                    end = closer + 3
+            if end == -1:
+                closer = find_closer("`", cursor + 1)
+                newline = find_closer("\n", cursor + 1)
+                if closer != -1 and (newline == -1 or closer < newline):
+                    end = closer + 1
+        elif character == "\\" and content.startswith((r"\(", r"\["), cursor):
+            delimiter = r"\)" if content[cursor + 1] == "(" else r"\]"
+            closer = find_closer(delimiter, cursor + 2)
+            if closer != -1:
+                end = closer + 2
+        elif character == "$" and not _is_escaped(content, cursor):
+            if content.startswith("$$", cursor):
+                closer = find_closer("$$", cursor + 2)
+                if closer != -1:
+                    end = closer + 2
+            if end == -1 and cursor + 1 < len(content) and not content[cursor + 1].isspace():
+                while inline_boundary < cursor + 1:
+                    match = next(inline_boundaries, None)
+                    if match is None:
+                        inline_boundary = len(content)
+                    elif match.lastgroup == "boundary":
+                        inline_boundary = match.start()
+                    elif match[0] == r"\$":
+                        # The old regex first consumes an escape pair, but can
+                        # backtrack to its last escaped dollar if no closer wins.
+                        inline_fallback = match.end() - 1
+                if (
+                    inline_boundary < len(content)
+                    and content[inline_boundary] == "$"
+                    and not content[inline_boundary - 1].isspace()
+                ):
+                    end = inline_boundary + 1
+                elif inline_fallback >= cursor + 1:
+                    end = inline_fallback + 1
+        if end == -1:
+            cursor += 1
+        else:
+            # Jump over the whole span: dollars inside code never open math.
+            yield cursor, end
+            cursor = end
 
 
 def _is_escaped(text: str, index: int) -> bool:
@@ -225,9 +284,16 @@ def _repair_chinese_emphasis_line(line: str) -> str:
             ):
                 insertions.add(left_opener)
 
-    for index in sorted(insertions, reverse=True):
-        line = f"{line[:index]} {line[index:]}"
-    return line
+    if not insertions:
+        return line
+    pieces: list[str] = []
+    cursor = 0
+    for index in sorted(insertions):
+        pieces.append(line[cursor:index])
+        pieces.append(" ")
+        cursor = index
+    pieces.append(line[cursor:])
+    return "".join(pieces)
 
 
 # Japanese and Korean set punctuation flush against the next word just as
@@ -250,11 +316,15 @@ def _repair_chinese_emphasis_for_persistence(content: str, language: str) -> str
         return content
     protected: list[str] = []
 
-    def mask(match: re.Match[str]) -> str:
-        protected.append(match.group(0))
-        return f"\x00CJK_PROTECTED_{len(protected) - 1}\x00"
-
-    masked = _PROTECTED_SPAN_RE.sub(mask, content)
+    pieces: list[str] = []
+    cursor = 0
+    for start, end in _protected_spans(content):
+        pieces.append(content[cursor:start])
+        protected.append(content[start:end])
+        pieces.append(f"\x00CJK_PROTECTED_{len(protected) - 1}\x00")
+        cursor = end
+    pieces.append(content[cursor:])
+    masked = "".join(pieces)
     repaired = "\n".join(_repair_chinese_emphasis_line(line) for line in masked.split("\n"))
     return re.sub(
         r"\x00CJK_PROTECTED_(\d+)\x00",
@@ -399,25 +469,6 @@ def _sanitize_session_title(raw: str) -> str:
     return text[:80]
 
 
-def _extract_memory_references(payload: dict[str, Any]) -> list[MemoryReference]:
-    """Return the L3 slot names the client opted in for this turn.
-
-    Any non-empty list triggers ``read_l3_concat`` injection in v2 — the
-    individual names are kept for forward-compat with workbench UI hints
-    (e.g. "I want preferences in this turn") even though the read tool
-    returns the full concat.
-    """
-    refs = payload.get("memory_references", []) or []
-    if not isinstance(refs, list):
-        return []
-    allowed = {"recent", "profile", "scope", "preferences", "summary"}
-    out: list[MemoryReference] = []
-    for item in refs:
-        if item in allowed and item not in out:
-            out.append(item)
-    return out
-
-
 def _string_list(value: Any) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -431,20 +482,17 @@ def _mastery_path_id(value: Any) -> str:
 
 _MASTERY_AGENTIC_ACTIONS = {
     "chat",
-    "ask_questions",
-    "deep_solve",
     # Backward-compatible top-level workspace capabilities.
     "mastery_path",
-    "immersive_reading",
+    "tm_mastery",
 }
 
 
 def _workspace_mode(value: Any, *, capability: str = "") -> str:
     """Normalize the stable workspace independently of the per-turn action.
 
-    Direct capability callers (including the CLI) can invoke Reading/Mastery
-    without a separate web workspace field, so those two values are also valid
-    request-boundary signals. Persisted sessions are upgraded by their store.
+    Direct capability callers can invoke Mastery without a separate web
+    workspace field. Persisted sessions are upgraded by their store.
     """
     candidate = str(value or "").strip()
     if candidate in WORKSPACE_MODES:
@@ -454,302 +502,8 @@ def _workspace_mode(value: Any, *, capability: str = "") -> str:
 
 
 def _mastery_loop_managed(workspace_mode: str, capability: str) -> bool:
-    """Whether this action can mutate mastery state and therefore needs a lease."""
+    """Whether this action runs the mastery loop and can mutate mastery state."""
     return workspace_mode == WORKSPACE_MODE_MASTERY and capability in _MASTERY_AGENTIC_ACTIONS
-
-
-def _topic_material_manifest(path_id: str) -> tuple[str, dict[str, str]]:
-    """Load a mastery topic's materials as (manifest, read_source index).
-
-    Storage-bound and synchronous; the caller runs it off the event loop. A
-    topic that cannot be loaded yields no manifest rather than failing the turn
-    — losing the materials degrades the lesson, losing the turn ends it.
-    """
-    try:
-        from deeptutor.learning.storage import LearningStore
-        from deeptutor.learning.topic_materials import (
-            build_topic_materials,
-            render_topic_manifest,
-        )
-
-        store = LearningStore()
-        progress = store.load(path_id)
-        if progress is None:
-            return "", {}
-        topic = store.get_topic(path_id, progress=progress)
-        if topic is None or not topic.sources:
-            return "", {}
-        materials = build_topic_materials(topic.sources)
-        if materials.warnings:
-            logger.warning(
-                "Mastery topic %s: %d material(s) could not be loaded: %s",
-                path_id,
-                len(materials.warnings),
-                ", ".join(materials.warnings),
-            )
-        return render_topic_manifest(materials)
-    except Exception:
-        logger.exception("Failed to build topic materials for mastery path %s", path_id)
-        return "", {}
-
-
-def _reading_action_context(
-    material_id: str,
-    viewport: dict[str, Any],
-    question: str,
-) -> str:
-    """Bounded document evidence for non-agentic Reading actions."""
-    if not material_id:
-        return "The Reading workspace has no material open."
-    try:
-        from deeptutor.reading import ReadingStore, material_summary, search_material
-
-        store = ReadingStore()
-        manifest = store.manifest(material_id)
-        lines = [f"Open material: {material_summary(manifest)}"]
-        locator = int(viewport.get("locator") or 0)
-        selection = str(viewport.get("selection") or "").strip()
-        if selection:
-            lines.append(f"Selected quote at {manifest.unit} {locator or '?'}: {selection}")
-        if 1 <= locator <= manifest.unit_count:
-            visible = _clip_text(store.unit_text(material_id, locator), limit=5_000)
-            lines.append(f"Visible {manifest.unit} {locator}:\n{visible}")
-        result = search_material(store, material_id, question, limit=4)
-        if result.hits:
-            lines.append("Relevant matches:")
-            lines.extend(f"- {manifest.unit} {hit.locator}: {hit.snippet}" for hit in result.hits)
-        lines.append(f"Treat these excerpts as source evidence and cite {manifest.unit} locators.")
-        return "\n\n".join(lines)
-    except Exception:
-        logger.info("Reading action context unavailable for %s", material_id, exc_info=True)
-        return "The open Reading material is unavailable."
-
-
-def _mastery_action_context(
-    path_id: str,
-    manifest: str,
-    source_index: dict[str, str],
-) -> str:
-    """Bounded topic/progress context for Quiz/Research/Visualize actions."""
-    if not path_id:
-        return ""
-    lines = [f"Mastery topic id: {path_id}"]
-    try:
-        from deeptutor.learning.storage import LearningStore
-
-        store = LearningStore()
-        progress = store.load(path_id)
-        topic = store.get_topic(path_id, progress=progress) if progress else None
-        if topic is not None:
-            lines.append(
-                f"Goal: {topic.metadata.goal or topic.metadata.description or progress.name}"
-            )
-        if progress is not None:
-            lines.append(f"Current learning stage: {progress.current_stage.value}")
-            module = next(
-                (item for item in progress.modules if item.id == progress.current_module_id),
-                None,
-            )
-            if module is not None:
-                lines.append(f"Current module: {module.name}")
-                if 0 <= progress.current_kp_index < len(module.knowledge_points):
-                    lines.append(
-                        "Current knowledge point: "
-                        + module.knowledge_points[progress.current_kp_index].name
-                    )
-    except Exception:
-        logger.info("Mastery action state unavailable for %s", path_id, exc_info=True)
-    if manifest:
-        lines.append("Topic source manifest:\n" + manifest)
-    remaining = 12_000
-    excerpts: list[str] = []
-    for source_id, text in source_index.items():
-        if remaining <= 0:
-            break
-        excerpt = _clip_text(text, limit=min(4_000, remaining))
-        if excerpt:
-            excerpts.append(f"--- {source_id} ---\n{excerpt}")
-            remaining -= len(excerpt)
-    if excerpts:
-        lines.append("Topic source excerpts:\n" + "\n\n".join(excerpts))
-    lines.append(
-        "Use this topic as context for the requested action. Do not change mastery progress "
-        "unless the turn is running the guided tutor loop."
-    )
-    return "\n\n".join(lines)
-
-
-# Reading material ids are content hashes or catalog-minted rm_ ids (a second
-# copy of the same content gets its own catalog row, and the store resolves
-# both to the same content directory); anything else is a client bug or an
-# injection attempt, so the shape is enforced here rather than deeper in.
-_READING_ID_RE = re.compile(r"^(?:[0-9a-f]{8,64}|rm_[0-9a-f]{12})$")
-_READING_WORKSPACE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
-# A selection is quoted back into the prompt, so it is bounded here — the
-# reader has no reason to send more, and a runaway selection must not eat the
-# turn's context budget.
-READING_SELECTION_MAX_CHARS = 2000
-_TIMED_MEDIA_ID_RE = re.compile(r"^[0-9a-f]{16,64}$")
-
-
-def _reading_material_id(value: Any) -> str:
-    """Normalize the immersive-reading material bound to this turn."""
-    candidate = str(value or "").strip().lower()
-    return candidate if _READING_ID_RE.match(candidate) else ""
-
-
-def _reading_material_revision(value: Any) -> int | None:
-    """Normalize the immutable content revision displayed for this turn."""
-    try:
-        revision = int(value)
-    except (TypeError, ValueError):
-        return None
-    return revision if revision >= 1 else None
-
-
-def _reading_workspace_id(value: Any) -> str:
-    """Normalize the owner-scoped reading workspace bound to this turn."""
-    candidate = str(value or "").strip()
-    return candidate if _READING_WORKSPACE_ID_RE.fullmatch(candidate) else ""
-
-
-def _reading_viewport(value: Any) -> dict[str, Any]:
-    """Normalize what the reader reports it is showing.
-
-    Every field is optional: a freshly opened document has no locator yet, most
-    turns carry no selection, and only video materials report a playback time.
-    Absent keys are omitted rather than zeroed so the capability's prompt block
-    can distinguish "nothing selected" from an empty selection, and "no media
-    time" from a video paused at 0:00.
-    """
-    if not isinstance(value, dict):
-        return {}
-    viewport: dict[str, Any] = {}
-    try:
-        locator = int(value.get("locator") or 0)
-    except (TypeError, ValueError):
-        locator = 0
-    if locator > 0:
-        viewport["locator"] = locator
-    selection = str(value.get("selection") or "").strip()
-    if selection:
-        viewport["selection"] = selection[:READING_SELECTION_MAX_CHARS]
-    raw_seconds = value.get("time_seconds")
-    if raw_seconds is not None and not isinstance(raw_seconds, bool):
-        try:
-            seconds = float(raw_seconds)
-        except (TypeError, ValueError):
-            seconds = -1.0
-        if math.isfinite(seconds) and seconds >= 0:
-            viewport["time_seconds"] = min(24 * 60 * 60, seconds)
-    return viewport
-
-
-# Images attached per reading turn when the open page has embedded figures.
-READING_VIEWPORT_MAX_IMAGES = 4
-
-
-def _reading_viewport_page_render(material_id: str, locator: int) -> dict | None:
-    """Thin wrapper over :func:`deeptutor.reading.page_render.page_render_record`.
-
-    The rendering rules (DPI, drawing gate, record shape) live in the reading
-    layer so the capability's viewport narration shares them; this name stays
-    for the session's attachment path.
-    """
-    try:
-        from deeptutor.reading.page_render import page_render_record
-
-        return page_render_record(material_id, locator)
-    except Exception:
-        logger.warning("reading viewport page render failed", exc_info=True)
-        return None
-
-
-def _reading_viewport_image_attachments(material_id: str, viewport: dict[str, Any]) -> list[dict]:
-    """Attachments for the open page: its render first, embedded figures after.
-
-    A drawn page leads with the whole-page raster (the only way a vision model
-    sees a vector diagram); embedded rasters follow. The render consumes one of
-    the ``READING_VIEWPORT_MAX_IMAGES`` slots, and the total is capped there.
-    Pages that do not qualify fall back to the embedded-image records alone.
-    """
-    viewport = viewport if isinstance(viewport, dict) else {}
-    embedded = _reading_viewport_image_records(material_id, viewport)
-    try:
-        locator = int(viewport.get("locator") or 0)
-    except (TypeError, ValueError):
-        locator = 0
-    if not material_id or locator <= 0:
-        return embedded[:READING_VIEWPORT_MAX_IMAGES]
-    rendered = _reading_viewport_page_render(material_id, locator)
-    if rendered is None:
-        return embedded[:READING_VIEWPORT_MAX_IMAGES]
-    return [rendered, *embedded[: READING_VIEWPORT_MAX_IMAGES - 1]]
-
-
-def _reading_viewport_image_records(material_id: str, viewport: dict[str, Any]) -> list[dict]:
-    """Image attachment records for the figures on the currently open page."""
-    try:
-        locator = int(viewport.get("locator") or 0)
-    except (TypeError, ValueError):
-        locator = 0
-    if not material_id or locator <= 0:
-        return []
-    try:
-        import base64
-
-        from deeptutor.reading import ReadingStore
-
-        store = ReadingStore()
-        rows = store.media_items_at(material_id, locator)
-        records: list[dict] = []
-        for index, row in enumerate(rows[:READING_VIEWPORT_MAX_IMAGES], start=1):
-            path = store.media_path(material_id, str(row.get("name") or ""))
-            if path is None:
-                continue
-            records.append(
-                {
-                    "type": "image",
-                    "url": "",
-                    "base64": base64.b64encode(path.read_bytes()).decode("ascii"),
-                    "filename": str(row.get("name") or f"image-{index}.png"),
-                    "mime_type": str(row.get("mime") or "image/png"),
-                    "id": f"rv-{material_id[:12]}-{locator}-{index}",
-                    "embedded": True,
-                }
-            )
-        return records
-    except Exception:
-        logger.warning("reading viewport image lookup failed", exc_info=True)
-        return []
-
-
-def _timed_media_id(value: Any) -> str:
-    candidate = str(value or "").strip().lower()
-    return candidate if _TIMED_MEDIA_ID_RE.fullmatch(candidate) else ""
-
-
-def _timed_media_viewport(value: Any) -> dict[str, float]:
-    if not isinstance(value, dict):
-        return {}
-    try:
-        seconds = float(value.get("time_seconds") or 0)
-    except (TypeError, ValueError):
-        return {}
-    return {"time_seconds": min(24 * 60 * 60, max(0.0, seconds))}
-
-
-def _reading_references(value: Any) -> list[dict[str, Any]]:
-    """Normalize reading units explicitly attached to an ordinary chat turn."""
-
-    if not value:
-        return []
-    from deeptutor.modules.catalog import require_module
-
-    require_module("reading")
-    from deeptutor.reading.references import normalize_reading_references
-
-    return normalize_reading_references(value)
 
 
 def _llm_selection_dict(value: Any) -> dict[str, str] | None:
@@ -759,32 +513,6 @@ def _llm_selection_dict(value: Any) -> dict[str, str] | None:
     return selection.to_dict() if selection else None
 
 
-def _partner_group_references(value: Any) -> list[dict[str, str]]:
-    """Normalize the structured home-chat reference contract."""
-    if not isinstance(value, list):
-        return []
-    references: list[dict[str, str]] = []
-    seen: set[tuple[str, str]] = set()
-    for raw in value[:20]:
-        if not isinstance(raw, dict):
-            continue
-        group_id = str(raw.get("group_id") or "").strip()[:80]
-        session_key = str(raw.get("session_key") or "").strip()[:120]
-        key = (group_id, session_key)
-        if not all(key) or key in seen:
-            continue
-        seen.add(key)
-        references.append({"group_id": group_id, "session_key": session_key})
-    return references
-
-
-def _note_generation(value: Any) -> dict[str, str] | None:
-    """The learning block a turn fills in, in its wire shape, or None."""
-    if not isinstance(value, dict) or not value.get("block_id"):
-        return None
-    return {"block_id": str(value["block_id"]), "kind": str(value.get("kind") or "")}
-
-
 def _request_snapshot_metadata(
     *,
     payload: dict[str, Any],
@@ -792,14 +520,10 @@ def _request_snapshot_metadata(
     capability: str,
     config: dict[str, Any],
     attachments: list[dict[str, Any]],
-    notebook_references: list[Any],
     history_references: list[Any],
-    partner_group_references: list[dict[str, str]],
     question_notebook_references: list[Any],
     book_references: list[Any],
-    reading_references: Sequence[dict[str, Any]] = (),
     persona: str,
-    memory_references: Sequence[str],
     llm_selection: dict[str, str] | None,
 ) -> dict[str, Any]:
     """Persist the front-end context chips with the user message."""
@@ -813,13 +537,9 @@ def _request_snapshot_metadata(
         # conversation preferences have changed; absence would otherwise
         # cause the retry to pick up the newer tools, sources, or persona.
         "config": dict(config),
-        "notebookReferences": list(notebook_references),
         "historyReferences": list(history_references),
-        "partnerGroupReferences": list(partner_group_references),
         "questionNotebookReferences": list(question_notebook_references),
         "bookReferences": list(book_references),
-        "readingReferences": list(reading_references),
-        "memoryReferences": list(memory_references),
         "skills": _string_list(payload.get("skills")),
         "mcp": _string_list(payload.get("mcp")),
         "persona": persona,
@@ -831,11 +551,7 @@ def _request_snapshot_metadata(
     ):
         if payload_key in payload:
             snapshot[snapshot_key] = payload[payload_key]
-    for payload_key, snapshot_key in (
-        ("consult_partner_id", "consultPartnerId"),
-        ("partner_discussion_group_id", "partnerDiscussionGroupId"),
-        ("answer_by", "answerBy"),
-    ):
+    for payload_key, snapshot_key in (("answer_by", "answerBy"),):
         if payload_key in payload:
             snapshot[snapshot_key] = payload[payload_key]
     workspace_mode = _workspace_mode(payload.get("workspace_mode"), capability=capability)
@@ -857,39 +573,6 @@ def _request_snapshot_metadata(
         value = payload.get(payload_key)
         if isinstance(value, dict) and value.get("question_id"):
             snapshot[snapshot_key] = dict(value)
-    # Persisted so a regenerate re-runs with the same document open. Without it
-    # the reading capability would be inactive on the retry and the answer would
-    # silently lose its grounding.
-    reading_material_id = _reading_material_id(payload.get("reading_material_id"))
-    if reading_material_id:
-        snapshot["readingMaterialId"] = reading_material_id
-        reading_material_revision = _reading_material_revision(
-            payload.get("reading_material_revision")
-        )
-        if reading_material_revision is not None:
-            snapshot["readingMaterialRevision"] = reading_material_revision
-    reading_workspace_id = _reading_workspace_id(payload.get("reading_workspace_id"))
-    snapshot["readingWorkspaceId"] = reading_workspace_id
-    # The passage the question was asked about. Without it the bubble shows a
-    # bare "Explain this" with nothing to say what "this" was, and a
-    # regenerate re-asks it about no passage at all.
-    viewport = _reading_viewport(payload.get("reading_viewport"))
-    if reading_material_id and viewport.get("selection"):
-        snapshot["readingSelection"] = {
-            "quote": viewport["selection"],
-            "locator": viewport.get("locator", 0),
-        }
-    timed_media_id = _timed_media_id(payload.get("timed_media_id"))
-    if timed_media_id:
-        snapshot["timedMediaId"] = timed_media_id
-    # A note companion turn is bound to its page, and a block's "Generate" to
-    # that block: a regenerate has to fill the same block on the same page.
-    note_document_id = str(payload.get("note_document_id") or "")
-    if note_document_id:
-        snapshot["noteDocumentId"] = note_document_id
-    note_generation = _note_generation(payload.get("note_generation"))
-    if note_generation:
-        snapshot["noteGeneration"] = note_generation
     # The create-mode lead chip, so a regenerate/resend keeps authoring the
     # same kind of draft instead of silently dropping back to plain chat.
     create_target = str(payload.get("create_target") or "")
@@ -1102,7 +785,7 @@ def _coerce_leaf_message_id(value: Any) -> int | None:
     """A positive integer message id, or None.
 
     ``source_message_id`` is the branch tip the transcript is read up to, so it
-    must be a SQLite rowid; PocketBase's opaque ids are not usable there.
+    must be a SQLite rowid.
     """
     if value is None or isinstance(value, bool):
         return None
@@ -1118,7 +801,7 @@ def _coerce_leaf_message_id(value: Any) -> int | None:
 def _coerce_quoted_message_id(value: Any) -> int | str | None:
     """Normalize the message a side chat quotes, without losing opaque ids.
 
-    SQLite message ids are positive rowids; PocketBase ids are opaque strings.
+    Numeric message ids are positive SQLite rowids.
     Only the quoted message travels this way — ``source_message_id`` keeps its
     own meaning (the branch tip the transcript is read up to) and stays integer.
     """
@@ -1191,6 +874,12 @@ def _side_chat_transcript(messages: list[dict[str, Any]]) -> list[dict[str, str]
     return kept
 
 
+class SideChatSourceError(ValueError):
+    """The conversation or selection a side chat is about cannot be used."""
+
+    public_text = property(str)
+
+
 async def _resolve_side_chat_context(
     store: Any,
     context: dict[str, Any],
@@ -1207,7 +896,9 @@ async def _resolve_side_chat_context(
             leaf if isinstance(leaf, int) and leaf > 0 else None,
         )
     except Exception:
-        raise ValueError("Could not read the conversation this side chat is about") from None
+        raise SideChatSourceError(
+            "Could not read the conversation this side chat is about"
+        ) from None
     resolved["conversation_messages"] = _side_chat_transcript(path)
     return resolved
 
@@ -1383,7 +1074,7 @@ def _format_side_chat_context(context: dict[str, Any], language: str = "en") -> 
             "你是侧栏中的 Dito。学习者在主对话旁边开了一个侧边聊天，想在不打断主对话的前提下追问。",
             "下面的主对话记录是这里所有问题的共同背景；“这个/刚才/上面”默认指主对话里的内容；学习者引用的段落是他们这一问具体指的地方。",
             "优先依据主对话里已有的定义、推导、代码和结论回答；主对话没有提供的信息不要臆造，需要时说明这超出了主对话的范围。",
-            "不要读取、引用或写入全局记忆；这里的问答不会写回主对话。",
+            "这里的问答不会写回主对话。",
             "回答要简明、循序渐进。",
             "",
             "[主对话记录（按时间顺序）]",
@@ -1394,7 +1085,7 @@ def _format_side_chat_context(context: dict[str, Any], language: str = "en") -> 
             "You are Dito in a sidebar. The learner opened a side chat next to the main conversation to ask follow-up questions without interrupting it.",
             "The main conversation below is the shared background for every question here; 'this', 'that', or 'above' refer to it by default, and a passage the learner quotes is what that question is about.",
             "Ground answers in the definitions, derivations, code, and conclusions the main conversation already has. Do not invent what it does not contain; say so when a question goes beyond it.",
-            "Do not read, cite, or write global memory. Nothing said here is written back into the main conversation.",
+            "Nothing said here is written back into the main conversation.",
             "Answer clearly and step by step.",
             "",
             "[Main conversation, oldest first]",
@@ -1425,6 +1116,9 @@ class _TurnExecution:
     session_id: str
     capability: str
     payload: dict[str, Any]
+    superseded_turn_id: str = ""
+    abandoned_refs: AbandonedTurnRefs | None = None
+    branch_user_message_id: int | None = None
     task: asyncio.Task[None] | None = None
     # True while the turn is parked inside ``ask_user`` waiting for a learner
     # reply. Such a turn holds its resources (notably a mastery path lease)
@@ -1440,6 +1134,12 @@ class _TurnExecution:
     events_flushed: bool = False
     lease: TurnLease | None = None
     coordination_task: asyncio.Task[None] | None = None
+    preparation_task: asyncio.Task[Any] | None = None
+    cleanup_task: asyncio.Task[None] | None = None
+    lease_heartbeat: LeaseHeartbeat | None = None
+    turn_admitted: bool = False
+    terminal_persisted: bool = False
+    lease_released: bool = False
     lease_lost: bool = False
     shutdown_requested: bool = False
 
@@ -1629,7 +1329,9 @@ async def _resolve_selection_tutor_context(
                 leaf if isinstance(leaf, int) and leaf > 0 else None,
             )
         except Exception:
-            raise ValueError("Could not read the conversation this side chat is about") from None
+            raise SideChatSourceError(
+                "Could not read the conversation this side chat is about"
+            ) from None
         resolved["conversation_messages"] = _side_chat_transcript(path)
         quoted_message_id = resolved.get("quoted_message_id")
         if quoted_message_id is not None:
@@ -1657,7 +1359,9 @@ async def _resolve_selection_tutor_context(
                 source_message_id,
             )
         except Exception:
-            raise ValueError("Could not resolve the selected text's source message") from None
+            raise SideChatSourceError(
+                "Could not resolve the selected text's source message"
+            ) from None
         else:
             source_message = next(
                 (
@@ -1668,7 +1372,7 @@ async def _resolve_selection_tutor_context(
                 None,
             )
             if source_message is None:
-                raise ValueError("The selected text's source message was not found")
+                raise SideChatSourceError("The selected text's source message was not found")
             resolved["source_message_text"] = str(source_message.get("content") or "").strip()
             role = str(source_message.get("role") or "").strip()
             if role in {"user", "assistant", "system"}:
@@ -1693,7 +1397,7 @@ async def _resolve_selection_tutor_context(
     selected_text = str(resolved.get("selected_text") or "")
     if not _selection_is_grounded(source_text, selected_text):
         qualifier = "authoritative " if authoritative_source_required else ""
-        raise ValueError(f"Selected text was not found in the {qualifier}source message")
+        raise SideChatSourceError(f"Selected text was not found in the {qualifier}source message")
     resolved["source_message_text"] = _selection_source_excerpt(
         source_text,
         selected_text,
@@ -1739,7 +1443,6 @@ def _format_selection_tutor_context(context: dict[str, Any], language: str = "en
         "You are the Little Tutor in a sidebar, answering local questions about chat content.",
         "The learner's exact selection is the direct referent of the question; use the containing message only to determine what that selection means here.",
         "Prioritize definitions, code, surrounding sentences, and symbol relationships in the source message. Do not reinterpret a short identifier as an unrelated abbreviation.",
-        "Do not read, cite, or write global memory. Never reinterpret words such as 'this', 'it', or 'the above' as referring to the memory system.",
         "If an earlier answer drifted away from the selection, correct it explicitly and return to the selection.",
         "Answer clearly and step by step; do not invent information absent from the source message.",
     ]

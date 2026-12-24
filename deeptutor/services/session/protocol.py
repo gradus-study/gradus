@@ -1,8 +1,8 @@
+# Modified by the Gradus project, 2026.
 """
 Structural protocol for session stores.
 
-Both SQLiteSessionStore and PocketBaseSessionStore satisfy this protocol,
-allowing the rest of the codebase to be store-agnostic.
+SQLiteSessionStore satisfies this protocol, keeping callers independent of storage internals.
 """
 
 from __future__ import annotations
@@ -35,6 +35,10 @@ class ActiveTurnConflict(RuntimeError):
         self.turn_id = turn_id
 
 
+class ConversationChanged(RuntimeError):
+    """The page acted on a turn that another page has since replaced or continued."""
+
+
 @runtime_checkable
 class SessionRepository(Protocol):
     async def migrate_workspace_preferences(self) -> int: ...
@@ -44,6 +48,8 @@ class SessionRepository(Protocol):
         title: str | None = None,
         session_id: str | None = None,
     ) -> dict[str, Any]: ...
+
+    def conversation_last_active_at(self, session_id: str) -> float | None: ...
 
     async def get_session(self, session_id: str) -> dict[str, Any] | None: ...
 
@@ -79,7 +85,7 @@ class SessionRepository(Protocol):
         self, limit: int = 50, offset: int = 0
     ) -> list[dict[str, Any]]: ...
 
-    async def delete_session(self, session_id: str) -> bool: ...
+    async def delete_session(self, session_id: str, *, operation: str = "delete") -> bool: ...
 
 
 @runtime_checkable
@@ -201,7 +207,7 @@ class SessionStoreProtocol(SessionRepository, TurnRepository, MessageRepository,
         self, limit: int = 50, offset: int = 0
     ) -> list[dict[str, Any]]: ...
 
-    async def delete_session(self, session_id: str) -> bool: ...
+    async def delete_session(self, session_id: str, *, operation: str = "delete") -> bool: ...
 
     async def add_message(
         self,

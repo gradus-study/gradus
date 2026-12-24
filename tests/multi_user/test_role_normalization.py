@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Role normalization tests.
 
 The role literal and every role whitelist (identity store, token payload
@@ -96,7 +97,9 @@ def test_corrupted_stored_role_degrades_to_user_on_load(mu_isolated_root):
 # ------------------------------------------------- token payload mapping
 
 
-def test_token_payload_maps_legal_roles_through():
+def test_token_payload_maps_stored_roles_through(make_user):
+    make_user("u_a", username="a", role="admin")
+    make_user("u_b", username="b", role="user")
     current = user_from_token_payload(SimpleNamespace(user_id="u_a", username="a", role="admin"))
     assert current.role == "admin"
     assert current.is_admin is True
@@ -105,7 +108,8 @@ def test_token_payload_maps_legal_roles_through():
     assert current.is_admin is False
 
 
-def test_token_payload_degrades_unknown_roles_to_user():
+def test_token_payload_ignores_unknown_claim_role(make_user):
+    make_user("u_x", username="x", role="user")
     current = user_from_token_payload(
         SimpleNamespace(user_id="u_x", username="x", role="superadmin")
     )
@@ -114,10 +118,11 @@ def test_token_payload_degrades_unknown_roles_to_user():
 
 
 @pytest.mark.parametrize("role", ["teacher", "student"])
-def test_new_roles_do_not_elevate(role):
+def test_new_roles_do_not_elevate(role, make_user):
     # Only "admin" elevates: the new roles carry strictly user-level
     # capabilities until a deployment explicitly grants more.
-    current = user_from_token_payload(SimpleNamespace(user_id="u_n", username="n", role=role))
+    make_user("u_n", username="n", role=role)
+    current = user_from_token_payload(SimpleNamespace(user_id="u_n", username="n", role="admin"))
     assert current.role == role
     assert current.is_admin is False
 

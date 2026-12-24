@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -10,18 +11,30 @@ from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
 @pytest.mark.asyncio
 async def test_delete_removes_conversation_descendants_and_messages(tmp_path, monkeypatch):
+    from deeptutor.learning.models import LearningProgress
+    from deeptutor.learning.session_cleanup import AcademicSessionCleanup
+    from deeptutor.learning.storage import LearningStore
+    from deeptutor.services.session.deletion_lifecycle import compose_session_deletions
+
     store = SQLiteSessionStore(tmp_path / "sessions.db")
     for sid, parent in (("root", ""), ("child", "root"), ("grandchild", "child"), ("other", "")):
         await store.create_session(session_id=sid, title=sid)
         await store.add_message(sid, "user", "private conversation")
         await store.update_session_preferences(sid, {"parent_session_id": parent, "archived": True})
     monkeypatch.setattr(router, "get_session_store", lambda: store)
-    attachments = SimpleNamespace(delete_session=AsyncMock())
-    learning = SimpleNamespace(detach_session=Mock())
-    monkeypatch.setattr(router, "get_attachment_store", lambda: attachments)
-    monkeypatch.setattr("deeptutor.learning.storage.LearningStore", lambda: learning)
-    reading = SimpleNamespace(forget_session=Mock())
-    monkeypatch.setattr("deeptutor.reading.catalog_store.ReadingCatalogStore", lambda: reading)
+    attachments = SimpleNamespace(delete_session_sync=Mock(), session_references=lambda **_kw: ())
+    learning = LearningStore(tmp_path / "learning")
+    for sid in ("root", "child", "grandchild", "other"):
+        learning.save(LearningProgress(book_id=sid))
+    monkeypatch.setattr(
+        "deeptutor.services.storage.attachment_store.get_attachment_store", lambda: attachments
+    )
+    monkeypatch.setattr(
+        "deeptutor.learning.service.session_deletion_consumer",
+        lambda scope: AcademicSessionCleanup(scope, lambda: learning),
+    )
+    monkeypatch.setattr("deeptutor.modules.catalog.module_enabled", lambda _name: True)
+    compose_session_deletions(store)
     turns = SimpleNamespace(cancel_turn_and_wait=AsyncMock(return_value=True))
     monkeypatch.setattr(router, "_turn_application_service", lambda: turns)
     monkeypatch.setattr(
@@ -35,11 +48,11 @@ async def test_delete_removes_conversation_descendants_and_messages(tmp_path, mo
         assert await store.get_session(sid) is None
         assert await store.get_messages(sid) == []
         assert await store.restore_session(sid) is False
-        attachments.delete_session.assert_any_await(sid)
-        learning.detach_session.assert_any_call(sid)
-        reading.forget_session.assert_any_call(sid)
+        attachments.delete_session_sync.assert_any_call(sid)
+        assert not learning.exists(sid)
     turns.cancel_turn_and_wait.assert_any_await(f"turn-{sid}")
     assert await store.get_session("other") is not None
+    assert learning.exists("other")
     assert len(await store.get_messages("other")) == 1
     assert await store.list_deleted_sessions() == []
 

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Canonical workspace ownership stored on chat sessions.
 
 Workspace ownership is durable session metadata; ``capability`` is only the
@@ -9,9 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
-WORKSPACE_MODE_READING = "immersive_reading"
 WORKSPACE_MODE_MASTERY = "mastery_path"
-WORKSPACE_MODES = frozenset({WORKSPACE_MODE_READING, WORKSPACE_MODE_MASTERY})
+WORKSPACE_MODES = frozenset({WORKSPACE_MODE_MASTERY})
 
 
 def upgrade_workspace_preferences(value: Any) -> dict[str, Any]:
@@ -30,21 +30,13 @@ def upgrade_workspace_preferences(value: Any) -> dict[str, Any]:
 
     capability = str(preferences.get("capability") or "").strip()
     mastery_path_id = str(preferences.get("mastery_path_id") or "").strip()
-    reading_workspace_id = str(preferences.get("reading_workspace_id") or "").strip()
-    session_kind = str(preferences.get("session_kind") or "").strip()
-
     if capability == WORKSPACE_MODE_MASTERY and mastery_path_id:
         preferences["workspace_mode"] = WORKSPACE_MODE_MASTERY
-    elif reading_workspace_id and (
-        capability == WORKSPACE_MODE_READING or session_kind == WORKSPACE_MODE_READING
-    ):
-        preferences["workspace_mode"] = WORKSPACE_MODE_READING
     return preferences
 
 
 __all__ = [
     "WORKSPACE_MODE_MASTERY",
-    "WORKSPACE_MODE_READING",
     "WORKSPACE_MODES",
     "upgrade_workspace_preferences",
 ]

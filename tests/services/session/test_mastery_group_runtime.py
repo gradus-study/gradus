@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Group answers stay independently identified across the runtime boundary."""
 
 from types import SimpleNamespace
@@ -8,7 +9,8 @@ import pytest
 from deeptutor.capabilities.mastery.loop import MasteryLoopCapability
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.turn_request import MasteryCardAnswer
-from deeptutor.services.session.turns.learning_adapter import LearningTurnAdapter
+from deeptutor.learning.turn_adapter import LearningTurnAdapter
+from deeptutor.services.session.turns.executor import _card_inputs
 
 
 def test_card_contract_keeps_independent_group_answers():
@@ -28,6 +30,16 @@ def test_group_transport_rejects_empty_or_untyped_values(answers):
 def test_group_transport_accepts_one_actual_reply():
     card = MasteryCardAnswer(question_id="group", text="second only", answers={"second": "B"})
     assert card.answers == {"second": "B"}
+
+
+def test_card_payload_projection_ignores_extra_and_incomplete_fields():
+    answer, skip = _card_inputs(
+        {"question_id": "q", "text": "A", "unexpected": True},
+        {"unexpected": True},
+    )
+    assert answer.question_id == "q"
+    assert answer.text == "A"
+    assert skip is None
 
 
 def test_partial_group_seed_does_not_claim_unanswered_questions_were_graded():
@@ -75,7 +87,6 @@ async def test_runtime_forwards_group_map_not_display_summary(monkeypatch):
 
     monkeypatch.setattr("deeptutor.capabilities.mastery.tools.MasteryGradeTool.execute", grade)
     adapter = LearningTurnAdapter()
-    adapter._publish_live_event = publish
     result = await adapter._grade_submitted_card_answer(
         SimpleNamespace(session_id="session", turn_id="turn"),
         path_id="path",
@@ -84,6 +95,7 @@ async def test_runtime_forwards_group_map_not_display_summary(monkeypatch):
             "text": "display only",
             "answers": {"first": "A", "second": "B"},
         },
+        publish=publish,
     )
     assert result["question_id"] == "group"
     assert calls[0]["answers"] == {"first": "A", "second": "B"}
@@ -191,7 +203,6 @@ async def test_rejected_group_answer_emits_card_recovery_event(monkeypatch, grou
 
     monkeypatch.setattr("deeptutor.capabilities.mastery.tools.MasteryGradeTool.execute", grade)
     adapter = LearningTurnAdapter()
-    adapter._publish_live_event = publish
     result = await adapter._grade_submitted_card_answer(
         SimpleNamespace(session_id="session", turn_id="turn"),
         path_id="path",
@@ -200,6 +211,7 @@ async def test_rejected_group_answer_emits_card_recovery_event(monkeypatch, grou
             "text": "display",
             **({"answers": {"first": "A", "second": "B"}} if grouped else {}),
         },
+        publish=publish,
     )
     assert result is None
     assert len(published) == 2
@@ -207,3 +219,50 @@ async def test_rejected_group_answer_emits_card_recovery_event(monkeypatch, grou
     assert metadata["tool_metadata"]["mastery_answer_rejected"]["question_id"] == "group"
     assert "turn" in metadata["call_id"]
     assert "mastery_grade" not in metadata["tool_metadata"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("replayed", [False, True])
+async def test_card_outcome_keeps_exact_structured_seed_and_ordered_trace(
+    monkeypatch, grouped, replayed
+):
+    from unittest.mock import AsyncMock
+
+    grade_seed = {
+        "question_id": "card",
+        "replayed": replayed,
+        "is_correct": None if grouped else True,
+        "result": {
+            "question_type": "group" if grouped else "choice",
+            "complete": not grouped,
+            "remaining_question_ids": ["second"] if grouped else [],
+            "results": [{"question_id": "first", "is_correct": True}] if grouped else [],
+            "instruction": "Keep this structured field.",
+        },
+    }
+
+    async def grade(_self, **_kwargs):
+        return SimpleNamespace(
+            success=True, content="human-readable trace", metadata={"mastery_grade": grade_seed}
+        )
+
+    monkeypatch.setattr("deeptutor.capabilities.mastery.tools.MasteryGradeTool.execute", grade)
+    adapter = LearningTurnAdapter()
+    adapter._book_exercise_outcome = AsyncMock(return_value=None)
+    adapter._publish_live_event = AsyncMock()
+    outcome = await adapter._grade_or_skip(
+        SimpleNamespace(session_id="session", turn_id="turn"),
+        path_id="path",
+        answer={
+            "question_id": "card",
+            "text": "display",
+            **({"answers": {"first": "A"}} if grouped else {}),
+        },
+        skip={},
+    )
+    assert outcome.grade is grade_seed
+    assert outcome.skip is None
+    assert [event.type.value for event in outcome.events] == ["tool_result", "progress"]
+    assert outcome.events[0].metadata["tool_metadata"]["mastery_grade"] == grade_seed
+    adapter._publish_live_event.assert_not_awaited()

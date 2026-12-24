@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Contract: auth accepts a plain username, not just an email address.
 
 The admin "Add user" dialog and the login/register forms let an operator use a
@@ -22,7 +23,7 @@ from deeptutor.api.routers.auth import LoginRequest, RegisterRequest
 @pytest.mark.parametrize(
     "username",
     [
-        "admin@admin.com",  # standard email (PocketBase mode)
+        "admin@admin.com",  # standard email
         "user.name@sub.example.co",  # email with dotted local/sub-domain
         "admin",  # bare username (SQLite/JSON mode) — the regression guard
         "john_doe",
@@ -86,23 +87,6 @@ def test_login_accepts_plain_username(username: str) -> None:
 # ---------------------------------------------------------------------------
 # End-to-end: a user created with a plain username can authenticate
 # ---------------------------------------------------------------------------
-
-
-def test_authenticate_round_trip_with_plain_username(
-    monkeypatch: pytest.MonkeyPatch, seed_user
-) -> None:
-    pytest.importorskip("bcrypt")  # password hashing dep; present in CI/Docker
-    from deeptutor.services import auth as auth_service
-
-    monkeypatch.setattr(auth_service, "AUTH_ENABLED", True)
-    seed_user("plainuser", password="password1234")
-
-    payload = auth_service.authenticate("plainuser", "password1234")
-    assert payload is not None
-    assert payload.username == "plainuser"
-
-    assert auth_service.authenticate("plainuser", "wrong-password") is None
-    assert auth_service.authenticate("ghost", "password1234") is None
 
 
 # ---------------------------------------------------------------------------

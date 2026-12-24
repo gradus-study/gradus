@@ -1,8 +1,8 @@
+# Modified by the Gradus project, 2026.
 """M2 regression — admin-assigned skills must load admin SKILL.md, not empty."""
 
 from __future__ import annotations
 
-from fastapi import HTTPException
 import pytest
 
 from deeptutor.core.errors import AccessError
@@ -27,11 +27,13 @@ def _write_skill(workspace_dir, name: str, body: str) -> None:
 def _grant_skills(uid: str, names: list[str]) -> None:
     grant = grants_mod.empty_grant(uid)
     grant["skills"] = [{"skill_id": n, "access": "use", "source": "admin"} for n in names]
-    grants_mod.grant_path(uid).parent.mkdir(parents=True, exist_ok=True)
-    grants_mod.grant_path(uid).write_text(__import__("json").dumps(grant))
+    from tests.casdoor_fake import save_grant
+
+    save_grant(uid, grant)
 
 
-def test_assigned_skill_loads_admin_skill_body(mu_isolated_root, as_user):
+def test_assigned_skill_loads_admin_skill_body(mu_isolated_root, as_user, make_user):
+    make_user("account-admin", role="admin")
     admin_skills_root = (mu_isolated_root / "data" / "user" / "workspace" / "skills").resolve()
     _write_skill(admin_skills_root, "research-mode", "Use citations rigorously.")
 
@@ -63,13 +65,16 @@ def test_unassigned_skill_rejected(mu_isolated_root, as_user):
         assert exc.value.status_code == 403
 
 
-def test_admin_skip_grant_check(mu_isolated_root, as_user):
+def test_admin_reads_existing_skill(mu_isolated_root, as_user):
+    _write_skill(
+        mu_isolated_root / "data" / "user" / "workspace" / "skills",
+        "admin-skill", "Existing resource.",
+    )
     with as_user("u_root", role="admin"):
-        # Admin doesn't go through grant filtering at all.
-        assert_skill_allowed("anything")
+        assert_skill_allowed("admin-skill")
 
 
-def test_assigned_skills_follow_admin_system_workspace_move(mu_isolated_root, as_user):
+def test_assigned_skills_follow_admin_system_workspace_move(mu_isolated_root, as_user, make_user):
     from types import SimpleNamespace
 
     from deeptutor.multi_user.context import user_from_token_payload
@@ -78,6 +83,7 @@ def test_assigned_skills_follow_admin_system_workspace_move(mu_isolated_root, as
     from deeptutor.services.workspace import ContentWorkspaceService
 
     # Admin account tokens share the canonical admin scope and system root.
+    make_user("account-admin", username="admin", role="admin")
     admin = user_from_token_payload(
         SimpleNamespace(user_id="account-admin", username="admin", role="admin")
     )

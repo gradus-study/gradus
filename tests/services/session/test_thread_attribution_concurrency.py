@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -145,6 +146,10 @@ async def test_two_users_with_the_same_parent_id_stay_isolated(tmp_path) -> None
 
 
 def _run_in_own_loop(path, *, filler: bool) -> object:
+    import os
+
+    from deeptutor.access.account import account_context
+
     async def scenario():
         store, source = await _seed(path, filler=filler)
         thread = await store.get_session(THREAD_ID)
@@ -153,7 +158,8 @@ def _run_in_own_loop(path, *, filler: bool) -> object:
         assert await _anchor(store) == source
         return source
 
-    return asyncio.run(scenario())
+    with account_context(os.environ["DEEPTUTOR_ACCOUNT_ID"]):
+        return asyncio.run(scenario())
 
 
 def test_sync_callers_in_separate_loops_do_not_share_a_parent_lock(tmp_path) -> None:

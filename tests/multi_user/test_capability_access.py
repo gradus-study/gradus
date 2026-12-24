@@ -1,9 +1,16 @@
+# Modified by the Gradus project, 2026.
 """Tests for capability-based access: has_capability_access.
 
 As of the multi-user release only the LLM capability is grantable per user, so
 gating is LLM-only; embedding/search are shared admin infrastructure. The same
 helper backs the turn-runtime gate and the frontend lock, so they always agree.
 """
+
+import pytest
+
+from tests.account_fixtures import persist_account
+
+pytestmark = pytest.mark.usefixtures("mu_isolated_root")
 
 from deeptutor.multi_user import model_access
 from deeptutor.multi_user.context import reset_current_user, set_current_user
@@ -12,7 +19,7 @@ from deeptutor.multi_user.models import CurrentUser, UserScope
 
 def make_user(tmp_path, role="user"):
     uid = "u_admin" if role == "admin" else "u_alice"
-    return CurrentUser(
+    return persist_account(CurrentUser(
         id=uid,
         username="admin" if role == "admin" else "alice",
         role=role,
@@ -21,7 +28,7 @@ def make_user(tmp_path, role="user"):
             user_id=uid,
             root=tmp_path / uid,
         ),
-    )
+    ))
 
 
 def _fake_access(llm=None):
@@ -43,11 +50,20 @@ def test_admin_always_has_access(tmp_path, monkeypatch):
 
 
 def test_user_with_available_model_has_access(tmp_path, monkeypatch):
-    monkeypatch.setattr(
-        model_access,
-        "redacted_model_access",
-        _fake_access(llm=[{"profile_id": "p", "model_id": "m", "available": True}]),
-    )
+    import json
+
+    from deeptutor.multi_user import paths
+    from tests.casdoor_fake import save_grant
+
+    settings = paths.ADMIN_WORKSPACE_ROOT / "user" / "settings"
+    settings.mkdir(parents=True, exist_ok=True)
+    (settings / "model_catalog.json").write_text(json.dumps({
+        "services": {"llm": {"profiles": [{
+            "id": "p", "binding": "openai", "api_key": "fixture-key",
+            "models": [{"id": "m", "name": "Test", "model": "test"}],
+        }]}}
+    }))
+    save_grant("u_alice", {"models": {"llm": [{"profile_id": "p", "model_ids": ["m"]}]}})
     token = set_current_user(make_user(tmp_path, role="user"))
     try:
         assert model_access.has_capability_access("llm") is True

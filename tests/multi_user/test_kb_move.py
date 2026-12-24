@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """One-KB moves retain bytes, assignments, and saved qualified references."""
 
 from __future__ import annotations
@@ -31,14 +32,14 @@ def _make_kb(name: str, marker: bytes) -> None:
     manager.config = manager._load_config()
     manager.config.setdefault("knowledge_bases", {})[name] = {
         "path": name,
-        "rag_provider": "llamaindex",
+        "rag_provider": "cheap_first",
         "status": "ready",
         "description": "an atlas",
     }
     manager._save_config()
 
 
-def test_move_one_kb_into_nonempty_workspace_preserves_bytes_and_references(as_user):
+def test_move_one_kb_into_nonempty_workspace_preserves_bytes_and_references(as_user, explicit_admin):
     with as_user("alice"):
         _make_kb("atlas", b"source-pixels")
         source_manager = current_kb_manager()
@@ -110,7 +111,7 @@ def test_move_reports_name_conflict_without_touching_either_catalog(as_user):
             ).read_bytes() == b"destination"
 
 
-def test_failed_publish_restores_source_destination_and_assignment(as_user, monkeypatch):
+def test_failed_publish_restores_source_destination_and_assignment(as_user, monkeypatch, explicit_admin):
     from deeptutor.services.workspace import kb_move
 
     with as_user("alice"):
@@ -196,7 +197,7 @@ def test_legacy_admin_selection_redirects_only_in_admin_account(as_user):
         assert resolve_kb("admin:kb:atlas").id == qualified_kb_id("atlas", destination)
 
 
-def test_owner_can_move_kb_excluded_from_general_chat_selection(as_user):
+def test_owner_can_move_kb_excluded_from_general_chat_selection(as_user, explicit_admin):
     with as_user("alice"):
         _make_kb("selected", b"other")
         _make_kb("atlas", b"source")
@@ -221,7 +222,7 @@ def test_moved_away_name_cannot_be_registered_by_connected_providers(as_user, tm
         attempts = [
             lambda: manager.register_connected_entry("atlas", {"type": "obsidian"}),
             lambda: manager.register_obsidian_vault("atlas", str(tmp_path)),
-            lambda: manager.register_linked_kb("atlas", str(tmp_path), "llamaindex"),
+            lambda: manager.register_linked_kb("atlas", str(tmp_path), "cheap_first"),
             lambda: manager.register_lightrag_server_kb("atlas", "http://localhost:9621"),
             lambda: manager.register_marginnote4_kb("atlas"),
             lambda: manager.register_ima_kb("atlas", "", "", "remote-id"),
@@ -258,59 +259,6 @@ def test_marginnote_move_is_blocked_before_synced_database_is_lost(as_user):
         assert "notes" in current_kb_manager().list_knowledge_bases()
         with workspace_context(destination):
             assert "notes" not in current_kb_manager().list_knowledge_bases()
-
-
-def test_moved_llamaindex_retrieval_keeps_citations_and_images(as_user, monkeypatch):
-    from llama_index.core import Settings, VectorStoreIndex
-    from llama_index.core.embeddings import MockEmbedding
-    from llama_index.core.schema import ImageNode, TextNode
-
-    from deeptutor.services.path_service import get_path_service
-    from deeptutor.services.rag.pipelines.llamaindex import storage
-    from deeptutor.services.rag.pipelines.llamaindex.pipeline import LlamaIndexPipeline
-
-    monkeypatch.setattr(Settings, "_embed_model", MockEmbedding(embed_dim=8))
-    with as_user("alice"):
-        _make_kb("atlas", b"source text")
-        source_root = current_kb_manager().base_dir / "atlas"
-        source_file = source_root / "raw" / "source.pdf"
-        cache_image = get_path_service().get_parse_cache_root() / "aa" / "image.png"
-        cache_image.parent.mkdir(parents=True)
-        cache_image.write_bytes(b"image bytes")
-        text_node = TextNode(
-            text="source alpha",
-            id_="text-1",
-            metadata={"file_name": "source.pdf", "file_path": str(source_file)},
-            embedding=[0.5] * 8,
-        )
-        image_node = ImageNode(
-            text="[Image] source.pdf",
-            id_="image-1",
-            image_path=str(cache_image),
-            metadata={"file_name": "source.pdf", "file_path": str(source_file)},
-            embedding=[0.5] * 8,
-        )
-        index = VectorStoreIndex(nodes=[text_node, image_node])
-        index.storage_context.persist(persist_dir=str(source_root / "version-1"))
-        destination = ContentWorkspaceService().create_workspace("Research")["workspace_id"]
-
-        move_kb(qualified_kb_id("atlas"), destination)
-        assert not source_root.exists()
-        cache_image.unlink()
-
-        with workspace_context(destination):
-            target_root = current_kb_manager().base_dir / "atlas"
-            nodes = storage.retrieve_nodes(target_root / "version-1", "alpha", top_k=2)
-            assert {node.node.node_id for node in nodes} == {"text-1", "image-1"}
-            result = LlamaIndexPipeline._nodes_to_result(None, "alpha", nodes)
-            assert {source["source"] for source in result["sources"]} == {
-                str(target_root / "raw" / "source.pdf")
-            }
-            assert Path(result["sources"][0]["source"]).is_file()
-            moved_image = next(node.node for node in nodes if node.node.node_id == "image-1")
-            assert Path(moved_image.image_path).is_file()
-            assert Path(moved_image.image_path).read_bytes() == b"image bytes"
-            assert Path(moved_image.image_path).is_relative_to(target_root)
 
 
 @pytest.mark.asyncio
@@ -418,8 +366,7 @@ async def test_create_destination_overrides_library_scope(as_user, monkeypatch):
                 BackgroundTasks(),
                 name="new",
                 files=[],
-                rag_provider="llamaindex",
-                pageindex_mode="",
+                rag_provider="cheap_first",
                 search_mode="",
                 rel_paths=[],
                 indexing_llm="",
@@ -461,8 +408,7 @@ async def test_uploaded_create_background_task_keeps_destination_scope(as_user, 
                 background,
                 name="atlas",
                 files=[UploadFile(file=BytesIO(b"grounded text"), filename="source.txt")],
-                rag_provider="llamaindex",
-                pageindex_mode="",
+                rag_provider="cheap_first",
                 search_mode="",
                 rel_paths=[],
                 indexing_llm="",
@@ -511,6 +457,8 @@ async def test_upload_to_moved_kb_background_task_uses_its_storage_scope(as_user
         seen = []
 
         class FakeAdder:
+            rag_provider = "tm_fts"
+
             def __init__(self, **_kwargs):
                 pass
 
@@ -518,7 +466,9 @@ async def test_upload_to_moved_kb_background_task_uses_its_storage_scope(as_user
                 return paths
 
             async def process_new_documents(self, paths):
-                return SimpleNamespace(processed_count=len(paths), has_failures=False)
+                return SimpleNamespace(
+                    processed_count=len(paths), has_failures=False, failures=[], textless=[]
+                )
 
             def update_metadata(self, _count):
                 seen.append(knowledge._current_kb_base_dir())

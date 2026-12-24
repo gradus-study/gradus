@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Owner-bound profiles are never lent to other accounts through grants.
 
 Codex authenticates one person's ChatGPT plan rather than a billable team key,
@@ -6,9 +7,14 @@ subscription. Administrators still use their own sign-in: they resolve models
 straight from the catalog and never pass through the grant view tested here.
 """
 
+import json
 from types import SimpleNamespace
 
 import pytest
+
+from tests.account_fixtures import persist_account
+
+pytestmark = pytest.mark.usefixtures("mu_isolated_root")
 
 from deeptutor.multi_user import model_access
 from deeptutor.multi_user.context import reset_current_user, set_current_user
@@ -18,12 +24,12 @@ CODEX_PROFILE = "llm-profile-openai-codex-managed"
 
 
 def make_user(tmp_path):
-    return CurrentUser(
+    return persist_account(CurrentUser(
         id="u_alice",
         username="alice",
         role="user",
         scope=UserScope(kind="user", user_id="u_alice", root=tmp_path / "u_alice"),
-    )
+    ))
 
 
 def _catalog(*, owner_bound: bool) -> dict:
@@ -31,6 +37,7 @@ def _catalog(*, owner_bound: bool) -> dict:
         "id": CODEX_PROFILE,
         "name": "OpenAI Codex",
         "binding": "openai",
+        "api_key": "synthetic-team-key",
         "models": [
             {
                 "id": "m-sol",
@@ -57,9 +64,19 @@ def _grant(_user_id=None) -> dict:
     return {"models": {"llm": [{"profile_id": CODEX_PROFILE, "model_ids": ["m-sol"]}]}}
 
 
+def _publish(catalog):
+    from deeptutor.multi_user import paths
+    from tests.casdoor_fake import save_grant
+
+    settings = paths.ADMIN_WORKSPACE_ROOT / "user" / "settings"
+    settings.mkdir(parents=True, exist_ok=True)
+    (settings / "model_catalog.json").write_text(json.dumps(catalog), encoding="utf-8")
+    save_grant("u_alice", _grant())
+
+
 def test_owner_bound_profile_is_withheld_from_granted_users(tmp_path, monkeypatch):
     monkeypatch.setattr(model_access, "admin_catalog", lambda: _catalog(owner_bound=True))
-    monkeypatch.setattr(model_access, "load_grant", _grant)
+    _publish(_catalog(owner_bound=True))
     token = set_current_user(make_user(tmp_path))
     try:
         assert model_access.redacted_model_access()["llm"] == []
@@ -96,7 +113,7 @@ def test_owner_bound_profile_is_not_offered_as_assignable(tmp_path, monkeypatch)
 def test_ordinary_shared_profiles_stay_grantable(tmp_path, monkeypatch):
     """The filter has to stay narrow: an API-key profile is still shareable."""
     monkeypatch.setattr(model_access, "admin_catalog", lambda: _catalog(owner_bound=False))
-    monkeypatch.setattr(model_access, "load_grant", _grant)
+    _publish(_catalog(owner_bound=False))
     token = set_current_user(make_user(tmp_path))
     try:
         granted = model_access.redacted_model_access()["llm"]
@@ -139,15 +156,16 @@ def test_individual_provider_references_keep_subscription_models_private(tmp_pat
     profile["models"][0]["provider_ref"] = {"connection_id": "private", "binding": "codebuddy"}
     catalog["connections"] = [{"id": "private", "name": "My IDE login", "provider": "codebuddy"}]
     monkeypatch.setattr(model_access, "admin_catalog", lambda: catalog)
-    monkeypatch.setattr(model_access, "load_grant", _grant)
+    _publish(catalog)
     token = set_current_user(make_user(tmp_path))
     try:
         assert model_access.redacted_model_access()["llm"] == []
         catalog["connections"][0]["provider"] = "custom"
         profile["models"][0]["provider_ref"]["binding"] = "custom"
+        _publish(catalog)
         rows = model_access.redacted_model_access()["llm"]
         assert rows[0]["provider"] == "custom"
-        assert rows[0]["profile_name"] == "My IDE login"
+        assert rows[0]["profile_name"] == "OpenAI Codex"
         assert rows[0]["model_id"] == "m-sol"
     finally:
         reset_current_user(token)
@@ -161,7 +179,7 @@ def test_copilot_binding_blocks_existing_grants_and_assignment(tmp_path, monkeyp
     assert model_access.is_owner_bound({"binding": "GitHub_Copilot"})
     assert model_access.is_owner_bound({"binding": "github-copilot"})
     monkeypatch.setattr(model_access, "admin_catalog", lambda: catalog)
-    monkeypatch.setattr(model_access, "load_grant", _grant)
+    _publish(catalog)
     monkeypatch.setattr(
         router, "ModelCatalogService", lambda path=None: SimpleNamespace(load=lambda: catalog)
     )

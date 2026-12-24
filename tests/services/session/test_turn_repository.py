@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -21,7 +22,12 @@ import time
 
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 
-database_path, session_id, start_path = sys.argv[1:]
+from deeptutor.multi_user import identity
+from deeptutor.access.account import resolve_user, set_current_user
+
+database_path, session_id, start_path, users_path, account_id = sys.argv[1:]
+identity.USERS_FILE = Path(users_path)
+set_current_user(resolve_user(account_id))
 deadline = time.monotonic() + 15
 while not Path(start_path).exists():
     if time.monotonic() >= deadline:
@@ -85,6 +91,9 @@ async def test_only_one_store_can_begin_an_active_turn_per_session(tmp_path) -> 
 
 @pytest.mark.asyncio
 async def test_only_one_process_can_begin_an_active_turn_per_session(tmp_path) -> None:
+    from deeptutor.access.account import get_current_user
+    from deeptutor.multi_user.identity import USERS_FILE
+
     path = tmp_path / "turns-process.db"
     seed = SQLiteSessionStore(path)
     session = await seed.ensure_session(None)
@@ -103,6 +112,8 @@ async def test_only_one_process_can_begin_an_active_turn_per_session(tmp_path) -
                 str(path),
                 session["id"],
                 str(start_path),
+                str(USERS_FILE),
+                get_current_user().id,
             ],
             cwd=project_root,
             env=environment,

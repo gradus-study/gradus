@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Shared fixtures for the multi_user test suite.
 
 These fixtures isolate each test under ``tmp_path`` so we never read or write
@@ -13,7 +14,6 @@ from pathlib import Path
 
 import pytest
 
-from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser, UserScope
 
 
@@ -27,8 +27,6 @@ def mu_isolated_root(tmp_path, monkeypatch) -> Path:
     from deeptutor.multi_user import (
         audit,
         device_credentials,
-        grants,
-        guardians,
         identity,
         paths,
     )
@@ -42,27 +40,12 @@ def mu_isolated_root(tmp_path, monkeypatch) -> Path:
     monkeypatch.setattr(paths, "USERS_ROOT", users_root)
     monkeypatch.setattr(paths, "SYSTEM_ROOT", system_root)
     monkeypatch.setattr(paths, "ADMIN_WORKSPACE_ROOT", admin_root)
-    monkeypatch.setattr(paths, "LEGACY_MULTI_USER_ROOT", project_root / "multi-user")
     monkeypatch.setattr(paths, "_path_services", {})
 
-    monkeypatch.setattr(identity, "PROJECT_ROOT", project_root)
     monkeypatch.setattr(identity, "SYSTEM_ROOT", system_root)
     monkeypatch.setattr(identity, "AUTH_DIR", system_root / "auth")
     monkeypatch.setattr(identity, "USERS_FILE", system_root / "auth" / "users.json")
     monkeypatch.setattr(identity, "SECRET_FILE", system_root / "auth" / "auth_secret")
-    monkeypatch.setattr(
-        identity,
-        "LEGACY_USERS_FILE",
-        project_root / "data" / "user" / "auth_users.json",
-    )
-    monkeypatch.setattr(
-        identity,
-        "LEGACY_SECRET_FILE",
-        project_root / "data" / "user" / "auth_secret",
-    )
-
-    monkeypatch.setattr(grants, "GRANTS_DIR", system_root / "grants")
-    monkeypatch.setattr(guardians, "GUARDIANS_FILE", system_root / "guardians.json")
     monkeypatch.setattr(audit, "SYSTEM_ROOT", system_root)
     monkeypatch.setattr(
         device_credentials,
@@ -70,14 +53,8 @@ def mu_isolated_root(tmp_path, monkeypatch) -> Path:
         system_root / "auth" / "device_credentials.json",
     )
 
-    # The ``auth.json`` bootstrap admin is process-global state rather than a
-    # path, and it now takes part in the first-user promotion decision (#849).
-    # Clear it so a developer with real credentials configured sees the same
-    # results as CI; tests that need one patch these back explicitly.
-    from deeptutor.services import auth as auth_service
-
-    monkeypatch.setattr(auth_service, "AUTH_USERNAME", "")
-    monkeypatch.setattr(auth_service, "AUTH_PASSWORD_HASH", "")
+    monkeypatch.setenv("GRADUS_SESSION_SIGNING_KEY", "synthetic-application-session-test-key")
+    monkeypatch.delenv("GRADUS_SESSION_TTL_SECONDS", raising=False)
 
     admin_root.mkdir(parents=True, exist_ok=True)
     return tmp_path
@@ -88,7 +65,20 @@ def make_user(mu_isolated_root):
     """Build a ``CurrentUser`` rooted under the isolated tmp_path."""
 
     def _make(uid: str, *, role: str = "user", username: str | None = None) -> CurrentUser:
+        from deeptutor.multi_user import identity
         from deeptutor.multi_user.paths import admin_scope
+
+        if identity.get_user_by_id(uid) is None:
+            users = identity.load_users()
+            users[username or uid] = {
+                "id": uid,
+                "hash": "unused-fixture-hash",
+                "role": role,
+                "created_at": identity.utc_now(),
+                "disabled": False,
+                "avatar": "",
+            }
+            identity._write_users(users)
 
         if role == "admin":
             scope = admin_scope()
@@ -119,11 +109,14 @@ def as_user(make_user):
 
     @contextmanager
     def _scope(uid: str, *, role: str = "user", username: str | None = None):
-        token = set_current_user(make_user(uid, role=role, username=username))
-        try:
+        from deeptutor.multi_user.paths import user_context
+        from deeptutor.services.workspace.context import WorkspaceScope, workspace_context
+
+        user = make_user(uid, role=role, username=username)
+        with user_context(user), workspace_context(
+            WorkspaceScope("", user.scope.root, user.scope.root / "user" / "workspace")
+        ):
             yield
-        finally:
-            reset_current_user(token)
 
     return _scope
 
@@ -139,3 +132,13 @@ def seed_user(mu_isolated_root):
         return save_user(username, hash_password(password), role=role)  # type: ignore[arg-type]
 
     return _seed
+
+
+@pytest.fixture
+def explicit_admin(make_user):
+    from deeptutor.access.account import registered_users
+    from deeptutor.multi_user.paths import user_context
+
+    admins = [user for user in registered_users() if user.is_admin]
+    with user_context(admins[0] if admins else make_user("test-admin", role="admin")):
+        yield

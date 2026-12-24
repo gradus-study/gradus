@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import json
@@ -5,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("explicit_account")
 from deeptutor.services.session.legacy_migration import (
     LegacyChatSessionMigrator,
     LegacyMigrationError,

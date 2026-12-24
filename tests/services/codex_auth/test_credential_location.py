@@ -1,9 +1,10 @@
+# Modified by the Gradus project, 2026.
 """Where a Codex login is stored on disk — and how an old one gets there.
 
-The sandbox runner bind-mounts the workspace subtrees (``docker-compose.yml``),
-and every authenticated account gets ``exec`` by default, so a refresh token
-kept inside a user root was readable by every other account. These tests pin
-the credential path to ``data/system``, which is never mounted.
+The sandbox runner bind-mounts the workspace subtrees, and every
+authenticated account gets ``exec`` by default, so a refresh token kept inside
+a user root was readable by every other account. These tests pin the credential
+path to ``data/system``, which is never mounted.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import pytest
 
 from deeptutor.services.codex_auth import service as service_module
 from deeptutor.services.codex_auth.storage import CodexCredentialStore
+from tests.account_fixtures import stored_user
 
 _STORE_FILES = ("credentials.v1.json", "state.v1.json", "models-cache.v1.json", "auth.lock")
 
@@ -43,14 +45,16 @@ def isolated_roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def as_learner(isolated_roots: Path):
+def as_learner(isolated_roots: Path, make_user):
     """Run the body inside a non-admin scope rooted at ``data/users/<uid>``."""
-    from deeptutor.multi_user.context import reset_current_user, set_current_user
+    from deeptutor.access.account import reset_current_user, set_current_user
     from deeptutor.multi_user.models import CurrentUser, UserScope
 
+    make_user("u_ada", username="ada")
+    make_user("u_bob", username="bob")
     scope = UserScope(kind="user", user_id="u_ada", root=(isolated_roots / "users" / "u_ada"))
     token = set_current_user(
-        CurrentUser(id="u_ada", username="ada", role="user", scope=scope),
+        stored_user(id="u_ada", username="ada", role="user", scope=scope),
     )
     try:
         yield scope
@@ -74,7 +78,7 @@ def test_credentials_never_land_in_a_sandbox_mounted_tree(
     store = CodexCredentialStore(service_module._codex_secrets_root())
 
     assert store.credentials_path.is_relative_to(isolated_roots / "system" / "user-secrets")
-    # The two paths ``docker-compose.yml`` bind-mounts into the sandbox runner.
+    # The two paths a sandbox runner bind-mounts.
     assert not store.credentials_path.is_relative_to(isolated_roots / "users")
     assert not store.credentials_path.is_relative_to(service_module._codex_user_root())
 
@@ -84,12 +88,12 @@ def test_each_owner_gets_a_distinct_secrets_directory(
     as_learner: object,
 ) -> None:
     """A token authorizes one person's plan, so the relocation must not pool them."""
-    from deeptutor.multi_user.context import reset_current_user, set_current_user
+    from deeptutor.access.account import reset_current_user, set_current_user
     from deeptutor.multi_user.models import CurrentUser, UserScope
 
     learner_root = service_module._codex_secrets_root()
     other = UserScope(kind="user", user_id="u_bob", root=(isolated_roots / "users" / "u_bob"))
-    token = set_current_user(CurrentUser(id="u_bob", username="bob", role="user", scope=other))
+    token = set_current_user(stored_user(id="u_bob", username="bob", role="user", scope=other))
     try:
         assert service_module._codex_secrets_root() != learner_root
     finally:
@@ -104,21 +108,6 @@ def test_secrets_directory_is_owner_only(isolated_roots: Path, as_learner: objec
 
     assert stat.S_IMODE(secrets_root.stat().st_mode) == stat.S_IRWXU
     assert stat.S_IMODE(secrets_root.parent.stat().st_mode) == stat.S_IRWXU
-
-
-def test_partner_turn_uses_its_owner_secrets_directory(isolated_roots: Path) -> None:
-    """A partner has a workspace but no account, so it borrows its owner's login."""
-    from deeptutor.multi_user.context import reset_current_user, set_current_user
-    from deeptutor.multi_user.paths import get_owner_secrets_dir
-    from deeptutor.services.partners.scope import partner_user
-
-    owner_secrets = get_owner_secrets_dir()
-    token = set_current_user(partner_user("ada"))
-    try:
-        assert service_module._codex_secrets_root() == owner_secrets
-    finally:
-        reset_current_user(token)
-    assert not owner_secrets.is_relative_to(isolated_roots / "partners")
 
 
 def test_legacy_login_is_moved_out_of_the_workspace_tree(

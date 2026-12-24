@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import os
@@ -8,6 +9,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 from deeptutor.services import github_copilot_auth as auth
+from tests.account_fixtures import stored_user
 
 
 class _Response:
@@ -95,7 +97,7 @@ def test_storage_is_private_and_isolated_by_owner_and_home(tmp_path, monkeypatch
     admin_store.save(admin_token)
     assert admin_store.load() == admin_token
     assert "data\\system\\user-secrets" in str(admin_store.root).replace("/", "\\")
-    user = CurrentUser(
+    user = stored_user(
         id="u_alice",
         username="alice",
         role="user",

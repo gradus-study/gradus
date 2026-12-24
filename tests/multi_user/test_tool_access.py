@@ -1,28 +1,24 @@
+# Modified by the Gradus project, 2026.
 """Grant v2 tool/exec whitelists: normalization and runtime resolution."""
 
 from __future__ import annotations
 
 import pytest
 
-from deeptutor.multi_user.grants import load_grant, normalize_grant, save_grant
+from deeptutor.access.grants import normalize_grant
 from deeptutor.multi_user.tool_access import (
     allowed_mcp_tools,
     allowed_optional_tools,
     combine_whitelists,
     exec_override,
 )
+from tests.casdoor_fake import load_grant, save_grant
 
 
 @pytest.fixture
-def grantable_alice(mu_isolated_root, monkeypatch):
+def grantable_alice(make_user):
     """Make ``save_grant`` accept u_alice without a real identity record."""
-    from deeptutor.multi_user import grants
-
-    monkeypatch.setattr(
-        grants,
-        "get_user_by_id",
-        lambda user_id: ("alice", {"role": "user"}) if user_id == "u_alice" else None,
-    )
+    make_user("u_alice", username="alice")
     return "u_alice"
 
 
@@ -69,7 +65,7 @@ def test_normalize_tool_lists_and_exec():
 def test_admin_is_never_restricted(as_user):
     with as_user("u_admin", role="admin"):
         assert allowed_optional_tools() is None
-        assert allowed_mcp_tools() is None
+        assert allowed_mcp_tools() == set()
         assert exec_override() is None
 
 
@@ -80,7 +76,18 @@ def test_user_without_grant_keeps_builtins_unrestricted_but_denies_mcp(as_user, 
         assert exec_override() is None
 
 
-def test_user_whitelists_resolve_from_grant(as_user, grantable_alice):
+def test_user_whitelists_resolve_from_grant(as_user, grantable_alice, monkeypatch):
+    from types import SimpleNamespace
+
+    names = ["mcp_demo_search", "mcp_demo_write"]
+    adapters = [
+        SimpleNamespace(get_definition=lambda name=name: SimpleNamespace(name=name))
+        for name in names
+    ]
+    monkeypatch.setattr(
+        "deeptutor.services.mcp.manager.get_mcp_manager",
+        lambda: SimpleNamespace(adapters_for=lambda owner: adapters if owner == "_shared" else []),
+    )
     save_grant(
         grantable_alice,
         {

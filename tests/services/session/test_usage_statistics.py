@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from datetime import datetime, timezone
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
@@ -128,69 +129,6 @@ async def test_sqlite_reads_saved_usage_and_activity_without_transcripts(tmp_pat
     assert len(records[-1]["summaries"]) == 1
     other = SQLiteSessionStore(tmp_path / "other.db")
     assert await other.usage_records(0, 9999999999) == []
-
-
-@pytest.mark.asyncio
-async def test_pocketbase_scopes_owner_and_paginates(monkeypatch):
-    from deeptutor.services.session import pocketbase_store as module
-
-    captured = []
-
-    class Collection:
-        def __init__(self, name):
-            self.name = name
-
-        def get_full_list(self, query_params):
-            assert query_params["filter"] == module._workspace_filter('user_id="alice"')
-            return [NS(user_id="alice", session_id="own"), NS(user_id="bob", session_id="foreign")]
-
-        def get_list(self, page, limit, query_params):
-            captured.append((self.name, query_params["filter"]))
-            if self.name == "messages":
-                rows = [
-                    NS(
-                        id=f"msg_{i}",
-                        session_id="own",
-                        msg_created_at=1767312000,
-                        events_json=events(summary()),
-                    )
-                    for i in (range(200) if page == 1 else [200])
-                ]
-                if page == 1:
-                    rows.append(NS(session_id="foreign"))
-                return NS(items=rows, total_items=201)
-            if self.name == "turns":
-                rows = []
-                if 'assistant_message_id="msg_0"' in query_params["filter"]:
-                    rows = [
-                        NS(turn_id="native_turn", session_id="own", assistant_message_id="msg_0"),
-                        NS(
-                            turn_id="foreign_turn",
-                            session_id="foreign",
-                            assistant_message_id="msg_0",
-                        ),
-                    ]
-                return NS(items=rows, total_items=len(rows))
-            assert self.name == "turn_events"
-            assert 'turn_id="native_turn"' in query_params["filter"]
-            assert "foreign_turn" not in query_params["filter"]
-            return NS(
-                items=[
-                    NS(turn_id="native_turn", type=e["type"], metadata_json=e["metadata"])
-                    for e in events(summary(prompt=700))
-                ],
-                total_items=2,
-            )
-
-    monkeypatch.setattr(module, "_current_user_id", lambda: "alice")
-    monkeypatch.setattr(module, "_pb", lambda: NS(collection=Collection))
-    records = await module.PocketBaseSessionStore().usage_records(0, 9999999999)
-    assert len(records) == 201
-    assert records[0]["summaries"][0]["total_tokens"] == 720
-    assert len(records[0]["summaries"]) == 1
-    assert records[1]["summaries"][0]["total_tokens"] == 120
-    assert all("foreign" not in query for _, query in captured)
-    assert all('session_id="own"' in query for name, query in captured if name != "turn_events")
 
 
 @pytest.mark.asyncio

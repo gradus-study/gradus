@@ -1,20 +1,17 @@
+# Modified by the Gradus project, 2026.
 """Quoted passages attached to a chat message.
 
 The composer's "add to composer" action sends a passage the learner selected
-as an ordinary attachment of ``type == "quote"`` (UTF-8 Markdown in
-``base64``). It is text the learner is pointing at, not a document they
-uploaded: the turn reads it straight back and puts it in front of the
-question, instead of sending it through document extraction.
+as an attachment of ``type == "quote"``. It is text the learner is pointing
+at, not a document they uploaded: the turn puts it in front of the question,
+instead of sending it through document extraction.
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
+from deeptutor.core.turn_request import QUOTE_MAX_CHARS
 
 QUOTE_ATTACHMENT_TYPE = "quote"
-# Same bound as the browser's; a longer selection is clipped, never refused.
-QUOTE_MAX_CHARS = 12_000
 
 
 def is_quote(record: dict) -> bool:
@@ -22,24 +19,12 @@ def is_quote(record: dict) -> bool:
 
 
 def read_quotes(records: list[dict]) -> list[str]:
-    """Decode every quote record in place and return their texts in order.
-
-    Each record keeps its bytes for the attachment store and gains
-    ``extracted_text`` — what the transcript shows once ``base64`` is pruned.
-    """
+    """Trim the ``extracted_text`` of every quote record in place and return the texts in order."""
     quotes: list[str] = []
     for record in records:
         if not is_quote(record):
             continue
-        text = str(record.get("extracted_text") or "")
-        if not text:
-            try:
-                text = base64.b64decode(record.get("base64") or "", validate=False).decode(
-                    "utf-8", errors="replace"
-                )
-            except (binascii.Error, ValueError):
-                text = ""
-        text = text.strip()[:QUOTE_MAX_CHARS]
+        text = str(record.get("extracted_text") or "").strip()[:QUOTE_MAX_CHARS]
         record["extracted_text"] = text
         record["extracted_chars"] = len(text)
         if text:

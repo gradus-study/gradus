@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Server-side model grant resolution and redacted model views.
 
 Grants carry LLM assignments only (grant v2): embedding and search always
@@ -16,12 +17,20 @@ from __future__ import annotations
 
 from typing import Any
 
+from deeptutor.access.models import (
+    allowed_llm_options as allowed_llm_options,
+)
+from deeptutor.access.models import (
+    apply_allowed_llm_selection as apply_allowed_llm_selection,
+)
+from deeptutor.access.models import (
+    has_capability_access as has_capability_access,
+)
+from deeptutor.access.models import (
+    redacted_model_access as redacted_model_access,
+)
 from deeptutor.services.config.model_catalog import ModelCatalogService
-from deeptutor.services.config.provider_links import resolve_profile_provider
-from deeptutor.services.model_selection import list_llm_options
 
-from .context import get_current_user
-from .grants import load_grant
 from .paths import get_admin_path_service
 
 
@@ -69,138 +78,14 @@ def is_owner_bound(profile: dict[str, Any]) -> bool:
     return bool(profile.get("owner_bound"))
 
 
-def redacted_model_access(user_id: str | None = None) -> dict[str, list[dict[str, Any]]]:
-    user = get_current_user()
-    if user_id is None:
-        user_id = user.id
-    grant = load_grant(user_id)
-    catalog = admin_catalog()
-    result: dict[str, list[dict[str, Any]]] = {"llm": []}
-    for item in grant.get("models", {}).get("llm", []) or []:
-        profile_id = str(item.get("profile_id") or item.get("id") or "")
-        profile = _profile_by_id(catalog, "llm", profile_id)
-        if profile is not None and is_owner_bound(profile):
-            # A grant may predate the profile becoming owner-bound. Drop it here,
-            # the one place every caller resolves grants through, so the option
-            # list, the capability gate, and selection validation all agree.
-            continue
-        if not profile:
-            result["llm"].append(
-                {
-                    "profile_id": profile_id,
-                    "name": item.get("name") or profile_id or "Unavailable profile",
-                    "source": "admin",
-                    "available": False,
-                }
-            )
-            continue
-        for model_id in item.get("model_ids") or []:
-            model = _model_by_id(profile, str(model_id))
-            try:
-                effective = resolve_profile_provider(catalog, "llm", profile, model)
-            except ValueError:
-                continue
-            if is_owner_bound(effective):
-                continue
-            result["llm"].append(
-                {
-                    "profile_id": profile_id,
-                    "model_id": str(model_id),
-                    "name": (model or {}).get("name") or str(model_id),
-                    "model": (model or {}).get("model") or "",
-                    "provider": effective.get("binding") or "",
-                    "profile_name": effective.get("name") or profile_id,
-                    "reasoning_effort": (model or {}).get("reasoning_effort"),
-                    "supported_reasoning_efforts": (model or {}).get(
-                        "codex_supported_reasoning_levels"
-                    ),
-                    **{
-                        f"declared_{key}": value
-                        for key, value in ((model or {}).get("capabilities") or {}).items()
-                        if key in {"reasoning", "vision"} and type(value) is bool
-                    },
-                    "source": "admin",
-                    "available": model is not None,
-                }
-            )
-    if user_id == user.id:
-        # Only ever the caller's OWN personal models. An administrator
-        # inspecting somebody's grants asks for that user's id, and their
-        # personal sign-in is not the administrator's business — nor is it in
-        # the grant editor's gift to assign.
-        from .personal_models import personal_llm_rows
-
-        result["llm"].extend(personal_llm_rows())
-    return result
 
 
-def allowed_llm_options() -> dict[str, Any]:
-    user = get_current_user()
-    if user.is_admin:
-        return list_llm_options(admin_catalog())
-    catalog = admin_catalog()
-    llm_service = catalog.get("services", {}).get("llm", {})
-    active_profile_id = str(llm_service.get("active_profile_id") or "")
-    active_model_id = str(llm_service.get("active_model_id") or "")
-    options = [
-        {
-            "profile_id": item.get("profile_id"),
-            "model_id": item.get("model_id"),
-            "profile_name": item.get("profile_name")
-            or item.get("name")
-            or item.get("profile_id")
-            or "LLM",
-            "model_name": item.get("name") or item.get("model") or item.get("model_id"),
-            "label": item.get("name") or item.get("model") or item.get("model_id"),
-            "model": item.get("model") or "",
-            "provider": item.get("provider") or "",
-            "reasoning_effort": item.get("reasoning_effort"),
-            "supported_reasoning_efforts": item.get("supported_reasoning_efforts"),
-            **{key: item[key] for key in ("declared_reasoning", "declared_vision") if key in item},
-            "source": item.get("source") or "admin",
-            "is_active_default": (
-                item.get("profile_id") == active_profile_id
-                and item.get("model_id") == active_model_id
-            ),
-        }
-        for item in redacted_model_access(user.id).get("llm", [])
-        if item.get("available")
-    ]
-    active = next(
-        (
-            {"profile_id": active_profile_id, "model_id": active_model_id}
-            for option in options
-            if option["is_active_default"]
-        ),
-        None,
-    )
-    return {"active": active, "options": options}
 
 
-def has_capability_access(capability: str, user_id: str | None = None) -> bool:
-    """Whether the user has at least one usable model for ``capability``.
-
-    Admins are never gated — they manage the catalog directly. For ordinary
-    users this mirrors exactly what ``redacted_model_access`` exposes to the
-    frontend, so the server-side gate and the UI lock always agree.
-    """
-    user = get_current_user()
-    if user.is_admin:
-        return True
-    if user_id is None:
-        user_id = user.id
-    items = redacted_model_access(user_id).get(capability, []) or []
-    return any(item.get("available") for item in items)
 
 
-def apply_allowed_llm_selection(selection: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Allow only admin-granted LLM profile/model selections for ordinary users."""
-    user = get_current_user()
-    if user.is_admin or not selection:
-        return selection
-    profile_id = str(selection.get("profile_id") or "")
-    model_id = str(selection.get("model_id") or "")
-    for item in redacted_model_access(user.id).get("llm", []):
-        if item.get("profile_id") == profile_id and item.get("model_id") == model_id:
-            return selection
-    raise PermissionError("This model is not assigned to your account.")
+
+
+
+
+

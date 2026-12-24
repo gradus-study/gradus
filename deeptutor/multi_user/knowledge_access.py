@@ -1,14 +1,17 @@
+# Modified by the Gradus project, 2026.
 """Knowledge-base visibility and write guards for the multi-user layer."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
+from deeptutor.access.account import get_current_user
 from deeptutor.core.errors import AccessError
 from deeptutor.knowledge.kb_types import SUBAGENT_KB_TYPE
 from deeptutor.knowledge.manifest import (
@@ -18,8 +21,6 @@ from deeptutor.knowledge.manifest import (
     document_root,
 )
 
-from .context import get_current_user
-from .grants import load_grant
 from .models import KnowledgeResource
 from .paths import get_account_path_service, get_admin_path_service, get_current_path_service
 
@@ -29,13 +30,24 @@ DEFAULT_KB_ALIASES = {"", "default", "current", "selected", "默认", "默认知
 
 
 @lru_cache(maxsize=128)
-def _manager_for(base_dir: str) -> KnowledgeBaseManager:
+def _cached_manager(base_dir: str) -> KnowledgeBaseManager:
     from deeptutor.modules.catalog import require_module
 
     require_module("knowledge")
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
     return KnowledgeBaseManager(base_dir=base_dir)
+
+
+def _manager_for(base_dir: str) -> KnowledgeBaseManager:
+    """The one shared manager for ``base_dir``; callers compare it by identity.
+
+    Threads that miss the cache together each build a manager and the cache keeps
+    the first, so read it back. No lock is held while building: the constructor
+    takes the catalog file lock, which another caller may already hold.
+    """
+    _cached_manager(base_dir)
+    return _cached_manager(base_dir)
 
 
 def current_kb_base_dir() -> Path:
@@ -74,19 +86,10 @@ def _strip_resource_prefix(value: str) -> tuple[str | None, str]:
     return None, raw
 
 
-def _assigned_admin_names() -> set[str]:
-    user = get_current_user()
-    if user.is_admin:
-        return set()
-    out: set[str] = set()
-    for item in load_grant(user.id).get("knowledge_bases", []) or []:
-        name = str(item.get("name") or item.get("kb_name") or "").strip()
-        resource_id = str(item.get("resource_id") or item.get("id") or "")
-        if resource_id.startswith(ADMIN_PREFIX):
-            name = resource_id[len(ADMIN_PREFIX) :]
-        if name:
-            out.add(name)
-    return out
+
+
+
+
 
 
 def resolve_kb(kb_ref: str, *, require_write: bool = False) -> KnowledgeResource:
@@ -117,88 +120,9 @@ def resolve_kb(kb_ref: str, *, require_write: bool = False) -> KnowledgeResource
 
 
 def _resolve_kb(kb_ref: str, *, require_write: bool = False) -> KnowledgeResource:
-    user = get_current_user()
-    requested_source, name = _strip_resource_prefix(kb_ref)
+    from deeptutor.access.knowledge import resolve_kb_in_scope
 
-    if user.is_admin:
-        manager = current_kb_manager()
-        resolved = _resolve_default_or_name(manager, name)
-        return KnowledgeResource(
-            id=f"admin:kb:{resolved}",
-            name=resolved,
-            base_dir=current_kb_base_dir(),
-            source="admin",
-            assigned=False,
-            read_only=False,
-        )
-
-    user_manager = current_kb_manager()
-    assigned_names = _assigned_admin_names()
-
-    if requested_source == "admin":
-        if name not in assigned_names:
-            raise AccessError(status_code=403, detail="Knowledge base is not assigned to you")
-        if require_write:
-            raise AccessError(
-                status_code=403, detail="Assigned admin knowledge bases are read-only"
-            )
-        return KnowledgeResource(
-            id=f"admin:kb:{name}",
-            name=name,
-            base_dir=admin_kb_base_dir(),
-            source="admin",
-            assigned=True,
-            read_only=True,
-        )
-
-    if requested_source == "user":
-        resolved = _resolve_default_or_name(user_manager, name)
-        return KnowledgeResource(
-            id=f"user:kb:{resolved}",
-            name=resolved,
-            base_dir=current_kb_base_dir(),
-            source="user",
-            assigned=False,
-            read_only=False,
-        )
-
-    if name.lower() in DEFAULT_KB_ALIASES:
-        resolved = _resolve_default_or_name(user_manager, name)
-        return KnowledgeResource(
-            id=f"user:kb:{resolved}",
-            name=resolved,
-            base_dir=current_kb_base_dir(),
-            source="user",
-            assigned=False,
-            read_only=False,
-        )
-
-    user_names = set(user_manager.list_knowledge_bases())
-    if name in user_names:
-        return KnowledgeResource(
-            id=f"user:kb:{name}",
-            name=name,
-            base_dir=current_kb_base_dir(),
-            source="user",
-            assigned=False,
-            read_only=False,
-        )
-
-    if name in assigned_names:
-        if require_write:
-            raise AccessError(
-                status_code=403, detail="Assigned admin knowledge bases are read-only"
-            )
-        return KnowledgeResource(
-            id=f"admin:kb:{name}",
-            name=name,
-            base_dir=admin_kb_base_dir(),
-            source="admin",
-            assigned=True,
-            read_only=True,
-        )
-
-    raise AccessError(status_code=404, detail=f"Knowledge base '{name}' not found")
+    return resolve_kb_in_scope(kb_ref, require_write=require_write)
 
 
 def _resolve_default_or_name(manager: KnowledgeBaseManager, name: str) -> str:
@@ -218,7 +142,10 @@ def manager_for_resource(resource: KnowledgeResource) -> KnowledgeBaseManager:
     return _manager_for(str(resource.base_dir.resolve()))
 
 
-def list_visible_knowledge_bases() -> list[dict[str, Any]]:
+def list_visible_knowledge_bases(
+    *, own_listing: Callable[[], list[dict[str, Any]]] | None = None
+) -> list[dict[str, Any]]:
+    """List visible KBs; ``own_listing`` replaces the per-scope listing (Casdoor mode)."""
     from deeptutor.services.workspace.context import current_workspace_id
     from deeptutor.services.workspace.knowledge import (
         canonical_kb_id,
@@ -238,7 +165,7 @@ def list_visible_knowledge_bases() -> list[dict[str, Any]]:
         return [item for item in catalog_rows if item["workspace_id"] == viewer]
     selected = current_resources().knowledge_bases
     if selected is None:
-        own = _list_visible_knowledge_bases()
+        own = (own_listing or _list_visible_knowledge_bases)()
         origin = current_workspace_id()
         moved_refs = {
             canonical_kb_id(old_id)
@@ -294,51 +221,9 @@ def _with_account_subagents(items: list[dict[str, Any]], *, origin: str) -> list
 
 
 def _list_visible_knowledge_bases() -> list[dict[str, Any]]:
-    user = get_current_user()
-    manager = current_kb_manager()
-    items: list[dict[str, Any]] = []
-    for name in manager.list_knowledge_bases():
-        items.append(
-            {
-                "id": f"admin:kb:{name}" if user.is_admin else f"user:kb:{name}",
-                "name": name,
-                "source": "admin" if user.is_admin else "user",
-                "assigned": False,
-                "read_only": False,
-                "provenance_label": "Created by you" if not user.is_admin else "Admin workspace",
-            }
-        )
+    from deeptutor.access.knowledge import list_knowledge_bases_in_scope
 
-    if user.is_admin:
-        return items
-
-    admin_manager = admin_kb_manager()
-    admin_names = set(admin_manager.list_knowledge_bases())
-    existing_ids = {item["id"] for item in items}
-    for item in load_grant(user.id).get("knowledge_bases", []) or []:
-        name = str(item.get("name") or item.get("kb_name") or "").strip()
-        resource_id = str(item.get("resource_id") or item.get("id") or "")
-        if resource_id.startswith(ADMIN_PREFIX):
-            name = resource_id[len(ADMIN_PREFIX) :]
-        if not name:
-            continue
-        rid = f"admin:kb:{name}"
-        if rid in existing_ids:
-            continue
-        items.append(
-            {
-                "id": rid,
-                "name": name,
-                "source": "admin",
-                "assigned": True,
-                "read_only": True,
-                "available": name in admin_names,
-                "provenance_label": "Assigned by admin",
-                "needs_admin_reindex": bool(item.get("needs_admin_reindex", False)),
-                "embedding_signature": item.get("embedding_signature", ""),
-            }
-        )
-    return items
+    return list_knowledge_bases_in_scope()
 
 
 def assert_writable(kb_ref: str) -> KnowledgeResource:
@@ -404,6 +289,47 @@ def resolve_kb_manifest(
         limit=limit,
         pattern=pattern,
     )
+
+
+@dataclass(frozen=True)
+class KbDocumentToc:
+    """One accessible document's persisted reader TOC.
+
+    :meth:`resolve` is the access-checked seam. ``None`` from it means the KB is
+    inaccessible; an accessible KB whose document has no fresh persisted TOC
+    returns an instance with ``catalog=None``, so the caller can tell "no
+    permission" apart from "nothing cached yet".
+    """
+
+    kb_name: str
+    document: str
+    catalog: Any
+
+    @classmethod
+    def resolve(cls, kb_ref: str | None, document: str) -> KbDocumentToc | None:
+        """Access-checked persisted reader TOC for one document in ``kb_ref``.
+
+        Uses the same :func:`resolve_kb` visibility gate as
+        :func:`resolve_kb_manifest` and ``kb_files``. ``document`` is the POSIX
+        path relative to the library's document root — exactly the identifier
+        ``kb_files`` reports. The catalogue itself is read through
+        ``TreeCatalogBuilder.cached_document_sections``, the same persisted-TOC
+        reader behind the reader's ``/book-catalog`` route; this never parses or
+        rebuilds the book.
+        """
+        key = str(document or "").strip()
+        if not kb_ref or not key:
+            return None
+        try:
+            resource = resolve_kb(str(kb_ref), require_write=False)
+        except AccessError:
+            return None
+        from deeptutor.services.rag.pipelines.cheap_first.tree_fallback import (
+            TreeCatalogBuilder,
+        )
+
+        catalog = TreeCatalogBuilder.cached_document_sections(resource, key)
+        return cls(kb_name=resource.name, document=key, catalog=catalog)
 
 
 def resolve_kb_document_path(kb_ref: str | None, rel_path: str) -> Path | None:

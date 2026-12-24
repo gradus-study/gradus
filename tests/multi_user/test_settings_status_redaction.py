@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """M6 regression — /system/status hides admin model name from non-admin users."""
 
 from __future__ import annotations
@@ -65,3 +66,23 @@ def test_status_keeps_model_for_admin(mu_isolated_root, as_user, monkeypatch):
     assert result["llm"]["model"] == "gpt-test"
     assert result["embeddings"]["model"] == "embed-test"
     assert result["search"]["provider"] == "brave"
+
+
+def test_status_shows_configuration_errors_to_admins_only(mu_isolated_root, as_user, monkeypatch):
+    from deeptutor.api.routers import system as system_router
+
+    def broken():
+        raise ValueError("bad endpoint http://10.0.0.7:8080")
+
+    for name in ("get_llm_config", "get_embedding_config", "resolve_search_runtime_config"):
+        monkeypatch.setattr(system_router, name, broken)
+
+    with as_user("u_alice", role="user"):
+        result = asyncio.run(system_router.get_system_status())
+    assert "10.0.0.7" not in str(result)
+    assert result["llm"]["status"] == "not_configured"
+    assert result["search"]["status"] == "error"
+    with as_user("u_admin", role="admin"):
+        result = asyncio.run(system_router.get_system_status())
+    for section in ("llm", "embeddings", "search"):
+        assert result[section]["error"] == "bad endpoint http://10.0.0.7:8080"
