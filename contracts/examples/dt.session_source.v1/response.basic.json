@@ -1,0 +1,8 @@
+{
+  "archive_id": "hs-tutor-2",
+  "content": "{\"archive_id\":\"hs-tutor-2\",\"messages\":[{\"role\":\"user\",\"content\":\"Synthetic question.\"},{\"role\":\"assistant\",\"content\":\"Synthetic reply.\"}]}",
+  "next_offset": null,
+  "offset": 0,
+  "schema_version": "dt.session_source.v1",
+  "total_chars": 138
+}

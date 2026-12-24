@@ -1,0 +1,67 @@
+{
+  "assumptions": [
+    {
+      "id": "a1",
+      "text": "Friction is negligible."
+    }
+  ],
+  "can_say": "none",
+  "check": {
+    "goal": "justify",
+    "type": "apply"
+  },
+  "forbidden": "none",
+  "metrics": [],
+  "mode": "standard",
+  "motivation": "",
+  "must_say": "the assumption list",
+  "no_motivation_reason": "follow_up",
+  "steps": [
+    {
+      "id": "p1",
+      "kind": "problem",
+      "refs": [],
+      "text": "Pose the concrete problem."
+    },
+    {
+      "id": "s2",
+      "kind": "assumptions",
+      "refs": [],
+      "text": "List what is assumed."
+    },
+    {
+      "id": "s3",
+      "kind": "solve",
+      "refs": [
+        2
+      ],
+      "text": "Solve the model."
+    },
+    {
+      "id": "s4",
+      "kind": "verify",
+      "refs": [],
+      "text": "Check against data.",
+      "verify": {
+        "method": "data"
+      }
+    },
+    {
+      "id": "s5",
+      "kind": "revise",
+      "refs": [],
+      "revise": {
+        "target": "a1"
+      },
+      "text": "Revise the weakest assumption."
+    },
+    {
+      "closes": "p1",
+      "id": "s6",
+      "kind": "summary",
+      "refs": [],
+      "text": "Close the opening problem."
+    }
+  ],
+  "table": null
+}

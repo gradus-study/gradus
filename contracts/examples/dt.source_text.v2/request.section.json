@@ -1,0 +1,19 @@
+{
+  "grant": "synthetic-per-turn-grant",
+  "image_max_side": 1600,
+  "image_rotation": 0,
+  "include_page_images": false,
+  "material": {
+    "document_key": "synthetic-notes.pdf",
+    "kb_name": "synthetic-library",
+    "kind": "library"
+  },
+  "max_page_images": 4,
+  "range": {
+    "heading": "Synthetic section",
+    "kind": "section"
+  },
+  "schema_version": "dt.source_text.v2",
+  "turn_id": "synthetic-turn",
+  "user_id": "synthetic-user"
+}

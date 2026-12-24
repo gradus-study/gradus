@@ -1,0 +1,44 @@
+{
+  "$defs": {
+    "ErrorBody": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "title": "Code",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "ErrorBody",
+      "type": "object"
+    },
+    "ErrorEnvelope": {
+      "additionalProperties": false,
+      "description": "``{\"error\": {\"code\", \"message\"}}`` for every non-2xx answer of the internal retrieval endpoints.",
+      "properties": {
+        "error": {
+          "$ref": "#/$defs/ErrorBody"
+        }
+      },
+      "required": [
+        "error"
+      ],
+      "title": "ErrorEnvelope",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:dt.error.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Error envelope",
+  "x-roles": {
+    "envelope": "ErrorEnvelope"
+  }
+}

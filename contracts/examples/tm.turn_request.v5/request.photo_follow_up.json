@@ -1,0 +1,37 @@
+{
+  "attachments": [
+    {
+      "attachment_id": "photo-1",
+      "filename": "synthetic-exercise.jpg",
+      "kind": "image",
+      "mime_type": "image/jpeg",
+      "turns_ago": 1
+    }
+  ],
+  "messages": [
+    {
+      "content": "第 2 问怎么做？",
+      "role": "user"
+    },
+    {
+      "content": "合成的上一轮讲解。",
+      "role": "assistant"
+    },
+    {
+      "content": "那如果把左边的电阻去掉呢？",
+      "role": "user"
+    }
+  ],
+  "metadata": {},
+  "retrieval_grant": "synthetic-per-turn-grant",
+  "schema_version": "tm.turn_request.v5",
+  "session_id": "session-1",
+  "style_card": {
+    "description": "",
+    "example": ""
+  },
+  "turn_id": "turn-1",
+  "user": {
+    "id": "u1"
+  }
+}

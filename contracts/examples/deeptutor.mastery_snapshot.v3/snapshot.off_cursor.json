@@ -1,0 +1,15 @@
+{
+  "current": null,
+  "last_attempt": null,
+  "module_id": null,
+  "module_title": null,
+  "notation": [],
+  "open_question": null,
+  "path_id": "SYNTH-path",
+  "path_revision": 7,
+  "prerequisites": [],
+  "previous": null,
+  "review_due": [],
+  "schema": "deeptutor.mastery_snapshot.v3",
+  "status": "ready"
+}

@@ -1,0 +1,51 @@
+{
+  "attachments": [],
+  "knowledge_bases": [
+    "kb-math"
+  ],
+  "messages": [
+    {
+      "content": "请讲解数学中的二次函数并示范",
+      "role": "user"
+    }
+  ],
+  "metadata": {
+    "deeptutor": {
+      "citation_sources": true,
+      "course": {
+        "aliases": [],
+        "binding_id": "bind-tm-service",
+        "binding_source": "user_pick",
+        "books": [],
+        "canonical_name": "高等数学",
+        "confirmed": true,
+        "course_id": "crs-tm-service-math",
+        "discipline": "math",
+        "discipline_sub": "",
+        "kind": "",
+        "path_id": "",
+        "path_status": "",
+        "schema": "deeptutor.course.v1",
+        "status": "bound"
+      },
+      "course_id": "crs-tm-service-math",
+      "superseded_turn_id": "",
+      "workspace_id": "ws-tm-service"
+    },
+    "tm_params": {
+      "course": "数学"
+    }
+  },
+  "schema_version": "tm.turn_request.v5",
+  "session_id": "session-1",
+  "style_card": {
+    "description": "",
+    "example": ""
+  },
+  "turn_id": "turn-1",
+  "user": {
+    "email": "u1@example.test",
+    "id": "u1",
+    "role": "user"
+  }
+}

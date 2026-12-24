@@ -1,0 +1,45 @@
+{
+  "entries": [
+    {
+      "at": 2000000300,
+      "kind": "attempt",
+      "question_id": "SYNTH-question-1",
+      "result": "partial",
+      "scored": true,
+      "session_id": "SYNTH-session-b",
+      "turn_id": "SYNTH-turn-6"
+    },
+    {
+      "at": 2000000200,
+      "coverage": "partial",
+      "kind": "explanation_turn",
+      "learner_said": "The learner asked which outcomes belong in the denominator.",
+      "relation": "qa",
+      "session_id": "SYNTH-session-b",
+      "taught": "The denominator counts all outcomes satisfying the condition.",
+      "turn_id": "SYNTH-turn-5"
+    },
+    {
+      "at": 2000000100,
+      "coverage": "partial",
+      "kind": "explanation_turn",
+      "learner_said": "The learner counted the outcomes satisfying the condition.",
+      "relation": "teach",
+      "session_id": "SYNTH-session-b",
+      "taught": "The numerator counts outcomes satisfying both the event and the condition.",
+      "turn_id": "SYNTH-turn-4"
+    },
+    {
+      "at": 2000000000,
+      "coverage": "partial",
+      "kind": "explanation_turn",
+      "learner_said": "The learner asked how a condition changes the sample space.",
+      "relation": "teach",
+      "session_id": "SYNTH-session-a",
+      "taught": "The condition restricts the outcomes used in the probability calculation.",
+      "turn_id": "SYNTH-turn-3"
+    }
+  ],
+  "kp_id": "SYNTH-kp-3",
+  "schema_version": "dt.learning_record.v1"
+}

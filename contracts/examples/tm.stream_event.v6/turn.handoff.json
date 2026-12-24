@@ -1,0 +1,23 @@
+[
+  {
+    "data": {
+      "description": "① 读教案/画像 + 课程绑定…",
+      "done": false,
+      "stage": "progress_review"
+    },
+    "type": "status"
+  },
+  {
+    "data": {
+      "request": "把学过的信号与系统串起来，看看还缺什么"
+    },
+    "type": "handoff"
+  },
+  {
+    "data": {
+      "session_id": "session-1",
+      "turn_id": "turn-1"
+    },
+    "type": "done"
+  }
+]

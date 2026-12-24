@@ -1,0 +1,6 @@
+{
+  "grant": "SYNTH-opaque-per-turn-grant",
+  "kp_id": "SYNTH-kp-3",
+  "limit": 20,
+  "schema_version": "dt.learning_record.v1"
+}

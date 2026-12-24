@@ -1,0 +1,26 @@
+{
+  "images_omitted": 0,
+  "material": {
+    "attachment_id": "synthetic-attachment",
+    "kind": "attachment",
+    "page_count": 2,
+    "source_type": "chat_attachment",
+    "title": "Synthetic attachment"
+  },
+  "notes": [],
+  "outcome": "ok",
+  "pages": [
+    {
+      "page": "i",
+      "page_index": 0,
+      "text": "# Synthetic section\nSynthetic $x=1$."
+    },
+    {
+      "page": "1",
+      "page_index": 1,
+      "text": "Synthetic second page."
+    }
+  ],
+  "reason_code": "returned",
+  "schema_version": "dt.source_text.v2"
+}

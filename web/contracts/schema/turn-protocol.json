@@ -1,4 +1,5 @@
 {
+  "$comment": "Modified by the Gradus project, 2026.",
   "$defs": {
     "ActiveTurnInfo": {
       "additionalProperties": false,
@@ -9,8 +10,8 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": "2.0",
-          "default": "2.0",
+          "const": "8.0",
+          "default": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -72,7 +73,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -100,7 +101,7 @@
       "additionalProperties": false,
       "properties": {
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -155,8 +156,8 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": "2.0",
-          "default": "2.0",
+          "const": "8.0",
+          "default": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -290,130 +291,34 @@
       "title": "MasteryCardSkip",
       "type": "object"
     },
-    "NoteGeneration": {
+    "NewAttachment": {
       "additionalProperties": false,
-      "description": "The learning block on the open note page this turn fills in.\n\nSent by the note companion when a block's own \"Generate\" runs. The server\nowns the instructions that follow from it, so the learner's message stays\nexactly what they see in the conversation.",
+      "description": "A file uploaded for this message, whatever its size or kind.",
       "properties": {
-        "block_id": {
-          "maxLength": 64,
-          "minLength": 1,
-          "pattern": "^[A-Za-z0-9_-]+$",
-          "title": "Block Id",
-          "type": "string"
-        },
-        "kind": {
-          "default": "",
-          "maxLength": 32,
-          "title": "Kind",
-          "type": "string"
-        }
-      },
-      "required": [
-        "block_id"
-      ],
-      "title": "NoteGeneration",
-      "type": "object"
-    },
-    "NotebookReference": {
-      "additionalProperties": false,
-      "properties": {
-        "notebook_id": {
-          "title": "Notebook Id",
-          "type": "string"
-        },
-        "record_ids": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Record Ids",
-          "type": "array"
-        }
-      },
-      "required": [
-        "notebook_id"
-      ],
-      "title": "NotebookReference",
-      "type": "object"
-    },
-    "OutgoingAttachment": {
-      "additionalProperties": false,
-      "properties": {
-        "base64": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Base64"
-        },
-        "filename": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Filename"
-        },
-        "id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Id"
-        },
-        "mime_type": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Mime Type"
-        },
         "type": {
+          "const": "upload",
           "title": "Type",
           "type": "string"
         },
-        "url": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Url"
+        "upload_id": {
+          "description": "Opaque name of an uploaded file, valid only for the account that sent it.",
+          "pattern": "^[0-9a-f]{32}$",
+          "title": "Upload Id",
+          "type": "string"
         }
       },
       "required": [
-        "type"
+        "type",
+        "upload_id"
       ],
-      "title": "OutgoingAttachment",
+      "title": "NewAttachment",
       "type": "object"
     },
     "PingCommand": {
       "additionalProperties": false,
       "properties": {
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -434,8 +339,8 @@
       "additionalProperties": false,
       "properties": {
         "protocol_version": {
-          "const": "2.0",
-          "default": "2.0",
+          "const": "8.0",
+          "default": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -461,9 +366,14 @@
           "title": "Message",
           "type": "string"
         },
+        "metadata": {
+          "additionalProperties": true,
+          "title": "Metadata",
+          "type": "object"
+        },
         "protocol_version": {
-          "const": "2.0",
-          "default": "2.0",
+          "const": "8.0",
+          "default": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -496,88 +406,47 @@
       "title": "ProtocolErrorEvent",
       "type": "object"
     },
-    "ReadingReference": {
+    "QuotedPassage": {
       "additionalProperties": false,
+      "description": "Text the student selected. It is no file and is never uploaded.",
       "properties": {
-        "locators": {
-          "items": {
-            "type": "integer"
-          },
-          "title": "Locators",
-          "type": "array"
-        },
-        "material_id": {
-          "title": "Material Id",
+        "text": {
+          "maxLength": 12000,
+          "minLength": 1,
+          "title": "Text",
           "type": "string"
         },
-        "revision": {
-          "minimum": 1,
-          "title": "Revision",
-          "type": "integer"
+        "type": {
+          "const": "quote",
+          "title": "Type",
+          "type": "string"
         }
       },
       "required": [
-        "material_id",
-        "revision"
+        "type",
+        "text"
       ],
-      "title": "ReadingReference",
-      "type": "object"
-    },
-    "ReadingViewport": {
-      "additionalProperties": false,
-      "properties": {
-        "locator": {
-          "anyOf": [
-            {
-              "minimum": 0,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Locator"
-        },
-        "selection": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Selection"
-        },
-        "time_seconds": {
-          "anyOf": [
-            {
-              "minimum": 0,
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Time Seconds"
-        }
-      },
-      "title": "ReadingViewport",
+      "title": "QuotedPassage",
       "type": "object"
     },
     "RegenerateCommand": {
       "additionalProperties": false,
       "properties": {
+        "message_id": {
+          "title": "Message Id",
+          "type": "integer"
+        },
+        "newest_seen_message_id": {
+          "title": "Newest Seen Message Id",
+          "type": "integer"
+        },
         "overrides": {
           "additionalProperties": true,
           "title": "Overrides",
           "type": "object"
         },
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -595,6 +464,8 @@
       },
       "required": [
         "session_id",
+        "message_id",
+        "newest_seen_message_id",
         "protocol_version"
       ],
       "title": "RegenerateCommand",
@@ -604,7 +475,7 @@
       "additionalProperties": false,
       "properties": {
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -674,8 +545,8 @@
           "type": "integer"
         },
         "minimum_web_protocol_version": {
-          "const": "2.0",
-          "default": "2.0",
+          "const": "8.0",
+          "default": "8.0",
           "title": "Minimum Web Protocol Version",
           "type": "string"
         },
@@ -686,8 +557,8 @@
           "type": "integer"
         },
         "protocol_version": {
-          "const": "2.0",
-          "default": "2.0",
+          "const": "8.0",
+          "default": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -741,6 +612,29 @@
         "recovery_interval_seconds"
       ],
       "title": "RuntimeStatus",
+      "type": "object"
+    },
+    "SentAttachment": {
+      "additionalProperties": false,
+      "description": "A file this conversation already has, sent again by an edit or a resend.",
+      "properties": {
+        "id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "const": "sent",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "title": "SentAttachment",
       "type": "object"
     },
     "SessionDetail": {
@@ -864,13 +758,57 @@
       "title": "SessionSummary",
       "type": "object"
     },
+    "SourceRow": {
+      "additionalProperties": true,
+      "description": "One row in a ``sources`` event.\n\nRetrieval rows carry pipeline-specific fields, so the shape stays open;\na chat turn may also carry ``n``, the turn-global citation number assigned\nwhen the turn collects its results in prepared/source order. Every explicit\n``[i]`` in the call's ``1..k`` range is rewritten in the model-visible text\nto the row's ``n``; a row whose marker was truncated or absent still keeps\nits event row number. Structured/JSON results,\ntools outside the marker allow-list, research, Guided Learning\nand the TypeScript-native engine emit rows without it.",
+      "properties": {
+        "n": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "N"
+        }
+      },
+      "title": "SourceRow",
+      "type": "object"
+    },
+    "SourcesEventMetadata": {
+      "additionalProperties": true,
+      "properties": {
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/SourceRow"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "trace_kind": {
+          "const": "sources",
+          "default": "sources",
+          "title": "Trace Kind",
+          "type": "string"
+        }
+      },
+      "required": [
+        "sources"
+      ],
+      "title": "SourcesEventMetadata",
+      "type": "object"
+    },
     "StartTurnCommand": {
       "additionalProperties": false,
       "properties": {
         "answer_by": {
           "anyOf": [
             {
-              "pattern": "^(partner|subagent):\\S.*$",
+              "pattern": "^subagent:\\S.*$",
               "type": "string"
             },
             {
@@ -882,7 +820,25 @@
         },
         "attachments": {
           "items": {
-            "$ref": "#/$defs/OutgoingAttachment"
+            "discriminator": {
+              "mapping": {
+                "quote": "#/$defs/QuotedPassage",
+                "sent": "#/$defs/SentAttachment",
+                "upload": "#/$defs/NewAttachment"
+              },
+              "propertyName": "type"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/NewAttachment"
+              },
+              {
+                "$ref": "#/$defs/SentAttachment"
+              },
+              {
+                "$ref": "#/$defs/QuotedPassage"
+              }
+            ]
           },
           "title": "Attachments",
           "type": "array"
@@ -942,18 +898,6 @@
           "title": "Config",
           "type": "object"
         },
-        "consult_partner_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Consult Partner Id"
-        },
         "content": {
           "title": "Content",
           "type": "string"
@@ -970,6 +914,18 @@
           ],
           "default": null,
           "title": "Create Target"
+        },
+        "edited_message_id": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Edited Message Id"
         },
         "followup_question_context": {
           "anyOf": [
@@ -1093,36 +1049,17 @@
           "title": "Memory References",
           "type": "array"
         },
-        "note_document_id": {
+        "newest_seen_message_id": {
           "anyOf": [
             {
-              "pattern": "^[0-9a-f]{8,32}$",
-              "type": "string"
+              "type": "integer"
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "title": "Note Document Id"
-        },
-        "note_generation": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/NoteGeneration"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "notebook_references": {
-          "items": {
-            "$ref": "#/$defs/NotebookReference"
-          },
-          "title": "Notebook References",
-          "type": "array"
+          "title": "Newest Seen Message Id"
         },
         "parent_message_id": {
           "anyOf": [
@@ -1135,26 +1072,6 @@
           ],
           "default": null,
           "title": "Parent Message Id"
-        },
-        "partner_discussion_group_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Partner Discussion Group Id"
-        },
-        "partner_group_references": {
-          "items": {
-            "additionalProperties": true,
-            "type": "object"
-          },
-          "title": "Partner Group References",
-          "type": "array"
         },
         "persist_user_message": {
           "default": true,
@@ -1179,7 +1096,7 @@
           "type": "boolean"
         },
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1189,61 +1106,6 @@
           },
           "title": "Question Notebook References",
           "type": "array"
-        },
-        "reading_material_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Reading Material Id"
-        },
-        "reading_material_revision": {
-          "anyOf": [
-            {
-              "minimum": 1,
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Reading Material Revision"
-        },
-        "reading_references": {
-          "items": {
-            "$ref": "#/$defs/ReadingReference"
-          },
-          "title": "Reading References",
-          "type": "array"
-        },
-        "reading_viewport": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ReadingViewport"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "reading_workspace_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Reading Workspace Id"
         },
         "regenerate": {
           "default": false,
@@ -1264,18 +1126,6 @@
           ],
           "default": null,
           "title": "Regenerated From Message Id"
-        },
-        "reply_language_override": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Reply Language Override"
         },
         "selection_tutor_context": {
           "anyOf": [
@@ -1333,29 +1183,6 @@
           ],
           "default": null,
           "title": "Superseded Turn Id"
-        },
-        "timed_media_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Timed Media Id"
-        },
-        "timed_media_viewport": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/TimedMediaViewport"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
         },
         "tools": {
           "anyOf": [
@@ -1427,8 +1254,8 @@
           "type": "object"
         },
         "protocol_version": {
-          "const": "2.0",
-          "default": "2.0",
+          "const": "8.0",
+          "default": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1518,7 +1345,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1564,7 +1391,7 @@
           "type": "integer"
         },
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1597,7 +1424,7 @@
           "type": "integer"
         },
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1618,21 +1445,6 @@
         "protocol_version"
       ],
       "title": "SubscribeTurnCommand",
-      "type": "object"
-    },
-    "TimedMediaViewport": {
-      "additionalProperties": false,
-      "properties": {
-        "time_seconds": {
-          "minimum": 0,
-          "title": "Time Seconds",
-          "type": "number"
-        }
-      },
-      "required": [
-        "time_seconds"
-      ],
-      "title": "TimedMediaViewport",
       "type": "object"
     },
     "TurnFailureCode": {
@@ -1773,7 +1585,7 @@
       "additionalProperties": false,
       "properties": {
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1848,7 +1660,7 @@
           "type": "string"
         },
         "protocol_version": {
-          "const": "2.0",
+          "const": "8.0",
           "title": "Protocol Version",
           "type": "string"
         },
@@ -1947,14 +1759,14 @@
       "$ref": "#/$defs/ErrorEnvelope"
     },
     "minimum_web_protocol_version": {
-      "const": "2.0",
-      "default": "2.0",
+      "const": "8.0",
+      "default": "8.0",
       "title": "Minimum Web Protocol Version",
       "type": "string"
     },
     "protocol_version": {
-      "const": "2.0",
-      "default": "2.0",
+      "const": "8.0",
+      "default": "8.0",
       "title": "Protocol Version",
       "type": "string"
     },
@@ -1986,11 +1798,19 @@
     },
     "session_summary": {
       "$ref": "#/$defs/SessionSummary"
+    },
+    "source_row": {
+      "$ref": "#/$defs/SourceRow"
+    },
+    "sources_event_metadata": {
+      "$ref": "#/$defs/SourcesEventMetadata"
     }
   },
   "required": [
     "client_command",
     "server_event",
+    "source_row",
+    "sources_event_metadata",
     "runtime_status",
     "session_summary",
     "session_detail",

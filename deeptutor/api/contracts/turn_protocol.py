@@ -1,4 +1,5 @@
-"""Canonical v2 wire models for the browser turn protocol."""
+# Modified by the Gradus project, 2026.
+"""Canonical v8 wire models for the browser turn protocol."""
 
 from __future__ import annotations
 
@@ -9,8 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from deeptutor.app.contracts import TurnRequest
 
-PROTOCOL_VERSION: Literal["2.0"] = "2.0"
-MINIMUM_WEB_PROTOCOL_VERSION: Literal["2.0"] = "2.0"
+PROTOCOL_VERSION: Literal["8.0"] = "8.0"
+MINIMUM_WEB_PROTOCOL_VERSION: Literal["8.0"] = "8.0"
 
 
 class TurnStatus(str, Enum):
@@ -68,35 +69,41 @@ class WireModel(BaseModel):
 
 class StartTurnCommand(TurnRequest):
     type: Literal["message", "start_turn"] = "start_turn"
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
+
+    @model_validator(mode="after")
+    def _edit_says_what_it_saw(self) -> "StartTurnCommand":
+        if self.edited_message_id is not None and self.newest_seen_message_id is None:
+            raise ValueError("an edit requires newest_seen_message_id")
+        return self
 
 
 class SubscribeTurnCommand(WireModel):
     type: Literal["subscribe_turn"] = "subscribe_turn"
     turn_id: str = Field(min_length=1)
     after_seq: int = Field(default=0, ge=0)
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
 
 
 class SubscribeSessionCommand(WireModel):
     type: Literal["subscribe_session"] = "subscribe_session"
     session_id: str = Field(min_length=1)
     after_seq: int = Field(default=0, ge=0)
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
 
 
 class ResumeTurnCommand(WireModel):
     type: Literal["resume_from"] = "resume_from"
     turn_id: str = Field(min_length=1)
     seq: int = Field(default=0, ge=0)
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
 
 
 class UnsubscribeCommand(WireModel):
     type: Literal["unsubscribe"] = "unsubscribe"
     turn_id: str | None = None
     session_id: str | None = None
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
 
     @model_validator(mode="after")
     def _has_target(self) -> "UnsubscribeCommand":
@@ -109,14 +116,19 @@ class CancelTurnCommand(WireModel):
     type: Literal["cancel_turn"] = "cancel_turn"
     turn_id: str = Field(min_length=1)
     command_id: str = Field(min_length=1)
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
 
 
 class RegenerateCommand(WireModel):
     type: Literal["regenerate"] = "regenerate"
     session_id: str = Field(min_length=1)
+    # The answer the page shows, or its question when no answer was saved.
+    message_id: int
+    # The newest saved message of that turn the page knows of. Refused with
+    # ``conversation_changed`` when the turn holds or leads to anything newer.
+    newest_seen_message_id: int
     overrides: dict[str, Any] = Field(default_factory=dict)
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
 
 
 class UserAnswer(WireModel):
@@ -130,7 +142,7 @@ class SubmitUserReplyCommand(WireModel):
     text: str | None = None
     answers: list[UserAnswer] | None = None
     command_id: str = Field(min_length=1)
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
 
     @model_validator(mode="after")
     def _has_reply(self) -> "SubmitUserReplyCommand":
@@ -148,18 +160,18 @@ class UserInputCommand(WireModel):
     command_id: str = Field(min_length=1)
     # The command id of an earlier, still unread ``user_input`` to take back.
     withdraw: str | None = None
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
 
 
 class CheckActiveTurnCommand(WireModel):
     type: Literal["check_active_turn"] = "check_active_turn"
     session_id: str = Field(min_length=1)
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
 
 
 class PingCommand(WireModel):
     type: Literal["ping"] = "ping"
-    protocol_version: Literal["2.0"]
+    protocol_version: Literal["8.0"]
 
 
 ClientCommand = Annotated[
@@ -188,7 +200,32 @@ class StreamEvent(WireModel):
     turn_id: str = ""
     seq: int = Field(default=0, ge=0)
     timestamp: float
-    protocol_version: Literal["2.0"] = PROTOCOL_VERSION
+    protocol_version: Literal["8.0"] = PROTOCOL_VERSION
+
+
+class SourceRow(BaseModel):
+    """One row in a ``sources`` event.
+
+    Retrieval rows carry pipeline-specific fields, so the shape stays open;
+    a chat turn may also carry ``n``, the turn-global citation number assigned
+    when the turn collects its results in prepared/source order. Every explicit
+    ``[i]`` in the call's ``1..k`` range is rewritten in the model-visible text
+    to the row's ``n``; a row whose marker was truncated or absent still keeps
+    its event row number. Structured/JSON results,
+    tools outside the marker allow-list, research, Guided Learning
+    and the TypeScript-native engine emit rows without it.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+    n: int | None = Field(default=None, ge=1)
+
+
+class SourcesEventMetadata(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    sources: list[SourceRow]
+    trace_kind: Literal["sources"] = "sources"
 
 
 class ActiveTurnInfo(WireModel):
@@ -196,12 +233,12 @@ class ActiveTurnInfo(WireModel):
     turn_id: str = ""
     status: TurnQueryState | Literal["none"] = "none"
     owner_id: str = ""
-    protocol_version: Literal["2.0"] = PROTOCOL_VERSION
+    protocol_version: Literal["8.0"] = PROTOCOL_VERSION
 
 
 class PongEvent(WireModel):
     type: Literal["pong"] = "pong"
-    protocol_version: Literal["2.0"] = PROTOCOL_VERSION
+    protocol_version: Literal["8.0"] = PROTOCOL_VERSION
 
 
 class CommandAckEvent(WireModel):
@@ -212,7 +249,7 @@ class CommandAckEvent(WireModel):
     turn_id: str = ""
     error_code: str = ""
     message: str = ""
-    protocol_version: Literal["2.0"] = PROTOCOL_VERSION
+    protocol_version: Literal["8.0"] = PROTOCOL_VERSION
 
 
 class ProtocolErrorEvent(WireModel):
@@ -222,7 +259,9 @@ class ProtocolErrorEvent(WireModel):
     retryable: bool = False
     session_id: str = ""
     turn_id: str = ""
-    protocol_version: Literal["2.0"] = PROTOCOL_VERSION
+    # ``attachment_unavailable`` repeats the refused items under ``attachments``.
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    protocol_version: Literal["8.0"] = PROTOCOL_VERSION
 
 
 ServerEvent = StreamEvent | ActiveTurnInfo | PongEvent | CommandAckEvent | ProtocolErrorEvent
@@ -269,8 +308,8 @@ class RuntimeStatus(WireModel):
     lease_ttl_seconds: int = Field(ge=1)
     renew_interval_seconds: int = Field(ge=1)
     recovery_interval_seconds: int = Field(ge=1)
-    protocol_version: Literal["2.0"] = PROTOCOL_VERSION
-    minimum_web_protocol_version: Literal["2.0"] = MINIMUM_WEB_PROTOCOL_VERSION
+    protocol_version: Literal["8.0"] = PROTOCOL_VERSION
+    minimum_web_protocol_version: Literal["8.0"] = MINIMUM_WEB_PROTOCOL_VERSION
 
 
 class ErrorEnvelope(WireModel):
@@ -281,10 +320,12 @@ class ErrorEnvelope(WireModel):
 
 
 class TurnProtocolDocument(WireModel):
-    protocol_version: Literal["2.0"] = PROTOCOL_VERSION
-    minimum_web_protocol_version: Literal["2.0"] = MINIMUM_WEB_PROTOCOL_VERSION
+    protocol_version: Literal["8.0"] = PROTOCOL_VERSION
+    minimum_web_protocol_version: Literal["8.0"] = MINIMUM_WEB_PROTOCOL_VERSION
     client_command: ClientCommand
     server_event: ServerEvent
+    source_row: SourceRow
+    sources_event_metadata: SourcesEventMetadata
     runtime_status: RuntimeStatus
     session_summary: SessionSummary
     session_detail: SessionDetail
@@ -303,6 +344,8 @@ __all__ = [
     "ServerEvent",
     "SessionDetail",
     "SessionSummary",
+    "SourceRow",
+    "SourcesEventMetadata",
     "StreamEvent",
     "StreamEventType",
     "TurnFailureCode",

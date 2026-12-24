@@ -1,0 +1,32 @@
+{
+  "images_omitted": 0,
+  "material": {
+    "document_key": "synthetic-notes.pdf",
+    "kind": "library",
+    "page_count": 2,
+    "source_type": "my_materials",
+    "title": "Synthetic notes"
+  },
+  "notes": [],
+  "outcome": "ok",
+  "pages": [
+    {
+      "image": {
+        "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "height": 1,
+        "media_type": "image/png",
+        "width": 1
+      },
+      "page": "i",
+      "page_index": 0,
+      "text": "# Synthetic section\nSynthetic $x=1$."
+    },
+    {
+      "page": "1",
+      "page_index": 1,
+      "text": "Synthetic second page."
+    }
+  ],
+  "reason_code": "returned",
+  "schema_version": "dt.source_text.v2"
+}

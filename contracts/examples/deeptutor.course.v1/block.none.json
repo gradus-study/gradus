@@ -1,0 +1,16 @@
+{
+  "aliases": [],
+  "binding_id": "",
+  "binding_source": "",
+  "books": [],
+  "canonical_name": "",
+  "confirmed": false,
+  "course_id": "",
+  "discipline": "",
+  "discipline_sub": "",
+  "kind": "",
+  "path_id": "",
+  "path_status": "",
+  "schema": "deeptutor.course.v1",
+  "status": "none"
+}

@@ -1,0 +1,1085 @@
+{
+  "$defs": {
+    "DisciplineVerdict": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "sub": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "sub"
+            ]
+          },
+          "then": {
+            "properties": {
+              "main": {
+                "const": "medical"
+              }
+            }
+          }
+        }
+      ],
+      "description": "The discipline the caller decided once for this turn (shared by search and figures).\n\n``source`` says how it was decided: ``course`` (frozen from the bound course), ``jev`` (a model choice),\n``keyword`` (keyword fallback) or ``none`` (undecided, e.g. low confidence: the receiver decides itself,\nexactly as when the field is missing). ``sub`` is a medical sub-discipline and only valid with ``main=medical``.",
+      "properties": {
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "main": {
+          "enum": [
+            "math",
+            "cs",
+            "engineering",
+            "physics",
+            "chemistry",
+            "medical",
+            "other"
+          ],
+          "title": "Main",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "course",
+            "jev",
+            "keyword",
+            "none"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "sub": {
+          "anyOf": [
+            {
+              "enum": [
+                "physiology",
+                "molecular",
+                "clinical",
+                "anatomy",
+                "evidence"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sub"
+        }
+      },
+      "required": [
+        "main",
+        "source"
+      ],
+      "title": "DisciplineVerdict",
+      "type": "object"
+    },
+    "LearnerHint": {
+      "description": "The learner's discipline profile, a preference for the query writer's scope (never a filter).",
+      "properties": {
+        "learned_disciplines": {
+          "items": {
+            "maxLength": 64,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Learned Disciplines",
+          "type": "array"
+        }
+      },
+      "title": "LearnerHint",
+      "type": "object"
+    },
+    "RetrievalIntentWire": {
+      "additionalProperties": true,
+      "description": "``intent`` of a search request: ``intent_id`` plus two defaulted fields; unknown keys are tolerated.\n\nSemantic validity (``intent_id`` pattern, ``required_types`` closed set) is decided by the pipeline's\n:class:`~deeptutor.services.rag.pipelines.cheap_first.intent.RetrievalIntent`, not here.",
+      "properties": {
+        "intent_id": {
+          "title": "Intent Id",
+          "type": "string"
+        },
+        "intent_text": {
+          "default": "",
+          "title": "Intent Text",
+          "type": "string"
+        },
+        "required_types": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Types",
+          "type": "array"
+        }
+      },
+      "required": [
+        "intent_id"
+      ],
+      "title": "RetrievalIntentWire",
+      "type": "object"
+    },
+    "RetrievalScope": {
+      "additionalProperties": false,
+      "description": "Optional hard filter of one search (closed).\n\n``document_keys``: only these documents (empty: all). ``page_index_start`` / ``page_index_end``: inclusive\n0-based physical page indexes (the ``page_index`` of ``sources[]``); either bound needs exactly one document key,\nand both together need start <= end. ``exclude_document_keys``: never these documents. With a scope present the\nsearch never falls back to the tree or the web and never widens itself: no match is an empty result.",
+      "properties": {
+        "document_keys": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Document Keys",
+          "type": "array"
+        },
+        "exclude_document_keys": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 50,
+          "title": "Exclude Document Keys",
+          "type": "array"
+        },
+        "page_index_end": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Index End"
+        },
+        "page_index_start": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Index Start"
+        }
+      },
+      "title": "RetrievalScope",
+      "type": "object"
+    },
+    "RetrievalSearchV5Request": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "material_kind": {
+                "const": "from_student"
+              }
+            },
+            "required": [
+              "material_kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scope": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
+      "description": "Search request. It says which kind of material is wanted; where to look is up to the evidence\ncontext.\n\n``grant`` proves who the student is and which shared libraries the turn may use. The libraries\nthe student owns are looked up when they are needed and are not named in ``kb_names``.",
+      "properties": {
+        "discipline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DisciplineVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exclude_asset_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 256,
+                "type": "string"
+              },
+              "maxItems": 200,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Asset ids of the figures this turn already gave; copies of them stay out too.",
+          "title": "Exclude Asset Ids"
+        },
+        "exclude_chunk_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 256,
+                "type": "string"
+              },
+              "maxItems": 200,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Chunk ids of all material this turn already gave, web pages and the members of a merged row included. They and copies of their text are left out before the match is judged.",
+          "title": "Exclude Chunk Ids"
+        },
+        "grant": {
+          "minLength": 1,
+          "title": "Grant",
+          "type": "string"
+        },
+        "intent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetrievalIntentWire"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "kb_names": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Kb Names",
+          "type": "array"
+        },
+        "learner_hint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LearnerHint"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "material_kind": {
+          "description": "from_student: what the student has and wants to discuss, such as the wording of a question, a rule in a lab guide or their own notes. What they sent in this conversation is searched first, and their other materials only if it has no match (own_material); shared books and the web never are. reference: definitions, theorems, worked solutions, derivations and figures, from shared books and the student's own materials together. A scope limits references only and is invalid with from_student.",
+          "enum": [
+            "from_student",
+            "reference"
+          ],
+          "title": "Material Kind",
+          "type": "string"
+        },
+        "prefer_document_keys": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 256,
+                "type": "string"
+              },
+              "maxItems": 50,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prefer Document Keys"
+        },
+        "query": {
+          "title": "Query",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "dt.retrieval_search.v5",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetrievalScope"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "top_k": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Top K"
+        },
+        "turn_id": {
+          "minLength": 1,
+          "title": "Turn Id",
+          "type": "string"
+        },
+        "user_id": {
+          "minLength": 1,
+          "title": "User Id",
+          "type": "string"
+        },
+        "workspace": {
+          "default": "",
+          "title": "Workspace",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "grant",
+        "user_id",
+        "turn_id",
+        "kb_names",
+        "query",
+        "material_kind"
+      ],
+      "title": "RetrievalSearchV5Request",
+      "type": "object"
+    },
+    "RetrievalSearchV5Response": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "results"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reason_code": {
+                "enum": [
+                  "retrieved"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "weak"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reason_code": {
+                "enum": [
+                  "low_match",
+                  "no_sources",
+                  "no_more_sources",
+                  "match_unmeasured"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "unavailable"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reason_code": {
+                "enum": [
+                  "search_timeout",
+                  "index_unavailable",
+                  "search_failed",
+                  "dependency_unavailable",
+                  "configuration_unavailable"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "results"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sources": {
+                "contains": {
+                  "properties": {
+                    "score": {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "score"
+                  ],
+                  "type": "object"
+                },
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "reason_code": {
+                "const": "low_match"
+              }
+            },
+            "required": [
+              "reason_code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sources": {
+                "contains": {
+                  "properties": {
+                    "score": {
+                      "maximum": 1,
+                      "minimum": 0,
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "score"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "reason_code": {
+                "enum": [
+                  "no_sources",
+                  "no_more_sources"
+                ]
+              }
+            },
+            "required": [
+              "reason_code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sources": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "reason_code": {
+                "enum": [
+                  "low_match",
+                  "match_unmeasured"
+                ]
+              }
+            },
+            "required": [
+              "reason_code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sources": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "reason_code": {
+                "const": "match_unmeasured"
+              }
+            },
+            "required": [
+              "reason_code"
+            ]
+          },
+          "then": {
+            "properties": {
+              "notes": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "unavailable"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "properties": {
+              "notes": {
+                "minItems": 1
+              },
+              "sources": {
+                "maxItems": 0
+              }
+            }
+          }
+        }
+      ],
+      "description": "Text-search outcome and candidates; figure status is independent of this outcome.\n\n``no_sources``: nothing matched. ``no_more_sources``: all that matched is in the request's\n``exclude_chunk_ids``, so the same request again brings nothing new, though other words may; it is not\nsent when the search of a library failed.",
+      "properties": {
+        "figure_candidates_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Figure Candidates Count"
+        },
+        "figures": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Figures"
+        },
+        "notes": {
+          "items": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "title": "Notes",
+          "type": "array"
+        },
+        "outcome": {
+          "enum": [
+            "results",
+            "weak",
+            "unavailable"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "query": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Query"
+        },
+        "reason_code": {
+          "pattern": "^[a-z][a-z0-9_]{0,63}$",
+          "title": "Reason Code",
+          "type": "string"
+        },
+        "requested_top_k": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Requested Top K"
+        },
+        "returned_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Returned Count"
+        },
+        "schema_version": {
+          "const": "dt.retrieval_search.v5",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "scope_applied": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scope Applied"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/RetrievalSourceItem"
+          },
+          "title": "Sources",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "outcome",
+        "reason_code",
+        "notes",
+        "sources"
+      ],
+      "title": "RetrievalSearchV5Response",
+      "type": "object"
+    },
+    "RetrievalSourceItem": {
+      "additionalProperties": true,
+      "description": "One ``sources[]`` row. The tutor (``BridgeSource.from_row``) drops a row without a non-empty\n``chunk_id`` and ``text``, so both are required here; the other keys are the ones it reads, all optional.\nUnknown keys are allowed (a compatible addition keeps the version). ``document_key`` and ``chunk_id``\nare opaque: they lead a citation back to its page and say nothing about the material.\n\n``page_index`` is the 0-based physical page index of the document (the OCR run's ``page_index``), the basis of\n``scope.page_index_start``/``page_index_end``; ``page`` is the 1-based page\nnumber shown to readers.",
+      "properties": {
+        "bib": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bib"
+        },
+        "block_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Block Ids"
+        },
+        "book": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Book"
+        },
+        "book_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Book Name"
+        },
+        "book_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Book Title"
+        },
+        "chunk_id": {
+          "minLength": 1,
+          "title": "Chunk Id",
+          "type": "string"
+        },
+        "chunk_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunk Type"
+        },
+        "chunk_types": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunk Types"
+        },
+        "discipline_fallback": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Discipline Fallback"
+        },
+        "discipline_match": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Discipline Match"
+        },
+        "document_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Key"
+        },
+        "is_short": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whole material has at most 20 physical pages, as in dt.source_text.v2; null if unknown or web.",
+          "title": "Is Short"
+        },
+        "library_ref": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Opaque name of the library that holds document_key; a citation needs both to open the page. It is unique for the student, unlike a library's title. It is no permission: never send it in kb_names. Absent for a web page and for what the student sent in this conversation.",
+          "title": "Library Ref"
+        },
+        "locator_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Locator Kind"
+        },
+        "material_role": {
+          "enum": [
+            "question",
+            "answer",
+            "question_with_answer",
+            "none"
+          ],
+          "title": "Material Role",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "page_count": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Whole material's recorded physical page count, not the hit range; null if unknown or web.",
+          "title": "Page Count"
+        },
+        "page_index": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Index"
+        },
+        "score": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Score"
+        },
+        "section": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "source_discipline": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Discipline"
+        },
+        "source_identity": {
+          "description": "What the material is to the student: from_student, sent in this conversation; course_material, used in the student's course; own_material, another file the student owns; public_reference, a shared book that is not the student's textbook; web, a web page.",
+          "enum": [
+            "from_student",
+            "course_material",
+            "own_material",
+            "public_reference",
+            "web"
+          ],
+          "title": "Source Identity",
+          "type": "string"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        },
+        "url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        },
+        "window_of": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Window Of"
+        }
+      },
+      "required": [
+        "chunk_id",
+        "text",
+        "source_identity",
+        "material_role"
+      ],
+      "title": "RetrievalSourceItem",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:dt.retrieval_search.v5",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Retrieval search outcomes",
+  "x-roles": {
+    "request": "RetrievalSearchV5Request",
+    "response": "RetrievalSearchV5Response"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "max_bytes": 131072,
+  "max_events": 200,
+  "max_legacy_payload_chars": 16384,
+  "max_source_bytes": 65536,
+  "max_source_locator_chars": 2048,
+  "max_source_rows": 200,
+  "max_source_title_chars": 120,
+  "source_document_key_fields": [
+    "document_key",
+    "documentKey",
+    "source",
+    "source_path"
+  ],
+  "source_fields": [
+    "attachment",
+    "documentKey",
+    "document_key",
+    "file_name",
+    "kb_name",
+    "kind",
+    "n",
+    "page",
+    "page_index",
+    "page_label",
+    "page_number",
+    "source",
+    "source_path",
+    "title",
+    "type",
+    "url"
+  ],
+  "source_title_fields": [
+    "title"
+  ]
+}

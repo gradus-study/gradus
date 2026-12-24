@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "kb_forbidden",
+    "message": "retrieval grant does not cover the requested knowledge base"
+  }
+}

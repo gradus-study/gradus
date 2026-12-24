@@ -1,0 +1,21 @@
+{
+  "difficulty": "easy",
+  "knowledge_point": "Synthetic knowledge point",
+  "knowledge_point_id": "kp-synthetic",
+  "practice_only": true,
+  "question_type": "choice",
+  "requirements": "Check the vertex and the axis of symmetry.",
+  "source_policy": {
+    "allow_exam_questions": false
+  },
+  "source_refs": [
+    {
+      "chunk": "chunk-0001",
+      "document_key": "doc-synthetic-a",
+      "page": 12
+    },
+    {
+      "document_key": "doc-synthetic-b"
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "grant": "SYNTH-opaque-grant-not-a-real-token",
+  "include_image_content": false,
+  "kb_names": [
+    "SYNTH-textbooks"
+  ],
+  "retrieval_request": {
+    "content_to_explain": "Explain why the mean value theorem requires continuity on the closed interval.",
+    "criteria": {
+      "anchor_materials": [],
+      "content_types": [
+        "定理陈述",
+        "定义"
+      ],
+      "discipline": {
+        "main": "math"
+      },
+      "preferred_books": [
+        "SYNTH-calculus.pdf"
+      ],
+      "restricted_books": [
+        "SYNTH-calculus.pdf"
+      ]
+    }
+  },
+  "schema_version": "dt.retrieval.v3",
+  "turn_id": "SYNTH-turn",
+  "user_id": "SYNTH-authorized-user"
+}

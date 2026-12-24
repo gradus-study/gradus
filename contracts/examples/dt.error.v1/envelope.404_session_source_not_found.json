@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "session_source_not_found",
+    "message": "Session source not found"
+  }
+}

@@ -1,0 +1,524 @@
+{
+  "$defs": {
+    "LearningRecordTurn": {
+      "additionalProperties": false,
+      "description": "One explanation turn; summaries are facts, not instructions for the next turn.",
+      "properties": {
+        "at": {
+          "description": "Unix seconds.",
+          "title": "At",
+          "type": "number"
+        },
+        "coverage": {
+          "enum": [
+            "partial",
+            "complete"
+          ],
+          "title": "Coverage",
+          "type": "string"
+        },
+        "learner_said": {
+          "description": "One-sentence summary of what the learner said.",
+          "title": "Learner Said",
+          "type": "string"
+        },
+        "relation": {
+          "enum": [
+            "teach",
+            "qa"
+          ],
+          "title": "Relation",
+          "type": "string"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "taught": {
+          "description": "One-sentence summary of what was explained.",
+          "title": "Taught",
+          "type": "string"
+        },
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "turn_id",
+        "session_id",
+        "at",
+        "relation",
+        "coverage",
+        "learner_said",
+        "taught"
+      ],
+      "title": "LearningRecordTurn",
+      "type": "object"
+    },
+    "MasteryFact": {
+      "additionalProperties": false,
+      "description": "Measured mastery only; untested means no scored attempt, not failure.",
+      "properties": {
+        "level": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Level"
+        },
+        "status": {
+          "enum": [
+            "untested",
+            "learning",
+            "mastered"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "level",
+        "status"
+      ],
+      "title": "MasteryFact",
+      "type": "object"
+    },
+    "MasteryOpenQuestion": {
+      "additionalProperties": true,
+      "description": "The pending card, by id and type only (no text, answer or explanation).\n\n``exercise_id`` is the question-bank item id or null for a card that is not a bank item;\n``practice_only`` cards are answered and fed back but never scored.",
+      "properties": {
+        "exercise_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exercise Id"
+        },
+        "knowledge_point_id": {
+          "title": "Knowledge Point Id",
+          "type": "string"
+        },
+        "practice_only": {
+          "default": false,
+          "title": "Practice Only",
+          "type": "boolean"
+        },
+        "question_id": {
+          "title": "Question Id",
+          "type": "string"
+        },
+        "question_type": {
+          "title": "Question Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "question_id",
+        "knowledge_point_id",
+        "question_type"
+      ],
+      "title": "MasteryOpenQuestion",
+      "type": "object"
+    },
+    "MasterySnapshotV3": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "ready"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "required": [
+              "current",
+              "prerequisites",
+              "previous"
+            ]
+          }
+        }
+      ],
+      "description": "Academic facts for one turn, never teaching tiers; attached to the turn request.",
+      "properties": {
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnapshotCurrent"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "last_attempt": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Attempt"
+        },
+        "module_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Current point's module; null without a cursor.",
+          "title": "Module Id"
+        },
+        "module_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Current point's module title.",
+          "title": "Module Title"
+        },
+        "notation": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/NotationItem"
+              },
+              "maxItems": 60,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notation"
+        },
+        "open_question": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MasteryOpenQuestion"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "path_id": {
+          "title": "Path Id",
+          "type": "string"
+        },
+        "path_revision": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Path Revision"
+        },
+        "prerequisites": {
+          "items": {
+            "$ref": "#/$defs/SnapshotPrerequisite"
+          },
+          "maxItems": 8,
+          "title": "Prerequisites",
+          "type": "array"
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnapshotPrevious"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "review_due": {
+          "anyOf": [
+            {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "maxItems": 16,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Review Due"
+        },
+        "schema": {
+          "const": "deeptutor.mastery_snapshot.v3",
+          "title": "Schema",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "ready",
+            "unavailable"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "path_id",
+        "status"
+      ],
+      "title": "MasterySnapshotV3",
+      "type": "object"
+    },
+    "NotationItem": {
+      "additionalProperties": true,
+      "description": "One ``notation[]`` row of the snapshot: a symbol or a term of this course.\n\nExactly eight fields, the same shape the tutor reads. ``introduced_in_session`` says whether the row was\nfirst introduced in the current session of the turn; ``last_used_at`` is the ingest time of the last event\nthat used the item (null when unknown).",
+      "properties": {
+        "introduced_in_session": {
+          "default": false,
+          "title": "Introduced In Session",
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "symbol",
+            "term"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "last_used_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Last Used At"
+        },
+        "meaning": {
+          "default": "",
+          "title": "Meaning",
+          "type": "string"
+        },
+        "norm_key": {
+          "title": "Norm Key",
+          "type": "string"
+        },
+        "symbol": {
+          "default": "",
+          "title": "Symbol",
+          "type": "string"
+        },
+        "term_en": {
+          "default": "",
+          "title": "Term En",
+          "type": "string"
+        },
+        "term_zh": {
+          "default": "",
+          "title": "Term Zh",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "norm_key"
+      ],
+      "title": "NotationItem",
+      "type": "object"
+    },
+    "SnapshotCurrent": {
+      "additionalProperties": false,
+      "properties": {
+        "explanation_state": {
+          "enum": [
+            "not_started",
+            "in_progress",
+            "explained",
+            "explained_qa_only"
+          ],
+          "title": "Explanation State",
+          "type": "string"
+        },
+        "kp_id": {
+          "title": "Kp Id",
+          "type": "string"
+        },
+        "learning_objective": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Learning Objective"
+        },
+        "mastery": {
+          "$ref": "#/$defs/MasteryFact"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "recent_turns": {
+          "description": "At most five most recent explanation turns, oldest first.",
+          "items": {
+            "$ref": "#/$defs/LearningRecordTurn"
+          },
+          "maxItems": 5,
+          "title": "Recent Turns",
+          "type": "array"
+        }
+      },
+      "required": [
+        "kp_id",
+        "name",
+        "learning_objective",
+        "explanation_state",
+        "mastery",
+        "recent_turns"
+      ],
+      "title": "SnapshotCurrent",
+      "type": "object"
+    },
+    "SnapshotPrerequisite": {
+      "additionalProperties": false,
+      "properties": {
+        "explanation_state": {
+          "enum": [
+            "not_started",
+            "in_progress",
+            "explained",
+            "explained_qa_only"
+          ],
+          "title": "Explanation State",
+          "type": "string"
+        },
+        "kp_id": {
+          "title": "Kp Id",
+          "type": "string"
+        },
+        "learning_objective": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Learning Objective"
+        },
+        "mastery": {
+          "$ref": "#/$defs/MasteryFact"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kp_id",
+        "name",
+        "learning_objective",
+        "explanation_state",
+        "mastery"
+      ],
+      "title": "SnapshotPrerequisite",
+      "type": "object"
+    },
+    "SnapshotPrevious": {
+      "additionalProperties": false,
+      "description": "The knowledge point taught before the current one, not the preceding outline node.",
+      "properties": {
+        "kp_id": {
+          "title": "Kp Id",
+          "type": "string"
+        },
+        "last_turn": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LearningRecordTurn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "learning_objective": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Learning Objective"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kp_id",
+        "name",
+        "learning_objective",
+        "last_turn"
+      ],
+      "title": "SnapshotPrevious",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:deeptutor.mastery_snapshot.v3",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Slim mastery snapshot",
+  "x-roles": {
+    "snapshot": "MasterySnapshotV3"
+  }
+}

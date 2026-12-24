@@ -1,0 +1,32 @@
+{
+  "data": {
+    "sources": [
+      {
+        "chunk_id": "chunk-0002",
+        "chunk_ids": [
+          "chunk-0002",
+          "chunk-0001"
+        ],
+        "document_key": "doc-synthetic-a",
+        "kb_name": "kb-a",
+        "n": 1,
+        "page": 12,
+        "title": "Synthetic Calculus",
+        "type": "rag"
+      },
+      {
+        "chunk_id": "chunk-0101",
+        "chunk_ids": [
+          "chunk-0101"
+        ],
+        "document_key": "doc-synthetic-b",
+        "kb_name": "kb-a",
+        "n": 2,
+        "page": 40,
+        "title": "Synthetic Algebra",
+        "type": "rag"
+      }
+    ]
+  },
+  "type": "sources"
+}

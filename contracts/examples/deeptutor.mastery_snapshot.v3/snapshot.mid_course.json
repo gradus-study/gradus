@@ -1,0 +1,87 @@
+{
+  "current": {
+    "explanation_state": "in_progress",
+    "kp_id": "SYNTH-kp-3",
+    "learning_objective": "Calculate a conditional probability by restricting the sample space.",
+    "mastery": {
+      "level": 0.45,
+      "status": "learning"
+    },
+    "name": "Conditional probability",
+    "recent_turns": [
+      {
+        "at": 2000000000,
+        "coverage": "partial",
+        "learner_said": "The learner asked how a condition changes the sample space.",
+        "relation": "teach",
+        "session_id": "SYNTH-session-a",
+        "taught": "The condition restricts the outcomes used in the probability calculation.",
+        "turn_id": "SYNTH-turn-3"
+      },
+      {
+        "at": 2000000100,
+        "coverage": "partial",
+        "learner_said": "The learner counted the outcomes satisfying the condition.",
+        "relation": "teach",
+        "session_id": "SYNTH-session-b",
+        "taught": "The numerator counts outcomes satisfying both the event and the condition.",
+        "turn_id": "SYNTH-turn-4"
+      },
+      {
+        "at": 2000000200,
+        "coverage": "partial",
+        "learner_said": "The learner asked which outcomes belong in the denominator.",
+        "relation": "qa",
+        "session_id": "SYNTH-session-b",
+        "taught": "The denominator counts all outcomes satisfying the condition.",
+        "turn_id": "SYNTH-turn-5"
+      }
+    ]
+  },
+  "last_attempt": null,
+  "module_id": "SYNTH-module-1",
+  "module_title": "Finite probability",
+  "notation": [],
+  "open_question": null,
+  "path_id": "SYNTH-path",
+  "path_revision": 7,
+  "prerequisites": [
+    {
+      "explanation_state": "explained",
+      "kp_id": "SYNTH-kp-1",
+      "learning_objective": "List the outcomes of a finite random experiment.",
+      "mastery": {
+        "level": 0.9,
+        "status": "mastered"
+      },
+      "name": "Sample space"
+    },
+    {
+      "explanation_state": "explained_qa_only",
+      "kp_id": "SYNTH-kp-2",
+      "learning_objective": null,
+      "mastery": {
+        "level": null,
+        "status": "untested"
+      },
+      "name": "Event intersection"
+    }
+  ],
+  "previous": {
+    "kp_id": "SYNTH-kp-1",
+    "last_turn": {
+      "at": 1999999900,
+      "coverage": "complete",
+      "learner_said": "The learner listed all possible outcomes of a coin toss.",
+      "relation": "teach",
+      "session_id": "SYNTH-session-a",
+      "taught": "The sample space contains all possible outcomes of the experiment.",
+      "turn_id": "SYNTH-turn-2"
+    },
+    "learning_objective": "List the outcomes of a finite random experiment.",
+    "name": "Sample space"
+  },
+  "review_due": [],
+  "schema": "deeptutor.mastery_snapshot.v3",
+  "status": "ready"
+}

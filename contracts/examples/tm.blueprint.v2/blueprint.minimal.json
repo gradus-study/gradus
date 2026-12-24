@@ -1,0 +1,31 @@
+{
+  "assumptions": [],
+  "can_say": "none",
+  "check": {
+    "goal": "restate",
+    "type": "recall"
+  },
+  "forbidden": "none",
+  "metrics": [],
+  "mode": "standard",
+  "motivation": "What problem does the idea answer?",
+  "must_say": "the definition",
+  "no_motivation_reason": "none",
+  "steps": [
+    {
+      "id": "s1",
+      "kind": "definition",
+      "refs": [
+        1
+      ],
+      "text": "State the definition."
+    },
+    {
+      "id": "s2",
+      "kind": "example",
+      "refs": [],
+      "text": "Work one small example."
+    }
+  ],
+  "table": null
+}

@@ -1,0 +1,19 @@
+{
+  "authors": [
+    {
+      "family": "Example",
+      "given": "A",
+      "org": false
+    }
+  ],
+  "doi": "10.5555/synth.example",
+  "edition_num": 2,
+  "isbn": "SYNTH-ISBN",
+  "kind": "book",
+  "language": "en",
+  "publish_place": "SYNTH City",
+  "publisher": "SYNTH Press",
+  "subtitle": "A Synthetic Example",
+  "title": "SYNTH Calculus",
+  "year": 2026
+}

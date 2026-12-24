@@ -1,0 +1,51 @@
+{
+  "$defs": {
+    "BibliographicAuthor": {
+      "additionalProperties": false,
+      "description": "One author or organization in a book record.",
+      "properties": {
+        "family": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "given": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "name": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "org": {"default": false,"type": "boolean"}
+      },
+      "type": "object"
+    },
+    "BookBibliography": {
+      "additionalProperties": false,
+      "description": "Compact static book metadata used to format citations.",
+      "properties": {
+        "article_number": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "authors": {"items": {"anyOf": [{"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},{"$ref": "#/$defs/BibliographicAuthor"}]},"type": "array"},
+        "authors_et_al": {"type": "boolean"},
+        "container_short": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "container_title": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "discipline": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "display_label": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "doi": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "edition": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "edition_num": {"minimum": 1,"type": "integer"},
+        "isbn": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "issue": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "kind": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "language": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "pages": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "publish_place": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "publish_place_display": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "publisher": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "subtitle": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "title": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "translators": {"items": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},"type": "array"},
+        "type": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "volume": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "year": {"anyOf": [{"minimum": 1,"type": "integer"},{"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"}]}
+      },
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:dt.book_bibliography.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "x-roles": {
+    "bibliography": "BookBibliography"
+  }
+}

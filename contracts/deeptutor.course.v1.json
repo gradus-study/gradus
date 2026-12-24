@@ -1,0 +1,105 @@
+{
+  "$defs": {
+    "CourseBlock": {
+      "additionalProperties": true,
+      "description": "``deeptutor.course.v1`` (``CourseWireBlock``): at most 4096 bytes serialized.",
+      "properties": {
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 8,
+          "title": "Aliases",
+          "type": "array"
+        },
+        "binding_id": {
+          "title": "Binding Id",
+          "type": "string"
+        },
+        "binding_source": {
+          "title": "Binding Source",
+          "type": "string"
+        },
+        "books": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "title": "Books",
+          "type": "array"
+        },
+        "canonical_name": {
+          "title": "Canonical Name",
+          "type": "string"
+        },
+        "confirmed": {
+          "title": "Confirmed",
+          "type": "boolean"
+        },
+        "course_id": {
+          "title": "Course Id",
+          "type": "string"
+        },
+        "discipline": {
+          "title": "Discipline",
+          "type": "string"
+        },
+        "discipline_sub": {
+          "title": "Discipline Sub",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "path_id": {
+          "title": "Path Id",
+          "type": "string"
+        },
+        "path_status": {
+          "title": "Path Status",
+          "type": "string"
+        },
+        "schema": {
+          "const": "deeptutor.course.v1",
+          "title": "Schema",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "bound",
+            "pending",
+            "declined",
+            "none"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "status",
+        "course_id",
+        "canonical_name",
+        "discipline",
+        "discipline_sub",
+        "aliases",
+        "path_id",
+        "path_status",
+        "kind",
+        "books",
+        "binding_id",
+        "binding_source",
+        "confirmed"
+      ],
+      "title": "CourseBlock",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:deeptutor.course.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Course identity block",
+  "x-roles": {
+    "block": "CourseBlock"
+  }
+}

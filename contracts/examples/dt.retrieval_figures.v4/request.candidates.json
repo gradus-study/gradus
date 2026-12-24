@@ -1,0 +1,17 @@
+{
+  "grant": "eyJleHAiOjIwMDAwMDAzMDAsImtiX25hbWVzIjpbImtiLWEiXSwidHVybl9pZCI6InR1cm4tMSIsInVzZXJfaWQiOiJsb2NhbC1hZG1pbiIsInYiOjEsIndvcmtzcGFjZSI6IiJ9.2iNXrTlM8IfjGc52iug4j5afjAC6LT1Pc7vcF1teQkg",
+  "kb_names": [
+    "kb-a"
+  ],
+  "mode": "candidates",
+  "query": "what does the brachial plexus supply",
+  "ref_chunk_ids": [
+    "chunk-0001",
+    "chunk-0002"
+  ],
+  "schema_version": "dt.retrieval_figures.v4",
+  "step_text": "show the plexus",
+  "turn_id": "turn-1",
+  "user_id": "local-admin",
+  "workspace": ""
+}

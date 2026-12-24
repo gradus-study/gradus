@@ -1,0 +1,33 @@
+{
+  "books": {},
+  "materials": [
+    {
+      "content_types": [
+        "定理陈述"
+      ],
+      "kind": "text",
+      "match_strength": {
+        "cross_discipline": false,
+        "description": "Directly states the requested theorem.",
+        "measure": {
+          "basis": "jev",
+          "value": 1.8
+        },
+        "source_discipline": {
+          "main": "math"
+        }
+      },
+      "material_role": "none",
+      "source": {
+        "kind": "web",
+        "title": "SYNTH theorem reference",
+        "url": "https://example.org/SYNTH-theorem"
+      },
+      "source_identity": "course_material",
+      "text": "SYNTH: continuity on [a,b] is one hypothesis of the mean value theorem."
+    }
+  ],
+  "notes": [],
+  "schema_version": "dt.retrieval.v3",
+  "uncovered_content": []
+}

@@ -1,0 +1,1396 @@
+{
+  "$defs": {
+    "AppraiseSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "applicability": {
+          "pattern": "\\S",
+          "title": "Applicability",
+          "type": "string"
+        },
+        "importance": {
+          "pattern": "\\S",
+          "title": "Importance",
+          "type": "string"
+        },
+        "validity": {
+          "pattern": "\\S",
+          "title": "Validity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "validity",
+        "importance",
+        "applicability"
+      ],
+      "title": "AppraiseSpec",
+      "type": "object"
+    },
+    "AssessSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "checks": {
+          "items": {
+            "enum": [
+              "unit",
+              "magnitude",
+              "limit",
+              "special_case"
+            ],
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Checks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "checks"
+      ],
+      "title": "AssessSpec",
+      "type": "object"
+    },
+    "Assumption": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9_]{1,24}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "text": {
+          "pattern": "\\S",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "title": "Assumption",
+      "type": "object"
+    },
+    "Blueprint": {
+      "additionalProperties": false,
+      "description": "``tm.blueprint.v2``: every field is required except those with a default.",
+      "properties": {
+        "assumptions": {
+          "items": {
+            "$ref": "#/$defs/Assumption"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        },
+        "can_say": {
+          "title": "Can Say",
+          "type": "string"
+        },
+        "check": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CheckSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "forbidden": {
+          "title": "Forbidden",
+          "type": "string"
+        },
+        "gloss_terms": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Gloss Terms",
+          "type": "array"
+        },
+        "heading_tree": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/HeadingNode"
+              },
+              "maxItems": 8,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Heading Tree"
+        },
+        "metrics": {
+          "items": {
+            "$ref": "#/$defs/Metric"
+          },
+          "title": "Metrics",
+          "type": "array"
+        },
+        "mode": {
+          "enum": [
+            "standard",
+            "explore_first"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "motivation": {
+          "title": "Motivation",
+          "type": "string"
+        },
+        "must_say": {
+          "title": "Must Say",
+          "type": "string"
+        },
+        "new_notation": {
+          "items": {
+            "$ref": "#/$defs/NewNotationItem"
+          },
+          "maxItems": 5,
+          "title": "New Notation",
+          "type": "array"
+        },
+        "no_motivation_reason": {
+          "enum": [
+            "notation",
+            "review",
+            "follow_up",
+            "none"
+          ],
+          "title": "No Motivation Reason",
+          "type": "string"
+        },
+        "reader_level": {
+          "default": "novice",
+          "enum": [
+            "novice",
+            "proficient"
+          ],
+          "title": "Reader Level",
+          "type": "string"
+        },
+        "reader_plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReaderPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/BlueprintStep"
+          },
+          "maxItems": 40,
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        },
+        "table": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TableSpec"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "motivation",
+        "no_motivation_reason",
+        "mode",
+        "must_say",
+        "can_say",
+        "forbidden",
+        "check",
+        "assumptions",
+        "metrics",
+        "table",
+        "steps"
+      ],
+      "title": "Blueprint",
+      "type": "object"
+    },
+    "BlueprintStep": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "summary"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "closes"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "summary"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "closes": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "verify"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "verify": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "verify"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "verify"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "verify": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "revise"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "revise": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "revise"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "revise"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "revise": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "assess"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assess": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "assess"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "assess"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assess": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "chain"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "chain": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "chain"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "chain"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "chain": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "structure"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "disease_script": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "pico"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "pico": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "pico"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "pico"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "pico": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "appraise"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "appraise": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "appraise"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "appraise"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "appraise": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "enum": [
+                  "equation"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "picture_refs": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "picture_refs"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "not": {
+                  "enum": [
+                    "equation"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "picture_refs": false
+            }
+          }
+        }
+      ],
+      "description": "One teaching point: ``{id, kind, text, refs, move}`` plus the sub-object its ``kind`` calls for.\n\n``move`` and ``move_subtype`` are optional in the wire schema so that a planner reply written before the\nteaching-move tags existed still validates. The planner prompt requires both where they apply, and\n``move_engine.normalize_step_moves`` fills a missing or unknown tag with ``explain_concept`` or, for a\nproduction turn, puts that move on the final step only. A malformed subtype is dropped, never invented.",
+      "properties": {
+        "appraise": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppraiseSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "assess": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssessSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "chain": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/ChainLink"
+              },
+              "maxItems": 12,
+              "minItems": 3,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chain"
+        },
+        "closes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Closes"
+        },
+        "disease_script": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DiseaseScript"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "evaluation_refs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Evaluation Refs"
+        },
+        "figure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FigureSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "form": {
+          "anyOf": [
+            {
+              "enum": [
+                "list",
+                "steps",
+                "table"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Form"
+        },
+        "id": {
+          "pattern": "^[a-z0-9_]{1,24}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "key_formulas": {
+          "anyOf": [
+            {
+              "items": {
+                "pattern": "\\S",
+                "type": "string"
+              },
+              "maxItems": 8,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key Formulas"
+        },
+        "kind": {
+          "enum": [
+            "motivation",
+            "definition",
+            "example",
+            "example_pos",
+            "example_neg",
+            "application",
+            "review",
+            "misconception_fix",
+            "check",
+            "summary",
+            "worked_example",
+            "structure_recap",
+            "other",
+            "map",
+            "proof_idea",
+            "proof",
+            "look_back",
+            "compute",
+            "conjecture",
+            "prove",
+            "problem",
+            "assumptions",
+            "solve",
+            "verify",
+            "revise",
+            "overview",
+            "detail",
+            "data_def",
+            "signature",
+            "examples",
+            "implementation",
+            "complexity",
+            "picture",
+            "equation",
+            "assess",
+            "orient",
+            "form",
+            "relations",
+            "structure",
+            "neurovascular",
+            "clinical_link",
+            "normal",
+            "perturbation",
+            "chain",
+            "pico",
+            "appraise",
+            "apply"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "move": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Move"
+        },
+        "move_subtype": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Move Subtype"
+        },
+        "pico": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PicoSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "picture_refs": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Picture Refs"
+        },
+        "qa_types": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "causal",
+                  "purpose_procedure",
+                  "concept",
+                  "judge_check",
+                  "quantity_estimate"
+                ],
+                "type": "string"
+              },
+              "maxItems": 3,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Qa Types"
+        },
+        "refs": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Refs",
+          "type": "array"
+        },
+        "relation": {
+          "anyOf": [
+            {
+              "enum": [
+                "teach",
+                "qa"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Relation"
+        },
+        "revise": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReviseSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "text": {
+          "pattern": "\\S",
+          "title": "Text",
+          "type": "string"
+        },
+        "verify": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VerifySpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "text",
+        "refs"
+      ],
+      "title": "BlueprintStep",
+      "type": "object"
+    },
+    "ChainLink": {
+      "additionalProperties": false,
+      "properties": {
+        "cause": {
+          "pattern": "\\S",
+          "title": "Cause",
+          "type": "string"
+        },
+        "effect": {
+          "pattern": "\\S",
+          "title": "Effect",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cause",
+        "effect"
+      ],
+      "title": "ChainLink",
+      "type": "object"
+    },
+    "CheckSpec": {
+      "additionalProperties": false,
+      "description": "The gradable question that ends a production turn: ``{type, goal}``; ``null`` means none.",
+      "properties": {
+        "goal": {
+          "title": "Goal",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "recall",
+            "apply",
+            "transfer"
+          ],
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "goal"
+      ],
+      "title": "CheckSpec",
+      "type": "object"
+    },
+    "DiseaseScript": {
+      "additionalProperties": false,
+      "properties": {
+        "diagnosis_clues": {
+          "pattern": "\\S",
+          "title": "Diagnosis Clues",
+          "type": "string"
+        },
+        "mechanism": {
+          "pattern": "\\S",
+          "title": "Mechanism",
+          "type": "string"
+        },
+        "predisposition": {
+          "pattern": "\\S",
+          "title": "Predisposition",
+          "type": "string"
+        },
+        "presentation": {
+          "pattern": "\\S",
+          "title": "Presentation",
+          "type": "string"
+        },
+        "prevention": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prevention"
+        }
+      },
+      "required": [
+        "predisposition",
+        "mechanism",
+        "presentation",
+        "diagnosis_clues"
+      ],
+      "title": "DiseaseScript",
+      "type": "object"
+    },
+    "FigureSpec": {
+      "additionalProperties": false,
+      "description": "A textbook figure the step depends on (``steps[].figure``).",
+      "properties": {
+        "kind": {
+          "enum": [
+            "spatial",
+            "process",
+            "curve",
+            "structure"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "shows": {
+          "pattern": "\\S",
+          "title": "Shows",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "shows"
+      ],
+      "title": "FigureSpec",
+      "type": "object"
+    },
+    "HeadingLeaf": {
+      "additionalProperties": false,
+      "description": "A level-2 heading intent: a parallel part of one sub-question.",
+      "properties": {
+        "steps": {
+          "items": {
+            "pattern": "^[a-z0-9_]{1,24}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        },
+        "title": {
+          "pattern": "\\S",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "steps"
+      ],
+      "title": "HeadingLeaf",
+      "type": "object"
+    },
+    "HeadingNode": {
+      "additionalProperties": false,
+      "description": "A level-1 heading intent plus optional level-2 parts.\n\n``heading_tree`` itself must hold at least two nodes: headings are all-or-none, and a single\nsub-question gets no heading.",
+      "properties": {
+        "children": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/HeadingLeaf"
+              },
+              "maxItems": 8,
+              "minItems": 2,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Children"
+        },
+        "steps": {
+          "items": {
+            "pattern": "^[a-z0-9_]{1,24}$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Steps",
+          "type": "array"
+        },
+        "title": {
+          "pattern": "\\S",
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "steps"
+      ],
+      "title": "HeadingNode",
+      "type": "object"
+    },
+    "Metric": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "pattern": "^[a-z0-9_]{1,24}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "text": {
+          "pattern": "\\S",
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "text"
+      ],
+      "title": "Metric",
+      "type": "object"
+    },
+    "NewNotationItem": {
+      "additionalProperties": false,
+      "description": "One symbol or term the planner says this turn introduces for the first time.\n\nThe shape is the event payload minus ``norm_key`` (the tutor computes that). It is optional\non the blueprint; validation only runs for items that are present.",
+      "properties": {
+        "meaning": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Meaning"
+        },
+        "notation_kind": {
+          "enum": [
+            "symbol",
+            "term"
+          ],
+          "title": "Notation Kind",
+          "type": "string"
+        },
+        "symbol": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Symbol"
+        },
+        "term_en": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Term En"
+        },
+        "term_zh": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Term Zh"
+        }
+      },
+      "required": [
+        "notation_kind"
+      ],
+      "title": "NewNotationItem",
+      "type": "object"
+    },
+    "PicoSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "c": {
+          "pattern": "\\S",
+          "title": "C",
+          "type": "string"
+        },
+        "i": {
+          "pattern": "\\S",
+          "title": "I",
+          "type": "string"
+        },
+        "o": {
+          "pattern": "\\S",
+          "title": "O",
+          "type": "string"
+        },
+        "p": {
+          "pattern": "\\S",
+          "title": "P",
+          "type": "string"
+        }
+      },
+      "required": [
+        "p",
+        "i",
+        "c",
+        "o"
+      ],
+      "title": "PicoSpec",
+      "type": "object"
+    },
+    "ReaderPlan": {
+      "additionalProperties": false,
+      "description": "The four consequences of ``reader_level`` the writer must follow.\n\nThe planner chooses the level from the learner digest; this object makes the corresponding\nteaching constraints explicit in the blueprint instead of asking the writer to infer them.",
+      "properties": {
+        "formula_symbols": {
+          "enum": [
+            "each",
+            "key_only"
+          ],
+          "title": "Formula Symbols",
+          "type": "string"
+        },
+        "step_granularity": {
+          "enum": [
+            "fine",
+            "coarse"
+          ],
+          "title": "Step Granularity",
+          "type": "string"
+        },
+        "term_gloss": {
+          "enum": [
+            "full_sentence",
+            "parenthetical"
+          ],
+          "title": "Term Gloss",
+          "type": "string"
+        },
+        "worked_example": {
+          "enum": [
+            "reason_each_step",
+            "fade_reasons"
+          ],
+          "title": "Worked Example",
+          "type": "string"
+        }
+      },
+      "required": [
+        "step_granularity",
+        "formula_symbols",
+        "term_gloss",
+        "worked_example"
+      ],
+      "title": "ReaderPlan",
+      "type": "object"
+    },
+    "ReviseSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "pattern": "^[a-z0-9_]{1,24}$",
+          "title": "Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "title": "ReviseSpec",
+      "type": "object"
+    },
+    "TableSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "items": {
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "title": "Columns",
+          "type": "array"
+        },
+        "rows": {
+          "anyOf": [
+            {
+              "items": {
+                "items": {
+                  "maxLength": 120,
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "maxItems": 30,
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rows"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "pattern": "\\S",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Title"
+        }
+      },
+      "required": [
+        "columns"
+      ],
+      "title": "TableSpec",
+      "type": "object"
+    },
+    "VerifySpec": {
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "enum": [
+            "common_sense",
+            "data",
+            "dimension",
+            "limit_case",
+            "sensitivity"
+          ],
+          "title": "Method",
+          "type": "string"
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "title": "VerifySpec",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:tm.blueprint.v2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Single-turn planner blueprint",
+  "x-roles": {
+    "blueprint": "Blueprint"
+  }
+}

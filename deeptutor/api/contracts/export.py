@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Deterministically export backend-owned browser contracts."""
 
 from __future__ import annotations
@@ -11,8 +12,10 @@ from typing import Any
 from pydantic import BaseModel
 
 from deeptutor.app.contracts import TurnRequest
+from deeptutor.services.session.event_preview import TracePreviewContract
 
 from .turn_protocol import (
+    PROTOCOL_VERSION,
     ErrorEnvelope,
     RuntimeStatus,
     SessionDetail,
@@ -67,12 +70,20 @@ def render_contracts() -> dict[str, str]:
     schemas = openapi.setdefault("components", {}).setdefault("schemas", {})
     for model in (TurnRequest, RuntimeStatus, SessionSummary, SessionDetail, ErrorEnvelope):
         _merge_model_schema(schemas, model)
-    openapi["x-deeptutor-web-protocol-version"] = "2.0"
+    openapi["x-deeptutor-web-protocol-version"] = PROTOCOL_VERSION
+    openapi = {
+        "x-my-ai-stack-modified": "Modified by the Gradus project, 2026.",
+        **json.loads(_json_text(openapi)),
+    }
 
-    protocol = TurnProtocolDocument.model_json_schema()
+    protocol = {
+        "$comment": "Modified by the Gradus project, 2026.",
+        **TurnProtocolDocument.model_json_schema(),
+    }
     return {
-        "openapi.json": _json_text(openapi),
+        "openapi.json": json.dumps(openapi, ensure_ascii=False, indent=2) + "\n",
         "turn-protocol.json": _json_text(protocol),
+        "trace-preview.json": _json_text(TracePreviewContract.render()),
     }
 
 

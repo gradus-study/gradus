@@ -1,0 +1,60 @@
+{
+  "assumptions": [],
+  "can_say": "",
+  "check": {
+    "goal": "find the acceleration on a steeper incline",
+    "type": "apply"
+  },
+  "forbidden": "",
+  "metrics": [],
+  "mode": "standard",
+  "motivation": "",
+  "must_say": "the acceleration",
+  "no_motivation_reason": "follow_up",
+  "steps": [
+    {
+      "figure": {
+        "kind": "spatial",
+        "shows": "free-body diagram of a block on an incline"
+      },
+      "id": "s1",
+      "kind": "picture",
+      "refs": [
+        1
+      ],
+      "text": "Draw the forces on the block."
+    },
+    {
+      "form": "steps",
+      "id": "s2",
+      "kind": "compute",
+      "refs": [],
+      "text": "Solve for the acceleration."
+    },
+    {
+      "assess": {
+        "checks": [
+          "unit",
+          "special_case"
+        ]
+      },
+      "id": "s3",
+      "kind": "assess",
+      "refs": [],
+      "text": "Check the unit and the frictionless case."
+    }
+  ],
+  "table": {
+    "columns": [
+      "Case",
+      "Result"
+    ],
+    "rows": [
+      [
+        "no friction",
+        "g sin t"
+      ]
+    ],
+    "title": "Cases"
+  }
+}

@@ -1,0 +1,140 @@
+{
+  "$defs": {
+    "SessionSourceTarget": {
+      "additionalProperties": false,
+      "description": "Both identifiers must resolve to the same live session in the grant owner scope.",
+      "properties": {
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "turn_id"
+      ],
+      "title": "SessionSourceTarget",
+      "type": "object"
+    },
+    "SessionSourceV2Request": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "archive_id"
+          ]
+        },
+        {
+          "required": [
+            "source"
+          ]
+        }
+      ],
+      "description": "Archive locator or target turn; user_id and top-level turn_id bind the requesting grant.",
+      "properties": {
+        "archive_id": {
+          "pattern": "^hs-tutor-[A-Za-z0-9_-]+$",
+          "title": "Archive Id",
+          "type": "string"
+        },
+        "grant": {
+          "title": "Grant",
+          "type": "string"
+        },
+        "offset": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "dt.session_source.v2",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/SessionSourceTarget",
+          "title": "Source"
+        },
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        },
+        "user_id": {
+          "title": "User Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "grant",
+        "user_id",
+        "turn_id"
+      ],
+      "title": "SessionSourceV2Request",
+      "type": "object"
+    },
+    "SessionSourceV2Response": {
+      "additionalProperties": false,
+      "properties": {
+        "archive_id": {
+          "pattern": "^hs-tutor-[A-Za-z0-9_-]+$",
+          "title": "Archive Id",
+          "type": "string"
+        },
+        "content": {
+          "title": "Content",
+          "type": "string"
+        },
+        "next_offset": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Next Offset"
+        },
+        "offset": {
+          "minimum": 0,
+          "title": "Offset",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "dt.session_source.v2",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "total_chars": {
+          "minimum": 0,
+          "title": "Total Chars",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "schema_version",
+        "archive_id",
+        "content",
+        "offset",
+        "next_offset",
+        "total_chars"
+      ],
+      "title": "SessionSourceV2Response",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:dt.session_source.v2",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Read-only session archive source: draft pending user review (not served)",
+  "x-roles": {
+    "request": "SessionSourceV2Request",
+    "response": "SessionSourceV2Response"
+  }
+}

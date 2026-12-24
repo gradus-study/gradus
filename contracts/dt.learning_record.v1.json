@@ -1,0 +1,200 @@
+{
+  "$defs": {
+    "LearningRecordAttempt": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "Unix seconds.",
+          "title": "At",
+          "type": "number"
+        },
+        "kind": {
+          "const": "attempt",
+          "title": "Kind",
+          "type": "string"
+        },
+        "question_id": {
+          "title": "Question Id",
+          "type": "string"
+        },
+        "result": {
+          "enum": [
+            "correct",
+            "incorrect",
+            "partial"
+          ],
+          "title": "Result",
+          "type": "string"
+        },
+        "scored": {
+          "title": "Scored",
+          "type": "boolean"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "turn_id",
+        "session_id",
+        "at",
+        "question_id",
+        "result",
+        "scored"
+      ],
+      "title": "LearningRecordAttempt",
+      "type": "object"
+    },
+    "LearningRecordExplanationTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "description": "Unix seconds.",
+          "title": "At",
+          "type": "number"
+        },
+        "coverage": {
+          "enum": [
+            "partial",
+            "complete"
+          ],
+          "title": "Coverage",
+          "type": "string"
+        },
+        "kind": {
+          "const": "explanation_turn",
+          "title": "Kind",
+          "type": "string"
+        },
+        "learner_said": {
+          "description": "One-sentence summary of what the learner said.",
+          "title": "Learner Said",
+          "type": "string"
+        },
+        "relation": {
+          "enum": [
+            "teach",
+            "qa"
+          ],
+          "title": "Relation",
+          "type": "string"
+        },
+        "session_id": {
+          "title": "Session Id",
+          "type": "string"
+        },
+        "taught": {
+          "description": "One-sentence summary of what was explained.",
+          "title": "Taught",
+          "type": "string"
+        },
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "turn_id",
+        "session_id",
+        "at",
+        "relation",
+        "coverage",
+        "learner_said",
+        "taught",
+        "kind"
+      ],
+      "title": "LearningRecordExplanationTurn",
+      "type": "object"
+    },
+    "LearningRecordRequest": {
+      "additionalProperties": false,
+      "description": "Read-only query; owner, workspace and turn authorization come from the per-turn grant.",
+      "properties": {
+        "grant": {
+          "title": "Grant",
+          "type": "string"
+        },
+        "kp_id": {
+          "title": "Kp Id",
+          "type": "string"
+        },
+        "limit": {
+          "default": 20,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        },
+        "schema_version": {
+          "const": "dt.learning_record.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "grant",
+        "kp_id"
+      ],
+      "title": "LearningRecordRequest",
+      "type": "object"
+    },
+    "LearningRecordResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "entries": {
+          "description": "Newest first; at most the request's limit.",
+          "items": {
+            "discriminator": {
+              "mapping": {
+                "attempt": "#/$defs/LearningRecordAttempt",
+                "explanation_turn": "#/$defs/LearningRecordExplanationTurn"
+              },
+              "propertyName": "kind"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/$defs/LearningRecordExplanationTurn"
+              },
+              {
+                "$ref": "#/$defs/LearningRecordAttempt"
+              }
+            ]
+          },
+          "maxItems": 50,
+          "title": "Entries",
+          "type": "array"
+        },
+        "kp_id": {
+          "title": "Kp Id",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "dt.learning_record.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "kp_id",
+        "entries"
+      ],
+      "title": "LearningRecordResponse",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:dt.learning_record.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Read-only learning record",
+  "x-roles": {
+    "request": "LearningRecordRequest",
+    "response": "LearningRecordResponse"
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "discipline": {
+    "labels": [
+      "medicine"
+    ],
+    "route": "medicine"
+  },
+  "figures": [
+    {
+      "asset_id": "a1",
+      "book_title": "",
+      "borrowed": false,
+      "caption": "Bound caption",
+      "cite_label": true,
+      "document_key": "doc-a",
+      "explicit_occurrence": false,
+      "for_chunk_ids": [],
+      "forced": true,
+      "image_sha256": "",
+      "label": "图 3-1",
+      "library_ref": "kb-a",
+      "material_role": "none",
+      "origin": "explicit_label",
+      "page": 4,
+      "page_context": "",
+      "probability": 0.8123,
+      "source_identity": "public_library",
+      "visual_kind": "image"
+    },
+    {
+      "asset_id": "b1",
+      "book_title": "",
+      "borrowed": true,
+      "caption": "Bound caption",
+      "cite_label": false,
+      "document_key": "doc-b",
+      "explicit_occurrence": false,
+      "for_chunk_ids": [],
+      "forced": false,
+      "image_sha256": "",
+      "label": "图 2-1",
+      "library_ref": "kb-a",
+      "material_role": "none",
+      "origin": "explicit_label",
+      "page": 4,
+      "page_context": "",
+      "probability": 0.7,
+      "source_identity": "public_library",
+      "visual_kind": "image"
+    }
+  ],
+  "schema_version": "dt.retrieval_figures.v4",
+  "status": "ok",
+  "unresolved_refs": [],
+  "viz_suggested": false
+}

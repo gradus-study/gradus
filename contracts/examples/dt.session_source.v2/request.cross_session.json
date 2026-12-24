@@ -1,0 +1,11 @@
+{
+  "grant": "eyJleHAiOjIwMDAwMDAzMDAsImtiX25hbWVzIjpbXSwidHVybl9pZCI6IlNZTlRILXJlcXVlc3RpbmctdHVybiIsInVzZXJfaWQiOiJTWU5USC1zdHVkZW50IiwidiI6MSwid29ya3NwYWNlIjoiIn0.BTDns110tW3o3ayhXfsleSvVK2feExF2qAe3K63Cz-0",
+  "offset": 0,
+  "schema_version": "dt.session_source.v2",
+  "source": {
+    "session_id": "SYNTH-earlier-session",
+    "turn_id": "SYNTH-earlier-turn"
+  },
+  "turn_id": "SYNTH-requesting-turn",
+  "user_id": "SYNTH-student"
+}

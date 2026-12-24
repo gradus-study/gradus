@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type {
   ActiveTurnInfo,
   CommandAckEvent,
@@ -72,7 +73,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function validProtocolVersion(value: unknown): boolean {
-  return value === "2.0";
+  return value === "8.0";
 }
 
 export function parseTurnEvent(raw: unknown): ParseResult<ServerEvent> {
@@ -97,7 +98,12 @@ export function parseTurnEvent(raw: unknown): ParseResult<ServerEvent> {
       diagnostic: diagnostic(event, "missing event type"),
     };
   }
-  if (!validProtocolVersion(event.protocol_version)) {
+  // A server of another version refuses this page's commands. That refusal is
+  // the one frame the page must read whatever version it carries.
+  const versionRefusal =
+    event.type === "protocol_error" &&
+    event.error_code === "unsupported_protocol_version";
+  if (!versionRefusal && !validProtocolVersion(event.protocol_version)) {
     return {
       ok: false,
       reason: "unsupported",
@@ -207,7 +213,7 @@ export function parseTurnEvent(raw: unknown): ParseResult<ServerEvent> {
       ...event,
       content: event.content ?? "",
       metadata: event.metadata ?? {},
-      protocol_version: "2.0",
+      protocol_version: "8.0",
       seq: event.seq,
       session_id: event.session_id ?? "",
       source: event.source ?? "",

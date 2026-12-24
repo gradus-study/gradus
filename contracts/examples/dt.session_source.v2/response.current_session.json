@@ -1,0 +1,8 @@
+{
+  "archive_id": "hs-tutor-42",
+  "content": "{\"archive_id\":\"hs-tutor-42\",\"messages\":[{\"role\":\"user\",\"content\":\"SYNTH: what did we discuss?\"},{\"role\":\"assistant\",\"content\":\"SYNTH: original exchange in this session.\"}]}",
+  "next_offset": null,
+  "offset": 0,
+  "schema_version": "dt.session_source.v2",
+  "total_chars": 172
+}

@@ -1,0 +1,20 @@
+{
+  "aliases": [
+    "calc"
+  ],
+  "binding_id": "binding-synthetic",
+  "binding_source": "user_pick",
+  "books": [
+    "doc-synthetic-a"
+  ],
+  "canonical_name": "Synthetic Calculus",
+  "confirmed": true,
+  "course_id": "course-synthetic",
+  "discipline": "math",
+  "discipline_sub": "calculus",
+  "kind": "textbook",
+  "path_id": "path-synthetic",
+  "path_status": "ready",
+  "schema": "deeptutor.course.v1",
+  "status": "bound"
+}

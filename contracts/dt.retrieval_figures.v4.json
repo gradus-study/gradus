@@ -1,0 +1,547 @@
+{
+  "$defs": {
+    "DisciplineVerdict": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "sub": {
+                "not": {
+                  "type": "null"
+                }
+              }
+            },
+            "required": [
+              "sub"
+            ]
+          },
+          "then": {
+            "properties": {
+              "main": {
+                "const": "medical"
+              }
+            }
+          }
+        }
+      ],
+      "description": "The discipline the caller decided once for this turn (shared by search and figures).\n\n``source`` says how it was decided: ``course`` (frozen from the bound course), ``jev`` (a model choice),\n``keyword`` (keyword fallback) or ``none`` (undecided, e.g. low confidence: the receiver decides itself,\nexactly as when the field is missing). ``sub`` is a medical sub-discipline and only valid with ``main=medical``.",
+      "properties": {
+        "confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Confidence"
+        },
+        "main": {
+          "enum": [
+            "math",
+            "cs",
+            "engineering",
+            "physics",
+            "chemistry",
+            "medical",
+            "other"
+          ],
+          "title": "Main",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "course",
+            "jev",
+            "keyword",
+            "none"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "sub": {
+          "anyOf": [
+            {
+              "enum": [
+                "physiology",
+                "molecular",
+                "clinical",
+                "anatomy",
+                "evidence"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sub"
+        }
+      },
+      "required": [
+        "main",
+        "source"
+      ],
+      "title": "DisciplineVerdict",
+      "type": "object"
+    },
+    "FigureDiscipline": {
+      "additionalProperties": true,
+      "properties": {
+        "labels": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Labels",
+          "type": "array"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "route": {
+          "title": "Route",
+          "type": "string"
+        }
+      },
+      "required": [
+        "labels",
+        "route"
+      ],
+      "title": "FigureDiscipline",
+      "type": "object"
+    },
+    "FigureItem": {
+      "additionalProperties": true,
+      "description": "One ``figures[]`` row; ``asset_id`` is the key the tutor needs, the rest is what it reads.",
+      "properties": {
+        "asset_id": {
+          "title": "Asset Id",
+          "type": "string"
+        },
+        "bib": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bib"
+        },
+        "book_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Book Title"
+        },
+        "borrowed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Borrowed"
+        },
+        "caption": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Caption"
+        },
+        "cite_label": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cite Label"
+        },
+        "document_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Key"
+        },
+        "explicit_occurrence": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Explicit Occurrence"
+        },
+        "for_chunk_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "For Chunk Ids"
+        },
+        "forced": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Forced"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image"
+        },
+        "image_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image Sha256"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Label"
+        },
+        "library_ref": {
+          "description": "Opaque name of the library that holds the figure, for the address of its image. It is no permission: never send it in kb_names.",
+          "minLength": 1,
+          "title": "Library Ref",
+          "type": "string"
+        },
+        "material_role": {
+          "enum": [
+            "question",
+            "answer",
+            "question_with_answer",
+            "none"
+          ],
+          "title": "Material Role",
+          "type": "string"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Origin"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "page_context": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page Context"
+        },
+        "probability": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Probability"
+        },
+        "source_identity": {
+          "enum": [
+            "course_material",
+            "chat_attachment",
+            "public_library"
+          ],
+          "title": "Source Identity",
+          "type": "string"
+        },
+        "visual_kind": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visual Kind"
+        }
+      },
+      "required": [
+        "asset_id",
+        "library_ref",
+        "source_identity",
+        "material_role"
+      ],
+      "title": "FigureItem",
+      "type": "object"
+    },
+    "FigureRetrievalRequest": {
+      "additionalProperties": false,
+      "description": "Wire body of ``POST /internal/tm/retrieval/figures``.",
+      "properties": {
+        "discipline": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DisciplineVerdict"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "grant": {
+          "minLength": 1,
+          "title": "Grant",
+          "type": "string"
+        },
+        "image_max_side": {
+          "default": 1024,
+          "maximum": 1568,
+          "minimum": 256,
+          "title": "Image Max Side",
+          "type": "integer"
+        },
+        "include_images": {
+          "default": false,
+          "title": "Include Images",
+          "type": "boolean"
+        },
+        "kb_names": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Kb Names",
+          "type": "array"
+        },
+        "mode": {
+          "enum": [
+            "select",
+            "candidates"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "query": {
+          "title": "Query",
+          "type": "string"
+        },
+        "ref_chunk_ids": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 16,
+          "minItems": 1,
+          "title": "Ref Chunk Ids",
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "dt.retrieval_figures.v4",
+          "default": "dt.retrieval_figures.v4",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "step_text": {
+          "title": "Step Text",
+          "type": "string"
+        },
+        "turn_id": {
+          "minLength": 1,
+          "title": "Turn Id",
+          "type": "string"
+        },
+        "user_id": {
+          "minLength": 1,
+          "title": "User Id",
+          "type": "string"
+        },
+        "workspace": {
+          "default": "",
+          "title": "Workspace",
+          "type": "string"
+        }
+      },
+      "required": [
+        "grant",
+        "user_id",
+        "turn_id",
+        "kb_names",
+        "query",
+        "step_text",
+        "ref_chunk_ids",
+        "mode"
+      ],
+      "title": "FigureRetrievalRequest",
+      "type": "object"
+    },
+    "RetrievalFiguresResponse": {
+      "additionalProperties": true,
+      "properties": {
+        "discipline": {
+          "$ref": "#/$defs/FigureDiscipline"
+        },
+        "figures": {
+          "items": {
+            "$ref": "#/$defs/FigureItem"
+          },
+          "title": "Figures",
+          "type": "array"
+        },
+        "image_fallbacks": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Image Fallbacks"
+        },
+        "schema_version": {
+          "const": "dt.retrieval_figures.v4",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "status": {
+          "title": "Status",
+          "type": "string"
+        },
+        "unresolved_refs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unresolved Refs",
+          "type": "array"
+        },
+        "viz_suggested": {
+          "title": "Viz Suggested",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema_version",
+        "status",
+        "figures",
+        "discipline",
+        "viz_suggested",
+        "unresolved_refs"
+      ],
+      "title": "RetrievalFiguresResponse",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:dt.retrieval_figures.v4",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Retrieval figures",
+  "x-roles": {
+    "request": "FigureRetrievalRequest",
+    "response": "RetrievalFiguresResponse"
+  }
+}

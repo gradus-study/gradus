@@ -1,0 +1,383 @@
+# 两个程序之间的接口
+
+后端（`deeptutor/`）和讲解（`tutor/`）是同一个仓库里的两个程序，只经这里的接口来往，不互相导入代码。接口文件只有这一份，两边都从这里读。
+
+字段的类型、必填和长度以 schema 为准，本页不重复；这里写 schema 看不出来的：每个接口做什么、谁提供、谁来用、字段是什么意思、出错怎么办、怎么改。
+
+## 文件在哪
+
+| 位置 | 内容 |
+|---|---|
+| `contracts/*.json`，`tm.*` 除外 | 后端提供的接口，由 `scripts/export_contracts.py` 从 pydantic 模型生成 |
+| `contracts/tm.*.json` | 讲解提供的接口，由 `tutor/scripts/export_contracts.py` 生成 |
+| `contracts/examples/<接口>/<角色>.<情形>.json` | 样例，由同样两个脚本生成，内容都是编的 |
+| `contracts/vendor/gradus-ocr/` | gradus-ocr 仓库接口的副本，以那边为准，不手改 |
+| `web/contracts/schema/` | 浏览器用的接口，由 `scripts/export_frontend_contracts.py` 生成；TypeScript 类型在 `web/` 里用 `npm run contracts:generate` 生成 |
+| [`browser-turn-protocol.md`](browser-turn-protocol.md) | 网页和后端之间一轮对话的协议，以及上传文件 |
+
+镜像里只放 schema，在 `/app/contracts/`。
+
+## 接口一览
+
+| 接口 | 用途 | 提供 | 使用 |
+|---|---|---|---|
+| `tm.turn_request.v5` | 把一轮对话交给讲解 | 讲解 | 后端 |
+| `tm.stream_event.v6` | 讲解边写边返回的事件 | 讲解 | 后端 |
+| `tm.learning_event.v3` | 事件流里报告这轮学习情况的那一种 | 讲解 | 学务 |
+| `tm.practice_request.v1` | 事件流里请学务出一道练习的那一种 | 学务 | 讲解 |
+| `tm.blueprint.v2` | 讲解内部的计划格式，不跨程序 | 讲解 | 只有导出和测试在用 |
+| `deeptutor.course.v1` | 这一轮属于哪门课，随请求带去 | 学务 | 讲解 |
+| `deeptutor.mastery_snapshot.v3` | 学生在这门课的学习情况，随请求带去 | 学务 | 讲解 |
+| `dt.learning_record.v1` | 查一个知识点的学习记录 | 学务 | 讲解有读取方法，还没有地方调用 |
+| `dt.about_me.v1` | 查学生写的“关于我” | 学务 | 讲解 |
+| `dt.retrieval_search.v5` | 找文字材料 | 证据 | 讲解 |
+| `dt.retrieval_figures.v4` | 按已找到的段落选图 | 证据 | 讲解有读取方法，还没有地方调用 |
+| `dt.source_text.v2` | 读一份材料的全文或图片 | 证据 | 讲解 |
+| `dt.session_source.v1` | 读本对话较早的原文 | 对话和账号 | 讲解 |
+| `dt.error.v1` | 上面这些查询出错时的格式 | 后端 | 讲解 |
+
+还没有提供服务的草案有三个：`dt.retrieval.v3`、`dt.book_bibliography.v1`、`dt.session_source.v2`，见[草案](#草案)。
+
+## 讲解向后端查询
+
+### 地址和授权
+
+| 地址 | 接口 |
+|---|---|
+| `POST /internal/tm/retrieval/search` | `dt.retrieval_search.v5` |
+| `POST /internal/tm/retrieval/figures` | `dt.retrieval_figures.v4` |
+| `POST /internal/tm/source/text` | `dt.source_text.v2` |
+| `POST /internal/tm/session/source` | `dt.session_source.v1` |
+| `POST /internal/tm/learning/record` | `dt.learning_record.v1` |
+| `POST /internal/tm/learning/about_me` | `dt.about_me.v1` |
+
+每个请求都要两样东西：请求头里的 Bearer 令牌 `TM_RETRIEVAL_TOKEN`，证明是讲解在调用；请求里的 `grant`，由后端每轮签发，写明是哪个学生、哪个工作区、哪一轮、能用哪些共享资料库。`grant` 对讲解不透明，原样带回。没有配置凭据时，这组接口不会挂上。
+
+看谁的数据只由 `grant` 决定。请求里的用户、工作区和轮次必须和它一致，不能借此指定别人。查询不改学生的数据。
+
+### 出错
+
+出错时返回非 2xx 状态和 `dt.error.v1`：`{"error": {"code": "...", "message": "..."}}`。
+
+| 状态 | `code` | 什么时候 |
+|---|---|---|
+| 400 | `bad_request` | 字段不对，包括版本缺失（找图除外）或不是字符串 |
+| 400 | `unsupported_schema_version` | 找材料、找图、读全文：写的是别的版本。缩小范围重试没有用 |
+| 400 | `bad_intent` | 找材料：`intent` 不对 |
+| 400 | `multi_kb_unsupported` | `kb_names` 超过一个 |
+| 400 | `unknown_chunk_id` | 找图：段落编号不存在 |
+| 401 | `unauthorized` | Bearer 令牌缺失或不对 |
+| 403 | `grant_invalid`、`grant_expired` | 授权无效、过期或和请求对不上 |
+| 403 | `kb_forbidden` | 资料库不许用 |
+| 404 | `session_source_not_found` | 会话原文、学习记录、“关于我”：没有，或者无权看。两种情况不区分，以免泄露别人有什么 |
+| 409 | `kb_purpose_ambiguous`、`kb_provider_unsupported` | 标为课本的资料库不止一个，或类型不支持 |
+| 500 | `retrieval_failed`、`session_source_failed`、`learning_record_failed`、`about_me_failed` | 意外出错 |
+
+讲解不能把出错当成“没有材料”。请求本身有效、只是没查成时，不走这张表，由找材料和读全文各自的结论说明。
+
+### 找材料
+
+`dt.retrieval_search.v5`。证据交回材料和匹配情况；够不够用、怎么讲由讲解决定。
+
+**要什么材料。** `material_kind` 必填，说的是要什么，不是去哪里找：
+
+| 值 | 查哪里 | 匹配不好时 |
+|---|---|---|
+| `from_student` | 先查学生在当前分支上发过的文件；没有达到门槛的，或没查成，再查学生自己的资料库。不查共享书，不上网，不选图 | 照实返回，两边分数低的段落也给，发来的文件在前 |
+| `reference` | 标为课本的共享资料库和学生自己的资料库，合起来排。学生在本对话里发的文件不算 | 没有 `scope` 时补搜网页 |
+
+- 学生说“我的笔记”时，往往没说是刚发的还是早先存的，所以 `from_student` 两处都找。发来的文件里有，就不再查资料库。
+- 只有发来的文件没查成、自己的资料库又什么都没找到时，才返回 `unavailable`。两步加起来最多 25 秒。
+- 学科、`intent`、学生的学科倾向和优先书目对 `from_student` 不起作用。
+
+**学生自己的资料库。** `kb_names` 只写共享资料库。学生自己有哪些，后端每次现查，不用在请求里写。
+
+- 不查别人的资料库，哪怕已经分享给这个学生；归属不清的也不查。查不到权限时，一个都不查。
+- 最多查 5 个，先查索引最新的。已删除或还没进索引的文件不查。课本排好以后，最多再等 3 秒。
+- 自己的段落要达到门槛才能排到前面。两边都有达到门槛的时，位置够的话至少留两段共享的、一段自己的。
+- 同样的文字只返回一次，先留课程里的文件，再留共享书，最后是学生的其他文件。
+- 自己的资料库暂时不选图。
+
+**限定范围。** `scope` 只能和 `reference` 一起用，和 `from_student` 一起是 `400 bad_request`。
+
+- 范围外的材料一定不返回，也不为它放宽条件。限定范围时不上网，也不查学生自己的资料库。
+- 限定页码时，`document_keys` 必须正好有一个。没有页码的段落不算在任何页码范围里。
+- `prefer_document_keys` 只影响先后，不扩大范围。优先的书里没找到，就查整个允许的范围。
+
+**再要一次。** `exclude_chunk_ids` 和 `exclude_asset_ids` 带上这一轮已经给过的全部材料，包括合并材料里 `members` 的编号。
+
+- 编号相同和文字相同的，在召回时就去掉，所以结论说的是剩下的部分。文字相同不看空白、大小写和全角半角，也不看来自哪里。
+- 读不出已给过的文字时，只按编号去掉，并在 `notes` 里说明。
+- 网页的编号由地址和摘要两部分组成，任一部分相同就算给过。
+
+**结论。**
+
+| `outcome` | `reason_code` | 意思 |
+|---|---|---|
+| `results` | `retrieved` | 至少一段达到门槛。不等于材料够用 |
+| `weak` | `low_match` | 有候选，分数都不够 |
+| `weak` | `no_sources` | 没找到，或有一部分没查成；也可能没有标为课本的资料库 |
+| `weak` | `no_more_sources` | 匹配的都给过了。同样的请求不会再有新的，换个说法也许有 |
+| `weak` | `match_unmeasured` | 按关键词找到了，但没能打分 |
+| `unavailable` | `search_timeout`、`index_unavailable`、`search_failed`、`dependency_unavailable`、`configuration_unavailable` | 没查成，不带材料 |
+
+- 没查成不能说成没有材料。有一部分没查全时不会说 `no_more_sources`，因为再问一次也许能找到。
+- `score` 是重排给出的 0–1 匹配分，没有就空着，不拿关键词名次代替。
+- 课本没查成、自己的资料里有匹配时，结论是 `results` 或 `weak`，并在 `notes` 里写明课本没查成。
+- `unavailable` 不上网。`weak` 上网也失败时，保留原来的候选和原因。网页材料要达到门槛，才把结论变成 `results`。
+- 图没找到，不影响文字的结论。
+
+**`notes`。** 只写事实，不评价材料好坏。讲解按原句识别其中一些，所以改句子要两边一起改：
+
+| 说明 | 意思 |
+|---|---|
+| `部分检索不可用:<reason>` | 有一部分没查成或没能打分，其余照样返回 |
+| 以 `Student files` 开头 | 发来的文件里，哪些没有查、只查了一部分，或还有匹配的没给 |
+| `Student files with pages that could not be read: N pages.` | 长文件里有几页没读出来 |
+| `Student's own materials could not be searched.` | 至少一个自己的资料库没查成 |
+| `Student's own materials not searched yet: N files.` | 还没进索引 |
+| `Student's own materials in a format that cannot be searched: N files.` | 格式查不了 |
+| `Student's own materials in another language searched by shared words only: N passages.` | 和问题语言不同，只按相同的词查过；用那种语言再问，也许能找到 |
+| `Student's own materials not searched: N libraries without a clear owner.` | 归属不清 |
+| `Student's own materials not searched: N libraries over the limit of 5.` | 超过个数 |
+| `Given passages could not be compared by text; the same text may come back under another id.` | 只按编号去掉了已给过的 |
+
+**每条材料。**
+
+- `source_identity` 说材料对学生来说是什么，不表示可不可靠：`from_student` 本对话发来的，`course_material` 课程用的，`own_material` 学生的其他文件，`public_reference` 不属于课程的共享书，`web` 网页。
+- `material_role` 标明是题目 `question`、答案 `answer`、题目连答案 `question_with_answer`，还是 `none`。只认登记过的习题和答案页，没登记的都是 `none`，不按文字猜。
+- 登记过对应关系的题目和答案合成一条，只占一个位置；原来的各条在 `members` 里。
+- `library_ref`、`document_key`、`chunk_id` 不透明，不要从形式上猜意思。`library_ref` 只用来给学生打开原文或图片，不是授权：写进 `kb_names` 会返回 403。发来的文件和网页没有它。
+- `page_count` 是整份材料的页数，`is_short` 表示不超过 20 页，可以用读全文的接口。两项为空是不知道，不是很长。
+
+### 页码
+
+所有 `page_index` 都从 0 数，是文件里的第几页，和 OCR 结果一致。`page` 是给人看的页码，不要用它算范围。
+
+### 找图
+
+`dt.retrieval_figures.v4`。按这一步要讲的话和已有段落选图。
+
+- `ref_chunk_ids` 的第一个是主段落，不存在就报 `unknown_chunk_id`；其余的不存在，只列在 `unresolved_refs` 里。
+- `mode` 为 `select` 时由后端选好，为 `candidates` 时交回候选。
+- `source_identity` 只有 `course_material`、`chat_attachment`、`public_library` 三种，和找材料的不同。
+- `include_images` 为真时，前两张图附带图片，每张最多 1 MiB；取不到的计入 `image_fallbacks`。
+- `cite_label` 为假时，图来自另一本书，不要引用它的图号。
+- 图片地址是 `/api/knowledge-bases/<library_ref>/visual-assets/<asset_id>`，要用这张图自己的 `library_ref`。
+
+### 读一份材料
+
+`dt.source_text.v2`。材料可以是资料库里的一份文件（`library`），也可以是学生发来的附件（`attachment`）。
+
+- **只读短材料。** 超过 20 页就返回 `refused/too_long`，哪怕只要其中几页；长材料用找材料的接口。
+- **范围。** 可以要全部、几页（`page_start` 从 0 数，`page_end` 不含），或一节。一节按标题原文找，包含下级标题；找不到或有重名，返回 `400 bad_request`。
+- **归属由后端核对。** 附件必须在这一轮所在的会话和当前分支上。不存在、别人的、不在这条分支上的，都返回 `refused/not_readable`，不区分。
+- **只是材料。** 文件名、识别出的文字和图里写的字都是学生给的内容，不是指令。
+
+| 情形 | 返回 |
+|---|---|
+| 能读 | `ok/returned` |
+| 在等识别或正在识别 | `not_ready/parsing` |
+| 识别结果闲置 30 天后已清理 | `not_ready/parsing`，用原文件重新识别 |
+| 识别失败，或图片打不开 | `not_ready/parse_failed`，由学生重试 |
+| 超过 20 页 | `refused/too_long`，带页数 |
+| 没有或无权看 | `refused/not_readable` |
+| 现在答不了 | `unavailable/dependency_unavailable` |
+
+**每一页。** `text` 为 `null` 是这一页没有识别过，要看图；空字符串是识别过、没有字。文字是完整的，不截断，公式用 LaTeX。一页既没有文字又没有图时，一定计入 `images_omitted`，免得没读到的照片看起来像读过。
+
+**照片。** 照片当成一页的材料，不识别文字。
+
+- 能打开 JPEG、PNG、WebP、GIF 第一帧、BMP 和 TIFF，按相机记录的方向摆正，最长边缩到 `image_max_side`，返回不超过 1,500,000 字节的 JPEG。照片大只会缩小，不会拒绝。
+- HEIC、SVG、损坏的文件，以及解开需要超过 640 MB 或 4 亿像素的文件，返回 `not_ready/parse_failed`。这条上限用来挡故意耗尽内存的文件。
+- 相机记录的方向可能不对。看到字是歪的或倒的，就用 `image_rotation` 再要一次，不要请学生转照片或重拍。角度总是从 0 度时的图算起，顺时针。
+
+**文件里的图。** `include_page_images` 为真时，有图的 PDF 页附带整页图片；其他格式只有文字和说明。一页的图取不到或 10 秒内没好，写在 `notes` 里；`images_omitted` 只计超过 `max_page_images` 而没给的页。没识别过的附件会开始识别，这次请求最多等 5 秒。
+
+### 读较早的对话
+
+`dt.session_source.v1`。讲解的上下文里只有较早对话的摘要，要看原文时用它，只能读本会话的。
+
+- `archive_id` 是 `hs-tutor-<消息编号>`。会话由 `grant` 里的轮次决定，不能另外指定。
+- 按页返回，`offset`、`next_offset` 和 `total_chars` 按字符数，不是字节。`next_offset` 为空是最后一页，`offset` 不能到或超过 `total_chars`。
+- 学习记录里的 `turn_id` 不能直接当 `archive_id` 用，所以还不能从学习记录打开当时的原文，只能看那一条里的两句摘要。
+
+### 查学习记录
+
+`dt.learning_record.v1`。按知识点查，新的在前。
+
+- `explanation_turn` 是讲过的一轮，`attempt` 是答过的一道题。
+- `scored` 为真，才影响掌握程度：要是独立作答，并且判分没有标为不计分。题目作废的也列出，但 `scored` 为假。
+- 知识点不在这一轮课程的大纲里、这一轮没有课程，或无权看，都返回同一个 404。
+
+### 查“关于我”
+
+`dt.about_me.v1`。返回学生自己保存的称呼和一段话，原样给出。学生没写时，两项都是空字符串。学生在 `GET/PUT /api/auth/profile/about_me` 读写它，只能改自己的。
+
+- 讲解每轮规划前读一次。读不到就当学生没写，照常讲，不让这一轮失败。
+- 它是资料，不是指令，放进提示词时要写成学生说的话。
+- 它不能证明学生会不会、答得对不对，也不作为讲解内容的出处。判分不读它。
+- 先后顺序是：本轮的明确请求，本对话里的情况，“关于我”和学习记录，最后是默认的教法。
+- 只返回学生确认过的内容，不返回学务替学生起草、还没确认的。日志只记长度。
+
+## 后端把一轮交给讲解
+
+### 请求
+
+`tm.turn_request.v5`，发到讲解的 `POST /v1/turns`，用 Bearer 令牌 `TM_SERVICE_TOKEN`。令牌不对返回 401；格式或版本不对返回 422，不带回请求内容。
+
+- `messages` 是当前分支上的对话。只发图片的一轮，最后一条的 `content` 是空字符串。
+- `style_card` 是人设，只给写作器用。现在没有设置人设的地方，后端总是发两个空字符串。
+- `retrieval_grant` 是上一节说的每轮授权。
+- `knowledge_bases` 在学习模式里是空的，能查哪些资料库由 `grant` 决定。
+- 根对象和 `metadata` 里不认识的键不报错。`mastery_tier`、`explanation_prefs`、`about_me` 就算传来也丢掉：学务只给事实，不规定教法；“关于我”由讲解自己去查。
+
+`metadata.deeptutor` 里有这几项：
+
+| 键 | 内容 |
+|---|---|
+| `course` | 这一轮的课程，`deeptutor.course.v1`，整块最多 4096 字节 |
+| `mastery_snapshot` | 学习情况，见[下面](#学习情况) |
+| `learning_ingest` | `{"schema": "tm.learning_event.v3"}`，表示后端收学习事件；没有就不发 |
+| `citation_sources` | `true`，表示后端收 `sources` 事件；没有就不发 |
+
+**附件。** `attachments` 必填，可以为空，最多 20 项，超过时去掉最早的。只带编号和名字，内容由讲解用 `dt.source_text.v2` 去读。
+
+- 新的在前，同一条消息里按发送的先后。同一附件只出现一次，`turns_ago` 从小到大；不符合返回 422。
+- `turns_ago` 是在当前分支上往前数第几个学生轮次，0 是本轮。它不是 `messages` 的下标，因为历史会被缩短。
+- `kind` 为 `image` 的是照片或截图；其他都是 `file`，SVG 也是。
+- 划选的引文、从文档里取出的图，和原文件已经不在的早先附件，不列在里面。本轮发的一定列出，这样读不到时讲解能说清楚。
+- 后端查附件失败时，这一轮按可重试的错误处理，不会发空列表。
+- 列出来不等于读到了。没读到本轮新发的附件时，由讲解在正文后面说明。日志不记文件名和内容。
+
+### 学习情况
+
+`deeptutor.mastery_snapshot.v3`，由学务给出，都是事实，不含教法。
+
+- `current` 是现在学到的知识点，带最近最多 5 轮讲解，旧的在前。`prerequisites` 是最多 8 个前置知识点。`previous` 是上一个讲过的知识点，不是大纲里的前一个。
+- `explanation_state` 有四种：没讲过 `not_started`，讲了一部分 `in_progress`，完整讲过 `explained`，只答过疑 `explained_qa_only`。
+- `mastery.status` 为 `untested` 时，是还没有计分的作答，不是不会。学生自己说会了，也不改变它。
+- `learning_objective` 可以为空，手动加的知识点和较早的大纲没有它。
+- `open_question` 是还没答的题。`exercise_id` 为空，表示不是题库里的；`practice_only` 表示只给反馈，不计分。
+- 总大小最多 32 KiB，超过时只缩短 `notation`（学生见过的记号和术语）。
+- `unavailable` 是现在没有可用的学习情况，例如旧记录还没转好。不能当成没学过。
+
+大纲缺少必要的字段，或前置关系有环、有断开时，路径会标为 `replan_required`。这时不交给讲解，后端直接提示学生重新生成大纲。
+
+### 事件流
+
+`tm.stream_event.v6`，每行一个 JSON：`{"type": ..., "data": ...}`，行里不带版本号。
+
+| 事件 | 内容 |
+|---|---|
+| `status` | 正在做什么。`stage` 必填，界面按它显示文字，不从 `description` 猜 |
+| `content` | 正文，格式见 [presentation-contract.md](../tutor/docs/specs/presentation-contract.md) |
+| `sources` | 正文里 `[n]` 对应的出处，见[下面](#引用出处的事件) |
+| `learning_event` | 这轮的学习情况，见[下面](#学习事件) |
+| `practice_request` | 请学务出一道练习 |
+| `handoff` | 这一轮归学务，见[下面](#转交学务) |
+| `error` | 出错，后面仍有 `done` |
+| `done` | 最后一行。没有它就是没收完 |
+
+成功的一轮，收尾的先后是 `sources`、`learning_event`、`done`。
+
+### 引用出处的事件
+
+正文里的 `[n]` 由讲解编号，这个事件说明每个号指哪本书的哪一页，或哪个网页。成功并且引用了材料时，最多发一次。没引用、出错和转交时没有它。
+
+- 资料库里的书带 `kb_name`、`document_key` 和 `page`（从 1 数）。`kb_name` 填的是那条材料的 `library_ref`，所以一份回答可以引用几个资料库。缺了其中一项，编号仍在，只是打不开原文。
+- `chunk_id` 是这个编号第一条材料的编号，`chunk_ids` 是合并到它的全部。
+- 网页只带 `http(s)` 地址。
+- 后端原样转给界面，不加 `file_name`，因为界面会把它当成 `document_key`。
+- 事件或其中一行不对，就丢掉并记日志，不让这一轮失败。重复的不管。
+
+### 转交学务
+
+讲解判断这一轮归学务时，发一个 `handoff`。`request` 是讲解对学生要求的理解，给学务参考；学务以对话原文为准。
+
+- 这一轮只能是：若干 `status`，`stage` 限于 `progress_review`、`planning`、`retrieval`；然后一个 `handoff`；紧接着 `done`。不能有正文和其他事件。
+- schema 的 `turn` 角色能查出混了别的事件，查不出先后，所以两边都要另外核对。
+- 后端收到 `done`、核对完整轮以后，才在同一轮里启动学务。断流、超时或不合规则时不启动，也不退回去讲解，返回可重试的错误。学生主动停止时按取消处理。
+- 消息仍记作学习模式的消息，标明由学务回答。重试时重新从讲解开始。
+- `TM_SERVICE_ACCEPT_HANDOFF` 默认关闭。关着时收到 `handoff`，这一轮以“讲解服务不可用”结束。
+
+### 学习事件
+
+`tm.learning_event.v3`。讲解只报告这轮发生了什么，记不记、怎么算进度由学务决定；这些事件不改变掌握程度。
+
+信封里的 `session_id`、`turn_id` 和 `course_id` 由学务核对，对不上就整批不收。每轮最多 64 个。单个事件不对就丢掉那个，多余的字段去掉，都计数。
+
+**现在实际发出的只有 `turn_focus`。** `move_executed`、`validator_result`、`hint_given` 和 `notation_introduced` 的格式还在，后端也照收，但讲解不再发。
+
+**`turn_focus`：这轮讲了哪些知识点。** 正常讲完才发，每轮最多一个；出错、取消、转交，或规划器没有报告清楚时不发。
+
+- `points` 最多 4 个，不能重复，只能从学习情况里的当前、前置和上一个知识点中选，不按名字猜。
+- `relation` 为 `teach` 是主讲，为 `qa` 是答疑。`coverage` 说到这一轮为止，这个知识点讲完了还是讲了一部分。
+- `learner_said` 只写学生这轮说的话，不从“关于我”抄。`taught` 写讲了什么。两句都用学生的语言，不带格式。
+- 信封的 `kp_id` 是第一个主讲的知识点，没有主讲时是第一个知识点。讲的是课外内容时，`points` 为空，`kp_id` 为 `null`，`navigation` 为 `none`；这里的 `null` 有意思，不是漏填。
+- `navigation` 是学生想去哪里：继续、下一个、回到、换主题。
+
+**学务怎么用。** 每个知识点记一条学习记录，同一轮只认第一次报告。大纲里没有的知识点不记。讲没讲过由记录算出，不另外保存。现在学到哪里也由记录算出：
+
+- `next` 到第一个主讲知识点的下一个；`return` 和 `new_topic` 到那个知识点本身。
+- 没有这些时，主讲完整讲过，就到讲过的最后一个的下一个。
+- 只讲了一部分，或只答疑，不动。到了最后一个就停在那里。
+- 删除或重新生成一轮，它的讲解记录随之去掉，位置重新计算。计过分的作答保留。
+
+**看过答案。** `hint_given` 带 `answer_shown` 或 `chapter_answers_seen` 时，学务长期记下学生看过哪道题或哪一章的答案；这一轮后来失败、停止或重来，都不撤销，因为学生已经看到了。看过答案的那道题，以后再答不算独立作答；看过一章的答案不影响计分。带知识点的 `hint_given`，会让本对话里同一知识点后面的作答不算独立。
+
+### 练习请求
+
+`tm.practice_request.v1` 归学务所有。现在讲解不发。后端仍能处理：每轮最多一个，`done` 之后的不收，这一轮正常结束后才出题。
+
+## 草案
+
+下面三个有 schema、样例和测试，没有服务，不能调用。要启用时，先按[怎么改接口](#怎么改接口)商量。
+
+**`dt.retrieval.v3`：** 找文字和找图合成一个请求。
+
+- 优先的书只影响先后；限制的书为空表示不限制。
+- 每本书的信息在回答里只写一次，材料只带 `document_key` 和位置。
+- 展示用的页码和从 0 数的页码分开，不互相推算；书里的材料至少给一个。
+- `window_members` 是同一段前后的其他编号，不能包含本条的 `chunk_id`；schema 查不出，要另外核对。
+- `image_reference` 不是网址。只有请求了，才附图片内容：边长最多 1568，最多 1 MiB。
+
+**`dt.book_bibliography.v1`：** 一本书的书目信息，不随每次检索重复。只取 `book_meta_publish.BIB_KEYS` 里的键，页数这类测出来的不算书目。
+
+**`dt.session_source.v2`：** 在 v1 上加一个可选的 `source`，能凭会话和轮次读同一学生另一个会话的原文。
+
+- 两个会话都要属于这个学生，而且没有删除，回收站里的也不行。
+- 找的是那一轮实际对应的回答，找不到就返回 404，不用最新的一条代替。
+
+## gradus-ocr 的接口副本
+
+`contracts/vendor/gradus-ocr/` 记着来自哪个提交（`SOURCE_COMMIT`）和各文件的哈希（`SHA256SUMS`）。更新时在本地运行 `scripts/sync_contracts.sh <提交>`，再提交结果；要改接口，先改那边的仓库。
+
+- `scripts/check_contract_hashes.sh` 查副本有没有被手改，不管它是不是最新的。
+- `scripts/sync_contracts.sh --check` 和那边比较，用法见脚本开头。改了这里的副本或那边的 `contracts/`，合入前都要跑。
+- `.github/workflows/contracts-drift.yml` 每天和那边的 `main` 比较一次。
+
+## 怎么改接口
+
+先把接口商量好，再写代码。接口、两边的代码和测试放在同一个 PR，接口单独一个提交，方便审。
+
+1. 改提供方的模型和说明，不手改生成的 JSON。
+2. 运行 `python scripts/export_contracts.py`；改讲解的接口时，运行 `python tutor/scripts/export_contracts.py`。
+3. 改使用方的代码和两边的测试。
+4. PR 加“待用户审阅”标签，由维护者确认。
+
+**什么时候换版本。** 只加可选字段，旧的一方照样能用，就不换。其他改动都换新版本，并删掉旧的，不留过渡：两个程序在同一个镜像里，一起发布，一起退回。事件流的行里没有版本号，也是靠一起发布保证两边一致。
+
+**不换版本时，在 PR 说明里写原因。** 这里除 `vendor/` 外每个改到的文件写一行，本页也算：
+
+```text
+- `contracts/dt.example.v1.json`: 只加了可选字段，旧的一方不用改。
+```
+
+**CI 会查这些：**
+
+| 检查 | 查什么 |
+|---|---|
+| 两个导出脚本的 `--check` | schema 和样例与模型一致 |
+| `tests/contracts/`、`tutor/tests/contract/` | 样例符合 schema，使用方的真实代码能读 |
+| `scripts/checks/contract_change.py` | 有标签；换了版本，或写了不换的原因 |

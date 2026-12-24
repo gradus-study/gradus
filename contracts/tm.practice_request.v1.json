@@ -1,0 +1,136 @@
+{
+  "$defs": {
+    "PracticeRequestData": {
+      "additionalProperties": false,
+      "description": "The ``data`` of one ``practice_request`` event (at most one per turn). It never carries an answer:\nanswer-bearing keys (expected_answer, answer, answers, accepted_answers, explanation, correct,\ncorrect_*) are a protocol error; ``extra=\"forbid\"`` keeps them out of this schema.",
+      "properties": {
+        "difficulty": {
+          "default": "",
+          "enum": [
+            "",
+            "easy",
+            "medium",
+            "hard"
+          ],
+          "title": "Difficulty",
+          "type": "string"
+        },
+        "knowledge_point": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Knowledge Point",
+          "type": "string"
+        },
+        "knowledge_point_id": {
+          "default": "",
+          "maxLength": 200,
+          "title": "Knowledge Point Id",
+          "type": "string"
+        },
+        "practice_only": {
+          "default": false,
+          "title": "Practice Only",
+          "type": "boolean"
+        },
+        "question_type": {
+          "enum": [
+            "choice",
+            "short",
+            "group"
+          ],
+          "title": "Question Type",
+          "type": "string"
+        },
+        "requirements": {
+          "maxLength": 4000,
+          "minLength": 1,
+          "title": "Requirements",
+          "type": "string"
+        },
+        "source_policy": {
+          "$ref": "#/$defs/PracticeSourcePolicy"
+        },
+        "source_refs": {
+          "items": {
+            "$ref": "#/$defs/PracticeSourceRef"
+          },
+          "maxItems": 8,
+          "title": "Source Refs",
+          "type": "array"
+        }
+      },
+      "required": [
+        "knowledge_point",
+        "question_type",
+        "requirements",
+        "source_policy"
+      ],
+      "title": "PracticeRequestData",
+      "type": "object"
+    },
+    "PracticeSourcePolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_exam_questions": {
+          "default": false,
+          "title": "Allow Exam Questions",
+          "type": "boolean"
+        }
+      },
+      "title": "PracticeSourcePolicy",
+      "type": "object"
+    },
+    "PracticeSourceRef": {
+      "additionalProperties": false,
+      "description": "Where this turn's retrieval evidence came from; a location, never content.",
+      "properties": {
+        "chunk": {
+          "anyOf": [
+            {
+              "maxLength": 300,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chunk"
+        },
+        "document_key": {
+          "maxLength": 300,
+          "minLength": 1,
+          "title": "Document Key",
+          "type": "string"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        }
+      },
+      "required": [
+        "document_key"
+      ],
+      "title": "PracticeSourceRef",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:tm.practice_request.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "practice_request data",
+  "x-roles": {
+    "data": "PracticeRequestData"
+  }
+}

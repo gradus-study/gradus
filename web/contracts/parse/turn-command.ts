@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type {
   CancelTurnCommand,
   CheckActiveTurnCommand,
@@ -13,7 +14,7 @@ import type {
   UserInputCommand,
 } from "@/contracts/generated/turn-protocol";
 
-const PROTOCOL_VERSION = "2.0" as const;
+export const PROTOCOL_VERSION = "8.0" as const;
 
 function id(value: string, field: string): string {
   const normalized = value.trim();
@@ -104,7 +105,7 @@ export function buildResumeTurn(input: {
   type: "resume_from";
   turn_id: string;
   seq: number;
-  protocol_version: "2.0";
+  protocol_version: "8.0";
 } {
   return {
     type: "resume_from",
@@ -128,11 +129,15 @@ export function buildCancelTurn(
 
 export function buildRegenerate(input: {
   sessionId: string;
+  messageId: number;
+  newestSeenMessageId: number;
   overrides?: Record<string, unknown>;
 }): RegenerateCommand {
   return {
     type: "regenerate",
     session_id: id(input.sessionId, "session_id"),
+    message_id: input.messageId,
+    newest_seen_message_id: input.newestSeenMessageId,
     overrides: input.overrides ?? {},
     protocol_version: PROTOCOL_VERSION,
   };

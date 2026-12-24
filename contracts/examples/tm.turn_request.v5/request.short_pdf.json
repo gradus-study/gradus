@@ -1,0 +1,29 @@
+{
+  "attachments": [
+    {
+      "attachment_id": "file-1",
+      "filename": "synthetic-notes.pdf",
+      "kind": "file",
+      "mime_type": "application/pdf",
+      "turns_ago": 0
+    }
+  ],
+  "messages": [
+    {
+      "content": "讲一下这份讲义的第 2 页",
+      "role": "user"
+    }
+  ],
+  "metadata": {},
+  "retrieval_grant": "synthetic-per-turn-grant",
+  "schema_version": "tm.turn_request.v5",
+  "session_id": "session-1",
+  "style_card": {
+    "description": "",
+    "example": ""
+  },
+  "turn_id": "turn-1",
+  "user": {
+    "id": "u1"
+  }
+}

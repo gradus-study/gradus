@@ -1,0 +1,64 @@
+{
+  "$defs": {
+    "AboutMeRequest": {
+      "additionalProperties": false,
+      "description": "Read-only query; the learner, workspace and turn come from the per-turn grant.",
+      "properties": {
+        "grant": {
+          "minLength": 1,
+          "title": "Grant",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "dt.about_me.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "grant"
+      ],
+      "title": "AboutMeRequest",
+      "type": "object"
+    },
+    "AboutMeResponse": {
+      "additionalProperties": false,
+      "description": "The learner's saved 关于我, read once per turn by the tutor, exercise turns included.\n\nMaterial, not instructions, and never evidence: it cannot decide whether the learner knows a point or\nanswered correctly (a self-assessment written here counts for nothing; only the learning record and this\nturn's answer do), and it is never a source the answer cites. Grading reads no learner information.\nBoth fields are empty strings when nothing is saved; an unconfirmed draft or a candidate preference is\nnever returned. Neither side logs the text, only its length.",
+      "properties": {
+        "address": {
+          "description": "称呼: how the learner wants to be addressed; one line, no surrounding whitespace.",
+          "maxLength": 40,
+          "pattern": "^(?:[^\\s](?:[^\\n\\r\\x0b\\x0c\\x85\\u2028\\u2029]*[^\\s])?)?$",
+          "title": "Address",
+          "type": "string"
+        },
+        "free_text": {
+          "description": "The learner's own words about themselves, passed on whole and unedited.",
+          "maxLength": 2000,
+          "title": "Free Text",
+          "type": "string"
+        },
+        "schema_version": {
+          "const": "dt.about_me.v1",
+          "title": "Schema Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "address",
+        "free_text"
+      ],
+      "title": "AboutMeResponse",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:dt.about_me.v1",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "About-me text, read-only query",
+  "x-roles": {
+    "request": "AboutMeRequest",
+    "response": "AboutMeResponse"
+  }
+}

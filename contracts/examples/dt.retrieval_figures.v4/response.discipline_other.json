@@ -1,0 +1,12 @@
+{
+  "discipline": {
+    "labels": [],
+    "reason": "discipline_other",
+    "route": "other"
+  },
+  "figures": [],
+  "schema_version": "dt.retrieval_figures.v4",
+  "status": "ok",
+  "unresolved_refs": [],
+  "viz_suggested": false
+}

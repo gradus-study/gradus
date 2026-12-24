@@ -1,0 +1,20 @@
+{
+  "course_id": "crs-tm-service-math",
+  "created_at": 1800000000.5,
+  "event_type": "hint_given",
+  "move_subtype": "answer_shown",
+  "move_vocab_version": "d44.v2",
+  "payload": {
+    "exercise_ids": [
+      "item-synthetic-39-1",
+      "item-synthetic-39-4"
+    ],
+    "kind": "answer_shown",
+    "source": "answer_request"
+  },
+  "phase": "performance",
+  "schema": "tm.learning_event.v3",
+  "seq": 0,
+  "session_id": "session-1",
+  "turn_id": "turn-1"
+}

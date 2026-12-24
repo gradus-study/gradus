@@ -1,0 +1,18 @@
+{
+  "grant": "synthetic-per-turn-grant",
+  "image_max_side": 1600,
+  "image_rotation": 0,
+  "include_page_images": false,
+  "material": {
+    "attachment_id": "synthetic-attachment",
+    "kind": "attachment",
+    "session_id": "synthetic-session"
+  },
+  "max_page_images": 4,
+  "range": {
+    "kind": "all"
+  },
+  "schema_version": "dt.source_text.v2",
+  "turn_id": "synthetic-turn",
+  "user_id": "synthetic-user"
+}

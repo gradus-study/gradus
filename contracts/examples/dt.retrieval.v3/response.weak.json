@@ -1,0 +1,72 @@
+{
+  "books": {
+    "SYNTH-calculus.pdf": {
+      "bibliography": {
+        "authors": [
+          {
+            "family": "Example",
+            "given": "A"
+          }
+        ],
+        "doi": "10.5555/synth.example",
+        "edition_num": 2,
+        "isbn": "SYNTH-ISBN",
+        "kind": "book",
+        "language": "en",
+        "publish_place": "SYNTH City",
+        "publisher": "SYNTH Press",
+        "subtitle": "A Synthetic Example",
+        "title": "SYNTH Calculus",
+        "year": 2026
+      },
+      "title": "SYNTH Calculus"
+    }
+  },
+  "materials": [
+    {
+      "content_types": [
+        "应用"
+      ],
+      "kind": "text",
+      "match_strength": {
+        "cross_discipline": true,
+        "description": "Related physical application; does not state the requested theorem.",
+        "measure": {
+          "basis": "jev",
+          "value": 0.7
+        },
+        "source_discipline": {
+          "main": "physics"
+        }
+      },
+      "material_role": "none",
+      "source": {
+        "document_key": "SYNTH-calculus.pdf",
+        "kind": "book",
+        "location": {
+          "chunk_id": "SYNTH-chunk-a",
+          "page": "42",
+          "page_index": 48,
+          "section": "Chapter 3 / 3.2 Mean value theorem",
+          "window_members": [
+            "SYNTH-chunk-b"
+          ]
+        }
+      },
+      "source_identity": "course_material",
+      "text": "SYNTH: a position-time curve illustrates average and instantaneous velocity."
+    }
+  ],
+  "notes": [
+    "Only a physics application was returned; no material states the theorem."
+  ],
+  "schema_version": "dt.retrieval.v3",
+  "uncovered_content": [
+    {
+      "content": "The requested theorem statement was not located.",
+      "content_types": [
+        "定理陈述"
+      ]
+    }
+  ]
+}

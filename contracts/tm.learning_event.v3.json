@@ -1,0 +1,849 @@
+{
+  "$comment": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
+  "$defs": {
+    "LearningEvent": {
+      "additionalProperties": true,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "event_type": {
+                "const": "move_executed"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "move": {
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "move"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "event_type": {
+                "const": "turn_focus"
+              }
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "else": {
+                  "properties": {
+                    "kp_id": {
+                      "maxLength": 128,
+                      "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+                      "title": "Kp Id",
+                      "type": "string"
+                    },
+                    "payload": {
+                      "properties": {
+                        "navigation": {
+                          "enum": [
+                            "continue",
+                            "next",
+                            "return",
+                            "new_topic"
+                          ]
+                        }
+                      }
+                    }
+                  }
+                },
+                "if": {
+                  "properties": {
+                    "payload": {
+                      "properties": {
+                        "points": {
+                          "maxItems": 0
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "kp_id": {
+                      "type": "null"
+                    },
+                    "payload": {
+                      "properties": {
+                        "navigation": {
+                          "const": "none"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ],
+            "properties": {
+              "kp_id": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+                    "title": "Kp Id",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "payload": {
+                "additionalProperties": false,
+                "properties": {
+                  "navigation": {
+                    "enum": [
+                      "continue",
+                      "next",
+                      "return",
+                      "new_topic",
+                      "none"
+                    ],
+                    "type": "string"
+                  },
+                  "points": {
+                    "description": "Zero to four knowledge points; kp_id must be unique across items, even when other fields differ. Empty means off-syllabus. Property uniqueness requires semantic validation; uniqueItems alone only rejects identical objects.",
+                    "items": {
+                      "$ref": "#/$defs/TurnFocusPoint"
+                    },
+                    "maxItems": 4,
+                    "minItems": 0,
+                    "type": "array",
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "points",
+                  "navigation"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "kp_id",
+              "payload"
+            ]
+          }
+        }
+      ],
+      "description": "One ``learning_event`` stream line's ``data``, emitted only when the request declared\n``metadata.deeptutor.learning_ingest = {\"schema\": \"tm.learning_event.v3\"}``.\n\nIdentity fields are compared by the receiver, never trusted. At most 64 valid events per turn. A\n``move_executed`` event must carry a non-empty ``move``. Unknown envelope keys are dropped.\n\n``turn_focus`` reports facts about zero to four knowledge points in ``payload.points`` and one\n``payload.navigation`` per turn. Each point has a candidate ``kp_id``, relation teach | qa,\ncoverage partial | complete against its learning objective through this turn, and two one-sentence\nplain summaries in the learner's language (learner_said 1-120 characters, taught 1-200 characters;\nno Markdown or newlines). Candidate ids come from this turn's snapshot, including the current\ncursor id when the snapshot was truncated. Point ids must be unique. Envelope ``kp_id`` equals\nthe first teach item's id, else the first item's id, else explicit null. Empty points means\noff-syllabus: kp_id null and navigation none. Nonempty points take one of the moving\nnavigations continue | next | return | new_topic. The per-item limits keep four plain-text items under the\n8192-byte UTF-8 JSON payload limit, which applies as well.\n\nAt most one ``turn_focus`` per turn, emitted only after normal delivery, as the last buffered\nlearning_event before ``done``. Failed, cancelled, command turns and turns without a navigation\njudgment emit none. How the academic side records these facts and moves its cursor is its own\ndecision, not this contract's. Snapshot membership, unique point ids and envelope-id selection\nrequire semantic validation in addition to standard JSON Schema; x-turn-focus describes the rules.\n\nAbsent and ``null`` are not equivalent on the receiver: an absent optional key takes its default,\nwhile a null value counts as a dropped field. Omit keys with no value, except turn_focus.kp_id:\nit is required and its explicit null is the off-syllabus fact, not a dropped field.",
+      "properties": {
+        "course_id": {
+          "maxLength": 2000,
+          "title": "Course Id",
+          "type": "string"
+        },
+        "created_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Created At"
+        },
+        "event_type": {
+          "enum": [
+            "move_executed",
+            "validator_result",
+            "hint_given",
+            "notation_introduced",
+            "turn_focus"
+          ],
+          "title": "Event Type",
+          "type": "string"
+        },
+        "kp_id": {
+          "anyOf": [
+            {
+              "maxLength": 2000,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "",
+          "title": "Kp Id"
+        },
+        "move": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^([A-Za-z0-9][A-Za-z0-9_:.\\-/]*)?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "",
+          "title": "Move"
+        },
+        "move_subtype": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^([A-Za-z0-9_:.\\-/]{1,128})?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "",
+          "title": "Move Subtype"
+        },
+        "move_vocab_version": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^([A-Za-z0-9_:.\\-/]{1,128})?$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "",
+          "title": "Move Vocab Version"
+        },
+        "payload": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LearningEventPayload"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "enum": [
+                "forethought",
+                "performance",
+                "reflection",
+                ""
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": "",
+          "title": "Phase"
+        },
+        "schema": {
+          "pattern": "^tm\\.learning_event\\.v3(\\.\\d+)*$",
+          "title": "Schema",
+          "type": "string"
+        },
+        "seq": {
+          "exclusiveMaximum": 1000000,
+          "minimum": 0,
+          "title": "Seq",
+          "type": "integer"
+        },
+        "session_id": {
+          "maxLength": 2000,
+          "title": "Session Id",
+          "type": "string"
+        },
+        "turn_id": {
+          "maxLength": 2000,
+          "title": "Turn Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "session_id",
+        "turn_id",
+        "course_id",
+        "seq",
+        "event_type"
+      ],
+      "title": "LearningEvent",
+      "type": "object",
+      "x-limits": {
+        "dt_seq_base": 1000000,
+        "max_events_per_turn": 64,
+        "max_payload_bytes": 8192,
+        "max_string_chars": 2000
+      },
+      "x-move-vocab": {
+        "d44.v1": {
+          "move_subtypes": {
+            "explain_concept": [
+              "definition_breakdown",
+              "mechanism",
+              "boundary_counterexample",
+              "contrast",
+              "connect_prior"
+            ],
+            "explain_method": [
+              "applicability",
+              "steps",
+              "rationale",
+              "common_misuse",
+              "variation_transfer"
+            ]
+          },
+          "moves": {
+            "activate_prior": "forethought",
+            "clarify_goal": "forethought",
+            "classify_error": "reflection",
+            "compare_before_after": "reflection",
+            "explain_concept": "performance",
+            "explain_method": "performance",
+            "feedback_correct": "performance",
+            "give_hint": "performance",
+            "learner_summary": "reflection",
+            "plan_next": "reflection",
+            "plan_strategy": "forethought",
+            "predict": "forethought",
+            "probe_gap": "performance",
+            "self_explain": "performance",
+            "switch_representation": "performance",
+            "think_aloud_demo": "performance"
+          }
+        },
+        "d44.v2": {
+          "move_subtypes": {
+            "explain_concept": [
+              "definition_breakdown",
+              "mechanism",
+              "boundary_counterexample",
+              "contrast",
+              "connect_prior"
+            ],
+            "explain_method": [
+              "applicability",
+              "steps",
+              "rationale",
+              "common_misuse",
+              "variation_transfer"
+            ]
+          },
+          "moves": {
+            "activate_prior": "forethought",
+            "clarify_goal": "forethought",
+            "classify_error": "reflection",
+            "compare_before_after": "reflection",
+            "complete_step": "performance",
+            "explain_concept": "performance",
+            "explain_method": "performance",
+            "feedback_correct": "performance",
+            "give_hint": "performance",
+            "learner_summary": "reflection",
+            "near_transfer": "performance",
+            "plan_next": "reflection",
+            "plan_strategy": "forethought",
+            "predict": "forethought",
+            "probe_gap": "performance",
+            "self_explain": "performance",
+            "switch_representation": "performance",
+            "think_aloud_demo": "performance"
+          }
+        }
+      },
+      "x-turn-focus": {
+        "coverages": [
+          "partial",
+          "complete"
+        ],
+        "emission": "delivered_turns_only",
+        "kp_selection": "first_teach_else_first_else_null",
+        "kp_source": "this_turn_snapshot_candidates",
+        "max_per_turn": 1,
+        "max_points": 4,
+        "navigations": [
+          "continue",
+          "next",
+          "return",
+          "new_topic",
+          "none"
+        ],
+        "relations": [
+          "teach",
+          "qa"
+        ],
+        "unique_kp_ids": true
+      },
+      "x-validator-codes": {
+        "d45.v2": {
+          "codes": [
+            "v1_not_in_candidates",
+            "v2_no_attempt_evidence",
+            "v4_no_wait_after_question",
+            "v5_too_many_moves",
+            "v6_reflection_to_forethought",
+            "v7_too_many_productions"
+          ]
+        }
+      }
+    },
+    "LearningEventPayload": {
+      "additionalProperties": true,
+      "description": "At most 8192 bytes of UTF-8 JSON. Only the keys of the event's own type are kept by the\nrelay and the receiver; ``points`` and ``navigation`` are accepted only on ``turn_focus``.\nThe per-item limits keep a four-item plain-text payload under this limit; the byte limit still applies.",
+      "properties": {
+        "attempt_index": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Attempt Index"
+        },
+        "candidate_moves": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+                "type": "string"
+              },
+              "maxItems": 16,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Candidate Moves"
+        },
+        "chapter_key": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chapter Key"
+        },
+        "difficulty": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Difficulty"
+        },
+        "document_key": {
+          "anyOf": [
+            {
+              "maxLength": 256,
+              "pattern": "^[^\\s\\x00-\\x1f\\x7f]{1,256}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Document Key"
+        },
+        "exercise_ids": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+                "type": "string"
+              },
+              "maxItems": 32,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Exercise Ids"
+        },
+        "failure_codes": {
+          "anyOf": [
+            {
+              "items": {
+                "maxLength": 64,
+                "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+                "type": "string"
+              },
+              "maxItems": 16,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Failure Codes"
+        },
+        "final_move": {
+          "anyOf": [
+            {
+              "enum": [
+                "complete_step",
+                "near_transfer"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Final Move"
+        },
+        "hint_level": {
+          "anyOf": [
+            {
+              "maximum": 2147483647,
+              "minimum": -2147483648,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hint Level"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Kind"
+        },
+        "meaning": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Meaning"
+        },
+        "navigation": {
+          "anyOf": [
+            {
+              "enum": [
+                "continue",
+                "next",
+                "return",
+                "new_topic",
+                "none"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Navigation"
+        },
+        "norm_key": {
+          "anyOf": [
+            {
+              "maxLength": 210,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Norm Key"
+        },
+        "notation_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "symbol",
+                "term"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notation Kind"
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Outcome"
+        },
+        "passed": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Passed"
+        },
+        "points": {
+          "anyOf": [
+            {
+              "description": "Zero to four knowledge points; kp_id must be unique across items, even when other fields differ. Empty means off-syllabus. Property uniqueness requires semantic validation; uniqueItems alone only rejects identical objects.",
+              "items": {
+                "$ref": "#/$defs/TurnFocusPoint"
+              },
+              "maxItems": 4,
+              "minItems": 0,
+              "type": "array",
+              "uniqueItems": true
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Points"
+        },
+        "question_id": {
+          "anyOf": [
+            {
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Question Id"
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reason"
+        },
+        "signal_source": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Signal Source"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        },
+        "symbol": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Symbol"
+        },
+        "term_en": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Term En"
+        },
+        "term_zh": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Term Zh"
+        },
+        "validator": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validator"
+        }
+      },
+      "propertyNames": {
+        "not": {
+          "pattern": "^(content|reply|assistant|answer|answers|accepted_answers|explanation|expected_answer|correct|correct_.*)$"
+        }
+      },
+      "title": "LearningEventPayload",
+      "type": "object"
+    },
+    "TurnFocusPoint": {
+      "additionalProperties": false,
+      "description": "One knowledge point touched this turn. kp_id is one of this turn's snapshot candidates (including the current cursor id when the snapshot was truncated), never a name match. Coverage is judged against the point's learning objective through this turn, not learner mastery. Both summaries are plain single sentences in the learner's language, without Markdown or newlines.",
+      "properties": {
+        "coverage": {
+          "enum": [
+            "partial",
+            "complete"
+          ],
+          "title": "Coverage",
+          "type": "string"
+        },
+        "kp_id": {
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9_:.\\-/]{1,128}$",
+          "title": "Kp Id",
+          "type": "string"
+        },
+        "learner_said": {
+          "description": "What the learner said: one plain sentence in the learner's language.",
+          "maxLength": 120,
+          "minLength": 1,
+          "not": {
+            "pattern": "[\\r\\n\\u0085\\u2028\\u2029]"
+          },
+          "title": "Learner Said",
+          "type": "string"
+        },
+        "relation": {
+          "enum": [
+            "teach",
+            "qa"
+          ],
+          "title": "Relation",
+          "type": "string"
+        },
+        "taught": {
+          "description": "What was taught: one plain sentence in the learner's language.",
+          "maxLength": 200,
+          "minLength": 1,
+          "not": {
+            "pattern": "[\\r\\n\\u0085\\u2028\\u2029]"
+          },
+          "title": "Taught",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kp_id",
+        "relation",
+        "coverage",
+        "learner_said",
+        "taught"
+      ],
+      "title": "TurnFocusPoint",
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:tm.learning_event.v3",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "learning_event data",
+  "x-roles": {
+    "event": "LearningEvent"
+  }
+}

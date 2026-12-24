@@ -1,0 +1,15 @@
+{
+  "course_id": "crs-tm-service-math",
+  "created_at": 1800000000.5,
+  "event_type": "turn_focus",
+  "kp_id": null,
+  "move_vocab_version": "d44.v2",
+  "payload": {
+    "navigation": "none",
+    "points": []
+  },
+  "schema": "tm.learning_event.v3",
+  "seq": 2,
+  "session_id": "session-1",
+  "turn_id": "turn-1"
+}

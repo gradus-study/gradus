@@ -1,0 +1,19 @@
+{
+  "notes": [],
+  "outcome": "weak",
+  "reason_code": "low_match",
+  "schema_version": "dt.retrieval_search.v5",
+  "sources": [
+    {
+      "chunk_id": "SYNTH-chunk-1",
+      "document_key": "SYNTH-calculus",
+      "library_ref": "SYNTH-textbooks",
+      "material_role": "none",
+      "page": 12,
+      "page_index": 11,
+      "score": 0.2,
+      "source_identity": "public_reference",
+      "text": "SYNTH: continuity on the closed interval is a theorem hypothesis."
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "unsupported_schema_version",
+    "message": "schema_version 'dt.retrieval_search.v1' is not supported; this endpoint serves dt.retrieval_search.v5"
+  }
+}

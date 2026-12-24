@@ -1,0 +1,101 @@
+{
+  "books": {
+    "SYNTH-calculus.pdf": {
+      "bibliography": {
+        "authors": [
+          {
+            "family": "Example",
+            "given": "A"
+          }
+        ],
+        "doi": "10.5555/synth.example",
+        "edition_num": 2,
+        "isbn": "SYNTH-ISBN",
+        "kind": "book",
+        "language": "en",
+        "publish_place": "SYNTH City",
+        "publisher": "SYNTH Press",
+        "subtitle": "A Synthetic Example",
+        "title": "SYNTH Calculus",
+        "year": 2026
+      },
+      "title": "SYNTH Calculus"
+    }
+  },
+  "materials": [
+    {
+      "content_types": [
+        "定理陈述"
+      ],
+      "kind": "text",
+      "match_strength": {
+        "cross_discipline": false,
+        "description": "Directly states the requested theorem.",
+        "measure": {
+          "basis": "jev",
+          "value": 1.8
+        },
+        "source_discipline": {
+          "main": "math"
+        }
+      },
+      "material_role": "none",
+      "source": {
+        "document_key": "SYNTH-calculus.pdf",
+        "kind": "book",
+        "location": {
+          "chunk_id": "SYNTH-chunk-a",
+          "page": "42",
+          "page_index": 48,
+          "section": "Chapter 3 / 3.2 Mean value theorem",
+          "window_members": [
+            "SYNTH-chunk-b"
+          ]
+        }
+      },
+      "source_identity": "course_material",
+      "text": "SYNTH: continuity on [a,b] is one hypothesis of the mean value theorem."
+    },
+    {
+      "caption": "SYNTH: the tangent has the same slope as the secant.",
+      "figure_title": "Figure 3-2. Secant and tangent",
+      "image_content": {
+        "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/F78AAAAASUVORK5CYII=",
+        "format": "png",
+        "height": 1,
+        "width": 1
+      },
+      "image_reference": "SYNTH-asset-9",
+      "kind": "figure_table",
+      "match_strength": {
+        "cross_discipline": false,
+        "description": "Directly states the requested theorem.",
+        "measure": {
+          "basis": "visual",
+          "value": 0.82
+        },
+        "source_discipline": {
+          "main": "math"
+        }
+      },
+      "material_role": "none",
+      "source": {
+        "document_key": "SYNTH-calculus.pdf",
+        "kind": "book",
+        "location": {
+          "chunk_id": "SYNTH-chunk-a",
+          "page": "42",
+          "page_index": 48,
+          "section": "Chapter 3 / 3.2 Mean value theorem",
+          "window_members": [
+            "SYNTH-chunk-b"
+          ]
+        }
+      },
+      "source_identity": "course_material"
+    }
+  ],
+  "notes": [],
+  "schema_version": "dt.retrieval.v3",
+  "uncovered_content": []
+}

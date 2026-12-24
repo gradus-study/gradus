@@ -1,0 +1,39 @@
+{
+  "grant": "SYNTH-opaque-grant-not-a-real-token",
+  "include_image_content": true,
+  "kb_names": [
+    "SYNTH-textbooks"
+  ],
+  "retrieval_request": {
+    "content_to_explain": "Find an original figure or table illustrating the theorem in these materials.",
+    "criteria": {
+      "anchor_materials": [
+        {
+          "document_key": "SYNTH-calculus.pdf",
+          "location": {
+            "chunk_id": "SYNTH-chunk-a",
+            "page": "42",
+            "page_index": 48,
+            "section": "Chapter 3 / 3.2 Mean value theorem",
+            "window_members": [
+              "SYNTH-chunk-b"
+            ]
+          }
+        }
+      ],
+      "content_types": [
+        "图表/插图"
+      ],
+      "discipline": {
+        "main": "math"
+      },
+      "preferred_books": [
+        "SYNTH-calculus.pdf"
+      ],
+      "restricted_books": []
+    }
+  },
+  "schema_version": "dt.retrieval.v3",
+  "turn_id": "SYNTH-turn",
+  "user_id": "SYNTH-authorized-user"
+}

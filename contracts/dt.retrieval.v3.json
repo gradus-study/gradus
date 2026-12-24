@@ -1,0 +1,309 @@
+{
+  "$defs": {
+    "AnchorMaterial": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "properties": {
+            "location": {"required": ["chunk_id"]}
+          }
+        }
+      ],
+      "description": "Selected text source location used to find nearby figures or tables.",
+      "properties": {
+        "document_key": {"maxLength": 256,"minLength": 1,"pattern": "\\S","type": "string"},
+        "location": {"$ref": "#/$defs/Location"}
+      },
+      "required": [
+        "document_key",
+        "location"
+      ],
+      "type": "object"
+    },
+    "BookRecord": {
+      "additionalProperties": false,
+      "description": "Static display and citation data for one grant-scoped book.",
+      "properties": {
+        "bibliography": {"additionalProperties": true,"description": "Validated against dt.book_bibliography.v1.","type": "object"},
+        "title": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"}
+      },
+      "type": "object"
+    },
+    "BookSource": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "properties": {
+            "location": {"required": ["page"]}
+          },
+          "required": [
+            "location"
+          ]
+        },
+        {
+          "properties": {
+            "location": {"required": ["page_index"]}
+          },
+          "required": [
+            "location"
+          ]
+        }
+      ],
+      "description": "Book source; citation merging uses page, falling back to page_index.",
+      "properties": {
+        "document_key": {"maxLength": 256,"minLength": 1,"pattern": "\\S","type": "string"},
+        "kind": {"const": "book","type": "string"},
+        "location": {"$ref": "#/$defs/Location"}
+      },
+      "required": [
+        "kind",
+        "document_key",
+        "location"
+      ],
+      "type": "object"
+    },
+    "Discipline": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "sub"
+            ]
+          },
+          "then": {
+            "properties": {
+              "main": {"const": "medical"}
+            }
+          }
+        }
+      ],
+      "description": "Requested or material discipline; sub-disciplines are medical only.",
+      "properties": {
+        "main": {"enum": ["math","cs","engineering","physics","chemistry","medical","other"],"type": "string"},
+        "sub": {"enum": ["physiology","molecular","clinical","anatomy","evidence"],"type": "string"}
+      },
+      "required": [
+        "main"
+      ],
+      "type": "object"
+    },
+    "FigureTableMaterial": {
+      "additionalProperties": false,
+      "description": "Figure or table image with opaque display reference and optional writer bytes.",
+      "properties": {
+        "caption": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "figure_title": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "image_content": {"$ref": "#/$defs/ImageContent","description": "Image bytes for writer vision input when requested and available."},
+        "image_reference": {"description": "Opaque asset identifier, not a URL or data URL.","maxLength": 512,"minLength": 1,"pattern": "^(?![Dd][Aa][Tt][Aa]:)(?![Hh][Tt][Tt][Pp][Ss]?://)\\S+$","type": "string"},
+        "kind": {"const": "figure_table","type": "string"},
+        "match_strength": {"$ref": "#/$defs/MatchStrength"},
+        "material_role": {"enum": ["question","answer","question_with_answer","none"],"type": "string"},
+        "source": {"$ref": "#/$defs/BookSource"},
+        "source_identity": {"enum": ["course_material","chat_attachment","public_library"],"type": "string"}
+      },
+      "required": [
+        "kind",
+        "image_reference",
+        "source",
+        "source_identity",
+        "material_role",
+        "match_strength"
+      ],
+      "type": "object"
+    },
+    "ImageContent": {
+      "additionalProperties": false,
+      "description": "Writer image payload with bounded dimensions and decoded bytes.",
+      "properties": {
+        "data_base64": {"description": "Base64 image bytes; decoded size is at most 1048576 bytes.","maxLength": 1398104,"minLength": 4,"pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$","type": "string"},
+        "format": {"enum": ["png","jpeg","webp"],"type": "string"},
+        "height": {"maximum": 1568,"minimum": 1,"type": "integer"},
+        "width": {"maximum": 1568,"minimum": 1,"type": "integer"}
+      },
+      "required": [
+        "format",
+        "data_base64",
+        "width",
+        "height"
+      ],
+      "type": "object"
+    },
+    "Location": {
+      "additionalProperties": false,
+      "description": "Book location; chunk_id must not occur in window_members (checked by the model).",
+      "properties": {
+        "chunk_id": {"maxLength": 256,"minLength": 1,"pattern": "\\S","type": "string"},
+        "page": {"anyOf": [{"minimum": 1,"type": "integer"},{"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"}]},
+        "page_index": {"minimum": 0,"type": "integer"},
+        "section": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "window_members": {"items": {"maxLength": 256,"minLength": 1,"pattern": "\\S","type": "string"},"maxItems": 128,"type": "array"}
+      },
+      "type": "object"
+    },
+    "MatchMeasure": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "basis": {"const": "visual"}
+            },
+            "required": [
+              "basis"
+            ]
+          },
+          "then": {
+            "properties": {
+              "value": {"maximum": 1,"minimum": 0}
+            }
+          }
+        }
+      ],
+      "description": "Numeric match fact with an explicit scale.",
+      "properties": {
+        "basis": {"enum": ["jev","bm25","visual"],"type": "string"},
+        "value": {"type": "number"}
+      },
+      "required": [
+        "basis",
+        "value"
+      ],
+      "type": "object"
+    },
+    "MatchStrength": {
+      "additionalProperties": false,
+      "description": "Material match facts, including discipline relation; no sufficiency verdict.",
+      "properties": {
+        "cross_discipline": {"default": false,"type": "boolean"},
+        "description": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "measure": {"$ref": "#/$defs/MatchMeasure"},
+        "source_discipline": {"$ref": "#/$defs/Discipline"}
+      },
+      "required": [
+        "description",
+        "measure"
+      ],
+      "type": "object"
+    },
+    "RequestCriteria": {
+      "additionalProperties": false,
+      "description": "Request conditions; book keys resolve only inside the authorized KB set.",
+      "properties": {
+        "anchor_materials": {"description": "Optional text locations around which to retrieve figures or tables.","items": {"$ref": "#/$defs/AnchorMaterial"},"maxItems": 16,"type": "array"},
+        "content_types": {"description": "IntentTable labels; 图表/插图 requests figure/table materials.","items": {"enum": ["定义","定理陈述","证明","例题","应用","习题","图表/插图","其他"],"type": "string"},"type": "array"},
+        "discipline": {"$ref": "#/$defs/Discipline"},
+        "preferred_books": {"description": "Grant-scoped document keys used as ranking weights only.","items": {"maxLength": 256,"minLength": 1,"pattern": "\\S","type": "string"},"maxItems": 50,"type": "array"},
+        "restricted_books": {"description": "Grant-scoped document-key allow-list; empty means unrestricted.","items": {"maxLength": 256,"minLength": 1,"pattern": "\\S","type": "string"},"maxItems": 50,"type": "array"}
+      },
+      "type": "object"
+    },
+    "RetrievalNeed": {
+      "additionalProperties": false,
+      "description": "Self-contained retrieval request.",
+      "properties": {
+        "content_to_explain": {"description": "Natural-language content to explain, not search keywords.","maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "criteria": {"$ref": "#/$defs/RequestCriteria"}
+      },
+      "required": [
+        "content_to_explain",
+        "criteria"
+      ],
+      "type": "object"
+    },
+    "RetrievalV3Request": {
+      "additionalProperties": false,
+      "description": "Draft request envelope; KB names must already be authorized by grant.",
+      "properties": {
+        "grant": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "include_image_content": {"default": false,"description": "Include bounded image bytes for writer vision input.","type": "boolean"},
+        "kb_names": {"description": "Knowledge bases authorized by grant; book keys never add a KB.","items": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},"type": "array"},
+        "retrieval_request": {"$ref": "#/$defs/RetrievalNeed"},
+        "schema_version": {"const": "dt.retrieval.v3","type": "string"},
+        "turn_id": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "user_id": {"description": "Authorization only; not retrieval or ranking input.","maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"}
+      },
+      "required": [
+        "schema_version",
+        "grant",
+        "turn_id",
+        "user_id",
+        "kb_names",
+        "retrieval_request"
+      ],
+      "type": "object"
+    },
+    "RetrievalV3Response": {
+      "additionalProperties": false,
+      "description": "Materials, static book records and factual evidence notes.",
+      "properties": {
+        "books": {"additionalProperties": false,"description": "One static book record per document key used by returned materials.","patternProperties": {"\\S": {"$ref": "#/$defs/BookRecord"}},"propertyNames": {"maxLength": 256,"minLength": 1},"type": "object"},
+        "materials": {"items": {"discriminator": {"mapping": {"figure_table": "#/$defs/FigureTableMaterial","text": "#/$defs/TextMaterial"},"propertyName": "kind"},"oneOf": [{"$ref": "#/$defs/TextMaterial"},{"$ref": "#/$defs/FigureTableMaterial"}]},"type": "array"},
+        "notes": {"description": "Factual evidence limitations only; never a sufficiency verdict.","items": {"maxLength": 1000,"minLength": 1,"pattern": "\\S","type": "string"},"maxItems": 32,"type": "array"},
+        "schema_version": {"const": "dt.retrieval.v3","type": "string"},
+        "uncovered_content": {"description": "Requested aspects or content types for which no material was returned.","items": {"$ref": "#/$defs/UncoveredContent"},"maxItems": 32,"type": "array"}
+      },
+      "required": [
+        "schema_version",
+        "books",
+        "materials"
+      ],
+      "type": "object"
+    },
+    "TextMaterial": {
+      "additionalProperties": false,
+      "description": "Retrieved text and its source.",
+      "properties": {
+        "content_types": {"items": {"enum": ["定义","定理陈述","证明","例题","应用","习题","图表/插图","其他"],"type": "string"},"type": "array"},
+        "kind": {"const": "text","type": "string"},
+        "match_strength": {"$ref": "#/$defs/MatchStrength"},
+        "material_role": {"enum": ["question","answer","question_with_answer","none"],"type": "string"},
+        "source": {"discriminator": {"mapping": {"book": "#/$defs/BookSource","web": "#/$defs/WebSource"},"propertyName": "kind"},"oneOf": [{"$ref": "#/$defs/BookSource"},{"$ref": "#/$defs/WebSource"}]},
+        "source_identity": {"enum": ["course_material","chat_attachment","public_library"],"type": "string"},
+        "text": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"}
+      },
+      "required": [
+        "kind",
+        "text",
+        "source",
+        "source_identity",
+        "material_role",
+        "content_types",
+        "match_strength"
+      ],
+      "type": "object"
+    },
+    "UncoveredContent": {
+      "additionalProperties": false,
+      "description": "Requested aspect or content type for which no material was returned.",
+      "properties": {
+        "content": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "content_types": {"items": {"enum": ["定义","定理陈述","证明","例题","应用","习题","图表/插图","其他"],"type": "string"},"type": "array"}
+      },
+      "required": [
+        "content"
+      ],
+      "type": "object"
+    },
+    "WebSource": {
+      "additionalProperties": false,
+      "description": "Web page source.",
+      "properties": {
+        "kind": {"const": "web","type": "string"},
+        "title": {"maxLength": 4096,"minLength": 1,"pattern": "\\S","type": "string"},
+        "url": {"pattern": "^https?://[^/@\\s?#]+(?:[/?#][^\\s]*)?$","type": "string"}
+      },
+      "required": [
+        "kind",
+        "url"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "urn:gradus:contract:dt.retrieval.v3",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "x-roles": {
+    "request": "RetrievalV3Request",
+    "response": "RetrievalV3Response"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "current": {
+    "explanation_state": "not_started",
+    "kp_id": "SYNTH-kp-1",
+    "learning_objective": "List the outcomes of a finite random experiment.",
+    "mastery": {
+      "level": null,
+      "status": "untested"
+    },
+    "name": "Sample space",
+    "recent_turns": []
+  },
+  "last_attempt": null,
+  "module_id": "SYNTH-module-1",
+  "module_title": "Finite probability",
+  "notation": [],
+  "open_question": null,
+  "path_id": "SYNTH-path",
+  "path_revision": 7,
+  "prerequisites": [],
+  "previous": null,
+  "review_due": [],
+  "schema": "deeptutor.mastery_snapshot.v3",
+  "status": "ready"
+}
