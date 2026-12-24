@@ -63,7 +63,18 @@ uv run docs/site/build.py
 
 每个 PR 都会生成一遍，不管改了代码、接口还是文档，因为只改代码也会让领域图过时。
 
-自动检查读不到文字识别和可视化的仓库，所以带着 `--allow-missing` 运行：本仓的接口、路径、代码名、词表和链接照常全查；关于那两个仓库的不查，发布网站前在本机完整生成一次就能查到。两个仓库公开后，在检查里把它们取到 `repos/` 下，再去掉这个参数。
+检查时会把文字识别和可视化的 `main` 取到 `repos/` 下，一起查。那两个仓库改了路径或接口，这里也会失败，改 `contexts.yml` 或对应的页面。
+
+## 发布
+
+网站放在 Cloudflare Workers，`main` 更新后自动重新生成。设置里填：
+
+| 项 | 内容 |
+|---|---|
+| 构建命令 | `pip install -r docs/site/requirements.txt && git clone --depth 1 https://github.com/gradus-study/gradus-ocr.git repos/gradus-ocr && git clone --depth 1 https://github.com/gradus-study/gradus-viz.git repos/gradus-viz && python3 docs/site/build.py --workspace .` |
+| 部署命令 | `npx wrangler deploy --assets=docs/site/dist --name=gradus --compatibility-date=2026-12-24` |
+
+兼容日期只是固定 Workers 的运行规则，不用更新。
 
 ## 什么不会发布
 
