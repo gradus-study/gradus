@@ -67,7 +67,7 @@ uv run docs/site/build.py
 
 ## 发布
 
-网站放在 Cloudflare Workers，`main` 更新后自动重新生成。设置里填：
+网站放在 Cloudflare Workers，本仓的 `main` 更新后自动重新生成。另两个仓库更新不会触发。设置里填：
 
 | 项 | 内容 |
 |---|---|

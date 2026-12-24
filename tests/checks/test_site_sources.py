@@ -44,7 +44,7 @@ def _domain(**changes):
 
 @pytest.fixture
 def workspace(tmp_path):
-    """Only this repository, as on the CI runner: there is no repos/ directory."""
+    """Only this repository: there is no repos/ directory."""
     (tmp_path / "contracts").mkdir()
     for name in ("dt.search.v2", "dt.page.v1"):
         (tmp_path / f"contracts/{name}.json").write_text("{}", encoding="utf-8")

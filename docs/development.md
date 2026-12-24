@@ -99,7 +99,7 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 | 界面 | 在 `web/` 下 `npm run check:fast`；`npm run check` 另外构建并检查页面体积 |
 | 讲解 | 见 [tutor/README.md](../tutor/README.md#测试) |
 | 模块清单或依赖 | `python scripts/sync_module_requirements.py`，见 [modules](../deeptutor/modules/README.md) |
-| 文档 | `python scripts/checks/rules.py`、`python docs/site/build.py --workspace . --allow-missing` |
+| 文档 | `python scripts/checks/rules.py`、`python docs/site/build.py --workspace . --allow-missing`。CI 会连另两个仓库一起查，本机要查全，把它们克隆到 `repos/`，再去掉这个参数 |
 | CI 怎么分片 | `python scripts/checks/shards.py backend --total 4`、`python scripts/checks/shards.py web --total 2`，只核对每个测试恰好跑一次 |
 
 - 有的测试需要 Redis 或系统程序，没有就跳过。报告结果时写明跳过了什么。
