@@ -72,7 +72,7 @@ uv run docs/site/build.py
 | 项 | 内容 |
 |---|---|
 | 构建命令 | `pip install -r docs/site/requirements.txt && git clone --depth 1 https://github.com/gradus-study/gradus-ocr.git repos/gradus-ocr && git clone --depth 1 https://github.com/gradus-study/gradus-viz.git repos/gradus-viz && python3 docs/site/build.py --workspace .` |
-| 部署命令 | `npx wrangler deploy --assets=docs/site/dist --name=gradus --compatibility-date=2026-12-24` |
+| 部署命令 | `npx wrangler deploy --assets=docs/site/dist --name=gradus-dev-doc --compatibility-date=2026-12-24` |
 
 兼容日期只是固定 Workers 的运行规则，不用更新。
 
