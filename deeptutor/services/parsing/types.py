@@ -1,8 +1,9 @@
+# Modified by the Gradus project, 2026.
 """Canonical, engine-agnostic document-parse result (the bridge IR).
 
 The parse layer sits between *input material* and its consumers (question
-extraction, RAG indexing, future LightRAG). Every engine — MinerU, Docling,
-markitdown — produces the same :class:`ParsedDocument` so consumers never branch
+extraction and RAG indexing). Every engine produces the same
+:class:`ParsedDocument` so consumers never branch
 on which engine ran.
 """
 
@@ -16,8 +17,7 @@ from typing import Any, Optional
 class ParserError(RuntimeError):
     """Raised when a parse fails or is gated (engine missing, models not ready,
     misconfiguration). Carries a user-facing message; the capability/stream
-    layers surface it as a stream error. Engine-specific errors (e.g.
-    ``MinerUError``) subclass this so callers can catch a single type."""
+    layers surface it as a stream error."""
 
 
 @dataclass(frozen=True)
@@ -25,10 +25,8 @@ class ParsedDocument:
     """The bridge IR.
 
     ``markdown`` is always present — the lowest common denominator every engine
-    produces (MinerU writes ``.md``, Docling exports markdown, markitdown and
-    text-only produce markdown/plain text). ``blocks`` is the richer MinerU
-    ``content_list``-shaped structure: native for MinerU, mapped for Docling,
-    ``None`` for text-only/markitdown. Consumers that only need text read
+    produces. ``blocks`` carries imported structured OCR content and is
+    ``None`` for text-only. Consumers that only need text read
     ``markdown``; consumers wanting multimodal structure prefer ``blocks`` and
     fall back to chunking ``markdown`` when it is absent.
     """

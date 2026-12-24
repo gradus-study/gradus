@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 RAG Pipeline Integration Tests
 ==============================
@@ -8,14 +9,14 @@ Tests the full workflow: initialize -> search -> delete
 
 Usage:
     # Test specific pipeline
-    python tests/services/rag/test_pipeline_integration.py --pipeline llamaindex
+    python tests/services/rag/test_pipeline_integration.py --pipeline cheap_first
 
     # Test all pipelines
     python tests/services/rag/test_pipeline_integration.py --pipeline all
 
     # Using pytest
     RAG_INTEGRATION_TESTS=1 pytest tests/services/rag/test_pipeline_integration.py \
-        -v -m integration --pipeline llamaindex
+        -v -m integration --pipeline cheap_first
 """
 
 import argparse
@@ -166,7 +167,7 @@ class PipelineIntegrationTest:
                 result = await self.service.search(
                     query=query,
                     kb_name=self.kb_name,
-                    mode="naive" if self.pipeline_name in ["llamaindex"] else "hybrid",
+                    mode="hybrid",
                 )
 
                 # Check result structure
@@ -370,8 +371,8 @@ async def main():
         "--pipeline",
         "-p",
         type=str,
-        default="llamaindex",
-        help="Pipeline to test (or 'all' for all pipelines). Default: llamaindex",
+        default="cheap_first",
+        help="Pipeline to test (or 'all' for all pipelines). Default: cheap_first",
     )
     parser.add_argument("--list", "-l", action="store_true", help="List available pipelines")
 

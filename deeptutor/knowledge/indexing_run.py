@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Durable per-KB indexing state and ownership at reliable boundaries (#1612).
 
 Parsing caches remain the reusable work store. This journal records what was
@@ -8,6 +9,7 @@ queue or a second parsing cache.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from hashlib import sha256
 import json
 import os
@@ -23,6 +25,7 @@ try:
 except ImportError:  # CLI-only installs need no process-monitor dependency.
     psutil = None
 
+from deeptutor.knowledge.library_work import LibraryDeletedError
 from deeptutor.services.file_io import atomic_write_json, read_text
 from deeptutor.services.parsing.progress import (
     _CURRENT,
@@ -42,9 +45,12 @@ from deeptutor.services.parsing.progress import (
 
 _TERMINAL = {"completed", "partial", "failed", "cancelled", "interrupted"}
 _RECOVERY_DESCRIPTION = (
-    "Retry reuses validated parser outputs and resumable LlamaIndex document "
-    "checkpoints. Uncheckpointed chunking and embedding work restarts."
+    "Retry reuses validated parser outputs. Uncheckpointed indexing work restarts."
 )
+
+
+#: A waiting run looks this often whether the library is free.
+_WAIT_STEP_S = 0.5
 
 
 class IndexingBusyError(RuntimeError):
@@ -135,20 +141,25 @@ class IndexingRun:
     def __init__(
         self,
         kb_dir: Path,
-        sources: list[str],
+        sources: list[str] | Callable[[], list[str]],
         *,
         task_id: str = "",
         action: str = "rebuild",
         provider: str = "",
         reporter=None,
+        wait: bool = False,
     ):
         self.kb_dir = Path(kb_dir)
         self.path = self.kb_dir / ".indexing-run.json"
         self.task_id = task_id or f"index_{uuid4().hex}"
         self.action = action
         self.provider = provider
+        #: A callable lists them once the library is free: files may arrive while this waits.
         self.sources = sources
         self.reporter = reporter
+        #: Wait for the task that indexes this library now, instead of refusing.
+        self.wait = wait
+        self._waited = False
         self._mutex = threading.RLock()
         self.active = False
         self.data: dict[str, Any] = {}
@@ -161,15 +172,24 @@ class IndexingRun:
         return self._start()
 
     async def __aenter__(self):
-        future = asyncio.create_task(asyncio.to_thread(self._start, False))
-        try:
-            await asyncio.shield(future)
-        except asyncio.CancelledError:
-            await future
-            self.finish("cancelled")
-            self.active = False
-            self._release()
-            raise
+        while True:
+            future = asyncio.create_task(asyncio.to_thread(self._start, False))
+            try:
+                await asyncio.shield(future)
+                break
+            except IndexingBusyError:
+                if not self.wait:
+                    raise
+            except asyncio.CancelledError:
+                try:
+                    await future
+                except IndexingBusyError:
+                    raise asyncio.CancelledError from None
+                self.finish("cancelled")
+                self.active = False
+                self._release()
+                raise
+            await asyncio.sleep(_WAIT_STEP_S)
         self._token = _CURRENT.set(self)
         return self
 
@@ -177,8 +197,15 @@ class IndexingRun:
         self.__exit__(kind, exc, traceback)
 
     def _start(self, bind_context=True):
-        self.kb_dir.mkdir(parents=True, exist_ok=True)
-        self._lock = (self.kb_dir / ".indexing.lock").open("a+b")
+        lock_file = self.kb_dir / ".indexing.lock"
+        if not self.wait or (self.action != "upload" and not self._waited):
+            self.kb_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            # Nothing but deleting the library removes the file, so a later look never creates it.
+            self._lock = lock_file.open("r+b" if self._waited else "a+b")
+        except FileNotFoundError as exc:
+            raise LibraryDeletedError(f"The library {self.kb_dir.name} was deleted.") from exc
+        self._waited = True
         try:
             if sys.platform == "win32":
                 import msvcrt
@@ -199,6 +226,10 @@ class IndexingRun:
                 "An indexing worker still owns this knowledge base. Wait for it to settle before retrying."
             ) from exc
         try:
+            if self.wait and not lock_file.exists():
+                raise LibraryDeletedError(f"The library {self.kb_dir.name} was deleted.")
+            if callable(self.sources):
+                self.sources = self.sources()
             previous = visible_run(self.kb_dir)
             now = time.time()
             self.data = {

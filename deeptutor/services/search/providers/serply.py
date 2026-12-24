@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Serply search provider.
 
 API: https://serply.io
@@ -21,7 +22,9 @@ from urllib.parse import urlencode
 
 import requests
 
-from ..base import BaseSearchProvider
+from deeptutor.gradus_version import USER_AGENT
+
+from ..base import BaseSearchProvider, ProviderHTTPError
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -73,7 +76,7 @@ class SerplyProvider(BaseSearchProvider):
         headers = {
             "X-Api-Key": self.api_key,
             "Accept": "application/json",
-            "User-Agent": "deeptutor",
+            "User-Agent": USER_AGENT,
         }
         request_kwargs: dict[str, Any] = {"headers": headers}
         if self.proxy:
@@ -81,7 +84,9 @@ class SerplyProvider(BaseSearchProvider):
         encoded_query = urlencode({"q": query, "num": num})
         resp = requests.get(f"{root}/{path}/{encoded_query}", timeout=timeout, **request_kwargs)
         if resp.status_code != 200:
-            raise Exception(f"Serply API error: {resp.status_code} - {resp.text}")
+            raise ProviderHTTPError(
+                f"Serply API error: {resp.status_code} - {resp.text}", resp.status_code
+            )
         payload = resp.json()
         rows = _result_rows(mode, payload)[:num]
 

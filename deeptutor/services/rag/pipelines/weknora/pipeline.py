@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Retrieval-only RAG pipeline backed by an external WeKnora knowledge base."""
 
 from __future__ import annotations
@@ -6,6 +7,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from deeptutor.runtime.home import get_runtime_data_root
+from deeptutor.services.rag.linked_kb import is_administrator_store
 from deeptutor.services.rag.provider_binding import load_kb_config_entry
 
 from .config import WeKnoraNotConfiguredError, config_from_entry
@@ -26,7 +28,7 @@ class WeKnoraPipeline:
             return self._client_factory(config)
         from .client import WeKnoraClient
 
-        return WeKnoraClient(config)
+        return WeKnoraClient(config, public_only=not is_administrator_store(self.kb_base_dir))
 
     async def search(self, query: str, kb_name: str, **kwargs) -> Dict[str, Any]:
         try:
@@ -40,10 +42,22 @@ class WeKnoraPipeline:
             logger.error("WeKnora search failed for '%s': %s", kb_name, exc)
             return self._error_result(query, exc, error_type="retrieval_error")
 
+        # A chat turn passes a per-call counter so this call renders 1..k
+        # locally; the turn ledger rewrites them to global numbers in collect
+        # order. Without a numberer the text stays exactly as before.
+        citation_numberer = kwargs.get("citation_numberer")
+        blocks: list[str] = []
+        for chunk in chunks:
+            text = str(chunk.get("content") or "")
+            if citation_numberer is not None:
+                chunk["n"] = citation_numberer()
+                text = f"[{chunk['n']}] {text}"
+            blocks.append(text)
+        content = "\n\n---\n\n".join(blocks)
         return {
             "query": query,
-            "answer": "\n\n---\n\n".join(str(item.get("content") or "") for item in chunks),
-            "content": "\n\n---\n\n".join(str(item.get("content") or "") for item in chunks),
+            "answer": content,
+            "content": content,
             "sources": chunks,
             "provider": PROVIDER,
         }

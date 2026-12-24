@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for FileTypeRouter classification and helper methods."""
 
 from __future__ import annotations
@@ -32,16 +33,17 @@ class TestExtensionClassification:
             ("book.epub", DocumentType.EPUB),
             ("BOOK.EPUB", DocumentType.EPUB),
             ("photo.png", DocumentType.IMAGE),
-            ("letter.eml", DocumentType.DOCUMENT),
-            ("slides.odp", DocumentType.DOCUMENT),
-            ("recording.mp3", DocumentType.DOCUMENT),
-            ("bundle.tar.gz", DocumentType.DOCUMENT),
-            ("document.dclg.xml", DocumentType.DOCUMENT),
-            ("notebook.ipynb", DocumentType.DOCUMENT),
-            ("comic.cbz", DocumentType.DOCUMENT),
-            ("presentation.key", DocumentType.DOCUMENT),
-            ("diagram.vsdx", DocumentType.DOCUMENT),
-            ("database.sqlite3", DocumentType.DOCUMENT),
+            ("letter.eml", DocumentType.UNKNOWN),
+            ("slides.odp", DocumentType.UNKNOWN),
+            ("recording.mp3", DocumentType.UNKNOWN),
+            ("bundle.tar.gz", DocumentType.UNKNOWN),
+            ("document.dclg.xml", DocumentType.TEXT),
+            ("notebook.ipynb", DocumentType.UNKNOWN),
+            # No reader for .cbz/.mobi/.oxps is installed.
+            ("comic.cbz", DocumentType.UNKNOWN),
+            ("presentation.key", DocumentType.UNKNOWN),
+            ("diagram.vsdx", DocumentType.UNKNOWN),
+            ("database.sqlite3", DocumentType.UNKNOWN),
         ],
     )
     def test_known_extensions(self, filename: str, expected: DocumentType) -> None:
@@ -116,16 +118,16 @@ class TestSupportedExtensionsAndGlobs:
         assert ".txt" in exts
         assert ".epub" in exts
         assert ".png" in exts
-        assert ".pages" in exts
-        assert ".mp4" in exts
-        assert ".dclg.xml" in exts
-        assert ".tar.gz" in exts
-        # Formats contributed by MarkItDown, PyMuPDF4LLM, LiteParse and Tika.
-        assert ".ipynb" in exts
-        assert ".cbz" in exts
-        assert ".key" in exts
-        assert ".vsdx" in exts
-        assert ".sqlite3" in exts
+        assert ".pages" not in exts
+        assert ".mp4" not in exts
+        assert ".dclg.xml" not in exts
+        assert ".tar.gz" not in exts
+        # Retired adapters no longer contribute format declarations.
+        assert ".ipynb" not in exts
+        assert ".cbz" not in exts and ".mobi" not in exts
+        assert ".key" not in exts
+        assert ".vsdx" not in exts
+        assert ".sqlite3" not in exts
 
     def test_glob_patterns_match_supported_extensions(self) -> None:
         exts = FileTypeRouter.get_supported_extensions()
@@ -135,6 +137,8 @@ class TestSupportedExtensionsAndGlobs:
         assert patterns == sorted(patterns)
 
     def test_collect_supported_files_is_case_insensitive(self, tmp_path: Path) -> None:
+        tmp_path = tmp_path / "inputs"
+        tmp_path.mkdir()
         lower = tmp_path / "notes.md"
         lower.write_text("notes", encoding="utf-8")
         upper = tmp_path / "REPORT.PDF"
@@ -186,14 +190,14 @@ class TestQuickHelpers:
     def test_needs_parser_false_for_text(self) -> None:
         assert FileTypeRouter.needs_parser("notes.md") is False
 
-    def test_needs_parser_for_current_optional_engine_formats(self) -> None:
-        assert FileTypeRouter.needs_parser("mail.eml") is True
-        assert FileTypeRouter.needs_parser("movie.mp4") is True
-        assert FileTypeRouter.needs_parser("pages.pages") is True
-        assert FileTypeRouter.needs_parser("archive.tar.gz") is True
-        assert FileTypeRouter.needs_parser("notebook.ipynb") is True
-        assert FileTypeRouter.needs_parser("comic.cbz") is True
-        assert FileTypeRouter.needs_parser("diagram.vsdx") is True
+    def test_retired_formats_do_not_require_a_parser(self) -> None:
+        assert FileTypeRouter.needs_parser("mail.eml") is False
+        assert FileTypeRouter.needs_parser("movie.mp4") is False
+        assert FileTypeRouter.needs_parser("pages.pages") is False
+        assert FileTypeRouter.needs_parser("archive.tar.gz") is False
+        assert FileTypeRouter.needs_parser("notebook.ipynb") is False
+        assert FileTypeRouter.needs_parser("comic.cbz") is False
+        assert FileTypeRouter.needs_parser("diagram.vsdx") is False
 
     def test_is_text_readable_for_text(self) -> None:
         assert FileTypeRouter.is_text_readable("readme.md") is True

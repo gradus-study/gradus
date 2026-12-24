@@ -1,9 +1,9 @@
+# Modified by the Gradus project, 2026.
 """Unified RAG service entry point."""
 
 from __future__ import annotations
 
-import contextlib
-import importlib
+import asyncio
 import logging
 import os
 from pathlib import Path
@@ -66,6 +66,7 @@ class RAGService:
 
     @with_kb_embedding
     async def initialize(self, kb_name: str, file_paths: List[str], **kwargs) -> bool:
+        """Build the index anew. ``list_files`` replaces ``file_paths`` once the library is free."""
         return await self._index(kb_name, file_paths, "initialize", kwargs)
 
     @with_kb_embedding
@@ -75,7 +76,7 @@ class RAGService:
     async def _index(self, kb_name, file_paths, method, kwargs):
         from deeptutor.knowledge.indexing_run import IndexingRun, current_run
 
-        from .index_probe import latest_ready_provider_version
+        from .index_probe import latest_ready_provider_version, require_index_for_adding
         from .kb_paths import resolve_kb_dir
 
         provider = self._resolve_provider(kb_name)
@@ -84,13 +85,18 @@ class RAGService:
         if current_run() is not None:
             return await operation(kb_name=kb_name, file_paths=file_paths, **kwargs)
         task_id = kwargs.pop("task_id", "")
+        list_files = kwargs.pop("list_files", None)
         async with IndexingRun(
             resolve_kb_dir(self.kb_base_dir, kb_name),
-            file_paths,
+            list_files or file_paths,
             task_id=task_id,
             action="upload" if method == "add_documents" else "rebuild",
             provider=provider,
+            wait=True,
         ) as run:
+            if method == "add_documents":
+                await asyncio.to_thread(require_index_for_adding, run.kb_dir, provider)
+            file_paths = run.sources
             receipt_callback = kwargs.get("indexed_file_callback")
 
             def indexed(paths):
@@ -132,22 +138,16 @@ class RAGService:
         rewrite: bool | None = None,
         **kwargs,
     ) -> Dict[str, Any]:
+        # Only the tm-service adapter may see ``retrieval.trace``.
+        keep_retrieval_trace = kwargs.pop("keep_retrieval_trace", False) is True
         provider = self._resolve_provider(kb_name)
-        from .factory import PAGEINDEX_OSS_PROVIDER, PAGEINDEX_PROVIDER
+        from .factory import (
+            CHEAP_FIRST_PROVIDER,
+            TM_FTS_PROVIDER,
+        )
 
-        if provider in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}:
-            message = (
-                "PageIndex uses Reasoning as Retrieval. Read this knowledge base with "
-                "its PageIndex tools inside an agent loop instead of RAGService.search()."
-            )
-            return {
-                "query": query,
-                "answer": message,
-                "content": "",
-                "sources": [],
-                "provider": provider,
-                "error_type": "reasoning_as_retrieval_required",
-            }
+        if provider in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}:
+            rewrite = False
 
         # Query rewrite layer (fail-open). ``maybe_rewrite`` reads runtime
         # settings when ``rewrite`` is None, honors an explicit True/False
@@ -168,86 +168,75 @@ class RAGService:
                 },
             )
 
-        with self._capture_raw_logs(event_sink):
+        await self._emit_tool_event(
+            event_sink,
+            "status",
+            f"Query: {query}",
+            {"query": query, "kb_name": kb_name, "trace_layer": "summary"},
+        )
+
+        self.logger.info(f"Searching KB '{kb_name}' with query: {query[:50]}...")
+        pipeline = self._get_pipeline(provider)
+
+        await self._emit_tool_event(
+            event_sink,
+            "status",
+            f"Retrieving from knowledge base '{kb_name}'...",
+            {"provider": provider, "trace_layer": "summary"},
+        )
+
+        result = await pipeline.search(query=effective_query, kb_name=kb_name, **kwargs)
+        if not keep_retrieval_trace:
+            self._strip_retrieval_trace(result)
+
+        if "query" not in result:
+            result["query"] = query
+        if "answer" not in result and "content" in result:
+            result["answer"] = result["content"]
+        if "content" not in result and "answer" in result:
+            result["content"] = result["answer"]
+        # The service is authoritative about which engine ran (resolved from
+        # the KB's binding), so it overwrites whatever the pipeline reports.
+        result["provider"] = provider
+        if rewrite_outcome is not None:
+            result["query_rewrite"] = rewrite_outcome.to_dict()
+
+        if result.get("error_type") or result.get("needs_reindex"):
             await self._emit_tool_event(
                 event_sink,
                 "status",
-                f"Query: {query}",
-                {"query": query, "kb_name": kb_name, "trace_layer": "summary"},
-            )
-
-            self.logger.info(f"Searching KB '{kb_name}' with query: {query[:50]}...")
-            pipeline = self._get_pipeline(provider)
-
-            await self._emit_tool_event(
-                event_sink,
-                "status",
-                f"Retrieving from knowledge base '{kb_name}'...",
-                {"provider": provider, "trace_layer": "summary"},
-            )
-
-            result = await pipeline.search(query=effective_query, kb_name=kb_name, **kwargs)
-
-            if "query" not in result:
-                result["query"] = query
-            if "answer" not in result and "content" in result:
-                result["answer"] = result["content"]
-            if "content" not in result and "answer" in result:
-                result["content"] = result["answer"]
-            # The service is authoritative about which engine ran (resolved from
-            # the KB's binding), so it overwrites whatever the pipeline reports.
-            result["provider"] = provider
-            if rewrite_outcome is not None:
-                result["query_rewrite"] = rewrite_outcome.to_dict()
-
-            if result.get("error_type") or result.get("needs_reindex"):
-                await self._emit_tool_event(
-                    event_sink,
-                    "status",
-                    result.get("answer") or result.get("content") or "RAG search failed.",
-                    {
-                        "provider": provider,
-                        "kb_name": kb_name,
-                        "trace_layer": "summary",
-                        "call_state": "error",
-                        "error_type": result.get("error_type"),
-                        "needs_reindex": bool(result.get("needs_reindex")),
-                    },
-                )
-                return result
-
-            answer = result.get("answer") or result.get("content") or ""
-            await self._emit_tool_event(
-                event_sink,
-                "status",
-                f"Retrieved {len(answer)} characters of grounded context.",
+                result.get("answer") or result.get("content") or "RAG search failed.",
                 {
                     "provider": provider,
                     "kb_name": kb_name,
                     "trace_layer": "summary",
+                    "call_state": "error",
+                    "error_type": result.get("error_type"),
+                    "needs_reindex": bool(result.get("needs_reindex")),
                 },
             )
-
-            # L1 memory trace — best-effort, never blocks the search path.
-            try:
-                from deeptutor.services.memory import get_memory_store
-                from deeptutor.services.memory.trace import TraceEvent
-
-                await get_memory_store().emit(
-                    TraceEvent.new(
-                        "kb",
-                        "query",
-                        {
-                            "query": query,
-                            "kb_name": kb_name,
-                            "answer_chars": len(answer),
-                        },
-                    )
-                )
-            except Exception:
-                pass
-
             return result
+
+        answer = result.get("answer") or result.get("content") or ""
+        await self._emit_tool_event(
+            event_sink,
+            "status",
+            f"Retrieved {len(answer)} characters of grounded context.",
+            {
+                "provider": provider,
+                "kb_name": kb_name,
+                "trace_layer": "summary",
+            },
+        )
+
+        return result
+
+    @staticmethod
+    def _strip_retrieval_trace(result: Any) -> None:
+        """Drop the cheap_first diagnostic trace so it never reaches app callers."""
+        retrieval = result.get("retrieval") if isinstance(result, dict) else None
+        if isinstance(retrieval, dict):
+            retrieval.pop("trace", None)
 
     async def _emit_tool_event(
         self,
@@ -259,78 +248,6 @@ class RAGService:
         if event_sink is None:
             return
         await event_sink(event_type, message, metadata or {})
-
-    def _capture_raw_logs(self, event_sink):
-        if event_sink is None:
-            return contextlib.nullcontext()
-
-        from deeptutor.logging import ProcessLogEvent, capture_process_logs
-        from deeptutor.logging.process_stream import ProcessLogHandler
-
-        def should_skip_noisy_retrieve_log(event: ProcessLogEvent) -> bool:
-            if event.level != "INFO":
-                return False
-            message = event.message.strip()
-            logger_name = event.logger
-            if logger_name == "nano-vectordb" and (
-                message.startswith("Load ") or message.startswith("Init ")
-            ):
-                return True
-            if (
-                logger_name.startswith("deeptutor.services.embedding.")
-                and (
-                    message.startswith("Successfully generated ")
-                    or message.startswith("Generated ")
-                )
-                and "embedding" in message.lower()
-            ):
-                return True
-            return False
-
-        def emit(event):
-            if should_skip_noisy_retrieve_log(event):
-                return None
-            return self._emit_tool_event(
-                event_sink,
-                "raw_log",
-                event.message,
-                {
-                    "level": event.level,
-                    "logger": event.logger,
-                    "timestamp": event.timestamp,
-                    "trace_layer": "raw",
-                    **event.context,
-                },
-            )
-
-        @contextlib.contextmanager
-        def capture_non_propagating_logs():
-            handlers: list[tuple[logging.Logger, logging.Handler]] = []
-            for logger_name in ("lightrag", "graphrag", "graphrag_llm"):
-                if logger_name == "lightrag":
-                    with contextlib.suppress(Exception):
-                        importlib.import_module("lightrag.utils")
-                source_logger = logging.getLogger(logger_name)
-                if source_logger.propagate:
-                    continue
-                handler = ProcessLogHandler(emit, min_level=logging.INFO)
-                source_logger.addHandler(handler)
-                handlers.append((source_logger, handler))
-            try:
-                yield
-            finally:
-                for source_logger, handler in handlers:
-                    if handler in source_logger.handlers:
-                        source_logger.removeHandler(handler)
-                    handler.close()
-
-        @contextlib.contextmanager
-        def capture_all_raw_logs():
-            with capture_process_logs(emit, min_level=logging.INFO):
-                with capture_non_propagating_logs():
-                    yield
-
-        return capture_all_raw_logs()
 
     async def delete(self, kb_name: str) -> bool:
         provider = self._resolve_provider(kb_name)

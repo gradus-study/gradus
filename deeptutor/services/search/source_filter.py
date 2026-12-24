@@ -1,8 +1,10 @@
+# Modified by the Gradus project, 2026.
 """Reference safety filtering shared by every web-search provider."""
 
 from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from contextvars import copy_context
 import ipaddress
 import json
 import logging
@@ -13,6 +15,8 @@ import time
 from typing import Any
 from urllib.parse import quote, urlparse
 import urllib.request
+
+from deeptutor.gradus_version import USER_AGENT
 
 from .types import Citation, SearchResult, WebSearchResponse
 
@@ -251,7 +255,7 @@ def _request_openai_moderation(texts: list[str], *, api_key: str) -> list[bool]:
         headers={
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
-            "User-Agent": "DeepTutor-source-filter/1.0",
+            "User-Agent": USER_AGENT,
         },
         method="POST",
     )
@@ -270,7 +274,7 @@ def _request_web_risk(url: str, *, api_key: str) -> bool:
     parts.append(f"key={quote(api_key, safe='')}")
     request = urllib.request.Request(
         f"{_WEB_RISK_URL}?{'&'.join(parts)}",
-        headers={"User-Agent": "DeepTutor-source-filter/1.0"},
+        headers={"User-Agent": USER_AGENT},
         method="GET",
     )
     with urllib.request.urlopen(request, timeout=_WEB_RISK_TIMEOUT_S) as response:  # nosec B310 - hardcoded https constant URL
@@ -307,7 +311,9 @@ def _web_risk_rejections(
             else:
                 future = _web_risk_inflight.get(url)
                 if future is None and len(_web_risk_inflight) < _WEB_RISK_MAX_INFLIGHT:
-                    future = _web_risk_executor.submit(_lookup_web_risk, requester, url, api_key)
+                    future = _web_risk_executor.submit(
+                        copy_context().run, _lookup_web_risk, requester, url, api_key
+                    )
                     _web_risk_inflight[url] = future
                     created.append((url, future))
                 if future is not None:

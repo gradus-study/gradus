@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Immutable model identity for native LightRAG indexing writes."""
 
 from __future__ import annotations
@@ -10,11 +11,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from deeptutor.multi_user.context import get_current_user, get_current_user_or_none
-from deeptutor.multi_user.model_access import (
-    OWNER_BOUND_BINDINGS,
-    apply_allowed_llm_selection,
-)
+from deeptutor.access.account import get_current_user, get_current_user_or_none
+from deeptutor.access.models import apply_allowed_llm_selection, owner_bound_bindings
 from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.llm.capabilities import supports_vision
 from deeptutor.services.llm.config import LLMConfig
@@ -125,11 +123,11 @@ def freeze_snapshot(
     except (LLMConfigError, PermissionError, ValueError) as exc:
         raise IndexingPolicyError(str(exc)) from exc
 
-    if config.binding in OWNER_BOUND_BINDINGS and explicit_user is None:
+    if config.binding in owner_bound_bindings() and explicit_user is None:
         raise IndexingPolicyError(
             "Owner-bound indexing models require an explicit initiating user scope."
         )
-    owner = explicit_user or get_current_user()
+    owner = get_current_user()
     resolved_policy = policy or (POLICY_PINNED if selection is not None else POLICY_LEGACY)
     vision_available = supports_vision(config.binding, config.model)
     if resolved_policy == POLICY_LEGACY:
@@ -287,13 +285,13 @@ def _freeze_role(
     except (ValueError, PermissionError, LLMConfigError) as exc:
         raise IndexingPolicyError(str(exc)) from exc
     explicit_user = get_current_user_or_none()
-    if config.binding in OWNER_BOUND_BINDINGS and explicit_user is None:
+    if config.binding in owner_bound_bindings() and explicit_user is None:
         raise IndexingPolicyError(
             "Owner-bound indexing models require an explicit initiating user scope."
         )
     snapshot = IndexingLLMSnapshot(
         config=config,
-        owner=explicit_user or get_current_user(),
+        owner=get_current_user(),
         policy=POLICY_PINNED,
         selection=replace(selection, reasoning_effort=config.reasoning_effort),
         descriptor={},

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Durable outcomes, interruption, cancellation and publication (#1612)."""
 
 import json
@@ -106,13 +107,18 @@ def test_changed_source_cannot_be_published(tmp_path):
 def test_incomplete_version_is_not_queryable_and_previous_version_survives(tmp_path):
     signature = EmbeddingSignature("openai", "model", 3, "https://example.test", "")
     old = resolve_storage_dir_for_rebuild(tmp_path, signature, publication_guard=True)
-    (old / "docstore.json").write_text("{}")
+    from tests.rag_fixtures import seed_ready_fts
+
+    seed_ready_fts(old)
+    (old / ".building.json").unlink()
     write_version_meta(tmp_path, signature, old)
     candidate = resolve_storage_dir_for_rebuild(tmp_path, signature, publication_guard=True)
-    (candidate / "docstore.json").write_text("partial")
+    from deeptutor.services.rag.pipelines.tm_fts import storage
+
+    storage.LocatorSchema.create(storage.database_path(candidate)).close()
     from deeptutor.services.rag.index_probe import inspect_provider_index
 
-    assert not inspect_provider_index("llamaindex", candidate).ready
+    assert not inspect_provider_index("cheap_first", candidate).ready
     versions = list_kb_versions(tmp_path)
     assert next(row for row in versions if row["version"] == old.name)["ready"]
     assert not next(row for row in versions if row["version"] == candidate.name)["ready"]
@@ -125,41 +131,19 @@ def test_failure_details_redact_quoted_credentials(tmp_path):
     assert "secret" not in detail and "abc123" not in detail
 
 
-def test_real_persisted_index_reloads_and_missing_vectors_fail(tmp_path, monkeypatch):
-    from llama_index.core import Document, Settings, VectorStoreIndex
-    from llama_index.core.embeddings import MockEmbedding
-
-    from deeptutor.services.rag.pipelines.llamaindex import storage
-
-    monkeypatch.setattr(Settings, "_embed_model", MockEmbedding(embed_dim=4))
-    index = VectorStoreIndex.from_documents(
-        [Document(text="A known source about Fourier transforms.")]
-    )
-    index.storage_context.persist(persist_dir=str(tmp_path))
-    storage.verify_persisted_index(tmp_path)
-    (tmp_path / "default__vector_store.json").unlink()
-    with pytest.raises(Exception):
-        storage.verify_persisted_index(tmp_path)
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["local", "cloud"])
 @pytest.mark.parametrize("cancelled", [False, True])
-async def test_mineru_failure_publishes_remaining_documents_as_partial(
-    tmp_path, monkeypatch, mode, cancelled
+async def test_tm_fts_partial_cancel_and_parse_reuse_through_service(
+    tmp_path, monkeypatch, cancelled
 ):
-    """#1982: the real parser error crosses loading, persistence and the run journal."""
-    from llama_index.core import Settings
-    from llama_index.core.embeddings import MockEmbedding
-
-    from deeptutor.services import parsing
     from deeptutor.services.parsing import service as parse_module
     from deeptutor.services.parsing.base import ReadinessReport
-    from deeptutor.services.parsing.engines.mineru import backend
-    from deeptutor.services.parsing.engines.mineru.config import MinerUConfig, MinerUError
-    from deeptutor.services.parsing.engines.mineru.engine import MinerUParser
-    from deeptutor.services.rag.pipelines.llamaindex import storage, vector_store
-    from deeptutor.services.rag.pipelines.llamaindex.pipeline import LlamaIndexPipeline
+    from deeptutor.services.parsing.engines.text_only.engine import TextOnlyParser
+    from deeptutor.services.parsing.types import ParserError
+    from deeptutor.services.rag.pipelines.tm_fts.pipeline import (
+        TmFtsNeedsMineruParse,
+        TmFtsPipeline,
+    )
     from deeptutor.services.rag.service import RAGService
 
     kb_dir = tmp_path / "kb"
@@ -168,13 +152,12 @@ async def test_mineru_failure_publishes_remaining_documents_as_partial(
     bad, good = raw / "failed.docx", raw / "next.docx"
     bad.write_bytes(b"failed source")
     good.write_bytes(b"good source")
-    parser = MinerUParser()
-    monkeypatch.setattr(parser, "resolve_config", lambda: MinerUConfig(mode=mode))
+    parser = TextOnlyParser()
+    monkeypatch.setattr(parser, "resolve_config", lambda: {})
     monkeypatch.setattr(parser, "is_ready", lambda config: ReadinessReport(True))
     monkeypatch.setattr(parse_module, "get_parser", lambda name: parser)
-    service = parse_module.ParseService(cache_root=tmp_path / "parse_cache")
-    monkeypatch.setattr(service, "active_engine", lambda: "mineru")
-    monkeypatch.setattr(parsing, "get_parse_service", lambda: service)
+    parse_service = parse_module.ParseService(cache_root=tmp_path / "parse_cache")
+    monkeypatch.setattr(parse_service, "active_engine", lambda: "text_only")
     attempts = []
 
     def parse(source, workdir, **kwargs):
@@ -182,43 +165,53 @@ async def test_mineru_failure_publishes_remaining_documents_as_partial(
         if source == bad:
             if cancelled:
                 assert request_cancel(kb_dir, current_run().task_id)
-                raise MinerUError("Local MinerU parsing was cancelled", code="cancelled")
-            raise MinerUError("1 task(s) failed: Timed out waiting for result", code="timeout")
-        (workdir / "full.md").write_text("The next document explains Fourier transforms.")
+                raise ParserError("Parsing cancelled")
+            raise ParserError("Timed out waiting for result")
+        (workdir / "full.md").write_text("Fourier transforms explain frequency.")
 
-    monkeypatch.setattr(backend, "parse_document_to_workdir", parse)
-    monkeypatch.setattr(Settings, "_embed_model", MockEmbedding(embed_dim=4))
-    pipeline = LlamaIndexPipeline(str(tmp_path), signature_provider=lambda: None)
-    monkeypatch.setattr(pipeline, "_configure_settings", lambda: None)
+    monkeypatch.setattr(parser, "parse", parse)
 
-    async def offline_connectivity():
-        return None
+    def load(path, directory):
+        current_run().check()
+        try:
+            parsed = parse_service.parse(path)
+        except ParserError as exc:
+            current_run().check()
+            raise TmFtsNeedsMineruParse(str(exc)) from exc
+        return [
+            SimpleNamespace(
+                text=parsed.markdown,
+                metadata={
+                    "document_key": path.name,
+                    "source_digest": "a" * 64,
+                    "page_index": 0,
+                    "page": 1,
+                    "page_status": "searchable",
+                    "file_name": path.name,
+                },
+            )
+        ]
 
-    monkeypatch.setattr(pipeline, "_verify_embedding_connectivity", offline_connectivity)
-    rag = RAGService(str(tmp_path), provider="llamaindex")
-    rag._pipelines["llamaindex"] = pipeline
+    pipeline = TmFtsPipeline(str(tmp_path), document_loader=load, cache_root=tmp_path / "cache")
+    rag = RAGService(str(tmp_path), provider="tm_fts")
+    rag._pipelines["tm_fts"] = pipeline
+    paths = [str(bad), str(good)]
     if cancelled:
         with pytest.raises(IndexingCancelled):
-            await rag._index("kb", [str(bad), str(good)], "initialize", {})
+            await rag._index("kb", paths, "initialize", {})
         assert attempts == [bad.name]
         assert load_run(kb_dir)["state"] == "cancelled"
         assert not load_run(kb_dir).get("usable_version")
         return
-    assert await rag._index("kb", [str(bad), str(good)], "initialize", {})
-
+    assert await rag._index("kb", paths, "initialize", {})
     journal = load_run(kb_dir)
-    assert attempts == [bad.name, good.name]
     assert journal["state"] == "partial"
     assert journal["documents"][bad.name]["status"] == "failed"
     assert "Timed out waiting" in journal["documents"][bad.name]["detail"]
     assert journal["documents"][good.name]["status"] == "completed"
-    published = kb_dir / journal["usable_version"]
-    storage.verify_persisted_index(published)
-    reloaded = vector_store.load_index(published)
-    assert any("Fourier" in node.text for node in reloaded.docstore.docs.values())
-
-    # Retry must reuse the good parse even though its previous run was partial.
-    assert await rag._index("kb", [str(bad), str(good)], "initialize", {})
+    result = await rag.search("Fourier", "kb")
+    assert "Fourier" in result["content"]
+    assert await rag._index("kb", paths, "initialize", {})
     assert attempts == [bad.name, good.name, bad.name]
     assert load_run(kb_dir)["documents"][good.name]["parse_reused"] is True
 
@@ -231,6 +224,9 @@ async def test_readiness_is_local_and_cancel_requires_writable_owned_task(tmp_pa
     from deeptutor.services.embedding import config
     from deeptutor.services.parsing import base
     from deeptutor.services.parsing.engines import factory
+
+    # Imported now, or it would keep the parser below for the tests after this one.
+    from deeptutor.services.parsing import service  # noqa: F401
 
     resource = SimpleNamespace(name="kb", base_dir=tmp_path)
     monkeypatch.setattr(knowledge, "resolve_kb", lambda name: resource)

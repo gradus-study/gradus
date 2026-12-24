@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Manager handling of connected MarginNote 4 KBs (``type: marginnote4`` pointers).
 
 A connected MN4 library is a pointer with no on-disk KB folder and no index,
@@ -38,7 +39,8 @@ def test_get_metadata_surfaces_type(tmp_path: Path) -> None:
     _seed_mn4(manager, "MyLibrary", db_path="/data/mn4/test.db")
     meta = manager.get_metadata("MyLibrary")
     assert meta["type"] == "marginnote4"
-    assert meta["db_path"] == "/data/mn4/test.db"
+    # An older record may hold a path; it is not the store, so it is not shown.
+    assert "db_path" not in meta
 
 
 def test_reconcile_does_not_clobber_mn4_entry(tmp_path: Path) -> None:
@@ -67,10 +69,10 @@ def test_ordinary_kb_metadata_has_no_mn4_fields(tmp_path: Path) -> None:
 def test_register_marginnote4_kb_creates_pointer(tmp_path: Path) -> None:
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     entry = manager.register_marginnote4_kb(
-        "MyLibrary", db_path="/data/mn4/test.db", description="Test lib"
+        "MyLibrary", description="Test lib"
     )
     assert entry["type"] == "marginnote4"
-    assert entry["db_path"] == "/data/mn4/test.db"
+    assert "db_path" not in entry
     assert entry["description"] == "Test lib"
     assert "MyLibrary" in manager.list_knowledge_bases()
 
@@ -127,7 +129,7 @@ def test_deleting_the_kb_removes_its_synced_store(tmp_path: Path, monkeypatch) -
 
         manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
         manager.register_marginnote4_kb("Lib")
-        db_path = resolve_db_path("Lib", metadata={})
+        db_path = resolve_db_path("Lib")
         MarginNoteStore(db_path).pair_device(device_name="iPad")
         assert db_path.is_file()
 
@@ -184,15 +186,17 @@ def test_register_rejects_a_name_that_derives_an_existing_store(
         PathService.reset_instance()
 
 
-def test_register_rejects_a_pinned_path_another_library_owns(tmp_path: Path, monkeypatch) -> None:
+def test_recorded_path_neither_claims_nor_deletes_a_store(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("DEEPTUTOR_HOME", str(tmp_path / "home"))
     PathService.reset_instance()
     try:
-        shared = tmp_path / "stores" / "shared.db"
+        shared = tmp_path / "shared.db"
+        shared.write_bytes(b"not ours")
         manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-        manager.register_marginnote4_kb("First", db_path=str(shared))
-
-        with pytest.raises(ValueError, match="already uses that MarginNote store"):
-            manager.register_marginnote4_kb("Second", db_path=str(shared))
+        _seed_mn4(manager, "First", db_path=str(shared))
+        _seed_mn4(manager, "Second", db_path=str(shared))
+        manager.register_marginnote4_kb("shared")
+        assert manager.delete_knowledge_base("Second", confirm=True) is True
+        assert shared.read_bytes() == b"not ours"
     finally:
         PathService.reset_instance()

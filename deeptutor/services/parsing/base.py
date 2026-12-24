@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Structural contract every document-parsing engine implements.
 
 Parsing is deliberately kept OFF the ``RAGPipeline`` protocol
@@ -37,8 +38,7 @@ class Parser(Protocol):
     """
 
     name: str
-    # True when the engine downloads/needs local model weights (MinerU local,
-    # Docling). text-only, markitdown, and cloud backends are False.
+    # True when an engine requires local model weights.
     needs_local_models: bool
 
     def resolve_config(self) -> Any:
@@ -50,7 +50,7 @@ class Parser(Protocol):
 
         Compound suffixes such as ``.dclg.xml`` and ``.tar.gz`` are allowed.
         An empty set means the engine performs its own content-based/runtime
-        detection (for example a remote Tika server with custom parsers).
+        detection.
         """
         ...
 

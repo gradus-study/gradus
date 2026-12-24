@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """KB document inventory — the facts retrieval cannot answer.
 
 "How many files are in this knowledge base?" is a question about the
@@ -22,7 +23,7 @@ from deeptutor.knowledge.manifest import (
     render_manifest_report,
 )
 
-_READY = {"rag_provider": "llamaindex", "status": "ready"}
+_READY = {"rag_provider": "cheap_first", "status": "ready"}
 
 
 def _kb(tmp_path: Path, *files: str, name: str = "Course") -> Path:
@@ -127,7 +128,7 @@ class TestConnectedKbs:
         (external / "sub").mkdir(parents=True)
         (external / "paper.pdf").write_text("x")
         (external / "sub" / "notes.md").write_text("x")
-        entry = {"type": "linked", "external_path": str(external), "rag_provider": "llamaindex"}
+        entry = {"type": "linked", "external_path": str(external), "rag_provider": "cheap_first"}
 
         manifest = build_manifest(name="Linked", kb_dir=tmp_path / "Linked", entry=entry)
 
@@ -182,7 +183,7 @@ class TestManifestNote:
 
     def test_note_warns_when_the_index_is_not_ready(self, tmp_path: Path) -> None:
         kb_dir = _kb(tmp_path, "a.pdf")
-        entry = {"rag_provider": "llamaindex", "status": "needs_reindex"}
+        entry = {"rag_provider": "cheap_first", "status": "needs_reindex"}
 
         note = render_manifest_note(
             [build_manifest(name="Course", kb_dir=kb_dir, entry=entry)], language="en"

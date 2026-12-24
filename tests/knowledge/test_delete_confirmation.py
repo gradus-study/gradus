@@ -1,22 +1,26 @@
+# Modified by the Gradus project, 2026.
 """Cancelled knowledge-base deletion must retain the native MarginNote store."""
 
 from pathlib import Path
 
 import pytest
 
-from deeptutor.capabilities.marginnote4.store import MarginNoteStore
+from deeptutor.capabilities.marginnote4.store import MarginNoteStore, resolve_db_path
 from deeptutor.knowledge.manager import KnowledgeBaseManager
+from deeptutor.services.path_service import PathService
 
 
 @pytest.mark.parametrize("response", ["no", "eof"])
 def test_cancelled_delete_preserves_marginnote_store(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, response: str
 ) -> None:
-    database = tmp_path / "library.db"
+    account = PathService(workspace_root=tmp_path / "home")
+    monkeypatch.setattr("deeptutor.services.path_service.get_path_service", lambda: account)
+    database = resolve_db_path("Library")
     store = MarginNoteStore(database)
     device, _token = store.pair_device(device_name="iPad")
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_marginnote4_kb("Library", db_path=str(database))
+    manager.register_marginnote4_kb("Library")
     original_config = manager.config_file.read_bytes()
     original_database = database.read_bytes()
 

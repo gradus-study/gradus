@@ -1,26 +1,5 @@
-"""Flat per-embedding index versions for knowledge bases.
-
-New layout::
-
-    data/knowledge_bases/<kb_name>/
-        raw/                         # source files (untouched)
-        version-1/                   # LlamaIndex storage files live directly here
-            docstore.json
-            index_store.json
-            default__vector_store.json
-            graph_store.json
-            image__vector_store.json
-            meta.json                # {"version", "signature", "model", ...}
-        version-2/
-            ...
-        metadata.json
-
-Older layouts remain readable for backward compatibility, but all new writes
-go to flat ``version-N`` directories:
-
-* ``llamaindex_storage/`` at KB root (legacy single-store)
-* ``index_versions/<signature>/llamaindex_storage`` (legacy nested versions)
-"""
+# Modified by the Gradus project, 2026.
+"""Flat provider-owned knowledge-base index versions and embedding identities."""
 
 from __future__ import annotations
 
@@ -37,7 +16,6 @@ logger = logging.getLogger(__name__)
 
 VERSION_PREFIX = "version-"
 LEGACY_VERSION_DIRNAME = "index_versions"
-LEGACY_STORAGE_DIRNAME = "llamaindex_storage"
 META_FILENAME = "meta.json"
 
 _VERSION_RE = re.compile(r"^version-(\d+)$")
@@ -67,18 +45,6 @@ class EmbeddingSignature:
 def kb_versions_dir(kb_dir: Path) -> Path:
     """Return the legacy nested versions directory."""
     return kb_dir / LEGACY_VERSION_DIRNAME
-
-
-def legacy_storage_dir(kb_dir: Path) -> Path:
-    return kb_dir / LEGACY_STORAGE_DIRNAME
-
-
-def _legacy_version_dir_for_signature(kb_dir: Path, sig_hash: str) -> Path:
-    return kb_versions_dir(kb_dir) / sig_hash
-
-
-def _legacy_storage_dir_for_signature(kb_dir: Path, sig_hash: str) -> Path:
-    return _legacy_version_dir_for_signature(kb_dir, sig_hash) / LEGACY_STORAGE_DIRNAME
 
 
 def _is_storage_ready(storage_dir: Path) -> bool:
@@ -170,34 +136,6 @@ def _entry_from_flat_version(version_dir: Path) -> dict[str, Any]:
     return meta
 
 
-def _entry_from_legacy_nested(kb_dir: Path, version_dir: Path) -> dict[str, Any]:
-    storage = version_dir / LEGACY_STORAGE_DIRNAME
-    meta = _read_json(version_dir / META_FILENAME) or {"signature": version_dir.name}
-    meta.setdefault("version", version_dir.name)
-    meta.setdefault("signature", version_dir.name)
-    meta["ready"] = _is_storage_ready(storage)
-    meta["storage_path"] = str(storage)
-    meta["version_path"] = str(version_dir)
-    meta["layout"] = "nested_legacy"
-    meta["legacy"] = True
-    # Keep the parent KB path discoverable for callers that want to migrate.
-    meta["kb_path"] = str(kb_dir)
-    return meta
-
-
-def _entry_from_root_legacy(kb_dir: Path) -> dict[str, Any]:
-    storage = legacy_storage_dir(kb_dir)
-    return {
-        "signature": "legacy",
-        "version": "legacy",
-        "ready": _is_storage_ready(storage),
-        "storage_path": str(storage),
-        "version_path": str(storage),
-        "layout": "root_legacy",
-        "legacy": True,
-    }
-
-
 def _sort_versions(versions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     def key(entry: dict[str, Any]) -> tuple[str, int, int]:
         layout_priority = 2 if entry.get("layout") == "flat" else 1
@@ -212,26 +150,11 @@ def _sort_versions(versions: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def list_kb_versions(kb_dir: Path) -> list[dict[str, Any]]:
-    """Return all index versions for a KB, newest first.
-
-    New flat ``version-N`` directories are returned alongside legacy nested and
-    root stores so older KBs stay queryable while new re-indexes use the simpler
-    flat layout.
-    """
+    """Return flat provider index versions for a KB, newest first."""
     versions: list[dict[str, Any]] = []
 
     for version_dir in _flat_version_dirs(kb_dir):
         versions.append(_entry_from_flat_version(version_dir))
-
-    legacy_versions_root = kb_versions_dir(kb_dir)
-    if legacy_versions_root.is_dir():
-        for child in sorted(legacy_versions_root.iterdir(), key=lambda path: path.name):
-            if child.is_dir():
-                versions.append(_entry_from_legacy_nested(kb_dir, child))
-
-    root_legacy = legacy_storage_dir(kb_dir)
-    if root_legacy.is_dir() and any(root_legacy.iterdir()):
-        versions.append(_entry_from_root_legacy(kb_dir))
 
     return _sort_versions(versions)
 
@@ -266,11 +189,7 @@ def read_version_meta(kb_dir: Path, sig_hash: str) -> Optional[dict[str, Any]]:
 
 
 def find_matching_version(kb_dir: Path, signature: EmbeddingSignature) -> Optional[dict[str, Any]]:
-    """Return a ready version whose signature matches ``signature``.
-
-    Prefer the new flat layout when both flat and legacy entries exist for the
-    same signature.
-    """
+    """Return a ready flat version whose signature matches ``signature``."""
     target = signature.hash()
     matches = [
         entry
@@ -300,16 +219,13 @@ def storage_dir_for_signature(kb_dir: Path, sig_hash: str) -> Path:
     for entry in list_kb_versions(kb_dir):
         if entry.get("signature") == sig_hash:
             return Path(str(entry["storage_path"]))
-    legacy = _legacy_storage_dir_for_signature(kb_dir, sig_hash)
-    if legacy.exists():
-        return legacy
     return version_dir_for_signature(kb_dir, sig_hash)
 
 
 def write_version_meta(
     kb_dir: Path, signature: EmbeddingSignature, storage_dir: Path | None = None
 ) -> None:
-    """Persist metadata next to the LlamaIndex store."""
+    """Persist embedding metadata next to a provider store."""
     target = storage_dir or resolve_storage_dir_for_write(kb_dir, signature)
     target.mkdir(parents=True, exist_ok=True)
     payload: dict[str, Any] = {
@@ -321,8 +237,6 @@ def write_version_meta(
     }
     from deeptutor.services.file_io import atomic_write_json
 
-    if (target / ".building.json").exists():
-        payload.update(provider="llamaindex", state="published", readiness_verified=True)
     atomic_write_json(target / META_FILENAME, payload)
 
 
@@ -338,10 +252,6 @@ def resolve_storage_dir_for_read(
         latest_flat = _latest_ready_flat_version(kb_dir)
         if latest_flat:
             return Path(str(latest_flat["storage_path"]))
-
-    root_legacy = legacy_storage_dir(kb_dir)
-    if _is_storage_ready(root_legacy):
-        return root_legacy
 
     return None
 

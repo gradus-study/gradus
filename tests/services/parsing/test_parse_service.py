@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from pathlib import Path
@@ -65,7 +66,7 @@ def test_cache_hit_skips_engine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert first.workdir == second.workdir
 
 
-def test_signature_change_busts_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_signature_change_reuses_newest_same_engine_entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pdf = _pdf(tmp_path)
     service = ParseService(cache_root=tmp_path / "cache")
 
@@ -75,9 +76,11 @@ def test_signature_change_busts_cache(tmp_path: Path, monkeypatch: pytest.Monkey
 
     p2 = _FakeParser(sig="v2")
     _use(monkeypatch, p2)
-    service.parse(pdf, engine="fake")
+    reused = service.parse(pdf, engine="fake")
 
-    assert len(p1.calls) == 1 and len(p2.calls) == 1  # different signature → re-parse
+    # A changed signature does not re-parse; the existing same-engine entry is used.
+    assert len(p1.calls) == 1 and len(p2.calls) == 0
+    assert reused.parser_signature == p1.signature(p1.resolve_config()).hash()
 
 
 def test_restart_reuses_completed_documents_and_restarts_only_failed_document(
@@ -263,26 +266,6 @@ def test_explicit_engine_keeps_the_loud_error(
     assert text_engine.calls == []
 
 
-def test_fallback_prefers_the_documented_order(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """text_only wins over markitdown/tika when all are installed."""
-    primary = _NamedFakeParser(name="mineru", formats=frozenset({".pdf"}))
-    markitdown = _NamedFakeParser(name="markitdown", formats=frozenset({".txt"}))
-    text_engine = _NamedFakeParser(name="text_only", formats=frozenset({".txt"}))
-    _use_map(
-        monkeypatch,
-        {"mineru": primary, "text_only": text_engine, "markitdown": markitdown},
-    )
-    monkeypatch.setattr(svc_mod, "load_document_parsing_settings", lambda: {"engine": "mineru"})
-    service = ParseService(cache_root=tmp_path / "cache")
-
-    result = service.parse(_txt(tmp_path))
-
-    assert result.engine == "text_only"
-    assert markitdown.calls == []
-
-
 def test_no_fallback_engine_raises_the_original_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -294,18 +277,3 @@ def test_no_fallback_engine_raises_the_original_error(
 
     with pytest.raises(ParserError, match="doesn't support"):
         service.parse(_txt(tmp_path))
-
-
-def test_fallback_skips_uninstalled_engines(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """text_only missing → markitdown is tried next without failing."""
-    primary = _NamedFakeParser(name="mineru", formats=frozenset({".pdf"}))
-    markitdown = _NamedFakeParser(name="markitdown", formats=frozenset({".txt"}))
-    _use_map(monkeypatch, {"mineru": primary, "markitdown": markitdown})
-    monkeypatch.setattr(svc_mod, "load_document_parsing_settings", lambda: {"engine": "mineru"})
-    service = ParseService(cache_root=tmp_path / "cache")
-
-    result = service.parse(_txt(tmp_path))
-
-    assert result.engine == "markitdown"

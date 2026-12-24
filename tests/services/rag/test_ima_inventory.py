@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the IMA document inventory, and the manifest that consumes it.
 
 The behaviour under test is the one that made a connected IMA library feel broken:
@@ -264,7 +265,7 @@ def _patch_reader(monkeypatch: pytest.MonkeyPatch, result) -> None:
     monkeypatch.setitem(
         manifest_module._REMOTE_INVENTORY_READERS,
         "ima",
-        lambda _entry: result,
+        lambda _entry, _store: result,
     )
 
 
@@ -330,7 +331,7 @@ class TestManifestEnumeratesIma:
     ) -> None:
         from deeptutor.knowledge import manifest as manifest_module
 
-        def boom(_entry):
+        def boom(_entry, _store):
             raise RuntimeError("offline")
 
         monkeypatch.setitem(manifest_module._REMOTE_INVENTORY_READERS, "ima", boom)

@@ -1,11 +1,10 @@
+# Modified by the Gradus project, 2026.
 """Turn raw KB files into plain-text input for GraphRAG.
 
-GraphRAG's graph engine is text-only — it has no document parser of its own
-(its optional ``markitdown`` reader is just a converter). So DeepTutor owns the
+GraphRAG's graph engine consumes text. DeepTutor owns the
 "document → text" step and hands GraphRAG ready ``.txt`` files. We deliberately
 reuse DeepTutor's existing extraction primitives here so multimodal/parsing
-stays a DeepTutor-side concern (matching how the LlamaIndex pipeline already
-handles documents) rather than pulling a second parser into the tree.
+stays a DeepTutor-side concern rather than pulling a second parser into the tree.
 
 This is intentionally the one swappable seam: the rest of the GraphRAG pipeline
 consumes ``input/*.txt`` regardless of which parser produced the text.
@@ -67,10 +66,10 @@ async def prepare_input(
 
     Returns the number of non-empty text documents written. Parser-backed files
     go through the shared document-parse bridge, so the active settings engine
-    (text-only, MinerU, Docling, markitdown) owns conversion before GraphRAG
+    owns conversion before GraphRAG
     sees text.
     Images go through the active parser when it supports their suffix (for
-    example MinerU); otherwise they are skipped. Unsupported files are logged
+    example an imported OCR cache); otherwise they are skipped. Unsupported files are logged
     and ignored.
     """
     target_dir = storage.input_dir(root_dir)

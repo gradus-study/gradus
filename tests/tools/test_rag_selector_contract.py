@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """RAG tool selector contract regressions (issue #1928).
 
 Offline, LLM-free checks on a synthetic single-page PDF: the advertised
@@ -13,23 +14,22 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-import pymupdf
 import pytest
 
 from deeptutor.services.llm.provider_core.openai_responses.converters import convert_tools
 from deeptutor.tools.builtin import RAGTool
+from tests._support.pdf_fixtures import PDFBuilder
 
 
 @pytest.fixture
 def kb(tmp_path: Path) -> Path:
     raw = tmp_path / "kb" / "raw"
     raw.mkdir(parents=True)
-    pdf = pymupdf.open()
-    page = pdf.new_page()
-    page.insert_text((50, 50), "Manual: inspect the pump seal before restart")
-    page.draw_line((50, 90), (300, 90))
-    pdf.save(raw / "manual.pdf", deflate=True)
-    pdf.close()
+    builder = PDFBuilder()
+    page = builder.add_page()
+    page.text((50, 782), "Manual: inspect the pump seal before restart")
+    page.line((50, 752), (300, 752))
+    builder.write(raw / "manual.pdf")
     return raw.parent
 
 
@@ -46,7 +46,7 @@ def rag_calls(kb: Path, monkeypatch: pytest.MonkeyPatch):
         calls["resolve_for_rag"].append(kb_name)
         return SimpleNamespace(base_dir=kb.parent, name=kb.name)
 
-    monkeypatch.setattr("deeptutor.multi_user.knowledge_access.resolve_for_rag", fake_resolve)
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_for_rag", fake_resolve)
     monkeypatch.setattr("deeptutor.tools.rag_tool.rag_search", fake_rag_search)
     return calls
 

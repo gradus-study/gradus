@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Question-bank API surface added for triage: search, sort, inbox, bulk, stats."""
 
 from __future__ import annotations
@@ -199,11 +200,11 @@ def test_review_provenance_filters_resolution_and_materials(client):
                 {
                     "turn_id": "t1",
                     "question_id": "q2",
-                    "question": "Reading?",
+                    "question": "Second?",
                     "is_correct": True,
-                    "source": "immersive_reading",
-                    "material_id": "book-1",
-                    "material_title": "EPUB",
+                    "source": "mastery_path",
+                    "material_id": "path-2",
+                    "material_title": "Geometry",
                 },
             ],
         )
@@ -219,7 +220,7 @@ def test_review_provenance_filters_resolution_and_materials(client):
     materials = client.get(f"{PREFIX}/materials").json()
     assert [(item["material_id"], item["unresolved_count"]) for item in materials] == [
         ("path-1", 1),
-        ("book-1", 0),
+        ("path-2", 0),
     ]
 
     entry_id = mastery["items"][0]["id"]

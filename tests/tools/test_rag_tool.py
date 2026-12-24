@@ -1,4 +1,5 @@
-"""Factory + tool-wrapper layer tests (llamaindex-only)."""
+# Modified by the Gradus project, 2026.
+"""Factory and tool-wrapper provider routing tests."""
 
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from deeptutor.tools.rag_tool import (
 
 
 class TestNormalizeProviderName:
-    """`normalize_provider_name` is now a stub: every input collapses to llamaindex."""
+    """Unknown or empty names resolve to the default."""
 
     @pytest.mark.parametrize(
         "value",
@@ -26,8 +27,8 @@ class TestNormalizeProviderName:
             None,
             "",
             "  ",
-            "llamaindex",
-            "LlamaIndex",
+            "cheap_first",
+            "CheapFirst",
             "raganything",
             "raganything_docling",
             "totally_unknown_xyz",
@@ -38,18 +39,18 @@ class TestNormalizeProviderName:
 
 
 class TestPipelineFactory:
-    def test_list_pipelines_includes_pageindex(self) -> None:
+    def test_list_pipelines_contains_only_registered_providers(self) -> None:
         pipelines = list_pipelines()
         assert isinstance(pipelines, list)
         assert {p["id"] for p in pipelines} == {
             DEFAULT_PROVIDER,
-            "pageindex",
-            "pageindex-oss",
             "graphrag",
             "lightrag",
             "lightrag-server",
             "ima",
             "weknora",
+            "tm_fts",
+            "cheap_first",
         }
 
     def test_get_pipeline_returns_singleton(self) -> None:
@@ -57,17 +58,17 @@ class TestPipelineFactory:
             first = get_pipeline()
             second = get_pipeline()
         except (ValueError, ImportError) as exc:
-            pytest.skip(f"LlamaIndex optional dependency missing: {exc}")
+            pytest.skip(f"CheapFirst optional dependency missing: {exc}")
         assert first is second
 
     def test_get_pipeline_collapses_unknown_to_default_singleton(self) -> None:
         """Unknown / legacy provider names resolve to the default pipeline."""
         try:
-            a = get_pipeline("llamaindex")
+            a = get_pipeline("cheap_first")
             b = get_pipeline("raganything")  # legacy string → default
             c = get_pipeline("nonexistent_xyz")
         except (ValueError, ImportError) as exc:
-            pytest.skip(f"LlamaIndex optional dependency missing: {exc}")
+            pytest.skip(f"CheapFirst optional dependency missing: {exc}")
         assert a is b is c
 
     def test_get_pipeline_dispatches_known_provider(self) -> None:
@@ -77,17 +78,17 @@ class TestPipelineFactory:
 
 
 class TestRAGServiceClassHelpers:
-    def test_list_providers_includes_pageindex(self) -> None:
+    def test_list_providers_contains_only_registered_providers(self) -> None:
         providers = RAGService.list_providers()
         assert {p["id"] for p in providers} == {
             DEFAULT_PROVIDER,
-            "pageindex",
-            "pageindex-oss",
             "graphrag",
             "lightrag",
             "lightrag-server",
             "ima",
             "weknora",
+            "tm_fts",
+            "cheap_first",
         }
 
     def test_has_provider_default_true(self) -> None:

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """``kb_files`` — enumerate a knowledge base, the query ``rag`` cannot serve.
 
 ``rag`` returns passages, so "how many files are in here" and "is X in this KB"
@@ -25,7 +26,7 @@ from deeptutor.knowledge.manifest import (
 )
 from deeptutor.tools.builtin import BUILTIN_TOOL_NAMES, KbFilesTool
 
-_READY = {"rag_provider": "llamaindex", "status": "ready"}
+_READY = {"rag_provider": "cheap_first", "status": "ready"}
 
 
 def _kb(tmp_path: Path, *files: str) -> Path:
@@ -48,9 +49,7 @@ def _stub_resolver(monkeypatch: pytest.MonkeyPatch, kb_dir: Path | None) -> list
             name=kb_ref, kb_dir=kb_dir, entry=_READY, limit=limit, pattern=pattern
         )
 
-    monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_manifest", _resolve, raising=False
-    )
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_kb_manifest", _resolve, raising=False)
     return calls
 
 
@@ -103,24 +102,12 @@ class TestMountGate:
             "workspace_read",
             "workspace_search",
             "workspace_present",
-            "write_note",
-            "search_notes",
             "obsidian_read",
             "rag",
             "kb_files",
             "knowledge_frontier",
             "ask_user",
         ]
-
-    def test_a_partner_can_deny_it(self) -> None:
-        tools = compose_enabled_tools(
-            registry=_EmptyRegistry(),
-            requested_tools=[],
-            optional_whitelist=[],
-            mount_flags=ToolMountFlags(has_kb=True),
-            builtin_whitelist={"rag"},
-        )
-        assert "rag" in tools and "kb_files" not in tools
 
 
 class _EmptyRegistry:
@@ -140,6 +127,7 @@ class TestExecute:
 
         assert "2 documents." in result.content
         assert "a.pdf" in result.content
+        assert "File names are not a subject index" in result.content
         assert result.metadata["total"] == 2
         assert result.metadata["listed"] == ["a.pdf", "b.pdf"]
 
@@ -179,6 +167,7 @@ class TestExecute:
         result = await KbFilesTool().execute(kb_name="Course", language="zh")
 
         assert "共 1 个文档" in result.content
+        assert "文件名不等于学科索引" in result.content
 
     @pytest.mark.asyncio
     async def test_missing_kb_name_is_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -196,3 +185,14 @@ class TestExecute:
 
         with pytest.raises(ValueError, match="not accessible"):
             await KbFilesTool().execute(kb_name="secret")
+
+
+def test_builtin_whitelist_can_deny_kb_files() -> None:
+    tools = compose_enabled_tools(
+        registry=_EmptyRegistry(),
+        requested_tools=[],
+        optional_whitelist=[],
+        mount_flags=ToolMountFlags(has_kb=True),
+        builtin_whitelist={"rag"},
+    )
+    assert "rag" in tools and "kb_files" not in tools

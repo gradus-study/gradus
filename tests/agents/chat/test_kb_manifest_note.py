@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Runtime context states what the attached knowledge bases contain.
 
 Retrieval cannot answer "how many files are in this KB" — passages carry no
@@ -7,7 +8,7 @@ puts it in a runtime snapshot, where a count is answerable with no tool call at
 all (the failure mode where a weaker model never calls the tool) and where the
 snapshot stays byte-stable until the inventory changes.
 
-These tests pin the wiring: the note reaches the prompt, PageIndex KBs are not
+These tests pin the wiring: the note reaches the prompt, unavailable KBs are not
 described twice, and an unreadable KB costs the manifest rather than the turn.
 """
 
@@ -23,11 +24,16 @@ from deeptutor.core.context import UnifiedContext
 from deeptutor.knowledge.manifest import KbDocument, KbManifest
 
 
+@pytest.fixture(autouse=True)
+def manifest_libraries(casdoor_kbs):
+    casdoor_kbs("course", "papers")
+
+
 def _manifest(name: str, *documents: str, total: int | None = None) -> KbManifest:
     docs = tuple(KbDocument(name=doc, size=1024) for doc in documents)
     return KbManifest(
         name=name,
-        provider="llamaindex",
+        provider="cheap_first",
         status="ready",
         total=total if total is not None else len(docs),
         matched=total if total is not None else len(docs),
@@ -56,7 +62,7 @@ def _stub_resolver(
         return manifests.get(kb_ref)
 
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_manifest", _resolve, raising=False
+        "deeptutor.access.knowledge.resolve_kb_manifest", _resolve, raising=False
     )
     return asked
 
@@ -112,23 +118,6 @@ async def test_every_attached_kb_is_described(monkeypatch: pytest.MonkeyPatch) -
     assert "course" in note and "papers" in note
 
 
-@pytest.mark.asyncio
-async def test_pageindex_kbs_are_not_described_twice(monkeypatch: pytest.MonkeyPatch) -> None:
-    """PageIndex discovery belongs to its tools, not the generic inventory."""
-    pipeline = _pipeline(monkeypatch)
-    monkeypatch.setattr(
-        "deeptutor.services.rag.pipelines.pageindex.is_pageindex_kb",
-        lambda name: name == "hosted",
-    )
-    asked = _stub_resolver(monkeypatch, {"course": _manifest("course", "a.pdf")})
-    context = UnifiedContext(
-        session_id="s1", user_message="how many?", knowledge_bases=["course", "hosted"]
-    )
-
-    await pipeline._prepare_kb_manifests(context)
-
-    assert asked == ["course"]
-    assert [manifest.name for manifest in pipeline._kb_manifests] == ["course"]
 
 
 @pytest.mark.asyncio
@@ -172,7 +161,7 @@ async def test_unreadable_kb_costs_the_manifest_not_the_turn(
         return _manifest(kb_ref, "a.pdf")
 
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_manifest", _boom, raising=False
+        "deeptutor.access.knowledge.resolve_kb_manifest", _boom, raising=False
     )
     context = UnifiedContext(
         session_id="s1", user_message="how many?", knowledge_bases=["broken", "course"]

@@ -1,0 +1,1469 @@
+"""Hybrid KB recall with independent JEV figure retrieval and tm_fts lifecycle."""
+# MIT-licensed project file (not derived from DeepTutor sources).
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Sequence
+import hashlib
+import logging
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import time
+from typing import Any, Mapping
+
+from deeptutor.services.rag.index_probe import (
+    latest_published_tm_fts_version,
+    latest_ready_provider_version,
+)
+from deeptutor.services.rag.index_versioning import list_kb_versions
+from deeptutor.services.rag.kb_paths import resolve_kb_dir
+from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+
+from .chunk_types import ChunkIdentity
+from .config import (
+    CONCEPT_RESERVED_MAX,
+    CheapFirstConfig,
+)
+from .coverage import CheapFirstCoverageError, audit_kb_coverage
+from .discipline_filter import (
+    classify_question,
+    kb_purpose,
+    load_discipline_index,
+)
+from .discipline_scope import BookLabels, GivenDiscipline, ScopeCatalog
+from .document_language import DocumentLanguageCache
+from .figure_refs import ChunkRefReader
+from .figure_vision import (
+    FigureVisionAssetLoader,
+    FigureVisionRequestBuilder,
+)
+from .figures import (
+    CANDIDATES_MODE,
+    STEP_FIGURE_CAP,
+    WHOLE_QUESTION_FIGURE_CAP,
+    FigureCandidate,
+    FigureCandidateBuilder,
+    FigureResultPresenter,
+    achoose_figures,
+    coarse_candidates,
+    resolve_discipline_route,
+    with_forced_from_universe,
+)
+from .intent import ChunkType, IntentError, RetrievalIntent
+from .judge import (
+    JevJudge,
+)
+from .lanes import (
+    ExpanderLaneAdapter,
+    JudgeLedger,
+    LaneQueryWriter,
+    LLMLaneQueryWriter,
+    SourceLaneQueryWriter,
+)
+from .position import ExerciseHeaderLocator
+from .query_expander import (
+    QueryExpander,
+)
+from .row_scope import RowScope
+from .writer_llm import DeepSeekResponsesClient
+
+PROVIDER = "cheap_first"
+
+
+class _FigureDeadline(Exception):
+    """The figure judgement ran out of time (reported as skipped)."""
+
+
+class _FigureJudgeState:
+    """JEV accounting across the figure judge calls of one selection."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.requests = 0
+        self.image_fallbacks = 0
+        self.reason: str | None = None
+        self.raw: list[float | None] = []
+
+
+_DOCUMENT_LANGUAGE_CACHES: dict[str, DocumentLanguageCache] = {}
+_COVERAGE_ERRORS = {
+    "missing_index": "fts_index_missing",
+    "partial": "fts_coverage_incomplete",
+    "schema_mismatch": "fts_schema_mismatch",
+    "unsupported_layout": "fts_unsupported_layout",
+}
+
+
+def _generation_from_query_sources(sources: set[str]) -> str:
+    if "llm" in sources:
+        return "llm"
+    if "frozen" in sources:
+        return "frozen"
+    return "fallback"
+
+
+def _coverage_summary(coverage: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "status": str(coverage.get("status") or ""),
+        "coverage_ratio": float(coverage.get("coverage_ratio") or 0.0),
+        "source_documents": int(coverage.get("source_documents") or 0),
+        "covered_documents": int(coverage.get("covered_documents") or 0),
+        "missing_document_count": int(coverage.get("missing_document_count") or 0),
+        "unsupported_document_count": int(coverage.get("unsupported_document_count") or 0),
+        "unread_document_count": int(coverage.get("unread_document_count") or 0),
+        "unread_documents": list(coverage.get("unread_documents") or []),
+        "storage_dir": str(coverage.get("storage_dir") or ""),
+    }
+
+
+def _empty_result(
+    query: str,
+    *,
+    retrieval: dict[str, Any] | None = None,
+    requested_top_k: int | None = None,
+    intent: RetrievalIntent | None = None,
+) -> dict[str, Any]:
+    payload = dict(retrieval or {})
+    payload.setdefault("requested_top_k", requested_top_k)
+    payload.setdefault(
+        "figure_selection",
+        {"status": "skipped", "judge_requests": 0},
+    )
+    if intent is not None:
+        payload.setdefault("intent", intent.to_public())
+        payload.setdefault(
+            "type_stats",
+            {"cache_hits": 0, "judged": 0, "missing": 0},
+        )
+    return {
+        "query": query,
+        "answer": "",
+        "content": "",
+        "provider": PROVIDER,
+        "sources": [],
+        "figures": [],
+        "figure_candidates_count": 0,
+        "retrieval": payload,
+    }
+
+
+def _error_result(
+    query: str,
+    *,
+    error_type: str,
+    message: str,
+    coverage: dict[str, Any],
+    needs_reindex: bool,
+    retrieval: dict[str, Any] | None = None,
+    warnings: list[str] | None = None,
+    requested_top_k: int | None = None,
+    intent: RetrievalIntent | None = None,
+) -> dict[str, Any]:
+    retrieval_payload = dict(
+        retrieval
+        or {
+            "rounds": 0,
+            "queries": [],
+            "query_generation": "fallback",
+            "candidate_count": 0,
+            "returned_count": 0,
+            "qgate": {"status": "unavailable", "max_score": None, "threshold": 0.0},
+            "calibration": "unavailable",
+            "coverage": _coverage_summary(coverage),
+            "degraded": True,
+            "warnings": warnings or [],
+        }
+    )
+    retrieval_payload.setdefault("requested_top_k", requested_top_k)
+    if intent is not None:
+        retrieval_payload.setdefault("intent", intent.to_public())
+        qgate = dict(retrieval_payload.get("qgate") or {})
+        qgate.setdefault("required_types", list(intent.required_types))
+        qgate.setdefault("qualified_max_score", None)
+        retrieval_payload["qgate"] = qgate
+    retrieval_payload.setdefault("lanes", [])
+    retrieval_payload.setdefault("missing_languages", [])
+    retrieval_payload.setdefault("omitted_languages", [])
+    retrieval_payload.setdefault("early_finish", False)
+    retrieval_payload.setdefault(
+        "figure_selection",
+        {"status": "skipped", "judge_requests": 0},
+    )
+    return {
+        "query": query,
+        "answer": message,
+        "content": message,
+        "provider": PROVIDER,
+        "sources": [],
+        "figures": [],
+        "figure_candidates_count": 0,
+        "error": message,
+        "error_type": error_type,
+        "needs_reindex": bool(needs_reindex),
+        "coverage": coverage,
+        "retrieval": retrieval_payload,
+    }
+
+
+class CheapFirstPipeline:
+    """A query layer over ``tm_fts``; lifecycle/index writes are delegated."""
+
+    FIGURE_SELECTION_MIN_REMAINING_SECONDS = 1.0
+    # Figures use the top of the text ranking, before the requested top-k cut.
+    FIGURE_POOL_SIZE = 20
+    # FTS queries executed per concept and the returned-seat floor.
+    CONCEPT_QUERY_LIMIT = 4
+    CONCEPT_MIN_SEATS = 3
+    # JEV requests kept free for figure selection.
+    FIGURE_REQUEST_RESERVE = 2
+    # Position candidates reserved in the unified pool.
+    POSITION_RESERVED_MAX = 8
+    # Concept plans whose concepts join the pool and keep top-k seats.
+    CONCEPT_ACTIVE_STATUSES = frozenset({"used", "fallback_split"})
+
+    def __init__(
+        self,
+        kb_base_dir: str | None = None,
+        *,
+        config: CheapFirstConfig | None = None,
+        expander: QueryExpander | None = None,
+        lane_writers: Mapping[str, LaneQueryWriter] | None = None,
+        judge: Any | None = None,
+        fts_pipeline: TmFtsPipeline | None = None,
+        concept_client: Any | None = None,
+        discipline_classifier: Any | None = None,
+    ) -> None:
+        self.logger = logging.getLogger(__name__)
+        self.kb_base_dir = str(kb_base_dir) if kb_base_dir else ""
+        self._config = config
+        self._expander = expander
+        self._lane_writers = dict(lane_writers or {})
+        self._judge = judge
+        self._fts = fts_pipeline or TmFtsPipeline(self.kb_base_dir or None)
+        self._concept_client = concept_client
+        # Optional ``async (question, known_disciplines) -> list[str] | None`` (tests).
+        self._discipline_classifier = discipline_classifier
+        # Document language per (document_key, source_digest), one
+        # cache per index directory, shared by pipeline instances in this process.
+        self._document_languages = _DOCUMENT_LANGUAGE_CACHES
+
+    # ---- lifecycle -----------------------------------------------------
+
+    def _audit(self, kb_name: str, written: list[str]) -> tuple[dict[str, Any], bool]:
+        """The coverage, and whether the index has the ``written`` files.
+
+        Other files do not matter: one may wait for its own upload, have failed, or be deleted.
+        """
+        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+        expected = {self._fts._document_key(Path(path), kb_dir) for path in written}
+        coverage = audit_kb_coverage(kb_dir, expected=expected - self._fts.unreadable_keys)
+        whole = coverage["status"] in {"complete", "partial"}
+        return coverage, whole and not coverage["missing_document_count"]
+
+    async def initialize(self, kb_name: str, file_paths: list[str], **kwargs: Any) -> bool:
+        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+        before = {
+            str(entry.get("storage_path") or "")
+            for entry in list_kb_versions(kb_dir)
+            if str(entry.get("provider") or "").lower() in {"tm_fts", "cheap_first"}
+        }
+        success = await self._fts.initialize(kb_name, list(file_paths), **kwargs)
+        if not success:
+            return False
+        coverage, written = await asyncio.to_thread(self._audit, kb_name, list(file_paths))
+        if not written:
+            # TmFtsPipeline publishes its own version. When cheap_first rejects
+            # that new version, remove only the newly-created physical index;
+            # an older complete tm_fts version remains available.
+            try:
+                for entry in list_kb_versions(kb_dir):
+                    location = str(entry.get("storage_path") or "")
+                    if location and location not in before:
+                        shutil.rmtree(Path(location), ignore_errors=True)
+            finally:
+                raise CheapFirstCoverageError(coverage)
+        return True
+
+    def _backup_ready_index(
+        self, kb_name: str
+    ) -> tuple[Path, Path, tempfile.TemporaryDirectory[str], bytes | None, bool] | None:
+        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+        version = latest_ready_provider_version(kb_dir, PROVIDER)
+        if version is None:
+            return None
+        storage_dir = Path(str(version["storage_path"]))
+        db_path = storage.database_path(storage_dir)
+        if not db_path.is_file():
+            return None
+        backup_dir = tempfile.TemporaryDirectory(prefix="cheap-first-backup-")
+        backup_db = Path(backup_dir.name) / "tm_fts.sqlite3"
+        try:
+            with sqlite3.connect(db_path) as source, sqlite3.connect(backup_db) as target:
+                source.backup(target)
+        except Exception:
+            backup_dir.cleanup()
+            raise
+        signatures_path = storage_dir / storage.PARSE_SIGNATURES_FILENAME
+        if signatures_path.is_file():
+            shutil.copy2(signatures_path, Path(backup_dir.name) / signatures_path.name)
+        pages_path = storage_dir / "source_pages.json"
+        pages_bytes = pages_path.read_bytes() if pages_path.is_file() else None
+        return storage_dir, db_path, backup_dir, pages_bytes, pages_path.exists()
+
+    def _restore_ready_index(
+        self,
+        *,
+        db_path: Path,
+        backup_db: Path,
+        pages_path: Path,
+        pages_bytes: bytes | None,
+        pages_existed: bool,
+    ) -> None:
+        with sqlite3.connect(backup_db) as source, sqlite3.connect(db_path) as target:
+            source.backup(target)
+        signatures_backup = Path(backup_db).parent / storage.PARSE_SIGNATURES_FILENAME
+        signatures_path = Path(db_path).parent / storage.PARSE_SIGNATURES_FILENAME
+        if signatures_backup.is_file():
+            shutil.copy2(signatures_backup, signatures_path)
+        else:
+            signatures_path.unlink(missing_ok=True)
+        if pages_existed:
+            pages_path.write_bytes(pages_bytes or b"")
+        else:
+            pages_path.unlink(missing_ok=True)
+
+    async def add_documents(self, kb_name: str, file_paths: list[str], **kwargs: Any) -> bool:
+        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+        before_versions = {
+            str(entry.get("storage_path") or "")
+            for entry in list_kb_versions(kb_dir)
+            if str(entry.get("provider") or "").lower() in {"tm_fts", "cheap_first"}
+        }
+        try:
+            backup = await asyncio.to_thread(self._backup_ready_index, kb_name)
+        except Exception as exc:
+            raise RuntimeError(
+                "cheap_first could not snapshot the ready tm_fts index; "
+                "add_documents was refused before writing."
+            ) from exc
+        try:
+            success = await self._fts.add_documents(kb_name, list(file_paths), **kwargs)
+            if not success:
+                if backup is not None:
+                    backup[2].cleanup()
+                return False
+            coverage, written = await asyncio.to_thread(self._audit, kb_name, list(file_paths))
+        except Exception:
+            if backup is not None:
+                backup[2].cleanup()
+            raise
+        if written:
+            if backup is not None:
+                backup[2].cleanup()
+            return True
+
+        rolled_back = True
+        try:
+            if backup is not None:
+                storage_dir, db_path, backup_dir, pages_bytes, pages_existed = backup
+                await asyncio.to_thread(
+                    self._restore_ready_index,
+                    db_path=db_path,
+                    backup_db=Path(backup_dir.name) / "tm_fts.sqlite3",
+                    pages_path=storage_dir / "source_pages.json",
+                    pages_bytes=pages_bytes,
+                    pages_existed=pages_existed,
+                )
+                backup_dir.cleanup()
+            else:
+                for entry in list_kb_versions(kb_dir):
+                    location = str(entry.get("storage_path") or "")
+                    if location and location not in before_versions:
+                        shutil.rmtree(Path(location), ignore_errors=True)
+        except Exception:
+            rolled_back = False
+            if backup is not None:
+                backup[2].cleanup()
+        raise CheapFirstCoverageError(coverage, rolled_back=rolled_back)
+
+    async def delete(self, kb_name: str, **kwargs: Any) -> bool:
+        return await self._fts.delete(kb_name, **kwargs)
+
+    async def remove_document(self, kb_name: str, document_key: str) -> bool:
+        return await self._fts.remove_document(kb_name, document_key)
+
+    # ---- search plumbing ----------------------------------------------
+
+    def _configure(self) -> CheapFirstConfig:
+        return self._config or CheapFirstConfig.from_env()
+
+    def _lane_writer_map(
+        self,
+        config: CheapFirstConfig,
+    ) -> tuple[dict[str, LaneQueryWriter], list[str]]:
+        writer_warnings: list[str] = []
+        if config.query_provider not in {"deepseek", "deeptutor"}:
+            writer_warnings.append("writer_provider_invalid")
+        if config.query_reasoning_effort not in {"none", "low", "high", "max"}:
+            writer_warnings.append("writer_effort_invalid")
+        if writer_warnings:
+            return (
+                {
+                    "zh": SourceLaneQueryWriter("zh"),
+                    "en": SourceLaneQueryWriter("en"),
+                },
+                writer_warnings,
+            )
+        if self._expander is not None:
+            adapter = ExpanderLaneAdapter(self._expander, config)
+            return {
+                "zh": adapter.for_language("zh"),
+                "en": adapter.for_language("en"),
+            }, []
+        if self._lane_writers:
+            return dict(self._lane_writers), []
+        api_key = config.deepseek_api_key(os.environ)
+        task_configured = False
+        try:
+            from deeptutor.services.model_selection.tasks import (
+                TaskKind,
+                task_service_configured,
+            )
+
+            task_configured = task_service_configured(kind=TaskKind.RETRIEVAL_QUERY_WRITER)
+        except Exception:
+            task_configured = False
+        if not task_configured and not self._writer_fallback_ready(config, api_key):
+            return (
+                {
+                    "zh": SourceLaneQueryWriter("zh"),
+                    "en": SourceLaneQueryWriter("en"),
+                },
+                ["writer_unconfigured"],
+            )
+        client = DeepSeekResponsesClient(
+            api_key,
+            base_url=config.query_base_url,
+            model=config.query_model,
+            reasoning_effort=config.query_reasoning_effort,
+            timeout=config.query_timeout_seconds,
+            fallback=config.query_provider,
+        )
+        return (
+            {
+                "zh": LLMLaneQueryWriter("zh", config, client),
+                "en": LLMLaneQueryWriter("en", config, client),
+            },
+            [],
+        )
+
+    def _writer_fallback_ready(self, config: CheapFirstConfig, api_key: str) -> bool:
+        """Whether the mode the writer falls back to has somewhere to send a prompt.
+
+        ``deeptutor`` has always run on the app's main LLM, so it needs that configuration rather
+        than a DeepSeek key; ``deepseek`` is the direct client and needs its key.
+        """
+        if config.query_provider != "deeptutor":
+            return bool(api_key)
+        try:
+            from deeptutor.services.llm import get_llm_client
+
+            get_llm_client()
+        except Exception:
+            return False
+        return True
+
+    def _concept_client_for(
+        self,
+        writers: Mapping[str, LaneQueryWriter],
+    ) -> Any | None:
+        """Injected client, else the LLM client this pipeline built."""
+        if self._concept_client is not None:
+            return self._concept_client
+        if self._expander is not None or self._lane_writers:
+            return None
+        for writer in writers.values():
+            if isinstance(writer, LLMLaneQueryWriter):
+                return writer.llm_client
+        return None
+
+    def _discipline_enabled(self, config: CheapFirstConfig, kb_name: str) -> bool:
+        """Discipline filter switch: ``on``/``off`` as set, ``auto`` = knowledge bases of purpose textbook."""
+        if config.discipline_filter != "auto":
+            return config.discipline_filter == "on"
+        return bool(self.kb_base_dir) and kb_purpose(self.kb_base_dir, kb_name) == "textbook"
+
+    def _scope_setup(
+        self,
+        config: CheapFirstConfig,
+        kb_name: str,
+        document_keys: list[str] | None,
+        given: GivenDiscipline | None = None,
+    ) -> tuple[ScopeCatalog | None, str]:
+        """The book catalog the lanes choose a discipline scope from, and a status.
+
+        Status ``off`` (switch), ``book_scope`` (an explicit book scope wins) or ``unavailable`` (the KB's
+        books have no labels a scope could use) come without a catalog; ``on`` comes with one. A single
+        label group is usable when a decided given discipline names a main discipline: book fit then
+        still has a course to judge against.
+        """
+        if not self._discipline_enabled(config, kb_name):
+            return None, "off"
+        if document_keys:
+            return None, "book_scope"
+        catalog = ScopeCatalog(BookLabels.load(resolve_kb_dir(self.kb_base_dir, kb_name)))
+        if not catalog.usable(given):
+            return None, "unavailable"
+        return catalog, "on"
+
+    def _judge_client(self, config: CheapFirstConfig) -> Any:
+        if self._judge is not None:
+            return self._judge
+        return JevJudge(config)
+
+    @staticmethod
+    def _candidate_key(row: dict[str, Any]) -> tuple[str, str, Any, Any, str]:
+        content = str(row.get("content") or "")
+        page_index = row.get("page_index")
+        if row.get("locator_kind") == "section":
+            page_index = None
+        return (
+            str(row.get("document_key") or ""),
+            str(row.get("locator_kind") or ""),
+            page_index,
+            row.get("section"),
+            hashlib.sha256(content.encode("utf-8", "replace")).hexdigest(),
+        )
+
+    @staticmethod
+    def _raw_score_fields(row: Mapping[str, Any]) -> dict[str, Any]:
+        """The unweighted BM25 and the document weight beside the weighted score."""
+        weight = float(row["doc_weight"])
+        bm25 = float(row.get("bm25_score") or 0.0)
+        return {
+            "bm25_raw": round(bm25 / weight, 6) if weight else None,
+            "doc_weight": weight,
+        }
+
+    @staticmethod
+    def _as_candidate(row: dict[str, Any], query_variant: str) -> dict[str, Any]:
+        bm25 = float(row.get("score") or 0.0)
+        block_ids = row.get("block_ids")
+        if not isinstance(block_ids, list):
+            block_ids = []
+        candidate = dict(row)
+        candidate.update(
+            {
+                "bm25_score": bm25,
+                "score": bm25,
+                "block_ids": [str(value) for value in block_ids],
+                "query_variant": query_variant,
+                "_query_variants": [query_variant],
+                "_query_languages": [],
+                "_query_language_sources": {},
+                "_first_index": 0,
+            }
+        )
+        candidate["_key"] = CheapFirstPipeline._candidate_key(candidate)
+        candidate.setdefault("chunk_id", ChunkIdentity.of(candidate)[0])
+        return candidate
+
+    def _fts_queries(
+        self,
+        storage_dir: Path,
+        *,
+        queries: list[str],
+        per_query_limit: int,
+        document_keys: list[str] | None,
+        doc_weights: Mapping[str, float] | None = None,
+    ) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for query in queries:
+            for row in storage.search_database(
+                storage.database_path(storage_dir),
+                query,
+                top_k=per_query_limit,
+                document_keys=document_keys,
+                doc_weights=doc_weights,
+            ):
+                rows.append(self._as_candidate(row, query))
+        return rows
+
+    @staticmethod
+    def _number(value: Any) -> float | None:
+        if value is None or isinstance(value, bool):
+            return None
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    def _concept_trace(
+        self,
+        concept_state: dict[str, Any],
+        fragment_stats: dict[str, int],
+        config: CheapFirstConfig,
+    ) -> tuple[dict[str, Any] | None, dict[str, int] | None]:
+        """``(concept_seats, fragment_merge)`` trace blocks of a question with a concept plan.
+
+        Present whenever the plan was active or skipped for budget (zeros when the pool step did not run);
+        both ``None`` for a question without a plan. The two blocks are independent of each other.
+        """
+        status = concept_state["plan"].status
+        if status not in self.CONCEPT_ACTIVE_STATUSES and status != "budget_skipped":
+            return None, None
+        seats = concept_state.get("seats") or {
+            "queries": 0,
+            "depth": int(config.concept_reserved_rows),
+            "ratio": float(config.concept_reserve_ratio),
+            "reserved": 0,
+            "cap": int(CONCEPT_RESERVED_MAX),
+            "cap_hit": False,
+        }
+        return seats, {
+            "candidates": int(fragment_stats.get("candidates", 0)),
+            "merged": int(fragment_stats.get("merged", 0)),
+            "reverted_budget": int(fragment_stats.get("reverted_budget", 0)),
+            "extra_requests": int(fragment_stats.get("extra_requests", 0)),
+        }
+
+    @staticmethod
+    def _attach_section_headers(storage_dir: Path, selected: list[dict[str, Any]]) -> None:
+        """Set ``exercise_section_header`` on the returned exercise rows that lack a heading.
+
+        Reads the index only for the returned rows; no JEV call, no extra source. A failed read
+        leaves the rows without headers.
+        """
+        if not selected:
+            return
+        try:
+            connection = storage.connect_database(
+                storage.database_path(storage_dir), read_only=True
+            )
+        except (storage.FtsStorageError, sqlite3.Error, OSError):
+            return
+        try:
+            locator = ExerciseHeaderLocator(connection)
+            for candidate in selected:
+                if candidate.get("window_of"):
+                    # A window takes the header of its first member row that has one (once).
+                    members = [
+                        {
+                            **member,
+                            "document_key": member.get("document_key")
+                            or candidate.get("document_key"),
+                        }
+                        for member in candidate.get("_window_members") or []
+                    ]
+                    header = next(
+                        (
+                            found
+                            for found in (locator.header(member) for member in members)
+                            if found
+                        ),
+                        "",
+                    )
+                else:
+                    header = locator.header(
+                        candidate, from_position=candidate.get("_position_method") is not None
+                    )
+                if header:
+                    candidate["exercise_section_header"] = header
+        except sqlite3.Error:
+            return
+        finally:
+            connection.close()
+
+    @classmethod
+    def _public_concept_coverage(
+        cls,
+        concept_plan: Any,
+        concept_of: Mapping[tuple[Any, ...], str],
+        candidates: Any,
+        selected: Any,
+        gate: Any = None,
+        config: Any = None,
+        coverage: Any = None,
+    ) -> list[dict[str, Any]] | None:
+        """Count returned rows and their rerank matches in active-plan order.
+
+        Literal concept/alias matches supply membership; an explicit label or legacy
+        owner map is also accepted. ``qualified`` counts returned rows meeting the
+        hybrid web threshold; ``covered`` means that count is nonzero. The legacy
+        positional arguments remain accepted without consulting JEV flags or state.
+        """
+        from deeptutor.services.rag.hybrid.config import HybridConfig
+
+        if concept_plan is None or concept_plan.status not in cls.CONCEPT_ACTIVE_STATUSES:
+            return None
+        concepts = list(dict.fromkeys(concept_plan.concepts))
+        returned = dict.fromkeys(concepts, 0)
+        qualified = dict.fromkeys(concepts, 0)
+        threshold = HybridConfig.from_env().web_threshold
+        for row in selected:
+            if "_concepts" in row:
+                owners = row["_concepts"]
+            elif "concept" in row:
+                owners = (row["concept"],)
+            else:
+                owner = concept_of.get(row.get("_key"))
+                owners = (owner,)
+            score = cls._number(row.get("score"))
+            for concept in dict.fromkeys(owners):
+                if concept in returned:
+                    returned[concept] += 1
+                    if score is not None and score >= threshold:
+                        qualified[concept] += 1
+        return [
+            {
+                "concept": concept,
+                "qualified": qualified[concept],
+                "returned": returned[concept],
+                "covered": qualified[concept] > 0,
+            }
+            for concept in concepts
+        ]
+
+    def _source(self, candidate: dict[str, Any]) -> dict[str, Any]:
+        text = str(candidate.get("content") or "")
+        # An exercise row without a heading of its own carries its section's
+        # start heading as one line before its text (no extra source, no extra JEV call).
+        header = str(candidate.get("exercise_section_header") or "").replace("\n", " ").strip()
+        header = header[: ExerciseHeaderLocator.HEADER_CHARS]
+        if header and header not in text:
+            text = f"{header}\n{text}"
+        else:
+            header = ""
+        digest, _source_digest = ChunkIdentity.of(candidate)
+        relevance = self._number(candidate.get("score"))
+        bm25 = float(candidate.get("bm25_score") or 0.0)
+        chunk_types = [
+            str(label) for label in candidate.get("chunk_types") or [] if ChunkType.is_valid(label)
+        ]
+        source = {
+            "file_name": str(candidate.get("file_name") or candidate.get("document_key") or ""),
+            "title": str(candidate.get("file_name") or candidate.get("document_key") or ""),
+            "content": str(candidate.get("snippet") or ""),
+            "text": text,
+            "snippet": str(candidate.get("snippet") or ""),
+            "source": str(candidate.get("document_key") or ""),
+            "page": candidate.get("page"),
+            "page_index": candidate.get("page_index"),
+            "page_label": candidate.get("page_label"),
+            "section": candidate.get("section"),
+            "locator_kind": str(candidate.get("locator_kind") or ""),
+            "document_key": str(candidate.get("document_key") or ""),
+            "source_digest": str(candidate.get("source_digest") or ""),
+            "chunk_id": digest,
+            "chunk_types": chunk_types,
+            "chunk_type": chunk_types[0] if chunk_types else None,
+            "block_ids": list(candidate.get("block_ids") or []),
+            "reference_text": str(candidate.get("reference_text") or ""),
+            "bm25_score": round(bm25, 6),
+            "score": relevance,
+            "query_variant": str(candidate.get("query_variant") or ""),
+            "query_variants": list(candidate.get("_query_variants") or []),
+            "query_languages": list(candidate.get("_query_languages") or []),
+            "query_language_sources": {
+                str(key): list(value)
+                for key, value in dict(candidate.get("_query_language_sources") or {}).items()
+            },
+            "neighbor_of": candidate.get("neighbor_of"),
+            # None when the row has no exercise section header (no empty string).
+            "section_header": header or None,
+        }
+        if candidate.get("merged_neighbour"):
+            # JEV read this chunk with the named next chunk appended.
+            source["merged_neighbour"] = candidate["merged_neighbour"]
+        if candidate.get("doc_weight") is not None:
+            source.update(self._raw_score_fields(candidate))
+        if candidate.get("backfill"):
+            source["backfill"] = True  # Outside the question's discipline
+        if candidate.get("rank_weight") is not None:
+            # Ordering weight of a book in scope only through an extra label (not on the wire).
+            source["rank_weight"] = candidate["rank_weight"]
+        if candidate.get("window_of"):
+            # The window's member chunk ids and the union of their pages.
+            source["window_of"] = list(candidate["window_of"])
+            source["pages"] = list(candidate.get("window_pages") or [])
+        if candidate.get("page_source") is not None:
+            source.update(
+                {
+                    "page_source": candidate.get("page_source"),
+                    "alignment_score": candidate.get("alignment_score"),
+                    "alignment_method": candidate.get("alignment_method"),
+                }
+            )
+        return source
+
+    @staticmethod
+    def _content_from_sources(
+        sources: list[dict[str, Any]],
+        *,
+        next_number: Callable[[], int] | None = None,
+    ) -> str:
+        """Render the answer context from the returned rows.
+
+        A chat turn hands in a per-call ``next_number`` counter, so each row is
+        written as ``[i] <row>`` with ``i`` starting at 1 for this call. The
+        turn ledger rewrites those local numbers to turn-global ones when the
+        results are collected in prepared order. Callers that do not number
+        turn rows leave it ``None`` and get the previous text byte for byte.
+        """
+        parts: list[str] = []
+        for source in sources:
+            if source.get("locator_kind") == "page":
+                label = f"page {source.get('page')}"
+            else:
+                label = f"section {source.get('section') or source.get('title')}"
+            marks: list[str] = []
+            if source.get("backfill"):
+                marks.append("[补位:非本学科]")
+            if source.get("discipline_fallback"):
+                # The whole pool was a fallback; do not let the writer read it as in-discipline.
+                marks.append("[补位:学科不适配]")
+            mark = f"{' '.join(marks)} " if marks else ""
+            prefix = ""
+            if next_number is not None:
+                source["n"] = next_number()
+                prefix = f"[{source['n']}] "
+            parts.append(
+                f"{prefix}{mark}[{source.get('title')} · {label}]\n{source.get('text', '')}"
+            )
+        return "\n\n".join(parts)
+
+    @staticmethod
+    def _figure_candidate_set(
+        storage_dir: Path,
+        sources: list[dict[str, Any]],
+        exclude_asset_ids: Sequence[str] = (),
+    ):
+        with storage.VisualBlockReader(storage.database_path(storage_dir)) as reader:
+            return FigureCandidateBuilder().build(sources, reader, exclude_asset_ids)
+
+    @staticmethod
+    def _skipped_figures_result(
+        *,
+        candidates_count: int = 0,
+        reason: str | None = None,
+        judge_requests: int = 0,
+        image_fallbacks: int | None = None,
+    ) -> dict[str, Any]:
+        """Return a skipped whole-question figure selection payload."""
+        selection: dict[str, Any] = {
+            "status": "skipped",
+            "judge_requests": judge_requests,
+        }
+        if reason is not None:
+            selection["reason"] = reason
+        if image_fallbacks is not None:
+            selection["image_fallbacks"] = image_fallbacks
+        return {
+            "figures": [],
+            "figure_candidates_count": candidates_count,
+            "figure_selection": selection,
+            "warnings": [],
+        }
+
+    async def _retrieve_figures(
+        self,
+        *,
+        query: str,
+        storage_dir: Path,
+        sources: list[dict[str, Any]],
+        ledger: JudgeLedger,
+        config: CheapFirstConfig,
+        deadline: float | None = None,
+        kb_name: str | None = None,
+        discipline_route: str | None = None,
+        exclude_asset_ids: Sequence[str] = (),
+    ) -> dict[str, Any]:
+        """``discipline_route``: the question's classified route, or None
+        when no classification is available (old route-free weak rule)."""
+        image_mode = config.figure_selection_mode != "text"
+        if not config.figure_retrieval:
+            return self._skipped_figures_result()
+        remaining = None if deadline is None else max(0.0, float(deadline) - time.monotonic())
+        required = min(
+            self.FIGURE_SELECTION_MIN_REMAINING_SECONDS,
+            max(0.05, float(config.judge_timeout_seconds)),
+        )
+        if remaining is not None and remaining < required:
+            return self._skipped_figures_result(reason="deadline")
+        candidate_set = await asyncio.to_thread(
+            self._figure_candidate_set,
+            storage_dir,
+            sources,
+            exclude_asset_ids,
+        )
+        remaining = None if deadline is None else max(0.0, float(deadline) - time.monotonic())
+        if remaining is not None and remaining < required:
+            return self._skipped_figures_result(
+                candidates_count=candidate_set.candidate_count,
+                reason="deadline",
+            )
+        anchor = next(
+            (
+                source
+                for source in sources
+                if source.get("neighbor_of") is None
+                and source.get("document_key")
+                and source.get("source_digest")
+            ),
+            None,
+        )
+        # The whole-question anchor is the top-ranked source.
+        anchor_text = FigureCandidateBuilder._reference_text(anchor) if anchor is not None else ""
+        anchor_document_key = str(anchor.get("document_key") or "") if anchor else ""
+        candidates = with_forced_from_universe(
+            candidate_set,
+            anchor_text=anchor_text,
+            anchor_document_key=anchor_document_key,
+        )
+        if not candidates:
+            return self._skipped_figures_result(
+                candidates_count=candidate_set.candidate_count,
+            )
+        state = _FigureJudgeState()
+        judge = self._figure_judge(
+            ledger=ledger,
+            config=config,
+            query=query,
+            kb_name=kb_name,
+            deadline=deadline,
+            required=required,
+            state=state,
+        )
+        try:
+            choice = await achoose_figures(
+                route=discipline_route,
+                anchor_candidates=candidates,
+                anchor_text=anchor_text,
+                anchor_document_key=anchor_document_key,
+                judge=judge,
+                threshold=config.figure_threshold,
+                cap=WHOLE_QUESTION_FIGURE_CAP,
+            )
+        except _FigureDeadline:
+            return self._skipped_figures_result(
+                candidates_count=candidate_set.candidate_count,
+                reason="deadline",
+                judge_requests=state.requests,
+                image_fallbacks=state.image_fallbacks if image_mode else None,
+            )
+        if state.calls == 0:
+            # Every candidate was an icon or a small weak candidate.
+            return self._skipped_figures_result(
+                candidates_count=candidate_set.candidate_count,
+                reason="filtered",
+            )
+        degraded = choice.status == "degraded"
+        warnings: list[str] = list(choice.warnings)
+        chosen_ids = {candidate.asset_id for candidate in choice.chosen}
+        judged_batch, judged_scores = choice.judged[0]
+        # Per-candidate judge probabilities (no caption text) for the harness.
+        figure_scores = [
+            {
+                "document_key": getattr(candidate, "document_key", None),
+                "page_index": getattr(candidate, "page_index", None),
+                "block_id": getattr(candidate, "block_id", None),
+                "origin": getattr(candidate, "origin", None),
+                "figure_label": getattr(candidate, "figure_label", None),
+                "probability": (
+                    round(float(judged_scores[index]), 4)
+                    if judged_scores is not None and judged_scores[index] is not None
+                    else (
+                        round(float(state.raw[index]), 4)
+                        if index < len(state.raw) and state.raw[index] is not None
+                        else None
+                    )
+                ),
+                "chosen": candidate.asset_id in chosen_ids,
+            }
+            for index, candidate in enumerate(judged_batch)
+        ]
+        figures = FigureResultPresenter.present(choice.chosen)
+        return {
+            "figures": figures,
+            "figure_candidates_count": candidate_set.candidate_count,
+            "figure_selection": {
+                "status": "degraded" if degraded else "ok",
+                "judge_requests": state.requests,
+                "candidate_scores": figure_scores,
+                **({"image_fallbacks": state.image_fallbacks} if image_mode else {}),
+                **(
+                    {"reason": ("budget" if state.reason == "budget" else "unavailable")}
+                    if degraded
+                    else {}
+                ),
+            },
+            "warnings": warnings,
+        }
+
+    def _figure_judge(
+        self,
+        *,
+        ledger: JudgeLedger,
+        config: CheapFirstConfig,
+        query: str,
+        kb_name: str | None,
+        deadline: float | None,
+        required: float,
+        state: "_FigureJudgeState",
+    ):
+        """One awaitable JEV figure judgement per candidate list.
+
+        Returns aligned probabilities, or None when JEV gave no complete scores
+        ("judge failed"); raises ``_FigureDeadline`` when time ran out.
+        """
+        image_mode = config.figure_selection_mode != "text"
+
+        async def judge(candidates: list[FigureCandidate]) -> list[float | None] | None:
+            state.calls += 1
+            normalizer_fallbacks = 0
+            vision_plan = None
+            vision_fallbacks = 0
+            if image_mode and candidates:
+                if not kb_name:
+                    normalizer_fallbacks = sum(
+                        FigureVisionRequestBuilder.should_attach(
+                            candidate,
+                            config.figure_selection_mode,
+                        )
+                        for candidate in candidates
+                    )
+                else:
+                    loader = FigureVisionAssetLoader(resolve_kb_dir(self.kb_base_dir, kb_name))
+                    normalizer_fallbacks = await asyncio.to_thread(
+                        FigureVisionRequestBuilder.prepare,
+                        candidates,
+                        mode=config.figure_selection_mode,
+                        loader=loader,
+                    )
+                remaining = (
+                    None if deadline is None else max(0.0, float(deadline) - time.monotonic())
+                )
+                if remaining is not None and remaining < required:
+                    state.image_fallbacks = normalizer_fallbacks
+                    raise _FigureDeadline
+                vision_plan = FigureVisionRequestBuilder.build_plan(
+                    query,
+                    candidates,
+                    mode=config.figure_selection_mode,
+                    intent=ledger.intent,
+                    model=config.jev_model,
+                    normalizer_fallbacks=normalizer_fallbacks,
+                )
+                vision_fallbacks = (
+                    int(vision_plan.image_fallbacks)
+                    if vision_plan is not None
+                    else normalizer_fallbacks
+                )
+            request_plan = (
+                vision_plan if vision_plan is not None and vision_plan.has_assets else None
+            )
+            set_vision_plan = getattr(ledger.judge, "set_vision_plan", None)
+            if set_vision_plan is not None:
+                set_vision_plan(request_plan)
+            before = ledger.requests_used
+            judged = await ledger.select_figures(
+                candidates,
+                query=query,
+                deadline=deadline,
+            )
+            state.requests += max(0, ledger.requests_used - before)
+            image_fallbacks = (
+                int(getattr(judged, "image_fallbacks", 0) or 0) if request_plan is not None else 0
+            )
+            if image_mode and request_plan is None:
+                image_fallbacks = max(vision_fallbacks, normalizer_fallbacks)
+            elif request_plan is not None and image_fallbacks == 0:
+                image_fallbacks = vision_fallbacks
+            state.image_fallbacks += image_fallbacks
+            state.reason = judged.reason
+            state.raw = list(getattr(judged, "probabilities", None) or [])
+            if judged.reason == "deadline":
+                raise _FigureDeadline
+            if not bool(judged.complete):
+                return None
+            return list(judged.probabilities)
+
+        return judge
+
+    # ---- figure-only selection for one blueprint step ------------
+
+    # Physical JEV requests per step call: anchor judgement plus one borrow judgement.
+    STEP_FIGURE_REQUEST_BUDGET = 4
+
+    async def _step_discipline(
+        self,
+        config: CheapFirstConfig,
+        kb_name: str,
+        query: str,
+    ) -> list[str]:
+        """Classifier labels of the question ([] when unavailable or failed)."""
+        index = load_discipline_index(resolve_kb_dir(self.kb_base_dir, kb_name))
+        if not index:
+            return []
+        try:
+            if self._discipline_classifier is not None:
+                found = await asyncio.wait_for(
+                    self._discipline_classifier(query, index),
+                    timeout=config.query_timeout_seconds,
+                )
+            else:
+                writers, _warnings = self._lane_writer_map(config)
+                found, _usage = await classify_question(
+                    self._concept_client_for(writers),
+                    query,
+                    index,
+                    timeout=config.query_timeout_seconds,
+                    **({"model": config.query_model} if config.query_model else {}),
+                )
+        except Exception as exc:  # noqa: BLE001 - a failed classifier means route "other"
+            self.logger.debug("step discipline classification failed: %s", type(exc).__name__)
+            return []
+        return [str(name) for name in (found or []) if str(name) in index][:3]
+
+    async def select_step_figures(
+        self,
+        *,
+        kb_name: str,
+        query: str,
+        step_text: str,
+        ref_chunk_ids: list[str],
+        discipline_route: str | None = None,
+        cap: int = STEP_FIGURE_CAP,
+        mode: str = "select",
+    ) -> dict[str, Any]:
+        """Figures for one step: anchor book only, medicine may borrow.
+
+        ``mode="candidates"`` returns the coarse candidates (filters and image dedupe,
+        no JEV, no discipline classifier, no borrowing) for the tutor's planner to choose from.
+
+        Returns ``{"choice", "labels", "route"}`` or ``{"error_type", ...}``.
+        """
+        candidates_mode = mode == CANDIDATES_MODE
+        config = self._configure()
+        judge = self._judge_client(config)
+        kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+        version = await asyncio.to_thread(latest_ready_provider_version, kb_dir, PROVIDER)
+        if version is None:
+            version = await asyncio.to_thread(latest_published_tm_fts_version, kb_dir)
+        if version is None:
+            return {"error_type": "fts_index_missing", "needs_reindex": True}
+        if not candidates_mode and not getattr(judge, "is_configured", lambda: True)():
+            return {"error_type": "judge_not_configured", "needs_reindex": False}
+        storage_dir = Path(str(version["storage_path"]))
+        try:
+            chunks = await asyncio.to_thread(ChunkRefReader.read, storage_dir, list(ref_chunk_ids))
+        except storage.FtsSchemaMismatch:
+            return {"error_type": "fts_schema_mismatch", "needs_reindex": True}
+        except (storage.FtsStorageError, sqlite3.Error, OSError):
+            return {"error_type": "fts_query_failed", "needs_reindex": False}
+        if not any(chunks):
+            return {"error_type": "unknown_chunk_id", "unknown_chunk_ids": [str(ref_chunk_ids[0])]}
+        # Unknown refs (window ids, passages of other libraries) are dropped and reported;
+        # the first known one is the anchor.
+        unresolved = [str(ref) for ref, chunk in zip(ref_chunk_ids, chunks) if chunk is None]
+        resolved = [chunk for chunk in chunks if chunk is not None]
+        labels: list[str] = []
+        route: str | None
+        if discipline_route:
+            route = str(discipline_route)
+        elif candidates_mode:
+            # No model call in candidates mode: the route-free weak filter applies.
+            route = None
+        else:
+            labels = await self._step_discipline(config, kb_name, query)
+            route = resolve_discipline_route(labels)
+        anchor = resolved[0]
+        anchor_key = str(anchor["document_key"])
+        anchor_text = FigureCandidateBuilder._reference_text(anchor)
+        pools: dict[str, list[dict[str, Any]]] = {}
+        for chunk in resolved:
+            pools.setdefault(str(chunk["document_key"]), []).append(chunk)
+        anchor_set = await asyncio.to_thread(
+            self._figure_candidate_set, storage_dir, pools.pop(anchor_key)
+        )
+        anchor_candidates = with_forced_from_universe(
+            anchor_set,
+            anchor_text=anchor_text,
+            anchor_document_key=anchor_key,
+        )
+        if candidates_mode:
+            choice = coarse_candidates(
+                route=route,
+                anchor_candidates=anchor_candidates,
+                anchor_text=anchor_text,
+                anchor_document_key=anchor_key,
+                cap=cap,
+            )
+            return {
+                "choice": choice,
+                "labels": labels,
+                "route": route or "unclassified",
+                "judge_requests": 0,
+                "unresolved_refs": unresolved,
+            }
+
+        async def borrow_pools() -> list[list[FigureCandidate]]:
+            """Built only when medicine actually borrows."""
+            values: list[list[FigureCandidate]] = []
+            for document_sources in pools.values():
+                borrowed = await asyncio.to_thread(
+                    self._figure_candidate_set, storage_dir, document_sources
+                )
+                values.append(list(borrowed.candidates))
+            return values
+
+        ledger = JudgeLedger(
+            judge,
+            request_budget=self.STEP_FIGURE_REQUEST_BUDGET,
+            judge_model=config.jev_model,
+        )
+        deadline = time.monotonic() + float(config.search_timeout_seconds)
+        state = _FigureJudgeState()
+        judge_query = "\n\n".join(
+            part for part in (str(query).strip(), str(step_text or "").strip()) if part
+        )
+        jev_judge = self._figure_judge(
+            ledger=ledger,
+            config=config,
+            query=judge_query,
+            kb_name=kb_name,
+            deadline=deadline,
+            required=min(
+                self.FIGURE_SELECTION_MIN_REMAINING_SECONDS,
+                max(0.05, float(config.judge_timeout_seconds)),
+            ),
+            state=state,
+        )
+
+        async def step_judge(candidates: list[FigureCandidate]) -> list[float | None] | None:
+            try:
+                return await jev_judge(candidates)
+            except _FigureDeadline:
+                return None  # No JEV scores, the degraded fallback applies
+
+        choice = await achoose_figures(
+            route=route,
+            anchor_candidates=anchor_candidates,
+            anchor_text=anchor_text,
+            anchor_document_key=anchor_key,
+            judge=step_judge,
+            threshold=config.figure_threshold,
+            cap=cap,
+            borrow_pools=borrow_pools if route == "medicine" and pools else (),
+        )
+        return {
+            "choice": choice,
+            "labels": labels,
+            "route": route,
+            "judge_requests": state.requests,
+            "unresolved_refs": unresolved,
+        }
+
+    async def _search_inner(self, query: str, kb_name: str, **kwargs: Any) -> dict[str, Any]:
+        from deeptutor.services.rag.hybrid.search import search_kb
+
+        return await search_kb(self, query, kb_name, **kwargs)
+
+    async def search_own_libraries(
+        self, query: str, libraries: Mapping[str, Path], **kwargs: Any
+    ) -> dict[str, Any]:
+        """Search the student's own libraries without a textbook library."""
+        from deeptutor.services.rag.hybrid.search import search_own_libraries
+
+        async with asyncio.timeout(self._configure().search_timeout_seconds):
+            return await search_own_libraries(self, query, libraries, **kwargs)
+
+    @staticmethod
+    def _parse_search_intent(value: Any) -> RetrievalIntent | None:
+        if value is None or isinstance(value, RetrievalIntent):
+            return value
+        if isinstance(value, Mapping):
+            return RetrievalIntent.from_mapping(value)
+        raise IntentError("intent must be an object")
+
+    async def search(self, query: str, kb_name: str, **kwargs: Any) -> dict[str, Any]:
+        if not str(query or "").strip():
+            try:
+                fallback_config = self._configure()
+                fallback_top_k = int(kwargs.get("top_k") or fallback_config.top_k)
+                fallback_top_k = max(1, min(fallback_top_k, 20))
+            except Exception:
+                fallback_top_k = None
+            try:
+                intent = self._parse_search_intent(kwargs.get("intent"))
+            except IntentError:
+                coverage = await asyncio.to_thread(
+                    audit_kb_coverage,
+                    resolve_kb_dir(self.kb_base_dir, kb_name),
+                )
+                return _error_result(
+                    str(query),
+                    error_type="bad_intent",
+                    message="cheap_first retrieval intent is invalid.",
+                    coverage=coverage,
+                    needs_reindex=False,
+                    requested_top_k=fallback_top_k,
+                    warnings=["bad_intent"],
+                )
+            return _empty_result(
+                str(query or ""),
+                requested_top_k=fallback_top_k,
+                intent=intent,
+            )
+        document_keys = kwargs.get("document_keys")
+        if document_keys is not None:
+            document_keys = [str(value) for value in document_keys]
+        try:
+            config = self._configure()
+        except Exception:
+            fallback_config = CheapFirstConfig()
+            try:
+                fallback_top_k = int(kwargs.get("top_k") or fallback_config.top_k)
+            except (TypeError, ValueError):
+                fallback_top_k = fallback_config.top_k
+            fallback_top_k = max(1, min(fallback_top_k, 20))
+            coverage = await asyncio.to_thread(
+                audit_kb_coverage, resolve_kb_dir(self.kb_base_dir, kb_name)
+            )
+            return _error_result(
+                str(query),
+                error_type="configuration_unavailable",
+                message="cheap_first configuration is invalid.",
+                coverage=coverage,
+                needs_reindex=False,
+                requested_top_k=fallback_top_k,
+                retrieval={
+                    "rounds": 0,
+                    "queries": [],
+                    "query_generation": "fallback",
+                    "candidate_count": 0,
+                    "returned_count": 0,
+                    "qgate": {
+                        "status": "unavailable",
+                        "max_score": None,
+                        "threshold": fallback_config.qgate_threshold,
+                    },
+                    "calibration": "unavailable",
+                    "coverage": _coverage_summary(coverage),
+                    "degraded": True,
+                    "warnings": ["configuration_unavailable"],
+                },
+            )
+        try:
+            top_k = int(kwargs.get("top_k") or config.top_k)
+        except (TypeError, ValueError):
+            top_k = config.top_k
+        top_k = max(1, min(top_k, 20))
+        try:
+            intent = self._parse_search_intent(kwargs.get("intent"))
+        except IntentError:
+            coverage = await asyncio.to_thread(
+                audit_kb_coverage,
+                resolve_kb_dir(self.kb_base_dir, kb_name),
+            )
+            return _error_result(
+                str(query),
+                error_type="bad_intent",
+                message="cheap_first retrieval intent is invalid.",
+                coverage=coverage,
+                needs_reindex=False,
+                requested_top_k=top_k,
+                warnings=["bad_intent"],
+            )
+        if document_keys is not None and not document_keys:
+            return _empty_result(
+                str(query),
+                requested_top_k=top_k,
+                intent=intent,
+            )
+        try:
+            async with asyncio.timeout(config.search_timeout_seconds):
+                return await self._search_inner(
+                    str(query),
+                    kb_name,
+                    top_k=top_k,
+                    document_keys=document_keys,
+                    intent=intent,
+                    exclude_chunk_ids=[str(v) for v in kwargs.get("exclude_chunk_ids") or ()],
+                    exclude_asset_ids=[str(v) for v in kwargs.get("exclude_asset_ids") or ()],
+                    row_scope=kwargs.get("row_scope")
+                    if isinstance(kwargs.get("row_scope"), RowScope)
+                    else None,
+                    citation_numberer=kwargs.get("citation_numberer"),
+                    learner_hint=kwargs.get("learner_hint")
+                    if isinstance(kwargs.get("learner_hint"), Mapping)
+                    else None,
+                    discipline=kwargs.get("discipline")
+                    if isinstance(kwargs.get("discipline"), Mapping)
+                    else None,
+                    **{
+                        key: kwargs[key]
+                        for key in ("own_libraries", "held_hashes")
+                        if kwargs.get(key)
+                    },
+                )
+        except (storage.FtsStorageError, sqlite3.Error) as exc:
+            index_failure = isinstance(exc, storage.FtsStorageError) or getattr(
+                exc, "sqlite_errorcode", None
+            ) in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_SCHEMA}
+            coverage = await asyncio.to_thread(
+                audit_kb_coverage, resolve_kb_dir(self.kb_base_dir, kb_name)
+            )
+            return _error_result(
+                str(query),
+                error_type="fts_schema_mismatch"
+                if isinstance(exc, storage.FtsSchemaMismatch)
+                else "fts_index_missing"
+                if index_failure
+                else "fts_query_failed",
+                message="Knowledge base FTS index needs rebuilding.",
+                coverage=coverage,
+                needs_reindex=index_failure,
+                requested_top_k=top_k,
+                intent=intent,
+            )
+        except TimeoutError:
+            kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
+            coverage = await asyncio.to_thread(audit_kb_coverage, kb_dir)
+            return _error_result(
+                str(query),
+                error_type="search_timeout",
+                message=f"Knowledge base '{kb_name}' search exceeded its time budget.",
+                coverage=coverage,
+                needs_reindex=False,
+                requested_top_k=top_k,
+                intent=intent,
+                retrieval={
+                    "rounds": 0,
+                    "queries": [],
+                    "query_generation": "fallback",
+                    "candidate_count": 0,
+                    "returned_count": 0,
+                    "qgate": {
+                        "status": "unavailable",
+                        "max_score": None,
+                        "threshold": config.qgate_threshold,
+                    },
+                    "calibration": "unavailable",
+                    "coverage": _coverage_summary(coverage),
+                    "degraded": True,
+                    "warnings": ["search_timeout"],
+                },
+            )
+
+
+async def build_default_pipeline(kb_base_dir: str | None = None) -> CheapFirstPipeline:
+    return CheapFirstPipeline(kb_base_dir)
+
+
+__all__ = ["CheapFirstPipeline", "PROVIDER", "build_default_pipeline"]

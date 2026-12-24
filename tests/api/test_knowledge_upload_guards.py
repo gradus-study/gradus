@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Contract tests for the KB upload/delete route guards.
 
 ``deeptutor/api/routers/knowledge.py`` is the data-integrity entry point for
@@ -16,6 +17,7 @@ No product code is changed by this file.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import importlib
 import io
 import json
@@ -40,11 +42,6 @@ except Exception:  # pragma: no cover - optional heavy imports in lightweight en
 pytestmark = pytest.mark.skipif(
     router is None, reason="deeptutor.api.routers.knowledge could not be imported"
 )
-
-
-@pytest.fixture(autouse=True)
-def _disable_pocketbase(monkeypatch):
-    monkeypatch.setattr("deeptutor.services.pocketbase_client.is_pocketbase_enabled", lambda: False)
 
 
 def _build_app() -> FastAPI:
@@ -73,7 +70,7 @@ def _seed_kb(
     files: dict[str, str] | None = None,
     file_hashes: dict[str, str] | None = None,
 ) -> Path:
-    """Create a ready llamaindex KB with raw files and indexed hashes."""
+    """Create a ready cheap_first KB with raw files and indexed hashes."""
     kb_dir = manager.base_dir / name
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True, exist_ok=True)
@@ -84,12 +81,12 @@ def _seed_kb(
 
     manager.config.setdefault("knowledge_bases", {})[name] = {
         "path": name,
-        "rag_provider": "llamaindex",
+        "rag_provider": "cheap_first",
         "status": "ready",
     }
     manager._save_config()
 
-    metadata: dict = {"rag_provider": "llamaindex", "needs_reindex": False}
+    metadata: dict = {"rag_provider": "cheap_first", "needs_reindex": False}
     if file_hashes is not None:
         metadata["file_hashes"] = dict(file_hashes)
     (kb_dir / "metadata.json").write_text(json.dumps(metadata), encoding="utf-8")
@@ -198,7 +195,7 @@ def test_upload_rejects_provider_mismatch_with_kb(monkeypatch, tmp_path: Path) -
     with TestClient(_build_app()) as client:
         response = client.post(
             "/api/knowledge-bases/kb/upload",
-            data={"rag_provider": "pageindex"},
+            data={"rag_provider": "graphrag"},
             files=_upload("demo.txt", b"hello"),
         )
 
@@ -359,6 +356,8 @@ def test_delete_raw_file_updates_listing_metadata_and_disk(monkeypatch, tmp_path
 
 def test_delete_whole_kb_updates_listing_and_disk(monkeypatch, tmp_path: Path) -> None:
     manager = _real_manager(monkeypatch, tmp_path)
+    monkeypatch.setattr("deeptutor.access.library.require_library_owner", lambda _: None)
+    monkeypatch.setattr("deeptutor.access.library.deleting_library", lambda _: nullcontext(lambda: None))
     kb_dir = _seed_kb(manager, files={"notes.txt": "hello"})
     second_dir = _seed_kb(manager, "kb-two", files={"extra.md": "x"})
 

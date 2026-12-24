@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Inspect extraction limits without equating emitted assets with whole-book coverage."""
 
 from __future__ import annotations
@@ -104,22 +105,87 @@ def record_coverage(
 def coverage_overview(
     kb_dir: Path, *, source_path: str = "", offset: int = 0, limit: int = 100
 ) -> dict[str, Any]:
-    store = VisualAssetStore(kb_dir)
-    records = store._read_manifest()
-    root = kb_dir / "raw"
-    if root.is_symlink():
-        raise OSError("Raw source directory is unsafe")
-    reports = []
-    files = (
-        [root / source_path] if source_path else sorted(root.rglob("*")) if root.is_dir() else []
-    )
-    for path in files:
+    return VisualCoverageScanner(
+        kb_dir, source_path=source_path, offset=offset, limit=limit
+    ).overview()
+
+
+class VisualCoverageScanner:
+    """Count retained assets without materialising the whole manifest.
+
+    The catalog used to be built from ``_read_manifest()``: a 155 MB manifest
+    became a ~1.2 GB parse for one coverage page.  This scanner hashes the
+    source files it reports, then streams the manifest once, keeping only the
+    distinct source locators of those documents and the requested window.
+    """
+
+    def __init__(
+        self, kb_dir: Path, *, source_path: str = "", offset: int = 0, limit: int = 100
+    ) -> None:
+        self.kb_dir = Path(kb_dir)
+        self.source_path = source_path
+        self.offset = offset
+        self.limit = limit
+
+    def overview(self) -> dict[str, Any]:
+        store = VisualAssetStore(self.kb_dir)
+        root = self.kb_dir / "raw"
+        if root.is_symlink():
+            raise OSError("Raw source directory is unsafe")
+        files = (
+            [root / self.source_path]
+            if self.source_path
+            else sorted(root.rglob("*"))
+            if root.is_dir()
+            else []
+        )
+        reports: list[dict[str, Any]] = []
+        wanted: dict[tuple[Any, Any], int] = {}
+        for path in files:
+            report = self._file_report(store, root, path)
+            if report is None:
+                continue
+            wanted.setdefault((report["source_path"], report["source_document_id"]), len(reports))
+            reports.append(report)
+        retained: list[set[Any]] = [set() for _ in range(len(reports))]
+        assets: list[dict[str, Any]] = []
+        total = 0
+        for record in store.iter_records():
+            index = wanted.get((record.get("source_path"), record.get("source_document_id")))
+            if index is not None:
+                retained[index].add(record.get("source_locator"))
+            if self.source_path and record.get("source_path") != self.source_path:
+                continue
+            if self.offset <= total < self.offset + self.limit:
+                assets.append(record)
+            total += 1
+        documents = [
+            {
+                **report,
+                "retained_count": len(retained[index]),
+                "indexing_status": "not_verified_by_extraction_report",
+            }
+            for index, report in enumerate(reports)
+        ]
+        # Return a bounded catalog and total; retention itself remains unbounded.
+        return {
+            "documents": documents,
+            "assets": assets,
+            "total_assets": total,
+            "offset": self.offset,
+            "limit": self.limit,
+            "model_image_limit": 2,
+        }
+
+    def _file_report(
+        self, store: VisualAssetStore, root: Path, path: Path
+    ) -> dict[str, Any] | None:
         if (
             path.is_symlink()
             or not path.is_file()
             or not path.resolve().is_relative_to(root.resolve())
         ):
-            continue
+            return None
         key = path.relative_to(root).as_posix()
         digest = _sha256_file(path)
         report_file = store.root / "coverage" / (sha256(key.encode()).hexdigest() + ".json")
@@ -133,6 +199,10 @@ def coverage_overview(
             report = json.loads(read_text(report_file))
             if not isinstance(report, dict) or report.get("source_document_id") != digest:
                 raise ValueError("outdated coverage")
+            if not isinstance(report.get("source_path"), str) or not report["source_path"]:
+                # A report written by an older or partial writer must not turn
+                # the whole overview into a 500; fall back to the raw file key.
+                report["source_path"] = key
         except (OSError, ValueError):
             report = {
                 "source_path": key,
@@ -141,25 +211,4 @@ def coverage_overview(
                 "issues": [{"status": "unverified", "reason": "extraction_coverage_unknown"}],
                 "page_fallback": path.suffix.casefold() == ".pdf",
             }
-        retained = [
-            r
-            for r in records.values()
-            if r.get("source_path") == key and r.get("source_document_id") == digest
-        ]
-        reports.append(
-            {
-                **report,
-                "retained_count": len({r.get("source_locator") for r in retained}),
-                "indexing_status": "not_verified_by_extraction_report",
-            }
-        )
-    assets = [r for r in records.values() if not source_path or r.get("source_path") == source_path]
-    # Return a bounded catalog and total; retention itself remains unbounded.
-    return {
-        "documents": reports,
-        "assets": assets[offset : offset + limit],
-        "total_assets": len(assets),
-        "offset": offset,
-        "limit": limit,
-        "model_image_limit": 2,
-    }
+        return report

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Thin HTTP client for Tencent WeKnora's documented REST API."""
 
 from __future__ import annotations
@@ -29,12 +30,19 @@ class WeKnoraClient:
         *,
         timeout: float = 60.0,
         transport: Optional[httpx.AsyncBaseTransport] = None,
+        public_only: bool = False,
     ) -> None:
+        self._public_only = public_only
         self._config = config
         self._timeout = timeout
         self._transport = transport
 
     def _open(self) -> httpx.AsyncClient:
+        from deeptutor.services.mcp.network import checked_transport
+
+        transport = self._transport
+        if transport is None and self._public_only:
+            transport = checked_transport(self._config.base_url)
         return httpx.AsyncClient(
             base_url=self._config.base_url,
             headers={
@@ -42,7 +50,7 @@ class WeKnoraClient:
                 "X-API-Key": self._config.api_key,
             },
             timeout=self._timeout,
-            transport=self._transport,
+            transport=transport,
         )
 
     async def _request_json(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
@@ -50,7 +58,7 @@ class WeKnoraClient:
         # saved would leave retrieval vulnerable to DNS rebinding later.
         from deeptutor.services.mcp.network import validate_mcp_url_async
 
-        ok, error = await validate_mcp_url_async(self._config.base_url)
+        ok, error = await validate_mcp_url_async(self._config.base_url, strict=self._public_only)
         if not ok:
             raise WeKnoraAPIError(f"Unsafe WeKnora server URL: {error}")
 

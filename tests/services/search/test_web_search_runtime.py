@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for TutorBot-style web_search runtime behavior."""
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from deeptutor.services.search.source_filter import (
     settings_from_config,
 )
 from deeptutor.services.search.types import Citation, SearchResult, WebSearchResponse
+from tests._support.timing import HANG_GUARD_S
 
 
 @pytest.fixture(autouse=True)
@@ -130,7 +132,7 @@ def test_web_search_none_provider_returns_actionable_configuration_error(monkeyp
     assert result["provider"] == "none"
     assert result["error_code"] == "search_provider_not_configured"
     assert "Settings" in result["answer"]
-    assert "DuckDuckGo" in result["answer"]
+    assert "configure a search provider" in result["answer"]
 
 
 def test_web_search_perplexity_missing_key_hard_fails(monkeypatch) -> None:
@@ -144,18 +146,11 @@ def test_web_search_perplexity_missing_key_hard_fails(monkeypatch) -> None:
             missing_credentials=True,
         ),
     )
-    with pytest.raises(ValueError, match="perplexity requires api_key"):
+    with pytest.raises(ValueError, match="perplexity is not configured.*api_key"):
         web_search("hello")
 
 
-def test_web_search_missing_key_falls_back_to_duckduckgo(monkeypatch) -> None:
-    captured: dict[str, object] = {}
-
-    def _fake_get_provider(name: str, **kwargs):
-        captured["provider"] = name
-        captured["kwargs"] = kwargs
-        return _FakeProvider(name)
-
+def test_web_search_missing_key_requires_provider_configuration(monkeypatch) -> None:
     _patch_runtime(
         monkeypatch,
         ResolvedSearchConfig(
@@ -167,13 +162,8 @@ def test_web_search_missing_key_falls_back_to_duckduckgo(monkeypatch) -> None:
             proxy="http://127.0.0.1:7890",
         ),
     )
-    monkeypatch.setattr("deeptutor.services.search.get_provider", _fake_get_provider)
-    result = web_search("hello")
-    assert captured["provider"] == "duckduckgo"
-    assert result["provider"] == "duckduckgo"
-    kwargs = captured["kwargs"]
-    assert kwargs["proxy"] == "http://127.0.0.1:7890"
-    assert kwargs["max_results"] == 3
+    with pytest.raises(ValueError, match="Configure a search provider"):
+        web_search("hello")
 
 
 def test_web_search_searxng_uses_base_url(monkeypatch) -> None:
@@ -216,7 +206,7 @@ def test_web_search_runtime_failure_falls_through_the_chain(monkeypatch) -> None
             api_key="serper-key",
             max_results=5,
         ),
-        candidates=["tavily", "duckduckgo"],
+        candidates=["tavily"],
         credentials={"tavily": ("tavily-key", "")},
     )
     monkeypatch.setattr("deeptutor.services.search.get_provider", _fake_get_provider)
@@ -227,7 +217,8 @@ def test_web_search_runtime_failure_falls_through_the_chain(monkeypatch) -> None
     fallback = result["search_fallback"]
     assert fallback["requested"] == "serper"
     assert fallback["used"] == "tavily"
-    assert "202 Ratelimit" in fallback["failures"][0]
+    # The provider's own text may hold its address, and this reaches the learner.
+    assert fallback["failures"] == ["serper: RuntimeError"]
     # The fallback provider runs on its own credentials, never the failed
     # provider's key.
     assert seen[1][1]["api_key"] == "tavily-key"
@@ -276,13 +267,13 @@ def test_web_search_raises_when_every_candidate_fails(monkeypatch) -> None:
             api_key="brave-key",
             max_results=5,
         ),
-        candidates=["duckduckgo"],
+        candidates=[],
     )
     monkeypatch.setattr(
         "deeptutor.services.search.get_provider",
         lambda name, **kwargs: _FailingProvider(name),
     )
-    with pytest.raises(Exception, match="brave: 202 Ratelimit; duckduckgo: 202 Ratelimit"):
+    with pytest.raises(Exception, match="brave: 202 Ratelimit"):
         web_search("hello")
 
 
@@ -925,17 +916,28 @@ def test_source_filter_web_risk_caches_lookups() -> None:
 def test_web_risk_batch_has_one_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     from deeptutor.services.search import source_filter
 
+    waits: list[tuple[int, float | None]] = []
+    release = threading.Event()
+
+    def observed_wait(futures, timeout=None):
+        waits.append((len(futures), timeout))
+        return wait(futures, timeout=timeout)
+
+    def stuck(_url: str, *, api_key: str) -> bool:
+        release.wait(HANG_GUARD_S)
+        return True
+
     monkeypatch.setattr(source_filter, "_WEB_RISK_BATCH_TIMEOUT_S", 0.05)
-
-    def slow(_url: str, *, api_key: str) -> bool:
-        time.sleep(0.2)
-        return False
-
-    started = time.monotonic()
+    monkeypatch.setattr(source_filter, "wait", observed_wait)
     urls = [f"https://example.org/page-{i}" for i in range(12)]
-    assert source_filter._web_risk_rejections(urls, api_key="test", request_web_risk=slow) == set()
-    assert time.monotonic() - started < 0.15
-    wait(list(source_filter._web_risk_inflight.values()), timeout=2)
+    try:
+        flagged = source_filter._web_risk_rejections(urls, api_key="test", request_web_risk=stuck)
+        # No lookup had answered, and the whole batch spent one timeout, not one per URL.
+        assert flagged == set()
+        assert waits == [(12, 0.05)]
+    finally:
+        release.set()
+        wait(list(source_filter._web_risk_inflight.values()), timeout=HANG_GUARD_S)
 
 
 def test_concurrent_web_risk_calls_share_inflight_lookup() -> None:
@@ -949,7 +951,7 @@ def test_concurrent_web_risk_calls_share_inflight_lookup() -> None:
         nonlocal calls
         calls += 1
         started.set()
-        assert release.wait(2)
+        assert release.wait(HANG_GUARD_S)
         return True
 
     url = "https://example.org/shared-lookup"
@@ -957,11 +959,11 @@ def test_concurrent_web_risk_calls_share_inflight_lookup() -> None:
         first = executor.submit(
             source_filter._web_risk_rejections, [url], api_key="test", request_web_risk=lookup
         )
-        assert started.wait(2)
+        assert started.wait(HANG_GUARD_S)
         second = executor.submit(
             source_filter._web_risk_rejections, [url], api_key="test", request_web_risk=lookup
         )
         release.set()
-        assert first.result(timeout=2) == {url}
-        assert second.result(timeout=2) == {url}
+        assert first.result(timeout=HANG_GUARD_S) == {url}
+        assert second.result(timeout=HANG_GUARD_S) == {url}
     assert calls == 1

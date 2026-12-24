@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """GraphRAG + LightRAG engine knobs stored in RuntimeSettingsService."""
 
 from __future__ import annotations
@@ -149,8 +150,7 @@ def test_preflight_shape_for_all_engines() -> None:
     from deeptutor.services.rag.preflight import engine_preflight
 
     for provider in (
-        "llamaindex",
-        "pageindex",
+        "cheap_first",
         "graphrag",
         "lightrag",
         "lightrag-server",
@@ -184,6 +184,6 @@ def test_graphrag_static_preflight_does_not_guess_structured_output_support(
 def test_preflight_unknown_provider_falls_back_to_default() -> None:
     from deeptutor.services.rag.preflight import engine_preflight
 
-    # Unknown providers normalize to the default (llamaindex) engine.
+    # Unknown providers normalize to the default (cheap_first) engine.
     report = engine_preflight("does-not-exist")
-    assert any(c["key"] == "embedding" for c in report["checks"])
+    assert report == engine_preflight("cheap_first")

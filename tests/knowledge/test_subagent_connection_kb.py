@@ -1,21 +1,12 @@
-"""Local and remote subagent connections exclude Partners."""
+# Modified by the Gradus project, 2026.
+"""CLI connections retain their generic metadata."""
 
 from __future__ import annotations
 
-from pathlib import Path
 
-from deeptutor.knowledge.manager import KnowledgeBaseManager
+def test_register_cli_connection_has_generic_metadata(tmp_path) -> None:
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
 
-
-def test_partners_are_selected_directly_not_registered(tmp_path: Path) -> None:
-    import pytest
-
-    manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    with pytest.raises(ValueError, match="Ask partner"):
-        manager.register_subagent_connection("Panda Kate", "partner")
-
-
-def test_register_cli_connection_has_no_partner_id(tmp_path: Path) -> None:
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
 
     manager.register_subagent_connection("MyClaude", "claude_code", cwd="")

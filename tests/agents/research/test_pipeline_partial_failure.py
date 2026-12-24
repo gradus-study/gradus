@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Deep Research must not report success when a research block fails (issue #595).
 
 A subtopic that raises (or exhausts its iteration budget without finishing) is
@@ -114,3 +115,20 @@ async def test_all_blocks_complete_is_not_partial() -> None:
     assert meta["partial"] is False
     assert meta["failed_block_count"] == 0
     assert meta["failed_block_titles"] == []
+
+
+async def test_research_pipeline_trace_labels_localized_in_zh() -> None:
+    with (
+        patch("deeptutor.agents.research.pipeline.get_llm_config", lambda: _FakeLLM()),
+        patch("deeptutor.agents.research.pipeline.get_tool_registry", lambda: _FakeRegistry()),
+    ):
+        zh_pipeline = ResearchPipeline(language="zh", runtime_config={"queue": {"max_length": 5}})
+        en_pipeline = ResearchPipeline(language="en", runtime_config={"queue": {"max_length": 5}})
+
+    assert zh_pipeline._t("labels.rephrase", default="Rephrase") == "澄清主题"
+    assert zh_pipeline._t("labels.decompose", default="Decompose") == "分解子主题"
+    assert zh_pipeline._t("labels.research_step", default="Research step") == "研究块"
+    assert zh_pipeline._t("labels.tool_call", default="Tool call") == "工具调用"
+    assert zh_pipeline._t("labels.retrieve", default="Retrieve") == "检索"
+    assert zh_pipeline._t("labels.references_heading", default="References") == "参考资料"
+    assert en_pipeline._t("labels.rephrase", default="Rephrase") != "澄清主题"

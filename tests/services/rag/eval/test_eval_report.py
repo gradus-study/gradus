@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the retrieval-evaluation report."""
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ def _scored(case_id: str = "q1", query: str = "what is alpha", hits=({0},), gold
         gold_count=gold_count,
         hits=hits,
         metrics=evaluate_hits(case_id, hits, gold_count, K),
-        provider="llamaindex",
+        provider="cheap_first",
     )
 
 
@@ -43,7 +44,7 @@ def _report(*evaluations: QueryEvaluation) -> EvalReport:
     return EvalReport(
         dataset_name="physics-ch1",
         kb_name="textbook",
-        provider="llamaindex",
+        provider="cheap_first",
         k=K,
         mode="hybrid",
         policy=MatchPolicy(),
@@ -75,7 +76,7 @@ def test_to_dict_carries_the_run_context_and_per_case_detail() -> None:
 
     assert payload["dataset"] == "physics-ch1"
     assert payload["kb"] == "textbook"
-    assert payload["provider"] == "llamaindex"
+    assert payload["provider"] == "cheap_first"
     assert payload["k"] == K
     assert payload["mode"] == "hybrid"
     assert payload["duration_seconds"] == 1.23
@@ -114,7 +115,7 @@ def test_summary_lines_describe_the_run_and_the_metrics() -> None:
 
     joined = "\n".join(lines)
     assert "kb: textbook" in joined
-    assert "provider: llamaindex" in joined
+    assert "provider: cheap_first" in joined
     assert "k: 5  mode: hybrid" in joined
     assert "cases: 2  scored: 1  failed: 1" in joined
     assert "recall@5=1.000" in joined

@@ -1,0 +1,9 @@
+Pick the discipline(s) of the textbook(s) that should answer this question.
+Allowed values (use only these names):
+- math: mathematics: analysis, algebra, differential equations, complex analysis, probability (probability and statistics may list math and ml_optimization together); also the mathematical modelling of circuits, pendulums and vibrations (list the applied discipline as well)
+- physics: physics, electromagnetism, mechanics, optics, quantum
+- medicine: clinical and basic medicine (anatomy, physiology, pathology, pharmacology) AND the mathematics and physics taught in medical school (医用高等数学, 医学物理学); a math or physics question set in a medical context should also list medicine
+A question that truly spans fields may list up to 3. If unsure, return an empty list.
+Rule: if the question models or solves a physical or engineering system with mathematical methods (for example the differential equation of an RL or RLC circuit, a pendulum, damped vibration), return math AND the applied discipline (electronics, physics, ...), never only the applied one. The same holds for applied examples that appear in a mathematics textbook.
+Return JSON only: {"disciplines": ["..."]}.
+Question: Solve the differential equation of an RLC circuit

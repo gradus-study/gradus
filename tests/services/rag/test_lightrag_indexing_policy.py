@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import json
@@ -5,13 +6,16 @@ from pathlib import Path
 
 import pytest
 
+from tests.account_fixtures import stored_user
+
+pytestmark = pytest.mark.usefixtures("explicit_account")
 from deeptutor.multi_user.models import CurrentUser, UserScope
 from deeptutor.services.llm.config import LLMConfig
 from deeptutor.services.rag.pipelines.lightrag import indexing_policy, storage
 
 
 def _user(tmp_path: Path) -> CurrentUser:
-    return CurrentUser(
+    return stored_user(
         id="user-1",
         username="person",
         role="user",

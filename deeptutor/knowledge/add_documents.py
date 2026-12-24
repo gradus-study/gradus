@@ -1,27 +1,38 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """Incrementally add documents to an existing knowledge base."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 import json
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, List, Optional
+from typing import TYPE_CHECKING, List, Literal, Optional
 
-from deeptutor.knowledge.staging import content_hash, stage_source
+from deeptutor.knowledge.library_work import LibraryDeletedError
+from deeptutor.knowledge.staging import (
+    DELETED_KEY,
+    content_hash,
+    deleted_files,
+    refused_names,
+    stage_source,
+)
+from deeptutor.knowledge.textless import TEXTLESS_KEY, record_textless_files, textless_files
+from deeptutor.knowledge.unfinished import UNFINISHED_KEY, could_not_read
 from deeptutor.services.config import resolve_llm_runtime_config
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, shared_path_lock
+from deeptutor.services.rag.doc_meta_page_count import DocMetaPageCount
 from deeptutor.services.rag.factory import (
+    CHEAP_FIRST_PROVIDER,
     DEFAULT_PROVIDER,
     LIGHTRAG_PROVIDER,
-    has_ready_provider_index,
+    TM_FTS_PROVIDER,
     normalize_provider_name,
 )
-from deeptutor.services.rag.index_probe import provider_failure_summary
 from deeptutor.services.rag.index_versioning import list_kb_versions
 from deeptutor.services.rag.provider_binding import resolve_bound_provider
 from deeptutor.services.rag.service import RAGService
@@ -38,6 +49,7 @@ DEFAULT_BASE_DIR = "./data/knowledge_bases"
 
 if TYPE_CHECKING:
     from deeptutor.knowledge.manager import KnowledgeBaseManager
+    from deeptutor.multi_user.models import CurrentUser
 
 
 @dataclass(frozen=True)
@@ -46,6 +58,27 @@ class DocumentIndexFailure:
 
     file_path: Path
     error: str
+    #: "file": it cannot be read. "reader": reading was not possible now, or took too long.
+    #: "index": it was read or may be fine, but the index could not be written.
+    cause: Literal["file", "reader", "index"] = "file"
+
+    @classmethod
+    def of(cls, path: Path, error: Exception) -> DocumentIndexFailure:
+        from deeptutor.services.office_preview import OfficePreviewTimeout, OfficePreviewUnavailable
+        from deeptutor.utils.document_extractor import (
+            DocumentReaderStoppedError,
+            DocumentTimeoutError,
+        )
+
+        not_now = (
+            DocumentReaderStoppedError,
+            DocumentTimeoutError,
+            OfficePreviewTimeout,
+            OfficePreviewUnavailable,
+        )
+        if isinstance(error, not_now):
+            return cls(path, str(error), "reader")
+        return cls(path, str(error), "file" if could_not_read(error) else "index")
 
 
 @dataclass(frozen=True)
@@ -53,11 +86,12 @@ class DocumentIndexResult:
     """Structured incremental-index result.
 
     A task can no longer infer success from "no exception": every staged file is
-    explicitly accounted for as either processed or failed.
+    explicitly accounted for as processed, failed, or read without finding text.
     """
 
     processed_files: list[Path]
     failures: list[DocumentIndexFailure]
+    textless: list[Path] = field(default_factory=list)
 
     @property
     def processed_count(self) -> int:
@@ -103,7 +137,14 @@ def _read_metadata(metadata_file: Path) -> dict:
 
 def _write_metadata(metadata_file: Path, metadata: dict) -> None:
     """Persist a KB's metadata.json atomically (pretty-printed, non-ASCII preserved)."""
-    atomic_write_json(metadata_file, metadata)
+    with shared_path_lock(metadata_file):
+        # Index snapshots do not own attachment identity or material ownership.
+        # Preserve the current maps even when indexing began before a save.
+        current = _read_metadata(metadata_file)
+        for key in ("adders", "attachment_saves", DELETED_KEY, TEXTLESS_KEY, UNFINISHED_KEY):
+            if key in current:
+                metadata[key] = current[key]
+        atomic_write_json(metadata_file, metadata)
 
 
 def _raw_hash_key(file_path: Path, raw_dir: Path) -> str:
@@ -144,17 +185,31 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
     raw_dir = kb_dir / "raw"
     hash_key = _raw_hash_key(file_path, raw_dir)
 
-    target = file_path.resolve()
-    if target.exists():
-        target.unlink()
-
     metadata_file = kb_dir / "metadata.json"
-    metadata = _read_metadata(metadata_file)
-    hashes = metadata.get("file_hashes")
-    was_indexed = isinstance(hashes, dict) and hash_key in hashes
-    if was_indexed:
-        del hashes[hash_key]
-        _write_metadata(metadata_file, metadata)
+    with shared_path_lock(metadata_file):
+        target = file_path.resolve()
+        metadata = _read_metadata(metadata_file)
+        if target.exists():
+            saves = metadata.get("attachment_saves", {})
+            metadata.setdefault(DELETED_KEY, {})[hash_key] = {
+                "hash": content_hash(target),
+                "attachments": [key for key, name in saves.items() if name == hash_key],
+            }
+            target.unlink()
+        hashes = metadata.get("file_hashes")
+        was_indexed = isinstance(hashes, dict) and hash_key in hashes
+        if was_indexed:
+            del hashes[hash_key]
+        metadata.get("adders", {}).pop(hash_key, None)
+        for key in (TEXTLESS_KEY, UNFINISHED_KEY):
+            if hash_key in metadata.get(key, ()):
+                metadata[key].remove(hash_key)
+        metadata["attachment_saves"] = {
+            attachment: material
+            for attachment, material in metadata.get("attachment_saves", {}).items()
+            if material != hash_key
+        }
+        atomic_write_json(metadata_file, metadata)
 
     return RawDocumentRemoval(rel_path=hash_key, was_indexed=was_indexed)
 
@@ -171,7 +226,13 @@ class DocumentAdder:
         progress_tracker=None,
         rag_provider: str | None = None,
         accepted_indexing_snapshot=None,
+        owner: CurrentUser | None = None,
     ):
+        from deeptutor.access.account import get_current_user, resolve_user
+        from deeptutor.services.workspace.context import current_workspace_id
+
+        self.owner = resolve_user(owner.id) if owner is not None else get_current_user()
+        self.storage_workspace_id = current_workspace_id()
         self.kb_name = kb_name
         self.base_dir = Path(base_dir)
         self.kb_dir = self.base_dir / kb_name
@@ -180,8 +241,6 @@ class DocumentAdder:
             raise ValueError(f"Knowledge base does not exist: {kb_name}")
 
         self.raw_dir = self.kb_dir / "raw"
-        self.llamaindex_storage_dir = self.kb_dir / "llamaindex_storage"
-        self.legacy_rag_storage_dir = self.kb_dir / "rag_storage"
         self.metadata_file = self.kb_dir / "metadata.json"
 
         # Fail on UID-mismatched / unwritable volumes before the "not initialized"
@@ -196,35 +255,15 @@ class DocumentAdder:
         else:
             self.rag_provider = self._provider_from_binding()
 
-        has_provider_index = has_ready_provider_index(self.kb_dir, self.rag_provider)
-
-        if (
-            self.rag_provider == DEFAULT_PROVIDER
-            and not has_provider_index
-            and self.legacy_rag_storage_dir.exists()
-        ):
-            raise ValueError(
-                f"Knowledge base '{kb_name}' uses legacy index format and requires reindex before incremental add"
-            )
-
-        # Both pipelines create their first index on add; existing broken versions
-        # still require reindex instead of being silently replaced (#1458).
-        versions = list_kb_versions(self.kb_dir)
-        allows_bootstrap = (
-            self.rag_provider
-            in {
-                DEFAULT_PROVIDER,
-                LIGHTRAG_PROVIDER,
-            }
-            and not versions
-        )
-        if not has_provider_index and not allows_bootstrap:
-            if versions:
-                summary = provider_failure_summary(self.kb_dir, self.rag_provider)
-                raise ValueError(
-                    f"Knowledge base has no ready {self.rag_provider} index; reindex required: "
-                    f"{summary or 'stored index version is incomplete'}"
-                )
+        # These pipelines create their first index on add. Whether an existing index can take more
+        # is checked once the library is free: another task may be building it now.
+        creates_index = {
+            DEFAULT_PROVIDER,
+            LIGHTRAG_PROVIDER,
+            TM_FTS_PROVIDER,
+            CHEAP_FIRST_PROVIDER,
+        }
+        if self.rag_provider not in creates_index and not list_kb_versions(self.kb_dir):
             raise ValueError(f"Knowledge base not initialized ({self.rag_provider}): {kb_name}")
 
         self.accepted_indexing_snapshot = accepted_indexing_snapshot
@@ -283,6 +322,7 @@ class DocumentAdder:
         ingested_hashes = self.get_ingested_hashes()
         files_to_process: list[Path] = []
         resolved_source_root = Path(source_root).resolve() if source_root else None
+        deleted = deleted_files(self.raw_dir.parent)
 
         for source in source_files:
             source_path = Path(source)
@@ -291,11 +331,17 @@ class DocumentAdder:
                 continue
 
             current_hash = self._get_file_hash(source_path)
-            if current_hash in ingested_hashes.values() and not allow_duplicates:
+            resolved_source = source_path.resolve()
+            # The text indexes take in a second copy as well: the first may be deleted.
+            known = (
+                [ingested_hashes.get(_raw_hash_key(source_path, self.raw_dir))]
+                if self.rag_provider in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}
+                and resolved_source.is_relative_to(self.raw_dir.resolve())
+                else ingested_hashes.values()
+            )
+            if current_hash in known and not allow_duplicates:
                 logger.info(f"Skipped (content already indexed): {source_path.name}")
                 continue
-
-            resolved_source = source_path.resolve()
 
             # Files already saved under raw/ (e.g. by the upload route, possibly
             # inside a folder) are indexed in place — never flattened to the
@@ -309,7 +355,12 @@ class DocumentAdder:
             else:
                 dest_path = self.raw_dir / source_path.name
 
-            staged_path, copied = stage_source(source_path, dest_path, source_hash=current_hash)
+            staged_path, copied = stage_source(
+                source_path,
+                dest_path,
+                source_hash=current_hash,
+                refused=refused_names(self.raw_dir, current_hash, deleted),
+            )
             if copied:
                 logger.info(f"Staged to raw: {staged_path.relative_to(self.raw_dir).as_posix()}")
             else:
@@ -318,24 +369,69 @@ class DocumentAdder:
 
         return files_to_process
 
-    async def process_new_documents(self, new_files: List[Path]) -> DocumentIndexResult:
-        """Index staged files via the KB's bound provider."""
+    async def process_new_documents(
+        self, new_files: List[Path], *, recognized: bool = False
+    ) -> DocumentIndexResult:
+        """Index staged files via the KB's bound provider.
+
+        ``recognized`` files were read before without finding text. Until their recognized text
+        is indexed they stay known as such, and one still without text is a failure.
+        """
+        from deeptutor.access.account import account_context
+        from deeptutor.services.workspace.context import workspace_context
+
+        with account_context(self.owner.id), workspace_context(self.storage_workspace_id):
+            if recognized:
+                return await self._process_new_documents(new_files)
+            # What an earlier file of the same name was must not hide a failure of this one.
+            await asyncio.to_thread(
+                record_textless_files,
+                self.kb_dir,
+                read=[_raw_hash_key(path, self.raw_dir) for path in new_files],
+                textless=(),
+            )
+            result = await self._process_new_documents(new_files)
+            return await self._without_textless_failures(result)
+
+    async def _without_textless_failures(self, result: DocumentIndexResult) -> DocumentIndexResult:
+        """A file without text is kept although no index can hold it."""
+        if not result.failures:
+            return result
+        names = await asyncio.to_thread(textless_files, self.kb_dir)
+        textless = [
+            failure.file_path
+            for failure in result.failures
+            if _raw_hash_key(failure.file_path, self.raw_dir) in names
+        ]
+        for path in textless:
+            await asyncio.to_thread(self._record_page_count, path)
+        return DocumentIndexResult(
+            result.processed_files,
+            [failure for failure in result.failures if failure.file_path not in textless],
+            textless,
+        )
+
+    async def _process_new_documents(self, new_files: List[Path]) -> DocumentIndexResult:
         if not new_files:
             return DocumentIndexResult(processed_files=[], failures=[])
 
         if self.rag_provider == LIGHTRAG_PROVIDER:
             return await self._process_lightrag_batch(new_files)
-        # LlamaIndex publishes a full snapshot on every add_documents call.
-        # One call for the whole staged list keeps folder sync at one version
-        # instead of one version per file (#2173). A single file stays on the
-        # per-file path, and a batch that throws falls back there so one bad
-        # file does not discard the others.
-        if self.rag_provider == DEFAULT_PROVIDER and len(new_files) > 1:
-            return await self._process_llamaindex_batch(new_files)
+        # cheap_first audits raw/ coverage after every add_documents call.
+        # Sending the whole staged list in one call keeps folder sync at one
+        # version (#2173) and lets multi-file cheap_first/tm_fts batches satisfy
+        # coverage in a single transaction. A single file stays on the per-file
+        # path, and a batch that throws falls back there so one bad file does
+        # not discard the others.
+        if (
+            self.rag_provider in {DEFAULT_PROVIDER, TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}
+            and len(new_files) > 1
+        ):
+            return await self._process_provider_batch(new_files)
         return await self._process_provider_files_one_by_one(new_files)
 
-    async def _process_llamaindex_batch(self, new_files: List[Path]) -> DocumentIndexResult:
-        """Index every staged file in one LlamaIndex publish."""
+    async def _process_provider_batch(self, new_files: List[Path]) -> DocumentIndexResult:
+        """Index every staged file in one provider add_documents call."""
         requested = {str(path.resolve()): path for path in new_files}
         confirmed: list[Path] = []
         seen: set[str] = set()
@@ -374,13 +470,18 @@ class DocumentAdder:
                 indexed_file_callback=on_indexed,
             )
         except PermissionError as exc:
-            logger.exception("Permission denied while indexing a LlamaIndex batch: %s", exc)
+            logger.exception(
+                "Permission denied while indexing a %s batch: %s", self.rag_provider, exc
+            )
             raise DataVolumePermissionError(
                 format_data_volume_permission_error(self.kb_dir, cause=exc)
             ) from exc
+        except LibraryDeletedError:
+            raise
         except Exception as exc:
             logger.warning(
-                "LlamaIndex batch of %d file(s) failed (%s); retrying one file at a time",
+                "%s batch of %d file(s) failed (%s); retrying one file at a time",
+                self.rag_provider,
                 total_files,
                 exc,
             )
@@ -410,8 +511,10 @@ class DocumentAdder:
                 logger.exception("Failed %s: %s", path.name, exc)
                 failures.append(DocumentIndexFailure(path, str(exc)))
                 continue
+            await asyncio.to_thread(self._record_page_count, path)
             recorded.append(path)
             logger.info("Processed: %s", path.name)
+        self._schedule_catalog_prebuild(recorded)
         if self.progress_tracker is not None:
             from deeptutor.knowledge.progress_tracker import ProgressStage
 
@@ -429,7 +532,7 @@ class DocumentAdder:
     ) -> DocumentIndexResult:
         """Index each staged file with its own provider call.
 
-        PageIndex and GraphRAG stay on this path. LlamaIndex uses it for a
+        GraphRAG stays on this path. FTS providers use it for a
         single file, and as the fallback when a multi-file publish throws.
         """
         rag_service = RAGService(kb_base_dir=str(self.base_dir), provider=self.rag_provider)
@@ -468,6 +571,7 @@ class DocumentAdder:
                             doc_file.name,
                             exc_info=True,
                         )
+                    await asyncio.to_thread(self._record_page_count, doc_file)
                     logger.info(f"Processed: {doc_file.name}")
                     if self.progress_tracker is not None:
                         self.progress_tracker.update(
@@ -486,11 +590,34 @@ class DocumentAdder:
                 raise DataVolumePermissionError(
                     format_data_volume_permission_error(self.kb_dir, cause=e)
                 ) from e
+            except LibraryDeletedError:
+                raise
             except Exception as e:
                 logger.exception(f"Failed {doc_file.name}: {e}")
-                failures.append(DocumentIndexFailure(doc_file, str(e)))
+                failures.append(DocumentIndexFailure.of(doc_file, e))
 
+        self._schedule_catalog_prebuild(processed_files)
         return DocumentIndexResult(processed_files=processed_files, failures=failures)
+
+    def _schedule_catalog_prebuild(self, paths: List[Path]) -> None:
+        """Queue the reader TOC pre-build of every document just indexed."""
+        if not paths:
+            return
+        try:
+            from types import SimpleNamespace
+
+            from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
+
+            resource = SimpleNamespace(name=self.kb_name, base_dir=self.base_dir)
+            scheduler = BookCatalogPrebuild.get()
+            for path in paths:
+                try:
+                    document_key = Path(path).resolve().relative_to(self.raw_dir.resolve())
+                except (OSError, ValueError):
+                    continue
+                scheduler.schedule(resource, document_key.as_posix())
+        except Exception:  # noqa: BLE001 - a pre-build never fails indexing
+            logger.debug("could not schedule reader catalog prebuilds", exc_info=True)
 
     async def _process_lightrag_batch(self, files: List[Path]) -> DocumentIndexResult:
         """Hold native write ownership across the entire accepted batch."""
@@ -544,17 +671,88 @@ class DocumentAdder:
                 logger.warning(
                     "Indexed document hash could not be recorded: %s", path.name, exc_info=True
                 )
+            await asyncio.to_thread(self._record_page_count, path)
         return DocumentIndexResult(processed, failures)
 
     def _record_successful_hash(self, file_path: Path) -> None:
         file_hash = self._get_file_hash(file_path)
-        metadata = _read_metadata(self.metadata_file)
-        hash_key = _raw_hash_key(file_path, self.raw_dir)
-        metadata.setdefault("file_hashes", {})[hash_key] = file_hash
-        _write_metadata(self.metadata_file, metadata)
+        with shared_path_lock(self.metadata_file):
+            metadata = _read_metadata(self.metadata_file)
+            hash_key = _raw_hash_key(file_path, self.raw_dir)
+            metadata.setdefault("file_hashes", {})[hash_key] = file_hash
+            _write_metadata(self.metadata_file, metadata)
+
+    def _record_page_count(self, file_path: Path) -> None:
+        """Publish the PDF's length and text-layer flag beside its doc_meta entry at ingest time.
+
+        The catalogue reads ``bib.page_count`` when no OCR work entry exists.
+       A document that has no doc_meta entry yet gets one that
+        holds only these measured fields; the stock pipeline never creates
+        entries for any other reason, so no other field is touched. Failures
+        are logged and do not fail the indexing result.
+        """
+        if self._hidden_raw_path(file_path):
+            return
+        try:
+            digest = self._get_file_hash(file_path)
+            facts = DocMetaPageCount.pdf_facts(file_path)
+            if facts.page_count is None and facts.has_text_layer is None:
+                return
+            if self._get_file_hash(file_path) != digest:
+                logger.warning(
+                    "Skipped %d page-count write(s): the file changed during measurement", 1
+                )
+                return
+            DocMetaPageCount.record(
+                self.kb_dir,
+                _raw_hash_key(file_path, self.raw_dir),
+                facts.page_count,
+                create_missing=True,
+                text_layer=facts.has_text_layer,
+                source_digest=digest,
+            )
+        except Exception:  # noqa: BLE001 - metadata must not fail an indexed file
+            logger.warning("Could not record the page count of %s", file_path.name, exc_info=True)
+
+    def _hidden_raw_path(self, file_path: Path) -> bool:
+        """Whether *file_path* sits at or below a dot-prefixed segment inside ``raw/``.
+
+        The same-name replacement indexes its transient copy under
+        ``raw/.ocr-replace/<id>/`` before moving it into place. Such a path is
+        not a document: a catalogue entry keyed by it would outlive the file and
+        that key is never removed, so it is neither created nor updated here.
+        """
+        try:
+            relative = file_path.resolve().relative_to(self.raw_dir.resolve())
+        except ValueError:
+            return False
+        return any(part.startswith(".") for part in relative.parts)
+
+    @staticmethod
+    def _record_page_facts(kb_dir: Path, raw_dir: Path, indexed_file: Path) -> None:
+        """Measure one indexed file and publish its length and text-layer flag.
+
+        Both the PDF inspection and the locked ``doc_meta`` rewrite are blocking
+        file work, so the bootstrap runs this in a worker thread.
+        """
+        facts = DocMetaPageCount.pdf_facts(indexed_file)
+        if facts.page_count is None and facts.has_text_layer is None:
+            return
+        DocMetaPageCount.record(
+            kb_dir,
+            _raw_hash_key(indexed_file, raw_dir),
+            facts.page_count,
+            create_missing=True,
+            text_layer=facts.has_text_layer,
+            source_digest=content_hash(indexed_file),
+        )
 
     def update_metadata(self, added_count: int) -> None:
         """Update metadata after incremental add."""
+        with shared_path_lock(self.metadata_file):
+            self._update_metadata(added_count)
+
+    def _update_metadata(self, added_count: int) -> None:
         metadata: dict = {}
         if self.metadata_file.exists():
             try:
@@ -641,6 +839,17 @@ async def _bootstrap_index_from_files(
         metadata["last_indexed_count"] = indexed
         metadata["last_indexed_action"] = "create"
         _write_metadata(metadata_file, metadata)
+        for indexed_file in indexed_files:
+            try:
+                await asyncio.to_thread(
+                    DocumentAdder._record_page_facts, kb_dir, raw_dir, Path(indexed_file)
+                )
+            except Exception:  # noqa: BLE001 - metadata must not fail an indexed file
+                logger.warning(
+                    "Could not record the page count of %s",
+                    Path(indexed_file).name,
+                    exc_info=True,
+                )
 
         manager.update_kb_status(
             name=kb_name,

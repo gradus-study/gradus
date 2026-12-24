@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Probe an external LightRAG server before connecting a KB to it.
 
 Connecting is cheap and reversible, but a typo'd URL or a wrong API key should
@@ -17,10 +18,18 @@ boolean the caller gates on, with ``error`` explaining any failure.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import logging
 from typing import Any, Optional
 
 from .client import LightRagServerClient
 from .config import LightRagServerConfig, normalize_base_url
+
+logger = logging.getLogger(__name__)
+
+_NO_PUBLIC_SERVER = (
+    "Could not connect to a LightRAG server at this address. Check the address; "
+    "the server must be reachable on the public internet."
+)
 
 
 @dataclass
@@ -42,12 +51,17 @@ async def probe_server(
     server_url: str,
     api_key: str = "",
     *,
+    public_only: bool = False,
     client_factory=None,
 ) -> ServerProbe:
     """Inspect ``server_url`` for a reachable, authorised LightRAG server.
 
     ``client_factory`` (config → client) is an injection seam for tests; in
     production it defaults to a real :class:`LightRagServerClient`.
+
+    ``public_only`` is for ordinary accounts: the server must be on the public
+    internet, and every failure before it proves to be a LightRAG server reads
+    the same, so the probe cannot be used to map the deployment's network.
     """
     base_url = normalize_base_url(server_url)
     probe = ServerProbe(base_url=base_url)
@@ -59,18 +73,30 @@ async def probe_server(
         return probe
 
     config = LightRagServerConfig(base_url=base_url, api_key=(api_key or "").strip())
-    client = client_factory(config) if client_factory else LightRagServerClient(config)
+    client = (
+        client_factory(config)
+        if client_factory
+        else LightRagServerClient(config, public_only=public_only)
+    )
 
     try:
         status = await client.auth_status()
     except Exception as exc:
-        probe.error = f"Could not reach a LightRAG server at {base_url}: {exc}"
+        if public_only:
+            logger.info("LightRAG server probe refused or failed: %s", exc)
+            probe.error = _NO_PUBLIC_SERVER
+        else:
+            probe.error = f"Could not reach a LightRAG server at {base_url}: {exc}"
         return probe
 
     # ``auth_configured`` is LightRAG-specific; its absence means we reached
     # something that isn't a LightRAG server.
     if "auth_configured" not in status:
-        probe.error = f"{base_url} responded but does not look like a LightRAG server."
+        probe.error = (
+            _NO_PUBLIC_SERVER
+            if public_only
+            else f"{base_url} responded but does not look like a LightRAG server."
+        )
         return probe
 
     probe.reachable = True
@@ -87,7 +113,10 @@ async def probe_server(
     try:
         probe.auth_ok = await client.verify_key()
     except Exception as exc:
-        probe.error = f"Reached the server but could not validate the API key: {exc}"
+        logger.info("LightRAG server key check failed: %s", exc)
+        probe.error = "Reached the server but could not validate the API key" + (
+            "." if public_only else f": {exc}"
+        )
         return probe
 
     if not probe.auth_ok:

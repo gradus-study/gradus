@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Manager handling of linked KBs (``type: linked`` engine-index pointers).
 
 A linked KB mounts a pre-built index in place: no on-disk folder under
@@ -14,10 +15,11 @@ from pathlib import Path
 import pytest
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
+from tests.rag_fixtures import seed_ready_fts
 
 
 def _external_index(tmp_path: Path) -> Path:
-    """A self-contained external folder holding a ready LlamaIndex version."""
+    """A self-contained external folder holding a ready CheapFirst version."""
     ext = tmp_path / "external_kb"
     version = ext / "version-1"
     version.mkdir(parents=True)
@@ -27,6 +29,7 @@ def _external_index(tmp_path: Path) -> Path:
         json.dumps({"version": "version-1", "signature": "abc", "layout": "flat"}),
         encoding="utf-8",
     )
+    seed_ready_fts(version)
     return ext
 
 
@@ -34,10 +37,10 @@ def test_register_linked_kb_writes_pointer(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
 
-    entry = manager.register_linked_kb("Linked", str(ext), "llamaindex", stats={"doc_count": 5})
+    entry = manager.register_linked_kb("Linked", str(ext), "cheap_first", stats={"doc_count": 5})
 
     assert entry["type"] == "linked"
-    assert entry["rag_provider"] == "llamaindex"
+    assert entry["rag_provider"] == "cheap_first"
     assert Path(entry["external_path"]) == ext.resolve()
     assert entry["status"] == "ready"
     assert entry["last_indexed_count"] == 5
@@ -48,13 +51,13 @@ def test_register_linked_kb_writes_pointer(tmp_path: Path) -> None:
 def test_register_linked_kb_rejects_missing_folder(tmp_path: Path) -> None:
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     with pytest.raises(ValueError):
-        manager.register_linked_kb("X", str(tmp_path / "nope"), "llamaindex")
+        manager.register_linked_kb("X", str(tmp_path / "nope"), "cheap_first")
 
 
 def test_register_linked_kb_rejects_name_clash(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_linked_kb("Dup", str(ext), "llamaindex")
+    manager.register_linked_kb("Dup", str(ext), "cheap_first")
     with pytest.raises(ValueError):
         manager.register_linked_kb("Dup", str(ext), "graphrag")
 
@@ -62,7 +65,7 @@ def test_register_linked_kb_rejects_name_clash(tmp_path: Path) -> None:
 def test_delete_linked_kb_preserves_external_folder(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_linked_kb("Linked", str(ext), "llamaindex")
+    manager.register_linked_kb("Linked", str(ext), "cheap_first")
 
     assert manager.delete_knowledge_base("Linked", confirm=True) is True
 
@@ -94,7 +97,7 @@ def test_get_metadata_surfaces_external_path_and_provider(tmp_path: Path) -> Non
 def test_reconcile_skips_linked_entry(tmp_path: Path) -> None:
     ext = _external_index(tmp_path)
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
-    manager.register_linked_kb("Linked", str(ext), "llamaindex")
+    manager.register_linked_kb("Linked", str(ext), "cheap_first")
 
     # A fresh load runs the reconcile path; the linked pointer stays intact and
     # is never flagged for reindex.

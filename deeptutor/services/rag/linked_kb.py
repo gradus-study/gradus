@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Probe an external folder before mounting it as a *linked* knowledge base.
 
 Linking reuses a self-contained index a user already built — no copy, no
@@ -9,16 +10,14 @@ register a pointer we must answer two questions for the user:
    "is this KB ready?" logic that lists ordinary KBs decides linkability.
 2. **Was that index built with a compatible embedding model?** A local vector /
    graph index is only queryable by the embedding model that built it. A
-   mismatch makes LlamaIndex error loudly and the graph engines fail silently,
-   so we surface a clear verdict the UI can confirm.
+   mismatch can make graph retrieval fail silently, so we surface a clear
+   verdict the UI can confirm.
 
-PageIndex is deliberately not linkable: its index lives in the cloud (the local
-folder holds only a doc-id manifest), so there is nothing self-contained to
-mount.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass, field
 import os
 from pathlib import Path
@@ -26,21 +25,22 @@ from typing import Any, Optional
 
 # Optional ops-set allowlist of filesystem roots a linked folder must live
 # under, as an ``os.pathsep``-separated list. Unset (the default) means no
-# restriction, which is correct for the local/self-hosted single-trust-domain
-# deployments this feature targets. Shared multi-user servers should set it so a
-# non-admin cannot point a KB at another user's data or system paths.
+# restriction for administrators, and no linking at all for everyone else.
 LINK_ROOTS_ENV = "DEEPTUTOR_LINKED_FOLDER_ROOTS"
 
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     GRAPHRAG_PROVIDER,
     LIGHTRAG_PROVIDER,
-    PAGEINDEX_PROVIDER,
     normalize_provider_name,
 )
 
-# Engines whose index is self-contained on disk and therefore mountable. The
-# cloud-backed PageIndex is excluded — see module docstring.
+STORED_PATH_DENIED = (
+    "This knowledge base points to a folder that can no longer be used for linking. "
+    "Disconnect it, or ask an administrator."
+)
+
+# Engines whose index is self-contained on disk and therefore mountable.
 LINKABLE_PROVIDERS = frozenset({DEFAULT_PROVIDER, GRAPHRAG_PROVIDER, LIGHTRAG_PROVIDER})
 
 
@@ -110,6 +110,126 @@ def assert_path_allowed(folder_path: str) -> Path:
     return resolved
 
 
+def is_administrator_store(kb_base_dir: str | Path) -> bool:
+    """Whether the libraries stored in ``kb_base_dir`` belong to administrators."""
+    from deeptutor.access.account import get_current_user_or_none
+    from deeptutor.multi_user import paths
+
+    base = Path(kb_base_dir).expanduser().resolve()
+    if base == (paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases").resolve():
+        return True
+    if base.is_relative_to(paths.USERS_ROOT.resolve()):
+        return False
+    # A content workspace may live in any folder, so only its account tells
+    # whose it is. No account reaches another account's content workspace.
+    return getattr(get_current_user_or_none(), "is_admin", False) is True
+
+
+def storage_account_id(kb_base_dir: str | Path) -> str | None:
+    """The account whose libraries ``kb_base_dir`` stores; None for administrators' ones."""
+    from deeptutor.access.account import get_current_user_or_none
+    from deeptutor.multi_user import paths
+
+    if is_administrator_store(kb_base_dir):
+        return None
+    base = Path(kb_base_dir).expanduser().resolve()
+    users = paths.USERS_ROOT.resolve()
+    if base.is_relative_to(users) and base != users:
+        return base.relative_to(users).parts[0]
+    return getattr(get_current_user_or_none(), "id", None)
+
+
+def holds_server_data(path: Path) -> bool:
+    """Whether a resolved folder lies in, or contains, the server's own data.
+
+    The accounts, the system state and the administrators' data are never
+    folders an ordinary account may link, even when the operator's roots cover
+    them. A parent folder is refused too, since reading it reads its contents.
+    """
+    from deeptutor.multi_user import paths
+
+    return any(
+        _is_within(path, owned) or _is_within(owned, path)
+        for owned in (
+            root.resolve()
+            for root in (paths.USERS_ROOT, paths.SYSTEM_ROOT, paths.ADMIN_WORKSPACE_ROOT)
+        )
+    )
+
+
+def stored_path_allowed(kb_base_dir: str | Path, stored_path: str | Path) -> bool:
+    """Whether a library in ``kb_base_dir`` may still use a recorded external path.
+
+    :func:`assert_path_allowed` guards new links. This guards every later use,
+    because a record can predate that check and a path component can be replaced
+    by a symlink afterwards. Administrators' libraries are unrestricted. Any
+    other library must stay inside the configured roots, away from the server's
+    data other than its own store and out of other accounts' folders, whoever is acting on it, so an
+    administrator cannot be led into syncing a student's bad record.
+    """
+    if is_administrator_store(kb_base_dir):
+        return True
+    try:
+        resolved = Path(stored_path).expanduser().resolve()
+        own_store = Path(kb_base_dir).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    if holds_server_data(resolved) and not _is_within(resolved, own_store):
+        return False
+    if not any(_is_within(resolved, root) for root in allowed_link_roots()):
+        return False
+    return not reaches_other_account(resolved, own_store)
+
+
+def reaches_other_account(folder: Path, kb_base_dir: Path | None = None) -> bool:
+    """Whether a resolved folder overlaps a workspace folder of another account.
+
+    ``kb_base_dir`` names the store of an already recorded link; without it the
+    current account is making a new one.
+    """
+    from deeptutor.services.workspace.ownership import link_reaches_foreign
+
+    return link_reaches_foreign(
+        folder, opened=tuple(allowed_link_roots()), library_store=kb_base_dir
+    )
+
+
+def assert_stored_path_allowed(kb_base_dir: str | Path, stored_path: str | Path) -> None:
+    """Raise ``AccessError`` (403) when :func:`stored_path_allowed` refuses the path."""
+    if not stored_path_allowed(kb_base_dir, stored_path):
+        from deeptutor.core.errors import AccessError
+
+        raise AccessError(status_code=403, detail=STORED_PATH_DENIED)
+
+
+def raw_dir_allowed(kb_base_dir: str | Path, kb_dir: str | Path) -> bool:
+    """Whether ``raw/`` of the library in ``kb_dir`` still lies inside that folder.
+
+    A ``raw`` replaced by a symlink would serve another account's documents.
+    Administrators may keep it on another disk.
+    """
+    try:
+        folder = Path(kb_dir).expanduser().resolve()
+        inside = _is_within((folder / "raw").resolve(), folder)
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return inside or is_administrator_store(kb_base_dir)
+
+
+def assert_raw_dir_allowed(kb_base_dir: str | Path, kb_dir: str | Path) -> None:
+    """Raise ``AccessError`` (403) when :func:`raw_dir_allowed` refuses the folder."""
+    if not raw_dir_allowed(kb_base_dir, kb_dir):
+        from deeptutor.core.errors import AccessError
+
+        raise AccessError(status_code=403, detail=STORED_PATH_DENIED)
+
+
+def files_inside(folder: Path, files: Iterable[Path]) -> list[Path]:
+    """``files`` without those that a symlink takes out of ``folder``."""
+    root = folder.resolve()
+    return [path for path in files if _is_within(path.resolve(), root)]
+
+
 def _is_within(path: Path, root: Path) -> bool:
     try:
         return path == root or root in path.parents
@@ -128,12 +248,6 @@ def probe_linked_folder(folder_path: str, provider: str) -> ProbeResult:
     folder = Path(folder_path).expanduser()
     result = ProbeResult(provider=provider, external_path=str(folder))
 
-    if provider == PAGEINDEX_PROVIDER:
-        result.error = (
-            "PageIndex indexes live in the cloud, not in a local folder, so they "
-            "cannot be linked. Create a PageIndex knowledge base instead."
-        )
-        return result
     if provider not in LINKABLE_PROVIDERS:
         result.error = f"Engine '{provider}' does not support linking an existing folder."
         return result
@@ -165,7 +279,8 @@ def probe_linked_folder(folder_path: str, provider: str) -> ProbeResult:
 
     latest = ready[0]  # inspect_kb_versions preserves newest-first ordering.
     result.version = str(latest.get("version") or "")
-    _check_embedding(provider, latest, result)
+    if provider in {GRAPHRAG_PROVIDER, LIGHTRAG_PROVIDER}:
+        _check_embedding(provider, latest, result)
     doc_count = latest.get("doc_count")
     result.doc_count = (
         int(doc_count) if isinstance(doc_count, int) else _best_effort_doc_count(folder)
@@ -182,12 +297,8 @@ def _check_embedding(provider: str, version: dict, result: ProbeResult) -> None:
     compat = result.embedding
     compat.current_model = current.model if current else None
 
-    # LlamaIndex stores the embedding hash in the version signature; the graph
-    # engines stamp it separately (see embedding_meta_fields).
-    if provider == DEFAULT_PROVIDER:
-        index_hash = str(version.get("signature") or "")
-    else:
-        index_hash = str(version.get("embedding_signature") or "")
+    # Graph engines stamp embedding identity separately from provider versions.
+    index_hash = str(version.get("embedding_signature") or "")
     compat.index_model = version.get("embedding_model") or version.get("model")
 
     if current is None:
@@ -234,4 +345,11 @@ __all__ = [
     "provider_is_linkable",
     "allowed_link_roots",
     "assert_path_allowed",
+    "assert_raw_dir_allowed",
+    "assert_stored_path_allowed",
+    "files_inside",
+    "holds_server_data",
+    "is_administrator_store",
+    "raw_dir_allowed",
+    "stored_path_allowed",
 ]

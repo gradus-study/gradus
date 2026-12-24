@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Wiring tests for safe ``.zip`` upload handling in the knowledge router.
 
 The deep security guards live in ``tests/utils/test_archive_extractor.py``;
@@ -20,11 +21,6 @@ from fastapi import HTTPException, UploadFile
 from deeptutor.api.routers.knowledge import _save_uploaded_files
 
 ALLOWED = {".txt", ".md", ".pdf", ".zip"}
-
-
-@pytest.fixture(autouse=True)
-def _disable_pocketbase(monkeypatch):
-    monkeypatch.setattr("deeptutor.services.pocketbase_client.is_pocketbase_enabled", lambda: False)
 
 
 def _zip_upload(filename: str, entries: list[tuple[str, bytes]]) -> UploadFile:

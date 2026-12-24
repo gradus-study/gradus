@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Four-role calls, task freezing, legacy policies, and write ownership contracts."""
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from types import SimpleNamespace
 from pydantic import ValidationError
 import pytest
 
-from deeptutor.multi_user.context import reset_current_user, set_current_user
+from deeptutor.access.account import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser, UserScope
 from deeptutor.services.config.lightrag_roles import LightRagRoleModels
 from deeptutor.services.embedding.config import EmbeddingConfig
@@ -23,6 +24,7 @@ from deeptutor.services.rag.pipelines.lightrag import engine, roles, storage
 from deeptutor.services.rag.pipelines.lightrag import indexing_policy as policy
 from deeptutor.services.rag.pipelines.lightrag.pipeline import BatchOutcome, LightRagPipeline
 from deeptutor.services.rag.pipelines.lightrag.write_lock import write_ownership
+from tests.account_fixtures import stored_user
 
 
 def choice(number: int, effort: str | None = None) -> dict:
@@ -34,7 +36,7 @@ def choice(number: int, effort: str | None = None) -> dict:
 
 @pytest.fixture
 def role_environment(tmp_path, monkeypatch):
-    user = CurrentUser(
+    user = stored_user(
         id="role-user",
         username="tester",
         role="user",

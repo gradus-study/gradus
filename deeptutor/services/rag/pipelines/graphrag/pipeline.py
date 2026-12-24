@@ -1,6 +1,7 @@
+# Modified by the Gradus project, 2026.
 """GraphRAG-backed RAG pipeline orchestration.
 
-Implements the same contract as :class:`LlamaIndexPipeline` (see
+Implements the shared pipeline contract (see
 ``..base.RAGPipeline``) but delegates indexing and retrieval to a local
 microsoft/graphrag project. Each KB owns a self-contained GraphRAG project under
 its ``version-N`` directory (see ``storage``); documents are parsed to text by

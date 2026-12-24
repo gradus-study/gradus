@@ -1,60 +1,41 @@
+# Modified by the Gradus project, 2026.
 """Scientific workflows: actual paper pixels, pinned code and abstention."""
 
+import asyncio
 import json
-from pathlib import Path
 
-import fitz
 import httpx
 import pytest
 
-import deeptutor.services.research.primitives as primitives
-from deeptutor.services.research.primitives import (
-    ResearchClient,
-    ResearchError,
-    arxiv_id,
+from deeptutor.services.research.primitives import ResearchError, arxiv_id, read_pdf
+from deeptutor.tools.research_tools import (
+    PreprintTool,
+    ResearchAuditTool,
     audit_checks,
     literature,
-    read_pdf,
 )
-from deeptutor.tools.research_tools import PreprintTool, ResearchAuditTool
+from tests._support.pdf_fixtures import PDFBuilder
+from tests.services.search.conftest import clock, web  # noqa: F401 - fixtures
 
-
-@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
-def test_feed_rejects_entity_declarations_in_supported_xml_encodings(encoding):
-    raw = (
-        '<!DOCTYPE feed [<!ENTITY injected "untrusted">]>'
-        '<feed xmlns="http://www.w3.org/2005/Atom">&injected;</feed>'
-    ).encode(encoding)
-    with pytest.raises(ResearchError):
-        primitives.parse_feed(raw)
+ONE_PAPER = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/1706.03762v3</id><title>Known paper</title><summary>Primary author abstract.</summary><author><name>Known Author</name></author><published>2017-06-12</published><updated>2017-06-13</updated></entry></feed>"""
 
 
 @pytest.fixture
-def sources(tmp_path, monkeypatch):
-    monkeypatch.setattr(primitives, "ARXIV_INTERVAL", 0)
-    monkeypatch.setattr(primitives, "_NEXT_API", 0)
-
-    async def allowed(*args, **kwargs):
-        return True, ""
-
-    monkeypatch.setattr(primitives, "validate_mcp_url_async", allowed)
-    document = fitz.open()
+def sources(web, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("deeptutor.tools.research_tools.WebServiceFacade", web.service)
+    document = PDFBuilder()
     for number in range(3):
-        page = document.new_page()
-        page.insert_text(
-            (40, 40), f"Page {number + 1}: dropout = 0.1. Figure {number + 1}: source diagram."
+        page = document.add_page()
+        page.text(
+            (40, 802), f"Page {number + 1}: dropout = 0.1. Figure {number + 1}: source diagram."
         )
-        page.draw_rect(fitz.Rect(40, 70, 180, 120), color=(0, 0, 1))
-    pdf = document.tobytes()
-    document.close()
-    feed = b"""<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/1706.03762v3</id><title>Known paper</title><summary>Primary author abstract.</summary><author><name>Known Author</name></author><published>2017-06-12</published><updated>2017-06-13</updated></entry></feed>"""
+        page.rectangle((40, 70, 180, 120), color=(0, 0, 1))
+    pdf = document.to_bytes()
     sha = "a" * 40
-    requests = []
 
     def handler(request):
-        requests.append(str(request.url))
         if request.url.host == "export.arxiv.org":
-            return httpx.Response(200, content=feed)
+            return httpx.Response(200, content=ONE_PAPER)
         if request.url.host == "arxiv.org":
             return httpx.Response(200, content=pdf)
         if "/commits/" in request.url.path:
@@ -67,12 +48,8 @@ def sources(tmp_path, monkeypatch):
             return httpx.Response(200, content=b"dropout = 0.2\n# Static source only\n")
         return httpx.Response(404)
 
-    client = ResearchClient(
-        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-        cache_root=tmp_path,
-    )
-    monkeypatch.setattr("deeptutor.tools.research_tools._client", lambda: client)
-    return client, requests, pdf
+    web.handler = handler
+    return web, pdf
 
 
 @pytest.mark.asyncio
@@ -108,7 +85,7 @@ async def test_audit_compares_real_quotes_against_pinned_code_and_never_claims_r
     assert data["implementation"]["execution"] == "not_run"
     assert data["checks"][0]["status"] == "candidate_discrepancy"
     assert data["checks"][1]["status"] == "unverified"
-    assert any("ref=" + "a" * 40 in request for request in sources[1])
+    assert any("ref=" + "a" * 40 in str(request.url) for request in sources[0].requests)
 
 
 @pytest.mark.asyncio
@@ -132,7 +109,7 @@ async def test_figures_attach_actual_selected_pages_only_to_private_model_contex
 
 @pytest.mark.asyncio
 async def test_recursive_literature_deduplicates_and_leaves_abstract_consensus_unverified(sources):
-    result = await literature(sources[0], "attention", ["attention counterexample"])
+    result = await literature("attention", ["attention counterexample"])
     assert len(result["searches"]) == 2
     assert len(result["papers"]) == 1
     assert result["comparative_matrix"][0]["agreement"] == "requires_full_text_comparison"
@@ -157,46 +134,11 @@ def test_version_and_legacy_archive_identity_is_preserved():
     assert arxiv_id("https://arxiv.org/pdf/hep-th/9901001v2.pdf") == "hep-th/9901001v2"
 
 
-@pytest.mark.asyncio
-async def test_http_failures_are_not_reported_as_no_papers(monkeypatch):
-    async def allowed(*args, **kwargs):
-        return True, ""
-
-    monkeypatch.setattr(primitives, "validate_mcp_url_async", allowed)
-    client = ResearchClient(
-        client_factory=lambda: httpx.AsyncClient(
-            transport=httpx.MockTransport(lambda request: httpx.Response(429))
-        )
-    )
-    with pytest.raises(ResearchError, match="HTTP 429"):
-        await client.fetch("https://export.arxiv.org/api/query", limit=100)
-
-
-@pytest.mark.asyncio
-async def test_redirect_cannot_expand_primary_host_scope(monkeypatch):
-    async def allowed(*args, **kwargs):
-        return True, ""
-
-    monkeypatch.setattr(primitives, "validate_mcp_url_async", allowed)
-    calls = []
-
-    def handler(request):
-        calls.append(request.url)
-        return httpx.Response(302, headers={"location": "http://169.254.169.254/metadata"})
-
-    client = ResearchClient(
-        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    )
-    with pytest.raises(ResearchError, match="primary-source hosts"):
-        await client.fetch("https://arxiv.org/pdf/1706.03762", limit=100)
-    assert len(calls) == 1
-
-
 def test_pdf_page_budget_rejects_invalid_or_huge_selections(sources):
     with pytest.raises(ResearchError):
-        read_pdf(sources[2], [0], True)
+        read_pdf(sources[1], [0], True)
     with pytest.raises(ResearchError):
-        read_pdf(sources[2], [1] * 21, True)
+        read_pdf(sources[1], [1] * 21, True)
 
 
 def test_numeric_comparison_preserves_semantic_uncertainty():
@@ -229,16 +171,15 @@ def test_numeric_comparison_preserves_semantic_uncertainty():
 
 
 def test_figure_discovery_prefers_caption_pages_and_blank_text_stays_unknown():
-    document = fitz.open()
-    document.new_page().insert_text((40, 40), "Introduction without a figure.")
-    document.new_page().insert_text((40, 40), "Figure 1: original vector diagram.")
-    document.new_page()
-    data, images = read_pdf(document.tobytes(), None, True)
+    document = PDFBuilder()
+    document.add_page().text((40, 802), "Introduction without a figure.")
+    document.add_page().text((40, 802), "Figure 1: original vector diagram.")
+    document.add_page()
+    data, images = read_pdf(document.to_bytes(), None, True)
     assert data["rendered_pages"] == [2]
     assert len(images) == 1
-    blank, _ = read_pdf(document.tobytes(), [3], False)
+    blank, _ = read_pdf(document.to_bytes(), [3], False)
     assert blank["text_status"] == "no_extractable_text" and blank["partial"]
-    document.close()
 
 
 def test_damaged_pdf_cannot_be_reported_as_primary_page_evidence():
@@ -246,45 +187,35 @@ def test_damaged_pdf_cannot_be_reported_as_primary_page_evidence():
         read_pdf(b"%PDF-1.7 damaged", [1], False)
 
 
-@pytest.mark.asyncio
-async def test_github_credential_is_never_sent_to_a_paper_host_or_redirect(monkeypatch):
-    async def allowed(*args, **kwargs):
-        return True, ""
+def test_other_accounts_do_not_borrow_deployment_github_credentials(
+    web,  # noqa: F811
+    monkeypatch,
+    make_user,
+):
+    from deeptutor.access.account import account_context
 
-    monkeypatch.setattr(primitives, "validate_mcp_url_async", allowed)
-    captured = []
-
-    def handler(request):
-        captured.append((request.url.host, request.headers.get("authorization")))
-        if request.url.host == "api.github.com":
-            return httpx.Response(302, headers={"location": "https://arxiv.org/abs/1706.03762"})
-        return httpx.Response(200, content=b"public source")
-
-    client = ResearchClient(
-        client_factory=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-        github_token="private-test-token",
-    )
-    await client.fetch("https://api.github.com/repos/owner/repo", limit=100)
-    assert captured == [("api.github.com", "Bearer private-test-token"), ("arxiv.org", None)]
-
-
-def test_other_accounts_do_not_borrow_deployment_github_credentials(monkeypatch, tmp_path):
-    from types import SimpleNamespace
-
-    from deeptutor.tools.research_tools import _client
-
-    monkeypatch.setattr(
-        "deeptutor.tools.research_tools.get_path_service",
-        lambda: SimpleNamespace(get_parse_cache_root=lambda: tmp_path),
-    )
+    monkeypatch.setattr("deeptutor.tools.research_tools.WebServiceFacade", web.service)
     monkeypatch.setenv("GITHUB_TOKEN", "deployment-private-token")
-    monkeypatch.setattr(
-        "deeptutor.multi_user.context.get_current_user_or_none",
-        lambda: SimpleNamespace(role="user"),
+    document = PDFBuilder()
+    document.add_page().text((40, 802), "Text.")
+    web.handler = lambda request: (
+        httpx.Response(200, content=ONE_PAPER)
+        if request.url.path == "/api/query"
+        else httpx.Response(200, content=document.to_bytes())
+        if request.url.host == "arxiv.org"
+        else httpx.Response(500)
     )
-    assert _client().github_token is None
-    monkeypatch.setattr(
-        "deeptutor.multi_user.context.get_current_user_or_none",
-        lambda: SimpleNamespace(role="admin"),
-    )
-    assert _client().github_token == "deployment-private-token"
+    sent = {}
+    for role in ("user", "admin"):
+        web.requests.clear()
+        with account_context(make_user(f"research-{role}", role=role).id):
+            result = asyncio.run(
+                ResearchAuditTool().execute(
+                    paper="1706.03762", repository="https://github.com/owner/repo"
+                )
+            )
+        assert result.success is False and "deployment-private-token" not in result.content
+        sent[role] = [(r.url.host, r.headers.get("authorization")) for r in web.requests]
+    assert sent["user"][-1] == ("api.github.com", None)
+    assert sent["admin"][-1] == ("api.github.com", "Bearer deployment-private-token")
+    assert {token for host, token in sent["admin"] if host != "api.github.com"} == {None}

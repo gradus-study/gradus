@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Bounded client for kiwix-serve's public search and raw-content APIs.
 
 One connected KB points to one ZIM name on one server.  Search uses the ZIM's
@@ -217,15 +218,26 @@ def parse_search_xml(data: bytes, *, base_url: str, zim_name: str) -> list[Kiwix
 
 class KiwixClient:
     def __init__(
-        self, base_url: str, zim_name: str, *, transport: httpx.AsyncBaseTransport | None = None
+        self,
+        base_url: str,
+        zim_name: str,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        public_only: bool = False,
     ) -> None:
+        self.public_only = public_only
         self.base_url = normalize_base_url(base_url)
         self.zim_name = validate_zim_name(zim_name)
         self.transport = transport
 
     def _client(self) -> httpx.AsyncClient:
+        from deeptutor.services.mcp.network import checked_transport
+
+        transport = self.transport
+        if transport is None and self.public_only:
+            transport = checked_transport(self.base_url)
         return httpx.AsyncClient(
-            transport=self.transport,
+            transport=transport,
             timeout=httpx.Timeout(10.0),
             follow_redirects=False,
             trust_env=False,

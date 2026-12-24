@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Provider-level tests: the resolved search config must reach the HTTP call.
 
 `web_search` hands every provider the same `max_results` / `proxy` knobs from the
@@ -199,9 +200,7 @@ def test_new_provider_metadata_comes_from_the_spec_table(module, cls_name, _read
     assert cls.display_name == spec.label
     assert cls.requires_api_key == spec.requires_api_key
     assert cls.supports_answer == spec.supports_answer
-    # None of these can quietly become DuckDuckGo: the China-hosted ones would
-    # fall back onto a network where it is unreachable.
-    assert spec.soft_fallback is False
+    assert spec.requires_api_key
 
 
 @pytest.mark.parametrize(("module", "cls_name", "_read_limit"), _NEW_PROVIDERS)
@@ -443,8 +442,7 @@ def test_serply_metadata_comes_from_the_spec_table() -> None:
     assert SerplyProvider.display_name == spec.label
     assert SerplyProvider.requires_api_key is True
     assert SerplyProvider.supports_answer is False
-    # Paid provider: never quietly turn a billed key into DuckDuckGo.
-    assert spec.soft_fallback is False
+    assert spec.requires_api_key
 
 
 def test_serply_web_rows_map_onto_search_results(serply_calls) -> None:
@@ -600,7 +598,7 @@ def test_youcom_metadata_comes_from_the_spec_table() -> None:
     assert YouComProvider.display_name == spec.label
     assert YouComProvider.requires_api_key is True
     assert YouComProvider.supports_answer is False
-    assert spec.soft_fallback is True
+    assert spec.requires_api_key
 
 
 def test_youcom_surfaces_http_errors(monkeypatch) -> None:

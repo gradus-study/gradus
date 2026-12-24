@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Unit tests for the GraphRAG local RAG pipeline + provider routing.
 
 GraphRAG itself is an optional dependency that is NOT installed in CI, so these
@@ -1274,7 +1275,7 @@ def test_context_to_sources_prefers_concrete_records() -> None:
 def test_router_provider_preflight_does_not_require_a_model_probe() -> None:
     from deeptutor.api.routers import knowledge
 
-    assert knowledge._assert_provider_ready("llamaindex") is None
+    assert knowledge._assert_provider_ready("cheap_first") is None
 
 
 def test_router_blocks_graphrag_when_unavailable(monkeypatch) -> None:

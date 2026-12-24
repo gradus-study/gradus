@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Source visual provenance, KB scope, and model pixel delivery."""
 
 from __future__ import annotations
@@ -54,7 +55,7 @@ def _fixture(tmp_path: Path, *, suffix: str = ".pdf", engine: str = "mineru"):
 
 @pytest.mark.parametrize(
     ("suffix", "engine"),
-    [(".pdf", "mineru"), (".epub", "pymupdf4llm")],
+    [(".pdf", "mineru"), (".epub", "text_only")],
 )
 def test_verified_source_visual_contract_and_lifecycle(tmp_path: Path, suffix: str, engine: str):
     kb_dir, source, image, parsed = _fixture(tmp_path, suffix=suffix, engine=engine)
@@ -77,9 +78,11 @@ def test_verified_source_visual_contract_and_lifecycle(tmp_path: Path, suffix: s
 
     store = VisualAssetStore(kb_dir)
     store.publish(candidates, replace=True)
-    assert store.read(record["asset_id"]) == (record, image.read_bytes())
+    stored = store.read(record["asset_id"])
+    assert stored is not None and stored[0] == record
+    assert stored[1] == candidates[0].data
     assert store.read("../manifest.json") is None
-    persisted = store.root / (record["asset_id"] + ".png")
+    persisted = store._path(record["asset_id"], record["mime_type"])
     persisted.write_bytes(b"\x89PNG\r\n\x1a\ncorrupted")
     assert store.read(record["asset_id"]) is None
     store.publish(candidates, replace=True)
@@ -125,6 +128,8 @@ def test_large_existing_manifest_remains_readable_and_accepts_more_figures(tmp_p
     second = assets_module.VisualAssetCandidate(
         path=image,
         record={**original.record, "asset_id": "a" * 64},
+        data=original.data,
+        input_sha256=original.input_sha256,
     )
     store.publish([second])
     assert len(store.records()) == len(records) + 1
@@ -182,212 +187,8 @@ def test_size_count_and_rebuild_cleanup(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(assets_module, "MAX_IMAGE_BYTES", 5 * 1024 * 1024)
     for index in range(2):
         Image.new("RGB", (3, 2), color=(index * 60, 0, 0)).save(image.parent / f"extra-{index}.png")
+    monkeypatch.setattr(assets_module, "_visual_assets_referenced_blocks_only", lambda: False)
     assert len(collect_visual_assets(parsed, source, kb_dir)) == 3
-
-
-def test_hundred_figure_textbook_keeps_late_figures_searchable_and_delivers_pixels(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """#1610: document retention must not be truncated by the model image budget.
-
-    A local deterministic embedding tests the storage/retrieval path; it does
-    not measure a provider's semantic or cross-language retrieval quality.
-    """
-    from dataclasses import replace
-    import re
-    import shutil
-
-    from llama_index.core import VectorStoreIndex
-    from llama_index.core.base.embeddings.base import BaseEmbedding
-
-    from deeptutor.multi_user import knowledge_access
-    import deeptutor.services.parsing as parsing
-    from deeptutor.services.rag.pipelines.llamaindex.document_loader import LlamaIndexDocumentLoader
-    from deeptutor.services.rag.pipelines.llamaindex.pipeline import LlamaIndexPipeline
-    from deeptutor.tools import rag_tool
-    from deeptutor.tools.builtin import RAGTool
-
-    kb_dir, source, image, parsed = _fixture(tmp_path)
-    # Page-grounded indexing now opens the physical PDF as well as parser output.
-    import pymupdf
-
-    with pymupdf.open() as pdf:
-        for _ in range(100):
-            pdf.new_page()
-        pdf.save(source)
-    image.unlink()
-    parsed = replace(
-        parsed,
-        markdown="Synthetic textbook with one hundred figures.",
-        blocks=[],
-    )
-    for number in range(1, 101):
-        asset = image.parent / f"figure-{number:03}.png"
-        Image.new("RGB", (8, 6), color=(number, 100, 200)).save(asset)
-        parsed.blocks.append(
-            {
-                "type": "image",
-                "img_path": str(asset),
-                "page_idx": number - 1,
-                "bbox": [10, 20, 80, 60],
-                "image_caption": [f"Figure {number}: learning curve"],
-            }
-        )
-
-    class Parser:
-        def parse(self, _source, **_kwargs):
-            return parsed
-
-    class FigureEmbedding(BaseEmbedding):
-        def _get_text_embedding(self, text):
-            match = re.search(r"Figure (\d+)", text)
-            vector = [0.0] * 101
-            vector[int(match.group(1)) if match else 0] = 1.0
-            return vector
-
-        def _get_query_embedding(self, query):
-            return self._get_text_embedding(query)
-
-        async def _aget_query_embedding(self, query):
-            return self._get_query_embedding(query)
-
-    monkeypatch.setattr(parsing, "get_parse_service", lambda: Parser())
-    candidates = []
-    documents = asyncio.run(
-        LlamaIndexDocumentLoader().load([str(source)], kb_dir=kb_dir, visual_candidates=candidates)
-    )
-    assert len(candidates) == 100
-    visuals = [doc for doc in documents if doc.metadata.get("content_type") == "source_visual"]
-    assert len(visuals) == 100
-    VisualAssetStore(kb_dir).publish(candidates)
-    index = VectorStoreIndex.from_documents(documents, embed_model=FigureEmbedding())
-    # The page text and its figure caption share the deterministic embedding.
-    retriever = index.as_retriever(similarity_top_k=2)
-    for number in (1, 50, 100):
-        nodes = retriever.retrieve(f"Figure {number}")
-        retrieved = LlamaIndexPipeline._nodes_to_result(None, f"Figure {number}", nodes)
-        record = next(item for item in retrieved["sources"] if item.get("visual_asset_id"))
-        assert record["page"] == number
-        assert record["visual_asset_id"] == candidates[number - 1].record["asset_id"]
-
-    late = candidates[-1]
-    expected_pixels = late.path.read_bytes()
-    # The KB-owned copy survives cache removal and a fresh store instance.
-    shutil.rmtree(image.parent.parent)
-    assert VisualAssetStore(kb_dir).read(late.record["asset_id"])[1] == expected_pixels
-    monkeypatch.setattr(
-        knowledge_access,
-        "resolve_for_rag",
-        lambda _name: SimpleNamespace(name="kb", base_dir=tmp_path),
-    )
-
-    async def search(**_kwargs):
-        return {**retrieved, "answer": "Figure 100 is on page 100."}
-
-    monkeypatch.setattr(rag_tool, "rag_search", search)
-    result = asyncio.run(
-        RAGTool().execute(query="Figure 100", kb_name="kb", _vision_supported=True)
-    )
-    parts = result.model_message["content"]
-    assert sum(part["type"] == "image_url" for part in parts) == 1
-    assert base64.b64decode(parts[1]["image_url"]["url"].split(",", 1)[1]) == expected_pixels
-    assert any(
-        late.record["asset_id"] in item.get("visual_asset_url", "") for item in result.sources
-    )
-
-
-@pytest.mark.parametrize("suffix", [".pdf", ".epub"])
-def test_real_pymupdf_parser_extracts_pdf_and_epub_pixels(tmp_path: Path, suffix: str):
-    fitz = pytest.importorskip("fitz")
-    pytest.importorskip("pymupdf4llm")
-    from deeptutor.services.parsing.cache import load_ir
-    from deeptutor.services.parsing.engines.pymupdf4llm.config import PyMuPDF4LLMConfig
-    from deeptutor.services.parsing.engines.pymupdf4llm.engine import PyMuPDF4LLMParser
-
-    kb_dir = tmp_path / "kb"
-    raw = kb_dir / "raw"
-    raw.mkdir(parents=True)
-    source = raw / f"lesson{suffix}"
-    image = tmp_path / "figure.png"
-    Image.new("RGB", (100, 80), color="blue").save(image)
-    if suffix == ".pdf":
-        pdf = fitz.open()
-        page = pdf.new_page()
-        page.insert_text((50, 50), "Learning curve")
-        page.insert_image(fitz.Rect(50, 80, 250, 240), filename=str(image))
-        pdf.save(source)
-        pdf.close()
-    else:
-        with zipfile.ZipFile(source, "w") as epub:
-            epub.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
-            epub.writestr(
-                "META-INF/container.xml",
-                '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
-            )
-            epub.writestr(
-                "OEBPS/content.opf",
-                '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Lesson</dc:title><dc:language>en</dc:language><dc:identifier id="id">lesson</dc:identifier></metadata><manifest><item id="page" href="page.xhtml" media-type="application/xhtml+xml"/><item id="fig" href="figure.png" media-type="image/png"/></manifest><spine><itemref idref="page"/></spine></package>',
-            )
-            epub.writestr(
-                "OEBPS/page.xhtml",
-                '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Lesson</title></head><body><p>Learning curve</p><img src="figure.png" alt="Learning curve"/></body></html>',
-            )
-            epub.write(image, "OEBPS/figure.png")
-
-    workdir = tmp_path / "parse"
-    workdir.mkdir()
-    PyMuPDF4LLMParser().parse(source, workdir, config=PyMuPDF4LLMConfig())
-    markdown, blocks, asset_dir = load_ir(workdir)
-    parsed = ParsedDocument(
-        markdown=markdown,
-        blocks=blocks,
-        asset_dir=asset_dir,
-        parser_signature="pymupdf-test",
-        engine="pymupdf4llm",
-    )
-    candidates = collect_visual_assets(parsed, source, kb_dir)
-    assert len(candidates) == 1
-    assert candidates[0].record["mime_type"] == "image/png"
-    assert candidates[0].record["source_locator"].startswith("markdown:")
-    assert candidates[0].record["context"].startswith("Learning curve")
-
-
-def test_visual_document_is_searchable_with_text_embeddings(tmp_path: Path, monkeypatch):
-    pytest.importorskip("llama_index.core")
-    import deeptutor.services.parsing as parsing
-    from deeptutor.services.rag.pipelines.llamaindex.document_loader import LlamaIndexDocumentLoader
-
-    kb_dir, source, _image, parsed = _fixture(tmp_path, suffix=".epub", engine="pymupdf4llm")
-
-    class Parser:
-        def parse(self, _source, **_kwargs):
-            return parsed
-
-    monkeypatch.setattr(parsing, "get_parse_service", lambda: Parser())
-    candidates = []
-    documents = asyncio.run(
-        LlamaIndexDocumentLoader().load([str(source)], kb_dir=kb_dir, visual_candidates=candidates)
-    )
-    visual = [doc for doc in documents if doc.metadata.get("content_type") == "source_visual"]
-    assert len(visual) == 1
-    assert len(candidates) == 1
-    assert visual[0].metadata["visual_asset_id"] == candidates[0].record["asset_id"]
-    assert "Learning curve" in visual[0].text
-    assert "The learning curve" in visual[0].text
-    from deeptutor.services.rag.pipelines.llamaindex.pipeline import LlamaIndexPipeline
-
-    retrieved = SimpleNamespace(
-        node=SimpleNamespace(
-            text=visual[0].text,
-            metadata=visual[0].metadata,
-            node_id="visual-node",
-        ),
-        score=0.9,
-    )
-    result = LlamaIndexPipeline._nodes_to_result(None, "learning curve", [retrieved])
-    assert result["sources"][0]["visual_asset_id"] == candidates[0].record["asset_id"]
-    assert result["sources"][0]["chunk_id"] == "visual-node"
 
 
 def test_visual_preview_enforces_kb_scope_and_verified_bytes(tmp_path: Path, monkeypatch):
@@ -405,7 +206,7 @@ def test_visual_preview_enforces_kb_scope_and_verified_bytes(tmp_path: Path, mon
     VisualAssetStore(kb_dir).publish([candidate])
     monkeypatch.setattr(knowledge, "_resolve_kb_raw_dir", lambda _kb_name: kb_dir / "raw")
     response = asyncio.run(knowledge.serve_kb_visual_asset("kb", candidate.record["asset_id"]))
-    assert response.body == image.read_bytes()
+    assert response.body == candidate.data
     assert response.headers["cache-control"] == "private, no-store"
     assert response.headers["x-content-type-options"] == "nosniff"
 
@@ -418,8 +219,93 @@ def test_visual_preview_enforces_kb_scope_and_verified_bytes(tmp_path: Path, mon
     assert exc.value.status_code == 403
 
 
+def test_hundred_figure_tm_fts_index_delivers_late_pixels_through_access(tmp_path, monkeypatch):
+    from deeptutor.access import knowledge as knowledge_access
+    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+    from deeptutor.services.rag.source_pages import source_digest
+    from deeptutor.services.rag.tm_blocks.page_text import PageText
+    from deeptutor.services.rag.tm_blocks.visuals import TmVisualBlock
+    from deeptutor.tools import rag_tool
+    from deeptutor.tools.builtin import RAGTool
+
+    kb_dir, source, image, _parsed = _fixture(tmp_path)
+    digest = source_digest(source)
+    pages = []
+    for number in range(100):
+        caption = f"latefigure{number + 1}"
+        visual = TmVisualBlock(
+            source_path=source,
+            document_key=source.name,
+            source_hash=digest,
+            parser_signature="fixture",
+            parser_engine="mineru",
+            file_name=source.name,
+            block_id=f"figure-{number}",
+            block_order=0,
+            kind="image",
+            page_index=number,
+            caption=caption,
+            page_context=caption,
+            bbox=None,
+            image_path=image,
+            table_html="",
+            references=(),
+        )
+        pages.append(
+            PageText(
+                page_index=number,
+                text=caption,
+                block_spans=[],
+                metadata={
+                    "document_key": source.name,
+                    "source_digest": digest,
+                    "file_name": source.name,
+                    "page_index": number,
+                    "page": number + 1,
+                    "page_status": "searchable",
+                },
+                visual_blocks=(visual,),
+            )
+        )
+    pipeline = TmFtsPipeline(str(tmp_path), cache_root=tmp_path / "cache")
+    monkeypatch.setattr(pipeline, "_load_source_documents", lambda *_args, **_kwargs: pages)
+    assert pipeline._initialize_sync("kb", [str(source)])
+    version = next(kb_dir.glob("version-*"))
+    with storage.VisualBlockReader(storage.database_path(version)) as reader:
+        records = reader.block_ids(source.name, digest, ["figure-99"])
+    assert len(records) == 1 and records[0]["page_index"] == 99
+    record = records[0]
+    retrieved = pipeline._search_sync("latefigure100", "kb", top_k=1, document_keys=[source.name])
+    assert retrieved["sources"][0]["page_index"] == 99
+    assert "latefigure100" in retrieved["content"]
+    asset_id = record["asset_id"]
+    expected_pixels = VisualAssetStore(kb_dir).read(asset_id)[1]
+    image.unlink()
+    assert VisualAssetStore(kb_dir).read(asset_id)[1] == expected_pixels
+    monkeypatch.setattr(
+        knowledge_access,
+        "resolve_for_rag",
+        lambda _name: SimpleNamespace(name="kb", base_dir=tmp_path),
+    )
+
+    async def search(**_kwargs):
+        return {
+            **retrieved,
+            "sources": [{**retrieved["sources"][0], "visual_asset_id": asset_id}],
+        }
+
+    monkeypatch.setattr(rag_tool, "rag_search", search)
+    result = asyncio.run(
+        RAGTool().execute(query="latefigure100", kb_name="kb", _vision_supported=True)
+    )
+    assert result.sources[0]["page_index"] == 99
+    uri = result.model_message["content"][1]["image_url"]["url"]
+    assert base64.b64decode(uri.split(",", 1)[1]) == expected_pixels
+
+
 def test_rag_tool_sends_exact_retrieved_pixels_to_vision_model(tmp_path: Path, monkeypatch):
-    from deeptutor.multi_user import knowledge_access
+    from deeptutor.access import knowledge as knowledge_access
     from deeptutor.services.workspace import context as workspace_context
     from deeptutor.tools import rag_tool
     from deeptutor.tools.builtin import RAGTool
@@ -458,8 +344,8 @@ def test_rag_tool_sends_exact_retrieved_pixels_to_vision_model(tmp_path: Path, m
     assert "Learning curve" not in parts[0]["text"]
     assert parts[1]["type"] == "image_url"
     data_uri = parts[1]["image_url"]["url"]
-    assert data_uri.startswith("data:image/png;base64,")
-    assert base64.b64decode(data_uri.split(",", 1)[1]) == image.read_bytes()
+    assert data_uri.startswith(f"data:{record.record['mime_type']};base64,")
+    assert base64.b64decode(data_uri.split(",", 1)[1]) == record.data
     assert result.sources[0]["visual_asset_url"].endswith(
         f"{record.record['asset_id']}?dt_workspace=study"
     )
@@ -489,14 +375,22 @@ def test_rag_tool_sends_exact_retrieved_pixels_to_vision_model(tmp_path: Path, m
 
 
 def test_rag_model_payload_is_bounded_to_two_images(tmp_path: Path, monkeypatch):
-    from deeptutor.multi_user import knowledge_access
+    from deeptutor.access import knowledge as knowledge_access
     from deeptutor.tools import rag_tool
     from deeptutor.tools.builtin import RAGTool
 
     kb_dir, source, image, parsed = _fixture(tmp_path)
     for index in range(2):
-        Image.new("RGB", (3, 2), color=(0, index * 60, 10)).save(
-            image.parent / f"extra-{index}.png"
+        extra = image.parent / f"extra-{index}.png"
+        Image.new("RGB", (3, 2), color=(0, index * 60, 10)).save(extra)
+        assert parsed.blocks is not None
+        parsed.blocks.append(
+            {
+                "type": "image",
+                "img_path": str(extra),
+                "page_idx": 2,
+                "image_caption": [f"Extra figure {index}"],
+            }
         )
     candidates = collect_visual_assets(parsed, source, kb_dir)
     assert len(candidates) == 3
@@ -533,7 +427,9 @@ def test_visual_message_reaches_next_model_request_without_stream_leak(tmp_path:
             {"type": "text", "text": f"Inspect {record['asset_id']}"},
             {
                 "type": "image_url",
-                "image_url": {"url": "data:image/png;base64," + base64.b64encode(pixels).decode()},
+                "image_url": {
+                    "url": f"data:{record['mime_type']};base64,{base64.b64encode(pixels).decode()}"
+                },
             },
         ],
     }
@@ -640,7 +536,7 @@ def test_visual_message_reaches_next_model_request_without_stream_leak(tmp_path:
     assert next_request[-1] == private_message
     assert (
         base64.b64decode(next_request[-1]["content"][1]["image_url"]["url"].split(",", 1)[1])
-        == image.read_bytes()
+        == pixels
     )
     from deeptutor.services.llm.provider_core.anthropic_provider import AnthropicProvider
     from deeptutor.services.llm.provider_core.openai_responses.converters import convert_messages
@@ -648,10 +544,10 @@ def test_visual_message_reaches_next_model_request_without_stream_leak(tmp_path:
     _system, responses_input = convert_messages(next_request)
     response_image = responses_input[-1]["content"][1]
     assert response_image["type"] == "input_image"
-    assert base64.b64decode(response_image["image_url"].split(",", 1)[1]) == image.read_bytes()
+    assert base64.b64decode(response_image["image_url"].split(",", 1)[1]) == pixels
     anthropic_image = AnthropicProvider._convert_image_block(next_request[-1]["content"][1])
     assert anthropic_image["type"] == "image"
-    assert base64.b64decode(anthropic_image["source"]["data"]) == image.read_bytes()
+    assert base64.b64decode(anthropic_image["source"]["data"]) == pixels
     _system, anthropic_messages = AnthropicProvider.__new__(AnthropicProvider)._convert_messages(
         next_request
     )

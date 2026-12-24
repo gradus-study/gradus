@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from pathlib import Path
@@ -13,8 +14,6 @@ def test_runtime_config_paths_are_confined_to_data_user() -> None:
     user_root = Path(config["paths"]["user_data_dir"]).resolve()
 
     assert user_root.name == "user"
-    assert Path(paths["solve_output_dir"]).resolve().is_relative_to(user_root)
-    assert Path(paths["question_output_dir"]).resolve().is_relative_to(user_root)
     assert Path(paths["research_output_dir"]).resolve().is_relative_to(user_root)
     assert Path(paths["research_reports_dir"]).resolve().is_relative_to(user_root)
     assert Path(paths["user_log_dir"]).resolve() == user_root / "logs"

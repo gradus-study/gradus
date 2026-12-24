@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from types import SimpleNamespace
 
 import pytest
@@ -152,14 +153,11 @@ async def test_a_pooled_private_connection_cannot_invoke_after_admin_revocation(
         return "source evidence"
 
     manager._call_watching_connection = invoke
-    assert (
-        await manager.call_tool("owner", "research", "get_paper_content", {}, timeout=30)
-        == "source evidence"
-    )
+    read = await manager.call_tool("owner", "research", "get_paper_content", {}, timeout=30)
+    assert read.content == "source evidence"
     approval.servers["reviewed"].allow_private_network = False
-    assert "revoked" in await manager.call_tool(
-        "owner", "research", "get_paper_content", {}, timeout=30
-    )
+    refused = await manager.call_tool("owner", "research", "get_paper_content", {}, timeout=30)
+    assert "revoked" in refused.content
     assert called == [True]
 
 
@@ -188,9 +186,9 @@ async def test_transport_guards_real_http_hooks_and_redirects(approval, monkeypa
             await MCPConnectionManager._open_transport(stack, cfg, owner=owner)
             guard = captured[-1].event_hooks["request"][0]
             await guard(httpx.Request("POST", cfg.url))
-            with pytest.raises(ValueError, match="Blocked"):
+            with pytest.raises(ValueError, match="public internet"):
                 await guard(httpx.Request("GET", "http://metadata.internal:8080/mcp"))
-            with pytest.raises(ValueError, match="Blocked"):
+            with pytest.raises(ValueError, match="public internet"):
                 await guard(httpx.Request("GET", "http://other.internal:8080/mcp"))
 
 

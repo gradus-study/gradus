@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """
 Knowledge Base Manager
 
@@ -19,7 +20,6 @@ import sys
 from threading import RLock
 import time
 from typing import Any
-from urllib.parse import urlparse
 
 from deeptutor.knowledge.kb_types import (
     IMA_KB_TYPE,
@@ -34,15 +34,13 @@ from deeptutor.knowledge.kb_types import (
 )
 from deeptutor.knowledge.manifest import iter_kb_documents
 from deeptutor.knowledge.naming import validate_knowledge_base_name
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.rag.factory import (
     DEFAULT_PROVIDER,
     IMA_PROVIDER,
     KNOWN_PROVIDERS,
     LIGHTRAG_PROVIDER,
     LIGHTRAG_SERVER_PROVIDER,
-    PAGEINDEX_OSS_PROVIDER,
-    PAGEINDEX_PROVIDER,
     WEKNORA_PROVIDER,
     has_ready_provider_index,
     normalize_provider_name,
@@ -53,7 +51,13 @@ from deeptutor.services.rag.index_probe import (
     inspect_provider_version,
     provider_failure_summary,
 )
-from deeptutor.services.web_source.crawler import MAX_CRAWL_DEPTH, MAX_CRAWL_PAGES
+from deeptutor.services.rag.linked_kb import (
+    STORED_PATH_DENIED,
+    assert_raw_dir_allowed,
+    assert_stored_path_allowed,
+    raw_dir_allowed,
+    stored_path_allowed,
+)
 from deeptutor.utils.file_types import FileTypeRouter
 
 logger = logging.getLogger(__name__)
@@ -322,8 +326,88 @@ def _reconcile_embedding_flags(knowledge_bases: dict, base_dir: Path | None = No
     return changed
 
 
+_MISSING = object()
+
+
+def _merge_catalog(base: dict, ours: dict, current: dict) -> dict:
+    """Three-way merge of this writer's catalog edits into the catalog on disk.
+
+    *base* is what this writer last read, *ours* its edited copy and *current*
+    a fresh read under the catalog lock. Keys this writer did not change keep
+    the on-disk value, so another writer's change (for example a visibility
+    toggle on a different library) is never reverted by a stale snapshot. When
+    both writers changed the same non-dict value, this writer's value wins;
+    two dicts are always merged key by key, never replaced wholesale.
+    """
+    merged: dict = {}
+    for key in [*current, *(key for key in ours if key not in current)]:
+        base_value = base.get(key, _MISSING)
+        ours_value = ours.get(key, _MISSING)
+        current_value = current.get(key, _MISSING)
+        if ours_value == base_value:
+            value = current_value
+        elif current_value == base_value:
+            value = ours_value
+        elif isinstance(ours_value, dict) and isinstance(current_value, dict):
+            # Merge field by field even when this writer's base lacked the
+            # entry (both registered it concurrently): replacing the other
+            # writer's entry would drop fields such as a completed hide.
+            value = _merge_catalog(
+                base_value if isinstance(base_value, dict) else {}, ours_value, current_value
+            )
+        else:
+            value = ours_value
+        if value is not _MISSING:
+            merged[key] = deepcopy(value)
+    return merged
+
+
 class KnowledgeBaseManager:
     """Manager for knowledge bases"""
+
+    @staticmethod
+    def metadata_candidates(base_dir: str | Path) -> dict[str, dict]:
+        """Read available metadata using listing rules, without repair or grants."""
+        root = Path(base_dir)
+        config_file = root / "kb_config.json"
+        if not config_file.resolve().is_relative_to(root.resolve()):
+            raise ValueError("Knowledge catalog escapes its store")
+        with shared_path_lock(config_file):
+            config = (
+                json.loads(config_file.read_text(encoding="utf-8"))
+                if config_file.exists() else {"knowledge_bases": {}}
+            )
+        if not isinstance(config, dict) or not isinstance(config.get("knowledge_bases"), dict):
+            raise ValueError("Invalid knowledge catalog")
+        result = {}
+        grace_cutoff = datetime.now() - timedelta(seconds=_ORPHAN_PRUNE_GRACE_SECONDS)
+        for name, entry in config["knowledge_bases"].items():
+            validate_knowledge_base_name(name)
+            if not isinstance(entry, dict):
+                raise ValueError("Invalid knowledge entry")
+            directory = root / entry.get("path", name)
+            if not directory.resolve().is_relative_to(root.resolve()):
+                raise ValueError("Knowledge directory escapes its store")
+            if (
+                is_connected_kb(entry) or not root.exists() or directory.exists()
+                or _entry_updated_after(entry, grace_cutoff)
+            ):
+                result[name] = dict(entry)
+        if root.exists():
+            from deeptutor.services.rag.index_versioning import list_kb_versions
+
+            for directory in root.iterdir():
+                if not directory.is_dir() or directory.name.startswith(("__", ".")):
+                    continue
+                if not directory.resolve().is_relative_to(root.resolve()):
+                    raise ValueError("Knowledge directory escapes its store")
+                if directory.name in result:
+                    continue
+                provider = _detect_provider_from_versions(list_kb_versions(directory))
+                if has_ready_provider_index(directory, provider):
+                    validate_knowledge_base_name(directory.name)
+                    result[directory.name] = {"path": directory.name}
+        return result
 
     def __init__(self, base_dir="./data/knowledge_bases"):
         self.base_dir = Path(base_dir)
@@ -336,15 +420,18 @@ class KnowledgeBaseManager:
         self._info_cache: dict[tuple, tuple] = {}
         self.config = self._load_config()
 
-        # PocketBase sync — enabled when integrations.pocketbase_url is set.
-        # The local JSON file stays the source of truth; PocketBase gets a
-        # mirrored copy for admin-panel visibility and future multi-user access.
-        from deeptutor.services.pocketbase_client import is_pocketbase_enabled
+    @property
+    def config(self) -> dict:
+        return self._config_state
 
-        self._pb_enabled = is_pocketbase_enabled()
+    @config.setter
+    def config(self, value: dict) -> None:
+        # Every (re)load also records the merge base for the next save.
+        self._config_state = value
+        self._config_base = deepcopy(value)
 
     def _catalog_revision(self) -> tuple:
-        from deeptutor.multi_user.context import get_current_user_or_none
+        from deeptutor.access.account import get_current_user_or_none
         from deeptutor.services.rag.embedding_signature import signature_from_embedding_config
         from deeptutor.services.workspace.context import current_workspace_id
 
@@ -378,33 +465,42 @@ class KnowledgeBaseManager:
             )
             return config
 
-    def _read_and_reconcile_config(self) -> dict:
-        """Load knowledge base configuration from the canonical kb_config.json file."""
-        if self.config_file.exists():
+    def _read_and_reconcile_config(self, *, strict: bool = False, persist: bool = True) -> dict:
+        """Load knowledge base configuration from the canonical kb_config.json file.
+
+        The read, normalization and any normalization write happen under the
+        shared catalog lock, so they never overwrite a concurrent writer's
+        change. ``strict`` raises on an unreadable catalog instead of returning
+        an empty one (a writer must not replace the catalog with nothing);
+        ``persist=False`` leaves the normalization for the caller's own write.
+        """
+        with shared_path_lock(self.config_file):
+            if not self.config_file.exists():
+                return {"knowledge_bases": {}}
             try:
-                with open(self.config_file, encoding="utf-8") as f:
-                    with file_lock_shared(f):
-                        content = f.read()
-                        if not content.strip():
-                            # Empty file, return default
-                            return {"knowledge_bases": {}}
-                        config = json.loads(content)
+                content = self.config_file.read_text(encoding="utf-8")
+                if not content.strip():
+                    # Empty file, return default
+                    return {"knowledge_bases": {}}
+                config = json.loads(content)
+                if not isinstance(config, dict):
+                    raise ValueError("Invalid knowledge catalog")
 
                 # Ensure knowledge_bases key exists
                 if "knowledge_bases" not in config:
                     config["knowledge_bases"] = {}
+                if not isinstance(config["knowledge_bases"], dict):
+                    raise ValueError("Invalid knowledge catalog")
 
-                # Migration: remove old "default" field if present
-                if "default" in config:
-                    del config["default"]
-                    # Note: Don't save during load to avoid recursion issues
-                    # The next _save_config() call will persist this change
+                # Migration: remove old "default" field if present; the next
+                # save persists the removal.
+                config.pop("default", None)
+                config_changed = False
 
                 # Migration: normalize unknown/removed providers to the default
                 # and mark them for rebuild. Known non-default providers are
                 # first-class engines and must be preserved.
                 knowledge_bases = config.get("knowledge_bases", {})
-                config_changed = False
                 for kb_name, kb_entry in knowledge_bases.items():
                     if not isinstance(kb_entry, dict):
                         continue
@@ -428,36 +524,22 @@ class KnowledgeBaseManager:
                             kb_entry["needs_reindex"] = True
                             config_changed = True
 
-                    kb_dir = self.base_dir / kb_name
-                    legacy_storage = kb_dir / "rag_storage"
-                    has_llamaindex_index = has_ready_provider_index(kb_dir, DEFAULT_PROVIDER)
-                    if (
-                        provider == DEFAULT_PROVIDER
-                        and legacy_storage.exists()
-                        and legacy_storage.is_dir()
-                        and not has_llamaindex_index
-                    ):
-                        if not kb_entry.get("needs_reindex", False):
-                            kb_entry["needs_reindex"] = True
-                            config_changed = True
-                        if kb_entry.get("status") == "ready":
-                            kb_entry["status"] = "needs_reindex"
-                            config_changed = True
-
                 if _reconcile_embedding_flags(knowledge_bases, self.base_dir):
                     config_changed = True
-
-                if config_changed:
-                    try:
-                        atomic_write_json(self.config_file, config)
-                    except Exception as save_err:
-                        logger.warning(f"Failed to persist normalized KB config: {save_err}")
-
-                return config
-            except (json.JSONDecodeError, Exception) as e:
+            except Exception as e:
+                if strict:
+                    raise
                 logger.warning(f"Error loading config: {e}")
                 return {"knowledge_bases": {}}
-        return {"knowledge_bases": {}}
+
+            if config_changed and persist:
+                # Opportunistic: the normalized copy is returned either way and
+                # the next locked save persists it.
+                try:
+                    atomic_write_json(self.config_file, config, durable=True)
+                except Exception as save_err:
+                    logger.warning(f"Failed to persist normalized KB config: {save_err}")
+            return config
 
     def _save_config(self):
         """Save knowledge base configuration.
@@ -465,40 +547,19 @@ class KnowledgeBaseManager:
         Written via temp-file + ``os.replace`` so concurrent readers only
         ever see the previous or the new file — ``open(..., "w")`` used to
         truncate the config before the lock was even acquired.
+
+        Catalog writers share one thread/process lock. The catalog is reread
+        under it and only this manager's own edits since its last read are
+        merged in, so a concurrent visibility toggle or another library's
+        progress update is never reverted by this manager's older snapshot.
         """
-        with self._catalog_lock:
-            atomic_write_json(self.config_file, self.config)
+        with self._catalog_lock, shared_path_lock(self.config_file):
+            current = self._read_and_reconcile_config(strict=True, persist=False)
+            merged = _merge_catalog(self._config_base, self.config, current)
+            atomic_write_json(self.config_file, merged, durable=True)
+            self.config = merged
             self._config_cache = None
             self._info_cache.clear()
-
-    def _sync_kb_to_pb(self, name: str, kb_entry: dict) -> None:
-        """
-        Mirror a KB metadata entry to PocketBase (best-effort, non-blocking).
-        Called after every local config save when PocketBase is enabled.
-        """
-        if not self._pb_enabled:
-            return
-        try:
-            from deeptutor.services.pocketbase_client import get_pb_client
-
-            pb = get_pb_client()
-            records = pb.collection("knowledge_bases").get_full_list(
-                query_params={"filter": f'kb_name="{name}"'}
-            )
-            payload = {
-                "kb_name": name,
-                "description": kb_entry.get("description", f"Knowledge base: {name}"),
-                "rag_provider": kb_entry.get("rag_provider", "llamaindex"),
-                "needs_reindex": bool(kb_entry.get("needs_reindex", False)),
-                "status": kb_entry.get("status", "unknown"),
-                "kb_created_at": kb_entry.get("created_at", ""),
-            }
-            if records:
-                pb.collection("knowledge_bases").update(records[0].id, payload)
-            else:
-                pb.collection("knowledge_bases").create(payload)
-        except Exception as exc:
-            logger.debug(f"PocketBase KB sync failed for '{name}': {exc}")
 
     def update_kb_status(
         self,
@@ -508,9 +569,6 @@ class KnowledgeBaseManager:
     ):
         """
         Update knowledge base status and progress in kb_config.json.
-
-        When PocketBase is enabled, the updated entry is also mirrored to the
-        PocketBase knowledge_bases collection (best-effort).
 
         Args:
             name: Knowledge base name
@@ -588,16 +646,7 @@ class KnowledgeBaseManager:
 
         if status == "ready":
             provider = normalize_provider_name(kb_config.get("rag_provider"))
-            pageindex_provider = provider in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}
-            if pageindex_provider:
-                for key in (
-                    "embedding_model",
-                    "embedding_dim",
-                    "embedding_signature",
-                    "embedding_mismatch",
-                ):
-                    kb_config.pop(key, None)
-            elif not kb_config.get("embedding_selection"):
+            if not kb_config.get("embedding_selection"):
                 fp = _get_embedding_fingerprint()
                 if fp:
                     kb_config["embedding_model"], kb_config["embedding_dim"] = fp
@@ -606,7 +655,7 @@ class KnowledgeBaseManager:
             try:
                 from deeptutor.services.rag.embedding_binding import entry_signature
 
-                sig = None if pageindex_provider else entry_signature(kb_config)
+                sig = entry_signature(kb_config)
                 if sig is not None and not kb_config.get("embedding_selection"):
                     kb_config["embedding_signature"] = sig.hash()
                 kb_dir = self.base_dir / name
@@ -625,7 +674,6 @@ class KnowledgeBaseManager:
                 f"Failed to persist KB status update for '{name}' (status='{status}'): {exc}"
             )
             raise
-        self._sync_kb_to_pb(name, kb_config)
 
     def get_kb_entry(self, name: str) -> dict | None:
         """The KB's raw ``kb_config.json`` record, or ``None`` if unregistered.
@@ -720,15 +768,12 @@ class KnowledgeBaseManager:
                 if item.name in kb_list:
                     continue
 
-                # Check if this is a valid KB directory (flat versions or legacy stores)
-                rag_storage = item / "rag_storage"
+                # Check if this is a valid KB directory with a provider index.
                 from deeptutor.services.rag.index_versioning import list_kb_versions
 
                 versions = list_kb_versions(item)
                 detected_provider = _detect_provider_from_versions(versions)
-                is_valid_kb = has_ready_provider_index(item, detected_provider) or (
-                    rag_storage.exists() and rag_storage.is_dir()
-                )
+                is_valid_kb = has_ready_provider_index(item, detected_provider)
 
                 if is_valid_kb:
                     # Auto-register this KB to kb_config.json
@@ -750,7 +795,6 @@ class KnowledgeBaseManager:
         kb_dir = self.base_dir / name
         from deeptutor.services.rag.index_versioning import list_kb_versions
 
-        rag_storage = kb_dir / "rag_storage"
         versions = list_kb_versions(kb_dir)
         detected_provider = _detect_provider_from_versions(versions)
 
@@ -794,22 +838,20 @@ class KnowledgeBaseManager:
         if "rag_provider" not in kb_entry:
             if has_ready_provider_index(kb_dir, detected_provider):
                 kb_entry["rag_provider"] = detected_provider
-            elif rag_storage.exists():
-                kb_entry["rag_provider"] = DEFAULT_PROVIDER
-                kb_entry["needs_reindex"] = True
-
         provider = normalize_provider_name(kb_entry.get("rag_provider"))
         if has_ready_provider_index(kb_dir, provider):
             kb_entry["status"] = "ready"
-        elif rag_storage.exists() and rag_storage.is_dir():
-            kb_entry["status"] = "needs_reindex"
-            kb_entry["needs_reindex"] = True
         else:
             kb_entry["status"] = "unknown"
 
         # Add to config
         if "knowledge_bases" not in self.config:
             self.config["knowledge_bases"] = {}
+        # Preserve an admin-set student visibility flag across the wholesale
+        # rebuild so re-discovering a library does not re-share a hidden one.
+        previous = self.config["knowledge_bases"].get(name) or {}
+        if "visible_to_students" in previous:
+            kb_entry["visible_to_students"] = previous["visible_to_students"]
         self.config["knowledge_bases"][name] = kb_entry
 
         logger.info(f"Auto-registered KB '{name}' to kb_config.json")
@@ -822,10 +864,19 @@ class KnowledgeBaseManager:
         if not kb_dir.exists():
             raise ValueError(f"Knowledge base directory does not exist: {kb_dir}")
 
+        # Reload first so a flag written by another writer (the student-visibility
+        # toggle goes through the config service) is seen before the rebuild.
+        self.config = self._load_config()
         if "knowledge_bases" not in self.config:
             self.config["knowledge_bases"] = {}
 
-        self.config["knowledge_bases"][name] = {"path": name, "description": description}
+        entry: dict[str, Any] = {"path": name, "description": description}
+        # A re-registered library keeps its admin-set student visibility;
+        # rebuilding the entry wholesale must not silently re-share a hidden one.
+        previous = self.config["knowledge_bases"].get(name) or {}
+        if "visible_to_students" in previous:
+            entry["visible_to_students"] = previous["visible_to_students"]
+        self.config["knowledge_bases"][name] = entry
 
         # Only set default if explicitly requested
         if set_default:
@@ -958,8 +1009,6 @@ class KnowledgeBaseManager:
         name = validate_knowledge_base_name(name)
         _assert_move_id_available(self.base_dir, name)
         agent_kind = (agent_kind or "").strip()
-        if agent_kind == "partner":
-            raise ValueError("Select partners directly through Ask partner instead.")
         if not agent_kind:
             raise ValueError("agent_kind is required.")
         resolved_cwd = ""
@@ -1043,16 +1092,13 @@ class KnowledgeBaseManager:
         self,
         name: str,
         *,
-        db_path: str = "",
         description: str = "",
     ) -> dict:
         """Register a connected MarginNote 4 library as a pointer KB.
 
         Creates no folder under ``base_dir`` and runs no index pipeline: it
-        records a ``type: marginnote4`` entry whose ``db_path`` (when given)
-        the MarginNote capability binds to. When ``db_path`` is omitted the
-        capability derives a default SQLite path from the KB name, so callers
-        can leave it blank for the simple single-library case. Raises
+        records a ``type: marginnote4`` entry. Its SQLite store is always
+        derived from the KB name. Raises
         ``ValueError`` on a missing name, a name clash, or a store already
         claimed by another library.
         """
@@ -1064,8 +1110,7 @@ class KnowledgeBaseManager:
         if name in knowledge_bases:
             raise ValueError(f"A knowledge base named '{name}' already exists.")
 
-        db_path = (db_path or "").strip()
-        claimed_by = self._marginnote4_store_owner(name, db_path, knowledge_bases)
+        claimed_by = self._marginnote4_store_owner(name, knowledge_bases)
         if claimed_by:
             # Distinct names can still derive one store: the default path keeps
             # only alphanumerics, `-` and `_`, so "My Lib" and "My/Lib" both
@@ -1086,8 +1131,6 @@ class KnowledgeBaseManager:
             "created_at": now,
             "updated_at": now,
         }
-        if db_path:
-            entry["db_path"] = db_path
         knowledge_bases[name] = entry
         self._save_config()
         return entry
@@ -1095,20 +1138,16 @@ class KnowledgeBaseManager:
     @staticmethod
     def _marginnote4_store_owner(
         name: str,
-        db_path: str,
         knowledge_bases: dict[str, Any],
     ) -> str | None:
         """Name of the MarginNote library already using this store, if any."""
         from deeptutor.capabilities.marginnote4.store import resolve_db_path
 
-        def _store(kb_name: str, entry: dict) -> Path:
-            return resolve_db_path(kb_name, metadata=entry).expanduser().resolve()
-
-        wanted = _store(name, {"db_path": db_path})
+        wanted = resolve_db_path(name)
         for other_name, other in knowledge_bases.items():
             if not isinstance(other, dict) or other.get("type") != MARGINNOTE4_KB_TYPE:
                 continue
-            if _store(other_name, other) == wanted:
+            if resolve_db_path(other_name) == wanted:
                 return other_name
         return None
 
@@ -1269,37 +1308,19 @@ class KnowledgeBaseManager:
         entry = self.config.get("knowledge_bases", {}).get(name, {})
         external = external_root_of(entry)
         if external:
+            assert_stored_path_allowed(self.base_dir, external)
             folder = Path(external).expanduser()
             if not folder.is_dir():
                 raise ValueError(f"Linked folder is no longer available: {external}")
+            assert_raw_dir_allowed(self.base_dir, folder)
             return folder
 
         kb_dir = self.base_dir / name
         if not kb_dir.exists():
             raise ValueError(f"Knowledge base not found: {name}")
 
+        assert_raw_dir_allowed(self.base_dir, kb_dir)
         return kb_dir
-
-    def get_rag_storage_path(self, name: str | None = None) -> Path:
-        """Get active index storage path for a knowledge base."""
-        kb_dir = self.get_knowledge_base_path(name)
-        from deeptutor.services.rag.embedding_binding import binding_status, entry_signature
-        from deeptutor.services.rag.index_versioning import (
-            resolve_storage_dir_for_read,
-        )
-
-        entry = self.config.get("knowledge_bases", {}).get(name or kb_dir.name, {})
-        if entry.get("embedding_selection") and binding_status(entry)[0] != "ready":
-            raise ValueError(
-                "The bound embedding model is unavailable or changed. Check this knowledge base's model settings."
-            )
-        active_storage = resolve_storage_dir_for_read(kb_dir, entry_signature(entry))
-        legacy_storage = kb_dir / "rag_storage"
-        if active_storage is not None:
-            return active_storage
-        if legacy_storage.exists():
-            return legacy_storage
-        raise ValueError(f"Index storage not found for knowledge base: {name or 'default'}")
 
     def get_images_path(self, name: str | None = None) -> Path:
         """Get images path for a knowledge base"""
@@ -1406,8 +1427,6 @@ class KnowledgeBaseManager:
                 "type": kb_config.get("type"),
                 "vault_path": kb_config.get("vault_path"),
                 "external_path": kb_config.get("external_path"),
-                # MarginNote 4 pointer (SQLite store path for synced data).
-                "db_path": kb_config.get("db_path"),
                 # LightRAG server pointer (the URL is safe to surface; the API
                 # key deliberately is not).
                 "server_url": kb_config.get("server_url"),
@@ -1420,7 +1439,6 @@ class KnowledgeBaseManager:
                 # Subagent connection fields (None for non-subagent KBs).
                 "agent_kind": kb_config.get("agent_kind"),
                 "cwd": kb_config.get("cwd"),
-                "partner_id": kb_config.get("partner_id"),
             }
             metadata.update(self._embedding_fields(kb_config))
             # Remove None values
@@ -1503,7 +1521,12 @@ class KnowledgeBaseManager:
         # Connected KBs live outside ``base_dir``; resolve to their external
         # pointer so the on-disk stats/index-version scan below reflect reality.
         external = external_root_of(kb_config)
-        kb_dir = Path(external).expanduser() if external else self.base_dir / kb_name
+        # A refused pointer is never opened; the entry stays listed so its owner
+        # can delete it.
+        refused = bool(external) and not stored_path_allowed(self.base_dir, external)
+        kb_dir = (
+            Path(external).expanduser() if external and not refused else self.base_dir / kb_name
+        )
 
         status = kb_config.get("status")
         progress = kb_config.get("progress")
@@ -1531,7 +1554,7 @@ class KnowledgeBaseManager:
             else ""
         )
 
-        # For old KBs without status field, determine status from rag_storage
+        # For KBs without status field, determine status from the provider index.
         if effective_needs_reindex:
             status = "needs_reindex"
         elif status == "ready" and not has_ready_provider and provider_error_summary:
@@ -1557,17 +1580,20 @@ class KnowledgeBaseManager:
             status = "ready"
             progress = None
         elif not status and dir_exists:
-            rag_storage_dir = kb_dir / "rag_storage"
             if has_ready_provider:
                 status = "ready"
-            elif rag_storage_dir.exists() and any(rag_storage_dir.iterdir()):
-                status = "needs_reindex"
-                needs_reindex = True
-                effective_needs_reindex = True
             else:
                 status = "unknown"
         elif not status:
             status = "unknown"
+
+        if refused:
+            status = "error"
+            progress = {
+                "stage": "error",
+                "message": STORED_PATH_DENIED,
+                "error": STORED_PATH_DENIED,
+            }
 
         # Build metadata from kb_config.json (authoritative source)
         metadata = {
@@ -1597,8 +1623,6 @@ class KnowledgeBaseManager:
             metadata["vault_path"] = kb_config.get("vault_path")
         if kb_config.get("external_path"):
             metadata["external_path"] = kb_config.get("external_path")
-        if kb_config.get("db_path"):
-            metadata["db_path"] = kb_config.get("db_path")
         if kb_config.get("agent_kind"):
             metadata["agent_kind"] = kb_config.get("agent_kind")
         # The server URL is shown read-only in the UI; the API key never leaves
@@ -1693,7 +1717,7 @@ class KnowledgeBaseManager:
         }
 
         # Count files - handle errors gracefully
-        raw_dir = kb_dir / "raw" if dir_exists else None
+        raw_dir = kb_dir / "raw" if dir_exists and raw_dir_allowed(self.base_dir, kb_dir) else None
         images_dir = kb_dir / "images" if dir_exists else None
         content_list_dir = kb_dir / "content_list" if dir_exists else None
 
@@ -1732,10 +1756,9 @@ class KnowledgeBaseManager:
         kb_probe_dir = kb_dir if dir_exists else None
         rag_initialized = has_ready_provider
 
-        pageindex_provider = rag_provider in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}
         from deeptutor.services.rag.embedding_binding import entry_signature
 
-        active_signature = None if pageindex_provider else entry_signature(kb_config)
+        active_signature = entry_signature(kb_config)
         if provider_uses_embedding_versions(rag_provider):
             matched_entry = (
                 find_matching_version(kb_probe_dir, active_signature)
@@ -1746,9 +1769,7 @@ class KnowledgeBaseManager:
             if matched_entry:
                 # Reuse the probe results already computed for ``index_versions``
                 # instead of probing the matched storage a second time — probing
-                # parses provider-owned files (e.g. the multi-MB LlamaIndex
-                # docstore.json) and is the dominant cost of kb list / the
-                # knowledge API (see issue #859).
+                # reads provider-owned files and can dominate KB listing costs.
                 matched_path = matched_entry.get("storage_path")
                 active_match = any(
                     entry.get("storage_path") == matched_path and entry.get("ready")
@@ -1885,7 +1906,7 @@ class KnowledgeBaseManager:
         from deeptutor.capabilities.marginnote4.store import resolve_db_path
 
         try:
-            db_path = resolve_db_path(name, metadata=entry)
+            db_path = resolve_db_path(name)
             db_path.unlink(missing_ok=True)
             # SQLite's WAL companions, when the last connection left them.
             for suffix in ("-wal", "-shm"):
@@ -1895,65 +1916,6 @@ class KnowledgeBaseManager:
                 f"Could not remove the MarginNote store for KB '{name}': {exc}. "
                 "Continuing; the config entry is still cleaned up."
             )
-
-    def clean_rag_storage(self, name: str | None = None, backup: bool = True) -> bool:
-        """
-        Clean (delete) index storage for a knowledge base.
-
-        Args:
-            name: Knowledge base name (default if not specified)
-            backup: If True, backup storage before deleting
-
-        Returns:
-            True if cleaned successfully
-        """
-        kb_name = name or self.get_default()
-        kb_dir = self.get_knowledge_base_path(kb_name)
-        from deeptutor.services.rag.index_versioning import (
-            LEGACY_VERSION_DIRNAME,
-            VERSION_PREFIX,
-        )
-
-        legacy_llamaindex_storage_dir = kb_dir / "llamaindex_storage"
-        legacy_versions_dir = kb_dir / LEGACY_VERSION_DIRNAME
-        legacy_storage_dir = kb_dir / "rag_storage"
-
-        flat_version_dirs = [
-            path
-            for path in kb_dir.iterdir()
-            if path.is_dir() and path.name.startswith(VERSION_PREFIX)
-        ]
-
-        if (
-            not flat_version_dirs
-            and not legacy_versions_dir.exists()
-            and not legacy_llamaindex_storage_dir.exists()
-            and not legacy_storage_dir.exists()
-        ):
-            logger.info(f"Index storage does not exist for '{kb_name}'")
-            return False
-
-        targets = []
-        for version_dir in flat_version_dirs:
-            targets.append((version_dir.name, version_dir))
-        if legacy_versions_dir.exists():
-            targets.append((LEGACY_VERSION_DIRNAME, legacy_versions_dir))
-        if legacy_llamaindex_storage_dir.exists():
-            targets.append(("llamaindex_storage", legacy_llamaindex_storage_dir))
-        if legacy_storage_dir.exists():
-            targets.append(("rag_storage", legacy_storage_dir))
-
-        for label, target in targets:
-            if backup:
-                timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-                backup_dir = kb_dir / f"{label}_backup_{timestamp}"
-                shutil.copytree(target, backup_dir)
-                logger.info(f"Backed up {label} to: {backup_dir}")
-
-            shutil.rmtree(target)
-            logger.info(f"Cleaned {label} for '{kb_name}'")
-
-        return True
 
     def link_folder(self, kb_name: str, folder_path: str) -> dict:
         """
@@ -2096,7 +2058,7 @@ class KnowledgeBaseManager:
 
         Args:
             folder_path: Path to folder
-            provider: RAG provider to determine supported extensions (default: llamaindex)
+            provider: RAG provider to determine supported extensions (default: cheap_first)
 
         Returns:
             List of file paths (as strings)
@@ -2239,8 +2201,13 @@ class KnowledgeBaseManager:
     # GitHub source management
     # ------------------------------------------------------------------
 
-    def add_github_source(self, kb_name, repo, branch="main", path="", glob="*.md"):
-        """Register a GitHub repo as a document source for a KB."""
+    def add_github_source(
+        self, kb_name, repo, branch="main", path="", glob="*.md", *, added_by=None
+    ):
+        """Register a GitHub repo as a document source for a KB.
+
+        ``added_by`` is the account whose materials the synced files become.
+        """
         if kb_name not in self.list_knowledge_bases():
             raise ValueError(f"Knowledge base not found: {kb_name}")
         repo_clean = repo.strip().rstrip("/")
@@ -2273,6 +2240,8 @@ class KnowledgeBaseManager:
             "files_synced": 0,
             "added_at": datetime.now().isoformat(),
         }
+        if added_by:
+            source_info["added_by"] = added_by
         sources.append(source_info)
         metadata["github_sources"] = sources
         atomic_write_json(metadata_file, metadata)
@@ -2321,124 +2290,6 @@ class KnowledgeBaseManager:
                 result.append((kb_name, src))
         return result
 
-    # ------------------------------------------------------------------
-    # Web source management
-    # ------------------------------------------------------------------
-
-    def add_web_source(
-        self,
-        kb_name: str,
-        url: str,
-        max_depth: int = 3,
-        max_pages: int = 200,
-    ) -> dict:
-        """Register a documentation site URL as a document source for a KB."""
-        if kb_name not in self.list_knowledge_bases():
-            raise ValueError(f"Knowledge base not found: {kb_name}")
-        if not 1 <= max_depth <= MAX_CRAWL_DEPTH:
-            raise ValueError(f"Web source crawl depth must be between 1 and {MAX_CRAWL_DEPTH}")
-        if not 1 <= max_pages <= MAX_CRAWL_PAGES:
-            raise ValueError(f"Web source crawl page count must be between 1 and {MAX_CRAWL_PAGES}")
-        normalized_url = url.strip()
-        parsed_url = urlparse(normalized_url)
-        if parsed_url.scheme.lower() not in ("http", "https") or not parsed_url.hostname:
-            raise ValueError("Web source URL must be an absolute http(s) URL")
-        source_id = hashlib.md5(  # noqa: S324
-            normalized_url.encode(), usedforsecurity=False
-        ).hexdigest()[:8]
-        metadata_file = self.base_dir / kb_name / "metadata.json"
-        metadata = self._read_kb_metadata(metadata_file)
-        sources = metadata.get("web_sources", [])
-        for existing in sources:
-            if existing.get("id") == source_id:
-                return existing
-
-        source_info = {
-            "id": source_id,
-            "url": normalized_url,
-            "max_depth": max_depth,
-            "max_pages": max_pages,
-            "enabled": True,
-            "auto_sync_enabled": True,
-            "sync_interval_hours": 24,
-            "page_hashes": {},
-            "page_count": 0,
-            "last_synced_at": "",
-            "last_sync_status": "pending",
-            "last_sync_error": None,
-            "added_at": datetime.now().isoformat(),
-        }
-        sources.append(source_info)
-        metadata["web_sources"] = sources
-        atomic_write_json(metadata_file, metadata)
-        return source_info
-
-    def remove_web_source(self, kb_name: str, source_id: str) -> bool:
-        """Remove a web source from a KB."""
-        if kb_name not in self.list_knowledge_bases():
-            raise ValueError(f"Knowledge base not found: {kb_name}")
-        metadata_file = self.base_dir / kb_name / "metadata.json"
-        metadata = self._read_kb_metadata(metadata_file)
-        sources = metadata.get("web_sources", [])
-        remaining = [source for source in sources if source.get("id") != source_id]
-        if len(remaining) == len(sources):
-            return False
-
-        metadata["web_sources"] = remaining
-        atomic_write_json(metadata_file, metadata)
-        return True
-
-    def get_web_sources(self, kb_name: str) -> list[dict]:
-        """Return all web sources registered for a KB."""
-        if kb_name not in self.list_knowledge_bases():
-            raise ValueError(f"Knowledge base not found: {kb_name}")
-        metadata_file = self.base_dir / kb_name / "metadata.json"
-        metadata = self._read_kb_metadata(metadata_file)
-        return metadata.get("web_sources", [])
-
-    def update_web_source_state(self, kb_name: str, source_id: str, **fields: object) -> None:
-        """Persist sync state fields into a web source entry."""
-        if kb_name not in self.list_knowledge_bases():
-            raise ValueError(f"Knowledge base not found: {kb_name}")
-        metadata_file = self.base_dir / kb_name / "metadata.json"
-        metadata = self._read_kb_metadata(metadata_file)
-        for source in metadata.get("web_sources", []):
-            if source.get("id") == source_id:
-                source.update(fields)
-                atomic_write_json(metadata_file, metadata)
-                return
-
-    def update_web_source_schedule(
-        self,
-        kb_name: str,
-        source_id: str,
-        *,
-        auto_sync_enabled: bool,
-        sync_interval_hours: int,
-    ) -> dict:
-        """Persist the reviewable schedule fields for one web source."""
-        source = next(
-            (item for item in self.get_web_sources(kb_name) if item.get("id") == source_id),
-            None,
-        )
-        if source is None:
-            raise ValueError(f"Source '{source_id}' not found")
-        self.update_web_source_state(
-            kb_name,
-            source_id,
-            auto_sync_enabled=auto_sync_enabled,
-            sync_interval_hours=sync_interval_hours,
-        )
-        return next(item for item in self.get_web_sources(kb_name) if item.get("id") == source_id)
-
-    def get_all_web_sources(self) -> list[tuple[str, dict]]:
-        """Scan every KB and return (kb_name, source_dict) pairs."""
-        result = []
-        for kb_name in self.list_knowledge_bases():
-            for source in self.get_web_sources(kb_name):
-                result.append((kb_name, source))
-        return result
-
     @staticmethod
     def _read_kb_metadata(metadata_file):
         """Load metadata.json, returning {} on absence or parse error."""
@@ -2480,17 +2331,6 @@ def main():
     delete_parser = subparsers.add_parser("delete", help="Delete a knowledge base")
     delete_parser.add_argument("name", help="Knowledge base name")
     delete_parser.add_argument("--force", action="store_true", help="Skip confirmation")
-
-    # Clean RAG command
-    clean_parser = subparsers.add_parser(
-        "clean-rag", help="Clean RAG storage (useful for corrupted data)"
-    )
-    clean_parser.add_argument(
-        "name", nargs="?", help="Knowledge base name (default if not specified)"
-    )
-    clean_parser.add_argument(
-        "--no-backup", action="store_true", help="Don't backup before cleaning"
-    )
 
     args = parser.parse_args()
 
@@ -2553,12 +2393,6 @@ def main():
             success = manager.delete_knowledge_base(args.name, confirm=args.force)
             if success:
                 print(f"✓ Deleted knowledge base '{args.name}'")
-        except Exception as e:
-            print(f"Error: {e!s}")
-
-    elif args.command == "clean-rag":
-        try:
-            manager.clean_rag_storage(args.name, backup=not args.no_backup)
         except Exception as e:
             print(f"Error: {e!s}")
 

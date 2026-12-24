@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -6,13 +7,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
-import pymupdf
 import pytest
 
 from deeptutor.services.parsing.types import ParsedDocument
 from deeptutor.services.rag.source_visuals import page_image, retrieve_visual, source_state
 from deeptutor.services.rag.visual_assets import VisualAssetStore, collect_visual_assets
 from deeptutor.services.rag.visual_coverage import coverage_overview, record_coverage
+from tests._support.pdf_fixtures import PDFBuilder
 
 
 @pytest.fixture
@@ -21,7 +22,7 @@ def textbook(tmp_path):
     raw = kb / "raw"
     raw.mkdir(parents=True)
     source = raw / "textbook.pdf"
-    pdf = pymupdf.open()
+    pdf = PDFBuilder()
     images = tmp_path / "parse" / "images"
     images.mkdir(parents=True)
     blocks = []
@@ -34,9 +35,9 @@ def textbook(tmp_path):
                 (20 + (n % 4) * 120, 20 + (n // 4) * 55), f"{i}:{n} / 12 mm", fill=(i, 30, 70)
             )
         picture.save(path)
-        page = pdf.new_page()
-        page.insert_text((50, 50), f"Figure 1.{i}: Distinct explanation for source {i}")
-        page.insert_image(pymupdf.Rect(50, 80, 562, 400), filename=str(path))
+        page = pdf.add_page()
+        page.text((50, 50), f"Figure 1.{i}: Distinct explanation for source {i}")
+        page.image((50, 80, 562, 400), filename=str(path))
         blocks.append(
             {
                 "type": "image",
@@ -48,18 +49,18 @@ def textbook(tmp_path):
                 "group_id": f"panel-{i}",
             }
         )
-    page = pdf.new_page()
-    page.insert_text((50, 50), "Figure 2.5: vector relationship A -> B, distance 12 mm")
-    page.draw_line((60, 90), (240, 90))
-    page.insert_text((60, 80), "A")
-    page.insert_text((240, 80), "B")
-    page = pdf.new_page()
-    page.insert_text((50, 50), "Table 3.2: measured values")
-    page.insert_text((50, 80), "Header: mass (kg) | speed (m/s)")
-    page.insert_text((50, 100), "Row A: 2 | 12; note: measured at 20 C")
+    page = pdf.add_page()
+    page.text((50, 50), "Figure 2.5: vector relationship A -> B, distance 12 mm")
+    page.line((60, 90), (240, 90))
+    page.text((60, 80), "A")
+    page.text((240, 80), "B")
+    page = pdf.add_page()
+    page.text((50, 50), "Table 3.2: measured values")
+    page.text((50, 80), "Header: mass (kg) | speed (m/s)")
+    page.text((50, 100), "Row A: 2 | 12; note: measured at 20 C")
     table = images / "table.png"
     Image.new("RGB", (14, 11), (80, 120, 60)).save(table)
-    page.insert_image(pymupdf.Rect(50, 120, 64, 131), filename=str(table))
+    page.image((50, 120, 64, 131), filename=str(table))
     blocks.append(
         {
             "type": "table",
@@ -70,12 +71,12 @@ def textbook(tmp_path):
             "table_footnote": ["Measured at 20 C"],
         }
     )
-    page = pdf.new_page()
-    page.insert_text((50, 50), "Figure 4.1: (a) first panel; (b) second panel")
-    page.draw_rect(pymupdf.Rect(50, 80, 200, 200))
-    page.draw_circle(pymupdf.Point(300, 140), 60)
-    pdf.save(source, deflate=True)
-    pdf.close()
+    page = pdf.add_page()
+    page.text((50, 50), "Figure 4.1: (a) first panel; (b) second panel")
+    page.rectangle((50, 80, 200, 200))
+    page.circle((300, 140), 60)
+    pdf.write(source)
+
     parsed = ParsedDocument(
         markdown="Textbook",
         blocks=blocks,
@@ -97,7 +98,7 @@ def test_complete_retention_exact_early_middle_late_and_cross_language(textbook)
         assert not evidence.error
         record, pixels = evidence.images[0]
         assert record["asset_id"] == candidates[number].record["asset_id"]
-        assert pixels == candidates[number].path.read_bytes()
+        assert pixels == candidates[number].data
         assert record["group_id"] == f"panel-{number}"
         assert f"source {number}" in evidence.content
         assert "source_document_id" in evidence.sources[0]
@@ -244,6 +245,84 @@ def test_coverage_exclusions_unverified_zero_images_and_pure_read(textbook):
     assert report["page_fallback"]
 
 
+def _count_source_hashes(monkeypatch):
+    """Patch the whole-file hash behind ``SourceDigestCache`` and count reads."""
+    from deeptutor.services.rag import source_visuals
+
+    reads = []
+    real = source_visuals._sha256_file
+
+    def counted(path):
+        reads.append(path)
+        return real(path)
+
+    monkeypatch.setattr(source_visuals, "_sha256_file", counted)
+    monkeypatch.setattr(source_visuals, "_SOURCE_DIGESTS", source_visuals.SourceDigestCache())
+    return reads
+
+
+def test_repeated_page_requests_hash_the_document_once(textbook, monkeypatch):
+    kb, source, _, candidates = textbook
+    reads = _count_source_hashes(monkeypatch)
+
+    page_image(kb, source.name, 1)
+    page_image(kb, source.name, 1)
+    assert source_state(kb, candidates[0].record) == "current"
+    assert reads == [source]
+
+
+def test_rewritten_source_is_rehashed_and_reports_changed(textbook, monkeypatch):
+    kb, source, _, candidates = textbook
+    record = candidates[0].record
+    reads = _count_source_hashes(monkeypatch)
+
+    assert source_state(kb, record) == "current"
+    assert len(reads) == 1
+    source.write_bytes(source.read_bytes() + b"\n% revised")
+    assert source_state(kb, record) == "changed"
+    assert len(reads) == 2
+    with pytest.raises(ValueError, match="changed since this reference"):
+        page_image(kb, source.name, 1, expected_hash=record["source_document_id"])
+    # The rewritten file's digest is cached under its new identity; the
+    # expected_hash guard compares against it without another whole-file read.
+    assert len(reads) == 2
+
+
+def test_page_image_guard_still_detects_change_during_inspection(textbook, monkeypatch):
+    from deeptutor.utils import pdf_backend
+
+    kb, source, _, _ = textbook
+    real_info = pdf_backend.page_info
+
+    def info_then_rewrite(*args, **kwargs):
+        info = real_info(*args, **kwargs)
+        source.write_bytes(source.read_bytes() + b"\n% changed during inspection")
+        return info
+
+    monkeypatch.setattr(pdf_backend, "page_info", info_then_rewrite)
+    with pytest.raises(ValueError, match="changed during page inspection"):
+        page_image(kb, source.name, 1)
+
+
+def test_digest_cache_evicts_the_least_recently_used_entry(tmp_path, monkeypatch):
+    from deeptutor.services.rag import source_visuals
+
+    reads = _count_source_hashes(monkeypatch)
+    cache = source_visuals.SourceDigestCache(max_entries=2)
+    paths = []
+    for name in ("a.pdf", "b.pdf", "c.pdf"):
+        path = tmp_path / name
+        path.write_bytes(name.encode())
+        paths.append(path)
+    cache.digest(paths[0])
+    cache.digest(paths[1])
+    cache.digest(paths[0])
+    cache.digest(paths[2])
+    assert len(reads) == 3
+    cache.digest(paths[1])
+    assert len(reads) == 4
+
+
 @pytest.mark.parametrize("region", [[0, 0, 2, 1], [1, 0, 0, 1], [0, 0, float("nan"), 1], [0, 1]])
 def test_invalid_regions_are_visible_failures(textbook, region):
     kb, source, _, _ = textbook
@@ -266,7 +345,7 @@ def test_real_rag_tool_exact_grounding_pixels_and_text_only_fallback(textbook, m
 
     kb, source, _, candidates = textbook
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_for_rag",
+        "deeptutor.access.knowledge.resolve_for_rag",
         lambda _: SimpleNamespace(base_dir=kb.parent, name=kb.name),
     )
     result = asyncio.run(
@@ -276,14 +355,14 @@ def test_real_rag_tool_exact_grounding_pixels_and_text_only_fallback(textbook, m
     )
     assert result.success and result.model_message
     assert result.sources[0]["visual_asset_id"] == candidates[99].record["asset_id"]
-    assert "data:image/png;base64," in result.model_message["content"][1]["image_url"]["url"]
+    assert "data:image/webp;base64," in result.model_message["content"][1]["image_url"]["url"]
     assert "base64" not in json.dumps(result.metadata)
     text_only = asyncio.run(
         RAGTool().execute(kb_name=kb.name, query="Explain Figure 1.99", source_path=source.name)
     )
     assert text_only.success and text_only.model_message is None
     assert "cannot inspect pixels" in text_only.content
-    monkeypatch.setattr("deeptutor.multi_user.knowledge_access.resolve_for_rag", lambda _: None)
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_for_rag", lambda _: None)
     denied = asyncio.run(RAGTool().execute(kb_name=kb.name, query="Explain Figure 1.99"))
     assert not denied.success and not denied.sources
 
@@ -313,7 +392,7 @@ def test_coverage_and_page_http_routes_retain_source_guard_and_hash(textbook, mo
         },
     )
     assert page.status_code == 200
-    assert page.headers["content-type"] == "image/png"
+    assert page.headers["content-type"] == "image/webp"
     assert page.headers["x-source-document-id"] == candidates[0].record["source_document_id"]
     invalid = client.get(
         "/api/knowledge-bases/kb/source-page", params={"source_path": "../secret.pdf", "page": 1}
@@ -365,3 +444,29 @@ def test_coverage_report_is_read_as_utf8_regardless_of_locale(tmp_path, monkeypa
 
     documents = coverage_overview(kb, source_path=source.name)["documents"]
     assert documents[0]["whole_document_verified"] is True
+
+
+def test_coverage_report_without_source_path_falls_back_to_the_raw_key(tmp_path):
+    from hashlib import sha256
+
+    from deeptutor.services.rag.visual_assets import _sha256_file
+
+    kb = tmp_path / "kb"
+    raw = kb / "raw"
+    raw.mkdir(parents=True)
+    source = raw / "book.pdf"
+    source.write_bytes(b"%PDF-1.4")
+    report = {
+        "source_document_id": _sha256_file(source),
+        "validated_count": 2,
+        "issues": [],
+    }
+    report_file = kb / "visual_assets" / "coverage" / (sha256(b"book.pdf").hexdigest() + ".json")
+    report_file.parent.mkdir(parents=True)
+    report_file.write_text(json.dumps(report), encoding="utf-8")
+
+    # A report that predates ``source_path`` must not turn the overview into a
+    # 500; the raw file key is the right fallback.
+    documents = coverage_overview(kb, source_path="book.pdf")["documents"]
+    assert documents[0]["source_path"] == "book.pdf"
+    assert documents[0]["validated_count"] == 2

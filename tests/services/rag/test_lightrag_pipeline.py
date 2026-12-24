@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -10,7 +11,7 @@ import types
 
 import pytest
 
-from deeptutor.multi_user.context import (
+from deeptutor.access.account import (
     get_current_user_or_none,
     reset_current_user,
     set_current_user,
@@ -35,6 +36,7 @@ from deeptutor.services.rag.pipelines.lightrag.pipeline import (
     LightRagNeedsReindexError,
     LightRagPipeline,
 )
+from tests.account_fixtures import stored_user
 
 REQUIRES_LIGHTRAG = pytest.mark.skipif(
     importlib.util.find_spec("lightrag") is None,
@@ -148,7 +150,12 @@ def test_indexing_selection_rejects_partial_released_setting(monkeypatch) -> Non
 
 def test_query_model_resolver_falls_back_only_when_selected_entry_is_missing(
     monkeypatch,
+    casdoor_models,
 ) -> None:
+    casdoor_models({"services": {"llm": {"profiles": [
+        {"id": "profile", "binding": "openai", "models": [{"id": "model"}]},
+        {"id": "active-profile", "binding": "openai", "models": [{"id": "active-model"}]},
+    ]}}})
     selection = {"profile_id": "profile", "model_id": "model"}
     fallback = object()
     calls: list[object] = []
@@ -252,13 +259,13 @@ def test_lightrag_vision_adapter_uses_explicit_snapshot_config(monkeypatch) -> N
 def test_explicit_adapter_installs_owner_scope_and_restores_ambient_scope(
     monkeypatch, tmp_path: Path, role: str, fail: bool
 ) -> None:
-    owner = CurrentUser(
+    owner = stored_user(
         id=f"owner-{role}",
         username=f"owner-{role}",
         role=role,
         scope=UserScope(kind=role, user_id=f"owner-{role}", root=tmp_path / "owner"),
     )
-    ambient = CurrentUser(
+    ambient = stored_user(
         id="ambient",
         username="ambient",
         role="user",

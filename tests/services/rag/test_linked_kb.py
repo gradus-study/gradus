@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Probing and resolving externally-linked knowledge bases.
 
 A *linked* KB points at a self-contained engine index the user built elsewhere.
@@ -21,13 +22,14 @@ from deeptutor.services.rag.linked_kb import (
     probe_linked_folder,
     provider_is_linkable,
 )
+from tests.rag_fixtures import seed_ready_fts
 
 _SIG = EmbeddingSignature(
     binding="openai", model="text-embedding-3-small", dimension=1536, base_url="u", api_version=""
 )
 
 
-def _write_llamaindex_index(root: Path, *, signature: str, docs: int = 0) -> None:
+def _write_graph_index(root: Path, *, signature: str, docs: int = 0) -> None:
     version = root / "version-1"
     version.mkdir(parents=True)
     (version / "docstore.json").write_text(
@@ -39,13 +41,18 @@ def _write_llamaindex_index(root: Path, *, signature: str, docs: int = 0) -> Non
         json.dumps(
             {
                 "version": "version-1",
-                "signature": signature,
+                "signature": "graphrag",
+                "provider": "graphrag",
+                "embedding_signature": signature,
                 "layout": "flat",
                 "embedding_model": _SIG.model,
             }
         ),
         encoding="utf-8",
     )
+    output = version / "output"
+    output.mkdir()
+    (output / "entities.parquet").touch()
     if docs:
         raw = root / "raw"
         raw.mkdir()
@@ -53,11 +60,11 @@ def _write_llamaindex_index(root: Path, *, signature: str, docs: int = 0) -> Non
             (raw / f"doc{i}.md").write_text("x", encoding="utf-8")
 
 
-def test_provider_is_linkable_excludes_pageindex() -> None:
-    assert provider_is_linkable("llamaindex")
+def test_provider_is_linkable_for_local_engines() -> None:
+    assert provider_is_linkable("cheap_first")
     assert provider_is_linkable("graphrag")
     assert provider_is_linkable("lightrag")
-    assert not provider_is_linkable("pageindex")
+    assert provider_is_linkable("pageindex")  # Retired providers use cheap_first.
 
 
 def test_resolve_kb_dir_points_at_external_for_linked(tmp_path: Path) -> None:
@@ -82,24 +89,20 @@ def test_resolve_kb_dir_points_at_external_for_linked(tmp_path: Path) -> None:
     assert resolve_kb_dir(str(base), "missing") == base / "missing"
 
 
-def test_probe_rejects_pageindex(tmp_path: Path) -> None:
-    result = probe_linked_folder(str(tmp_path), "pageindex")
-    assert not result.ok
-    assert result.error and "cloud" in result.error.lower()
 
 
 def test_probe_errors_when_no_index(tmp_path: Path) -> None:
-    result = probe_linked_folder(str(tmp_path), "llamaindex")
+    result = probe_linked_folder(str(tmp_path), "cheap_first")
     assert not result.ok
     assert result.error
 
 
-def test_probe_finds_ready_llamaindex_index(tmp_path: Path, monkeypatch) -> None:
-    _write_llamaindex_index(tmp_path, signature=_SIG.hash(), docs=3)
+def test_probe_finds_ready_graph_index(tmp_path: Path, monkeypatch) -> None:
+    _write_graph_index(tmp_path, signature=_SIG.hash(), docs=3)
     # Current embedding matches what the index was built with.
     monkeypatch.setattr(emb_sig, "signature_from_embedding_config", lambda: _SIG)
 
-    result = probe_linked_folder(str(tmp_path), "llamaindex")
+    result = probe_linked_folder(str(tmp_path), "graphrag")
     assert result.ok
     assert result.version == "version-1"
     assert result.doc_count == 3
@@ -108,10 +111,10 @@ def test_probe_finds_ready_llamaindex_index(tmp_path: Path, monkeypatch) -> None
 
 
 def test_probe_warns_on_embedding_mismatch(tmp_path: Path, monkeypatch) -> None:
-    _write_llamaindex_index(tmp_path, signature="0000different0000")
+    _write_graph_index(tmp_path, signature="0000different0000")
     monkeypatch.setattr(emb_sig, "signature_from_embedding_config", lambda: _SIG)
 
-    result = probe_linked_folder(str(tmp_path), "llamaindex")
+    result = probe_linked_folder(str(tmp_path), "graphrag")
     # A mismatch is a warning, not a hard block — the user may switch models.
     assert result.ok
     assert result.embedding.compatible is False
@@ -119,20 +122,20 @@ def test_probe_warns_on_embedding_mismatch(tmp_path: Path, monkeypatch) -> None:
 
 
 def test_probe_unverifiable_embedding_is_a_warning(tmp_path: Path, monkeypatch) -> None:
-    _write_llamaindex_index(tmp_path, signature=_SIG.hash())
+    _write_graph_index(tmp_path, signature=_SIG.hash())
     # No embedding configured → can't verify compatibility.
     monkeypatch.setattr(emb_sig, "signature_from_embedding_config", lambda: None)
 
-    result = probe_linked_folder(str(tmp_path), "llamaindex")
+    result = probe_linked_folder(str(tmp_path), "graphrag")
     assert result.ok
     assert result.embedding.compatible is None
     assert result.warnings
 
 
 def test_probe_rejects_wrong_engine(tmp_path: Path) -> None:
-    # A llamaindex-style index (docstore.json) probed as lightrag should fail:
+    # A graph index probed as lightrag should fail:
     # lightrag's ready-marker globs won't match, so no ready version is found.
-    _write_llamaindex_index(tmp_path, signature=_SIG.hash())
+    _write_graph_index(tmp_path, signature=_SIG.hash())
     result = probe_linked_folder(str(tmp_path), "lightrag")
     assert not result.ok
 

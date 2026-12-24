@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Embedding-signature helpers for RAG index version selection."""
 
 from __future__ import annotations
@@ -47,8 +48,7 @@ def signature_from_embedding_config() -> EmbeddingSignature | None:
 def embedding_meta_fields() -> dict[str, Any]:
     """Embedding identity fields to stamp into a version's ``meta.json``.
 
-    LlamaIndex versions already record the full signature; the graph engines
-    (GraphRAG/LightRAG) use a synthetic provider signature, so they stamp these
+    The graph engines (GraphRAG/LightRAG) use a synthetic provider signature and stamp these
     extra fields at build time. The probe used when *linking* an external index
     reads them to verify the index was built with a compatible embedding model
     — without which graph engines fail retrieval silently on a mismatch.

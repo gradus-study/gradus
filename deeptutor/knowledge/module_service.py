@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Background services contributed by this installed module."""
 
 
@@ -13,17 +14,13 @@ async def stop_github_sync(application_container) -> None:
     await get_sync_service().stop()
 
 
-async def start_web_source_sync(application_container) -> None:
-    from deeptutor.services.web_source.scheduler import (
-        start_web_source_sync_scheduler,
-    )
+async def start_attachment_cleanup(application_container) -> None:
+    from deeptutor.services.rag.attachment_cleanup import start_attachment_cleanup as start
 
-    await start_web_source_sync_scheduler()
+    await start(application_container)
 
 
-async def stop_web_source_sync(application_container) -> None:
-    from deeptutor.services.web_source.scheduler import (
-        stop_web_source_sync_scheduler,
-    )
+async def stop_attachment_cleanup(application_container) -> None:
+    from deeptutor.services.rag.attachment_cleanup import stop_attachment_cleanup as stop
 
-    await stop_web_source_sync_scheduler()
+    await stop(application_container)

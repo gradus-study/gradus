@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Resolve native LightRAG role choices inside the initiating user's scope."""
 
 from __future__ import annotations
@@ -5,8 +6,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from deeptutor.multi_user.context import get_current_user
-from deeptutor.multi_user.model_access import allowed_llm_options, apply_allowed_llm_selection
+from deeptutor.access.account import get_current_user
+from deeptutor.access.models import allowed_llm_options, apply_allowed_llm_selection
 from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.config.lightrag_roles import LightRagRoleModels
 from deeptutor.services.llm.capabilities import supports_vision

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Contract tests for the Question Notebook API (issue #1244 ground work).
 
 Pins three contract surfaces of ``POST /api/question-notebook/entries/upsert``
@@ -13,21 +14,20 @@ from pathlib import Path
 import httpx
 import pytest
 
+from deeptutor.core.assessment import ASSESSMENT_SOURCES
+from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+
 pytest.importorskip("fastapi")
 
 FastAPI = pytest.importorskip("fastapi").FastAPI
 TestClient = pytest.importorskip("fastapi.testclient").TestClient
 notebook_router = pytest.importorskip("deeptutor.api.routers.question_notebook").router
 
-from deeptutor.core.assessment import ASSESSMENT_SOURCES
-from deeptutor.services.session.sqlite_store import SQLiteSessionStore
-
 PREFIX = "/api/question-notebook"
 
 PINNED_SOURCES = {
     "deep_question",
     "mastery_path",
-    "immersive_reading",
     "book",
     "partner_chat",
     "import",
@@ -80,6 +80,17 @@ def test_assessment_source_catalog_is_pinned() -> None:
     assert ASSESSMENT_SOURCES == PINNED_SOURCES
 
 
+def test_historical_generated_notebook_entry_still_opens(client, session_id):
+    saved = client.post(f"{PREFIX}/entries/upsert", json=_conversation_payload(session_id))
+    assert saved.status_code == 200
+    response = client.get(f"{PREFIX}/entries", params={"source": "deep_question"})
+    assert response.status_code == 200
+    listing = response.json()
+    assert listing["total"] == 1
+    assert listing["items"][0]["source"] == "deep_question"
+    assert listing["items"][0]["question"] == saved.json()["question"]
+
+
 @pytest.mark.parametrize("source", sorted(PINNED_SOURCES))
 def test_upsert_accepts_every_valid_source(client, session_id: str, source: str) -> None:
     response = client.post(
@@ -109,35 +120,6 @@ def test_upsert_rejects_unlisted_source(
 def test_entries_filter_rejects_unlisted_source(client) -> None:
     response = client.get(f"{PREFIX}/entries", params={"source": "wechat_chat"})
     assert response.status_code == 422
-
-
-def test_partner_chat_entry_roundtrip_and_filter(client, session_id: str) -> None:
-    created = client.post(
-        f"{PREFIX}/entries/upsert",
-        json=_conversation_payload(
-            session_id,
-            question_id="q-partner",
-            question=" Photographed wrong question ",
-            source="partner_chat",
-            user_answer="42",
-            is_correct=False,
-            result="incorrect",
-        ),
-    )
-    assert created.status_code == 200
-    entry = created.json()
-    assert entry["source"] == "partner_chat"
-    assert entry["user_answer"] == "42"
-    assert entry["is_correct"] is False
-
-    by_id = client.get(f"{PREFIX}/entries/{entry['id']}")
-    assert by_id.status_code == 200
-    assert by_id.json()["source"] == "partner_chat"
-
-    filtered = client.get(f"{PREFIX}/entries", params={"source": "partner_chat"})
-    assert filtered.status_code == 200
-    assert filtered.json()["total"] == 1
-    assert filtered.json()["items"][0]["id"] == entry["id"]
 
 
 def test_upsert_dedupes_identity_and_updates_content(client, session_id: str) -> None:
@@ -272,3 +254,32 @@ def test_concurrent_distinct_turns_create_distinct_rows(
 
 def store_list(store: SQLiteSessionStore) -> list[dict]:
     return asyncio.run(store.list_notebook_entries(limit=200))["items"]
+
+
+def test_partner_chat_entry_roundtrip_and_filter(client, session_id: str) -> None:
+    created = client.post(
+        f"{PREFIX}/entries/upsert",
+        json=_conversation_payload(
+            session_id,
+            question_id="q-partner",
+            question=" Photographed wrong question ",
+            source="partner_chat",
+            user_answer="42",
+            is_correct=False,
+            result="incorrect",
+        ),
+    )
+    assert created.status_code == 200
+    entry = created.json()
+    assert entry["source"] == "partner_chat"
+    assert entry["user_answer"] == "42"
+    assert entry["is_correct"] is False
+
+    by_id = client.get(f"{PREFIX}/entries/{entry['id']}")
+    assert by_id.status_code == 200
+    assert by_id.json()["source"] == "partner_chat"
+
+    filtered = client.get(f"{PREFIX}/entries", params={"source": "partner_chat"})
+    assert filtered.status_code == 200
+    assert filtered.json()["total"] == 1
+    assert filtered.json()["items"][0]["id"] == entry["id"]

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Zhipu (智谱 GLM) web search provider.
 
 API: https://open.bigmodel.cn/api/paas/v4/web_search
@@ -14,7 +15,7 @@ from typing import Any
 
 import requests
 
-from ..base import BaseSearchProvider
+from ..base import BaseSearchProvider, ProviderHTTPError
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -91,7 +92,9 @@ class ZhipuProvider(BaseSearchProvider):
             request_kwargs["proxies"] = {"http": self.proxy, "https": self.proxy}
         resp = requests.post(endpoint, timeout=timeout, **request_kwargs)
         if resp.status_code != 200:
-            raise Exception(f"Zhipu API error: {resp.status_code} - {resp.text}")
+            raise ProviderHTTPError(
+                f"Zhipu API error: {resp.status_code} - {resp.text}", resp.status_code
+            )
 
         data = resp.json()
         rows = data.get("search_result") or []

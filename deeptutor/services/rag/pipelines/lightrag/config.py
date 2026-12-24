@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Bridge DeepTutor runtime configuration into the LightRAG 1.5 native SDK.
 
 This module is the decoupling seam: it exposes availability + mode helpers and
@@ -233,7 +234,7 @@ def lightrag_indexing_selection_from_settings() -> dict[str, str] | None:
 
 def resolve_lightrag_query_llm_config():
     """Resolve legacy settings, access-checking the active fallback as well."""
-    from deeptutor.multi_user.model_access import apply_allowed_llm_selection
+    from deeptutor.access.models import apply_allowed_llm_selection
     from deeptutor.services.model_selection.runtime import resolve_llm_config_for_selection
 
     from .indexing_policy import _active_catalog_selection

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import hashlib
@@ -252,15 +253,14 @@ def test_sidecar_asset_traversal_is_rejected(tmp_path: Path) -> None:
 
 
 @REQUIRES_LIGHTRAG
-def test_official_legacy_mineru_golden_maps_without_private_builder(tmp_path: Path) -> None:
-    golden = FIXTURES / "mineru-legacy-official-example" / "content_list.json"
+def test_legacy_mineru_layout_maps_without_private_builder(tmp_path: Path) -> None:
+    golden = FIXTURES / "mineru-legacy-layout" / "content_list.json"
     provenance = json.loads(
         (golden.parent / "deeptutor-fixture-provenance.json").read_text(encoding="utf-8")
     )
     blocks = json.loads(golden.read_text(encoding="utf-8"))
-    # The official example's image bytes are not distributed with its docs;
-    # the authenticated current capture covers AssetSpec. The exact legacy
-    # table/equation/text records remain untouched here.
+    # The sample has no image bytes; the authenticated current capture covers
+    # AssetSpec. The table, equation and text records are used as they are.
     bridge_blocks = [block for block in blocks if block.get("type") != "image"]
     source = tmp_path / "legacy.pdf"
     source.write_bytes(b"legacy fixture source")
@@ -274,17 +274,17 @@ def test_official_legacy_mineru_golden_maps_without_private_builder(tmp_path: Pa
             blocks=bridge_blocks,
             engine="mineru",
             source_hash=provenance["content_sha256"],
-            parser_signature=provenance["commit"],
+            parser_signature="legacy-layout",
         ),
     )
     manifest, bundle = ingress.load_verified_bundle(working, staged.canonical_name)
     document = sidecar.build_ir(manifest, bundle)
 
-    assert provenance["kind"] == "official-legacy-schema-example"
-    assert document.doc_title == "The response of flow duration curves to afforestation"
+    assert provenance["kind"] == "synthetic-legacy-layout"
+    assert document.doc_title == "Brightness of a lamp against supply voltage"
     block = document.blocks[0]
     assert block.tables[0].caption.startswith("Table 2")
-    assert "Q _ { \\% }" in block.equations[0].latex
+    assert "B _ { \\% }" in block.equations[0].latex
     assert {position.anchor for position in block.positions} == {"1", "3", "6"}
 
 

@@ -1,10 +1,15 @@
+# Modified by the Gradus project, 2026.
 """Public source exposure assists its assessment attempt, not future learning."""
 
+import asyncio
 import json
+import logging
+from types import SimpleNamespace
 
 import pytest
 
 from deeptutor.learning import lesson_evidence
+from deeptutor.learning.book_exercise import BookExercisePicker
 from deeptutor.learning.models import (
     KnowledgePoint,
     KnowledgeType,
@@ -17,14 +22,21 @@ from deeptutor.learning.scheduler import SpacedRepetitionScheduler
 from deeptutor.learning.service import LearningService, MasteryInteractionError
 from deeptutor.learning.storage import LearningStore
 from deeptutor.services.rag import source_pages
+from tests.learning.exercise_fakes import (
+    ChoiceJev,
+    FakeIndex,
+    FakeSources,
+    problem,
+)
+from tests.learning.exercise_fakes import source as exercise_source
 
 
-def source(page=0):
+def source(page=0, *, document="material.pdf", digest="a" * 64, kb="synthetic-kb"):
     return {
         "source_ref": {
-            "kb_ref": "synthetic-kb",
-            "document_key": "material.pdf",
-            "source_digest": "a" * 64,
+            "kb_ref": kb,
+            "document_key": document,
+            "source_digest": digest,
             "page_index": page,
         }
     }
@@ -40,6 +52,54 @@ def question(key="one", page=0):
         expected_answer="A",
         options=[{"label": "A", "body": "alpha"}, {"label": "B", "body": "beta"}],
         source_evidence={"sources": [{"ref": source(page)["source_ref"]}]},
+    )
+
+
+def book_question(
+    *,
+    document="material.pdf",
+    answer_page=4,
+    practice_only=False,
+):
+    """A real book-exercise card produced by the picker, never a hand-built one."""
+    src = exercise_source(
+        document_key=document,
+        solution_kb_name="",
+        solution_document_key="",
+        include_answers=True,
+        answer_pages=((answer_page, answer_page),),
+    )
+    index = FakeIndex().add(
+        src,
+        [("1", "第1章 SYNTH", "ok")],
+        {
+            "1": [
+                problem(
+                    "6", "6. SYNTH-BOOK-ANSWER 求 3+4 的值。", answer="7", answer_page=answer_page
+                )
+            ]
+        },
+    )
+    picker = BookExercisePicker(
+        jev=ChoiceJev(),
+        knowledge_bases=("kb-a",),
+        exercise_sources=FakeSources([src]),
+        index=index,
+    )
+    return asyncio.run(
+        picker.pose(
+            request=SimpleNamespace(
+                question_type="",
+                practice_only=practice_only,
+                source_refs=[],
+                source_policy=None,
+                requirements="SYNTH",
+            ),
+            knowledge_point=SimpleNamespace(id="one", name="one"),
+            module_id="m",
+            goal="SYNTH",
+            chapter="第1章",
+        )
     )
 
 
@@ -82,10 +142,11 @@ def test_public_source_before_question_remains_assisted_after_reload(service):
     )
     assert progress.quiz_attempts[0].independent is False
     assert graded.result["independent"] is False
-    assert progress.mastery_levels["one"] == 0
+    # Assisted attempts do not count, so θ stays at its 1000 seed.
+    assert progress.mastery_theta["one"] == pytest.approx(1000.0)
+    assert progress.mastery_levels["one"] == pytest.approx(0.26666666666666666)
     assert progress.learning_evidence[0].hints_used >= 1
     assert progress.learning_evidence[0].quality <= 0.6
-    assert pending.question.visual_context == {}
     assert "assistance_used" not in json.dumps(public_pending_question(pending.question).to_dict())
     assert "source_evidence" not in json.dumps(graded.result)
 
@@ -124,17 +185,9 @@ def test_group_assistance_is_per_leaf_and_survives_correction_replay(service):
     assert [a.independent for a in progress.quiz_attempts] == [False, True]
     assert [row["independent"] for row in replay.result["results"]] == [False, True]
     assert progress.learning_evidence[0].quality <= 0.6
-    assert progress.mastery_levels["one"] == 0
+    assert progress.mastery_theta["one"] == pytest.approx(1000.0)
+    assert progress.mastery_levels["one"] == pytest.approx(0.26666666666666666)
     assert len(progress.quiz_attempts) == 2
-
-
-@pytest.mark.parametrize("purpose", ["teaching", "reveal"])
-def test_active_question_blocks_answer_source_display_without_mutation(service, purpose):
-    service.register_question("p", question())
-    before = service.store.load("p").model_dump()
-    with pytest.raises(MasteryInteractionError):
-        service.present_sources("p", [source()], purpose)
-    assert service.store.load("p").model_dump() == before
 
 
 def test_unrelated_teaching_image_allowed_while_question_pending(service):
@@ -144,7 +197,7 @@ def test_unrelated_teaching_image_allowed_while_question_pending(service):
     assert progress.quiz_attempts[0].independent
 
 
-def test_partial_group_cannot_reveal_page_with_unanswered_sibling(service):
+def test_partial_group_can_reveal_page_and_preserves_independent_sibling(service):
     service.register_question(
         "p",
         PendingQuestion(
@@ -153,19 +206,54 @@ def test_partial_group_cannot_reveal_page_with_unanswered_sibling(service):
             question_type="group",
             questions=[question(), question("two", 1)],
         ),
+        session_id="s",
+        turn_id="question",
     )
     service.grade_interaction("p", question_id="group", answer="", answers={"one": "A"})
-    with pytest.raises(MasteryInteractionError):
-        service.present_sources("p", [source()], "reveal")
+    assert service.present_sources("p", [source()], "reveal", session_id="s", turn_id="reveal")
     service.grade_interaction("p", question_id="group", answer="", answers={"two": "A"})
-    assert service.present_sources("p", [source()], "reveal")
-    assert all(a.independent for a in service.store.load("p").quiz_attempts)
+    progress = service.store.load("p")
+    assert len(progress.source_exposures) == 1
+    assert len(progress.quiz_attempts) == 2
+    assert all(a.independent for a in progress.quiz_attempts)
 
 
 def test_duplicate_publication_keeps_one_durable_receipt(service):
     for _ in range(2):
         service.present_sources("p", [source()], "teaching", session_id="s", turn_id="t")
     assert len(service.store.load("p").source_exposures) == 1
+
+
+@pytest.mark.parametrize("document", ["./material.pdf", r".\material.pdf"])
+def test_alias_source_paths_are_deduplicated_after_normalization(service, document):
+    service.present_sources(
+        "p",
+        [source(document=document)],
+        "teaching",
+        session_id="s",
+        turn_id="t",
+    )
+    service.register_question("p", question(), session_id="s", turn_id="t")
+    progress, _, _ = service.grade_interaction("p", question_id="one", answer="A")
+    assert progress.quiz_attempts[0].independent is False
+
+
+@pytest.mark.parametrize(
+    "sources",
+    [[{}], [{"source_ref": None}], [{"source_ref": {"kb_ref": "kb"}}]],
+    ids=["missing", "null", "partial"],
+)
+def test_malformed_page_reference_is_refused_before_resolution(service, monkeypatch, sources):
+    def unexpected(_ref):
+        raise AssertionError("a malformed reference must not be resolved")
+
+    monkeypatch.setattr(source_pages, "resolve_source", unexpected)
+    before = service.store.load("p").model_dump()
+    with pytest.raises(
+        MasteryInteractionError, match="^Presentation requires an exact verified source page$"
+    ):
+        service.present_sources("p", sources, "teaching")
+    assert service.store.load("p").model_dump() == before
 
 
 def test_source_access_failure_does_not_record_publication(service, monkeypatch):
@@ -208,7 +296,6 @@ def test_later_public_receipt_applies_only_to_same_pending_attempt_session(
     )
 
     # Model an already delivered server receipt, not a caller assistance flag.
-    # Normal presentation refuses answer-bearing pages while a card is open.
     def record_exposure(tx):
         tx.progress.source_exposures.append(
             {

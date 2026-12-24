@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import hashlib
@@ -85,7 +86,6 @@ def test_resolve_storage_dir_for_write_allocates_flat_version_dirs(tmp_path: Pat
     assert storage_dir == kb_dir / "version-1"
     assert (storage_dir / "meta.json").exists()
     assert not (kb_dir / "index_versions").exists()
-    assert not (kb_dir / "llamaindex_storage").exists()
 
 
 def test_resolve_storage_dir_for_write_reuses_matching_flat_version(tmp_path: Path) -> None:
@@ -124,7 +124,6 @@ def test_resolve_storage_dir_for_write_without_signature_still_uses_flat_layout(
     storage_dir = resolve_storage_dir_for_write(kb_dir, None)
 
     assert storage_dir == kb_dir / "version-1"
-    assert not (kb_dir / "llamaindex_storage").exists()
     assert not (kb_dir / "index_versions").exists()
 
 
@@ -138,45 +137,3 @@ def test_resolve_storage_dir_for_read_without_signature_prefers_latest_flat_vers
         (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
 
     assert resolve_storage_dir_for_read(kb_dir, None) == kb_dir / "version-2"
-
-
-def test_read_prefers_flat_version_over_legacy_nested_with_same_signature(
-    tmp_path: Path,
-) -> None:
-    kb_dir = tmp_path / "kb"
-    sig = _signature()
-    flat = kb_dir / "version-1"
-    flat.mkdir(parents=True)
-    (flat / "docstore.json").write_text("{}", encoding="utf-8")
-    (flat / "meta.json").write_text(
-        json.dumps({"signature": sig.hash(), "version": "version-1"}),
-        encoding="utf-8",
-    )
-    legacy = kb_dir / "index_versions" / sig.hash()
-    legacy_storage = legacy / "llamaindex_storage"
-    legacy_storage.mkdir(parents=True)
-    (legacy_storage / "docstore.json").write_text("{}", encoding="utf-8")
-    (legacy / "meta.json").write_text(
-        json.dumps({"signature": sig.hash()}),
-        encoding="utf-8",
-    )
-
-    assert resolve_storage_dir_for_read(kb_dir, sig) == flat
-    assert find_matching_version(kb_dir, sig)["layout"] == "flat"
-
-
-def test_list_kb_versions_includes_legacy_nested_and_root_layouts(tmp_path: Path) -> None:
-    kb_dir = tmp_path / "kb"
-    sig = _signature()
-    nested = kb_dir / "index_versions" / sig.hash()
-    nested_storage = nested / "llamaindex_storage"
-    nested_storage.mkdir(parents=True)
-    (nested_storage / "docstore.json").write_text("{}", encoding="utf-8")
-    (nested / "meta.json").write_text(json.dumps({"signature": sig.hash()}), encoding="utf-8")
-    root_storage = kb_dir / "llamaindex_storage"
-    root_storage.mkdir(parents=True)
-    (root_storage / "docstore.json").write_text("{}", encoding="utf-8")
-
-    layouts = {entry["layout"] for entry in list_kb_versions(kb_dir)}
-
-    assert {"nested_legacy", "root_legacy"} <= layouts

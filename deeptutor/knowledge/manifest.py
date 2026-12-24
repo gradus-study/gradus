@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Document inventory of a knowledge base — the facts retrieval cannot answer.
 
 Retrieval answers "what does the material say". It cannot answer "how many
@@ -25,9 +26,8 @@ non-enumerable. A remote listing may be bounded by a request budget, in which
 case the count is flagged as a lower bound rather than being presented as a total.
 
 Deliberately NOT reported: how many documents made it into the *index*. Every
-per-file index record available is unreliable — LlamaIndex's ``docstore.json``
-counts nodes (chunk-level, so it drifts with the chunking config and costs a
-multi-MB JSON parse to read), ``metadata.json``'s ``file_hashes`` is only
+per-file index record available is unreliable — provider chunk counts drift
+with the chunking config, ``metadata.json``'s ``file_hashes`` is only
 written on the incremental-add path (KBs built by the create path have none),
 and ``last_indexed_count`` is the size of the last batch rather than a total. A
 confidently wrong count is worse than no count, so a manifest carries the
@@ -77,16 +77,17 @@ _NON_DOCUMENT_KB_TYPES: dict[str, str] = {
 }
 
 # The document names a connected KB's own service can list, plus whether that
-# listing is complete. ``None`` means the inventory could not be read at all, so
-# the KB is reported as non-enumerable — the pre-reader behaviour.
-RemoteInventoryReader = Callable[[Mapping[str, Any]], "tuple[list[str], bool] | None"]
+# listing is complete. Readers take the KB entry and the store that holds it.
+# ``None`` means the inventory could not be read at all, so the KB is reported as
+# non-enumerable — the pre-reader behaviour.
+RemoteInventoryReader = Callable[[Mapping[str, Any], Path], "tuple[list[str], bool] | None"]
 
 
-def _ima_inventory(entry: Mapping[str, Any]) -> tuple[list[str], bool] | None:
+def _ima_inventory(entry: Mapping[str, Any], kb_base_dir: Path) -> tuple[list[str], bool] | None:
     """List a connected Tencent IMA library through its own browse API."""
     from deeptutor.services.rag.pipelines.ima.inventory import read_inventory
 
-    inventory = read_inventory(entry)
+    inventory = read_inventory(entry, kb_base_dir)
     if inventory is None:
         return None
     return list(inventory.documents), inventory.complete
@@ -218,7 +219,7 @@ def build_manifest(
 
     reader = _REMOTE_INVENTORY_READERS.get(kb_type)
     if reader is not None:
-        return _remote_manifest(manifest_fields, record, reader=reader, limit=limit)
+        return _remote_manifest(manifest_fields, record, kb_dir.parent, reader=reader, limit=limit)
 
     root = document_root(kb_dir, record)
     if root is None:
@@ -242,6 +243,7 @@ def build_manifest(
 def _remote_manifest(
     fields: dict[str, Any],
     entry: Mapping[str, Any],
+    kb_base_dir: Path,
     *,
     reader: RemoteInventoryReader,
     limit: int,
@@ -254,7 +256,7 @@ def _remote_manifest(
     omit the size rather than printing a misleading "0 B".
     """
     try:
-        listing = reader(entry)
+        listing = reader(entry, kb_base_dir)
     except Exception:
         listing = None
     if listing is None:
@@ -376,6 +378,10 @@ _REPORT_TEXT: dict[str, dict[str, str]] = {
         "no_match": 'No document name matches "{pattern}".',
         "omitted": "Showing the first {shown}; {omitted} more not listed "
         "(narrow with pattern, or raise limit).",
+        "discovery": (
+            "File names are not a subject index: when searching for a topic, also "
+            "try its Chinese and English names before concluding there is no match."
+        ),
     },
     "zh": {
         "heading": "知识库「{name}」{qualifier}共 {total} 个文档。",
@@ -384,6 +390,7 @@ _REPORT_TEXT: dict[str, dict[str, str]] = {
         "matched": "匹配「{pattern}」的有 {count} 个。",
         "no_match": "没有文档名匹配「{pattern}」。",
         "omitted": "以下列出前 {shown} 个，另有 {omitted} 个未列出（可用 pattern 缩小范围或提高 limit）。",
+        "discovery": "文件名不等于学科索引：按主题找书时，同时用中英文名称检索，再判断清单里有没有匹配。",
     },
 }
 
@@ -407,7 +414,7 @@ def _total_number(manifest: KbManifest) -> str:
 
 
 def _qualifier(manifest: KbManifest, language: str) -> str:
-    """Parenthesised provider + index status, e.g. ``(llamaindex, index ready)``."""
+    """Parenthesised provider + index status, e.g. ``(cheap_first, index ready)``."""
     parts = [part for part in (manifest.provider, _status_label(manifest, language)) if part]
     if not parts:
         return ""
@@ -468,6 +475,7 @@ def render_manifest_report(manifest: KbManifest, *, language: str) -> str:
     if manifest.pattern:
         if not manifest.matched:
             lines.append(text["no_match"].format(pattern=manifest.pattern))
+            lines.append(text["discovery"])
             return "\n".join(lines)
         lines.append(text["matched"].format(pattern=manifest.pattern, count=manifest.matched))
     if manifest.omitted:
@@ -478,6 +486,7 @@ def render_manifest_report(manifest: KbManifest, *, language: str) -> str:
         f"{index}. {document.name}{_size_suffix(document.size)}"
         for index, document in enumerate(manifest.documents, start=1)
     )
+    lines.append(text["discovery"])
     return "\n".join(lines)
 
 

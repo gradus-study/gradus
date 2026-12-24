@@ -1,8 +1,9 @@
+# Modified by the Gradus project, 2026.
 """On-disk layout for a GraphRAG-backed knowledge base.
 
 A GraphRAG KB keeps a self-contained project inside the KB's flat ``version-N``
 directory (reused from ``index_versioning`` with a ``None`` signature, exactly
-like the PageIndex pipeline). The version dir doubles as GraphRAG's project
+like other local pipelines). The version dir doubles as GraphRAG's project
 root::
 
     <kb_dir>/version-N/

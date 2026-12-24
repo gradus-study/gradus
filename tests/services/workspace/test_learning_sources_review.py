@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Discovery reads one workspace; saved material references and reviews keep their origin."""
 
 import asyncio
@@ -6,7 +7,6 @@ import time
 import pytest
 
 from deeptutor.api.routers import dashboard, practice
-from deeptutor.book.inputs import build_book_inputs
 from deeptutor.learning.models import TopicSource
 from deeptutor.learning.topic_materials import build_topic_materials, render_topic_manifest
 from deeptutor.services.practice.storage import PracticeStore
@@ -36,6 +36,13 @@ async def seed_question(origin, text):
             ],
         )
         return await store.find_notebook_entry("lesson", "q1")
+
+
+def test_source_library_does_not_serve_notes(account, scoped_client):
+    scoped_client.app.include_router(dashboard.router, prefix="/api/dashboard")
+    response = scoped_client.get("/api/dashboard/source-library/drafts")
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Unknown source library"}
 
 
 @pytest.mark.asyncio
@@ -70,44 +77,7 @@ async def test_selected_materials_are_read_from_their_origin_without_moving_dest
         assert len(readable) == 2  # Equal IDs cannot overwrite one another.
         assert any("Original arithmetic" in text for text in readable.values())
         assert any("Other geometry" in text for text in readable.values())
-        inputs, ideation = await build_book_inputs(user_intent="Study", source_refs=refs[:1])
-        assert "Original arithmetic" in ideation.render()
-        assert "Other geometry" not in inputs.source_context
-        assert inputs.source_refs == refs[:1]
         assert current_workspace_id() == other
-
-
-@pytest.mark.asyncio
-async def test_created_book_keeps_source_snapshot_in_destination(account, monkeypatch):
-    from deeptutor.book.engine import BookEngine
-    from deeptutor.book.models import BookProposal
-    from deeptutor.book.storage import get_book_storage
-
-    await seed_question("", "Original source material")
-    target = account.create_workspace("Books")["workspace_id"]
-
-    async def ideate(self, context, language):
-        assert "Original source material" in context.render()
-        return BookProposal(title="From my materials", estimated_chapters=1)
-
-    monkeypatch.setattr(BookEngine, "_run_ideation", ideate)
-    with workspace_context(target):
-        engine = BookEngine()
-        book, _ = await engine.create_book(
-            user_intent="Learn",
-            source_refs=[
-                {
-                    "kind": "question_bank",
-                    "source_id": "1",
-                    "label": "Original question",
-                    "metadata": {"content_workspace_id": ""},
-                }
-            ],
-        )
-        assert get_book_storage().load_book(book.id) is not None
-        assert "Original source material" in get_book_storage().load_inputs(book.id).source_context
-    with workspace_context(""):
-        assert get_book_storage().load_book(book.id) is None
 
 
 def test_recent_system_assessed_correct_question_is_scheduled_for_later(account):

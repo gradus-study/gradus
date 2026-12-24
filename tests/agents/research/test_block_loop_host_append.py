@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Unit tests for ``_BlockLoopHost.on_intermediate`` — APPEND handling.
 
 The hook is the only place where the dynamic topic queue is mutated
@@ -156,8 +157,6 @@ def _make_pipeline_with_registry(
 
     monkeypatch.setattr("deeptutor.agents.research.pipeline.get_llm_config", lambda: _FakeLLM())
     monkeypatch.setattr("deeptutor.agents.research.pipeline.get_tool_registry", lambda: registry)
-    monkeypatch.setattr("deeptutor.agents.research.pipeline.user_has_memory", lambda: False)
-    monkeypatch.setattr("deeptutor.agents.research.pipeline.user_has_notebooks", lambda: False)
     # Unified exec is auto-mounted under sandbox availability; simulate a
     # configured sandbox so the block loop exposes it as an evidence tool.
     monkeypatch.setattr(
@@ -184,7 +183,6 @@ def test_block_tool_names_keep_only_research_evidence_tools(
             "paper_search",
             "exec",
             "reason",
-            "write_memory",
             "web_fetch",
             "github",
         }

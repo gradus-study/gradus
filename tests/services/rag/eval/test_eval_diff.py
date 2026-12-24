@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for diffing two retrieval-evaluation reports (the ``kb eval-diff`` core)."""
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ def _report(
     return {
         "dataset": "set",
         "kb": "kb1",
-        "provider": "llamaindex",
+        "provider": "cheap_first",
         "k": k,
         "mode": "",
         "duration_seconds": 0.1,

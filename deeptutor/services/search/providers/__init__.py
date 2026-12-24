@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Web Search Provider Registry
 
@@ -8,7 +9,6 @@ from typing import Type
 
 from deeptutor.services.config import (
     DEPRECATED_SEARCH_PROVIDERS,
-    SEARCH_FALLBACK_PROVIDER,
     search_missing_credential,
     search_provider_credentials,
     search_provider_spec,
@@ -74,7 +74,10 @@ def get_provider(name: str, **kwargs) -> BaseSearchProvider:
     name = name.lower()
     if name not in _PROVIDERS:
         if name in _DEPRECATED_UNSUPPORTED:
-            raise ValueError(f"Unsupported provider `{name}`: {_DEPRECATED_UNSUPPORTED[name]}")
+            raise ValueError(
+                f"Search provider `{name}` was removed or deprecated. "
+                f"Choose another provider: {_DEPRECATED_UNSUPPORTED[name]}"
+            )
         available = ", ".join(sorted(_PROVIDERS.keys()))
         deprecated = ", ".join(sorted(_DEPRECATED_UNSUPPORTED.keys()))
         raise ValueError(
@@ -161,9 +164,9 @@ def get_default_provider(**kwargs) -> BaseSearchProvider:
 
     provider_name = resolve_search_runtime_config().provider.lower()
     if provider_name not in _PROVIDERS and provider_name != "none":
-        # Stale config naming a retired provider still gets a working default;
-        # an explicit "none" keeps raising, since that means search is off.
-        provider_name = SEARCH_FALLBACK_PROVIDER
+        # Stale retired-provider settings resolve to the disabled sentinel;
+        # callers still receive the explicit configuration error.
+        provider_name = "none"
     return get_provider(provider_name, **kwargs)
 
 
@@ -171,10 +174,10 @@ def _register_builtin_providers() -> None:
     # Import for side effects (register_provider decorators).
     from . import (
         aliyun_iqs,
+        auto,
         bocha,
         brave,
         doubao,
-        duckduckgo,
         firecrawl,
         google_browser_scraper,
         jina,
@@ -190,10 +193,10 @@ def _register_builtin_providers() -> None:
 
     _ = (
         aliyun_iqs,
+        auto,
         bocha,
         brave,
         doubao,
-        duckduckgo,
         firecrawl,
         google_browser_scraper,
         jina,

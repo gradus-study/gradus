@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+# Modified by the Gradus project, 2026.
 """Knowledge base initialization through the selected RAG provider."""
 
 from __future__ import annotations
@@ -15,12 +16,14 @@ if TYPE_CHECKING:
     from deeptutor.multi_user.models import CurrentUser
     from deeptutor.services.rag.pipelines.lightrag.indexing_policy import IndexingPolicySnapshot
 
+from deeptutor.knowledge.library_work import LibraryDeletedError
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
 from deeptutor.knowledge.staging import stage_source
 from deeptutor.services.config import resolve_llm_runtime_config
 from deeptutor.services.file_io import atomic_write_json
 from deeptutor.services.rag.factory import normalize_provider_name
+from deeptutor.services.rag.linked_kb import files_inside
 from deeptutor.services.rag.service import RAGService
 from deeptutor.services.setup.data_volume import (
     DataVolumePermissionError,
@@ -51,14 +54,15 @@ class KnowledgeBaseInitializer:
         self.kb_dir = self.base_dir / self.kb_name
 
         self.raw_dir = self.kb_dir / "raw"
-        self.llamaindex_storage_dir = self.kb_dir / "llamaindex_storage"
 
         self.api_key = api_key
         self.base_url = base_url
         self.progress_tracker = progress_tracker or ProgressTracker(self.kb_name, self.base_dir)
         self.rag_provider = normalize_provider_name(rag_provider)
         self.indexing_snapshot = indexing_snapshot
-        self.owner = owner
+        from deeptutor.access.account import get_current_user, resolve_user
+
+        self.owner = resolve_user(owner.id) if owner is not None else get_current_user()
         self.index_published = False
 
     def _register_to_config(self) -> None:
@@ -107,15 +111,6 @@ class KnowledgeBaseInitializer:
         metadata["last_indexed_count"] = len(
             FileTypeRouter.collect_supported_files(self.raw_dir, recursive=True)
         )
-        if provider == "llamaindex":
-            from deeptutor.knowledge.indexing_run import load_run
-
-            receipt = load_run(self.kb_dir)
-            if receipt:
-                metadata["last_indexed_count"] = sum(
-                    doc.get("status") == "completed" for doc in receipt["documents"].values()
-                )
-                metadata["indexing_state"] = receipt["state"]
         metadata["last_indexed_action"] = "create"
 
         atomic_write_json(metadata_file, metadata)
@@ -192,7 +187,16 @@ class KnowledgeBaseInitializer:
 
         # recursive=True so documents organized into folders are indexed too
         # (folders are display-only and don't otherwise affect retrieval).
-        doc_files = FileTypeRouter.collect_supported_files(self.raw_dir, recursive=True)
+        doc_files: list[Path] = []
+
+        def list_files() -> list[str]:
+            nonlocal doc_files
+            doc_files = files_inside(
+                self.raw_dir, FileTypeRouter.collect_supported_files(self.raw_dir, recursive=True)
+            )
+            return [str(doc_file) for doc_file in doc_files]
+
+        file_paths = list_files()
 
         if not doc_files:
             self.progress_tracker.update(
@@ -214,7 +218,6 @@ class KnowledgeBaseInitializer:
             kb_base_dir=str(self.base_dir),
             provider=provider,
         )
-        file_paths = [str(doc_file) for doc_file in doc_files]
 
         def _on_progress(batch_num, total_batches):
             self.progress_tracker.update(
@@ -258,6 +261,7 @@ class KnowledgeBaseInitializer:
             success = await rag_service.initialize(
                 kb_name=self.kb_name,
                 file_paths=file_paths,
+                list_files=list_files,
                 task_id=self.progress_tracker.task_id,
                 progress_callback=_on_progress,
                 image_progress_callback=_on_image_progress,
@@ -299,6 +303,8 @@ class KnowledgeBaseInitializer:
                 error=error_msg,
             )
             raise DataVolumePermissionError(error_msg) from e
+        except LibraryDeletedError:
+            raise
         except Exception as e:
             error_msg = str(e)
             logger.error(f"Error processing documents: {error_msg}")

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """``DocumentAdder.add_documents(source_root=...)`` staging for linked-folder sync.
 
 Without ``source_root``, every externally-sourced file is staged to
@@ -13,23 +14,25 @@ import json
 from pathlib import Path
 
 from deeptutor.knowledge.add_documents import DocumentAdder
+from tests.rag_fixtures import seed_ready_fts
 
 
-def _ready_llamaindex_kb(kb_dir: Path) -> None:
+def _ready_cheap_first_kb(kb_dir: Path) -> None:
     (kb_dir / "raw").mkdir(parents=True)
     version_dir = kb_dir / "version-1"
     version_dir.mkdir()
     (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
     (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
     (version_dir / "meta.json").write_text(
-        json.dumps({"provider": "llamaindex", "signature": "llamaindex", "version": "version-1"}),
+        json.dumps({"provider": "cheap_first", "signature": "cheap_first", "version": "version-1"}),
         encoding="utf-8",
     )
+    seed_ready_fts(version_dir)
 
 
 def test_add_documents_preserves_subfolder_structure_under_source_root(tmp_path: Path) -> None:
     kb_dir = tmp_path / "kb"
-    _ready_llamaindex_kb(kb_dir)
+    _ready_cheap_first_kb(kb_dir)
 
     linked_folder = tmp_path / "linked"
     sub = linked_folder / "sub"
@@ -49,7 +52,7 @@ def test_add_documents_same_name_in_different_subfolders_does_not_collide(
     tmp_path: Path,
 ) -> None:
     kb_dir = tmp_path / "kb"
-    _ready_llamaindex_kb(kb_dir)
+    _ready_cheap_first_kb(kb_dir)
 
     linked_folder = tmp_path / "linked"
     (linked_folder / "a").mkdir(parents=True)
@@ -73,7 +76,7 @@ def test_add_documents_same_name_in_different_subfolders_does_not_collide(
 def test_add_documents_without_source_root_still_flattens_to_basename(tmp_path: Path) -> None:
     """Direct (non-folder-sync) uploads are unaffected: no source_root, same as before."""
     kb_dir = tmp_path / "kb"
-    _ready_llamaindex_kb(kb_dir)
+    _ready_cheap_first_kb(kb_dir)
 
     external = tmp_path / "somewhere-else" / "deep" / "path"
     external.mkdir(parents=True)
@@ -91,7 +94,7 @@ def test_add_documents_source_outside_source_root_falls_back_to_basename(
 ) -> None:
     """A file that is not actually under source_root still flattens, not KeyErrors."""
     kb_dir = tmp_path / "kb"
-    _ready_llamaindex_kb(kb_dir)
+    _ready_cheap_first_kb(kb_dir)
 
     linked_folder = tmp_path / "linked"
     linked_folder.mkdir()
@@ -114,7 +117,7 @@ def test_batched_syncs_of_sibling_folders_keep_both_same_named_files(
     Preserving structure does not help here — the second one used to be dropped
     as a "filename collision", losing a document with no error (#866)."""
     kb_dir = tmp_path / "kb"
-    _ready_llamaindex_kb(kb_dir)
+    _ready_cheap_first_kb(kb_dir)
 
     cli = tmp_path / "docs" / "cli"
     events = tmp_path / "docs" / "events"
@@ -140,7 +143,7 @@ def test_restaging_identical_bytes_reuses_the_staged_copy(tmp_path: Path) -> Non
     """Keeping colliding documents must not turn a repeated sync into "(2)"
     churn: identical content still recovers the file already staged."""
     kb_dir = tmp_path / "kb"
-    _ready_llamaindex_kb(kb_dir)
+    _ready_cheap_first_kb(kb_dir)
 
     linked_folder = tmp_path / "linked"
     linked_folder.mkdir()

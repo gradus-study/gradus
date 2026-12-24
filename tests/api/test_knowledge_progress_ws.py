@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from deeptutor.api.routers import auth
 from deeptutor.api.routers import knowledge as knowledge_router
+from deeptutor.multi_user.models import KnowledgeResource
 
 
 def _client(monkeypatch, base_dir: Path) -> TestClient:
@@ -18,6 +20,21 @@ def _client(monkeypatch, base_dir: Path) -> TestClient:
 
     monkeypatch.setattr(auth, "ws_require_auth", allow)
     monkeypatch.setattr(knowledge_router, "_current_kb_base_dir", lambda: base_dir)
+    # The socket now resolves the library through the same access check as the
+    # HTTP routes before it subscribes. These cases are about progress
+    # semantics on a throwaway directory, so the resolution is seamed here;
+    # the real access check is covered by
+    # tests/acceptance/kb_record_visibility/test_kb_record_visibility.py.
+    monkeypatch.setattr(
+        knowledge_router,
+        "resolve_kb",
+        lambda ref: KnowledgeResource(
+            id=f"user:kb:{ref}",
+            name=ref,
+            base_dir=base_dir,
+            source="user",
+        ),
+    )
     app = FastAPI()
     app.include_router(knowledge_router.ws_router, prefix="/ws")
     return TestClient(app)
@@ -115,6 +132,9 @@ def test_malformed_progress_timestamp_is_logged_and_degrades(
 def test_malformed_timestamp_with_task_id_warns_once(monkeypatch, tmp_path: Path, caplog) -> None:
     """A corrupt snapshot timestamp is reported once even when both freshness
     checks (active-task detection and replay decision) consult it."""
+    from deeptutor.access.account import get_current_user, set_current_user
+    from deeptutor.services.kb_visibility import KnowledgeTaskScope
+
     base_dir = tmp_path / "knowledge_bases"
     _write_progress(
         base_dir,
@@ -126,6 +146,17 @@ def test_malformed_timestamp_with_task_id_warns_once(monkeypatch, tmp_path: Path
             "progress_percent": 40,
             "timestamp": "not-an-iso-timestamp",
         },
+    )
+
+    # An authorised caller: a real admin identity in the user context, and a
+    # live task carrying a real scope binding for that account. The socket
+    # resolves the library through the same seam as _client above.
+    admin = get_current_user()
+    scope = KnowledgeTaskScope.build(
+        owner_id=admin.id,
+        kb_reference="admin:kb:kb",
+        kb_dir=base_dir / "kb",
+        source="admin",
     )
 
     class _ReadyKBManager:
@@ -141,7 +172,7 @@ def test_malformed_timestamp_with_task_id_warns_once(monkeypatch, tmp_path: Path
             return _LiveTaskManager()
 
         def get_task_metadata(self, _task_id: str) -> dict:
-            return {"status": "processing"}
+            return {"status": "processing", KnowledgeTaskScope.METADATA_KEY: scope}
 
     class _TasklessSocket:
         query_params: dict[str, str] = {"task_id": "live-task"}
@@ -159,7 +190,7 @@ def test_malformed_timestamp_with_task_id_warns_once(monkeypatch, tmp_path: Path
             return None
 
     async def allow(_websocket):
-        return None
+        return set_current_user(admin)
 
     async def _noop(_key, _websocket):
         return None
@@ -169,6 +200,16 @@ def test_malformed_timestamp_with_task_id_warns_once(monkeypatch, tmp_path: Path
     broadcaster = ProgressBroadcaster.get_instance()
     monkeypatch.setattr(auth, "ws_require_auth", allow)
     monkeypatch.setattr(knowledge_router, "_current_kb_base_dir", lambda: base_dir)
+    monkeypatch.setattr(
+        knowledge_router,
+        "resolve_kb",
+        lambda ref: KnowledgeResource(
+            id=f"admin:kb:{ref}",
+            name=ref,
+            base_dir=base_dir,
+            source="admin",
+        ),
+    )
     monkeypatch.setattr(knowledge_router, "KnowledgeBaseManager", _ReadyKBManager)
     monkeypatch.setattr(knowledge_router, "TaskIDManager", _LiveTaskManager)
     monkeypatch.setattr(broadcaster, "connect", _noop)
@@ -191,8 +232,8 @@ def test_cleanup_and_error_delivery_failures_are_logged_not_silent(
     monkeypatch, tmp_path: Path, caplog
 ) -> None:
     """Error-frame send, close, and user-context reset failures become log lines."""
+    from deeptutor.access import account as multi_user_context
     from deeptutor.api.utils.progress_broadcaster import ProgressBroadcaster
-    from deeptutor.multi_user import context as multi_user_context
 
     class _BrokenPipeWebSocket:
         query_params: dict[str, str] = {}
@@ -222,6 +263,16 @@ def test_cleanup_and_error_delivery_failures_are_logged_not_silent(
     broadcaster = ProgressBroadcaster.get_instance()
     monkeypatch.setattr(auth, "ws_require_auth", allow)
     monkeypatch.setattr(knowledge_router, "_current_kb_base_dir", lambda: tmp_path)
+    monkeypatch.setattr(
+        knowledge_router,
+        "resolve_kb",
+        lambda ref: KnowledgeResource(
+            id=f"user:kb:{ref}",
+            name=ref,
+            base_dir=tmp_path,
+            source="user",
+        ),
+    )
     monkeypatch.setattr(knowledge_router, "ProgressTracker", _ExplodingTracker)
     monkeypatch.setattr(broadcaster, "connect", _noop)
     monkeypatch.setattr(broadcaster, "disconnect", _noop)

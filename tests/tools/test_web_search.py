@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for web search tool types, provider registry, and validation."""
 
 from __future__ import annotations
@@ -94,7 +95,7 @@ class TestProviderRegistry:
         providers = list_providers()
         assert isinstance(providers, list)
         assert providers == sorted(providers)
-        assert "duckduckgo" in providers
+        assert "duckduckgo" not in providers
 
     def test_get_provider_raises_on_unknown(self) -> None:
         with pytest.raises(ValueError, match="Unknown provider"):
@@ -102,7 +103,7 @@ class TestProviderRegistry:
 
     def test_get_provider_raises_on_deprecated(self) -> None:
         for name in _DEPRECATED_UNSUPPORTED:
-            with pytest.raises(ValueError, match="Unsupported"):
+            with pytest.raises(ValueError, match="removed or deprecated"):
                 get_provider(name)
 
     def test_get_providers_info_contains_supported_and_deprecated(self) -> None:
@@ -110,12 +111,12 @@ class TestProviderRegistry:
         statuses = {item["status"] for item in info}
         assert "supported" in statuses
         assert "deprecated" in statuses
-        ids = {item["id"] for item in info}
-        assert "duckduckgo" in ids
+        by_id = {item["id"]: item for item in info}
+        assert by_id["duckduckgo"]["status"] == "deprecated"
 
-    def test_duckduckgo_no_api_key_required(self) -> None:
-        provider = get_provider("duckduckgo")
-        assert provider.requires_api_key is False
+    def test_duckduckgo_provider_is_removed(self) -> None:
+        with pytest.raises(ValueError, match="duckduckgo` was removed or deprecated"):
+            get_provider("duckduckgo")
 
 
 # ---------------------------------------------------------------------------
@@ -124,8 +125,9 @@ class TestProviderRegistry:
 
 
 class TestAssertProviderSupported:
-    def test_supported_provider_does_not_raise(self) -> None:
-        _assert_provider_supported("duckduckgo")
+    def test_removed_duckduckgo_asks_for_another_provider(self) -> None:
+        with pytest.raises(ValueError, match="removed or deprecated"):
+            _assert_provider_supported("duckduckgo")
 
     def test_none_provider_does_not_raise(self) -> None:
         _assert_provider_supported("none")

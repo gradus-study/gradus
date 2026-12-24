@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import json
@@ -6,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
+from tests.rag_fixtures import seed_ready_fts
 
 
 class _Signature:
@@ -49,7 +51,7 @@ def test_in_progress_empty_version_dir_does_not_mark_new_kb_reindex(
         },
     )
 
-    # The LlamaIndex writer allocates version-N before it has persisted docstore.json.
+    # The CheapFirst writer allocates version-N before it has persisted docstore.json.
     (tmp_path / "new-kb" / "version-1").mkdir(parents=True)
 
     reloaded = KnowledgeBaseManager(base_dir=str(tmp_path))
@@ -62,7 +64,7 @@ def test_in_progress_empty_version_dir_does_not_mark_new_kb_reindex(
     assert info["statistics"]["needs_reindex"] is False
 
 
-def test_ready_version_without_active_signature_marks_reindex(
+def test_ready_fts_version_ignores_active_embedding_signature(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -77,18 +79,19 @@ def test_ready_version_without_active_signature_marks_reindex(
         json.dumps({"signature": "old-signature", "version": "version-1"}),
         encoding="utf-8",
     )
+    seed_ready_fts(version_dir)
 
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
     manager.config.setdefault("knowledge_bases", {})["old-kb"] = {
         "path": "old-kb",
-        "rag_provider": "llamaindex",
+        "rag_provider": "cheap_first",
     }
     manager._save_config()
 
     reloaded = KnowledgeBaseManager(base_dir=str(tmp_path))
     entry = reloaded.config["knowledge_bases"]["old-kb"]
-    assert entry["needs_reindex"] is True
-    assert entry["embedding_mismatch"] is True
+    assert entry.get("needs_reindex", False) is False
+    assert entry.get("embedding_mismatch", False) is False
 
 
 def test_ready_non_embedding_provider_version_does_not_mark_reindex(
@@ -97,18 +100,15 @@ def test_ready_non_embedding_provider_version_does_not_mark_reindex(
 ) -> None:
     _patch_active_embedding(monkeypatch, sig_hash="active-signature")
 
-    kb_dir = tmp_path / "page-kb"
+    kb_dir = tmp_path / "fts-kb"
     version_dir = kb_dir / "version-1"
     version_dir.mkdir(parents=True)
-    (version_dir / "pageindex_docs.json").write_text(
-        json.dumps({"provider": "pageindex", "docs": {"a.pdf": {"doc_id": "doc-1"}}}),
-        encoding="utf-8",
-    )
+    seed_ready_fts(version_dir)
     (version_dir / "meta.json").write_text(
         json.dumps(
             {
-                "provider": "pageindex",
-                "signature": "pageindex",
+                "provider": "tm_fts",
+                "signature": "tm_fts",
                 "version": "version-1",
             }
         ),
@@ -118,9 +118,9 @@ def test_ready_non_embedding_provider_version_does_not_mark_reindex(
         json.dumps(
             {
                 "knowledge_bases": {
-                    "page-kb": {
-                        "path": "page-kb",
-                        "rag_provider": "pageindex",
+                    "fts-kb": {
+                        "path": "fts-kb",
+                        "rag_provider": "tm_fts",
                         "needs_reindex": True,
                         "embedding_mismatch": True,
                     }
@@ -131,11 +131,11 @@ def test_ready_non_embedding_provider_version_does_not_mark_reindex(
     )
 
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    entry = manager.config["knowledge_bases"]["page-kb"]
-    assert entry["rag_provider"] == "pageindex"
+    entry = manager.config["knowledge_bases"]["fts-kb"]
+    assert entry["rag_provider"] == "tm_fts"
     assert entry.get("needs_reindex", False) is False
     assert entry.get("embedding_mismatch", False) is False
-    assert entry["index_versions"][0]["signature"] == "pageindex"
+    assert entry["index_versions"][0]["signature"] == "tm_fts"
 
 
 def test_ready_status_records_last_indexed_only_when_index_changes(

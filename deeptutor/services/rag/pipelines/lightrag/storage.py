@@ -1,6 +1,7 @@
+# Modified by the Gradus project, 2026.
 """On-disk layout for a LightRAG-backed knowledge base.
 
-Like the GraphRAG/PageIndex pipelines, a LightRAG KB keeps a self-contained
+Like the GraphRAG pipeline, a LightRAG KB keeps a self-contained
 store inside the KB's flat ``version-N`` directory (reused from
 ``index_versioning`` with a ``None`` signature). That dir is LightRAG's
 ``working_dir``: LightRAG writes its KV stores, vector DBs and the knowledge

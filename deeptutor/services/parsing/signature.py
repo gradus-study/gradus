@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Stable identity of a parse configuration.
 
 Mirrors :class:`~deeptutor.services.rag.index_versioning.EmbeddingSignature`:
@@ -21,7 +22,7 @@ class ParserSignature:
     ``params`` is a sorted tuple of ``(key, value)`` strings so the hash is
     order-independent. Each engine decides which of its config knobs actually
     affect the output bytes and folds only those in via :meth:`build`
-    (e.g. MinerU includes ``mode``/``model_version``/``language`` but never
+    (e.g. an OCR cache includes model and language settings but never
     ``api_token`` or ``local_cli_path``).
     """
 

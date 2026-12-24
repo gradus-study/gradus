@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """ParseService — the public entry to the document-parse bridge.
 
 Resolves the active (or requested) engine, computes the content-addressed cache
@@ -42,11 +43,11 @@ def _display_extension(source_path: str | Path, supported: frozenset[str]) -> st
 
 # Engines tried, in order, when the *implicitly* selected engine (the global
 # default) does not advertise support for a file's suffix. The global
-# single-select is a default, not a per-file command: a mixed KB (MinerU PDFs
+# single-select is a default, not a per-file command: a mixed KB (PDFs
 # plus .txt/.md notes) must not hard-fail the whole ingest batch on the files
 # the chosen engine was never built for (#1502). ``text_only`` leads because
 # it is lossless for text files and needs no model.
-_FALLBACK_ENGINE_PREFERENCE = ("text_only", "markitdown", "tika")
+_FALLBACK_ENGINE_PREFERENCE = ("text_only",)
 
 
 def _find_fallback_engine(
@@ -151,6 +152,12 @@ class ParseService:
         parser = get_parser(engine_name)
         config = parser.resolve_config()
 
+        if getattr(parser, "cache_only", False):
+            raise ParserError(
+                f"The '{engine_name}' engine is cache-only; "
+                "import results with scripts/import_ocr_cache.py"
+            )
+
         supported = parser.supported_formats()
         if supported and not _matches_supported_format(source_path, supported):
             if engine is not None:
@@ -181,14 +188,18 @@ class ParseService:
         source_hash = cache.source_hash_from_path(source_path)
         cache_root = self._cache_root()
 
-        hit = cache.lookup(cache_root, source_hash, sig)
+        hit = cache.lookup_with_fallback(cache_root, source_hash, sig, engine_name)
         if hit is not None:
+            # An older entry of the same engine is used as is; the
+            # signature actually used is the entry's directory name.
+            fallback_hit = hit.name != sig
+            hit_sig = hit.name
             try:
                 markdown, blocks, asset_dir = cache.load_ir(hit)
             except (OSError, UnicodeError, ValueError):
                 markdown, blocks, asset_dir = "", None, None
             if markdown.strip() or blocks:
-                logger.info("Parse cache hit for %s (%s/%s)", source_path.name, engine_name, sig)
+                logger.info("Parse cache hit for %s (%s/%s)", source_path.name, engine_name, hit_sig)
                 from deeptutor.services.parsing.progress import current_run
 
                 if run := current_run():
@@ -198,13 +209,14 @@ class ParseService:
                     blocks=blocks,
                     asset_dir=asset_dir,
                     source_hash=source_hash,
-                    parser_signature=sig,
+                    parser_signature=hit_sig,
                     engine=engine_name,
                     workdir=hit,
                 )
             # A ready stamp alone cannot make missing/empty output usable (#1612).
             logger.warning("Invalid parse cache for %s; restarting this document", source_path.name)
-            (hit / cache.MANIFEST_FILENAME).unlink(missing_ok=True)
+            if not fallback_hit:  # never invalidate an entry found via the fallback
+                (hit / cache.MANIFEST_FILENAME).unlink(missing_ok=True)
 
         report = parser.is_ready(config)
         if not report.ready:

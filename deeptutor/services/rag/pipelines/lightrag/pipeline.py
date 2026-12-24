@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """DeepTutor orchestration for the LightRAG 1.5 native document pipeline."""
 
 from __future__ import annotations
@@ -389,7 +390,7 @@ class LightRagPipeline:
             snapshot = kwargs.get("indexing_snapshot") or kwargs.get("accepted_indexing_snapshot")
             if snapshot is not None:
                 indexing_policy.validate_target(snapshot, kb_dir)
-                fresh = indexing_policy.revalidate_snapshot(snapshot)
+                fresh = await asyncio.to_thread(indexing_policy.revalidate_snapshot, snapshot)
                 key = (
                     "indexing_snapshot"
                     if kwargs.get("indexing_snapshot") is not None
@@ -425,7 +426,7 @@ class LightRagPipeline:
         kb_dir = resolve_kb_dir(self.kb_base_dir, kb_name)
         snapshot = kwargs.get("indexing_snapshot") or kwargs.get("accepted_indexing_snapshot")
         if snapshot is None:
-            snapshot = freeze_default_snapshot()
+            snapshot = await asyncio.to_thread(freeze_default_snapshot)
         snapshot = indexing_policy.with_embedding(snapshot)
         embedding_config = snapshot.embedding_config
         if "image_analysis" in kwargs:
@@ -493,7 +494,7 @@ class LightRagPipeline:
             snapshot = kwargs.get("indexing_snapshot") or kwargs.get("accepted_indexing_snapshot")
             if snapshot is not None:
                 indexing_policy.validate_target(snapshot, kb_dir)
-                fresh = indexing_policy.revalidate_snapshot(snapshot)
+                fresh = await asyncio.to_thread(indexing_policy.revalidate_snapshot, snapshot)
                 key = (
                     "indexing_snapshot"
                     if kwargs.get("indexing_snapshot") is not None
@@ -523,7 +524,8 @@ class LightRagPipeline:
         compatibility_config = getattr(accepted_snapshot, "embedding_config", None)
         if existing is not None:
             storage.require_compatible_embedding(existing, compatibility_config or embedding_config)
-        snapshot = accepted_snapshot or resolve_write_snapshot(
+        snapshot = accepted_snapshot or await asyncio.to_thread(
+            resolve_write_snapshot,
             kb_dir,
             base_dir=self.kb_base_dir,
             kb_name=kb_name,
@@ -630,7 +632,8 @@ class LightRagPipeline:
 
             embedding_config = deepcopy(get_embedding_config())
             storage.require_compatible_embedding(root_dir, embedding_config)
-            query_roles = resolve_query_roles()
+            # Model access checks may be remote; keep them off the event loop.
+            query_roles = await asyncio.to_thread(resolve_query_roles)
 
             async def job(io_bridge: OwnerLoopBridge) -> Any:
                 rag = engine.build_rag(

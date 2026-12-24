@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Retrieval-only pipeline backed by an external LightRAG server.
 
 Implements the same contract as the other pipelines (see ``..base.RAGPipeline``)
@@ -18,6 +19,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from deeptutor.runtime.home import get_runtime_data_root
+from deeptutor.services.rag.linked_kb import is_administrator_store
 from deeptutor.services.rag.provider_binding import load_kb_config_entry
 
 from ..modes import resolve_kb_mode
@@ -50,7 +52,11 @@ class LightRagServerPipeline:
             return self._client_factory(config)
         from .client import LightRagServerClient
 
-        return LightRagServerClient(config)
+        # The store decides, not the reader, so that a shared library on the
+        # deployment's network keeps working for students.
+        return LightRagServerClient(
+            config, public_only=not is_administrator_store(self.kb_base_dir)
+        )
 
     def _resolve_mode(self, kb_name: str, kwargs: dict[str, Any]) -> str:
         return resolve_kb_mode(

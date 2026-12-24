@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Aliyun IQS (信息查询服务) search provider.
 
 API: https://cloud-iqs.aliyuncs.com/search/genericSearch
@@ -16,7 +17,7 @@ from typing import Any
 
 import requests
 
-from ..base import BaseSearchProvider
+from ..base import BaseSearchProvider, ProviderHTTPError
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -105,7 +106,9 @@ class AliyunIQSProvider(BaseSearchProvider):
             request_kwargs["proxies"] = {"http": self.proxy, "https": self.proxy}
         resp = requests.get(endpoint, timeout=timeout, **request_kwargs)
         if resp.status_code != 200:
-            raise Exception(f"Aliyun IQS API error: {resp.status_code} - {resp.text}")
+            raise ProviderHTTPError(
+                f"Aliyun IQS API error: {resp.status_code} - {resp.text}", resp.status_code
+            )
 
         data = resp.json()
         rows = (data.get("pageItems") or [])[: max(1, min(int(max_results), _PAGE_SIZE))]

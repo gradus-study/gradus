@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Local source bridge stays strict for every grouped assessment leaf."""
 
 import pytest
@@ -124,8 +125,30 @@ def test_verified_leaves_grade_independently_and_keep_private_provenance(service
 
     monkeypatch.setattr(lesson_evidence, "validate_evidence", validate)
     service.register_question("p", group())
+    from deeptutor.learning.semantic_assessment import Verdict, fingerprint
+
+    # Short leaves are credited only through semantic verdicts. These are the
+    # stub judge's receipts, handed over exactly as grade_interaction_semantic does.
+    stub_judge = {"one": "correct", "two": "incorrect"}
+    stored = service.store.get_interaction("p", "parent")
+    assessment = {
+        "state": fingerprint(stored.model_dump()),
+        "objectives": {
+            kp: lesson_evidence.objective_fingerprint(service.store.load("p"), kp)
+            for kp in ("one", "two")
+        },
+        "verdicts": {
+            key: Verdict(result=result, confidence=1.0, feedback="stub judge").receipt()
+            for key, result in stub_judge.items()
+        },
+        "sources": {},
+    }
     progress, interaction, _ = service.grade_interaction(
-        "p", answer="", question_id="parent", answers={"one": "answer", "two": "incorrect"}
+        "p",
+        answer="",
+        question_id="parent",
+        answers={"one": "answer", "two": "incorrect"},
+        _assessment=assessment,
     )
     assert verified == ["one", "two"]
     assert len(progress.quiz_attempts) == 2

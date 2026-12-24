@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Gold-passage matching for retrieval evaluation.
 
 An engine returns ranked chunks, not ground-truth identifiers, so relevance has
@@ -5,7 +6,7 @@ to be decided from text. A chunk counts as covering a gold passage when either
 
 * one normalized text contains the other — the common cases are a chunk holding
   the excerpt verbatim, and a *truncated* citation whose opening text sits inside
-  a longer gold passage (LlamaIndex and GraphRAG both cap ``content`` at 200
+  a longer gold passage (GraphRAG caps ``content`` at 200
   characters); or
 * the two share enough tokens — this catches a paraphrased or synthesized
   citation (LightRAG reports, GraphRAG community summaries) that never repeats

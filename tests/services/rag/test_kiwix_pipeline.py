@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """A connected Kiwix KB searches its original ZIM without an ingest step."""
 
 from __future__ import annotations
@@ -9,8 +10,6 @@ from fastapi import HTTPException
 import httpx
 import pytest
 
-from deeptutor.book.agents.source_explorer import SourceExplorer
-from deeptutor.book.kb_health import fingerprint_kb_documents
 from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.learning.models import TopicSource, TopicSourceKind
 from deeptutor.learning.topic_generation import _ground_knowledge_base_source
@@ -73,11 +72,6 @@ async def test_connected_kb_search_returns_readable_archive_sources(tmp_path) ->
     assert not (tmp_path / "offline-music").exists()
     assert manager.get_metadata("offline-music")["zim_name"] == "music"
     assert manager.get_info("offline-music")["metadata"]["zim_title"] == "Music archive"
-    first_fingerprint = fingerprint_kb_documents("offline-music", manager=manager)
-    assert first_fingerprint["zim-archive"].startswith("sha256:")
-    manager.config["knowledge_bases"]["offline-music"]["zim_name"] = "music-updated"
-    manager._save_config()
-    assert fingerprint_kb_documents("offline-music", manager=manager) != first_fingerprint
 
 
 @pytest.mark.asyncio
@@ -211,8 +205,8 @@ async def test_article_fetch_rejects_redirects_and_unbounded_bodies() -> None:
 
 
 @pytest.mark.asyncio
-async def test_book_and_mastery_use_same_access_checked_rag_search(tmp_path, monkeypatch) -> None:
-    access = importlib.import_module("deeptutor.multi_user.knowledge_access")
+async def test_mastery_uses_access_checked_rag_search(tmp_path, monkeypatch) -> None:
+    access = importlib.import_module("deeptutor.access.knowledge")
     from deeptutor.tools.rag_tool import rag_search
 
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
@@ -220,12 +214,24 @@ async def test_book_and_mastery_use_same_access_checked_rag_search(tmp_path, mon
         "offline-music", "http://kiwix.test", "music", zim_title="Music archive"
     )
     resource = SimpleNamespace(base_dir=tmp_path, name="offline-music", assigned=False)
-    monkeypatch.setattr(access, "resolve_for_rag", lambda _ref: resource)
+    async def resolve(_ref, **_kwargs):
+        return resource
+
+    async def resolve_metadata(_ref):
+        return manager.get_metadata("offline-music")
+
+    monkeypatch.setattr(access, "aresolve_for_rag", resolve)
+    monkeypatch.setattr(access, "aresolve_kb_metadata", resolve_metadata)
     monkeypatch.setattr(access, "resolve_kb", lambda _ref, **_kwargs: resource)
-    monkeypatch.setattr(
-        access, "resolve_kb_metadata", lambda _ref: manager.get_metadata("offline-music")
-    )
+    monkeypatch.setattr(access, "resolve_for_rag", lambda _ref: resource)
+    monkeypatch.setattr(access, "resolve_kb_metadata", lambda _ref: manager.get_metadata("offline-music"))
     monkeypatch.setattr(access, "resolve_kb_manifest", lambda *_args, **_kwargs: None)
+    from deeptutor.evidence import catalog
+
+    async def catalog_rag_search(query, kb_name, **kwargs):
+        return await rag_search(query, kb_name, **kwargs)
+
+    monkeypatch.setattr(catalog, "rag_search", catalog_rag_search)
     monkeypatch.setattr(
         KiwixClient,
         "_client",
@@ -235,16 +241,6 @@ async def test_book_and_mastery_use_same_access_checked_rag_search(tmp_path, mon
     result = await rag_search("jazz", "offline-music")
     assert result["provider"] == "kiwix"
     assert result["sources"][0]["id"] == "music:A/Jazz"
-
-    explorer = object.__new__(SourceExplorer)
-    explorer.chunks_per_query = 4
-    explorer.skipped_knowledge_bases = []
-    chunks = await explorer._retrieve_kb_chunks(["jazz"], ["offline-music"])
-    assert len(chunks) == 1
-    assert chunks[0].ref == "music:A/Jazz"
-    assert chunks[0].text.startswith("Search match: Music jazz history")
-    assert "Improvised music." in chunks[0].text
-    assert explorer.skipped_knowledge_bases == []
 
     source = TopicSource(
         id="topic-source-1",
@@ -260,82 +256,8 @@ async def test_book_and_mastery_use_same_access_checked_rag_search(tmp_path, mon
     def forbidden(_ref):
         raise HTTPException(status_code=403, detail="Not assigned")
 
+    monkeypatch.setattr(access, "aresolve_for_rag", forbidden)
     monkeypatch.setattr(access, "resolve_for_rag", forbidden)
     with pytest.raises(HTTPException) as denied:
         await rag_search("jazz", "offline-music")
     assert denied.value.status_code == 403
-
-
-@pytest.mark.asyncio
-async def test_reading_import_stores_only_selected_text_and_checks_kb_scope(
-    tmp_path, monkeypatch
-) -> None:
-    reading = importlib.import_module("deeptutor.api.routers.reading")
-    access = importlib.import_module("deeptutor.multi_user.knowledge_access")
-    client_module = importlib.import_module("deeptutor.services.rag.pipelines.kiwix.client")
-    workspace_knowledge = importlib.import_module("deeptutor.services.workspace.knowledge")
-    workspace_resources = importlib.import_module("deeptutor.services.workspace.resources")
-    from deeptutor.reading import ReadingCatalogStore, ReadingStore
-
-    catalog = ReadingCatalogStore(tmp_path / "reading")
-
-    def scoped_catalog():
-        assert not workspace_knowledge.library_request.get()
-        return catalog
-
-    monkeypatch.setattr(reading, "_catalog", scoped_catalog)
-    monkeypatch.setattr(reading, "assert_learning_material", lambda *_args, **_kwargs: None)
-    resource = SimpleNamespace(id="account:kb:offline-music", name="offline-music")
-    monkeypatch.setattr(
-        workspace_resources, "current_resources", lambda: SimpleNamespace(knowledge_bases=[])
-    )
-
-    def library_resource(ref, **_kwargs):
-        assert ref == "account:kb:offline-music"
-        assert workspace_knowledge.library_request.get()
-        return resource
-
-    monkeypatch.setattr(workspace_knowledge, "resolve_qualified", library_resource)
-    monkeypatch.setattr(
-        access,
-        "manager_for_resource",
-        lambda _resource: SimpleNamespace(
-            get_metadata=lambda _name: {
-                "type": "kiwix",
-                "server_url": "http://kiwix.test",
-                "zim_name": "music",
-            }
-        ),
-    )
-
-    class FakeClient:
-        base_url = "http://kiwix.test"
-        zim_name = "music"
-
-        def __init__(self, *_args):
-            pass
-
-        async def read_article(self, path):
-            assert path == "A/Jazz"
-            return "Jazz\n\nImprovised music."
-
-    monkeypatch.setattr(client_module, "KiwixClient", FakeClient)
-    payload = reading.ZimArticleImportRequest(
-        kb_ref="account:kb:offline-music", article_path="A/Jazz", title="Jazz"
-    )
-    result = await reading.import_zim_article(payload)
-    material_id = result["material"]["material_id"]
-    store = ReadingStore(catalog.root)
-    assert "Improvised music" in store.unit_text(material_id, 1)
-    assert list((catalog.root / material_id).glob("raw/*")) == []
-    assert result["workspace"]["workspace_id"]
-    assert result["material"]["source_url"] == "http://kiwix.test/content/music/A/Jazz"
-
-    def forbidden(_ref, **_kwargs):
-        raise HTTPException(status_code=403, detail="Not assigned")
-
-    monkeypatch.setattr(workspace_knowledge, "resolve_qualified", forbidden)
-    with pytest.raises(HTTPException) as denied:
-        await reading.import_zim_article(payload)
-    assert denied.value.status_code == 403
-    assert not workspace_knowledge.library_request.get()

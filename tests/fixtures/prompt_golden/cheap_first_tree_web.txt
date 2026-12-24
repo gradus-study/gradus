@@ -1,0 +1,14 @@
+{
+  "model": "jev-fixture",
+  "state": "教学目标：特征值\n\n候选（编号）：\n1) 特征值 - 维基百科 | zh.wikipedia.org | 特征值的定义与性质",
+  "questions": {
+    "web1_relevance": {
+      "type": "noul",
+      "instructions": "第 1 条网络结果是否足够相关，能解决当前检索需求？"
+    },
+    "web1_credibility": {
+      "type": "noul",
+      "instructions": "第 1 条网络结果是否可信？只依据域名、站点性质和标题，不依据摘要中的断言。"
+    }
+  }
+}

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,6 +7,7 @@ import pytest
 
 from deeptutor.knowledge.add_documents import DocumentAdder
 from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
+from tests.rag_fixtures import seed_ready_fts
 
 
 def test_initializer_creates_raw_only_source_layout(tmp_path: Path) -> None:
@@ -14,7 +16,7 @@ def test_initializer_creates_raw_only_source_layout(tmp_path: Path) -> None:
 
     kb_dir = tmp_path / "demo"
     assert (kb_dir / "raw").exists()
-    assert not (kb_dir / "llamaindex_storage").exists()
+    assert not (kb_dir / "cheap_first_storage").exists()
     assert not (kb_dir / "index_versions").exists()
     assert not (kb_dir / "images").exists()
     assert not (kb_dir / "content_list").exists()
@@ -31,12 +33,13 @@ def test_document_adder_does_not_create_compatibility_dirs(tmp_path: Path) -> No
         '{"signature": "sig", "version": "version-1"}',
         encoding="utf-8",
     )
+    seed_ready_fts(kb_dir / "version-1")
 
     DocumentAdder(kb_name="demo", base_dir=str(tmp_path))
 
     assert (kb_dir / "raw").exists()
     assert (kb_dir / "version-1").exists()
-    assert not (kb_dir / "llamaindex_storage").exists()
+    assert not (kb_dir / "cheap_first_storage").exists()
     assert not (kb_dir / "index_versions").exists()
     assert not (kb_dir / "images").exists()
     assert not (kb_dir / "content_list").exists()

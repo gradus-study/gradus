@@ -1,0 +1,4 @@
+Write up to 3 short search queries in English (en).
+Use only that language for content words; preserve source symbols.
+Return JSON only: {"queries": ["..."]}.
+Question: Explain eigenvalues and eigenvectors with an example

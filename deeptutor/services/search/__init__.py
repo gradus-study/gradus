@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Web Search Service with TutorBot-style provider selection."""
 
 from __future__ import annotations
@@ -10,8 +11,8 @@ from typing import Any
 
 from deeptutor.services.config import (
     DEPRECATED_SEARCH_PROVIDERS,
+    NONE_SEARCH_PROVIDER,
     PROJECT_ROOT,
-    SEARCH_FALLBACK_PROVIDER,
     SUPPORTED_SEARCH_PROVIDERS,
     ResolvedSearchConfig,
     load_config_with_main,
@@ -84,12 +85,12 @@ def _credentials_for(provider_name: str, resolved: ResolvedSearchConfig) -> tupl
 
 
 def _assert_provider_supported(provider_name: str) -> None:
-    if provider_name == "none":
+    if provider_name == NONE_SEARCH_PROVIDER:
         return
     if provider_name in _DEPRECATED_UNSUPPORTED:
         raise ValueError(
-            f"Search provider `{provider_name}` is deprecated/unsupported. "
-            f"Please switch to {supported_search_providers_hint()}."
+            f"Search provider `{provider_name}` was removed or deprecated. "
+            f"Please choose another provider: {supported_search_providers_hint()}."
         )
     if provider_name not in SUPPORTED_SEARCH_PROVIDERS:
         raise ValueError(
@@ -123,7 +124,7 @@ def _run_provider(
 ) -> tuple[WebSearchResponse, bool]:
     """Run one query through *provider_name*, also reporting answer support."""
     search_provider = get_provider(provider_name, **provider_kwargs)
-    _logger.info(f"[{search_provider.name}] Searching: {query[:50]}...")
+    _logger.info("[%s] Searching", search_provider.name)
     response = search_provider.search(query, **provider_kwargs)
     return response, search_provider.supports_answer
 
@@ -135,6 +136,7 @@ def web_search(
     provider: str | None = None,
     consolidation_custom_template: str | None = None,
     consolidation_llm_model: str | None = None,
+    allow_fallback: bool = True,
     **provider_kwargs: Any,
 ) -> dict[str, Any]:
     """Execute web search and return DeepTutor structured response shape.
@@ -156,15 +158,14 @@ def web_search(
     resolved = resolve_search_runtime_config()
     provider_name = (provider or resolved.provider).strip().lower()
     _assert_provider_supported(provider_name)
-    if provider_name == "none":
+    if provider_name == NONE_SEARCH_PROVIDER:
         return _disabled_result(
             query,
             "none",
             error_code="search_provider_not_configured",
             answer=(
                 "Web search is enabled but no search provider is configured. "
-                "Open Settings > Search and choose a provider; DuckDuckGo works "
-                "without an API key."
+                "Open Settings > Search and configure a search provider."
             ),
         )
 
@@ -172,16 +173,10 @@ def web_search(
     base_url = provider_kwargs.get("base_url") or base_url
     missing = search_missing_credential(provider_name, api_key, base_url)
     if missing:
-        spec = search_provider_spec(provider_name)
-        if spec is not None and not spec.soft_fallback:
-            raise ValueError(
-                f"{provider_name} requires {missing} (profile.{missing} in Settings > Search)."
-            )
-        _logger.warning(
-            f"{provider_name} missing {missing}, falling back to {SEARCH_FALLBACK_PROVIDER}."
+        raise ValueError(
+            f"{provider_name} is not configured: {missing} is required. "
+            "Configure a search provider in Settings > Search."
         )
-        provider_name = SEARCH_FALLBACK_PROVIDER
-        api_key, base_url = _credentials_for(provider_name, resolved)
 
     if api_key:
         provider_kwargs.setdefault("api_key", api_key)
@@ -194,8 +189,15 @@ def web_search(
     # A rate-limited or unreachable engine costs the query its first choice, not
     # the whole turn: fall through the user's other configured search profiles
     # and finally the credential-free provider, recording what was skipped.
-    attempts: list[str] = [provider_name, *search_fallback_candidates(provider_name)]
+    attempts: list[str] = (
+        [provider_name, *search_fallback_candidates(provider_name)]
+        if allow_fallback
+        else [provider_name]
+    )
+    # Reach the learner with the answer of the engine that worked.
     failures: list[str] = []
+    causes: list[str] = []
+    first_error: Exception | None = None
     response: WebSearchResponse | None = None
     supports_answer = False
     for candidate in attempts:
@@ -211,8 +213,10 @@ def web_search(
         try:
             response, supports_answer = _run_provider(candidate, query, candidate_kwargs)
         except Exception as exc:
-            _logger.error(f"[{candidate}] Search failed: {exc}")
-            failures.append(f"{candidate}: {exc}")
+            _logger.error("[%s] Search failed: %s", candidate, type(exc).__name__)
+            failures.append(f"{candidate}: {type(exc).__name__}")
+            causes.append(f"{candidate}: {exc}")
+            first_error = first_error or exc
             continue
         if candidate != provider_name:
             _logger.warning(f"Search fell back from {provider_name} to {candidate}.")
@@ -224,7 +228,7 @@ def web_search(
         provider_name = candidate
         break
     if response is None:
-        raise Exception("web search failed: " + "; ".join(failures))
+        raise Exception("web search failed: " + "; ".join(causes)) from first_error
 
     response = filter_web_search_response(response, **_get_source_filter_settings())
     if response.metadata.get("source_filter", {}).get("answer_invalidated"):
@@ -252,7 +256,6 @@ def web_search(
         output_path = _save_results(result, output_dir, provider_name)
         result["result_file"] = output_path
     if verbose:
-        _logger.info(f"Query: {query}")
         answer = result.get("answer", "")
         if answer:
             _logger.info(f"Answer: {answer[:200]}..." if len(answer) > 200 else f"Answer: {answer}")
@@ -275,7 +278,6 @@ def get_current_config() -> dict[str, Any]:
         "requested_provider": resolved.requested_provider,
         "provider_status": resolved.status,
         "missing_credentials": resolved.missing_credentials,
-        "fallback_reason": resolved.fallback_reason,
         "base_url": resolved.base_url,
         "max_results": resolved.max_results,
         "proxy": resolved.proxy,

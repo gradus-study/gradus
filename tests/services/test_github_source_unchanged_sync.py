@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """An unchanged GitHub source must still record that it was checked.
 
 ``sync_source`` returned ``skipped=True`` without touching the source's state
@@ -55,7 +56,7 @@ def recorded_state(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     monkeypatch.setattr("deeptutor.knowledge.manager.KnowledgeBaseManager", _Manager)
     monkeypatch.setattr(
         "deeptutor.services.rag.provider_binding.resolve_bound_provider",
-        lambda base_dir, kb_name: "llamaindex",
+        lambda base_dir, kb_name: "cheap_first",
     )
 
     async def fail_index(*args: Any, **kwargs: Any) -> None:

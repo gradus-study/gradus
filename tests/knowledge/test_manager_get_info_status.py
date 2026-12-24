@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for KnowledgeBaseManager.get_info() status promotion (issue #418).
 
 When the persisted ``status`` in ``kb_config.json`` is a "live" sentinel
@@ -6,7 +7,7 @@ disk, ``get_info`` must promote the reported status to ``ready`` so the UI does
 not show a perpetual processing banner.
 
 This typically happens when the progress writer or worker process crashes
-after the LlamaIndex version is finalised (``ready: true``) but before
+after the CheapFirst version is finalised (``ready: true``) but before
 ``update_kb_status(name, "ready")`` runs and rewrites kb_config.json.
 """
 
@@ -19,6 +20,7 @@ from typing import Any
 import pytest
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
+from tests.rag_fixtures import seed_ready_fts
 
 ACTIVE_SIGNATURE = "active-signature"
 
@@ -34,7 +36,7 @@ class _Signature:
 def _create_ready_version(
     kb_dir: Path, version: int = 1, signature: str = ACTIVE_SIGNATURE
 ) -> None:
-    """Create a flat version-N directory recognised as queryable by LlamaIndex."""
+    """Create a flat version-N directory recognised as queryable by CheapFirst."""
     version_dir = kb_dir / f"version-{version}"
     version_dir.mkdir(parents=True, exist_ok=True)
     (version_dir / "docstore.json").write_text(
@@ -46,6 +48,7 @@ def _create_ready_version(
         json.dumps({"signature": signature, "version": f"version-{version}"}),
         encoding="utf-8",
     )
+    seed_ready_fts(version_dir)
 
 
 def _patch_active_embedding(
@@ -256,14 +259,8 @@ def test_ready_lightrag_with_failed_doc_status_reports_error(
 
 
 def test_needs_reindex_takes_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``effective_needs_reindex`` is checked first — promotion to ready
-    must not run when the on-disk version was indexed under a different
-    embedding signature than the currently active one.
-    """
+    """An explicit reindex hint prevents promotion of completed processing."""
     _patch_active_embedding(monkeypatch)
-    # Version was indexed under "old-signature"; active is "active-signature".
-    # _reconcile_against_active_embedding will see the mismatch and flip
-    # needs_reindex=True on load.
     _create_ready_version(tmp_path / "kb7", signature="old-signature")
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
     manager.update_kb_status(
@@ -271,46 +268,8 @@ def test_needs_reindex_takes_precedence(tmp_path: Path, monkeypatch: pytest.Monk
         status="processing",
         progress={"stage": "completed", "percent": 100},
     )
+    manager.config["knowledge_bases"]["kb7"]["needs_reindex"] = True
+    manager._save_config()
 
     info = manager.get_info("kb7")
     assert info["status"] == "needs_reindex"
-
-
-def test_get_info_does_not_reparse_docstore_on_repeat_calls(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``kb list`` / the knowledge API must not re-parse docstore.json per call.
-
-    Regression test for issue #859: probing every index version parses the
-    multi-MB LlamaIndex docstore.json, and get_info used to probe the same
-    versions two or three times per KB (scan, failure summary, active-match
-    re-probe). With the docstore-count cache and version reuse, a second
-    get_info call must not read the file again at all.
-    """
-    _patch_active_embedding(monkeypatch)
-    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    manager.update_kb_status(name="kb-perf", status="ready")
-    _create_ready_version(tmp_path / "kb-perf")
-
-    from deeptutor.services.rag import index_probe as probe_module
-
-    real_read = probe_module._read_json
-    reads: list[str] = []
-
-    def counting_read(path: Path) -> dict[str, Any] | None:
-        reads.append(str(path))
-        return real_read(path)
-
-    monkeypatch.setattr(probe_module, "_read_json", counting_read)
-
-    info = manager.get_info("kb-perf")
-    assert info["status"] == "ready"
-    assert info["statistics"]["active_match"] is True
-    parses_after_first_call = len(reads)
-    assert parses_after_first_call == 1  # one docstore.json read for the probe
-
-    info_again = manager.get_info("kb-perf")
-    assert info_again["status"] == "ready"
-    assert info_again["statistics"]["active_match"] is True
-    # Cached count + reused version probes: no re-read of the docstore.
-    assert len(reads) == parses_after_first_call

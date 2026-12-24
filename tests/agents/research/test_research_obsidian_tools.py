@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Targeted tests for Issue #752 — Obsidian vault support in the research block.
 
 Covers the four behaviours of the fix:
@@ -90,7 +91,7 @@ def _bind_kb(
             return {"name": str(ref), "type": "obsidian", "vault_path": obsidian_path}
         return None
 
-    monkeypatch.setattr("deeptutor.multi_user.knowledge_access.resolve_kb_metadata", fake)
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_kb_metadata", fake)
     return calls
 
 
@@ -111,8 +112,6 @@ def _make_pipeline(
 
     monkeypatch.setattr("deeptutor.agents.research.pipeline.get_llm_config", lambda: _FakeLLM())
     monkeypatch.setattr("deeptutor.agents.research.pipeline.get_tool_registry", lambda: registry)
-    monkeypatch.setattr("deeptutor.agents.research.pipeline.user_has_memory", lambda: False)
-    monkeypatch.setattr("deeptutor.agents.research.pipeline.user_has_notebooks", lambda: False)
     monkeypatch.setattr(
         "deeptutor.agents.research.pipeline.exec_capability_available", lambda: False
     )
@@ -198,7 +197,7 @@ def test_init_does_not_trigger_rag_usage_audit(monkeypatch: pytest.MonkeyPatch) 
     from deeptutor.multi_user import audit
 
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_metadata",
+        "deeptutor.access.knowledge.resolve_kb_metadata",
         lambda ref: {"name": ref, "type": "obsidian", "vault_path": "/v"},
     )
     audit_calls: list[tuple] = []

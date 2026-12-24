@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Firecrawl search provider.
 
 API: https://api.firecrawl.dev/v2/search
@@ -15,7 +16,7 @@ from typing import Any
 
 import requests
 
-from ..base import BaseSearchProvider
+from ..base import BaseSearchProvider, ProviderHTTPError
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -88,7 +89,9 @@ class FirecrawlProvider(BaseSearchProvider):
             request_kwargs["proxies"] = {"http": self.proxy, "https": self.proxy}
         resp = requests.post(endpoint, timeout=timeout, **request_kwargs)
         if resp.status_code != 200:
-            raise Exception(f"Firecrawl API error: {resp.status_code} - {resp.text}")
+            raise ProviderHTTPError(
+                f"Firecrawl API error: {resp.status_code} - {resp.text}", resp.status_code
+            )
 
         data = resp.json()
         if not data.get("success", True):

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Answer Consolidation - Generate answers from raw search results
 
@@ -17,6 +18,9 @@ from deeptutor.services.llm import get_llm_client
 from .types import WebSearchResponse
 
 _logger = logging.getLogger(__name__)
+
+#: Page text shown for one result; some providers return whole pages.
+EXCERPT_CHARS = 1500
 
 
 # =============================================================================
@@ -354,8 +358,10 @@ Consolidate these results into structured grounding context."""
 
         for i, result in enumerate(response.search_results[: self.max_results], 1):
             lines.append(f"**[{i}] {result.title}**")
-            if result.snippet:
-                lines.append(f"{result.snippet}")
+            if result.content:
+                lines.append(f"*Page excerpt:* {result.content[:EXCERPT_CHARS]}")
+            elif result.snippet:
+                lines.append(f"*Search summary:* {result.snippet}")
             if result.source:
                 lines.append(f"*Source: {result.source}*")
             lines.append(f"🔗 [{result.url}]({result.url})")

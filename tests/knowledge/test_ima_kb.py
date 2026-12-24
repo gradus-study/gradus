@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Manager handling of Tencent IMA KBs (``type: ima`` pointers).
 
 An IMA KB is a connection pointer to a library the user keeps in IMA: no on-disk
@@ -135,7 +136,9 @@ def test_documents_are_non_enumerable_when_the_library_is_unreachable(
     from deeptutor.knowledge import manifest as manifest_module
     from deeptutor.knowledge.manifest import UNAVAILABLE_REMOTE, build_manifest
 
-    monkeypatch.setitem(manifest_module._REMOTE_INVENTORY_READERS, "ima", lambda _entry: None)
+    monkeypatch.setitem(
+        manifest_module._REMOTE_INVENTORY_READERS, "ima", lambda _entry, _store: None
+    )
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     entry = _register(manager)
 
@@ -153,7 +156,7 @@ def test_a_reachable_library_enumerates_its_documents(tmp_path, monkeypatch) -> 
     monkeypatch.setitem(
         manifest_module._REMOTE_INVENTORY_READERS,
         "ima",
-        lambda _entry: (["a.pdf", "Papers/b.md"], True),
+        lambda _entry, _store: (["a.pdf", "Papers/b.md"], True),
     )
     manager = KnowledgeBaseManager(base_dir=str(tmp_path / "kbs"))
     entry = _register(manager)

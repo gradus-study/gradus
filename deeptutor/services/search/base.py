@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Web Search Base Provider - Abstract base class for all search providers
 
@@ -15,6 +16,14 @@ from .types import WebSearchResponse
 
 # Legacy name retained for provider metadata only.
 SEARCH_API_KEY_ENV = "SEARCH_API_KEY"
+
+
+class ProviderHTTPError(Exception):
+    """A provider's non-success reply, with the status kept out of the prose."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class BaseSearchProvider(ABC):
@@ -86,4 +95,4 @@ class BaseSearchProvider(ABC):
             return False
 
 
-__all__ = ["BaseSearchProvider", "SEARCH_API_KEY_ENV"]
+__all__ = ["BaseSearchProvider", "ProviderHTTPError", "SEARCH_API_KEY_ENV"]

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Failure-visibility tests for ``KnowledgeBaseManager.update_kb_status``.
 
 A bare ``except Exception: pass`` around the ready-transition metadata
@@ -70,3 +71,61 @@ def test_ready_metadata_failure_is_logged(
     assert any(
         "kb1" in record.message and record.levelno == logging.WARNING for record in caplog.records
     )
+
+
+def test_save_merges_into_a_fresh_read_and_drops_deleted_entries(tmp_path: Path) -> None:
+    import json
+
+    from deeptutor.knowledge.manager import _merge_catalog
+
+    base = {"knowledge_bases": {"a": {"x": 1}, "gone": {"x": 1}}, "defaults": {"k": 1}}
+    ours = {"knowledge_bases": {"a": {"x": 2}}, "defaults": {"k": 1}}
+    current = {
+        "knowledge_bases": {"a": {"x": 1, "y": 3}, "gone": {"x": 1}, "new": {}},
+        "defaults": {"k": 9},
+    }
+    assert _merge_catalog(base, ours, current) == {
+        "knowledge_bases": {"a": {"x": 2, "y": 3}, "new": {}},
+        "defaults": {"k": 9},
+    }
+
+    stale = KnowledgeBaseManager(base_dir=str(tmp_path))
+    stale.update_kb_status(name="kb1", status="processing")
+    other = KnowledgeBaseManager(base_dir=str(tmp_path))
+    other.update_kb_status(name="kb2", status="ready")
+    # ``stale`` still holds a snapshot without kb2 and edits kb1 in place.
+    stale.config["knowledge_bases"]["kb1"]["status"] = "error"
+    stale._save_config()
+    saved = json.loads((tmp_path / "kb_config.json").read_text())["knowledge_bases"]
+    assert saved["kb1"]["status"] == "error"
+    assert saved["kb2"]["status"] == "ready"
+
+
+def test_save_refuses_to_replace_an_unreadable_catalog(tmp_path: Path) -> None:
+    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
+    manager.update_kb_status(name="kb1", status="processing")
+    (tmp_path / "kb_config.json").write_text("{not json", encoding="utf-8")
+    manager.config["knowledge_bases"]["kb1"]["status"] = "ready"
+    with pytest.raises(ValueError):
+        manager._save_config()
+    assert (tmp_path / "kb_config.json").read_text(encoding="utf-8") == "{not json"
+
+
+def test_concurrent_registration_never_erases_a_completed_hide(tmp_path: Path) -> None:
+    """Worker A prepares an unregistered library while worker B registers and hides it."""
+    import json
+
+    from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
+
+    (tmp_path / "lib").mkdir()
+    worker_a = KnowledgeBaseManager(base_dir=str(tmp_path))
+    assert "lib" not in worker_a.config["knowledge_bases"]
+    worker_a.config["knowledge_bases"]["lib"] = {"path": "lib", "status": "ready"}
+    KnowledgeBaseConfigService(tmp_path / "kb_config.json").set_kb_config(
+        "lib", {"path": "lib", "description": "B", "visible_to_students": False}
+    )
+    worker_a._save_config()
+    saved = json.loads((tmp_path / "kb_config.json").read_text())["knowledge_bases"]["lib"]
+    assert saved["visible_to_students"] is False
+    assert saved["description"] == "B"
+    assert saved["status"] == "ready"

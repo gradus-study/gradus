@@ -1,7 +1,7 @@
+# Modified by the Gradus project, 2026.
 """Per-KB connection config and retrieval modes for the LightRAG Server engine.
 
-Unlike the hosted PageIndex engine (one global account key shared by every KB),
-each LightRAG Server KB points at its OWN server instance — a standalone LightRAG
+Each LightRAG Server KB points at its OWN server instance — a standalone LightRAG
 server's ``--workspace`` is fixed at startup, so one server instance = one
 workspace = one knowledge base. The endpoint (base URL + optional API key) is
 therefore stored per-KB in ``kb_config.json`` (the same place the KB's

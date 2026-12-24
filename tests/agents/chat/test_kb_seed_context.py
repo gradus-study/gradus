@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Pre-loop KB grounding (#532).
 
 With knowledge bases attached, the pipeline must retrieve passages for the
@@ -23,6 +24,11 @@ from deeptutor.core.context import UnifiedContext
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.tool_protocol import ToolResult
 from deeptutor.runtime.stream_bus import StreamBus
+
+
+@pytest.fixture(autouse=True)
+def seed_libraries(casdoor_kbs):
+    casdoor_kbs("uc_berkeley", "kb-a", "kb-b")
 
 
 async def _collect_bus_events(bus: StreamBus) -> tuple[list[StreamEvent], asyncio.Task[Any]]:
@@ -219,14 +225,14 @@ async def test_run_seeds_coexisting_kb_but_not_owned_vault(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Issue #650: an Obsidian vault owning the turn must NOT suppress seeding of
-    # a co-selected LlamaIndex KB. The vault itself is read via its own tools,
+    # a co-selected CheapFirst KB. The vault itself is read via its own tools,
     # so it is excluded from rag seeding.
     def _fake_meta(ref: str):
         if ref == "myvault":
             return {"name": ref, "type": "obsidian", "vault_path": "/tmp/vault"}
         return {"name": ref, "type": None}
 
-    monkeypatch.setattr("deeptutor.multi_user.knowledge_access.resolve_kb_metadata", _fake_meta)
+    monkeypatch.setattr("deeptutor.access.knowledge.resolve_kb_metadata", _fake_meta)
     registry = _SeedRegistry()
     client = _ScriptedChatClient([[_llm_chunk(content="Done.")]])
     pipeline = _make_pipeline(monkeypatch, registry, client)
@@ -241,7 +247,7 @@ async def test_run_seeds_coexisting_kb_but_not_owned_vault(
     await _run(pipeline, context)
 
     seeded = {e["kwargs"]["kb_name"] for e in registry.executed if e["name"] == "rag"}
-    assert seeded == {"kb-plain"}  # vault excluded, LlamaIndex KB seeded
+    assert seeded == {"kb-plain"}  # vault excluded, CheapFirst KB seeded
     turn_context = client.calls[0]["messages"][-1]["content"]
     assert "## kb-plain" in turn_context
     assert "## myvault" not in turn_context

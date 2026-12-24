@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Regression coverage for the live deep-research report stream."""
 
 from __future__ import annotations
@@ -144,7 +145,8 @@ async def test_failed_report_section_names_unwritten_parts_without_provider_erro
     assert "4. Conclusion" in content
     assert "1. Introduction, 2. First topic" not in content
     assert "provider secret detail" not in content
-    assert "RuntimeError: provider secret detail" in errors
+    assert "provider secret detail" not in errors
+    assert "Reference: " in errors
     assert isinstance(failure.value.__cause__, RuntimeError)
 
 
@@ -396,3 +398,16 @@ async def test_report_step_turns_reasoning_off_for_prose(
     )
 
     assert seen["reasoning_effort"] == "none"
+
+
+async def test_a_failed_run_shows_the_kind_of_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    from deeptutor.services.llm.exceptions import LLMAPIError
+
+    pipeline = _make_pipeline(monkeypatch)
+    stream = StreamBus()
+    error = LLMAPIError("HTTP 429 from http://10.0.0.7:8080", status_code=429)
+    await pipeline._emit_visible_failure(stream, error)
+
+    shown = [event.content for event in stream._history if event.type.value in ("error", "content")]
+    assert len(shown) == 2
+    assert all("limiting requests" in text and "10.0.0.7" not in text for text in shown)

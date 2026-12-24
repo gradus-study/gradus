@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """RAGService query-rewrite integration tests (with a fake pipeline).
 
 These verify that :meth:`RAGService.search` threads the rewrite layer through
@@ -25,7 +26,7 @@ class _RecordingPipeline:
         self.search_result = search_result or {
             "answer": "fake answer",
             "sources": [{"id": 1}],
-            "provider": "llamaindex",
+            "provider": "graphrag",
         }
 
     async def initialize(self, kb_name: str, file_paths, **kwargs) -> bool:
@@ -51,8 +52,8 @@ def service_with_pipeline(tmp_path, monkeypatch) -> tuple[RAGService, _Recording
         index_probe, "latest_ready_provider_version", lambda *args: {"version": "fake"}
     )
     pipeline = _RecordingPipeline()
-    service = RAGService(kb_base_dir=str(tmp_path))
-    service._pipelines["llamaindex"] = pipeline  # type: ignore[attr-defined]
+    service = RAGService(kb_base_dir=str(tmp_path), provider="graphrag")
+    service._pipelines["graphrag"] = pipeline  # type: ignore[attr-defined]
     return service, pipeline
 
 

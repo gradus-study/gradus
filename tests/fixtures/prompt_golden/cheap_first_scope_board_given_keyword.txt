@@ -1,0 +1,6 @@
+Also choose which fine labels of the textbooks to search first. The scope is a preference, not a filter: books outside it are still searched as a back-fill and judged by relevance.
+The default main discipline of this question is math. Keep math in scope.main; only if the question is genuinely cross-disciplinary, you may add at most 1 extra main discipline (at most 2 total in scope.main) and you MUST explain why in scope.reason.
+Main disciplines you may name in scope.main (only these): math, cs, engineering, physics, chemistry, medical, other.
+Main disciplines present in this knowledge base: math (1 books), cs (1 books), physics (1 books).
+Fine labels present in this knowledge base (scope.fine may use only these): algorithms (1), linear algebra (1), mechanics (1).
+Return JSON only: {"queries": ["..."], "scope": {"main": ["..."], "fine": ["..."], "reason": "one sentence"}}. Always include math in scope.main (plus at most 1 extra main if cross-disciplinary, with reason); empty fine array means no preference.

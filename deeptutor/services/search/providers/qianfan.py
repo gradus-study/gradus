@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Baidu Qianfan (百度千帆) AI search provider.
 
 API: https://qianfan.baidubce.com/v2/ai_search/web_search
@@ -19,7 +20,7 @@ from typing import Any
 
 import requests
 
-from ..base import BaseSearchProvider
+from ..base import BaseSearchProvider, ProviderHTTPError
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -89,7 +90,9 @@ class QianfanProvider(BaseSearchProvider):
             request_kwargs["proxies"] = {"http": self.proxy, "https": self.proxy}
         resp = requests.post(endpoint, timeout=timeout, **request_kwargs)
         if resp.status_code != 200:
-            raise Exception(f"Qianfan API error: {resp.status_code} - {resp.text}")
+            raise ProviderHTTPError(
+                f"Qianfan API error: {resp.status_code} - {resp.text}", resp.status_code
+            )
 
         data = resp.json()
         # Errors arrive as a 200 carrying `code`/`message` and no references.

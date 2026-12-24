@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """What a connected IMA library actually contains — its document inventory.
 
 Retrieval answers "what does the material say"; it cannot answer "what is in
@@ -28,6 +29,7 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 import logging
+from pathlib import Path
 import threading
 import time
 from typing import Any, Mapping, Optional
@@ -78,6 +80,7 @@ _MISS = object()
 
 def read_inventory(
     entry: Mapping[str, Any],
+    kb_base_dir: str | Path | None = None,
     *,
     client_factory=None,
     use_cache: bool = True,
@@ -86,10 +89,11 @@ def read_inventory(
 
     ``None`` means "cannot be determined" (missing credentials, or IMA
     unreachable) — distinct from an empty library, which is an empty inventory.
+    ``kb_base_dir`` is the library's store, which decides whose credentials apply.
     ``client_factory`` (config → client) is the test seam.
     """
     try:
-        config = resolve_kb_config(dict(entry))
+        config = resolve_kb_config(dict(entry), kb_base_dir)
     except ImaNotConfiguredError:
         return None
 

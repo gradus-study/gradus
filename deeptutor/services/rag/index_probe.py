@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Provider-owned index readiness probes.
 
 DeepTutor owns KB lifecycle/status, but each RAG provider owns the shape of its
@@ -9,17 +10,15 @@ answer without knowing provider-specific filenames.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from functools import lru_cache
 import json
 from pathlib import Path
 from typing import Any
 
 from deeptutor.services.rag.factory import (
-    DEFAULT_PROVIDER,
+    CHEAP_FIRST_PROVIDER,
     GRAPHRAG_PROVIDER,
     LIGHTRAG_PROVIDER,
-    PAGEINDEX_OSS_PROVIDER,
-    PAGEINDEX_PROVIDER,
+    TM_FTS_PROVIDER,
     normalize_provider_name,
     version_matches_provider,
 )
@@ -38,23 +37,32 @@ class ProviderIndexProbe:
 
 
 def inspect_provider_index(
-    provider: str | None, storage_dir: str | Path | None
+    provider: str | None,
+    storage_dir: str | Path | None,
+    *,
+    immutable: bool = False,
 ) -> ProviderIndexProbe:
-    """Inspect one provider storage directory using real provider artifacts."""
+    """Inspect one provider storage directory using real provider artifacts.
+
+    ``immutable`` is for read-only diagnostics that must not create journal
+    sidecars; live readers keep the default.
+    """
     resolved = normalize_provider_name(provider)
     path = Path(storage_dir) if storage_dir is not None else None
     if path is None:
         return ProviderIndexProbe(resolved, None, False, "No storage path recorded.")
-    if resolved in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}:
-        return _inspect_pageindex(path, resolved)
     if resolved == GRAPHRAG_PROVIDER:
         return _inspect_graphrag(path)
     if resolved == LIGHTRAG_PROVIDER:
         return _inspect_lightrag(path)
-    return _inspect_llamaindex(path)
+    if resolved in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}:
+        return _inspect_tm_fts(path, provider=resolved, immutable=immutable)
+    return ProviderIndexProbe(resolved, str(path), False, "No local index probe for this provider.")
 
 
-def inspect_provider_version(entry: dict[str, Any], provider: str | None) -> ProviderIndexProbe:
+def inspect_provider_version(
+    entry: dict[str, Any], provider: str | None, *, immutable: bool = False
+) -> ProviderIndexProbe:
     """Inspect a version-list entry for ``provider``."""
     resolved = normalize_provider_name(provider)
     storage_path = entry.get("storage_path")
@@ -71,17 +79,27 @@ def inspect_provider_version(entry: dict[str, Any], provider: str | None) -> Pro
                 "provider_mismatch": True,
             },
         )
-    return inspect_provider_index(resolved, Path(str(storage_path)))
+    if resolved in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER} and entry.get("ready") is False:
+        return ProviderIndexProbe(
+            resolved,
+            str(storage_path),
+            False,
+            "Index version is not published and ready.",
+            diagnostics={"version_ready": False},
+        )
+    return inspect_provider_index(resolved, Path(str(storage_path)), immutable=immutable)
 
 
-def inspect_kb_versions(kb_dir: str | Path, provider: str | None) -> list[dict[str, Any]]:
+def inspect_kb_versions(
+    kb_dir: str | Path, provider: str | None, *, immutable: bool = False
+) -> list[dict[str, Any]]:
     """Return version entries annotated with provider-probe readiness."""
     from deeptutor.services.rag.index_versioning import list_kb_versions
 
     versions: list[dict[str, Any]] = []
     for entry in list_kb_versions(Path(kb_dir)):
         adjusted = dict(entry)
-        probe = inspect_provider_version(adjusted, provider)
+        probe = inspect_provider_version(adjusted, provider, immutable=immutable)
         adjusted["ready"] = probe.ready
         if probe.failure_summary:
             adjusted["failure_summary"] = probe.failure_summary
@@ -94,18 +112,66 @@ def inspect_kb_versions(kb_dir: str | Path, provider: str | None) -> list[dict[s
 
 
 def latest_ready_provider_version(
-    kb_dir: str | Path, provider: str | None
+    kb_dir: str | Path, provider: str | None, *, immutable: bool = False
 ) -> dict[str, Any] | None:
     """Return the newest provider-ready version, if any."""
-    for entry in inspect_kb_versions(kb_dir, provider):
+    for entry in inspect_kb_versions(kb_dir, provider, immutable=immutable):
         if entry.get("ready"):
             return entry
+    return None
+
+
+def latest_published_tm_fts_version(
+    kb_dir: str | Path, *, immutable: bool = False
+) -> dict[str, Any] | None:
+    """Return the newest published tm_fts layout, even if its schema is old.
+
+    Readiness probes correctly reject an outdated schema. Coverage and search
+    still need that published candidate's identity so they can report an
+    explicit ``needs_reindex`` instead of pretending the KB has no index.
+    """
+    from deeptutor.services.rag.index_versioning import list_kb_versions
+    from deeptutor.services.rag.pipelines.tm_fts import storage
+
+    for entry in list_kb_versions(Path(kb_dir)):
+        if not version_matches_provider(entry, CHEAP_FIRST_PROVIDER):
+            continue
+        storage_dir = Path(str(entry.get("storage_path") or ""))
+        if (storage_dir / ".building.json").exists():
+            continue
+        meta = _read_json(storage_dir / "meta.json")
+        if isinstance(meta, dict) and meta.get("state") not in (None, "published"):
+            continue
+        if not storage.database_path(storage_dir).is_file():
+            continue
+        adjusted = dict(entry)
+        probe = inspect_provider_index(CHEAP_FIRST_PROVIDER, storage_dir, immutable=immutable)
+        adjusted["ready"] = probe.ready
+        if probe.failure_summary:
+            adjusted["failure_summary"] = probe.failure_summary
+        if probe.doc_count is not None:
+            adjusted["doc_count"] = probe.doc_count
+        if probe.diagnostics:
+            adjusted["probe_diagnostics"] = probe.diagnostics
+        return adjusted
     return None
 
 
 def has_ready_provider_index(kb_dir: str | Path, provider: str | None) -> bool:
     """Return whether ``kb_dir`` has a genuinely ready index for ``provider``."""
     return latest_ready_provider_version(kb_dir, provider) is not None
+
+
+def require_index_for_adding(kb_dir: str | Path, provider: str | None) -> None:
+    """Refuse to add files to a broken index; one without any version is built on adding."""
+    if latest_ready_provider_version(kb_dir, provider) is not None:
+        return
+    if versions := inspect_kb_versions(kb_dir, provider):
+        summary = provider_failure_summary(kb_dir, provider, versions=versions)
+        raise ValueError(
+            f"Knowledge base has no ready {normalize_provider_name(provider)} index; reindex "
+            f"required: {summary or 'stored index version is incomplete'}"
+        )
 
 
 def provider_failure_summary(
@@ -133,96 +199,6 @@ def provider_failure_summary(
     return "; ".join(failures[:limit])
 
 
-def _inspect_llamaindex(storage_dir: Path) -> ProviderIndexProbe:
-    diagnostics: dict[str, Any] = {}
-    if not storage_dir.is_dir():
-        return ProviderIndexProbe(
-            DEFAULT_PROVIDER,
-            str(storage_dir),
-            False,
-            "LlamaIndex storage directory does not exist.",
-        )
-
-    if (storage_dir / ".building.json").exists():
-        meta = _read_json(storage_dir / "meta.json")
-        if not meta or meta.get("state") != "published" or not meta.get("readiness_verified"):
-            return ProviderIndexProbe(
-                DEFAULT_PROVIDER,
-                str(storage_dir),
-                False,
-                "Candidate index has not passed persistence verification.",
-            )
-    docstore = storage_dir / "docstore.json"
-    index_store = storage_dir / "index_store.json"
-    vector_stores = sorted(path.name for path in storage_dir.glob("*vector_store.json"))
-    diagnostics["vector_stores"] = vector_stores
-
-    if not docstore.exists():
-        return ProviderIndexProbe(
-            DEFAULT_PROVIDER,
-            str(storage_dir),
-            False,
-            "Missing LlamaIndex docstore.json.",
-            diagnostics=diagnostics,
-        )
-    if not index_store.exists():
-        return ProviderIndexProbe(
-            DEFAULT_PROVIDER,
-            str(storage_dir),
-            False,
-            "Missing LlamaIndex index_store.json.",
-            doc_count=_llamaindex_doc_count(docstore),
-            diagnostics=diagnostics,
-        )
-
-    return ProviderIndexProbe(
-        DEFAULT_PROVIDER,
-        str(storage_dir),
-        True,
-        doc_count=_llamaindex_doc_count(docstore),
-        diagnostics=diagnostics,
-    )
-
-
-def _inspect_pageindex(storage_dir: Path, provider: str) -> ProviderIndexProbe:
-    from deeptutor.services.rag.pipelines.pageindex import storage
-
-    manifest = storage.read_manifest(storage_dir, provider=provider)
-    ids = storage.doc_ids(manifest)
-    if not ids:
-        return ProviderIndexProbe(
-            provider,
-            str(storage_dir),
-            False,
-            "PageIndex manifest has no document ids.",
-            doc_count=0,
-        )
-    if provider == PAGEINDEX_OSS_PROVIDER:
-        docs_dir = storage.sdk_storage_path(storage_dir) / "docs"
-        missing = [
-            doc_id
-            for doc_id in ids
-            if not all(
-                (docs_dir / doc_id / name).is_file()
-                for name in ("doc.json", "tree.json", "pages.json")
-            )
-        ]
-        if missing:
-            return ProviderIndexProbe(
-                provider,
-                str(storage_dir),
-                False,
-                "PageIndex OSS Local Library is missing document artifacts.",
-                doc_count=len(ids) - len(missing),
-                diagnostics={"missing_doc_ids": missing[:10]},
-            )
-    return ProviderIndexProbe(
-        provider,
-        str(storage_dir),
-        True,
-        doc_count=len(ids),
-        diagnostics={"manifest": str(storage.manifest_path(storage_dir))},
-    )
 
 
 def _inspect_graphrag(storage_dir: Path) -> ProviderIndexProbe:
@@ -260,28 +236,54 @@ def _inspect_lightrag(storage_dir: Path) -> ProviderIndexProbe:
     )
 
 
-# docstore.json holds one entry per chunk/node and can be multi-MB, so parsing
-# it is the dominant cost of a LlamaIndex readiness probe. The count only
-# changes when the file itself changes, so it is cached keyed on size +
-# mtime_ns (same freshness convention as storage._freshness_token).
-_DOCSTORE_COUNT_CACHE_SIZE = 128
+def _inspect_tm_fts(
+    storage_dir: Path, *, provider: str = TM_FTS_PROVIDER, immutable: bool = False
+) -> ProviderIndexProbe:
+    import sqlite3
 
+    from deeptutor.services.rag.pipelines.tm_fts import storage
 
-@lru_cache(maxsize=_DOCSTORE_COUNT_CACHE_SIZE)
-def _llamaindex_doc_count_cached(path: str, size: int, mtime_ns: int) -> int | None:
-    payload = _read_json(Path(path))
-    if not isinstance(payload, dict):
-        return None
-    data = payload.get("docstore/data")
-    return len(data) if isinstance(data, dict) else None
-
-
-def _llamaindex_doc_count(docstore_path: Path) -> int | None:
+    target = Path(storage_dir) / "tm_fts.sqlite3"
+    if (Path(storage_dir) / ".building.json").exists():
+        return ProviderIndexProbe(
+            provider,
+            str(storage_dir),
+            False,
+            "tm_fts candidate index is still building.",
+            diagnostics={"building": True},
+        )
+    meta = _read_json(Path(storage_dir) / "meta.json")
+    if isinstance(meta, dict) and meta.get("state") not in (None, "published"):
+        return ProviderIndexProbe(
+            provider,
+            str(storage_dir),
+            False,
+            "tm_fts index metadata is not published.",
+            diagnostics={"state": meta.get("state")},
+        )
+    if not target.is_file():
+        return ProviderIndexProbe(provider, str(storage_dir), False, "Missing tm_fts index.")
     try:
-        stat = docstore_path.stat()
-    except OSError:
-        return None
-    return _llamaindex_doc_count_cached(str(docstore_path), stat.st_size, stat.st_mtime_ns)
+        with storage.connect_database(target, read_only=True, immutable=immutable) as connection:
+            version = int(connection.execute("PRAGMA user_version").fetchone()[0])
+            if version != storage.SCHEMA_VERSION:
+                return ProviderIndexProbe(
+                    provider,
+                    str(storage_dir),
+                    False,
+                    (
+                        f"tm_fts index schema {version} is outdated "
+                        f"(expected {storage.SCHEMA_VERSION}); rebuild this knowledge base."
+                    ),
+                    diagnostics={"schema_version": version},
+                )
+            docs = int(
+                connection.execute("SELECT count(DISTINCT document_key) FROM chunks").fetchone()[0]
+            )
+    except (sqlite3.Error, storage.FtsStorageError) as exc:
+        return ProviderIndexProbe(provider, str(storage_dir), False, str(exc))
+    # A library whose files hold no text has an index without rows.
+    return ProviderIndexProbe(provider, str(storage_dir), True, doc_count=docs)
 
 
 def _lightrag_doc_count(storage_dir: Path) -> int | None:
@@ -322,6 +324,8 @@ __all__ = [
     "inspect_provider_version",
     "inspect_kb_versions",
     "latest_ready_provider_version",
+    "latest_published_tm_fts_version",
     "has_ready_provider_index",
     "provider_failure_summary",
+    "require_index_for_adding",
 ]

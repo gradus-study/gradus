@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -227,6 +228,10 @@ def test_quiz_results_populates_notebook(store: SQLiteSessionStore) -> None:
         assert listing.status_code == 200
         items = listing.json()["items"]
         assert len(items) == 2
+        assert all(item["source"] == "deep_question" for item in items)
+
+    saved = asyncio.run(store.get_session_with_messages(sid))
+    assert saved["messages"][-1]["capability"] == "deep_question"
 
 
 def test_quiz_results_upserts_on_retry(store: SQLiteSessionStore) -> None:

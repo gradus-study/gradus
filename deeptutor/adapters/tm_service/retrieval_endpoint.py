@@ -1,0 +1,316 @@
+"""FastAPI endpoint and conditional mount for the retrieval bridge."""
+# MIT-licensed project file (not derived from DeepTutor sources).
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Coroutine, Mapping
+import hmac
+import logging
+import time
+from typing import Any
+
+from fastapi import APIRouter, FastAPI, Request
+from fastapi.responses import JSONResponse
+from pydantic import ValidationError
+
+from .about_me import TmAboutMeService
+from .about_me_v1_contract import AboutMeRequest
+from .contracts import (
+    FIGURES_SCHEMA_VERSION,
+    SEARCH_SCHEMA_VERSION,
+    SessionSourceRequest,
+    UnsupportedSchemaVersion,
+    WireContractVersion,
+)
+from .errors import TmServiceError
+from .learning_draft_contract import LearningRecordRequest
+from .learning_record import TmLearningRecordService
+from .retrieval_grant import RetrievalGrantVerifier
+from .retrieval_search_v5_contract import RetrievalSearchV5Request
+from .retrieval_service import (
+    CheapFirstKbSearcher,
+    FigureRetrievalRequest,
+    RetrievalHttpError,
+    TmRetrievalService,
+    VisualAssetFigureImageSource,
+)
+from .retrieval_settings import TmRetrievalSettings
+from .session_source import TmSessionSourceService
+from .source_text import TmSourceTextService
+from .source_text_v2_contract import SourceTextRequest
+
+logger = logging.getLogger(__name__)
+_ROUTE_PATH = "/internal/tm/retrieval/search"
+# Figure-only selection for one blueprint step, same router and auth.
+_FIGURES_PATH = "/internal/tm/retrieval/figures"
+_SESSION_SOURCE_PATH = "/internal/tm/session/source"
+# One knowledge point's learning record (dt.learning_record.v1), same token and per-turn grant.
+_LEARNING_RECORD_PATH = "/internal/tm/learning/record"
+_ABOUT_ME_PATH = "/internal/tm/learning/about_me"
+
+
+async def _while_connected(request: Request, work: Coroutine[Any, Any, Any]) -> Any:
+    """Stop waiting work, such as a queued photo, once the tutor has given up on the answer."""
+    task = asyncio.create_task(work)
+    try:
+        while not (await asyncio.wait({task}, timeout=0.5))[0]:
+            if await request.is_disconnected():
+                raise ConnectionError("Caller disconnected")
+        return task.result()
+    finally:
+        task.cancel()
+
+
+class TmRetrievalEndpoint:
+    """Bearer-authenticated adapter around ``TmRetrievalService``."""
+
+    def __init__(
+        self,
+        settings: TmRetrievalSettings,
+        service: TmRetrievalService,
+        session_source_service: TmSessionSourceService | None = None,
+        learning_record_service: TmLearningRecordService | None = None,
+        about_me_service: TmAboutMeService | None = None,
+        source_text_service: TmSourceTextService | None = None,
+    ) -> None:
+        self._settings = settings
+        self._service = service
+        self._session_source_service = session_source_service
+        self._learning_record_service = learning_record_service
+        self._about_me_service = about_me_service
+        self._source_text_service = source_text_service
+        self._search_version = WireContractVersion(SEARCH_SCHEMA_VERSION)
+        self._figures_version = WireContractVersion(FIGURES_SCHEMA_VERSION)
+
+    def build_router(self) -> APIRouter:
+        router = APIRouter()
+
+        @router.post(_ROUTE_PATH)
+        async def search(request: Request):
+            if not self._bearer_is_valid(request):
+                return self._error(401, "unauthorized", "Unauthorized")
+            try:
+                body = await request.json()
+                if not isinstance(body, dict) or not isinstance(body.get("schema_version"), str):
+                    return self._error(400, "bad_request", "Invalid request")
+                self._search_version.accept(body)
+            except UnsupportedSchemaVersion as exc:
+                return self._error(exc.status, exc.code, exc.message)
+            except (ValueError, TypeError):
+                return self._error(400, "bad_request", "Invalid request")
+            try:
+                parsed = RetrievalSearchV5Request.model_validate(body)
+            except ValidationError as exc:
+                return self._validation_error(exc)
+            except (ValueError, TypeError):
+                return self._error(400, "bad_request", "Invalid request")
+            try:
+                result = await self._service.handle(parsed)
+                return result.model_dump(mode="json", exclude_unset=True)
+            except RetrievalHttpError as exc:
+                return self._error(exc.status, exc.code, exc.message)
+            except Exception:
+                return self._error(500, "retrieval_failed", "Retrieval failed")
+
+        @router.post(_FIGURES_PATH)
+        async def figures(request: Request):
+            if not self._bearer_is_valid(request):
+                return self._error(401, "unauthorized", "Unauthorized")
+            try:
+                body = await request.json()
+                self._figures_version.accept(body)
+            except UnsupportedSchemaVersion as exc:
+                return self._error(exc.status, exc.code, exc.message)
+            except (ValueError, TypeError):
+                return self._error(400, "bad_request", "Invalid request")
+            try:
+                parsed = FigureRetrievalRequest.model_validate(body)
+            except ValidationError:
+                return self._error(400, "bad_request", "Invalid request")
+            except (ValueError, TypeError):
+                return self._error(400, "bad_request", "Invalid request")
+            try:
+                # The response states its own version, exactly like the search response (a consumer reads a missing
+                # value as v1 for transitional app versions).
+                return self._figures_version.stamped(await self._service.handle_figures(parsed))
+            except RetrievalHttpError as exc:
+                return self._error(exc.status, exc.code, exc.message)
+            except Exception:
+                return self._error(500, "retrieval_failed", "Retrieval failed")
+
+        session_source_service = self._session_source_service
+        if session_source_service is not None:
+
+            @router.post(_SESSION_SOURCE_PATH)
+            async def session_source(request: Request):
+                if not self._bearer_is_valid(request):
+                    return self._error(401, "unauthorized", "Unauthorized")
+                try:
+                    parsed = SessionSourceRequest.model_validate(await request.json())
+                except (ValueError, TypeError):
+                    return self._error(400, "bad_request", "Invalid request")
+                try:
+                    return await session_source_service.handle(parsed)
+                except RetrievalHttpError as exc:
+                    return self._error(exc.status, exc.code, exc.message)
+                except Exception:
+                    return self._error(500, "session_source_failed", "Session source read failed")
+
+        learning_record_service = self._learning_record_service
+        if learning_record_service is not None:
+
+            @router.post(_LEARNING_RECORD_PATH)
+            async def learning_record(request: Request):
+                if not self._bearer_is_valid(request):
+                    return self._error(401, "unauthorized", "Unauthorized")
+                try:
+                    parsed = LearningRecordRequest.model_validate(await request.json())
+                except (ValueError, TypeError):
+                    return self._error(400, "bad_request", "Invalid request")
+                try:
+                    return await learning_record_service.handle(parsed)
+                except RetrievalHttpError as exc:
+                    return self._error(exc.status, exc.code, exc.message)
+                except Exception:
+                    logger.warning("learning record read failed", exc_info=True)
+                    return self._error(500, "learning_record_failed", "Learning record read failed")
+
+        about_me_service = self._about_me_service
+        if about_me_service is not None:
+
+            @router.post(_ABOUT_ME_PATH)
+            async def about_me(request: Request):
+                if not self._bearer_is_valid(request):
+                    return self._error(401, "unauthorized", "Unauthorized")
+                try:
+                    parsed = AboutMeRequest.model_validate(await request.json())
+                except (ValueError, TypeError):
+                    return self._error(400, "bad_request", "Invalid request")
+                try:
+                    return await about_me_service.handle(parsed)
+                except RetrievalHttpError as exc:
+                    return self._error(exc.status, exc.code, exc.message)
+                except Exception:
+                    # Validation errors may contain the saved text; never log exception details.
+                    logger.warning("about_me read failed")
+                    return self._error(500, "about_me_failed", "About me read failed")
+
+        source_text_service = self._source_text_service
+        if source_text_service is not None:
+
+            @router.post("/internal/tm/source/text")
+            async def source_text(request: Request):
+                if not self._bearer_is_valid(request):
+                    return self._error(401, "unauthorized", "Unauthorized")
+                try:
+                    body = await request.json()
+                    WireContractVersion("dt.source_text.v2").accept(body)
+                    parsed = SourceTextRequest.model_validate(body)
+                except UnsupportedSchemaVersion as exc:
+                    return self._error(exc.status, exc.code, exc.message)
+                except (ValueError, TypeError):
+                    return self._error(400, "bad_request", "Invalid request")
+                try:
+                    return await _while_connected(request, source_text_service.handle(parsed))
+                except RetrievalHttpError as exc:
+                    return self._error(exc.status, exc.code, exc.message)
+                except Exception as exc:
+                    # The type only: messages may quote the student's material.
+                    logger.warning("source_text failed: %s", type(exc).__name__)
+                    return TmSourceTextService._response("unavailable", "dependency_unavailable")
+
+        return router
+
+    def _bearer_is_valid(self, request: Request) -> bool:
+        authorization = request.headers.get("authorization", "")
+        scheme, separator, supplied = authorization.partition(" ")
+        if not separator or scheme.lower() != "bearer" or not supplied:
+            return False
+        return hmac.compare_digest(
+            supplied.encode("utf-8"),
+            self._settings.token.encode("utf-8"),
+        )
+
+    @staticmethod
+    def _validation_code(exc: ValidationError) -> str:
+        """``bad_intent`` unless some error of the search request body sits outside ``intent``.
+
+        ``intent`` was tightened from a free-form object to ``RetrievalIntentWire``; a missing ``intent_id`` or a
+        wrong field type now surfaces as a request-model ``ValidationError``. Those keep the public
+        ``400 bad_intent`` they had, so external logs do not see ``bad_intent ↔ bad_request`` move.
+        """
+        errors = exc.errors()
+        if errors and all(error.get("loc") and error["loc"][0] == "intent" for error in errors):
+            return "bad_intent"
+        return "bad_request"
+
+    @classmethod
+    def _validation_error(cls, exc: ValidationError) -> JSONResponse:
+        code = cls._validation_code(exc)
+        message = "Retrieval intent is invalid" if code == "bad_intent" else "Invalid request"
+        return cls._error(400, code, message)
+
+    @staticmethod
+    def _error(status: int, code: str, message: str) -> JSONResponse:
+        return JSONResponse(
+            status_code=status,
+            content={"error": {"code": code, "message": message}},
+        )
+
+
+class TmRetrievalMount:
+    """Create the bridge only when its independent credentials are complete."""
+
+    @classmethod
+    def mount(
+        cls,
+        app: FastAPI,
+        environ: Mapping[str, str] | None = None,
+    ) -> bool:
+        try:
+            settings = TmRetrievalSettings.from_env(environ)
+        except TmServiceError as exc:
+            logger.warning("tm retrieval bridge is not mounted: %s", exc)
+            return False
+        if not settings.configured:
+            logger.info("tm retrieval bridge is not configured")
+            return False
+
+        registered = any(
+            getattr(route, "path", None) == _ROUTE_PATH
+            or any(
+                getattr(nested, "path", None) == _ROUTE_PATH
+                for nested in getattr(
+                    getattr(route, "original_router", None),
+                    "routes",
+                    (),
+                )
+            )
+            for route in app.routes
+        )
+        if registered:
+            return True
+        verifier = RetrievalGrantVerifier(settings.secret)
+        service = TmRetrievalService(
+            verifier,
+            CheapFirstKbSearcher(),
+            time.time,
+            figure_image_source=VisualAssetFigureImageSource(),
+        )
+        app.include_router(
+            TmRetrievalEndpoint(
+                settings,
+                service,
+                TmSessionSourceService(verifier),
+                TmLearningRecordService(verifier),
+                TmAboutMeService(verifier),
+                TmSourceTextService(verifier),
+            ).build_router()
+        )
+        return True
+
+
+mount_tm_retrieval = TmRetrievalMount.mount
+
+__all__ = ["TmRetrievalEndpoint", "TmRetrievalMount", "mount_tm_retrieval"]

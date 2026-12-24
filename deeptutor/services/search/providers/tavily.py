@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Tavily Search Provider
 
@@ -13,12 +14,11 @@ Features:
 """
 
 from datetime import datetime
-import json
 from typing import Any
 
 import requests
 
-from ..base import BaseSearchProvider
+from ..base import BaseSearchProvider, ProviderHTTPError
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -43,7 +43,8 @@ class TavilyProvider(BaseSearchProvider):
         days: int | None = None,  # Time filter (1-365)
         include_domains: list[str] | None = None,
         exclude_domains: list[str] | None = None,
-        timeout: int = 60,
+        timeout: float = 60,
+        include_usage: bool = False,  # Report the credits this request cost
         **kwargs: Any,
     ) -> WebSearchResponse:
         """
@@ -61,6 +62,7 @@ class TavilyProvider(BaseSearchProvider):
             include_domains: List of domains to include.
             exclude_domains: List of domains to exclude.
             timeout: Request timeout in seconds.
+            include_usage: Report the credits that the request cost.
             **kwargs: Additional options.
 
         Returns:
@@ -78,6 +80,8 @@ class TavilyProvider(BaseSearchProvider):
             "include_images": include_images,
         }
 
+        if include_usage:
+            payload["include_usage"] = True
         if days is not None:
             payload["days"] = days
         if include_domains:
@@ -85,20 +89,16 @@ class TavilyProvider(BaseSearchProvider):
         if exclude_domains:
             payload["exclude_domains"] = exclude_domains
 
-        request_kwargs: dict[str, Any] = {"json": payload}
+        # The key is in the body: it must not follow a redirect.
+        request_kwargs: dict[str, Any] = {"json": payload, "allow_redirects": False}
         if self.proxy:
             request_kwargs["proxies"] = {"http": self.proxy, "https": self.proxy}
         response = requests.post(self.BASE_URL, timeout=timeout, **request_kwargs)
 
         if response.status_code != 200:
-            try:
-                error_data = response.json()
-            except (json.JSONDecodeError, ValueError):
-                error_data = {"error": response.text}
-            self.logger.error(f"Tavily API error: {response.status_code} - {error_data}")
-            raise Exception(
-                f"Tavily API error: {response.status_code} - "
-                f"{error_data.get('error', response.text)}"
+            # The reply body may repeat the query or the key.
+            raise ProviderHTTPError(
+                f"Tavily API returned HTTP {response.status_code}.", response.status_code
             )
 
         data = response.json()
@@ -135,6 +135,11 @@ class TavilyProvider(BaseSearchProvider):
                 )
             )
 
+        used = data.get("usage")
+        credits = used.get("credits") if isinstance(used, dict) else None
+        if isinstance(credits, bool) or not isinstance(credits, (int, float)):
+            credits = None
+
         # Build metadata
         metadata: dict[str, Any] = {
             "finish_reason": "stop",
@@ -155,7 +160,7 @@ class TavilyProvider(BaseSearchProvider):
             model=f"tavily-{search_depth}",
             citations=citations,
             search_results=search_results,
-            usage={},  # Tavily doesn't provide token usage
+            usage={"cost": credits} if credits is not None else {},
             metadata=metadata,
         )
 

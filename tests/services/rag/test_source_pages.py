@@ -1,22 +1,20 @@
+# Modified by the Gradus project, 2026.
 """Regression tests for MinerU content_list text that PDF indexing keeps."""
 
 from pathlib import Path
 from types import SimpleNamespace
 
-from llama_index.core.node_parser import SentenceSplitter
-import pymupdf
-
 from deeptutor.services.rag.source_pages import build_pdf_documents
+from tests._support.pdf_fixtures import PDFBuilder
 
 
 def _pdf(path: Path, lines: list[str]) -> None:
-    pdf = pymupdf.open()
+    pdf = PDFBuilder()
     for line in lines:
-        page = pdf.new_page(width=300, height=200)
-        page.insert_text((12, 36), line)
+        page = pdf.add_page(width=300, height=200)
+        page.text((12, 36), line)
     path.parent.mkdir(parents=True, exist_ok=True)
-    pdf.save(path)
-    pdf.close()
+    pdf.write(path)
 
 
 def _parsed(blocks: list[dict[str, object]]) -> SimpleNamespace:
@@ -112,8 +110,9 @@ def test_reference_lists_are_indexed_and_page_furniture_is_not(tmp_path: Path) -
     assert "Proceedings of NIPS 2017" not in joined
     assert "Unlocated markdown must not replace located pages." not in joined
 
-    nodes = SentenceSplitter(chunk_size=512, chunk_overlap=50).get_nodes_from_documents(documents)
-    contents = [node.get_content().strip() for node in nodes]
+    from deeptutor.services.rag.pipelines.tm_fts.storage import chunk_page
+
+    contents = [chunk for doc in documents for chunk in chunk_page(doc.text)]
     assert any("Vaswani" in content for content in contents)
     assert not any(content.isdigit() for content in contents)
 
@@ -128,8 +127,10 @@ def test_page_number_block_does_not_return_through_the_text_layer(tmp_path: Path
     assert [doc.metadata.get("page_index") for doc in documents] == [0]
     assert documents[0].text != "11"
     assert documents[0].metadata["page_status"] == "needs_ocr"
-    nodes = SentenceSplitter(chunk_size=512, chunk_overlap=50).get_nodes_from_documents(documents)
-    assert not any(node.get_content().strip().isdigit() for node in nodes)
+    from deeptutor.services.rag.pipelines.tm_fts.storage import chunk_page
+
+    contents = [chunk for doc in documents for chunk in chunk_page(doc.text)]
+    assert not any(content.strip().isdigit() for content in contents)
 
 
 def test_image_block_without_caption_still_uses_native_page_text(tmp_path: Path) -> None:

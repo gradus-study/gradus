@@ -1,0 +1,6 @@
+Find the distinct concepts the question below needs from a textbook.
+Use 1 to 4 concepts: a simple question about one idea or one passage needs 1 or 2; a comparison, or ideas from different chapters or materials, needs 2 to 4.
+For each concept write 1 to 4 short keyword search queries for a textbook full-text index: give one Chinese (zh) query and one English (en) query for each concept, keeping formulas and symbols as written. Also write one sub_question: the part of the question about this concept alone, in the question's language, naming the concept.
+Return JSON only: {"concepts": [{"concept": "...", "sub_question": "...", "queries": ["...", "..."]}]}.
+Question: Compare compact and open sets, and explain their proofs
+Intent: Explain how eigenvalues are defined

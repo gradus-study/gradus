@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Fetching and reading one IMA item's actual content.
 
 An IMA knowledge item is either a *note* (whose text the notes API returns
@@ -21,7 +22,6 @@ streaming, so a mis-sized response cannot exhaust memory.
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from pathlib import PurePath, PurePosixPath
 from typing import Optional
@@ -31,7 +31,7 @@ import httpx
 
 from deeptutor.utils.document_extractor import (
     SUPPORTED_DOC_EXTENSIONS,
-    extract_text_from_bytes,
+    extract_text_from_bytes_isolated,
 )
 
 from .envelope import ImaAPIError
@@ -117,10 +117,10 @@ async def extract_text(
     """Plain text for *media*, truncated to *max_chars* (``""`` when unreadable).
 
     Note text is already plain. File bytes are decoded by
-    :func:`~deeptutor.utils.document_extractor.extract_text_from_bytes`, which
+    :func:`~deeptutor.utils.document_extractor.extract_text_from_bytes_isolated`, which
     needs a filename to pick a decoder — the download's own filename or the
-    item title, whichever carries a supported extension. Extraction is CPU-bound
-    (PDF / Office parsing), so it runs in a worker thread.
+    item title, whichever carries a supported extension. PDF and Office
+    files are parsed in an isolated process.
     """
     if media is None:
         return ""
@@ -131,8 +131,7 @@ async def extract_text(
     filename = _extractable_filename(media.filename, *title_candidates)
     if not filename:
         return ""
-    return await asyncio.to_thread(
-        extract_text_from_bytes,
+    return await extract_text_from_bytes_isolated(
         filename,
         media.data,
         max_bytes=MAX_MEDIA_BYTES,

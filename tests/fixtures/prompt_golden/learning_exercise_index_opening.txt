@@ -1,0 +1,16 @@
+答案材料：有。
+章节树标题（缩进为层级，p 为 PDF 页码）：
+第 1 章 数与式
+出题单位（章节键）：
+[{"key": "ch1", "title": "第 1 章 数与式", "pages": [1, 1]}]
+候选信号（recurring=章末反复出现的标题，keyword=常见习题标题词，tree=章节树节点，dense=编号行密集）：
+{"recurring_headings": ["习题"], "candidate_pages": [{"page": 1, "chapter": "ch1", "numbered_lines": 4, "density": 0.5, "signals": ["dense", "recurring"]}]}
+样本章：ch1
+
+=== questions page 1 ===
+  1| 1. 计算 2+2
+  2| 2. 化简 x+x
+
+=== answers page 2 ===
+  1| 1. 4
+  2| 2. 2x

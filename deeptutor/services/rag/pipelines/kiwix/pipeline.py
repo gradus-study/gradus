@@ -1,10 +1,13 @@
+# Modified by the Gradus project, 2026.
 """Retrieval-only RAG pipeline over an existing kiwix-serve ZIM archive."""
 
 from __future__ import annotations
 
+from functools import partial
 from typing import Any
 
 from deeptutor.runtime.home import get_runtime_data_root
+from deeptutor.services.rag.linked_kb import is_administrator_store
 from deeptutor.services.rag.provider_binding import load_kb_config_entry
 
 from .client import KiwixClient, KiwixError
@@ -15,7 +18,9 @@ PROVIDER = "kiwix"
 class KiwixPipeline:
     def __init__(self, kb_base_dir: str | None = None, *, client_factory=None, **_: Any) -> None:
         self.kb_base_dir = kb_base_dir or str(get_runtime_data_root() / "knowledge_bases")
-        self._client_factory = client_factory or KiwixClient
+        self._client_factory = client_factory or partial(
+            KiwixClient, public_only=not is_administrator_store(self.kb_base_dir)
+        )
 
     async def search(self, query: str, kb_name: str, **kwargs: Any) -> dict[str, Any]:
         entry = load_kb_config_entry(self.kb_base_dir, kb_name)

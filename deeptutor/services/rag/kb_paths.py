@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Resolve the on-disk directory backing a knowledge base.
 
 Ordinary KBs live at ``<kb_base_dir>/<kb_name>``. A *linked* KB is a pointer to
@@ -26,12 +27,23 @@ def resolve_kb_dir(kb_base_dir: str | Path, kb_name: str) -> Path:
 
     For a linked KB this is the user's external folder; for every other KB it
     is the conventional ``<kb_base_dir>/<kb_name>``.
+
+    Raises:
+        AccessError: 403 when a non-admin library records a folder outside the
+            allowed link roots, or its ``raw`` folder leads out of the library.
     """
+    from deeptutor.services.rag.linked_kb import (
+        assert_raw_dir_allowed,
+        assert_stored_path_allowed,
+    )
+
     base = Path(kb_base_dir)
     external = _external_path(base, kb_name)
     if external:
-        return Path(external).expanduser()
-    return base / kb_name
+        assert_stored_path_allowed(base, external)
+    folder = Path(external).expanduser() if external else base / kb_name
+    assert_raw_dir_allowed(base, folder)
+    return folder
 
 
 def _external_path(base: Path, kb_name: str) -> str | None:

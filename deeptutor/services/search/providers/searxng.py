@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """SearXNG search provider."""
 
 from __future__ import annotations
@@ -92,6 +93,16 @@ class SearxngProvider(BaseSearchProvider):
                     source=str(row.get("engine", "SearXNG")),
                 )
             )
+        unresponsive = payload.get("unresponsive_engines")
+        engine_names: list[str] = []
+        if isinstance(unresponsive, list):
+            for entry in unresponsive:
+                name = entry[0] if isinstance(entry, (list, tuple)) and entry else entry
+                if isinstance(name, str) and name.strip():
+                    engine_names.append(name.strip())
+        metadata: dict[str, Any] = {"finish_reason": "stop"}
+        if engine_names:
+            metadata["unresponsive_engines"] = engine_names
         return WebSearchResponse(
             query=query,
             answer="",
@@ -100,5 +111,5 @@ class SearxngProvider(BaseSearchProvider):
             model="searxng",
             citations=citations,
             search_results=search_results,
-            metadata={"finish_reason": "stop"},
+            metadata=metadata,
         )

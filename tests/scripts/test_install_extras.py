@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the container's declared-extras installer (#762).
 
 The reporter's scenario is the one that matters: extras installed by hand into
@@ -34,9 +35,7 @@ install_extras = _load()
 def pyproject(tmp_path: Path) -> Path:
     path = tmp_path / "pyproject.toml"
     path.write_text(
-        "[project.optional-dependencies]\n"
-        'math-animator = ["manim>=0.19.0"]\n'
-        'matrix-e2e = ["matrix-nio[e2e]>=0.25.2"]\n',
+        '[project.optional-dependencies]\nmatrix-e2e = ["matrix-nio[e2e]>=0.25.2"]\n',
         encoding="utf-8",
     )
     return path
@@ -71,10 +70,10 @@ def test_unknown_extra_is_reported_without_dropping_the_valid_ones(pyproject) ->
     """One typo must not cost the operator the extras they spelled correctly."""
     extras = install_extras.load_extras(pyproject)
 
-    requirements, unknown = install_extras.resolve(extras, ["nope", "math-animator"])
+    requirements, unknown = install_extras.resolve(extras, ["nope", "matrix-e2e"])
 
     assert unknown == ["nope"]
-    assert requirements == ["manim>=0.19.0"]
+    assert requirements == ["matrix-nio[e2e]>=0.25.2"]
 
 
 def test_satisfied_requirements_are_not_reinstalled() -> None:
@@ -100,15 +99,15 @@ def test_dry_run_installs_nothing(pyproject, monkeypatch, capsys) -> None:
         raise AssertionError("--dry-run must not shell out to pip")
 
     monkeypatch.setattr(install_extras.subprocess, "run", _fail)
-    # Pin the resolver: this asserts the *install* path, and whether manim
+    # Pin the resolver: this asserts the *install* path, and whether the extra
     # happens to be present in the runner's environment must not decide
     # which branch runs. The real resolver is covered on its own above.
     monkeypatch.setattr(install_extras, "missing_requirements", lambda reqs: list(reqs))
 
-    code = install_extras.main(["math-animator", "--pyproject", str(pyproject), "--dry-run"])
+    code = install_extras.main(["matrix-e2e", "--pyproject", str(pyproject), "--dry-run"])
 
     assert code == 0
-    assert "manim>=0.19.0" in capsys.readouterr().out
+    assert "matrix-nio[e2e]>=0.25.2" in capsys.readouterr().out
 
 
 def test_pip_failure_does_not_fail_the_start(pyproject, monkeypatch, capsys) -> None:
@@ -120,19 +119,19 @@ def test_pip_failure_does_not_fail_the_start(pyproject, monkeypatch, capsys) -> 
         "run",
         lambda *a, **k: SimpleNamespace(returncode=1),
     )
-    # Pin the resolver: this asserts the *install* path, and whether manim
+    # Pin the resolver: this asserts the *install* path, and whether the extra
     # happens to be present in the runner's environment must not decide
     # which branch runs. The real resolver is covered on its own above.
     monkeypatch.setattr(install_extras, "missing_requirements", lambda reqs: list(reqs))
 
-    code = install_extras.main(["math-animator", "--pyproject", str(pyproject)])
+    code = install_extras.main(["matrix-e2e", "--pyproject", str(pyproject)])
 
     assert code == 0
     assert "stay unavailable" in capsys.readouterr().out
 
 
 def test_unreadable_pyproject_does_not_fail_the_start(tmp_path, capsys) -> None:
-    code = install_extras.main(["math-animator", "--pyproject", str(tmp_path / "gone.toml")])
+    code = install_extras.main(["matrix-e2e", "--pyproject", str(tmp_path / "gone.toml")])
 
     assert code == 0
     assert "Could not read" in capsys.readouterr().out
@@ -154,21 +153,7 @@ def test_every_extra_the_project_declares_resolves() -> None:
     root = Path(__file__).resolve().parents[2]
     extras = install_extras.load_extras(root / "pyproject.toml")
 
-    _, unknown = install_extras.resolve(extras, ["math-animator", "partners"])
+    _, unknown = install_extras.resolve(extras, list(extras))
 
     assert unknown == []
-
-
-@pytest.mark.parametrize("engine", ["docling", "markitdown", "pymupdf4llm", "liteparse"])
-def test_parser_extra_resolves_source_requirements_without_feature_wheels(engine) -> None:
-    from deeptutor.modules.catalog import manifests
-    from deeptutor.services.parsing.engines._install import ENGINE_PIP_SPECS
-
-    root = Path(__file__).resolve().parents[2]
-    extras = install_extras.load_extras(root / "pyproject.toml")
-    requirements, unknown = install_extras.resolve(extras, [f"parse-{engine}"])
-
-    assert unknown == []
-    assert set(ENGINE_PIP_SPECS[engine]).issubset(requirements)
-    assert set(manifests()["parsing"]["requirements"]).issubset(requirements)
-    assert not any(requirement.startswith("deeptutor") for requirement in requirements)
+    assert "reading" not in extras

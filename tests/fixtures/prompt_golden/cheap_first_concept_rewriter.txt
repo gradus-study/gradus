@@ -1,0 +1,8 @@
+A textbook search did not find enough material for some concepts of a question.
+For each concept below write up to 2 new short keyword search queries for a textbook full-text index that would find the missing material (use other wording than the queries already used; keep formulas and symbols as written).
+Return JSON only: {"concepts": [{"concept": "...", "queries": ["...", "..."]}]}.
+Question: compare compact and open
+Concept: compact
+  Missing types: 证明
+  Found: Book p.3 definition score 1.5
+  Queries used: compact set, 紧集

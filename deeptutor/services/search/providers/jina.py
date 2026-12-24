@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Jina Reader Search Provider
 
@@ -21,7 +22,7 @@ import urllib.parse
 
 import requests
 
-from ..base import BaseSearchProvider
+from ..base import BaseSearchProvider, ProviderHTTPError
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -85,7 +86,9 @@ class JinaProvider(BaseSearchProvider):
 
         if response.status_code != 200:
             self.logger.error(f"Jina API error: {response.status_code}")
-            raise Exception(f"Jina API error: {response.status_code} - {response.text}")
+            raise ProviderHTTPError(
+                f"Jina API error: {response.status_code} - {response.text}", response.status_code
+            )
 
         data = response.json()
         rows = data.get("data", []) or []

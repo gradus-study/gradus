@@ -1,0 +1,53 @@
+# rag
+
+证据的主要代码：资料库、找材料、课本里的图。职责、接口和用词见 [AGENTS.md](AGENTS.md)。
+
+| 位置 | 内容 |
+|---|---|
+| `pipelines/` | 各种检索实现；讲解用 `tm_fts` 建的索引，由 `cheap_first` 查 |
+| `hybrid/` | 关键词加语义的召回和精排，见 [README](hybrid/README.md) |
+| `visual_assets.py`、`visual_asset_index.py`、`source_visuals.py`、`source_pages.py` | 课本里的图和原页 |
+| `attachment*.py` | 对话附件 |
+
+## 课本里的图
+
+解析时得到的图存在资料库的 `visual_assets/`，和检索索引分开。每张图有固定的 ID，记录原文件的哈希、页码、图注和附近的文字。新图存成 WebP：公式和颜色少的无损，其余质量 90。
+
+- 图从 `/api/knowledge-bases/<库>/visual-assets/<ID>` 读，要检查权限。读出来都要核对大小、类型和哈希。
+- 没有提取到图，不代表原文没有图：纯矢量图和没识别的扫描页会漏。这时用 `source_pages.py` 直接渲染 PDF 原页。
+- 原文件变了，旧的引用要报告“已变化”或“不存在”，不能指向新内容。
+- 图注相同但来自不同文件时，是有歧义，要让对方选。
+- 模型看不了图时，要明说它没看到图，只给图注和文字。
+
+### 读清单
+
+`visual_assets/manifest.json` 会很大，整份解析要占它几倍的内存。所以逐条流式读，只在内存里留一个小索引，最多两份、96 MiB。
+
+- 手上已经有数据库里那一行时，用 `read(asset_id, row=…)`，不碰清单。没有时用 `resolve()`；要扫描用 `iter_records()` 或 `find()`。
+- 不要写 `dict(store.records())`，它对每个键重新打开一次文件；要整份复制用 `.items()`。
+- 新增 `read()` 的调用，要么带 `row=`，要么在 `tests/services/rag/test_visual_asset_callers.py` 的名单里写明理由。
+- 写入、删除和移动仍会重写整份清单。
+
+| 状态 | 什么时候 | 会记住吗 | HTTP |
+|---|---|---|---|
+| `OK` | 图在，核对通过 | 会 | 200 |
+| `NOT_FOUND` | 清单完整，里面没有 | 到清单变化为止 | 404 |
+| `INVALID` | 文件在，但核对不通过 | 不会 | 500 |
+| `ABSENT` | 还没有清单 | 1 秒 | 404 |
+| `CORRUPT` | 清单损坏 | 到清单变化为止 | 503 |
+| `UNAVAILABLE` | 暂时读不了 | 不会，隔 250 毫秒再试 | 503 |
+
+**只有确认不存在，才记成“没有”。** 一次读盘出错不能让整个库一直报 404。
+
+`scripts/measure_figure_index_peak.py` 测读取时的内存峰值。
+
+## 建索引和恢复
+
+每次建索引的过程记在资料库的 `.indexing-run.json`，由 `deeptutor/knowledge/indexing_run.py` 管理。
+
+- 每个文件分别记成功或失败，可以只成功一部分。中断后不清楚的就是“不清楚”，不算成功。
+- 进度到了最后一批，不等于索引可用。新版本检查通过后才换上，失败时原来的版本照样能查。
+- 建索引期间原文件变了，这次的结果不发布。
+- 重试会复用解析缓存，条件是原文件和解析设置都没变，而且缓存里确实有内容。换嵌入模型只重建向量，不重新解析。
+- 取消要等到安全的位置才生效。
+- `GET /api/knowledge-bases/<库>/indexing-readiness` 只检查格式和配置，不下载模型、不发请求，不能保证后面一定成功。

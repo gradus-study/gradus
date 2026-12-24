@@ -1,0 +1,6 @@
+{
+  "content_sha256": "c284ebbc66bde7a736977e28267481e5e05a1865870d687d4e743dcfd9823409",
+  "fixture_schema": 1,
+  "kind": "synthetic-legacy-layout",
+  "note": "Written for this test in the field layout of MinerU's older content_list.json; not a parser capture."
+}

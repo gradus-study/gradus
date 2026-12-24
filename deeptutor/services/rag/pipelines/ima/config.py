@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Connection config for the Tencent IMA engine.
 
 IMA credentials (``client_id`` + ``api_key``, issued at
@@ -7,7 +8,8 @@ at two levels:
 
 * **account level** — ``settings/ima.json`` (managed by
   ``RuntimeSettingsService``), edited under Knowledge → the IMA engine page.
-  One pair is shared by every ``ima`` KB, the way PageIndex's key is;
+  One pair is shared by every ``ima`` KB in the administrators' own store. An
+  ordinary account's library never borrows it and needs its own pair;
 * **per KB** — the same two fields on the KB's ``kb_config.json`` entry. Present
   on knowledge bases connected before the engine page existed, and still the way
   to point one KB at a *different* IMA account.
@@ -23,6 +25,7 @@ holds no global state and imports no HTTP client (the client lives in
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 
 # IMA exposes exactly one retrieval call (``search_knowledge``) with no mode
@@ -108,6 +111,12 @@ def config_from_entry(
         )
         if not value
     ]
+    if missing and fallback is None and knowledge_base_id:
+        raise ImaNotConfiguredError(
+            "This knowledge base needs your own IMA client ID and API key "
+            f"(missing {', '.join(missing)}). Disconnect it and connect it again "
+            "with your own credentials."
+        )
     if missing:
         raise ImaNotConfiguredError(
             "This knowledge base is not fully connected to Tencent IMA "
@@ -122,9 +131,18 @@ def config_from_entry(
     )
 
 
-def resolve_kb_config(entry: dict[str, Any]) -> ImaConfig:
-    """``config_from_entry`` with the account-level credentials as fallback."""
-    return config_from_entry(entry, fallback=get_account_credentials())
+def resolve_kb_config(entry: dict[str, Any], kb_base_dir: str | Path | None) -> ImaConfig:
+    """``config_from_entry`` for a library stored in ``kb_base_dir``.
+
+    Only a library in the administrators' store falls back to the account-level
+    credentials. The store decides, not the reader: a shared library works for
+    the students it is assigned to, and an administrator who opens a student's
+    library does not lend it the site's account.
+    """
+    from deeptutor.services.rag.linked_kb import is_administrator_store
+
+    borrows = kb_base_dir is not None and is_administrator_store(kb_base_dir)
+    return config_from_entry(entry, fallback=get_account_credentials() if borrows else None)
 
 
 __all__ = [

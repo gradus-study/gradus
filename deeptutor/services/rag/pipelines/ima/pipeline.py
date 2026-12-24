@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Retrieval-only pipeline backed by a Tencent IMA knowledge base.
 
 Implements the same contract as the other pipelines (see ``..base.RAGPipeline``)
@@ -73,7 +74,9 @@ class ImaPipeline:
 
     async def search(self, query: str, kb_name: str, **kwargs) -> Dict[str, Any]:
         try:
-            config = resolve_kb_config(load_kb_config_entry(self.kb_base_dir, kb_name))
+            config = resolve_kb_config(
+                load_kb_config_entry(self.kb_base_dir, kb_name), self.kb_base_dir
+            )
         except ImaNotConfiguredError as exc:
             return self._error_result(query, exc, error_type="not_configured")
 

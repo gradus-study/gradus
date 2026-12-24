@@ -1,6 +1,7 @@
+# Modified by the Gradus project, 2026.
 """Retrieval-quality evaluation for knowledge bases.
 
-``deeptutor kb eval`` scores a knowledge base against a QA set: each case pairs a
+The retrieval evaluation service scores a knowledge base against a QA set: each case pairs a
 query with the gold passages an ideal retrieval should return, and the run reports
 Recall@k, Precision@k, nDCG@k, MRR, MAP and Hit@k. The metrics are pure functions
 over the ranking — no model judges the output — so a score is reproducible, cheap

@@ -1,0 +1,3 @@
+Main disciplines you may name in scope.main (only these): math, cs, engineering, physics, chemistry, medical, other.
+Main disciplines present in this knowledge base: math (1 books), cs (1 books), physics (1 books).
+Fine labels present in this knowledge base (scope.fine may use only these): algorithms (1), linear algebra (1), mechanics (1).

@@ -1,0 +1,60 @@
+[
+    {
+        "type": "text",
+        "text": "Brightness of a lamp against supply voltage ",
+        "text_level": 1,
+        "bbox": [
+            62,
+            480,
+            946,
+            904
+        ],
+        "page_idx": 0
+    },
+    {
+        "type": "image",
+        "img_path": "images/8c39c63488260c318aea4cb09df75d79e27f13c6997489d4aee818cbb88a7d23.jpg",
+        "img_caption": [
+            "Fig. 1. Brightness of the two sample lamps, 3 V to 9 V. "
+        ],
+        "img_footnote": [],
+        "bbox": [
+            62,
+            480,
+            946,
+            904
+        ],
+        "page_idx": 1
+    },
+    {
+        "type": "equation",
+        "img_path": "images/7d601f9d20703a97b8cb530538dbbadaa3e4bdfa5f333977e4232f51eebdc47a.jpg",
+        "text": "$$\nB _ { \\% } = f ( V ) + g ( R )\n$$",
+        "text_format": "latex",
+        "bbox": [
+            62,
+            480,
+            946,
+            904
+        ],
+        "page_idx": 2
+    },
+    {
+        "type": "table",
+        "img_path": "images/0d4fc4a78d3706edccafb665a8b2fdd9309e82c78625bb0f2b8e7bb9e1c4d21c.jpg",
+        "table_caption": [
+            "Table 2 Readings of the two sample lamps "
+        ],
+        "table_footnote": [
+            "L is a low reading, H a high one, \\* a reading within $5 \\%$ of the limit, and na no reading. "
+        ],
+        "table_body": "<html><body><table><tr><td rowspan=\"2\">Lamp</td><td colspan=\"3\">Supply voltage</td></tr><tr><td>3 V</td><td>6 V</td><td>9 V</td></tr><tr><td>Red</td><td>L</td><td>L,H</td><td>H</td></tr><tr><td>Blue</td><td></td><td>L,*</td><td>na</td></tr></table></body></html>",
+        "bbox": [
+            62,
+            480,
+            946,
+            904
+        ],
+        "page_idx": 5
+    }
+]

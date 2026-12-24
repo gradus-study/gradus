@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Thin async HTTP client for an external LightRAG server's REST API.
 
 We talk to the documented endpoints directly (``httpx`` only) — the calls map
@@ -11,7 +12,7 @@ We talk to the documented endpoints directly (``httpx`` only) — the calls map
 * ``GET /documents/pipeline_status`` — an auth-gated, side-effect-free call used
   only to validate that a configured API key is accepted.
 
-Mirrors :class:`PageIndexClient`: a fresh :class:`httpx.AsyncClient` per call so
+Uses a fresh :class:`httpx.AsyncClient` per call so
 the object is safe to construct once and reuse, and an injectable ``transport``
 so tests can stub the wire without a live server.
 """
@@ -41,12 +42,20 @@ class LightRagServerClient:
         *,
         timeout: float = 60.0,
         transport: Optional[httpx.AsyncBaseTransport] = None,
+        public_only: bool = False,
     ) -> None:
+        """``public_only`` confines the server to public addresses, checked at every request."""
+        self._public_only = public_only
         self._config = config
         self._timeout = timeout
         self._transport = transport
 
     def _open(self) -> httpx.AsyncClient:
+        from deeptutor.services.mcp.network import checked_transport
+
+        transport = self._transport
+        if transport is None and self._public_only:
+            transport = checked_transport(self._config.base_url)
         headers = {"Accept": "application/json"}
         if self._config.api_key:
             # LightRAG server authenticates with an ``X-API-Key`` header
@@ -56,7 +65,7 @@ class LightRagServerClient:
             base_url=self._config.base_url,
             headers=headers,
             timeout=self._timeout,
-            transport=self._transport,
+            transport=transport,
         )
 
     @staticmethod

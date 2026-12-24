@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 Serper Google SERP Provider
 
@@ -19,12 +20,12 @@ from typing import Any
 
 import requests
 
-from ..base import BaseSearchProvider
+from ..base import BaseSearchProvider, ProviderHTTPError
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
 
-class SerperAPIError(Exception):
+class SerperAPIError(ProviderHTTPError):
     """Serper API error"""
 
     pass
@@ -100,7 +101,8 @@ class SerperProvider(BaseSearchProvider):
             self.logger.error(f"Serper API error: {response.status_code} - {error_data}")
             raise SerperAPIError(
                 f"Serper API error: {response.status_code} - "
-                f"{error_data.get('message', response.text)}"
+                f"{error_data.get('message', response.text)}",
+                response.status_code,
             )
 
         data = response.json()

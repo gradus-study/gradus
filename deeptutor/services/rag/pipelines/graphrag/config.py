@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Bridge DeepTutor's runtime config into a GraphRAG ``settings.yaml``.
 
 GraphRAG (microsoft/graphrag, 3.x) is a config-file-driven engine: it reads a
@@ -98,7 +99,7 @@ def normalize_mode(mode: str | None) -> str:
     """Coerce a stored ``search_mode`` to a valid GraphRAG search method.
 
     The per-KB ``search_mode`` field is shared across engines and defaults to
-    ``"hybrid"`` (a LlamaIndex/LightRAG term). Anything that isn't a GraphRAG
+    ``"hybrid"`` (a LightRAG term). Anything that isn't a GraphRAG
     method falls back to :data:`DEFAULT_MODE`.
     """
     candidate = (mode or "").strip().lower()

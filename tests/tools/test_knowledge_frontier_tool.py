@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """``knowledge_frontier`` — grounded read-only extension of an existing KB."""
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from deeptutor.agents._shared.tool_composition import (
     ToolMountFlags,
     compose_enabled_tools,
 )
+from deeptutor.services.search.web_service import WebServiceError
 from deeptutor.tools.builtin import (
     BUILTIN_TOOL_NAMES,
     KnowledgeFrontierTool,
@@ -34,13 +36,17 @@ class _EmptyRegistry:
         return []
 
 
-class FakeArxivSearchTool:
+class FakeArxiv:
     calls: list[dict[str, Any]] = []
     results: list[dict[str, Any]] = []
+    error: Exception | None = None
 
-    async def search_papers(self, **kwargs: Any) -> list[dict[str, Any]]:
-        FakeArxivSearchTool.calls.append(kwargs)
-        return list(FakeArxivSearchTool.results)
+
+async def _fake_search_papers(**kwargs: Any) -> list[dict[str, Any]]:
+    FakeArxiv.calls.append(kwargs)
+    if FakeArxiv.error:
+        raise FakeArxiv.error
+    return list(FakeArxiv.results)
 
 
 def _stub_runtime(
@@ -51,8 +57,9 @@ def _stub_runtime(
     reason_error: Exception | None = None,
     rag_sources: list[dict[str, Any]] | None = None,
 ) -> None:
-    FakeArxivSearchTool.calls = []
-    FakeArxivSearchTool.results = [_PAPER]
+    FakeArxiv.calls = []
+    FakeArxiv.results = [_PAPER]
+    FakeArxiv.error = None
 
     manifest = (
         SimpleNamespace(
@@ -67,7 +74,7 @@ def _stub_runtime(
         else None
     )
     monkeypatch.setattr(
-        "deeptutor.multi_user.knowledge_access.resolve_kb_manifest",
+        "deeptutor.access.knowledge.resolve_kb_manifest",
         lambda kb_name, **_kwargs: manifest,
         raising=False,
     )
@@ -87,7 +94,7 @@ def _stub_runtime(
 
     monkeypatch.setattr("deeptutor.tools.rag_tool.rag_search", fake_rag_search)
     monkeypatch.setattr(reason_module, "reason", fake_reason)
-    monkeypatch.setattr("deeptutor.tools.knowledge_frontier.ArxivSearchTool", FakeArxivSearchTool)
+    monkeypatch.setattr("deeptutor.tools.knowledge_frontier.search_papers", _fake_search_papers)
 
 
 class TestRegistration:
@@ -139,8 +146,8 @@ class TestExecute:
         assert result.metadata["queries"] == ["knowledge graphs", "causal tutoring"]
         assert result.sources[0]["type"] == "rag"
         assert result.sources[-1]["type"] == "paper"
-        assert FakeArxivSearchTool.calls[0]["max_results"] == 1
-        assert FakeArxivSearchTool.calls[0]["years_limit"] == 2
+        assert FakeArxiv.calls[0]["max_results"] == 1
+        assert FakeArxiv.calls[0]["years_limit"] == 2
 
     @pytest.mark.asyncio
     async def test_inaccessible_kb_is_an_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -154,7 +161,7 @@ class TestExecute:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         _stub_runtime(monkeypatch, reason_error=RuntimeError("LLM unavailable"))
-        FakeArxivSearchTool.results = []
+        FakeArxiv.results = []
 
         result = await KnowledgeFrontierTool().execute(kb_name="Course")
 
@@ -164,12 +171,41 @@ class TestExecute:
         assert result.metadata["queries"][0] == "attention basics"
 
     @pytest.mark.asyncio
-    async def test_a_partner_can_deny_the_tool(self) -> None:
-        tools = compose_enabled_tools(
-            registry=_EmptyRegistry(),
-            requested_tools=[],
-            optional_whitelist=[],
-            mount_flags=ToolMountFlags(has_kb=True),
-            builtin_whitelist={"rag"},
-        )
-        assert "rag" in tools and "knowledge_frontier" not in tools
+    async def test_failed_searches_are_not_reported_as_no_papers(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        _stub_runtime(monkeypatch)
+        FakeArxiv.error = WebServiceError("arxiv", "rate_limited")
+
+        result = await KnowledgeFrontierTool().execute(kb_name="Course")
+
+        assert result.metadata["status"] == "search_failed"
+        assert "No recent arXiv preprints" not in result.content
+        assert "does not show that no recent work exists" in result.content
+        assert "knowledge graphs: arxiv: rate_limited" in result.content
+
+
+@pytest.mark.asyncio
+async def test_builtin_whitelist_can_deny_the_tool() -> None:
+    tools = compose_enabled_tools(
+        registry=_EmptyRegistry(),
+        requested_tools=[],
+        optional_whitelist=[],
+        mount_flags=ToolMountFlags(has_kb=True),
+        builtin_whitelist={"rag"},
+    )
+    assert "rag" in tools and "knowledge_frontier" not in tools
+
+
+@pytest.mark.asyncio
+async def test_a_failed_search_is_no_summary_of_the_library(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _stub_runtime(monkeypatch)
+
+    async def failed(**_kwargs: Any) -> dict[str, Any]:
+        return {"answer": "Could not open /srv/app/data/kb", "error_type": "retrieval_error"}
+
+    monkeypatch.setattr("deeptutor.tools.rag_tool.rag_search", failed)
+    result = await KnowledgeFrontierTool().execute(kb_name="Course")
+    assert "/srv/" not in result.content and "/srv/" not in str(result.metadata)

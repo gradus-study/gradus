@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Single-query rewrite for retrieval.
 
 Rewrites a conversational or anaphoric user query into one self-contained,
@@ -72,6 +73,23 @@ def _clean_rewritten(raw: str) -> str:
     return ""
 
 
+async def _complete_on_granted_model(
+    query: str, *, system_prompt: str, model: str | None = None
+) -> str:
+    from deeptutor.services.llm import complete
+    from deeptutor.services.llm.config import scoped_llm_config
+    from deeptutor.services.model_selection.granted import granted_llm_scope
+
+    chosen = scoped_llm_config()
+    async with granted_llm_scope():
+        if scoped_llm_config() is not chosen:
+            # An ordinary account's own model is in effect; the model named in
+            # the rewrite settings belongs to the site and was not granted.
+            model = None
+        options = {"model": model} if model else {}
+        return await complete(query, system_prompt=system_prompt, **options)
+
+
 async def rewrite_query(
     query: str,
     *,
@@ -79,6 +97,8 @@ async def rewrite_query(
     complete_fn: Callable[..., Awaitable[str]] | None = None,
 ) -> RewriteOutcome:
     """Rewrite ``query`` per ``settings``; always fail open to the original."""
+    from deeptutor.services.model_selection.granted import LLMNotGranted
+
     original = query if isinstance(query, str) else ""
     started = time.monotonic()
     strategy = STRATEGY_STANDALONE
@@ -92,11 +112,7 @@ async def rewrite_query(
             return RewriteOutcome(original=original, rewritten=original, strategy=strategy)
         timeout = float(cfg.get("timeout_seconds") or 5.0)
         model = str(cfg.get("model") or "").strip() or None
-        complete = complete_fn
-        if complete is None:
-            from deeptutor.services.llm import complete as _default_complete
-
-            complete = _default_complete
+        complete = complete_fn or _complete_on_granted_model
         if model is not None:
             raw = await asyncio.wait_for(
                 complete(query, system_prompt=_SYSTEM_PROMPT, model=model),
@@ -108,6 +124,8 @@ async def rewrite_query(
                 timeout=timeout,
             )
         rewritten = _clean_rewritten(raw)
+    except LLMNotGranted:
+        return RewriteOutcome(original=original, rewritten=original, strategy=STRATEGY_OFF)
     except Exception as exc:
         logger.warning("Query rewrite failed (%s); using the original query", type(exc).__name__)
         return RewriteOutcome(

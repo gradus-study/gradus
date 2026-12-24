@@ -1,9 +1,9 @@
+# Modified by the Gradus project, 2026.
 """Shared, engine-pluggable document-parsing layer (the "bridge").
 
 Sits between input material and its consumers (question extraction, RAG
 indexing, future LightRAG): one canonical IR (:class:`ParsedDocument`), one
-content-addressed cache, a registry of pluggable engines (text-only, MinerU,
-Docling, markitdown). Parsing is upstream of and independent from retrieval.
+content-addressed cache, a registry of text-only and cache-only OCR engines. Parsing is upstream of and independent from retrieval.
 
 ``ParseService`` / ``get_parse_service`` are the public entry; they are imported
 lazily here to keep this package importable before the service module lands and

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -60,7 +61,7 @@ def write_entry(root, name="kb", model="a", **overrides):
     config = get_embedding_config(selection(model))
     entry = {
         "path": name,
-        "rag_provider": "llamaindex",
+        "rag_provider": "graphrag",
         "status": "ready",
         **binding.binding_fields(selection(model), config),
         **overrides,
@@ -428,7 +429,7 @@ async def test_service_isolates_concurrent_kbs_and_preserves_failed_rebuild(cata
             raise RuntimeError("provider failed")
 
     service = RAGService(kb_base_dir=str(tmp_path))
-    service._pipelines["llamaindex"] = Pipeline()
+    service._pipelines["graphrag"] = Pipeline()
     results = await asyncio.gather(service.search("query", "a"), service.search("query", "b"))
     assert [row["answer"] for row in results] == ["embed-a", "embed-b"]
     with pytest.raises(RuntimeError, match="provider failed"):
@@ -489,59 +490,6 @@ async def test_unidentified_legacy_graph_index_keeps_its_existing_runtime(
 
 
 @pytest.mark.asyncio
-async def test_real_llamaindex_create_search_append_and_rebuild_use_bound_model(
-    catalog, tmp_path, monkeypatch
-):
-    from llama_index.core import Document
-
-    from deeptutor.services.embedding import client as clients
-    from deeptutor.services.rag.pipelines.llamaindex.pipeline import LlamaIndexPipeline
-    from deeptutor.services.rag.pipelines.llamaindex.storage import clear_index_cache
-
-    calls = []
-
-    class Client:
-        def __init__(self, config):
-            self.config = config
-
-        async def embed(self, texts, **kwargs):
-            calls.append((self.config.model, self.config.api_key, kwargs.get("input_type")))
-            if callback := kwargs.get("progress_callback"):
-                callback(1, 1)
-            return [[1.0] + [0.0] * (self.config.dim - 1) for _ in texts]
-
-    class Loader:
-        async def load(self, files, **kwargs):
-            await asyncio.sleep(0)
-            return [Document(text=f"Useful study material from {path}") for path in files]
-
-    monkeypatch.setattr(clients, "EmbeddingClient", Client)
-    clients.reset_embedding_client()
-    clear_index_cache()
-
-    write_entry(tmp_path)
-    service = RAGService(kb_base_dir=str(tmp_path))
-    service._pipelines["llamaindex"] = LlamaIndexPipeline(str(tmp_path), document_loader=Loader())
-    assert await service.initialize("kb", ["first"])
-    original = read_entry(tmp_path)["embedding_signature"]
-    catalog["services"]["embedding"]["active_model_id"] = "b"
-    catalog["services"]["embedding"]["profiles"][0]["api_key"] = "new-key"
-    calls.clear()
-    result = await service.search("study", "kb")
-    assert result.get("error_type") is None
-    assert result["sources"]
-    assert await service.add_documents("kb", ["second"])
-    assert calls and all(model == "embed-a" and key == "new-key" for model, key, _ in calls)
-    assert read_entry(tmp_path)["embedding_signature"] == original
-    assert await service.initialize("kb", ["first", "second"], embedding_selection=selection("b"))
-    assert read_entry(tmp_path)["embedding_selection"] == selection("b")
-    assert len(list((tmp_path / "kb").glob("version-*"))) == 3
-    assert (await service.search("study", "kb"))["sources"]
-    clients.reset_embedding_client()
-    clear_index_cache()
-
-
-@pytest.mark.asyncio
 async def test_reindex_admits_explicit_model_without_changing_old_binding(
     catalog, tmp_path, monkeypatch
 ):
@@ -550,6 +498,7 @@ async def test_reindex_admits_explicit_model_without_changing_old_binding(
     from deeptutor.api.routers import knowledge
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
+    monkeypatch.setattr(knowledge, "_assert_provider_ready", lambda *_: None)
     write_entry(tmp_path)
     (tmp_path / "kb" / "raw" / "note.txt").write_text("study material")
     monkeypatch.setattr(knowledge, "kb_manager", KnowledgeBaseManager(str(tmp_path)))
@@ -573,6 +522,7 @@ async def test_empty_kb_can_replace_deleted_model_without_starting_indexing(
     from deeptutor.api.routers import knowledge
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
+    monkeypatch.setattr(knowledge, "_assert_provider_ready", lambda *_: None)
     write_entry(tmp_path)
     catalog["services"]["embedding"]["profiles"][0]["models"].pop(0)
     catalog["services"]["embedding"]["active_model_id"] = "b"
@@ -591,12 +541,12 @@ async def test_old_full_config_updates_preserve_binding(catalog, tmp_path, monke
     from fastapi import HTTPException
 
     from deeptutor.api.routers import knowledge
-    from deeptutor.services import config
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
     from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
 
     write_entry(tmp_path)
     service = KnowledgeBaseConfigService(tmp_path / "kb_config.json")
-    monkeypatch.setattr(config, "get_kb_config_service", lambda: service)
+    monkeypatch.setattr(knowledge, "kb_manager", KnowledgeBaseManager(str(tmp_path)))
     payload = {**service.get_kb_config("kb"), "search_mode": "local"}
     assert (await knowledge.update_kb_config("kb", payload))["status"] == "success"
     assert read_entry(tmp_path)["embedding_selection"] == selection("a")
@@ -648,9 +598,10 @@ def test_create_binds_selected_or_default_model_and_preserves_global_default(
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
     monkeypatch.setattr(knowledge, "kb_manager", KnowledgeBaseManager(str(tmp_path)))
+    monkeypatch.setattr(knowledge, "_assert_provider_ready", lambda _provider: None)
     app = FastAPI()
     app.include_router(knowledge.router, prefix="/api")
-    data = {"name": "new", "rag_provider": "llamaindex"}
+    data = {"name": "new", "rag_provider": "graphrag"}
     if explicit:
         data["embedding_model"] = json.dumps(selection("b"))
     with TestClient(app) as client:

@@ -1,7 +1,8 @@
+# Modified by the Gradus project, 2026.
 """Pre-configured RAG pipelines.
 
-DeepTutor currently ships with a single built-in provider (`llamaindex`).
-Additional providers can still be registered dynamically via the factory layer.
+The factory selects among built-in local and connected providers, with
+`cheap_first` as the default.
 """
 
 __all__: list[str] = []

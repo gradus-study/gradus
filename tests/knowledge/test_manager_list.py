@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for KnowledgeBaseManager.list_knowledge_bases() orphan pruning.
 
 When a KB entry remains in ``kb_config.json`` but its on-disk directory has
@@ -14,6 +15,36 @@ from pathlib import Path
 import shutil
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
+from tests.rag_fixtures import seed_ready_cheap_first_version
+
+
+def test_metadata_preserves_listing_discovery_without_writing(tmp_path):
+    manager = KnowledgeBaseManager(base_dir=tmp_path)
+    _seed_kb(manager, "registered")
+    manager.config["knowledge_bases"].update({
+        "missing": {"path": "missing"},
+        "initializing": {"updated_at": datetime.now().isoformat()},
+        "connected": {"type": "obsidian", "external_path": "/unused-fixture"},
+    })
+    manager._save_config()
+    seed_ready_cheap_first_version(tmp_path / "discovered")
+    # Probing the ready FTS index opens SQLite, which may add its own -shm/-wal
+    # sidecars; the check is that discovery writes no KB files of its own.
+    def snapshot():
+        return {
+            p: p.read_bytes()
+            for p in tmp_path.rglob("*")
+            if p.is_file() and not p.name.endswith(("-shm", "-wal"))
+        }
+
+    before = snapshot()
+
+    candidates = KnowledgeBaseManager.metadata_candidates(tmp_path)
+
+    assert snapshot() == before
+    assert set(candidates) == set(manager.list_knowledge_bases())
+    assert {"registered", "discovered", "initializing"} <= candidates.keys()
+    assert "missing" not in candidates
 
 
 def _seed_kb(manager: KnowledgeBaseManager, name: str) -> Path:
@@ -82,21 +113,6 @@ def test_list_keeps_recent_entry_with_missing_dir(tmp_path: Path) -> None:
 
     assert manager.list_knowledge_bases() == ["in-flight"]
     assert "in-flight" in _read_config(manager.config_file).get("knowledge_bases", {})
-
-
-def test_auto_register_legacy_storage_marks_needs_reindex(tmp_path: Path) -> None:
-    kb_dir = tmp_path / "legacy"
-    (kb_dir / "raw").mkdir(parents=True)
-    legacy_storage = kb_dir / "rag_storage"
-    legacy_storage.mkdir()
-    (legacy_storage / "old.json").write_text("{}", encoding="utf-8")
-
-    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-
-    assert manager.list_knowledge_bases() == ["legacy"]
-    entry = _read_config(manager.config_file)["knowledge_bases"]["legacy"]
-    assert entry["status"] == "needs_reindex"
-    assert entry["needs_reindex"] is True
 
 
 def test_repeated_catalog_reads_reuse_probes_and_return_independent_results(tmp_path, monkeypatch):

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Content-addressed parse cache + canonical IR loader.
 
 The cache is keyed by ``(source_hash, parser_signature)`` and shared across all
@@ -63,6 +64,56 @@ def lookup(cache_root: Path, source_hash: str, sig_hash: str) -> Optional[Path]:
     """Return a ready cache dir for the key, or ``None`` on miss."""
     target = signature_dir(cache_root, source_hash, sig_hash)
     return target if is_ready(target) else None
+
+
+def lookup_with_fallback(
+    cache_root: Path, source_hash: str, sig_hash: str, engine: str
+) -> Optional[Path]:
+    """Exact signature hit, else the newest ready entry of the same engine.
+
+    The fallback looks at the other signature dirs under the same source hash
+    whose ready manifest records ``engine``; the newest ``created_at`` wins
+    (tie: directory name). A WARNING names the requested and the used
+    signature. The used signature is the returned directory's name. Nothing is
+    ever modified here. Manifests without an ``engine`` field are skipped by the
+    fallback.
+    """
+    exact = lookup(cache_root, source_hash, sig_hash)
+    if exact is not None:
+        return exact
+    parent = signature_dir(cache_root, source_hash, sig_hash).parent
+    best: Optional[tuple[str, str, Path]] = None
+    try:
+        children = sorted(parent.iterdir()) if parent.is_dir() else []
+    except OSError:
+        return None
+    for child in children:
+        if child.name == sig_hash or child.name.startswith(".") or not child.is_dir():
+            continue
+        try:
+            manifest = json.loads((child / MANIFEST_FILENAME).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (
+            not isinstance(manifest, dict)
+            or not manifest.get("created_at")
+            or manifest.get("engine") != engine
+        ):
+            continue
+        key = (str(manifest["created_at"]), child.name, child)
+        if best is None or key[:2] > best[:2]:
+            best = key
+    if best is None:
+        return None
+    logger.warning(
+        "No %s parse cache at signature %s for source %s; using the newest existing "
+        "entry at signature %s",
+        engine,
+        sig_hash,
+        source_hash,
+        best[1],
+    )
+    return best[2]
 
 
 def reserve(cache_root: Path, source_hash: str, sig_hash: str) -> Path:
@@ -195,6 +246,7 @@ __all__ = [
     "signature_dir",
     "is_ready",
     "lookup",
+    "lookup_with_fallback",
     "reserve",
     "write_manifest",
     "cleanup_failed",

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Per-knowledge-base embedding references and compatible legacy migration.
 
 Persist catalog IDs and index identity only. Credentials are always resolved
@@ -15,7 +16,7 @@ if TYPE_CHECKING:
 
 from .embedding_signature import signature_from_config
 
-EMBEDDING_PROVIDERS = {"llamaindex", "graphrag", "lightrag"}
+EMBEDDING_PROVIDERS = {"graphrag", "lightrag"}
 
 
 def get_embedding_config(selection=None, *, catalog=None):
@@ -30,7 +31,7 @@ def uses_bound_embedding(entry: dict) -> bool:
 
     return (
         not is_connected_kb(entry)
-        and entry.get("rag_provider", "llamaindex") in EMBEDDING_PROVIDERS
+        and entry.get("rag_provider", "cheap_first") in EMBEDDING_PROVIDERS
     )
 
 

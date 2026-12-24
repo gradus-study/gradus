@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """You.com web search provider."""
 
 from __future__ import annotations
@@ -8,7 +9,9 @@ from urllib.parse import urlsplit
 
 import requests
 
-from ..base import BaseSearchProvider
+from deeptutor.gradus_version import USER_AGENT
+
+from ..base import BaseSearchProvider, ProviderHTTPError
 from ..types import Citation, SearchResult, WebSearchResponse
 from . import register_provider
 
@@ -36,7 +39,7 @@ class YouComProvider(BaseSearchProvider):
         params = {"query": query, "count": count}
         headers = {
             "Accept": "application/json",
-            "User-Agent": "deeptutor youdotcom-integration/hkuds-deeptutor",
+            "User-Agent": USER_AGENT,
         }
         if self.api_key:
             headers["X-API-Key"] = self.api_key
@@ -47,7 +50,9 @@ class YouComProvider(BaseSearchProvider):
 
         response = requests.get(f"{root}/search", timeout=timeout, **request_kwargs)
         if response.status_code != 200:
-            raise Exception(f"You.com API error: {response.status_code} - {response.text}")
+            raise ProviderHTTPError(
+                f"You.com API error: {response.status_code} - {response.text}", response.status_code
+            )
         payload = response.json()
         results = payload.get("results")
         rows = results.get("web") if isinstance(results, dict) else None

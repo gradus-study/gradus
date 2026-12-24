@@ -1,11 +1,8 @@
+# Modified by the Gradus project, 2026.
 """RAG pipeline factory.
 
-Selects a KB's index/retrieve engine by provider name. Three pipelines ship
-today:
+Selects a KB's index/retrieve engine by provider name. Available pipelines:
 
-* ``llamaindex`` (default) — local vector retrieval with hybrid BM25 fusion.
-* ``pageindex``           — PageIndex Cloud (deployment credential + MCP tools).
-* ``pageindex-oss``       — local PageIndex library using the active chat LLM.
 * ``graphrag``            — local knowledge-graph retrieval (microsoft/graphrag);
                             optional dependency, ``pip install 'deeptutor[graphrag]'``.
 * ``lightrag``            — graph + vector retrieval (HKUDS/LightRAG, multimodal
@@ -24,6 +21,10 @@ today:
 * ``kiwix``               — retrieval from one ZIM already served by
                             kiwix-serve. Only matched articles are fetched;
                             no local archive or index copy is made.
+* ``tm_fts``              — local page-located SQLite FTS5 retrieval. Uses no
+                            embedding, vector store, LLM, or external service.
+* ``cheap_first``         — rewritten FTS + optional bge-m3 recall and
+                            bge-reranker ranking; FTS-only without dense artifacts.
 
 A KB is bound to one provider at creation time; later adds and retrieval always
 go through that same pipeline (enforced upstream in the knowledge router).
@@ -34,29 +35,32 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-DEFAULT_PROVIDER = "llamaindex"
-PAGEINDEX_PROVIDER = "pageindex"
-PAGEINDEX_OSS_PROVIDER = "pageindex-oss"
+DEFAULT_PROVIDER = "cheap_first"
 GRAPHRAG_PROVIDER = "graphrag"
 LIGHTRAG_PROVIDER = "lightrag"
 LIGHTRAG_SERVER_PROVIDER = "lightrag-server"
 IMA_PROVIDER = "ima"
 WEKNORA_PROVIDER = "weknora"
 KIWIX_PROVIDER = "kiwix"
+TM_FTS_PROVIDER = "tm_fts"
+CHEAP_FIRST_PROVIDER = "cheap_first"
+
+# Provider a newly created user KB gets when the caller names none.
+NEW_KB_DEFAULT_PROVIDER = CHEAP_FIRST_PROVIDER
 
 # Providers the factory can instantiate. Unknown / legacy strings fall back to
 # the default with a re-index hint upstream.
 KNOWN_PROVIDERS = frozenset(
     {
         DEFAULT_PROVIDER,
-        PAGEINDEX_PROVIDER,
-        PAGEINDEX_OSS_PROVIDER,
         GRAPHRAG_PROVIDER,
         LIGHTRAG_PROVIDER,
         LIGHTRAG_SERVER_PROVIDER,
         IMA_PROVIDER,
         WEKNORA_PROVIDER,
         KIWIX_PROVIDER,
+        TM_FTS_PROVIDER,
+        CHEAP_FIRST_PROVIDER,
     }
 )
 
@@ -77,13 +81,10 @@ def normalize_provider_name(name: Optional[str] = None) -> str:
 def provider_uses_embedding_versions(provider: Optional[str]) -> bool:
     """Whether this provider's index versions are keyed by embedding signature.
 
-    Today only the LlamaIndex pipeline uses DeepTutor's active embedding
-    signature to select/read index versions. PageIndex, GraphRAG and LightRAG
-    write synthetic provider signatures (``pageindex``/``graphrag``/``lightrag``)
-    and should not be marked stale merely because the active embedding profile
-    changed.
+    Surviving providers own their index identity and do not select versions
+    using the globally active embedding profile.
     """
-    return normalize_provider_name(provider) == DEFAULT_PROVIDER
+    return False
 
 
 def version_matches_provider(entry: dict[str, Any], provider: Optional[str]) -> bool:
@@ -92,16 +93,11 @@ def version_matches_provider(entry: dict[str, Any], provider: Optional[str]) -> 
     entry_provider = str(entry.get("provider") or "").strip().lower()
     signature = str(entry.get("signature") or "").strip().lower()
 
-    if resolved == DEFAULT_PROVIDER:
-        return entry_provider in {"", DEFAULT_PROVIDER} and signature not in {
-            PAGEINDEX_PROVIDER,
-            PAGEINDEX_OSS_PROVIDER,
-            GRAPHRAG_PROVIDER,
-            LIGHTRAG_PROVIDER,
-            LIGHTRAG_SERVER_PROVIDER,
-            IMA_PROVIDER,
-            WEKNORA_PROVIDER,
-            KIWIX_PROVIDER,
+    if resolved == CHEAP_FIRST_PROVIDER:
+        # cheap_first is a query layer over the same physical tm_fts index.
+        return entry_provider in {CHEAP_FIRST_PROVIDER, TM_FTS_PROVIDER} or signature in {
+            CHEAP_FIRST_PROVIDER,
+            TM_FTS_PROVIDER,
         }
 
     return entry_provider == resolved or signature == resolved
@@ -134,13 +130,6 @@ def provider_failure_summary(
 
 
 def _build_pipeline(provider: str, kb_base_dir: Optional[str], **kwargs: Any):
-    if provider in {PAGEINDEX_PROVIDER, PAGEINDEX_OSS_PROVIDER}:
-        from .pipelines.pageindex.pipeline import PageIndexPipeline
-
-        if kb_base_dir is not None:
-            kwargs.setdefault("kb_base_dir", kb_base_dir)
-        return PageIndexPipeline(provider=provider, **kwargs)
-
     if provider == GRAPHRAG_PROVIDER:
         from .pipelines.graphrag.pipeline import GraphRagPipeline
 
@@ -183,11 +172,21 @@ def _build_pipeline(provider: str, kb_base_dir: Optional[str], **kwargs: Any):
             kwargs.setdefault("kb_base_dir", kb_base_dir)
         return KiwixPipeline(**kwargs)
 
-    from .pipelines.llamaindex.pipeline import LlamaIndexPipeline
+    if provider == TM_FTS_PROVIDER:
+        from .pipelines.tm_fts.pipeline import TmFtsPipeline
 
-    if kb_base_dir is not None:
-        kwargs.setdefault("kb_base_dir", kb_base_dir)
-    return LlamaIndexPipeline(**kwargs)
+        if kb_base_dir is not None:
+            kwargs.setdefault("kb_base_dir", kb_base_dir)
+        return TmFtsPipeline(**kwargs)
+
+    if provider == CHEAP_FIRST_PROVIDER:
+        from .pipelines.cheap_first.pipeline import CheapFirstPipeline
+
+        if kb_base_dir is not None:
+            kwargs.setdefault("kb_base_dir", kb_base_dir)
+        return CheapFirstPipeline(**kwargs)
+
+    raise ValueError(f"Unknown RAG provider: {provider}")
 
 
 def get_pipeline(
@@ -211,22 +210,6 @@ def get_pipeline(
 
 def list_pipelines() -> List[Dict[str, Any]]:
     """Describe the available pipelines for the UI provider picker."""
-    try:
-        from .pipelines.pageindex.config import is_pageindex_configured
-
-        pageindex_ready = is_pageindex_configured()
-    except Exception:
-        pageindex_ready = False
-
-    try:
-        from .pipelines.pageindex.client import resolve_oss_sdk_config
-
-        resolve_oss_sdk_config()
-        pageindex_oss_ready, pageindex_oss_reason = True, ""
-    except Exception as exc:
-        pageindex_oss_ready = False
-        pageindex_oss_reason = str(exc)
-
     try:
         from .pipelines.ima.config import is_ima_configured
 
@@ -264,29 +247,10 @@ def list_pipelines() -> List[Dict[str, Any]]:
         lightrag_server_modes, lightrag_server_default_mode = [], ""
         lightrag_server_defaults_ready = False
 
+    # KB FTS-only retrieval needs no remote model credential.
+    cheap_first_ready = True
+
     return [
-        {
-            "id": DEFAULT_PROVIDER,
-            "name": "LlamaIndex",
-            "description": "Local vector retrieval with hybrid BM25/vector fusion. Works out of the box.",
-            "configured": True,
-            "requires_api_key": False,
-        },
-        {
-            "id": PAGEINDEX_PROVIDER,
-            "name": "PageIndex Cloud",
-            "description": "Hosted, vectorless engine: the chat agent reads documents through PageIndex SDK tools. Requires an API key; PDF, Office, text and Markdown formats.",
-            "configured": pageindex_ready,
-            "requires_api_key": True,
-        },
-        {
-            "id": PAGEINDEX_OSS_PROVIDER,
-            "name": "PageIndex OSS",
-            "description": "Local, chunkless and vectorless document indexing. Uses the active LLM and accepts PDF files.",
-            "configured": pageindex_oss_ready,
-            "requires_api_key": False,
-            "readiness_reason": pageindex_oss_reason,
-        },
         {
             "id": GRAPHRAG_PROVIDER,
             "name": "GraphRAG",
@@ -345,18 +309,38 @@ def list_pipelines() -> List[Dict[str, Any]]:
             "configured": True,
             "requires_api_key": True,
         },
+        {
+            "id": TM_FTS_PROVIDER,
+            "name": "全文检索（TM FTS）",
+            "description": (
+                "本地 SQLite FTS5 全文检索，不需要 embedding。"
+                "PDF 使用真实物理页码；Markdown、DOCX、TXT 使用节标题定位。"
+            ),
+            "configured": True,
+            "requires_api_key": False,
+        },
+        {
+            "id": CHEAP_FIRST_PROVIDER,
+            "name": "全文检索（Cheap First）",
+            "description": (
+                "本地 FTS5 + 可选 bge-m3 混合召回与 bge-reranker 精排；"
+                "不可用时保留 FTS 排序并标记降级。"
+            ),
+            "configured": cheap_first_ready,
+            "requires_api_key": False,
+        },
     ]
 
 
 __all__ = [
     "DEFAULT_PROVIDER",
-    "PAGEINDEX_PROVIDER",
-    "PAGEINDEX_OSS_PROVIDER",
     "GRAPHRAG_PROVIDER",
     "LIGHTRAG_PROVIDER",
     "LIGHTRAG_SERVER_PROVIDER",
     "IMA_PROVIDER",
     "WEKNORA_PROVIDER",
+    "TM_FTS_PROVIDER",
+    "CHEAP_FIRST_PROVIDER",
     "KNOWN_PROVIDERS",
     "get_pipeline",
     "has_ready_provider_index",
