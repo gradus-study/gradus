@@ -1,0 +1,1198 @@
+# SearXNG's default settings.yml (https://github.com/searxng/searxng), changed for Gradus in 2026.
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The secret is injected from the container environment
+# through SEARXNG_SECRET; no secret value belongs in this file or the image.
+general:
+  # Debug mode, only for development. Is overwritten by ${SEARXNG_DEBUG}
+  debug: false
+  # displayed name
+  instance_name: "SearXNG"
+  # For example: https://example.com/privacy
+  privacypolicy_url: false
+  # use true to use your own donation page written in searx/info/en/donate.md
+  # use false to disable the donation link
+  donation_url: false
+  # mailto:contact@example.com
+  contact_url: false
+  # record stats
+  enable_metrics: true
+  # expose stats in open metrics format at /metrics
+  # leave empty to disable (no password set)
+  # open_metrics: <password>
+  open_metrics: ''
+
+brand:
+  docs_url: https://docs.searxng.org/
+  public_instances: https://searx.space
+  wiki_url: https://github.com/searxng/searxng/wiki
+  issue_url: https://github.com/searxng/searxng/issues
+  # custom:
+  #   # Custom entries in the footer: [title]: [link]
+  #   links:
+  #     Uptime: https://uptime.searxng.org/history/darmarit-org
+  #     About: "https://searxng.org"
+  # pwa_colors:
+  #   # Custom settings for PWA icon an colors used in manifest.json
+  #   # Default colors are:
+  #    theme_color_light: "#3050ff"
+  #    background_color_light: "fff"
+  #    theme_color_dark: "#58f"
+  #    background_color_dark: "#222428"
+  #    theme_color_black: "#3050ff"
+  #    background_color_black: "#000"
+
+search:
+  # Filter results. 0: None, 1: Moderate, 2: Strict
+  safe_search: 0
+  # Existing autocomplete backends: "360search", "baidu", "bing", "brave", "dbpedia", "duckduckgo", "google",
+  # "yandex", "mwmbl", "naver", "seznam", "sogou", "startpage", "swisscows", "quark", "qwant", "wikipedia" -
+  # leave blank to turn it off by default.
+  autocomplete: ""
+  # minimun characters to type before autocompleter starts
+  autocomplete_min: 4
+  # backend for the favicon near URL in search results.
+  # Available resolvers: "allesedv", "duckduckgo", "google", "yandex" - leave blank to turn it off by default.
+  favicon_resolver: ""
+  # Default search language - leave blank to detect from browser information or
+  # use codes from 'languages.py'
+  default_lang: "auto"
+  # max_page: 0  # if engine supports paging, 0 means unlimited numbers of pages
+  # Available languages
+  # languages:
+  #   - all
+  #   - en
+  #   - en-US
+  #   - de
+  #   - it-IT
+  #   - fr
+  #   - fr-BE
+  # ban time in seconds after engine errors
+  ban_time_on_fail: 5
+  # max ban time in seconds after engine errors
+  max_ban_time_on_fail: 120
+  suspended_times:
+    # Engine suspension time after error (in seconds; set to 0 to disable)
+    # For error "Access denied" and "HTTP error [402, 403]"
+    SearxEngineAccessDenied: 180
+    # For error "CAPTCHA"
+    SearxEngineCaptcha: 3600
+    # For error "Too many request" and "HTTP error 429"
+    SearxEngineTooManyRequests: 180
+    # Cloudflare CAPTCHA
+    cf_SearxEngineCaptcha: 1296000
+    cf_SearxEngineAccessDenied: 86400
+    # ReCAPTCHA
+    recaptcha_SearxEngineCaptcha: 604800
+
+  # remove format to deny access, use lower case.
+  # formats: [html, csv, json, rss]
+  formats:
+    - html
+    - json
+  request_timeout: 10
+server:
+  # Is overwritten by ${SEARXNG_PORT} and ${SEARXNG_BIND_ADDRESS}
+  port: 8888
+  bind_address: "127.0.0.1"
+  # public URL of the instance, to ensure correct inbound links. Is overwritten
+  # by ${SEARXNG_BASE_URL}.
+  base_url: false  # "http://example.com/location"
+  # rate limit the number of request on the instance, block some bots.
+  # Is overwritten by ${SEARXNG_LIMITER}
+  limiter: false
+  # enable features designed only for public instances.
+  # Is overwritten by ${SEARXNG_PUBLIC_INSTANCE}
+  public_instance: false
+
+  # If your instance owns a /etc/searxng/settings.yml file, then set the following
+  # values there.
+
+  secret_key: ""  # Overridden at runtime by SEARXNG_SECRET.
+  # Proxy image results through SearXNG. Is overwritten by ${SEARXNG_IMAGE_PROXY}
+  image_proxy: false
+  # 1.0 and 1.1 are supported
+  http_protocol_version: "1.0"
+  # POST queries are "more secure!" but are also the source of hard-to-locate
+  # annoyances, which is why GET may be better for end users and their browsers.
+  # see https://github.com/searxng/searxng/pull/3619
+  # Is overwritten by ${SEARXNG_METHOD}
+  method: "GET"
+  default_http_headers:
+    X-Content-Type-Options: nosniff
+    X-Download-Options: noopen
+    X-Robots-Tag: noindex, nofollow
+    Referrer-Policy: no-referrer
+
+valkey:
+  # URL to connect valkey database. Is overwritten by ${SEARXNG_VALKEY_URL}.
+  # https://docs.searxng.org/admin/settings/settings_valkey.html#settings-valkey
+  # url: valkey://localhost:6379/0
+  url: false
+
+ui:
+  # Custom static path - leave it blank if you didn't change
+  static_path: ""
+  # Custom templates path - leave it blank if you didn't change
+  templates_path: ""
+  # query_in_title: When true, the result page's titles contains the query
+  # it decreases the privacy, since the browser can records the page titles.
+  query_in_title: false
+  # ui theme
+  default_theme: simple
+  # center the results ?
+  center_alignment: false
+  # URL prefix of the internet archive, don't forget trailing slash (if needed).
+  # cache_url: "https://webcache.googleusercontent.com/search?q=cache:"
+  # Default interface locale - leave blank to detect from browser information or
+  # use codes from the 'locales' config section
+  default_locale: ""
+  # Open result links in a new tab by default
+  # results_on_new_tab: false
+  theme_args:
+    # style of simple theme: auto, light, dark, black
+    simple_style: auto
+  # Perform search immediately if a category selected.
+  # Disable to select multiple categories at once and start the search manually.
+  search_on_category_select: true
+  # Hotkeys: default or vim
+  hotkeys: default
+  # URL formatting: pretty, full or host
+  url_formatting: pretty
+
+# Lock arbitrary settings on the preferences page.
+#
+# preferences:
+#   lock:
+#     - categories
+#     - language
+#     - autocomplete
+#     - favicon
+#     - safesearch
+#     - method
+#     - doi_resolver
+#     - locale
+#     - theme
+#     - results_on_new_tab
+#     - search_on_category_select
+#     - method
+#     - image_proxy
+#     - query_in_title
+
+# communication with search engines
+#
+outgoing:
+  # default timeout in seconds, can be override by engine
+  # A category waits for its slowest engine, so slow engines set a lower timeout of their own.
+  request_timeout: 10.0
+  # the maximum timeout in seconds
+  max_request_timeout: 20.0
+  # suffix of searxng_useragent, could contain information like an email address
+  # to the administrator
+  useragent_suffix: ""
+  # The maximum number of concurrent connections that may be established.
+  pool_connections: 100
+  # Allow the connection pool to maintain keep-alive connections below this
+  # point.
+  pool_maxsize: 20
+  # See https://www.python-httpx.org/http2/
+  enable_http2: true
+  # uncomment below section if you want to use a custom server certificate
+  # see https://www.python-httpx.org/advanced/#changing-the-verification-defaults
+  # and https://www.python-httpx.org/compatibility/#ssl-configuration
+  #  verify: ~/.mitmproxy/mitmproxy-ca-cert.cer
+  #
+  # uncomment below section if you want to use a proxyq see: SOCKS proxies
+  #   https://2.python-requests.org/en/latest/user/advanced/#proxies
+  # are also supported: see
+  #   https://2.python-requests.org/en/latest/user/advanced/#socks
+  #
+  #  proxies:
+  #    all://:
+  #      - http://proxy1:8080
+  #      - http://proxy2:8080
+  #
+  #  using_tor_proxy: true
+  #
+  # Extra seconds to add in order to account for the time taken by the proxy
+  #
+  #  extra_proxy_timeout: 10
+  #
+  # uncomment below section only if you have more than one network interface
+  # which can be the source of outgoing search requests
+  #
+  #  source_ips:
+  #    - 1.1.1.1
+  #    - 1.1.1.2
+  #    - fe80::/126
+
+
+# Plugin configuration, for more details see
+#   https://docs.searxng.org/admin/settings/settings_plugins.html
+#
+plugins:
+
+  searx.plugins.calculator.SXNGPlugin:
+    active: true
+
+  searx.plugins.infinite_scroll.SXNGPlugin:
+    active: false
+
+  searx.plugins.hash_plugin.SXNGPlugin:
+    active: true
+
+  searx.plugins.self_info.SXNGPlugin:
+    active: true
+
+  searx.plugins.unit_converter.SXNGPlugin:
+    active: true
+
+  searx.plugins.ahmia_filter.SXNGPlugin:
+    active: true
+
+  searx.plugins.hostnames.SXNGPlugin:
+    active: true
+
+  searx.plugins.time_zone.SXNGPlugin:
+    active: true
+
+  searx.plugins.oa_doi_rewrite.SXNGPlugin:
+    active: false
+
+  searx.plugins.tor_check.SXNGPlugin:
+    active: false
+
+  searx.plugins.tracker_url_remover.SXNGPlugin:
+    active: true
+
+
+# Configuration of the "Hostnames plugin":
+#
+# hostnames:
+#   replace:
+#     '(.*\.)?youtube\.com$': 'yt.example.com'
+#     '(.*\.)?youtu\.be$': 'yt.example.com'
+#     '(.*\.)?reddit\.com$': 'teddit.example.com'
+#     '(.*\.)?redd\.it$': 'teddit.example.com'
+#     '(www\.)?twitter\.com$': 'nitter.example.com'
+#   remove:
+#     - '(.*\.)?facebook.com$'
+#   low_priority:
+#     - '(.*\.)?google(\..*)?$'
+#   high_priority:
+#     - '(.*\.)?wikipedia.org$'
+#
+# Alternatively you can use external files for configuring the "Hostnames plugin":
+#
+# hostnames:
+#  replace: 'rewrite-hosts.yml'
+#
+# Content of 'rewrite-hosts.yml' (place the file in the same directory as 'settings.yml'):
+# '(.*\.)?youtube\.com$': 'yt.example.com'
+# '(.*\.)?youtu\.be$': 'yt.example.com'
+#
+
+
+# 【质量过滤】hostnames 插件（上方 plugins 已 active）。
+# low_priority 只做降权不删除，避免一刀切误伤；high_priority 抬权威站点。
+# 目标：压低内容农场/SEO 站，抬升一手资料。
+hostnames:
+  low_priority:
+    - '(.*\.)?csdn\.net$'
+    - '(.*\.)?jianshu\.com$'
+    - '(.*\.)?51cto\.com$'
+    - '(.*\.)?blog\.51cto\.com$'
+  high_priority:
+    - '(.*\.)?github\.com$'
+    - '(.*\.)?stackoverflow\.com$'
+    - '(.*\.)?stackexchange\.com$'
+    - '(.*\.)?developer\.mozilla\.org$'
+    - '(.*\.)?arxiv\.org$'
+    - '(.*\.)?pubmed\.ncbi\.nlm\.nih\.gov$'
+    - '(.*\.)?europepmc\.org$'
+    - '(.*\.)?ieeexplore\.ieee\.org$'
+    - '(.*\.)?wiki\.archlinux\.org$'
+    - '(.*\.)?wiki\.nixos\.org$'
+
+categories_as_tabs:
+  general:
+  images:
+  videos:
+  news:
+  map:
+  music:
+  it:
+  science:
+  files:
+  books:
+  apps:
+  movies:
+  weather:
+  dictionaries:
+  lyrics:
+  software wikis:
+  packages:
+  icons:
+  pixiv:
+  social media:
+
+engines:
+  - name: bilibili
+    engine: bilibili
+    categories: [music, videos]
+    shortcut: bil
+
+  - name: github
+    engine: github
+      #categories: [general, it]
+    shortcut: gh
+
+  - name: imdb
+    engine: imdb
+    shortcut: imdb
+    categories: [movies]
+    timeout: 6.0
+
+  - name: pixabay images
+    engine: pixabay
+    pixabay_type: images
+    shortcut: pixi
+    categories: [images]
+    disabled: true             # Enable only with a runtime-injected PIXABAY_API_KEY.
+
+  - name: pixabay videos
+    engine: pixabay
+    pixabay_type: videos
+    categories: [videos]
+    shortcut: pixv
+    disabled: true             # Enable only with a runtime-injected PIXABAY_API_KEY.
+
+  - name: pixiv
+    shortcut: pv
+    engine: pixiv
+    #disabled: true
+    #inactive: true
+    timeout: 3.0
+    remove_ai_images: true
+    categories: [pixiv, images]
+    pixiv_image_proxies:
+      - https://i.pixiv.cat
+    extra:
+      headers:
+        'searxng': 'true'
+
+
+  - name: tmdb
+    engine: xpath
+    paging: true
+    search_url: https://www.themoviedb.org/search?page={pageno}&query={query}
+    results_xpath: //div[contains(@class,"movie") or contains(@class,"tv")]//div[contains(@class,"card")]
+    url_xpath: .//div[contains(@class,"poster")]/a/@href
+    thumbnail_xpath: .//img/@src
+    title_xpath: .//div[contains(@class,"title")]//h2
+    content_xpath: .//div[contains(@class,"overview")]
+    shortcut: tm
+    categories: [movies]
+
+  - name: unsplash
+    engine: unsplash
+    shortcut: us
+
+  - name: arch linux wiki
+    engine: archlinux
+    shortcut: arch
+
+  - name: acfun
+    engine: acfun
+    shortcut: acf
+    categories: [videos, music]
+    #disable: true
+
+  - name: sogou wechat
+    engine: sogou_wechat
+    shortcut: sogouw
+    categories: ["general","news"]
+    disabled: true
+
+  - name: google
+    engine: google
+    categories: ["general"]
+    shortcut: go
+
+  - name: google images
+    engine: google_images
+    shortcut: goi
+
+  - name: google news
+    engine: google_news
+    shortcut: gon
+
+  - name: google videos
+    engine: google_videos
+    shortcut: gov
+
+  - name: google scholar
+    engine: google_scholar
+    shortcut: gos
+
+  - name: niconico
+    engine: niconico
+    shortcut: nico
+
+  - name: openalex
+    engine: openalex
+    shortcut: oa
+    timeout: 5.0
+
+  - name: openstreetmap
+    engine: openstreetmap
+    categories: [map]
+    shortcut: osm
+
+  - name: openmeteo
+    engine: open_meteo
+    shortcut: om
+
+  - name: openlibrary
+    engine: openlibrary
+    categories: [books]
+    shortcut: ol
+    timeout: 3
+
+  - name: apk mirror
+    engine: apkmirror
+    categories: [apps]
+    timeout: 3.0
+    shortcut: apkm
+
+  - name: apple app store
+    engine: apple_app_store
+    categories: [apps]
+    shortcut: aps
+
+  - name: arxiv
+    engine: arxiv
+    shortcut: arx
+    timeout: 5.0
+
+  - name: pubmed
+    engine: pubmed
+    shortcut: pub
+    timeout: 5.0
+
+  - name: semantic scholar
+    engine: semantic_scholar
+    shortcut: se
+    timeout: 6.0
+
+  - name: 360search
+    engine: 360search
+    shortcut: 360so
+    timeout: 8.0
+
+  - name: wikipedia
+    engine: wikipedia
+    shortcut: wp
+    # add "list" to the array to get results in the results list
+    display_type: ["infobox"]
+    categories: [general]
+
+  - name: openverse
+    engine: openverse
+    categories: images
+    shortcut: opv
+
+  - name: crossref
+    engine: crossref
+    shortcut: cr
+    timeout: 6
+
+  - name: docker hub
+    engine: docker_hub
+    shortcut: dh
+    categories: [packages]
+
+  - name: encyclosearch
+    engine: json_engine
+    shortcut: es
+    categories: general
+    paging: true
+    disabled: true
+    search_url: https://encyclosearch.org/encyclosphere/search?q={query}&page={pageno}&resultsPerPage=15
+    results_query: Results
+    url_query: SourceURL
+    title_query: Title
+    content_query: Description
+    #disabled: true
+    about:
+      website: https://encyclosearch.org
+      official_api_documentation: https://encyclosearch.org/docs/#/rest-api
+      use_official_api: true
+      require_api_key: false
+      results: JSON
+
+  - name: erowid
+    engine: xpath
+    paging: true
+    first_page_num: 0
+    page_size: 30
+    search_url: https://www.erowid.org/search.php?q={query}&s={pageno}
+    url_xpath: //dl[@class="results-list"]/dt[@class="result-title"]/a/@href
+    title_xpath: //dl[@class="results-list"]/dt[@class="result-title"]/a/text()
+    content_xpath: //dl[@class="results-list"]/dd[@class="result-details"]
+    categories: [science]
+    shortcut: ew
+    timeout: 5.0
+    #disabled: true
+    about:
+      website: https://www.erowid.org/
+      wikidata_id: Q1430691
+      official_api_documentation:
+      use_official_api: false
+      require_api_key: false
+      results: HTML
+
+  - name: duckduckgo
+    engine: duckduckgo
+    shortcut: ddg
+
+  - name: bing
+    engine: bing
+    shortcut: bi
+
+  - name: baidu
+    baidu_category: general
+    categories: [general]
+    engine: baidu
+    timeout: 3
+    shortcut: bd
+    disabled: true
+
+  - name: brave
+    engine: brave
+    shortcut: br
+    time_range_support: true
+    paging: true
+    categories: [general, web]
+    brave_category: search
+    timeout: 3
+    # brave_spellcheck: true
+
+  - name: quark
+    quark_category: general
+    categories: general
+    engine: quark
+    timeout: 3
+    shortcut: qk
+    disabled: true
+
+  - name: yandex
+    engine: yandex
+    categories: general
+    search_type: web
+    timeout: 3
+    shortcut: yd
+
+  - name: yahoo
+    engine: yahoo
+    timeout: 3
+    shortcut: yh
+
+  - name: duckduckgo images
+    engine: duckduckgo_extra
+    categories: [images]
+    ddg_category: images
+    shortcut: ddi
+
+  - name: duckduckgo videos
+    engine: duckduckgo_extra
+    categories: [videos]
+    ddg_category: videos
+    shortcut: ddv
+
+  - name: duckduckgo news
+    engine: duckduckgo_extra
+    categories: [news]
+    ddg_category: news
+    shortcut: ddn
+
+  - name: apple maps
+    engine: apple_maps
+    shortcut: apm
+    timeout: 5.0
+
+  - name: etymonline
+    engine: xpath
+    paging: true
+    search_url: https://etymonline.com/search?page={pageno}&q={query}
+    url_xpath: //a[contains(@class, "word__name--")]/@href
+    title_xpath: //a[contains(@class, "word__name--")]
+    content_xpath: //section[contains(@class, "word__defination")]
+    first_page_num: 1
+    shortcut: et
+    categories: [dictionaries]
+    about:
+      website: https://www.etymonline.com/
+      wikidata_id: Q1188617
+      official_api_documentation:
+      use_official_api: false
+      require_api_key: false
+      results: HTML
+
+  - name: findthatmeme
+    engine: findthatmeme
+    shortcut: ftm
+
+  - name: genius
+    engine: genius
+    shortcut: gen
+
+  - name: gitlab
+    engine: gitlab
+    base_url: https://gitlab.com
+    shortcut: gl
+    about:
+      website: https://gitlab.com/
+      wikidata_id: Q16639197
+
+  - name: hackernews
+    engine: hackernews
+    shortcut: hn
+
+
+  - name: mixcloud
+    engine: mixcloud
+    shortcut: mc
+
+  - name: pdbe
+    engine: pdbe
+    shortcut: pdb
+    # Hide obsolete PDB entries.  Default is not to hide obsolete structures
+    #  hide_obsolete: false
+
+  - name: pypi
+    shortcut: pypi
+    categories: [packages]
+    engine: pypi
+
+  - name: reuters
+    engine: reuters
+    shortcut: reu
+    # https://docs.searxng.org/dev/engines/online/reuters.html
+    # sort_order = "relevance"
+
+  - name: rottentomatoes
+    engine: rottentomatoes
+    shortcut: rt
+
+  - name: soundcloud
+    engine: soundcloud
+    shortcut: sc
+
+  - name: stackoverflow
+    engine: stackexchange
+    shortcut: st
+    api_site: 'stackoverflow'
+    categories: [it, q&a]
+
+  - name: pi-hole.community
+    engine: discourse
+    shortcut: pi
+    categories: [it, q&a]
+    base_url: 'https://discourse.pi-hole.net'
+
+  - name: youtube
+    shortcut: yt
+    engine: youtube_noapi
+
+  - name: uxwing
+    engine: uxwing
+    categories: [icons]
+    shortcut: ux
+
+  - name: wallhaven
+    engine: wallhaven
+    shortcut: wh
+
+  - name: lib.rs
+    shortcut: lrs
+    engine: lib_rs
+
+  - name: minecraft wiki
+    engine: mediawiki
+    shortcut: mcw
+    categories: ["software wikis"]
+    base_url: https://minecraft.wiki/
+    api_path: "api.php"
+    search_type: text
+    about:
+      website: https://minecraft.wiki/
+      wikidata_id: Q105533483
+
+  # ==================== 定向补强（按需，均上游内置） ====================
+  # 面向 IT 检索 / 学术文献 / 系统 wiki / 社区 补齐，只在分类路由命中时被调用，
+  # 不影响 general 延时。带 API key 需求的置 inactive，拿到 key 后改 false 即可。
+
+  # ---- IT：代码仓 / 模型仓 ----
+  - name: github code
+    engine: github_code
+    shortcut: ghc
+    timeout: 6.0
+    ghc_auth:
+      type: "none"
+    # 不填 token 时受 GitHub 匿名限流（约 10 次/分）。要更稳就生成 PAT，
+    # 把 type 改成 personal_access_token 并填 token。
+
+  - name: codeberg
+    engine: gitea
+    base_url: https://codeberg.org
+    shortcut: cb
+    timeout: 5.0
+    categories: [it, repos]
+
+  - name: gitea.com
+    engine: gitea
+    base_url: https://gitea.com
+    shortcut: gitea
+    categories: [it, repos]
+
+  - name: huggingface
+    engine: huggingface
+    shortcut: hf
+    categories: [it, repos]
+
+  - name: huggingface datasets
+    huggingface_endpoint: datasets
+    engine: huggingface
+    shortcut: hfd
+    categories: [it]
+
+  - name: huggingface spaces
+    huggingface_endpoint: spaces
+    engine: huggingface
+    shortcut: hfs
+    categories: [it]
+
+  # ---- IT：包 / 依赖（按语言补全） ----
+  - name: npm
+    engine: npm
+    shortcut: npm
+    timeout: 5.0
+    categories: [it, packages]
+
+  - name: crates.io
+    engine: crates
+    shortcut: crates
+    timeout: 6.0
+    categories: [it, packages]
+
+  - name: pkg.go.dev
+    engine: pkg_go_dev
+    shortcut: pgo
+    categories: [it, packages]
+
+  - name: packagist
+    engine: json_engine
+    paging: true
+    search_url: https://packagist.org/search.json?q={query}&page={pageno}
+    results_query: results
+    url_query: url
+    title_query: name
+    content_query: description
+    timeout: 5.0
+    shortcut: pack
+    categories: [it, packages]
+    about:
+      website: https://packagist.org
+      official_api_documentation: https://packagist.org/apidoc
+      use_official_api: true
+      require_api_key: false
+      results: JSON
+
+  - name: metacpan
+    engine: metacpan
+    shortcut: cpan
+    categories: [it, packages]
+
+  # ---- IT：Q&A / 社区 ----
+  - name: askubuntu
+    engine: stackexchange
+    shortcut: ubuntu
+    api_site: 'askubuntu'
+    categories: [it, q&a]
+
+  - name: superuser
+    engine: stackexchange
+    shortcut: su
+    api_site: 'superuser'
+    categories: [it, q&a]
+
+  - name: serverfault
+    engine: stackexchange
+    shortcut: sf
+    api_site: 'serverfault'
+    categories: [it, q&a]
+
+  - name: discuss.python
+    engine: discourse
+    shortcut: dpy
+    base_url: 'https://discuss.python.org'
+    api_order: views
+    categories: [it, q&a]
+
+  - name: caddy.community
+    engine: discourse
+    shortcut: caddy
+    base_url: 'https://caddy.community'
+    api_order: views
+    categories: [it, q&a]
+
+  - name: llvm discourse
+    engine: discourse
+    shortcut: llvm
+    base_url: 'https://discourse.llvm.org'
+    api_order: views
+    categories: [it, q&a]
+
+  - name: lemmy posts
+    engine: lemmy
+    shortcut: lepo
+    lemmy_type: Posts
+    categories: [social media]
+
+  - name: lemmy comments
+    engine: lemmy
+    shortcut: lecom
+    lemmy_type: Comments
+    categories: [social media]
+
+  - name: lobste.rs
+    engine: xpath
+    search_url: https://lobste.rs/search?q={query}&what=stories&order=relevance
+    results_xpath: //li[contains(@class, "story")]
+    url_xpath: .//a[@class="u-url"]/@href
+    title_xpath: .//a[@class="u-url"]
+    content_xpath: .//a[@class="domain"]
+    categories: [it]
+    shortcut: lo
+    timeout: 5.0
+    about:
+      website: https://lobste.rs/
+      use_official_api: false
+      require_api_key: false
+      results: HTML
+
+  # ---- IT：文档 / 系统 wiki ----
+  - name: mdn
+    engine: json_engine
+    shortcut: mdn
+    categories: [it]
+    paging: true
+    search_url: https://developer.mozilla.org/api/v1/search?q={query}&page={pageno}
+    results_query: documents
+    url_query: mdn_url
+    url_prefix: https://developer.mozilla.org
+    title_query: title
+    content_query: summary
+    about:
+      website: https://developer.mozilla.org
+      use_official_api: false
+      require_api_key: false
+      results: JSON
+
+  - name: mankier
+    engine: json_engine
+    search_url: https://www.mankier.com/api/v2/mans/?q={query}
+    results_query: results
+    url_query: url
+    title_query: name
+    content_query: description
+    categories: [it]
+    shortcut: man
+    about:
+      website: https://www.mankier.com/
+      use_official_api: true
+      require_api_key: false
+      results: JSON
+
+  - name: nixos wiki
+    engine: mediawiki
+    shortcut: nixw
+    base_url: https://wiki.nixos.org/
+    api_path: "w/api.php"     # 该站点 API 在 /w/ 下
+    search_type: text
+    categories: [it, software wikis]
+
+  - name: gentoo wiki
+    engine: mediawiki
+    shortcut: gentoo
+    base_url: https://wiki.gentoo.org/
+    api_path: "api.php"
+    search_type: text
+    timeout: 6.0
+    categories: [it, software wikis]
+
+  - name: free software directory
+    engine: mediawiki
+    shortcut: fsd
+    base_url: https://directory.fsf.org/
+    search_type: title
+    timeout: 5.0
+    categories: [it, software wikis]
+
+  - name: microsoft learn
+    engine: microsoft_learn
+    shortcut: msl
+    categories: [it]
+
+  # ---- 学术文献 ----
+  - name: europepmc
+    engine: europepmc
+    shortcut: epmc
+    timeout: 5.0
+    categories: [science, scientific publications]
+    # 免费无 key，生物医学/生命科学开放获取，PubMed 的欧洲镜像，命中率高。
+
+  - name: springer nature
+    engine: springer
+    shortcut: springer
+    timeout: 5
+    inactive: true
+    # Enable only after injecting SPRINGER_API_KEY into a private runtime override.
+
+  - name: core.ac.uk
+    engine: core
+    shortcut: cor
+    timeout: 6.0
+    inactive: true
+    # Enable only after injecting CORE_API_KEY into a private runtime override.
+
+  # ---- 学术文献补充：自建 json_engine（上游无原生模块，均免 key） ----
+
+  - name: zbmath
+    engine: json_engine
+    shortcut: zbl
+    categories: [science, scientific publications]
+    paging: true
+    first_page_num: 1
+    search_url: https://api.zbmath.org/v1/document/_search?search_string={query}&results_per_page=10&page={pageno}
+    results_query: result
+    url_query: links/0/url
+    title_query: title/title
+    content_query: editorial_contributions/0/text
+    timeout: 6.0
+    # zbMATH Open：数学专门文摘库（Zentralblatt MATH），覆盖纯数/应数/统计，
+    # 摘要为同行评审员撰写，质量高于泛学术聚合站。免 key，无广告。
+
+  - name: hal
+    engine: json_engine
+    shortcut: hal
+    categories: [science, scientific publications]
+    paging: true
+    first_page_num: 0
+    page_size: 10
+    search_url: https://api.archives-ouvertes.fr/search/?q={query}&wt=json&rows=10&fl=title_s,uri_s,abstract_s&start={pageno}
+    results_query: response/docs
+    url_query: uri_s
+    title_query: title_s/0
+    content_query: abstract_s/0
+    timeout: 6.0
+    # HAL：法国国家级开放存取仓库，数学/物理/CS 预印本与学位论文较多。免 key。
+
+  - name: doaj
+    engine: json_engine
+    shortcut: doaj
+    categories: [science, scientific publications]
+    paging: true
+    first_page_num: 1
+    search_url: https://doaj.org/api/search/articles/{query}?pageSize=10&page={pageno}
+    results_query: results
+    url_query: bibjson/link/0/url
+    title_query: bibjson/title
+    content_query: bibjson/abstract
+    timeout: 6.0
+    # DOAJ：开放获取（OA）期刊/文章目录，跨学科，无付费墙。
+    # 注：OA 期刊偏应用/工程，纯数理论覆盖弱（纯数走 zbMATH/arXiv）。
+
+  - name: clinicaltrials
+    engine: json_engine
+    shortcut: ctgov
+    categories: [science, scientific publications]
+    search_url: https://clinicaltrials.gov/api/v2/studies?query.term={query}&pageSize=10&format=json
+    results_query: studies
+    url_query: protocolSection/identificationModule/nctId
+    url_prefix: https://clinicaltrials.gov/study/
+    title_query: protocolSection/identificationModule/briefTitle
+    content_query: protocolSection/descriptionModule/briefSummary
+    timeout: 6.0
+    # ClinicalTrials.gov：全球临床试验注册库，临床医学文献的补充（试验方案/状态）。免 key。
+
+  - name: astrophysics data system
+    engine: astrophysics_data_system
+    shortcut: ads
+    inactive: true
+    # 【需要 key】NASA ADS，免费。天体物理预印本；若涉及相关方向再加。
+
+  - name: youtube api
+    engine: youtube_api
+    shortcut: yta
+    inactive: true
+    # 【需要 key，可选】YouTube Data API v3（Google 免费额度）。
+    # 作为 youtube_noapi 的备用：当爬取版被风控时改用它。
+
+  # ---- 词典（补强 dictionaries 类目） ----
+  - name: wiktionary
+    engine: mediawiki
+    shortcut: wt
+    categories: [dictionaries]
+    base_url: "https://{language}.wiktionary.org/"
+    search_type: text
+
+  # ==================== 媒体 + 杂项补强 ====================
+  # 说明：以下引擎只属于 images/videos/music/icons/apps/map/files 等类目，
+  # 只在查询命中该类目时才会发起请求，不影响 general 检索延时。
+
+  # ---- 图片 ----
+  - name: bing images
+    engine: bing_images
+    shortcut: bii
+    categories: [images]
+    # 工作正常的图片源（原有 ddg images/google images/openverse/wallhaven 之外的补充）
+
+  - name: wikicommons.images
+    engine: wikicommons
+    shortcut: wci
+    categories: images
+    wc_search_type: image
+    # Wikimedia Commons，CC 公共领域图片，无版权风险。
+
+  - name: wikicommons.videos
+    engine: wikicommons
+    shortcut: wcv
+    categories: videos
+    wc_search_type: video
+
+  - name: wikicommons.audio
+    engine: wikicommons
+    shortcut: wca
+    categories: music
+    wc_search_type: audio
+
+  - name: wikicommons.files
+    engine: wikicommons
+    shortcut: wcf
+    categories: files
+    wc_search_type: file
+
+  # ---- 视频 ----
+  - name: dailymotion
+    engine: dailymotion
+    shortcut: dm
+    categories: [videos]
+
+  - name: sepiasearch
+    engine: sepiasearch
+    shortcut: sep
+    categories: [videos]
+    # PeerTube 联邦视频索引。
+
+  - name: bing videos
+    engine: bing_videos
+    shortcut: biv
+    categories: [videos]
+
+  # ---- 音频 / 音乐 ----
+  - name: radio browser
+    engine: radio_browser
+    shortcut: rb
+    categories: [music]
+    # 全球网络电台索引，工作正常。
+
+  - name: deezer
+    engine: deezer
+    shortcut: dz
+    categories: [music]
+
+  - name: bandcamp
+    engine: bandcamp
+    shortcut: bc
+    categories: [music]
+
+  # ---- 新闻 ----
+  - name: bing news
+    engine: bing_news
+    shortcut: bin
+    categories: [news]
+
+  # ---- 图标 ----
+  - name: iconify
+    engine: iconify
+    shortcut: ico
+    categories: [icons]
+    # 聚合 20 万+ 开源图标集。
+
+  - name: selfhst icons
+    engine: selfhst
+    shortcut: si
+    categories: [icons]
+    # 自托管服务图标（Homelab 常用）。
+
+  # ---- 应用 / 地图 ----
+  - name: fdroid
+    engine: fdroid
+    shortcut: fd
+    categories: [apps]
+    # F-Droid 开源 Android 应用库。
+
+  - name: photon
+    engine: photon
+    shortcut: ph
+    categories: [map]
+    # Photon 地理解析（基于 OSM），补强 map 类目。
+
+  # ---- 游戏 wiki ----
+  - name: escape from tarkov wiki
+    engine: mediawiki
+    shortcut: ftw
+    base_url: https://escapefromtarkov.fandom.com/
+    api_path: "api.php"
+    search_type: text
+    categories: [it, software wikis]
+
+  - name: terraria wiki
+    engine: mediawiki
+    shortcut: terw
+    base_url: https://terraria.wiki.gg/
+    api_path: "api.php"
+    search_type: text
+    categories: [it, software wikis]
+
+  - name: stardew valley wiki
+    engine: mediawiki
+    shortcut: sdw
+    base_url: https://stardewvalleywiki.com/mediawiki/
+    api_path: "api.php"
+    search_type: text
+    categories: [it, software wikis]
+
+  - name: runescape wiki
+    engine: mediawiki
+    shortcut: rsw
+    base_url: https://runescape.wiki/
+    api_path: "api.php"
+    search_type: text
+    categories: [it, software wikis]
+
+  - name: old school runescape wiki
+    engine: mediawiki
+    shortcut: osrsw
+    base_url: https://oldschool.runescape.wiki/
+    api_path: "api.php"
+    search_type: text
+    categories: [it, software wikis]
+
+doi_resolvers:
+  oadoi.org: 'https://oadoi.org/'
+  doi.org: 'https://doi.org/'
+
+default_doi_resolver: 'oadoi.org'

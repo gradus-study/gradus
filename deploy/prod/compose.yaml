@@ -1,0 +1,281 @@
+# Gradus production stack for a single host. Review before use.
+#
+#   cd deploy/prod && cp .env.example .env   # fill in values; never commit .env
+#   docker compose --env-file .env -f compose.yaml config -q     # validate
+#   docker compose --env-file .env -f compose.yaml pull
+#   docker compose --env-file .env -f compose.yaml up -d
+#
+# Topology:
+#   host :${GRADUS_WEB_PORT} -> app:3782 (Next.js web; proxies /api and /ws to the
+#   backend inside the same container, 127.0.0.1:8001). The backend port is NOT
+#   published. tm-service, searxng and the bridge are reachable only on the
+#   internal network (searxng/bridge also bind host loopback, per deploy/tm-searxng).
+#   app and tm-service are two containers of one image (GRADUS_APP_IMAGE), so they
+#   are always the same version; they still talk over HTTP only.
+#
+# Not included on purpose: redis (turn coordination defaults to "memory"),
+# sandbox-runner (the app falls back to bwrap or a
+# restricted subprocess).
+# GoModel runs as a routing-only gateway: no per-user billing.
+#
+# TLS/domain: the existing Caddy stays the front proxy. Attach it to the
+# network "gradus-net" (see Caddyfile.snippet) or reverse_proxy to the loopback
+# web port.
+#
+# Memory limits: app 2.5g, tm-service 512m, searxng 512m, bridge 128m, gomodel
+# 384m and Casdoor 256m, about 4.25g together. The host needs a few GB more for
+# the OS and page cache.
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  app:
+    image: ${GRADUS_APP_IMAGE:?set to ghcr.io/<owner>/gradus@sha256:...}
+    container_name: gradus-app
+    restart: unless-stopped
+    ports:
+      - "${GRADUS_WEB_BIND:-127.0.0.1}:${GRADUS_WEB_PORT:-3782}:3782"
+    volumes:
+      # Everything persistent lives under one tree: data/user (settings, admin
+      # workspace), data/users (per-user chat dbs), data/system (auth, secrets),
+      # knowledge_bases (raw PDFs, tm_fts.sqlite3), parse_cache.
+      - ${GRADUS_DATA_DIR:?set GRADUS_DATA_DIR in .env}:/app/data
+    environment:
+      DEEPTUTOR_HOME: /app
+      TZ: ${TZ:-Asia/Shanghai}
+      # tm-service adapter (backend -> tm-service) and retrieval bridge (reverse).
+      TM_SERVICE_URL: http://tm-service:8000
+      TM_SERVICE_TOKEN: ${TM_SERVICE_TOKEN:?}
+      # Whether teaching may pass a turn on to academic affairs. Empty is off.
+      TM_SERVICE_ACCEPT_HANDOFF: ${TM_SERVICE_ACCEPT_HANDOFF:-}
+      TM_RETRIEVAL_SECRET: ${TM_RETRIEVAL_SECRET:?}
+      TM_RETRIEVAL_TOKEN: ${TM_RETRIEVAL_TOKEN:?}
+      # Web search: Exa, then Tavily. A provider without a key is skipped; without
+      # both there is no web search. The limits stop a provider until next month.
+      EXA_API_KEY: ${EXA_API_KEY:-}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      GRADUS_EXA_MONTHLY_USD: ${GRADUS_EXA_MONTHLY_USD:-}
+      GRADUS_TAVILY_MONTHLY_CREDITS: ${GRADUS_TAVILY_MONTHLY_CREDITS:-}
+      # Only images up to v0.2.2 read this and use searxng and bridge below.
+      DEEPTUTOR_TM_SEARXNG_URL: http://bridge:5000
+      # OCR (remote/cloud). Stored keys in the data volume win over these.
+      MINERU_API_KEY: ${MINERU_API_KEY:-}
+      PADDLE_OCR_TOKEN: ${PADDLE_OCR_TOKEN:-}
+      GRADUS_OCR_URL: ${GRADUS_OCR_URL:-}
+      GRADUS_OCR_TOKEN: ${GRADUS_OCR_TOKEN:-}
+      # Knowledge-base retrieval judge (cheap_first) and its DeepSeek writer
+      # key. Read straight from os.environ, so DEEPTUTOR_IGNORE_PROCESS_ENV_
+      # OVERRIDES does not hide them. Without the URL and key the judge
+      # reports judge_not_configured.
+      DEEPTUTOR_CHEAP_FIRST_JEV_URL: ${DEEPTUTOR_CHEAP_FIRST_JEV_URL:-https://openrouter.ai/api/alpha/decisions}
+      DEEPTUTOR_CHEAP_FIRST_JEV_MODEL: ${DEEPTUTOR_CHEAP_FIRST_JEV_MODEL:-typesafe/jev-1.16}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # Hybrid textbook retrieval: query embedding and rerank go through
+      # GoModel. Embeddings use its /v1 route; GoModel has no rerank route, so
+      # rerank uses provider passthrough to the GoModel provider named
+      # "siliconflow". Without a reachable endpoint or a dense index the KB
+      # search falls back to FTS and logs kb_hybrid_degraded.
+      DEEPTUTOR_KB_EMBED_URL: ${DEEPTUTOR_KB_EMBED_URL:-http://gomodel:8080/v1/embeddings}
+      DEEPTUTOR_KB_RERANK_URL: ${DEEPTUTOR_KB_RERANK_URL:-http://gomodel:8080/p/siliconflow/v1/rerank}
+      # Must equal the dense index manifest model; GoModel resolves the ID verbatim.
+      DEEPTUTOR_KB_EMBED_MODEL: ${DEEPTUTOR_KB_EMBED_MODEL:-BAAI/bge-m3}
+      DEEPTUTOR_KB_RERANK_MODEL: ${DEEPTUTOR_KB_RERANK_MODEL:-BAAI/bge-reranker-v2-m3}
+      DEEPTUTOR_KB_API_KEY_ENV: ${DEEPTUTOR_KB_API_KEY_ENV:-GOMODEL_API_KEY}
+      GOMODEL_API_KEY: ${GOMODEL_API_KEY:-}
+      # Setting up Casdoor: docs/deployment.md. These values stay in the backend
+      # container; the provisioning credential is never given to decision callers.
+      CASDOOR_INTERNAL_URL: ${CASDOOR_INTERNAL_URL:-http://casdoor:8000}
+      CASDOOR_PUBLIC_URL: ${CASDOOR_PUBLIC_URL:?set CASDOOR_PUBLIC_URL in .env}
+      CASDOOR_ORGANIZATION: ${CASDOOR_ORGANIZATION:-gradus}
+      CASDOOR_APPLICATION: ${CASDOOR_APPLICATION:?set CASDOOR_APPLICATION in .env}
+      CASDOOR_CLIENT_ID: ${CASDOOR_CLIENT_ID:?set CASDOOR_CLIENT_ID in .env}
+      CASDOOR_CLIENT_SECRET: ${CASDOOR_CLIENT_SECRET:?set CASDOOR_CLIENT_SECRET in .env}
+      CASDOOR_MODEL_ID: ${CASDOOR_MODEL_ID:-gradus/model-gradus}
+      CASDOOR_PROVISION_APPLICATION: ${CASDOOR_PROVISION_APPLICATION:?set CASDOOR_PROVISION_APPLICATION in .env}
+      CASDOOR_PROVISION_CLIENT_ID: ${CASDOOR_PROVISION_CLIENT_ID:?set CASDOOR_PROVISION_CLIENT_ID in .env}
+      CASDOOR_PROVISION_CLIENT_SECRET: ${CASDOOR_PROVISION_CLIENT_SECRET:?set CASDOOR_PROVISION_CLIENT_SECRET in .env}
+      CASDOOR_READINESS_USER_ID: ${CASDOOR_READINESS_USER_ID:?set CASDOOR_READINESS_USER_ID in .env}
+      # Application sessions: login and token checks deny without the
+      # signing key. Casdoor is the only account and access backend.
+      # Leave GRADUS_SESSION_TTL_SECONDS out: images up to v0.2.3 refuse every
+      # login when it is empty. token_expire_hours in auth.json sets the length.
+      GRADUS_SESSION_SIGNING_KEY: ${GRADUS_SESSION_SIGNING_KEY:?set GRADUS_SESSION_SIGNING_KEY in .env}
+      # Public browser origin(s), comma-separated, e.g. https://gradus.example.
+      # WebSocket and cookie-changing requests from any other origin get 403.
+      GRADUS_BROWSER_ORIGINS: ${GRADUS_BROWSER_ORIGINS:?set GRADUS_BROWSER_ORIGINS in .env}
+      GRADUS_OIDC_REDIRECT_URI: ${GRADUS_OIDC_REDIRECT_URI:-}
+      GRADUS_OIDC_POST_LOGOUT_REDIRECT_URI: ${GRADUS_OIDC_POST_LOGOUT_REDIRECT_URI:-}
+      GRADUS_OIDC_STATE_KEY: ${GRADUS_OIDC_STATE_KEY:-}
+    mem_limit: 2560m
+    depends_on:
+      tm-service:
+        condition: service_healthy
+      bridge:
+        condition: service_healthy
+    networks: [gradus]
+    logging: *logging
+    # Healthcheck is baked into the image (/health/ready).
+
+  tm-service:
+    image: ${GRADUS_APP_IMAGE:?set to ghcr.io/<owner>/gradus@sha256:...}
+    container_name: gradus-tm-service
+    restart: unless-stopped
+    # Replaces the image's entrypoint, which prepares the student data directory and starts the
+    # backend. The tutor must never do either: it gets no data mount beyond its own journal.
+    entrypoint: ["/app/tutor/service/start.sh"]
+    working_dir: /app/tutor
+    user: "1000:1000"
+    environment:
+      TM_SERVICE_TOKEN: ${TM_SERVICE_TOKEN:?}
+      TM_RETRIEVAL_URL: http://app:8001
+      TM_RETRIEVAL_TOKEN: ${TM_RETRIEVAL_TOKEN:?}
+      # GoModel on the internal network (override only to use another gateway).
+      TM_MODEL_BASE_URL: ${TM_MODEL_BASE_URL:-http://gomodel:8080/v1}
+      # Model registry, capabilities and valves are instance config, not baked into the image.
+      TM_MODEL_REGISTRY_PATH: /app/config/model_registry.json
+      TM_MODEL_CAPABILITIES_PATH: /app/config/model_capabilities.json
+      TM_VALVES_PATH: /app/config/valves.json
+      TM_MODEL_API_KEY_ENV: ${TM_MODEL_API_KEY_ENV:-GOMODEL_API_KEY}
+      GOMODEL_API_KEY: ${GOMODEL_API_KEY:-}
+      TM_JEV_URL: ${TM_JEV_URL:-https://openrouter.ai/api/alpha/decisions}
+      TM_JEV_API_KEY_ENV: ${TM_JEV_API_KEY_ENV:-OPENROUTER_API_KEY}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      TM_JEV_MODEL: ${TM_JEV_MODEL:-typesafe/jev-1.16}
+    mem_limit: 512m
+    depends_on:
+      gomodel:
+        condition: service_healthy
+    volumes:
+      # Pipeline journal; may contain student content. Lives in the data dir
+      # (must be owned by uid 1000). Delete old files with a host cron job.
+      - ${GRADUS_DATA_DIR:?set GRADUS_DATA_DIR in .env}/tm-logs:/app/tutor/plugin/runtime/logs
+      # Mount the directory, not the file, so editor atomic saves stay visible;
+      # edit the registry, then `docker restart gradus-tm-service`.
+      - ${TM_CONFIG_DIR:?set TM_CONFIG_DIR in .env}:/app/config:ro
+    # The image's own healthcheck asks the backend. /healthz needs no token.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).close()"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks: [gradus]
+    logging: *logging
+
+  # Routing-only model gateway (no per-user billing). Provider
+  # structure, failover and the logging/usage retention live in config.yaml,
+  # which you provide in GOMODEL_CONFIG_DIR (see docs/deployment.md). Provider
+  # keys come from env; none are written here. user_path_header must be absent
+  # from that config so no billing/user-attribution header is used.
+  gomodel:
+    # Tag and digest name the same image; change both together.
+    image: enterpilot/gomodel:${GOMODEL_VERSION:-0.1.99}@${GOMODEL_DIGEST:-sha256:ec6c75bd752e47b60a7281c354996b08c1a5d0ec55cd0e1952fc97f84bab1ba7}
+    container_name: gradus-gomodel
+    restart: unless-stopped
+    environment:
+      GOMODEL_MASTER_KEY: ${GOMODEL_MASTER_KEY:?}
+      STORAGE_TYPE: sqlite
+      SQLITE_PATH: /app/data/gomodel.db
+      # Referred to by config.yaml; which provider a letter stands for is up to you.
+      GRADUS_PROVIDER_A_API_KEY: ${GRADUS_PROVIDER_A_API_KEY:-}
+      GRADUS_PROVIDER_B_API_KEY: ${GRADUS_PROVIDER_B_API_KEY:-}
+      GRADUS_PROVIDER_C_API_KEY: ${GRADUS_PROVIDER_C_API_KEY:-}
+      GRADUS_PROVIDER_D_API_KEY: ${GRADUS_PROVIDER_D_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # Do not store request/response bodies in the audit log.
+      LOGGING_LOG_BODIES: "false"
+    volumes:
+      # SQLite DB. Providers, virtual models and auth keys added in GoModel's
+      # admin panel live here, not in config.yaml. There is no size cap setting:
+      # logging.retention_days bounds the logs, but response snapshots stay for
+      # 30 days, so watch its size.
+      - ${GOMODEL_DATA_DIR:?set GOMODEL_DATA_DIR in .env}:/app/data
+      - ${GOMODEL_CONFIG_DIR:?set GOMODEL_CONFIG_DIR in .env}:/app/config
+    mem_limit: 384m
+    healthcheck:
+      # The image is distroless (no shell); the binary has built-in probes.
+      # -ready (not -health/liveness) so dependents wait for the model registry.
+      test: ["CMD", "/gomodel", "-ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks: [gradus]
+    logging: *logging
+
+  casdoor:
+    # Regular Casdoor deployment, SQLite on local persistent storage.
+    # The digest is intentionally literal; update the image and digest together,
+    # after testing the new version on another instance.
+    image: casbin/casdoor:4.34.0@sha256:56c0c35faf8ad48109357a9eda930266abb6a65a01770727399797e06c3230bd
+    container_name: gradus-casdoor
+    restart: unless-stopped
+    environment:
+      # The runtime credential is reused by readiness. The separate
+      # provisioning credential is supplied only to the backend above.
+      CASDOOR_CLIENT_ID: ${CASDOOR_CLIENT_ID:?set CASDOOR_CLIENT_ID in .env}
+      CASDOOR_CLIENT_SECRET: ${CASDOOR_CLIENT_SECRET:?set CASDOOR_CLIENT_SECRET in .env}
+      CASDOOR_READINESS_USER_ID: ${CASDOOR_READINESS_USER_ID:?set CASDOOR_READINESS_USER_ID in .env}
+    volumes:
+      # Copy/render deploy/prod/casdoor/conf/app.conf into this private,
+      # owner-readable directory before the first start.
+      - ${CASDOOR_DATA_DIR:?set CASDOOR_DATA_DIR in .env}:/data
+      - ${CASDOOR_CONFIG_DIR:?set CASDOOR_CONFIG_DIR in .env}:/conf
+      - ./casdoor/readiness.sh:/casdoor-readiness.sh:ro
+    mem_limit: 256m
+    healthcheck:
+      # /api/health is liveness only. This probe reads the fixed nonprivileged
+      # account through the database and therefore is the watchdog's input.
+      test: ["CMD", "sh", "/casdoor-readiness.sh"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+    networks: [gradus]
+    logging: *logging
+
+  # Reuse deploy/tm-searxng without duplicating it.
+  searxng:
+    extends:
+      file: ../tm-searxng/compose.yml
+      service: searxng
+    # Pinned (the extended file says :latest). Tag and digest name the
+    # same image; change both together.
+    image: searxng/searxng:${SEARXNG_VERSION:-2026.8.14-094c33d40}@${SEARXNG_DIGEST:-sha256:595f57d68c307f146604ac9b2407a7ceb1469c303a712655b894829fbe7d197c}
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks: [gradus]
+    logging: *logging
+
+  bridge:
+    extends:
+      file: ../tm-searxng/compose.yml
+      service: bridge
+    depends_on:
+      searxng:
+        condition: service_healthy
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=3).close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks: [gradus]
+    logging: *logging
+
+networks:
+  gradus:
+    # Fixed name so the existing Caddy container can join it.
+    name: gradus-net
+    driver: bridge

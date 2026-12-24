@@ -1,0 +1,27 @@
+# Casdoor for signing in on a developer's own machine; scripts/dev_setup.py starts it.
+# Not for a server: the port is bound to 127.0.0.1 and the public address is localhost.
+services:
+  casdoor:
+    # Same build as deploy/prod/compose.yaml, so a login tried here behaves as it does there.
+    image: casbin/casdoor:4.34.0@sha256:56c0c35faf8ad48109357a9eda930266abb6a65a01770727399797e06c3230bd
+    # init_data.json is readable by its owner only. Root in the container is that owner under
+    # rootless Podman, and may read it under Docker whatever uid the developer has.
+    user: "0:0"
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:${GRADUS_DEV_CASDOOR_PORT:?run scripts/dev_setup.py}:8000"
+    environment:
+      # Casdoor lets the environment override app.conf, which keeps that file free of
+      # ports and passwords.
+      origin: ${CASDOOR_PUBLIC_URL:?run scripts/dev_setup.py}
+      originFrontend: ${CASDOOR_PUBLIC_URL:?run scripts/dev_setup.py}
+      # Without this Casdoor gives its own administrator a publicly known password.
+      initAdminPassword: ${CASDOOR_INIT_ADMIN_PASSWORD:?run scripts/dev_setup.py}
+    volumes:
+      - ./casdoor/app.conf:/conf/app.conf:ro
+      - ../../.local/dev/casdoor/init_data.json:/conf/init_data.json:ro
+      - casdoor-data:/data
+
+volumes:
+  casdoor-data:

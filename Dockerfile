@@ -1,8 +1,13 @@
+# Modified by the Gradus project, 2026.
+# Roll back by restoring FROM python:3.11-slim for python-base/production,
+# removing python-build and its COPY/PATH lines, and restoring Python package paths.
 # ============================================
 # DeepTutor Multi-Stage Dockerfile
 # ============================================
 # This Dockerfile builds a production-ready image for DeepTutor
-# containing both the FastAPI backend and Next.js frontend
+# containing both the FastAPI backend and Next.js frontend.
+# The same image also carries the tutor service in /app/tutor. It runs in a container of its
+# own, started with /app/tutor/service/start.sh in place of the entrypoint below.
 #
 # Build/run:
 #   docker build -t deeptutor:local .
@@ -20,7 +25,7 @@
 # Run on the build platform natively (not under QEMU emulation).
 # The output is platform-independent static assets (JS/HTML/CSS),
 # so there is no need to cross-compile this stage.
-FROM --platform=$BUILDPLATFORM node:22.23.4-slim AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:22.23.4-slim@sha256:aaa4b5baf1ecff3b283486bb1f90405cdda225a3e6f79660d2c559fa510a7292 AS frontend-builder
 
 WORKDIR /app/web
 
@@ -28,7 +33,9 @@ WORKDIR /app/web
 COPY web/package.json web/package-lock.json* ./
 
 # Install dependencies with generous timeout for CI environments
-RUN npm config set fetch-timeout 600000 && \
+# Cache npm downloads across rebuilds without baking them into the image
+RUN --mount=type=cache,target=/root/.npm,sharing=locked \
+    npm config set fetch-timeout 600000 && \
     npm config set fetch-retries 5 && \
     npm ci --legacy-peer-deps
 
@@ -37,7 +44,7 @@ COPY web/ ./
 
 # Provide the single source of truth for the app version so next.config.js
 # can read it during ``npm run build`` and inline it into the bundle.
-COPY deeptutor/__version__.py /app/deeptutor/__version__.py
+COPY deeptutor/gradus_version.py /app/deeptutor/gradus_version.py
 
 # Create .env.local with the single env var the build needs (the app version,
 # exposed to the browser via next.config.js). URL knowledge is no longer baked
@@ -56,54 +63,149 @@ RUN npm run build
 # Provides the correctly-architected node binary for the final image.
 # Unlike frontend-builder (pinned to BUILDPLATFORM), this stage pulls
 # the node image matching each target platform (amd64 / arm64).
-FROM node:22.23.4-slim AS node-runtime
+FROM node:22.23.4-slim@sha256:aaa4b5baf1ecff3b283486bb1f90405cdda225a3e6f79660d2c559fa510a7292 AS node-runtime
+
+# ============================================
+# Python interpreter (pinned standalone build, shared by the app and tutor/)
+# ============================================
+# Pinned uv binary, copied into the stages that install Python packages.
+FROM ghcr.io/astral-sh/uv:0.13.1@sha256:4a1f3666816dafadd20ceb71eac9a7d56d7ef30279f7d64048519ab901ada336 AS uv-bin
+
+# CA bundle only: lets the slim stages reach the Debian archive over HTTPS.
+FROM docker.io/library/buildpack-deps:trixie-curl@sha256:02cf37bed4cf99845542589e7d7ef53c63665489c8015371f4a5dcb64b747fcd AS ca-bundle
+
+# Tokenizer vocabulary (1.7 MB). Without it in the image the backend would download
+# it during the first conversation; deeptutor/utils/token_vocabulary.py reads it.
+# The file name is the one tiktoken looks for, and the verified file is kept in a
+# build cache so rebuilds do not fetch it again.
+FROM ca-bundle AS token-vocabulary
+RUN --mount=type=cache,target=/var/cache/token-vocabulary,sharing=locked \
+    file=/var/cache/token-vocabulary/9b5ad71b2ce5302211f9c61530b329a4922fc6a4 \
+    && sum='223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7' \
+    && if ! echo "$sum  $file" | sha256sum --check --strict --status; then \
+        curl --fail --location --retry 5 --retry-all-errors \
+            https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken \
+            --output "$file"; \
+    fi \
+    && echo "$sum  $file" | sha256sum --check --strict \
+    && install -D -m 0644 -t /opt/token-vocabulary "$file"
+
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS python-build
+
+# Debian archive base URL over HTTPS (e.g. https://mirrors.aliyun.com/debian for builds in mainland China).
+ARG APT_MIRROR=https://deb.debian.org/debian
+COPY --from=ca-bundle /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache \
+    && mirror="${APT_MIRROR:-https://deb.debian.org/debian}" && mirror="${mirror%/}" \
+    && sed -i "s|http://deb.debian.org/debian|${mirror}|g" /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::Retries=3 -o Acquire::https::CAInfo=/etc/ssl/certs/ca-certificates.crt update \
+    && apt-get -o Acquire::Retries=3 -o Acquire::https::CAInfo=/etc/ssl/certs/ca-certificates.crt install -y --no-install-recommends ca-certificates curl
+# This archive is x86_64 only; reject other target architectures explicitly.
+# The verified archive is kept in a build cache so rebuilds do not fetch it again.
+RUN --mount=type=cache,target=/var/cache/python-build,sharing=locked \
+    test "$(dpkg --print-architecture)" = amd64 \
+    && archive=/var/cache/python-build/cpython-3.15.3-20261211-freethreaded.tar.gz \
+    && if ! echo '67c436c4c55b57004f529a3ba23297745399a5c2e13e82da8cfeda8305ba40df  '"$archive" | sha256sum --check --strict --status; then \
+        curl --fail --location --retry 5 --retry-all-errors \
+            'https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.15.3%2B20261211-x86_64-unknown-linux-gnu-freethreaded-install_only_stripped.tar.gz' \
+            --output "$archive"; \
+    fi \
+    && echo '67c436c4c55b57004f529a3ba23297745399a5c2e13e82da8cfeda8305ba40df  '"$archive" | sha256sum --check --strict \
+    && tar -xzf "$archive" -C /opt \
+    && rm -f /opt/python/lib/python3.15t/EXTERNALLY-MANAGED \
+    && /opt/python/bin/python -m compileall -q -j 0 -x site-packages /opt/python/lib/python3.15t
 
 # ============================================
 # Stage 2: Python Base with Dependencies
 # ============================================
-FROM python:3.11-slim AS python-base
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS python-base
+
+# Debian archive base URL over HTTPS (e.g. https://mirrors.aliyun.com/debian for builds in mainland China).
+ARG APT_MIRROR=https://deb.debian.org/debian
+COPY --from=ca-bundle /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
+COPY --from=python-build /opt/python /opt/python
+ENV PATH=/opt/python/bin:$PATH
 
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING=utf-8 \
     PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    UV_LINK_MODE=copy \
+    UV_NO_BUILD=1
 
 WORKDIR /app
 
 # Install system dependencies
-# Note: libgl1 and libglib2.0-0 are required for OpenCV (used by mineru)
-# Rust is required for building tiktoken and other packages without pre-built wheels
-RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+# apt fetches over HTTPS from the first update: a plain-HTTP path can be served
+# stale indexes by caches on the way, so trust comes from the
+# pinned ca-bundle stage until ca-certificates itself is installed.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache \
+    && mirror="${APT_MIRROR:-https://deb.debian.org/debian}" && mirror="${mirror%/}" \
+    && sed -i "s|http://deb.debian.org/debian|${mirror}|g" /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::Retries=3 -o Acquire::https::CAInfo=/etc/ssl/certs/ca-certificates.crt update \
+    && apt-get -o Acquire::Retries=3 -o Acquire::https::CAInfo=/etc/ssl/certs/ca-certificates.crt install -y --no-install-recommends ca-certificates
+# Note: libgl1 and libglib2.0-0t64 support OpenCV-based tooling.
+# Only psutil may build from source; it requires build-essential.
+# Cache apt packages and lists across rebuilds; disable docker-clean so downloads persist
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache \
     && apt-get -o Acquire::Retries=3 update \
     && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
     curl \
     git \
     build-essential \
     libgl1 \
-    libglib2.0-0 \
+    libglib2.0-0t64 \
     libsm6 \
     libxext6 \
     libxrender1 \
     pkg-config \
-    libssl-dev \
-    && rm -rf /var/lib/apt/lists/* \
-    && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-
-# Add Rust to PATH
-ENV PATH="/root/.cargo/bin:${PATH}"
+    libssl-dev
 
 # Copy requirements and install Python dependencies
 COPY requirements/ ./requirements/
 COPY requirements.txt ./
-RUN pip install --upgrade pip && \
-    pip install -r requirements.txt
+# Pinned set from the verified rehearsal image (see the file header); keeps a
+# server-side rebuild identical to what was tested.
+COPY deploy/prod/constraints.txt ./constraints.txt
+# Optional PyPI mirror (an index URL, e.g. for builds on networks far from pypi.org); empty = pypi.org.
+# Mirrors serve the same files, and constraints.txt pins the versions, so the image content is unchanged.
+ARG PYPI_MIRROR=
+# Pinned uv binary from its official image (no pip bootstrap, nothing to download here).
+COPY --from=uv-bin /uv /usr/local/bin/uv
+# uv 0.13.1: --no-build is --only-binary :all:; --no-binary psutil
+# supplies the per-package source exception. Keep editable-build tools explicit:
+# constraints alone do not install setuptools/wheel.
+RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
+    CC=gcc CXX=g++ UV_INDEX_URL="${PYPI_MIRROR:-https://pypi.org/simple}" \
+    uv pip install --system --python /opt/python/bin/python \
+        --only-binary :all: --no-binary psutil \
+        -r requirements.txt -r requirements/tutor.txt -c constraints.txt setuptools wheel \
+    && python -m compileall -q -j 0 /opt/python/lib/python3.15t/site-packages
 
 # ============================================
 # Stage 3: Production Image
 # ============================================
-FROM python:3.11-slim AS production
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS production
+
+# Debian archive base URL over HTTPS (e.g. https://mirrors.aliyun.com/debian for builds in mainland China).
+ARG APT_MIRROR=https://deb.debian.org/debian
+COPY --from=ca-bundle /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
+COPY --from=python-build /opt/python /opt/python
+ENV PATH=/opt/python/bin:$PATH
 
 # Labels
 LABEL maintainer="DeepTutor Team" \
@@ -113,9 +215,11 @@ LABEL maintainer="DeepTutor Team" \
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING=utf-8 \
+    PYTHON_THREAD_INHERIT_CONTEXT=0 \
     MALLOC_ARENA_MAX=2 \
     MALLOC_TRIM_THRESHOLD_=131072 \
     NODE_ENV=production \
+    TIKTOKEN_CACHE_DIR=/opt/token-vocabulary \
     DEEPTUTOR_IGNORE_PROCESS_ENV_OVERRIDES=1
 
 # Code-execution sandbox: the restricted-subprocess backend (which the office
@@ -129,15 +233,28 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Install system dependencies
-# Note: libgl1 and libglib2.0-0 are required for OpenCV (used by mineru)
-# Note: git is required to install CLI apps — most of the CLI-Anything catalog
-#       installs with `pip install git+…`, which shells out to git. It is needed
-#       in *this* image and not in the runner: installing is a privileged
-#       main-app action, running is the runner's (Dockerfile.runner).
+# apt fetches over HTTPS from the first update: a plain-HTTP path can be served
+# stale indexes by caches on the way, so trust comes from the
+# pinned ca-bundle stage until ca-certificates itself is installed.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache \
+    && mirror="${APT_MIRROR:-https://deb.debian.org/debian}" && mirror="${mirror%/}" \
+    && sed -i "s|http://deb.debian.org/debian|${mirror}|g" /etc/apt/sources.list.d/debian.sources \
+    && apt-get -o Acquire::Retries=3 -o Acquire::https::CAInfo=/etc/ssl/certs/ca-certificates.crt update \
+    && apt-get -o Acquire::Retries=3 -o Acquire::https::CAInfo=/etc/ssl/certs/ca-certificates.crt install -y --no-install-recommends ca-certificates
+# Note: libgl1 and libglib2.0-0t64 support OpenCV-based tooling.
 # Office previews convert documents to PDF in the main app. Writer, Calc and
 # Impress cover DOCX, XLSX and PPTX; Noto CJK preserves Chinese text and
 # Liberation supplies common Latin font substitutes in the rendered pages.
-RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.list.d/debian.sources \
+# Maxima checks calculations for the tutor. Debian's maxima-sage is a standalone build on ECL and
+# brings no SageMath; integrate loads files from maxima-sage-share while it runs.
+# Cache apt packages and lists across rebuilds; disable docker-clean so downloads persist
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache \
     && apt-get -o Acquire::Retries=3 update \
     && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
     curl \
@@ -146,16 +263,20 @@ RUN sed -i 's|http://deb.debian.org|https://deb.debian.org|g' /etc/apt/sources.l
     git \
     supervisor \
     libgl1 \
-    libglib2.0-0 \
+    libglib2.0-0t64 \
     libsm6 \
     libxext6 \
     libxrender1 \
     libreoffice-writer \
     libreoffice-calc \
     libreoffice-impress \
+    libreoffice-math \
     fonts-noto-cjk \
+    fonts-stix \
     fonts-liberation \
-    && rm -rf /var/lib/apt/lists/*
+    maxima-sage \
+    maxima-sage-share \
+    && ln -s /usr/bin/maxima-sage /usr/local/bin/maxima
 
 # Copy Node.js from node-runtime stage (platform-matched binary)
 COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
@@ -167,9 +288,11 @@ RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 # Copy Python packages from builder stage
 # Replace the base image's package tree instead of merging dist-info from
 # different pip/setuptools versions into one environment.
-RUN rm -rf /usr/local/lib/python3.11/site-packages
-COPY --from=python-base /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
-COPY --from=python-base /usr/local/bin /usr/local/bin
+RUN rm -rf /opt/python/lib/python3.15t/site-packages
+COPY --from=python-base /opt/python/lib/python3.15t/site-packages /opt/python/lib/python3.15t/site-packages
+COPY --from=python-base /opt/python/bin /opt/python/bin
+RUN python -m pip --version
+COPY --from=token-vocabulary /opt/token-vocabulary /opt/token-vocabulary
 
 # Copy built frontend from frontend-builder stage (standalone mode)
 # The standalone output contains a self-contained server.js + minimal node_modules
@@ -180,11 +303,27 @@ COPY --from=frontend-builder /app/web/public/ ./web/public/
 
 # Copy application source code
 COPY deeptutor/ ./deeptutor/
-COPY deeptutor_cli/ ./deeptutor_cli/
 COPY scripts/ ./scripts/
+# Interface schemas: ingest reads the move vocabulary from them (deeptutor/learning/move_vocab.py), and the
+# tutor service checks what it sends and receives against them.
+COPY contracts/*.json ./contracts/
 COPY pyproject.toml build_metadata.py ./
+COPY LICENSE-APACHE LICENSE-MIT THIRD_PARTY_NOTICES.md ./
 COPY requirements/ ./requirements/
 COPY requirements.txt ./
+
+# Register the project's package metadata so its entry points load: the
+# tm_mastery capability (Learning mode) is published only through the
+# "deeptutor.extensions" entry point in pyproject.toml. Without this the
+# image reports "Unknown capability: tm_mastery". Dependencies are already in
+# site-packages, so install nothing else and fetch nothing.
+RUN --network=none python -m pip install --no-input --no-index --no-deps --no-build-isolation --no-cache-dir --root-user-action=ignore -e . \
+    && python -c "from importlib.metadata import entry_points as e; eps = {x.name: x for x in e(group='deeptutor.extensions')}; eps['tm_mastery'].load()"
+
+# PYTHONDONTWRITEBYTECODE holds at run time, so bytecode has to come from the build, here and
+# in the Python stages above. Every document is read in a process of its own; without this each
+# one compiled all its modules again, a second or more for a file.
+RUN python -m compileall -q -j 0 /app/deeptutor
 
 # Create necessary directories (these will be overwritten by volume mounts)
 RUN mkdir -p \
@@ -192,13 +331,8 @@ RUN mkdir -p \
     data/memory \
     data/user/workspace/memory \
     data/user/workspace/notebook \
-    data/user/workspace/co-writer/audio \
-    data/user/workspace/co-writer/tool_calls \
     data/user/workspace/chat/chat \
-    data/user/workspace/chat/deep_solve \
-    data/user/workspace/chat/deep_question \
     data/user/workspace/chat/deep_research/reports \
-    data/user/workspace/chat/math_animator \
     data/user/workspace/chat/_detached_exec \
     data/user/logs \
     data/knowledge_bases
@@ -297,16 +431,14 @@ echo "[Backend]  🚀 Starting FastAPI backend on ${BACKEND_HOST}:${BACKEND_PORT
 # port publishing). Set BACKEND_HOST=127.0.0.1 when running with
 # network_mode: host to keep the backend on loopback only.
 #
-# --ws-max-size: chat attachments travel base64 inside one WS message; derive
-# the frame cap from the configured attachment policy (system.json) so uploads
-# the policy allows are not severed by uvicorn's 16MB default.
+# --ws-max-size: attachments are uploaded over HTTP, so this stays at 16 MB.
 #
 # --timeout-keep-alive: the frontend proxy (web/proxy.ts) forwards over Node's
 # http.globalAgent, which reaps idle sockets on a 5s timer — identical to
 # uvicorn's default, so both ends raced to close the same socket and the loser's
 # request died with ECONNRESET (a 500 in the UI). Stay well above the proxy's
 # reaper so the client is the only side retiring idle connections.
-WS_MAX_SIZE=$(python -c "from deeptutor.services.config import get_ws_max_size; print(get_ws_max_size())" 2>/dev/null || echo 16777216)
+WS_MAX_SIZE=$(python -c "from deeptutor.services.config import WS_MAX_SIZE; print(WS_MAX_SIZE)" 2>/dev/null || echo 16777216)
 KEEP_ALIVE=$(python -c "from deeptutor.services.config import HTTP_KEEP_ALIVE_TIMEOUT; print(HTTP_KEEP_ALIVE_TIMEOUT)" 2>/dev/null || echo 300)
 exec python -m uvicorn deeptutor.api.main:app --host ${BACKEND_HOST} --port ${BACKEND_PORT} --workers ${BACKEND_WORKERS} --no-access-log --no-proxy-headers --ws-max-size ${WS_MAX_SIZE} --timeout-keep-alive ${KEEP_ALIVE}
 EOF
@@ -358,19 +490,11 @@ for key in \
     CORS_ORIGINS \
     DISABLE_SSL_VERIFY \
     CHAT_ATTACHMENT_DIR \
-    AUTH_ENABLED \
-    NEXT_PUBLIC_AUTH_ENABLED \
     AUTH_USERNAME \
     AUTH_PASSWORD_HASH \
     AUTH_TOKEN_EXPIRE_HOURS \
     AUTH_COOKIE_SECURE \
-    POCKETBASE_URL \
-    POCKETBASE_PORT \
-    POCKETBASE_EXTERNAL_URL \
-    POCKETBASE_ADMIN_EMAIL \
-    POCKETBASE_ADMIN_PASSWORD \
-    DEEPTUTOR_API_BASE_URL \
-    DEEPTUTOR_AUTH_ENABLED; do
+    DEEPTUTOR_API_BASE_URL; do
     unset "$key"
 done
 
@@ -443,7 +567,6 @@ python -c "from deeptutor.services.setup.data_volume import check_container_data
 # started from it has them:
 #
 #   environment:
-#     DEEPTUTOR_EXTRAS: "math-animator,partners"
 #     DEEPTUTOR_APT_PACKAGES: "ffmpeg"
 #
 # Both steps are idempotent — a warm container only pays a check — and neither
@@ -490,14 +613,10 @@ PY
 export BACKEND_PORT=${BACKEND_PORT:-8001}
 export FRONTEND_PORT=${FRONTEND_PORT:-3782}
 
-# DEEPTUTOR_API_BASE_URL and DEEPTUTOR_AUTH_ENABLED are exported by the
-# export_runtime_settings_to_env eval above (see render_environment in
-# deeptutor/services/config/runtime_settings.py). web/proxy.ts reads them at
-# request time to rewrite /api/* and /ws/* to the backend and to gate the login
-# redirect. Keeping them in the single JSON-backed exporter means the Docker and
-# `deeptutor start` paths stay in sync.
+# export_runtime_settings_to_env sets DEEPTUTOR_API_BASE_URL above.
+# web/proxy.ts reads it at request time to route /api/* and /ws/*.
+# Export JSON settings for the supervised backend and frontend.
 echo "📌 API Base URL (proxy): ${DEEPTUTOR_API_BASE_URL:-http://localhost:${BACKEND_PORT}}"
-echo "📌 Auth enabled: ${DEEPTUTOR_AUTH_ENABLED:-false}"
 
 echo "📌 Backend Port: ${BACKEND_PORT}"
 echo "📌 Frontend Port: ${FRONTEND_PORT}"
@@ -538,6 +657,34 @@ except Exception:
 urllib.request.urlopen(f"http://localhost:{port}/health/ready", timeout=5).close()
 EOF
 
+# Validate without network access or deployment settings/secrets.
+RUN --network=none env -i /opt/python/bin/python -c "import sys; assert not sys._is_gil_enabled()" \
+    && check_home="$(mktemp -d)" \
+    && env -i PATH="$PATH" PYTHON_THREAD_INHERIT_CONTEXT=0 \
+        PYTHONDONTWRITEBYTECODE=1 DEEPTUTOR_HOME="$check_home" \
+        DEEPTUTOR_IGNORE_PROCESS_ENV_OVERRIDES=1 \
+        python -c "import deeptutor.api.main" \
+    && python scripts/checks/bytecode.py deeptutor.runtime.worker_process \
+        deeptutor.utils.document_extractor pypdfium2 \
+    && rm -rf "$check_home"
+
+# The tutor service. It comes after the backend so that a change to it, usually to a prompt,
+# leaves every layer above untouched. It reads the schemas in /app/contracts. Tests and documents stay out (.dockerignore), except the
+# prompt inventory it reads at startup.
+COPY tutor/service/ ./tutor/service/
+COPY tutor/plugin/ ./tutor/plugin/
+COPY tutor/docs/prompts/INVENTORY.md ./tutor/docs/prompts/INVENTORY.md
+# The journal is the only place the tutor writes to. The check loads the whole service and its prompts.
+RUN --network=none python -m compileall -q -j 0 /app/tutor \
+    && install -d -o deeptutor -g deeptutor /app/tutor/plugin/runtime/logs \
+    && cd /app/tutor \
+    && env -u PYTHON_THREAD_INHERIT_CONTEXT PYTHONPATH=/app/tutor:/app/tutor/plugin python -c "\
+import service.tm_service.app; \
+from service.tm_service.config import DEFAULT_RUNTIME_DIR; \
+from tm.services.required_prompts import RequiredPrompts; \
+RequiredPrompts(DEFAULT_RUNTIME_DIR).check()" \
+    && command -v maxima
+
 # Expose ports
 EXPOSE 8001 3782
 
@@ -574,15 +721,23 @@ RUN rm -rf /app/web/.next \
     && mkdir -p /app/web/.next \
     && chown deeptutor:deeptutor /app/web /app/web/.next
 
-# Install development tools
-RUN apt-get update && apt-get install -y --no-install-recommends \
+# Install development tools (reuse apt cache mounts)
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache \
+    && apt-get update && apt-get install -y --no-install-recommends \
     vim \
-    git \
-    && rm -rf /var/lib/apt/lists/*
+    git
 
-# Install development Python packages
-RUN pip install --no-cache-dir \
-    pre-commit \
+# Install development Python packages with the same wheel policy/interpreter.
+ARG PYPI_MIRROR=
+RUN --mount=type=cache,target=/root/.cache/uv,sharing=locked \
+    --mount=type=bind,from=uv-bin,source=/uv,target=/usr/local/bin/uv \
+    UV_LINK_MODE=copy UV_NO_BUILD=1 \
+    UV_INDEX_URL="${PYPI_MIRROR:-https://pypi.org/simple}" \
+    uv pip install --system --python /opt/python/bin/python \
+    --only-binary :all: \
     black \
     ruff
 
@@ -591,7 +746,7 @@ RUN pip install --no-cache-dir \
 # the production stage is reused as-is.
 RUN cat > /etc/supervisor/conf.d/programs.conf <<'EOF'
 [program:backend]
-command=/bin/bash -c "exec python -m uvicorn deeptutor.api.main:app --host 0.0.0.0 --port ${BACKEND_PORT:-8001} --reload --no-access-log --no-proxy-headers --ws-max-size $(python -c 'from deeptutor.services.config import get_ws_max_size; print(get_ws_max_size())' 2>/dev/null || echo 16777216) --timeout-keep-alive $(python -c 'from deeptutor.services.config import HTTP_KEEP_ALIVE_TIMEOUT; print(HTTP_KEEP_ALIVE_TIMEOUT)' 2>/dev/null || echo 300)"
+command=/bin/bash -c "exec python -m uvicorn deeptutor.api.main:app --host 0.0.0.0 --port ${BACKEND_PORT:-8001} --reload --no-access-log --no-proxy-headers --ws-max-size $(python -c 'from deeptutor.services.config import WS_MAX_SIZE; print(WS_MAX_SIZE)' 2>/dev/null || echo 16777216) --timeout-keep-alive $(python -c 'from deeptutor.services.config import HTTP_KEEP_ALIVE_TIMEOUT; print(HTTP_KEEP_ALIVE_TIMEOUT)' 2>/dev/null || echo 300)"
 directory=/app
 user=deeptutor
 autostart=true

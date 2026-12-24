@@ -1,0 +1,95 @@
+{
+  "organizations": [
+    {
+      "owner": "admin",
+      "name": "gradus",
+      "displayName": "Gradus (local)",
+      "websiteUrl": "http://localhost:${WEB_PORT}",
+      "passwordType": "bcrypt",
+      "passwordOptions": ["AtLeast6"],
+      "countryCodes": ["US"],
+      "defaultApplication": "gradus-app",
+      "tags": [],
+      "languages": ["zh", "en"],
+      "initScore": 0,
+      "enableSoftDeletion": false,
+      "isProfilePublic": false
+    }
+  ],
+  "groups": [
+    {"owner": "gradus", "name": "all-users", "displayName": "all-users", "type": "Virtual", "isTopGroup": true, "isEnabled": true},
+    {"owner": "gradus", "name": "standard-users", "displayName": "standard-users", "type": "Virtual", "isTopGroup": true, "isEnabled": true},
+    {"owner": "gradus", "name": "default-standard", "displayName": "default-standard", "type": "Virtual", "isTopGroup": true, "isEnabled": true}
+  ],
+  "applications": [
+    {
+      "owner": "admin",
+      "name": "gradus-app",
+      "displayName": "Gradus (local)",
+      "organization": "gradus",
+      "cert": "cert-built-in",
+      "enablePassword": true,
+      "enableSignUp": false,
+      "clientId": "${APP_CLIENT_ID}",
+      "clientSecret": "${APP_CLIENT_SECRET}",
+      "signinMethods": [{"name": "Password", "displayName": "Password", "rule": "All"}],
+      "grantTypes": ["authorization_code"],
+      "redirectUris": [
+        "^http://localhost:${WEB_PORT}/api/auth/oidc/callback$$",
+        "^http://localhost:${WEB_PORT}/api/auth/oidc/logout/callback$$"
+      ],
+      "tokenFormat": "JWT",
+      "tokenFields": [],
+      "expireInHours": 168,
+      "providers": [],
+      "signupItems": []
+    },
+    {
+      "owner": "admin",
+      "name": "gradus-provision",
+      "displayName": "Gradus provisioning (local)",
+      "organization": "gradus",
+      "cert": "cert-built-in",
+      "enablePassword": false,
+      "enableSignUp": false,
+      "clientId": "${PROVISION_CLIENT_ID}",
+      "clientSecret": "${PROVISION_CLIENT_SECRET}",
+      "grantTypes": [],
+      "redirectUris": [],
+      "tokenFormat": "JWT",
+      "tokenFields": [],
+      "expireInHours": 1,
+      "providers": [],
+      "signupItems": []
+    }
+  ],
+  "users": [
+    {
+      "owner": "gradus",
+      "name": "${USERNAME}",
+      "type": "normal-user",
+      "password": "${PASSWORD}",
+      "displayName": "Local developer",
+      "email": "",
+      "phone": "",
+      "groups": ["gradus/all-users"],
+      "signupApplication": "gradus-app",
+      "isAdmin": false,
+      "isForbidden": false,
+      "isDeleted": false
+    }
+  ],
+  "roles": [
+    {"owner": "gradus", "name": "admin", "displayName": "admin", "users": ["gradus/${USERNAME}"], "groups": [], "roles": [], "domains": [], "isEnabled": true},
+    {"owner": "gradus", "name": "user", "displayName": "user", "users": [], "groups": [], "roles": [], "domains": [], "isEnabled": true}
+  ],
+  "models": [
+    {
+      "owner": "gradus",
+      "name": "model-gradus",
+      "displayName": "Gradus",
+      "description": "scripts/dev_setup.py writes the real text from deeptutor/access/provisioning.py.",
+      "modelText": "[request_definition]\nr = sub, obj, act\n[policy_definition]\np = sub, obj, act\n[policy_effect]\ne = some(where (p.eft == allow))\n[matchers]\nm = false"
+    }
+  ]
+}

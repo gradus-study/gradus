@@ -1,0 +1,13 @@
+[Unit]
+Description=Bounded Casdoor readiness watchdog
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/gradus/casdoor-watchdog.env
+ExecStart=/usr/local/libexec/gradus-casdoor-watchdog.sh
+# Exit 2 means the one-hour restart budget was exhausted and needs an operator.
+SuccessExitStatus=0
+User=root
+Group=docker

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 # ============================================
 # DeepTutor Docker Ignore File
 # ============================================
@@ -13,15 +14,28 @@
 .gitattributes
 
 # ============================================
+# The tutor service: only its code and prompts go into the image.
+# It checks its prompts against docs/prompts/INVENTORY.md at startup.
+# ============================================
+tutor/*
+!tutor/plugin/
+!tutor/service/
+!tutor/docs/
+tutor/docs/*
+!tutor/docs/prompts/
+tutor/docs/prompts/*
+!tutor/docs/prompts/INVENTORY.md
+tutor/plugin/runtime/logs/
+tutor/**/*.pyc
+
+# ============================================
 # Documentation
 # ============================================
 *.md
 !README.md
 docs/
-docs-for-dev/
 assets/gifs/
 assets/figs/
-assets/README/
 
 # ============================================
 # Python
@@ -51,6 +65,9 @@ MANIFEST
 
 # Virtual environments
 .env
+# Passwords and data of local sign-in, see deploy/local.
+.env.local
+.local/
 *.env
 env/
 venv/
@@ -104,7 +121,6 @@ web/out/
 # Docker
 # ============================================
 Dockerfile*
-docker-compose*.yml
 .docker/
 .dockerignore
 
@@ -147,8 +163,5 @@ temp/
 *.tmp
 *.temp
 
-# ============================================
-# License and Communication
-# ============================================
-LICENSE
-Communication.md
+# The image carries the licences of what it contains.
+!THIRD_PARTY_NOTICES.md

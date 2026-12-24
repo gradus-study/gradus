@@ -1,0 +1,39 @@
+# Add to the existing Caddyfile (replace the hostname with the real domain).
+# Caddy keeps renewing the certificate; no change to its TLS setup.
+# Caddy must reach the app: either join the Caddy container to the compose
+# network "gradus-net" and use app:3782, or use the host loopback port
+# (host.docker.internal:3782 / 127.0.0.1:3782 if Caddy runs on the host).
+gradus.example.com {
+	# PDF uploads; keep in step with the attachment limits in system.json.
+	request_body {
+		max_size 200MB
+	}
+	# Plain links page. Mount deploy/prod/admin at /srv/gradus-admin in the
+	# existing Caddy container. There is intentionally no forward_auth here;
+	# Gradus admin stays at /admin in the app; this page is /ops.
+	handle /ops {
+		redir /ops/ 308
+	}
+	handle_path /ops/* {
+		root * /srv/gradus-admin
+		file_server
+	}
+	handle {
+		reverse_proxy app:3782 {
+			# SSE / streaming chat: do not buffer.
+			flush_interval -1
+			# Long model turns.
+			transport http {
+				response_header_timeout 10m
+				read_timeout 10m
+			}
+		}
+	}
+	encode zstd gzip
+}
+
+# Replace example.com with the production domain. Caddy must join gradus-net
+# so it can resolve the private Casdoor service; no host port is published.
+auth.example.com {
+	reverse_proxy casdoor:8000
+}

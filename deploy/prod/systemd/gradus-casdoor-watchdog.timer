@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the bounded Casdoor readiness watchdog every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+Unit=gradus-casdoor-watchdog.service
+
+[Install]
+WantedBy=timers.target

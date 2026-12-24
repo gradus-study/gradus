@@ -1,0 +1,34 @@
+# GoModel: which providers to call and which models they offer.
+# Copy to config.yaml in GOMODEL_CONFIG_DIR and restart the container after each change.
+# Keys stay in .env; ${NAME} is read from the container's environment.
+server:
+  port: "8080"
+  master_key: "${GOMODEL_MASTER_KEY}"
+
+logging:
+  retention_days: 3
+usage:
+  retention_days: 30
+
+models:
+  # A provider's own model list plus the models named below.
+  configured_provider_models_mode: "merge"
+
+providers:
+  # Any endpoint compatible with OpenAI. Use the ids below in model_registry.json.
+  main:
+    type: openai
+    base_url: "https://your-provider.example/v1"
+    api_key: "${GRADUS_PROVIDER_A_API_KEY}"
+    models:
+      - id: "your-model-name"
+        metadata:
+          context_window: 128000
+          max_output_tokens: 32000
+          modes: ["chat"]
+
+  # Embedding and reranking for the libraries. DEEPTUTOR_KB_RERANK_URL contains the name "siliconflow".
+  siliconflow:
+    type: openai
+    base_url: "https://api.siliconflow.cn/v1"
+    api_key: "${GRADUS_PROVIDER_B_API_KEY}"

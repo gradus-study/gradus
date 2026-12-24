@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily encrypted Casdoor SQLite backup
+After=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/gradus/casdoor-backup.env
+ExecStart=/usr/local/libexec/gradus-casdoor-backup.sh daily
+User=root
+Group=root
