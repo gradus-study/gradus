@@ -69,9 +69,12 @@ def figures_block(figures: Mapping[str, BridgeFigure]) -> str:
 
 
 def figure_ids(notes: str) -> tuple[str, ...]:
-    """The figures that the notes of a plan name in brackets, first use first."""
-    brackets = re.findall(r"[\[【]([^\]】\n]*)", notes or "")
-    return tuple(dict.fromkeys(re.findall(r"\bfig-\d+", "\n".join(brackets))))
+    """The figures that the notes of a plan name, first use first.
+
+    With or without brackets: planners write "show fig-1 here" as often as ``[fig-1]``. An id that is
+    part of a label, a path or a file name belongs to the student's own text.
+    """
+    return tuple(dict.fromkeys(re.findall(r"(?<![\w{/\\.-])fig-\d+(?![\w}/-]|\.\w)", notes or "", re.ASCII)))
 
 
 @dataclass(frozen=True)

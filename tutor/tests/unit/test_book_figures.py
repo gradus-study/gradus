@@ -173,8 +173,16 @@ def test_the_block_names_no_address():
 
 
 def test_the_ids_a_plan_names():
-    assert figure_ids("看 [fig-2]，再看 [fig-1] 和 [fig-2]，学生的 \\label{fig-3} 不算") == ("fig-2", "fig-1")
-    assert figure_ids("[fig-1, fig-2]、[fig-3: x[n] rises]、【fig-4】 fig-5") == ("fig-1", "fig-2", "fig-3", "fig-4")
+    assert figure_ids("看 [fig-2]，再看 [fig-1] 和 [fig-2]") == ("fig-2", "fig-1")
+    assert figure_ids("[fig-1, fig-2]、[fig-3: x[n] rises]、【fig-4】") == ("fig-1", "fig-2", "fig-3", "fig-4")
+    # As planners wrote it in real turns.
+    assert figure_ids("Show the figure here: fig-1 (a public DSP reference's Fig. 2-4, p. 46)") == ("fig-1",)
+    assert figure_ids("show fig-2 (图 7-16 心传导系模式图)，再展示fig-1。") == ("fig-2", "fig-1")
+    assert figure_ids("the panels of fig-3.") == ("fig-3",)
+
+
+def test_an_id_in_the_students_own_text_is_not_a_figure():
+    assert figure_ids(r"学生的 \label{fig-3}、\ref{fig-1}、fig-2.png、img/fig-1、my-fig-1、fig-1-old") == ()
 
 
 def test_a_passage_does_not_carry_the_addresses_of_its_recognized_pictures():
