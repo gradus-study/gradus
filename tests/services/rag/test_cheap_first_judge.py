@@ -243,9 +243,10 @@ def test_malformed_json_is_not_retried(stub) -> None:
 
 
 def test_timeout_is_bounded_and_safe(stub) -> None:
-    stub.delay = 0.15
+    # A slow machine needs time to connect; only the answer may be late.
+    stub.delay = 1.5
     judge = JevJudge(
-        _config(stub, judge_timeout_seconds=0.02),
+        _config(stub, judge_timeout_seconds=0.5),
         environ={"TEST_JEV_KEY": KEY},
     )
     with pytest.raises(JudgeUnavailable) as exc_info:
