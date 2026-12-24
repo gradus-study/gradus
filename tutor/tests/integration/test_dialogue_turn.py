@@ -1157,9 +1157,10 @@ def _figure(name: str, page: int, **row: Any) -> dict[str, Any]:
             "book_title": "合成代数", "material_role": "none", **row}
 
 
-def _figure_turn(sf, writer: str, *, notes: str = "抛物线的开口 [fig-1]", history=(), queries=("一",), **kwargs):
+def _figure_turn(sf, writer: str | list[str], *, notes: str = "抛物线的开口 [fig-1]", history=(), queries=("一",), **kwargs):
     found = {"一": [_figure("parabola", 15)], "二": [_figure("parabola", 15), _figure("roots", 16)]}
-    script = Script([plan(content_notes=notes, question_goal="none")], writer=[writer], queries=list(queries))
+    script = Script([plan(content_notes=notes, question_goal="none")], queries=list(queries),
+                    writer=[writer] if isinstance(writer, str) else writer)
     turn = _turn(sf, script, valves=_dialogue(), chunks=lambda body: {
         **_search_response([{**row, "library_ref": "admin:kb:synth"} for row in CHUNKS], "results", "retrieved"),
         "figures": [row for row in found[body["query"]]
@@ -1209,8 +1210,14 @@ def test_a_figure_is_the_only_source_of_an_english_reply(service_files) -> None:
 def test_pictures_that_do_not_exist_leave_no_gap(service_files) -> None:  # noqa: F811
     _script, turn = _figure_turn(
         service_files, "二次函数的图像是抛物线，如下图所示：\n\n![](images/0a1b.jpg)\n\n它有一条对称轴。", notes="抛物线")
-    assert turn.text == "二次函数的图像是抛物线。\n\n它有一条对称轴。"
+    assert turn.text == "二次函数的图像是抛物线，如下图所示：\n\n它有一条对称轴。"
     assert _record(turn)["figures"]["removed"] == ["address"]
+
+
+def test_a_reply_of_nothing_but_a_dead_picture_is_written_again(service_files) -> None:  # noqa: F811
+    script, turn = _figure_turn(service_files, ["![](images/0a1b.jpg)", "图像是抛物线。"], notes="抛物线")
+    assert turn.text == "图像是抛物线。" and len(script.bodies("writer")) == 2
+    assert _record(turn)["writer"]["retry_reason"] == "empty_reply"
 
 
 def test_an_earlier_figure_is_read_as_words(service_files) -> None:  # noqa: F811

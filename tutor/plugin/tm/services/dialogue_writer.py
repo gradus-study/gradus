@@ -27,7 +27,7 @@ import dataclasses
 import re
 import time
 from html import escape
-from typing import Any, Dict, FrozenSet, List, Literal, Mapping, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, FrozenSet, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.prompt_registry import PromptRegistry
@@ -416,6 +416,7 @@ class WriterContext:
         budget_seconds: total budget for every attempt of the turn, retry included;
             ``None`` or ``<= 0`` means none.
         max_tokens / temperature: used when the generation does not set them.
+        shows_nothing: whether a reply has nothing the student would see; it counts as empty.
     """
 
     gateway: ModelGateway
@@ -428,6 +429,7 @@ class WriterContext:
     budget_seconds: Optional[float] = None
     max_tokens: int = 2200
     temperature: float = 0.5
+    shows_nothing: Callable[[str], bool] = lambda text: not text
 
 
 @dataclasses.dataclass(frozen=True)
@@ -610,6 +612,8 @@ async def write_turn(arm: EffectiveArm, request: WriterMessages,
             call_usage = context.gateway.take_usage()
             _add_usage(usage, call_usage)
         text = str(text or "").strip()
+        if not error and context.shows_nothing(text):
+            text = ""
         usage_fields = _usage_fields(context.gateway)
         finish_missing += bool(text and not error and usage_fields.get("terminal_event") == "none")
         problem = _undeliverable(text, error, call_usage, usage_fields)

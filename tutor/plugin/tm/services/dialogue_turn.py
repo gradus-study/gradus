@@ -17,7 +17,7 @@ import pathlib
 import re
 import time
 import traceback
-from typing import Any, Dict, Iterable, List, Mapping, MutableMapping, NoReturn, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, MutableMapping, NoReturn, Optional, Sequence, Tuple, Union
 
 from ..host.ports import BridgeFatalError
 from ..infra.registry import model_has_vision
@@ -497,7 +497,7 @@ class _Turn:
         notation = self._notation()
         from .about_me import student_information
         # Only what the plan names reaches the writer, so whether a figure is shown is the planner's choice.
-        named = book_figures.figure_ids(plan_text(plan))
+        named = book_figures.figure_ids(plan.content_notes)
         figures = {fid: self.figures[fid] for fid in named if fid in self.figures}
         request = build_writer_messages(
             plan, history, latest, items, notation, self.arm, prompts=self.prompts,
@@ -516,7 +516,8 @@ class _Turn:
         self.record["cited_omitted"] = len(cited - set(request.source_ids))
         self.record["cited_clipped"] = len(cited & set(request.clipped_ids))
 
-        reply = await self._write(request, "writer")
+        reply = await self._write(request, "writer", lambda text: not book_figures.place_figures(
+            text, figures, named=named).text.strip())
         reply = await self._post_write(plan, history, latest, request, notation, reply)
         language = getattr(owner, "_turn_language", "")
         placed = self._place_figures(reply, figures, named)
@@ -526,7 +527,7 @@ class _Turn:
             self.record["citations_removed"] = removed
         text = book_figures.cite_figures(text, self._number_figures(placed.captions))
         text = owner._render_citations(text, inputs.discipline)
-        text = book_figures.render_figures(text, placed, figures,
+        text = book_figures.render_figures(text, placed, figures, given=request.source_ids,
                                            english=presentation.answer_english(language, text))
         text = presentation.localize_notes(text, presentation.answer_english(language, text))
         text = presentation.normalize(text)
@@ -543,9 +544,7 @@ class _Turn:
 
     def _place_figures(self, reply: str, figures: Mapping[str, BridgeFigure],
                        named: Sequence[str]) -> book_figures.PlacedFigures:
-        language = getattr(self.owner, "_turn_language", "")
-        placed = book_figures.place_figures(
-            reply, figures, named=named, english=presentation.answer_english(language, reply))
+        placed = book_figures.place_figures(reply, figures, named=named)
         if self.figures or placed.removed:
             self.record["figures"] = {"found": len(self.figures), "planned": len(named),
                                       "shown": len(placed.captions), "removed": list(placed.removed)}
@@ -1019,12 +1018,12 @@ class _Turn:
             self.writer_deadline = time.monotonic() + (min(total, left) if total > 0 else left)
         return max(0.0, self.writer_deadline - time.monotonic())
 
-    def _writer_context(self) -> WriterContext:
+    def _writer_context(self, shows_nothing: Callable[[str], bool]) -> WriterContext:
         valves = self.valves
         # At least a moment: write_turn takes 0 for "no budget", not for "spent".
         budget = max(1e-3, self._writer_budget())
         return WriterContext(
-            budget_seconds=budget,
+            budget_seconds=budget, shows_nothing=shows_nothing,
             gateway=self.gateway, default_model=self.writer_id,
             generation=self.owner._writer_gen(self.inputs.discipline),
             request_timeout=float(getattr(valves, "request_timeout", 240.0)),
@@ -1032,7 +1031,8 @@ class _Turn:
             stall_timeout=float(getattr(valves, "writer_stall_timeout_seconds", 45.0)),
             call_timeout=float(getattr(valves, "writer_call_timeout_seconds", 240.0)))
 
-    async def _write(self, request: WriterMessages, key: str) -> str:
+    async def _write(self, request: WriterMessages, key: str,
+                     shows_nothing: Callable[[str], bool]) -> str:
         """Run the writer once; a failure ends the turn."""
         owner = self.owner
         owner._check_cancelled()
@@ -1040,7 +1040,7 @@ class _Turn:
         await owner._emit(self.emitter, f"⑥ 写作器 {model}…", stage="writing")
         await owner._stage(self.emitter, "✍️ 正在撰写讲解内容…", "writing")
         result = await owner._await_with_progress(
-            write_turn(self.arm, request, self._writer_context()), self.emitter,
+            write_turn(self.arm, request, self._writer_context(shows_nothing)), self.emitter,
             "✍️ 正在撰写讲解内容", stage="writing")
         owner._check_cancelled()
         fields: Dict[str, Any] = {"model": result.model, "attempts": result.attempts,

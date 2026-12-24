@@ -57,10 +57,28 @@ def closing_delimiters(text: str) -> str:
 
 
 def label_text(value: object) -> str:
+    """``value`` as the label of a directive, which ends at the first ``]`` without a ``[``."""
     text = str(value or "").replace("\n", " ").replace("\r", " ")
-    # LaTeX commands inside label math must retain their original backslashes.
-    return "".join(part if i % 2 else re.sub(r"([\\`*_[\]<>])", r"\\\1", part)
+    # LaTeX commands inside label math must retain their original backslashes. A colon before a
+    # word would start an inline directive.
+    return "".join(_balanced(part) if i % 2 else re.sub(r"([\\`*_[\]<>]|:(?=\w))", r"\\\1", part)
                    for i, part in enumerate(re.split(r"(\$(?:\\.|[^$\n])+\$)", text)))
+
+
+def _balanced(math: str) -> str:
+    """A formula with commands for the brackets that have no partner, as in ``[0,1)``."""
+    tokens = re.findall(r"\\.|[^\\]|\\", math)
+    alone: list[int] = []
+    for i, token in enumerate(tokens):
+        if token == "]" and alone and tokens[alone[-1]] == "[":
+            alone.pop()
+        elif token in ("[", "]"):
+            alone.append(i)
+    for i in alone:
+        tokens[i] = r"\lbrack" if tokens[i] == "[" else r"\rbrack"
+        if tokens[i + 1][0].isalpha():
+            tokens[i] += " "
+    return "".join(tokens)
 
 
 def attributes(**values: object) -> str:

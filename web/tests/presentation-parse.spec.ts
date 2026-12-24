@@ -128,6 +128,24 @@ c &= d
     expect(nodes(parsePresentation(preparePresentation(input)), 'math')).toEqual([])
   })
 
+  it.each([
+    [String.raw`区间 $\lbrack0,1)$ 与 $(0,a\rbrack$ 上`, ['区间 ', String.raw`\lbrack0,1)`, ' 与 ', String.raw`(0,a\rbrack`, ' 上']],
+    [String.raw`序列 $x[n]$，采样 x\[0\]`, ['序列 ', 'x[n]', '，采样 x[0]']],
+    [String.raw`比值 A\:B，北京\:科学，12\:30`, ['比值 A:B，北京:科学，12:30']],
+  ])('reads the whole caption of a book figure: %s', (label, expected) => {
+    const input = `前文。\n\n::figure[${label}]{n="1" label="图 1" src="/api/a" source="1" note="（资料来源：文献[1]）"}\n\n后文。`
+    const tree = parsePresentation(preparePresentation(input, 'zh'))
+    expect(tree.children?.map(node => node.type)).toEqual(['paragraph', 'leafDirective', 'paragraph'])
+    const figure = tree.children![1]
+    expect(figure.attributes).toMatchObject({ n: '1', label: '图 1', src: '/api/a', source: '1' })
+    expect(figure.children?.map(node => node.value)).toEqual(expected)
+    for (const formula of nodes(figure, 'inlineMath')) {
+      const html = renderPresentationMath(formula.value!)
+      expect(html).toContain('katex')
+      expect(html).not.toContain('katex-error')
+    }
+  })
+
   it('is idempotent for the complete fixture', () => {
     const once = preparePresentation(PRESENTATION_DEMO)
     expect(preparePresentation(once)).toBe(once)
