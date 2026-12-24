@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -51,8 +52,6 @@ const CATALOG_SERVICES = new Set<string>([
   "search",
   "tts",
   "stt",
-  "imagegen",
-  "videogen",
 ]);
 
 type PanelRow = SettingsReadinessRow & {
@@ -122,7 +121,7 @@ export default function SettingsReadinessPanel({
   enabled: boolean;
 }) {
   const { t } = useTranslation();
-  const { catalog, diagnosticsResults, draftState } = useSettings();
+  const { catalog, diagnosticsResults } = useSettings();
   const [snapshot, setSnapshot] = useState<SettingsReadinessSnapshot | null>(
     null,
   );
@@ -186,18 +185,6 @@ export default function SettingsReadinessPanel({
     items.sort((left, right) =>
       left.severity === right.severity ? 0 : left.severity === "blocker" ? -1 : 1,
     );
-    if (draftState !== "clean") {
-      items.push({
-        key: "draft",
-        severity: "warning",
-        label: t("readiness.attention.draft"),
-        detail:
-          draftState === "saved"
-            ? t("readiness.attention.draftSaved")
-            : t("readiness.attention.draftUnsaved"),
-        href: settingsAnchorHref("llm"),
-      });
-    }
     for (const notice of snapshot?.notices ?? []) {
       if (notice.severity !== "suggestion") continue;
       const row = rows.find((item) => item.id === notice.row_id);
@@ -210,7 +197,7 @@ export default function SettingsReadinessPanel({
       });
     }
     return items;
-  }, [rows, snapshot, draftState, t]);
+  }, [rows, snapshot, t]);
   // Render unconditionally: read-only users still benefit from seeing the
   // readiness state, just without the interactive controls they cannot use.
   const summary = snapshot

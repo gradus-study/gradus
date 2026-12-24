@@ -1,11 +1,49 @@
+// Modified by the Gradus project, 2026.
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { initI18n } from "@/i18n/init";
 import ThemeScript from "@/components/ThemeScript";
-import { THEME_STORAGE_KEY, initializeTheme, setTheme } from "@/lib/theme";
+import AppearanceSettingsSection from "@/features/settings/sections/AppearanceSettingsSection";
+import {
+  THEME_STORAGE_KEY,
+  initializeTheme,
+  paletteClasses,
+  setClarityAppearance,
+  setSkinPreference,
+  setTheme,
+} from "@/lib/theme";
+import {
+  CLARITY_APPEARANCE_STORAGE_KEY,
+  RADIX_APPEARANCE_STORAGE_KEY,
+  SKIN_STORAGE_KEY,
+  SKINS,
+} from "@/lib/theme-skins";
+
+initI18n("en");
+
+vi.mock("next/dynamic", () => ({
+  default: () => () => <div data-testid="code-preview" />,
+}));
+
+vi.mock("@/features/settings/store", () => ({
+  useUiSettings: () => ({
+    contentFontScale: 100,
+    contentLineSpacing: "normal",
+    updateContentFontScale: vi.fn(),
+    updateContentLineSpacing: vi.fn(),
+    resetLearningText: vi.fn(),
+    codeBlockTheme: "oneDark",
+    codeBlockShowLineNumbers: false,
+    codeBlockWrapLongLines: false,
+    updateCodeBlockTheme: vi.fn(),
+    updateCodeBlockShowLineNumbers: vi.fn(),
+    updateCodeBlockWrapLongLines: vi.fn(),
+  }),
+}));
 
 type SchemeListener = (event: { matches: boolean; media: string }) => void;
 
@@ -77,9 +115,21 @@ function runThemeScript() {
 afterEach(() => {
   localStorage.clear();
   document.documentElement.className = "";
+  document.documentElement.removeAttribute("data-skin");
 });
 
+// The upstream palettes keep their own classes under the deeptutor skin; the
+// Clarity default (light/dark only) has its own block at the end.
+function withDeeptutorSkin() {
+  beforeEach(() => {
+    localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
+  });
+}
+
+const html = () => document.documentElement;
+
 describe("system theme follows the OS", () => {
+  withDeeptutorSkin();
   it("does not persist the first-visit fallback and updates when the OS scheme changes", () => {
     const media = installColorScheme(false);
 
@@ -145,6 +195,7 @@ describe("system theme follows the OS", () => {
 });
 
 describe("theme script before hydration", () => {
+  withDeeptutorSkin();
   it("paints the OS theme without writing the fallback into localStorage", () => {
     installColorScheme(true);
 
@@ -179,19 +230,204 @@ describe("theme script before hydration", () => {
 });
 
 describe("appearance settings", () => {
-  it("offers a System option alongside the explicit themes", () => {
-    const source = readFileSync(
-      path.join(process.cwd(), "features", "settings", "sections", "AppearanceSettingsSection.tsx"),
-      "utf8",
-    );
+  it("shows the unified picker with no upstream System tile and migrates the OS-following state", async () => {
+    // One list, exactly one selected tile. The upstream OS-following
+    // preference has no tile, so the picker migrates it once on load.
+    installColorScheme(true);
+    localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
+    localStorage.setItem(THEME_STORAGE_KEY, "system");
 
-    expect(source).toMatch(/id:\s*"system"/);
-    expect(source).toMatch(/t\("System"\)/);
+    await act(async () => {
+      render(<AppearanceSettingsSection />);
+    });
+
+    const group = screen.getByRole("group", { name: "Theme" });
+    expect(within(group).queryByRole("button", { name: "System" })).toBeNull();
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    expect(within(group).getAllByRole("button", { pressed: true })).toHaveLength(1);
+    expect(within(group).getByRole("button", { name: "Dark" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 
   it("starts the live system listener from the app shell", () => {
     const source = readFileSync(path.join(process.cwd(), "context", "AppShellContext.tsx"), "utf8");
 
     expect(source).toMatch(/initializeTheme\s*\(/);
+  });
+});
+
+describe("Clarity skin (the default)", () => {
+  it("maps every palette onto light or dark only", () => {
+    expect(paletteClasses("snow", "clarity")).toEqual([]);
+    expect(paletteClasses("light", "clarity")).toEqual([]);
+    expect(paletteClasses("dark", "clarity")).toEqual(["dark"]);
+    expect(paletteClasses("glass", "clarity")).toEqual(["dark"]);
+    expect(paletteClasses("glass", "deeptutor")).toEqual(["dark", "theme-glass"]);
+    expect(paletteClasses("snow", "deeptutor")).toEqual(["theme-snow"]);
+  });
+
+  it("paints Clarity before hydration when nothing is stored, following the OS", () => {
+    installColorScheme(true);
+    runThemeScript();
+    expect(html().getAttribute("data-skin")).toBe("clarity");
+    expect(html().className).toBe("dark");
+    expect(localStorage.getItem(SKIN_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+
+    html().className = "";
+    installColorScheme(false);
+    runThemeScript();
+    expect(html().getAttribute("data-skin")).toBe("clarity");
+    expect(html().className).toBe("");
+  });
+
+  it("keeps a stored deeptutor skin and its palette classes", () => {
+    installColorScheme(false);
+    localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
+    localStorage.setItem(THEME_STORAGE_KEY, "glass");
+    runThemeScript();
+    expect(html().getAttribute("data-skin")).toBe("deeptutor");
+    expect(html().classList.contains("theme-glass")).toBe(true);
+  });
+
+  it("script and runtime agree for every stored preference", () => {
+    for (const skin of SKINS) {
+      for (const theme of ["light", "snow", "dark", "glass", "system"]) {
+        for (const clarity of ["system", "light", "dark", "bogus"]) {
+          for (const dark of [false, true]) {
+            installColorScheme(dark);
+            localStorage.setItem(SKIN_STORAGE_KEY, skin);
+            localStorage.setItem(THEME_STORAGE_KEY, theme);
+            localStorage.setItem(CLARITY_APPEARANCE_STORAGE_KEY, clarity);
+            localStorage.setItem(RADIX_APPEARANCE_STORAGE_KEY, clarity);
+            html().className = "";
+            runThemeScript();
+            const painted = html().className;
+            html().className = "";
+            initializeTheme();
+            expect(html().className, `${skin}/${theme}/${clarity}/${dark}`).toBe(painted);
+            expect(html().getAttribute("data-skin")).toBe(skin);
+          }
+        }
+      }
+    }
+  });
+
+  it("Clarity's light/dark is its own key; the account palette does not drive it", () => {
+    installColorScheme(false);
+    localStorage.setItem(THEME_STORAGE_KEY, "glass");
+    initializeTheme();
+    expect(html().className).toBe("");
+    setTheme("dark");
+    expect(html().className).toBe("");
+    setClarityAppearance("dark");
+    expect(html().className).toBe("dark");
+    expect(localStorage.getItem(CLARITY_APPEARANCE_STORAGE_KEY)).toBe("dark");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+  });
+
+  it("a Cream user who tries Clarity light gets Cream back", () => {
+    installColorScheme(true);
+    localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
+    localStorage.setItem(THEME_STORAGE_KEY, "light");
+    initializeTheme();
+    expect(html().className).toBe("");
+    setSkinPreference("clarity");
+    setClarityAppearance("light");
+    expect(html().className).toBe("");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+    setSkinPreference("deeptutor");
+    expect(html().getAttribute("data-skin")).toBe("deeptutor");
+    expect(html().className).toBe("");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light");
+  });
+
+  it("switching skin repaints from that skin's own preference", () => {
+    installColorScheme(false);
+    localStorage.setItem(THEME_STORAGE_KEY, "glass");
+    initializeTheme();
+    expect(html().className).toBe("");
+    setSkinPreference("deeptutor");
+    expect(localStorage.getItem(SKIN_STORAGE_KEY)).toBe("deeptutor");
+    expect(html().getAttribute("data-skin")).toBe("deeptutor");
+    expect(html().classList.contains("theme-glass")).toBe(true);
+    setSkinPreference("clarity");
+    expect(html().className).toBe("");
+  });
+
+  it("follows live OS changes under Clarity without the snow class", () => {
+    const media = installColorScheme(false);
+    localStorage.setItem(THEME_STORAGE_KEY, "light");
+    initializeTheme();
+    expect(html().className).toBe("");
+    media.setDark(true);
+    expect(html().className).toBe("dark");
+    media.setDark(false);
+    expect(html().className).toBe("");
+  });
+});
+
+describe("Radix skin", () => {
+  it("keeps all three skins' choices across switching and follows live OS changes", () => {
+    const media = installColorScheme(false);
+    localStorage.setItem(THEME_STORAGE_KEY, "glass");
+    localStorage.setItem(CLARITY_APPEARANCE_STORAGE_KEY, "dark");
+    initializeTheme();
+    setSkinPreference("radix");
+    expect(html().className).toBe("");
+    media.setDark(true);
+    expect(html().className).toBe("dark");
+    setClarityAppearance("light", "radix");
+    expect(html().className).toBe("");
+    setSkinPreference("clarity");
+    expect(html().className).toBe("dark");
+    setSkinPreference("deeptutor");
+    expect(html().className).toBe("dark theme-glass");
+    setSkinPreference("radix");
+    expect(html().className).toBe("");
+    expect(localStorage.getItem(RADIX_APPEARANCE_STORAGE_KEY)).toBe("light");
+    expect(localStorage.getItem(CLARITY_APPEARANCE_STORAGE_KEY)).toBe("dark");
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("glass");
+  });
+
+  it("selects Radix light, dark and system from Appearance with exactly one selected tile", () => {
+    const media = installColorScheme(false);
+    initializeTheme();
+    render(<AppearanceSettingsSection />);
+    const group = screen.getByRole("group", { name: "Theme" });
+    for (const [label, mode] of [
+      ["Radix Slate + Blue light", "light"],
+      ["Radix Slate + Blue dark", "dark"],
+      ["Radix Slate + Blue", "system"],
+    ]) {
+      fireEvent.click(within(group).getByRole("button", { name: label }));
+      expect(localStorage.getItem(SKIN_STORAGE_KEY)).toBe("radix");
+      expect(localStorage.getItem(RADIX_APPEARANCE_STORAGE_KEY)).toBe(mode);
+      expect(within(group).getAllByRole("button", { pressed: true })).toHaveLength(1);
+      expect(within(group).getByRole("button", { name: label })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      expect(html().className).toBe(mode === "dark" ? "dark" : "");
+    }
+    act(() => media.setDark(true));
+    expect(html().className).toBe("dark");
+  });
+
+  it("repaints the selected tile and document after another tab changes Radix appearance", () => {
+    installColorScheme(false);
+    setSkinPreference("radix");
+    render(<AppearanceSettingsSection />);
+    act(() => {
+      localStorage.setItem(RADIX_APPEARANCE_STORAGE_KEY, "dark");
+      window.dispatchEvent(new StorageEvent("storage", { key: RADIX_APPEARANCE_STORAGE_KEY }));
+    });
+    expect(html().className).toBe("dark");
+    expect(screen.getByRole("button", { name: "Radix Slate + Blue dark" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
   });
 });

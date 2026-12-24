@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import dynamic from "next/dynamic";
 import {
@@ -34,6 +35,10 @@ const LazySessionViewerPanel = forwardRef<
 >(function LazySessionViewerPanel(props, ref) {
   const panelRef = useRef<SessionViewerPanelHandle | null>(null);
   const queuedCalls = useRef<QueuedCall[]>([]);
+  // An open requested while the chunk loads must not reopen the panel after
+  // the user has closed it. Close bumps the token; the queued open checks it
+  // when the panel finally mounts.
+  const composeOpenToken = useRef(0);
   const [loadRequested, setLoadRequested] = useState(props.open);
   // Once opened, stay mounted. Unmounting on close cut the slide-out short
   // (the panel vanished while the chat column was still easing back) and
@@ -88,6 +93,17 @@ const LazySessionViewerPanel = forwardRef<
       openWebTab: (url) => callPanel((panel) => panel.openWebTab(url)),
       openMarkdownNoteTab: () =>
         callPanel((panel) => panel.openMarkdownNoteTab()),
+      openComposeTab: (owner) => {
+        const token = ++composeOpenToken.current;
+        callPanel((panel) => {
+          if (composeOpenToken.current !== token) return;
+          panel.openComposeTab(owner);
+        });
+      },
+      closeComposeTab: () => {
+        composeOpenToken.current += 1;
+        callPanel((panel) => panel.closeComposeTab());
+      },
       openQuizFollowupTab: (context) =>
         callPanel((panel) => panel.openQuizFollowupTab(context)),
       openSideChatTab: (options) => callPanel((panel) => panel.openSideChatTab(options)),
@@ -103,6 +119,8 @@ const LazySessionViewerPanel = forwardRef<
         callPanel((panel) => panel.openGeogebraTab(payload)),
       openSubagentTab: (callId, label, events, focus) =>
         callPanel((panel) => panel.openSubagentTab(callId, label, events, focus)),
+      openReaderTab: (target) =>
+        callPanel((panel) => panel.openReaderTab(target)),
       focusActivityHome: () => callPanel((panel) => panel.focusActivityHome()),
     }),
     [callPanel],

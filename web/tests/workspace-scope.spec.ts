@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { beforeEach, expect, it, vi } from "vitest";
 import { activeWorkspaceId, navigateTask, rememberWorkspaceId, scopedUrl } from "@/lib/workspace-scope";
 import { apiUrl, wsUrl } from "@/lib/api";
@@ -11,7 +12,7 @@ beforeEach(() => {
 
 it("uses the default workspace and keeps explicitly scoped URLs immutable", () => {
   expect(activeWorkspaceId()).toBe("");
-  expect(apiUrl("/api/reading/materials")).toBe("/api/reading/materials?dt_workspace=");
+  expect(apiUrl("/api/books")).toBe("/api/books?dt_workspace=");
   const fixed = scopedUrl("/files/attachments/a/b/file.pdf", "ws_a");
   window.history.replaceState(null, "", "/learning?dt_workspace=ws_b");
   expect(scopedUrl(fixed)).toBe(fixed);
@@ -49,6 +50,30 @@ it("keeps bare task navigation in the current workspace", () => {
   const push = vi.fn();
   navigateTask("/kanban", push);
   expect(push).toHaveBeenCalledWith("/kanban?dt_workspace=ws_a");
+});
+
+it("moves between conversations without asking the router", () => {
+  window.history.replaceState(null, "", "/chat/s1?dt_workspace=ws_a&readerPage=4");
+  const push = vi.fn();
+  navigateTask("/chat/s2", push);
+  expect(window.location.pathname + window.location.search).toBe("/chat/s2?dt_workspace=ws_a");
+  navigateTask("/chat?mode=learning", push);
+  expect(window.location.pathname + window.location.search).toBe(
+    "/chat?mode=learning&dt_workspace=ws_a",
+  );
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("leaves the router every move into or out of the conversations", () => {
+  const push = vi.fn();
+  window.history.replaceState(null, "", "/learning/books?dt_workspace=ws_a");
+  navigateTask("/chat/s2", push);
+  window.history.replaceState(null, "", "/chat/s2?dt_workspace=ws_a");
+  navigateTask("/learning/books", push);
+  expect(push.mock.calls).toEqual([
+    ["/chat/s2?dt_workspace=ws_a"],
+    ["/learning/books?dt_workspace=ws_a"],
+  ]);
 });
 
 it("records the last workspace for the next fresh tab", () => {

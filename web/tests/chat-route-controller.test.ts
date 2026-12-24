@@ -1,14 +1,12 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  routeSessionId,
   shouldRevalidateCachedSession,
 } from "../features/chat/controllers/useChatRouteSession";
 
-test("route/session selection and cached revalidation stay deterministic", () => {
-  assert.equal(routeSessionId("session-1"), "session-1");
-  assert.equal(routeSessionId(" "), null);
+test("cached revalidation stays deterministic", () => {
   assert.equal(
     shouldRevalidateCachedSession({
       routeSessionId: "session-1",

@@ -1,3 +1,5 @@
+// Modified by the Gradus project, 2026.
+import { isAcademicEvent } from "@/features/chat/model/answered-by";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { formatProgressLabel, type ToolProvider } from "@/lib/trace-tools";
 import type {
@@ -99,6 +101,8 @@ export function isTracePending(events: StreamEvent[]): boolean {
 export function groupTraceEvents(events: StreamEvent[]): TraceItem[] {
   const groups = new Map<string, StreamEvent[]>();
   for (const event of events) {
+    // Older turns stored server log lines in this layer; never show them.
+    if (getTraceMeta(event).trace_layer === "raw") continue;
     const callId = String(getTraceMeta(event).call_id || "");
     if (!callId) continue;
     const group = groups.get(callId);
@@ -252,4 +256,39 @@ export function detectStreamingMode(
     }
   }
   return hasFinalContent ? "responding" : "reasoning";
+}
+
+/** The stage of a teaching turn the interface has a short wording for. */
+export type TeachingStage =
+  | "progress_review"
+  | "planning"
+  | "retrieval"
+  | "writing"
+  | "review"
+  | "output";
+
+const TEACHING_STAGES = new Set<string>([
+  "progress_review", "planning", "retrieval", "writing", "review", "output",
+]);
+
+/**
+ * The stage the tutor has reached, read from the turn's own events so a turn
+ * picked up after a refresh (its events replayed from the start) lands on the
+ * stage it is at now. Null once the answer has started, when academic affairs
+ * has taken the turn over, when the tutor's last status is closed, or when no valid stage field has been reported.
+ */
+export function currentTeachingStage(events: StreamEvent[]): TeachingStage | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index];
+    if (event.type === "content" || event.type === "done" || event.type === "error") {
+      return null;
+    }
+    if (isAcademicEvent(event)) return null;
+    if (event.type !== "progress") continue;
+    const meta = (event.metadata ?? {}) as { tm_event?: unknown; tm_done?: unknown };
+    if (meta.tm_event !== "status") continue;
+    if (meta.tm_done === true) return null;
+    return TEACHING_STAGES.has(event.stage) ? (event.stage as TeachingStage) : null;
+  }
+  return null;
 }

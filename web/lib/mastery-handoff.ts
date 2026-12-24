@@ -1,4 +1,5 @@
-import { masterySessionRoute, masterySessionsRoute } from "@/lib/learning-routes";
+// Modified by the Gradus project, 2026.
+import { chatSessionRoute, learningChatRoute } from "@/lib/learning-routes";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { toolResultPayload } from "@/lib/tool-event";
 
@@ -137,14 +138,14 @@ export function extractMasteryHandoffs(
 /**
  * Resolve a hand-off to an in-app route.
  *
- * `/mastery/<id>/sessions` is the draft route: arriving there starts a new
- * conversation on that topic, which is exactly what `kind: "new"` means. The
- * ids are percent-encoded rather than trusted — they reached us through a
- * model, and a path segment is the one place a stray slash would change which
- * page opens.
+ * A new learning conversation on that topic is the chat page in learning mode
+ * on its path, which is exactly what `kind: "new"` means; an existing one is
+ * the conversation itself. The ids are percent-encoded rather than
+ * trusted — they reached us through a model, and a path segment is the one
+ * place a stray slash would change which page opens.
  */
 export function masteryHandoffHref(payload: MasteryHandoffPayload): string {
   return payload.kind === "open"
-    ? masterySessionRoute(payload.path_id, payload.session_id)
-    : masterySessionsRoute(payload.path_id);
+    ? chatSessionRoute(payload.session_id)
+    : learningChatRoute({ pathId: payload.path_id });
 }

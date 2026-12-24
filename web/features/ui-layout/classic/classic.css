@@ -1,4 +1,7 @@
+/* Modified by the Gradus project, 2026. */
 /* Classic UI tokens: the values shared components had on dev (3cbecb2). */
+@reference "../../../app/globals.css";
+
 :root[data-ui-layout="classic"] {
-  --dt-page-title-font: theme("fontFamily.serif");
+  --dt-page-title-font: theme("fontFamily.sans");
 }

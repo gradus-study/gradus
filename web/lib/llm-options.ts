@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { apiFetch, apiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
 import type { LLMSelection } from "@/features/chat/model/protocol";
@@ -60,7 +61,10 @@ export async function listLLMOptions(options?: {
           signal: controller.signal,
         });
         if (!response.ok) {
-          throw new Error(`Failed to load LLM options: ${response.status}`);
+          throw Object.assign(
+            new Error(`Failed to load LLM options: ${response.status}`),
+            { status: response.status },
+          );
         }
         const data = (await response.json()) as LLMOptionsResponse;
         return {

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect } from "react";
 import { browserStorage } from "@/shared/storage";
@@ -13,10 +14,12 @@ export default function SettingsReturnTracker() {
     if (
       !pathname ||
       pathname === "/settings" ||
-      pathname.startsWith("/settings/")
+      pathname.startsWith("/settings/") ||
+      pathname === "/admin" ||
+      pathname.startsWith("/admin/")
     )
       return;
-    if (pathname.startsWith("/login") || pathname.startsWith("/register"))
+    if (pathname.startsWith("/login"))
       return;
     // Without the workspace: returning from Settings stays in whichever
     // workspace the tab is in by then, instead of switching back.

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { Fragment, type ReactNode } from "react";
 
@@ -38,13 +39,13 @@ export function ActivityDetailGrid({
     >
       {rows.map(({ key, value, mono }) => (
         <Fragment key={key}>
-          <dt className="pt-[1px] font-mono text-[10.5px] not-italic leading-[1.7] text-[var(--muted-foreground)]/40">
+          <dt className="pt-[1px] font-mono text-[10.5px] not-italic leading-[1.7] text-[var(--muted-foreground)]">
             {key}
           </dt>
           <dd
             className={`min-w-0 break-words ${
               mono
-                ? "font-mono text-[11px] not-italic leading-[1.55] text-[var(--muted-foreground)]/85"
+                ? "font-mono text-[11px] not-italic leading-[1.55] text-[var(--muted-foreground)]"
                 : "leading-[1.6]"
             }`}
           >

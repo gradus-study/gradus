@@ -1,14 +1,15 @@
 "use client";
+// Modified by the Gradus project, 2026.
+// Personas are named and searched by their display name, never by the stored
+// id, and the standard option means "my default persona".
 
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowUpRight, Bot, MessageCircle, Minus, Plus, UserRound, Users } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { agentGlyph, agentKindLabel } from "@/components/agents/agent-icons";
-import PartnerAvatar from "@/components/partners/PartnerAvatar";
 import { listPersonas, type PersonaInfo } from "@/lib/personas-api";
-import type { PartnerInfo } from "@/lib/partners-api";
-import type { PartnerGroup } from "@/lib/partner-groups-api";
+import { personaDescription, personaLabel } from "@/lib/persona-display";
 import type { ResourceKind } from "@/lib/resource-reuse";
 import {
   TrayFoot,
@@ -36,11 +37,10 @@ interface Choice<T> {
   error?: boolean;
 }
 
-/** Everyone a turn can be handed to: `partner:<id>` or `subagent:<name>`. */
+/** Connected agents a turn can be handed to: `subagent:<name>`. */
 export interface Answerers {
   value: string | null;
   onChange: (value: string | null) => void;
-  partners: PartnerInfo[];
   agents: Agent[];
   loading?: boolean;
   error?: boolean;
@@ -55,27 +55,12 @@ export interface AnswerModeProps {
   onOpenChange?: (open: boolean) => void;
 }
 
-export interface PartnerLinkProps {
-  partners?: Choice<PartnerInfo>;
-  groups?: Choice<PartnerGroup>;
+export interface AgentLinkProps {
   agents?: Choice<Agent> & {
     /** Most times DeepTutor may ask the agent in one turn. */
     budget?: number | null;
     onBudgetChange?: (budget: number) => void;
   };
-}
-
-function PartnerFace({ partner, size }: { partner: PartnerInfo; size: number }) {
-  return (
-    <PartnerAvatar
-      name={partner.name}
-      emoji={partner.emoji}
-      color={partner.color}
-      image={partner.avatar}
-      size={size}
-      className="shrink-0"
-    />
-  );
 }
 
 function AgentFace({ kind, size }: { kind?: string; size: number }) {
@@ -88,11 +73,11 @@ function AgentFace({ kind, size }: { kind?: string; size: number }) {
  * How this conversation is answered — the right end of the composer tray.
  *
  * Two questions in one list: in what voice DeepTutor answers, and who answers
- * at all. Choosing a partner or a connected agent hands the turn to them
+ * at all. Choosing a connected agent hands the turn to them
  * whole: they get the message as written, their reply is the answer, and their
  * work shows in the conversation the way DeepTutor's own does. Asking them
  * something on DeepTutor's behalf is a different thing and lives in the
- * partner menu beside this one.
+ * consultation menu beside this one.
  */
 export default function AnswerModeMenu({
   persona,
@@ -105,15 +90,31 @@ export default function AnswerModeMenu({
   const chosen = answerers?.value ?? "";
   const kind = chosen.slice(0, Math.max(0, chosen.indexOf(":")));
   const id = kind ? chosen.slice(kind.length + 1) : "";
-  const partner = kind === "partner" ? answerers?.partners.find((item) => item.partner_id === id) : undefined;
   const agent = kind === "subagent" ? answerers?.agents.find((item) => item.name === id) : undefined;
+  // Loaded here, not in the list, so the closed trigger can name the voice
+  // instead of printing its id. Client-cached by the personas API.
+  const [personas, setPersonas] = useState<PersonaInfo[] | null>(null);
+  const wantsPersonas = Boolean(persona);
+  useEffect(() => {
+    if (!wantsPersonas) return;
+    let alive = true;
+    void listPersonas()
+      .then((items) => {
+        if (alive) setPersonas(items);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [wantsPersonas]);
   // The trigger names whoever answers; a voice only when DeepTutor does.
   let icon: ReactNode = <UserRound size={14} strokeWidth={1.7} className="shrink-0" />;
-  let value = persona?.value || t("Default");
-  if (partner || kind === "partner") {
-    icon = partner ? <PartnerFace partner={partner} size={16} /> : icon;
-    value = partner?.name ?? id;
-  } else if (kind === "subagent") {
+  let value = t("Default");
+  if (persona?.value) {
+    const voice = personas?.find((item) => item.name === persona.value);
+    value = voice ? personaLabel(t, voice) : "…";
+  }
+  if (kind === "subagent") {
     icon = <AgentFace kind={agent?.kind} size={14} />;
     value = id;
   }
@@ -128,7 +129,14 @@ export default function AnswerModeMenu({
       open={onOpenChange ? open : undefined}
       onOpenChange={onOpenChange}
     >
-      {(close) => <AnswerList persona={persona} answerers={answerers} close={close} />}
+      {(close) => (
+        <AnswerList
+          persona={persona}
+          answerers={answerers}
+          personas={personas ?? []}
+          close={close}
+        />
+      )}
     </TrayMenu>
   );
 }
@@ -136,32 +144,23 @@ export default function AnswerModeMenu({
 function AnswerList({
   persona,
   answerers,
+  personas,
   close,
-}: Pick<AnswerModeProps, "persona" | "answerers"> & { close: () => void }) {
+}: Pick<AnswerModeProps, "persona" | "answerers"> & {
+  personas: PersonaInfo[];
+  close: () => void;
+}) {
   const { t } = useTranslation();
-  const [personas, setPersonas] = useState<PersonaInfo[]>([]);
   const [query, setQuery] = useState("");
-  const wantsPersonas = Boolean(persona);
-  useEffect(() => {
-    if (!wantsPersonas) return;
-    let alive = true;
-    void listPersonas()
-      .then((items) => {
-        if (alive) setPersonas(items);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
-  }, [wantsPersonas]);
 
   const needle = query.trim().toLocaleLowerCase();
   const matches = (...text: (string | undefined)[]) =>
     !needle || text.join(" ").toLocaleLowerCase().includes(needle);
-  const styleRows = personas.filter((item) => matches(item.name, item.description));
-  const partnerRows = answerers?.partners.filter((item) => matches(item.name)) ?? [];
+  const styleRows = personas.filter((item) =>
+    matches(personaLabel(t, item), personaDescription(t, item)),
+  );
   const agentRows = answerers?.agents.filter((item) => matches(item.name)) ?? [];
-  const total = personas.length + (answerers?.partners.length ?? 0) + (answerers?.agents.length ?? 0);
+  const total = personas.length + (answerers?.agents.length ?? 0);
   const pick = (value: string | null) => {
     answerers?.onChange(value);
     close();
@@ -185,7 +184,7 @@ function AnswerList({
                 }}
                 leading={<PlainVoiceIcon size={16} strokeWidth={1.6} />}
                 title={t("Default")}
-                meta={t("No persona — the assistant's standard behavior")}
+                meta={t("shell.persona.defaultDescription")}
               />
             )}
             {styleRows.map((item) => (
@@ -197,15 +196,15 @@ function AnswerList({
                   close();
                 }}
                 leading={<UserRound size={14} strokeWidth={1.7} />}
-                title={item.name}
-                meta={item.description}
+                title={personaLabel(t, item)}
+                meta={personaDescription(t, item)}
               />
             ))}
           </TraySection>
         )}
         {answerers && (
           <TraySection title={t("composer.tray.whoAnswers")} hint={t("composer.tray.whoAnswersHint")}>
-            {matches("DeepTutor") && (
+            {matches("Gradus") && (
               <TrayOption
                 selected={!answerers.value}
                 onSelect={() => pick(null)}
@@ -214,16 +213,6 @@ function AnswerList({
                 meta={t("composer.tray.deeptutorAnswers")}
               />
             )}
-            {partnerRows.map((item) => (
-              <TrayOption
-                key={`partner:${item.partner_id}`}
-                selected={answerers.value === `partner:${item.partner_id}`}
-                onSelect={() => pick(`partner:${item.partner_id}`)}
-                leading={<PartnerFace partner={item} size={24} />}
-                title={item.name}
-                meta={item.description || undefined}
-              />
-            ))}
             {agentRows.map((item) => (
               <TrayOption
                 key={`subagent:${item.name}`}
@@ -235,17 +224,12 @@ function AnswerList({
               />
             ))}
             {answerers.loading && <p className="dt-tray-empty">{t("Loading...")}</p>}
-            {answerers.error && !answerers.loading && (
-              <p role="alert" className="dt-tray-empty">
-                {t("Could not load partners")}
-              </p>
-            )}
-            {!answerers.loading && !needle && !partnerRows.length && !agentRows.length && (
+            {!answerers.loading && !needle && !agentRows.length && (
               <p className="dt-tray-empty">{t("composer.tray.noHandOff")}</p>
             )}
           </TraySection>
         )}
-        {needle && !styleRows.length && !partnerRows.length && !agentRows.length && (
+        {needle && !styleRows.length && !agentRows.length && (
           <p className="dt-tray-empty">{t("navigation.noResults")}</p>
         )}
       </TrayList>
@@ -261,106 +245,49 @@ function AnswerList({
 }
 
 /**
- * DeepTutor working with partners — the tray's partner menu.
+ * Connected-agent consultation in the composer tray.
  *
- * Here DeepTutor still answers: it asks one partner, convenes a partner
- * group, or puts questions to a connected agent, and writes the reply from
- * what they said. One of these at a time, and none while the turn is handed
- * to someone outright.
+ * Here DeepTutor still answers: it puts questions to a connected agent and
+ * writes the reply from what it said. Consultation is disabled while the
+ * turn is handed to an agent outright.
  */
-export function PartnerLinkMenu({
-  partners,
-  groups,
+export function AgentLinkMenu({
   agents,
   placement,
-}: PartnerLinkProps & { placement: TrayPlacement }) {
+}: AgentLinkProps & { placement: TrayPlacement }) {
   const { t } = useTranslation();
-  const partner = partners?.options.find((item) => item.partner_id === partners.selected);
-  const group = groups?.options.find((item) => item.group_id === groups.selected);
   const agent = agents?.options.find((item) => item.name === agents.selected);
   let icon: ReactNode = <Users size={14} strokeWidth={1.7} className="shrink-0" />;
   let value = "";
-  if (partners?.selected) {
-    icon = partner ? <PartnerFace partner={partner} size={16} /> : icon;
-    value = partner?.name ?? partners.selected;
-  } else if (groups?.selected) {
-    value = group?.name ?? groups.selected;
-  } else if (agents?.selected) {
+  if (agents?.selected) {
     icon = <AgentFace kind={agent?.kind} size={14} />;
     value = agents.selected;
   }
+  if (!agents?.options.length) return null;
   return (
     <TrayMenu
       icon={icon}
-      label={t("Partners")}
+      label={t("Agents")}
       value={value}
       active={Boolean(value)}
       placement={placement}
       align="end"
     >
-      {(close) => <PartnerLinkList partners={partners} groups={groups} agents={agents} close={close} />}
+      {(close) => <AgentLinkList agents={agents} close={close} />}
     </TrayMenu>
   );
 }
 
-function PartnerLinkList({
-  partners,
-  groups,
+function AgentLinkList({
   agents,
   close,
-}: PartnerLinkProps & { close: () => void }) {
+}: AgentLinkProps & { close: () => void }) {
   const { t } = useTranslation();
-  const reuse: ResourceKind[] = [
-    ...(partners ? (["partner"] as const) : []),
-    ...(groups ? (["partner_group"] as const) : []),
-    ...(agents ? (["agent"] as const) : []),
-  ];
-  const nothing = !partners?.options.length && !groups?.options.length && !agents?.options.length;
-  const loading = Boolean(partners?.loading || groups?.loading);
-  const failed = Boolean(partners?.error || groups?.error);
+  const reuse: ResourceKind[] = agents?.options.length ? ["agent"] : [];
+  const nothing = !agents?.options.length;
   return (
     <>
-      <TrayList label={t("Partners")}>
-        {partners && partners.options.length > 0 && (
-          <TraySection title={t("Ask partner")} hint={t("composer.tray.askPartnerHint")}>
-            {partners.options.map((item) => {
-              const chosen = partners.selected === item.partner_id;
-              return (
-                <TrayOption
-                  key={item.partner_id}
-                  selected={chosen}
-                  onSelect={() => {
-                    partners.onSelect(chosen ? null : item.partner_id);
-                    close();
-                  }}
-                  leading={<PartnerFace partner={item} size={24} />}
-                  title={item.name}
-                  meta={item.description || undefined}
-                />
-              );
-            })}
-          </TraySection>
-        )}
-        {groups && groups.options.length > 0 && (
-          <TraySection title={t("Organize partner discussion")}>
-            {groups.options.map((item) => {
-              const chosen = groups.selected === item.group_id;
-              return (
-                <TrayOption
-                  key={item.group_id}
-                  selected={chosen}
-                  onSelect={() => {
-                    groups.onSelect(chosen ? null : item.group_id);
-                    close();
-                  }}
-                  leading={item.emoji ? <span className="text-[13px]">{item.emoji}</span> : <Users size={14} strokeWidth={1.7} />}
-                  title={item.name}
-                  meta={item.members.map((member) => member.name).join(" · ") || t("Organize partner discussion")}
-                />
-              );
-            })}
-          </TraySection>
-        )}
+      <TrayList label={t("Agents")}>
         {agents && agents.options.length > 0 && (
           <TraySection title={t("Ask subagent")} hint={t("composer.tray.askAgentHint")}>
             {agents.options.map((item) => {
@@ -386,27 +313,13 @@ function PartnerLinkList({
             })}
           </TraySection>
         )}
-        {loading && <p className="dt-tray-empty">{t("Loading...")}</p>}
-        {failed && !loading && (
-          <p role="alert" className="dt-tray-empty">
-            {t("Could not load partners")}
-          </p>
-        )}
-        {nothing && !loading && !failed && <p className="dt-tray-empty">{t("No partners yet")}</p>}
+        {nothing && <p className="dt-tray-empty">{t("composer.tray.noHandOff")}</p>}
       </TrayList>
-      <TrayFoot>
-        {reuse.length > 0 && <TrayReuse kinds={reuse} />}
-        <span className="dt-tray-foot-end">
-          <Link href="/partners/groups/new" prefetch={false} onClick={close}>
-            <Plus size={13} strokeWidth={1.9} />
-            {t("Create a Partner Group")}
-          </Link>
-          <Link href="/partners" prefetch={false} onClick={close}>
-            {t("Partners")}
-            <ArrowUpRight size={13} strokeWidth={1.9} />
-          </Link>
-        </span>
-      </TrayFoot>
+      {reuse.length > 0 && (
+        <TrayFoot>
+          <TrayReuse kinds={reuse} />
+        </TrayFoot>
+      )}
     </>
   );
 }
@@ -417,7 +330,7 @@ function Budget({ value, onChange }: { value: number | null; onChange: (value: n
   const current = value ?? BUDGET_MIN;
   return (
     <div className="dt-tray-budget">
-      <span>{t("Max rounds DeepTutor may ask")}</span>
+      <span>{t("Max rounds Gradus may ask")}</span>
       <span className="flex items-center gap-1">
         <button
           type="button"

@@ -1,16 +1,13 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   AudioLines,
   Bot,
   Boxes,
   Brain,
-  BrainCircuit,
-  Clapperboard,
   Database,
-  FileScan,
   FolderOpen,
-  Image as ImageIcon,
   Info,
   KeyRound,
   Library,
@@ -21,11 +18,7 @@ import {
   Palette,
   Paperclip,
   Search,
-  ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
-  ChartNoAxesCombined,
-  UserRound,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
@@ -79,10 +72,6 @@ export interface SettingsCategory {
   href: string;
   /** Nested anchors (omitted for direct-section categories). */
   children?: SettingsLeaf[];
-  /** Shown only when the backend reports an active learner policy. */
-  learnerOnly?: boolean;
-  /** Shown only to authenticated standard users who may act as guardians. */
-  guardianOnly?: boolean;
 }
 
 export function isSettingsLeafVisible(
@@ -96,8 +85,6 @@ export function isSettingsCategoryVisible(
   category: SettingsCategory,
   access: SettingsAccess,
 ): boolean {
-  if (category.learnerOnly && !access.showLearnerOnly) return false;
-  if (category.guardianOnly && !access.showGuardianOnly) return false;
   return (
     !category.children ||
     category.children.some((leaf) => isSettingsLeafVisible(leaf, access))
@@ -127,17 +114,6 @@ const MODEL_CHILDREN: SettingsLeaf[] = [
     tile: "bg-rose-500/10 text-rose-600",
   },
   {
-    key: "multimodal",
-    href: "/settings/multimodal",
-    label: { en: "Multimodal generation", zh: "多模态生成" },
-    blurb: {
-      en: "Image and video generation models with saved providers.",
-      zh: "使用已配置的提供方管理图片与视频生成模型。",
-    },
-    icon: ImageIcon,
-    tile: "bg-violet-500/10 text-violet-600",
-  },
-  {
     key: "connections",
     href: "/settings#connections",
     label: { zh: "提供方", en: "Providers" },
@@ -165,8 +141,8 @@ const MODEL_CHILDREN: SettingsLeaf[] = [
     href: "/settings#task-models",
     label: { zh: "后台任务模型", en: "Task models" },
     blurb: {
-      zh: "DeepTutor 自己发起的调用使用的模型。",
-      en: "The model behind the calls DeepTutor makes on its own.",
+      zh: "Gradus 自己发起的调用使用的模型。",
+      en: "The model behind the calls Gradus makes on its own.",
     },
     icon: ListChecks,
     tile: "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400",
@@ -216,45 +192,9 @@ const MODEL_CHILDREN: SettingsLeaf[] = [
     tile: "bg-pink-500/10 text-pink-600 dark:text-pink-400",
     service: "stt",
   },
-  {
-    key: "imagegen",
-    href: "/settings#imagegen",
-    label: { zh: "文生图", en: "Image Generation" },
-    blurb: {
-      zh: "chat imagegen 工具使用的文生图模型。",
-      en: "Text-to-image model for the chat imagegen tool.",
-    },
-    icon: ImageIcon,
-    tile: "bg-fuchsia-500/10 text-fuchsia-600 dark:text-fuchsia-400",
-    service: "imagegen",
-  },
-  {
-    key: "videogen",
-    href: "/settings#videogen",
-    label: { zh: "文生视频", en: "Video Generation" },
-    blurb: {
-      zh: "chat videogen 工具使用的文生视频模型。",
-      en: "Text-to-video model for the chat videogen tool.",
-    },
-    icon: Clapperboard,
-    tile: "bg-indigo-500/10 text-indigo-600 dark:text-indigo-400",
-    service: "videogen",
-  },
 ];
 
 const CHAT_CHILDREN: SettingsLeaf[] = [
-  {
-    key: "video-learning",
-    href: "/settings#video-learning",
-    label: { zh: "视频学习", en: "Video Learning" },
-    blurb: {
-      zh: "原生 YouTube 与本地 Invidious 播放供应商。",
-      en: "Native YouTube and local Invidious playback providers.",
-    },
-    icon: Clapperboard,
-    tile: "bg-red-500/10 text-red-600 dark:text-red-400",
-    adminOnly: true,
-  },
   {
     key: "tools",
     href: "/settings#tools",
@@ -278,17 +218,6 @@ const CHAT_CHILDREN: SettingsLeaf[] = [
     tile: "bg-lime-500/10 text-lime-600 dark:text-lime-400",
   },
   {
-    key: "starters",
-    href: "/settings#starters",
-    label: { zh: "起始建议", en: "Starting points" },
-    blurb: {
-      zh: "主页输入框下方那三行引导的素材范围。",
-      en: "How much history shapes the three lines under the composer.",
-    },
-    icon: Sparkles,
-    tile: "bg-violet-500/10 text-violet-600 dark:text-violet-400",
-  },
-  {
     key: "attachments",
     href: "/settings#attachments",
     label: { zh: "附件", en: "Attachments" },
@@ -308,7 +237,7 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-claude-code",
     label: { zh: "Claude Code", en: "Claude Code" },
     blurb: {
-      zh: "DeepTutor 调用本机 Claude Code 时的模型、推理强度与运行参数。",
+      zh: "Gradus 调用本机 Claude Code 时的模型、推理强度与运行参数。",
       en: "Model, reasoning effort, and run params for the local Claude Code.",
     },
     // Brand glyph shares the lucide call signature (size/className).
@@ -321,7 +250,7 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-codex",
     label: { zh: "Codex", en: "Codex" },
     blurb: {
-      zh: "DeepTutor 调用本机 Codex 时的模型、推理强度与运行参数。",
+      zh: "Gradus 调用本机 Codex 时的模型、推理强度与运行参数。",
       en: "Model, reasoning effort, and run params for the local Codex.",
     },
     icon: CodexGlyph as unknown as LucideIcon,
@@ -333,7 +262,7 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-grok",
     label: { zh: "Grok CLI", en: "Grok CLI" },
     blurb: {
-      zh: "DeepTutor 调用本机 Grok CLI 时的模型、推理强度与权限模式。",
+      zh: "Gradus 调用本机 Grok CLI 时的模型、推理强度与权限模式。",
       en: "Model, reasoning effort, and permission mode for the local Grok CLI.",
     },
     icon: GrokGlyph as unknown as LucideIcon,
@@ -346,7 +275,7 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-antigravity",
     label: { zh: "Antigravity CLI", en: "Antigravity CLI" },
     blurb: {
-      zh: "DeepTutor 调用本机 Antigravity CLI 时的模型与运行参数。",
+      zh: "Gradus 调用本机 Antigravity CLI 时的模型与运行参数。",
       en: "Model and run params for the local Antigravity CLI.",
     },
     icon: GeminiGlyph as unknown as LucideIcon,
@@ -358,7 +287,7 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-kimi",
     label: { zh: "Kimi CLI", en: "Kimi CLI" },
     blurb: {
-      zh: "DeepTutor 调用本机 Kimi CLI 时的模型与运行参数。",
+      zh: "Gradus 调用本机 Kimi CLI 时的模型与运行参数。",
       en: "Model and run params for the local Kimi CLI.",
     },
     icon: KimiGlyph as unknown as LucideIcon,
@@ -370,7 +299,7 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-opencode",
     label: { zh: "opencode", en: "opencode" },
     blurb: {
-      zh: "DeepTutor 调用本机 opencode 时的模型、推理强度与运行参数。",
+      zh: "Gradus 调用本机 opencode 时的模型、推理强度与运行参数。",
       en: "Model, reasoning effort, and run params for the local opencode.",
     },
     icon: OpencodeGlyph as unknown as LucideIcon,
@@ -382,7 +311,7 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-mimo",
     label: { zh: "MiMo Code", en: "MiMo Code" },
     blurb: {
-      zh: "DeepTutor 调用本机 MiMo Code 时的模型、推理强度与运行参数。",
+      zh: "Gradus 调用本机 MiMo Code 时的模型、推理强度与运行参数。",
       en: "Model, reasoning effort, and run params for the local MiMo Code.",
     },
     icon: MimoGlyph as unknown as LucideIcon,
@@ -394,7 +323,7 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-hermes",
     label: { zh: "Hermes Agent", en: "Hermes Agent" },
     blurb: {
-      zh: "DeepTutor 调用本机 Hermes Agent 时的模型、推理强度与运行参数。",
+      zh: "Gradus 调用本机 Hermes Agent 时的模型、推理强度与运行参数。",
       en: "Model, reasoning effort, and run params for the local Hermes Agent.",
     },
     icon: HermesGlyph as unknown as LucideIcon,
@@ -418,7 +347,7 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-openclaw",
     label: { zh: "OpenClaw", en: "OpenClaw" },
     blurb: {
-      zh: "DeepTutor 通过 Gateway 或本地模式调用 OpenClaw 的运行参数。",
+      zh: "Gradus 通过 Gateway 或本地模式调用 OpenClaw 的运行参数。",
       en: "Gateway or local-mode run params for the local OpenClaw agent.",
     },
     icon: OpenClawGlyph as unknown as LucideIcon,
@@ -430,7 +359,7 @@ const AGENT_CHILDREN: SettingsLeaf[] = [
     href: "/settings#agent-deepseek-harness",
     label: { zh: "DeepSeek Harness", en: "DeepSeek Harness" },
     blurb: {
-      zh: "DeepTutor 通过 Python SDK 或 headless CLI 调用 DeepSeek Harness。",
+      zh: "Gradus 通过 Python SDK 或 headless CLI 调用 DeepSeek Harness。",
       en: "Python SDK or headless CLI settings for DeepSeek Harness.",
     },
     icon: DeepSeekGlyph as unknown as LucideIcon,
@@ -498,7 +427,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
   },
   {
     key: "agents",
-    label: { zh: "伙伴和智能体", en: "Partners & Agents" },
+    label: { zh: "连接的智能体", en: "Connected Agents" },
     blurb: {
       zh: "配置可在对话中调用的子智能体",
       en: "Configure the subagents you can call on in chat",
@@ -506,45 +435,6 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     icon: Bot,
     href: "/settings#agents",
     children: AGENT_CHILDREN,
-  },
-  {
-    key: "progress",
-    label: { zh: "学习进度", en: "Learning progress" },
-    blurb: { zh: "查看自己的阅读与学习记录。", en: "Review your reading and learning activity." },
-    icon: ChartNoAxesCombined,
-    href: "/settings/progress",
-  },
-  {
-    key: "learner-profile",
-    learnerOnly: true,
-    label: { zh: "学习档案", en: "Learner profile" },
-    blurb: {
-      zh: "调整年龄、年级与讲解偏好。",
-      en: "Adjust age, grade, and explanation preferences.",
-    },
-    icon: UserRound,
-    href: "/settings#learner-profile",
-  },
-  {
-    key: "guardian",
-    guardianOnly: true,
-    label: { zh: "监护管理", en: "Guardian" },
-    blurb: {
-      zh: "查看已授权学习者与学习材料。",
-      en: "Review authorized learners and learning materials.",
-    },
-    icon: ShieldCheck,
-    href: "/settings#guardian",
-  },
-  {
-    key: "memory",
-    label: { zh: "记忆", en: "Memory" },
-    blurb: {
-      zh: "分块、预算、去重与引用策略",
-      en: "Chunking, budget, dedup, and reference policies",
-    },
-    icon: BrainCircuit,
-    href: "/settings#memory",
   },
   {
     key: "about",
@@ -564,15 +454,11 @@ export const SETTINGS_HUB_HREF = "/settings";
 export const SETTINGS_ALIASES: Record<string, string> = {
   tts: "voice",
   stt: "voice",
-  imagegen: "multimodal",
-  videogen: "multimodal",
   overview: "general",
   models: "llm",
-  chat: "starters",
+  chat: "general",
   agents: "agent-claude-code",
   "document-parsing": "knowledge",
-  image: "multimodal",
-  video: "multimodal",
 };
 
 export function resolveSettingsKey(key: string): string {
@@ -599,29 +485,19 @@ const STORAGE_PATHS: Record<string, string> = {
   "/settings#search": "data/user/settings/model_catalog.json",
   "/settings#tts": "data/user/settings/model_catalog.json",
   "/settings#stt": "data/user/settings/model_catalog.json",
-  "/settings#image": "data/user/settings/model_catalog.json",
-  "/settings#video": "data/user/settings/model_catalog.json",
-  "/settings#video-learning": "data/user/settings/video_learning.json",
   "/settings#document-parsing": "data/user/settings/document_parsing.json",
-  "/settings#memory": "data/user/settings/main.yaml",
   appearance: "data/user/settings/interface.json",
   network: "data/user/settings/system.json",
   workspace: "data/user/.runtime/workspaces.sqlite3",
   voice: "data/user/settings/model_catalog.json",
-  multimodal: "data/user/settings/model_catalog.json",
   connections: "data/user/settings/model_catalog.json",
   "task-models": "data/user/settings/model_catalog.json",
   knowledge: "data/user/settings/document_parsing.json",
-  "video-learning": "data/user/settings/video_learning.json",
-  starters: "data/user/settings/interface.json",
-  memory: "data/user/settings/main.yaml",
   llm: "data/user/settings/model_catalog.json",
   embedding: "data/user/settings/model_catalog.json",
   search: "data/user/settings/model_catalog.json",
   tts: "data/user/settings/model_catalog.json",
   stt: "data/user/settings/model_catalog.json",
-  imagegen: "data/user/settings/model_catalog.json",
-  videogen: "data/user/settings/model_catalog.json",
   tools: "data/user/settings/interface.json",
   attachments: "data/user/settings/system.json",
   capabilities: "data/user/settings/main.yaml · agents.yaml",

@@ -1,25 +1,21 @@
+// Modified by the Gradus project, 2026.
 'use client'
 
 import { useState } from 'react'
-import { Loader2, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { Loader2, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Dialog } from '@/shared/ui/Dialog'
 import { usePageCustomization } from '@/context/PageCustomizationContext'
 import {
   DEFAULT_PAGE_CUSTOMIZATION,
-  STARTER_GROUPS,
-  starterPrompts,
   toggleHidden,
   type PageCustomization,
-  type StarterGroup,
   type ComposerControls,
 } from '@/lib/page-customization'
 import type { CapabilityDef } from '@/features/capabilities/presentation'
 import { useCapabilityLabel } from '@/features/ui-layout/tokens'
 import { LEARNING_SURFACES } from '@/components/learning/surfaces'
 
-const inputClass =
-  'w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none transition-shadow focus:border-ring focus:ring-2 focus:ring-ring/15'
 const actionClass =
   'inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50'
 
@@ -79,19 +75,9 @@ export default function PageCustomizeDialog({
   const capabilityLabel = useCapabilityLabel()
   const { save, loading, error: loadError, reload } = usePageCustomization()
   const [draft, setDraft] = useState(() => structuredClone(initial))
-  const [tab, setTab] = useState<'modes' | 'controls' | 'starters'>('modes')
-  const [group, setGroup] = useState<StarterGroup>('explain')
+  const [tab, setTab] = useState<'modes' | 'controls'>('modes')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(false)
-  const prompts = starterPrompts(draft.chat, group, t)
-  const invalid = Object.values(draft.chat.starters).some(rows =>
-    rows?.some(row => !row.label.trim() || !row.prompt.trim())
-  )
-  const updatePrompts = (rows: typeof prompts) =>
-    setDraft(previous => ({
-      ...previous,
-      chat: { ...previous.chat, starters: { ...previous.chat.starters, [group]: rows } },
-    }))
   async function commit() {
     setSaving(true)
     setError(false)
@@ -139,9 +125,9 @@ export default function PageCustomizeDialog({
             </button>
             <button
               type="button"
-              disabled={saving || loading || loadError || invalid}
+              disabled={saving || loading || loadError}
               onClick={() => void commit()}
-              className={`${actionClass} bg-primary text-primary-foreground hover:opacity-90`}
+              className={`${actionClass} bg-primary text-primary-foreground hover:bg-[var(--primary-hover)]`}
             >
               {saving && <Loader2 size={14} className="animate-spin" />}
               {t(saving ? 'Saving...' : 'Save')}
@@ -176,7 +162,7 @@ export default function PageCustomizeDialog({
                 role="group"
                 aria-label={t('customize.sections')}
               >
-                {(['modes', 'controls', 'starters'] as const).map(item => (
+                {(['modes', 'controls'] as const).map(item => (
                   <button
                     key={item}
                     type="button"
@@ -220,7 +206,6 @@ export default function PageCustomizeDialog({
                     [
                       'skills',
                       'mcp',
-                      'partners',
                       'preferences',
                       'voice',
                     ] as (keyof ComposerControls)[]
@@ -244,117 +229,6 @@ export default function PageCustomizeDialog({
                     />
                   ))}
                 </div>
-              )}
-              {tab === 'starters' && (
-                <>
-                  <div
-                    className="mb-4 flex flex-wrap gap-2"
-                    role="group"
-                    aria-label={t('customize.starters')}
-                  >
-                    {STARTER_GROUPS.map(key => (
-                      <button
-                        type="button"
-                        key={key}
-                        aria-pressed={group === key}
-                        onClick={() => setGroup(key)}
-                        className={`rounded-full px-3 py-1.5 text-xs transition-colors ${group === key ? 'bg-primary text-primary-foreground' : 'bg-muted/60 text-muted-foreground hover:bg-muted'}`}
-                      >
-                        {t(`starters.${key}`)}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="space-y-3">
-                    {prompts.map((row, index) => (
-                      <div
-                        key={`${group}-${index}`}
-                        className="rounded-xl border border-border bg-muted/15 p-3"
-                      >
-                        <div className="mb-2 flex items-start gap-2">
-                          <label className="min-w-0 flex-1">
-                            <span className="mb-1.5 block text-xs text-muted-foreground">
-                              {t('customize.promptLabel')}
-                            </span>
-                            <input
-                              aria-label={`${t('customize.promptLabel')} ${index + 1}`}
-                              value={row.label}
-                              maxLength={160}
-                              className={inputClass}
-                              onChange={event =>
-                                updatePrompts(
-                                  prompts.map((item, i) =>
-                                    i === index ? { ...item, label: event.target.value } : item
-                                  )
-                                )
-                              }
-                            />
-                          </label>
-                          <button
-                            type="button"
-                            aria-label={`${t('customize.removePrompt')} ${index + 1}`}
-                            onClick={() => updatePrompts(prompts.filter((_, i) => i !== index))}
-                            className="mt-6 rounded-lg p-2 text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive"
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
-                        <label>
-                          <span className="mb-1.5 block text-xs text-muted-foreground">
-                            {t('customize.promptText')}
-                          </span>
-                          <textarea
-                            aria-label={`${t('customize.promptText')} ${index + 1}`}
-                            value={row.prompt}
-                            maxLength={4000}
-                            rows={3}
-                            className={`${inputClass} resize-y`}
-                            onChange={event =>
-                              updatePrompts(
-                                prompts.map((item, i) =>
-                                  i === index ? { ...item, prompt: event.target.value } : item
-                                )
-                              )
-                            }
-                          />
-                        </label>
-                      </div>
-                    ))}
-                    {!prompts.length && (
-                      <p className="rounded-xl border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-                        {t('customize.emptyPrompts')}
-                      </p>
-                    )}
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      disabled={prompts.length >= 20}
-                      onClick={() => updatePrompts([...prompts, { label: '', prompt: '' }])}
-                      className={`${actionClass} border border-border hover:bg-muted`}
-                    >
-                      <Plus size={14} />
-                      {t('customize.addPrompt')}
-                    </button>
-                    <button
-                      type="button"
-                      className={`${actionClass} text-muted-foreground hover:bg-muted`}
-                      onClick={() =>
-                        setDraft(previous => {
-                          const starters = { ...previous.chat.starters }
-                          delete starters[group]
-                          return { ...previous, chat: { ...previous.chat, starters } }
-                        })
-                      }
-                    >
-                      {t('customize.resetGroup')}
-                    </button>
-                  </div>
-                  {invalid && (
-                    <p role="status" className="mt-2 text-xs text-muted-foreground">
-                      {t('customize.requiredPrompts')}
-                    </p>
-                  )}
-                </>
               )}
             </>
           ) : (

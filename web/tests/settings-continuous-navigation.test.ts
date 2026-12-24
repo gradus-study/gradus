@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -9,14 +10,12 @@ import {
   legacySettingsDestination,
   visibleSettingsPages,
   settingsPageFamily,
-  SETTINGS_PAGE_GROUPS,
 } from "../features/settings/navigation/settings-pages";
+import { ADMIN_PAGE_GROUPS } from "../features/admin/navigation/admin-pages";
 
 const admin = {
   resolved: true,
   hideAdminOnly: false,
-  showLearnerOnly: false,
-  showGuardianOnly: false,
 };
 
 test("legacy settings bookmarks resolve to independent pages, preserving profile links", () => {
@@ -45,29 +44,51 @@ test("legacy settings bookmarks resolve to independent pages, preserving profile
   }
 });
 
-test("every available setting is reachable through a navigation family", () => {
+test("every admin configuration page is reachable through the admin panel groups", () => {
   const reachable = new Set(
-    SETTINGS_PAGE_GROUPS.flatMap(group =>
-      group.keys.flatMap(settingsPageFamily),
+    ADMIN_PAGE_GROUPS.flatMap(group =>
+      group.entries.flatMap(entry => settingsPageFamily(entry.key)),
     ),
   );
+  // These pages belong to the user settings rail (or are user deep links),
+  // not the admin panel.
+  const userOwned = new Set([
+    "general",
+    "appearance",
+    "about",
+    "archive",
+    "knowledge",
+  ]);
   for (const page of visibleSettingsPages({
     ...admin,
-    showLearnerOnly: true,
-    showGuardianOnly: true,
   })) {
+    if (userOwned.has(page.key)) continue;
     assert.ok(reachable.has(page.key), page.key);
   }
 });
 
-test("restricted pages stay hidden, including when searched or linked directly", () => {
+test("the admin panel groups keep their order and members", () => {
+  assert.deepEqual(
+    ADMIN_PAGE_GROUPS.map(group => group.label.zh),
+    ["用户与内容", "模型与服务", "学习与对话", "功能与集成", "系统"],
+  );
+  assert.deepEqual(
+    ADMIN_PAGE_GROUPS.map(group => group.entries.map(entry => entry.key)),
+    [
+      ["users", "question-sources"],
+      ["connections", "llm", "task-models", "embedding", "search", "voice", "document-parsing"],
+      ["attachments"],
+      ["tools", "capabilities", "agent-claude-code"],
+      ["workspace", "data-migration", "usage", "network", "status"],
+    ],
+  );
+});
+
+test("admin-only pages stay hidden from ordinary settings navigation", () => {
   const keys = visibleSettingsPages({
     ...admin,
     hideAdminOnly: true,
-    showLearnerOnly: true,
   }).map(page => page.key);
-  assert.ok(keys.includes("learner-profile"));
-  assert.ok(!keys.includes("guardian"));
   assert.ok(!keys.includes("attachments"));
   assert.ok(!keys.includes("agent-codex"));
 });
@@ -96,18 +117,14 @@ test("settings routes expose their configuration storage destinations", () => {
 });
 
 
-test("voice and generation have independent pages and legacy destinations", () => {
+test("voice settings have independent legacy destinations", () => {
   const keys = visibleSettingsPages(admin).map(page => page.key);
   assert.ok(keys.includes("voice"));
-  assert.ok(keys.includes("multimodal"));
   for (const key of ["tts", "stt"]) {
     assert.equal(settingsAnchorHref(key), "/settings/voice");
     assert.equal(legacySettingsDestination(`#${key}`, "?profile=saved"), "/settings/voice?profile=saved");
   }
-  for (const key of ["image", "video", "imagegen", "videogen"]) {
-    assert.equal(settingsAnchorHref(key), "/settings/multimodal");
-  }
-  for (const key of ["voice", "multimodal", "tts", "stt", "imagegen", "videogen"]) {
+  for (const key of ["voice", "tts", "stt"]) {
     assert.equal(storagePathFor(`/settings/${key}`), "data/user/settings/model_catalog.json");
   }
 });

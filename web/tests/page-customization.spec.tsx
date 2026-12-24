@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+// Modified by the Gradus project, 2026.
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { MessageSquare, Microscope } from 'lucide-react'
 import { initI18n } from '@/i18n/init'
 import PageCustomizeDialog from '@/components/customization/PageCustomizeDialog'
 import { DEFAULT_PAGE_CUSTOMIZATION, type PageCustomization } from '@/lib/page-customization'
-import StarterSuggestions from '@/components/chat/home/StarterSuggestions'
 import NewLearningPage from '@/components/learning/NewLearningPage'
 
 initI18n('en')
@@ -13,7 +13,6 @@ const harness = vi.hoisted(() => ({
   value: null as PageCustomization | null,
   navigate: vi.fn(),
   available: vi.fn(),
-  allowed: null as string[] | null,
 }))
 vi.mock('@/context/PageCustomizationContext', () => ({
   usePageCustomization: () => ({
@@ -36,7 +35,6 @@ vi.mock('@/components/customization/PageCustomizeButton', () => ({
 vi.mock('@/hooks/useAuthStatus', () => ({
   useAuthStatus: () => ({
     loading: false,
-    learningPolicy: harness.allowed ? { allowedSurfaces: harness.allowed } : null,
   }),
 }))
 vi.mock('@/hooks/useModules', () => ({
@@ -66,7 +64,6 @@ beforeEach(() => {
   harness.value = structuredClone(DEFAULT_PAGE_CUSTOMIZATION)
   harness.save.mockResolvedValue(undefined)
   harness.available.mockReturnValue(true)
-  harness.allowed = null
 })
 function dialog(close = vi.fn()) {
   return render(
@@ -97,19 +94,6 @@ it('saves selected controls and modes without changing core chat', async () => {
     })
   )
 })
-it('edits prompt titles/content, adds, removes, and restores the translated defaults', () => {
-  dialog()
-  fireEvent.click(screen.getByRole('button', { name: 'Starting prompts' }))
-  fireEvent.change(screen.getByRole('textbox', { name: 'Display title 1' }), {
-    target: { value: 'My starter' },
-  })
-  fireEvent.click(screen.getByRole('button', { name: 'Add prompt' }))
-  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
-  fireEvent.click(screen.getByRole('button', { name: 'Remove prompt 5' }))
-  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled()
-  fireEvent.click(screen.getByRole('button', { name: 'Restore this category' }))
-  expect(screen.getByRole('textbox', { name: 'Display title 1' })).not.toHaveValue('My starter')
-})
 it('keeps the draft on save failure and does not save on cancel', async () => {
   const close = vi.fn()
   harness.save.mockRejectedValueOnce(new Error('offline'))
@@ -124,32 +108,22 @@ it('keeps the draft on save failure and does not save on cancel', async () => {
   expect(close).toHaveBeenCalledOnce()
   expect(harness.save).toHaveBeenCalledOnce()
 })
-it('uses custom starting prompts literally and hides an empty category', async () => {
-  harness.value!.chat.starters = {
-    explain: [{ label: 'Personal title', prompt: 'Private customized content' }],
-    solve: [],
-  }
-  const pick = vi.fn()
-  await act(async () => {
-    render(<StarterSuggestions onPick={pick} />)
-  })
-  expect(screen.queryByRole('button', { name: 'Solve' })).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Explain' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Personal title' }))
-  expect(pick).toHaveBeenCalledWith('Private customized content')
-})
 it('shows only selected learning methods that modules and account policy allow', () => {
   harness.value!.learning.hidden_features = ['mastery']
   harness.available.mockImplementation((path: string) => !path.includes('books'))
-  harness.allowed = ['chat', 'reading']
   render(<NewLearningPage />)
-  expect(screen.queryByRole('button', { name: /Mastery Path/ })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /Course/ })).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /^Books/ })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: /^Practice/ }))
   expect(harness.navigate).toHaveBeenCalledWith('/learning/practice?create=1', expect.any(Function))
 })
+it('offers a new learning conversation card that opens the chat page in learning mode', () => {
+  render(<NewLearningPage />)
+  fireEvent.click(screen.getByRole('button', { name: /^New learning conversation/ }))
+  expect(harness.navigate).toHaveBeenCalledWith('/chat?mode=learning', expect.any(Function))
+})
 it('leaves a way to restore choices when every learning method is hidden', () => {
-  harness.value!.learning.hidden_features = ['books', 'mastery', 'practice', 'reading']
+  harness.value!.learning.hidden_features = ['books', 'mastery', 'practice']
   render(<NewLearningPage />)
   expect(screen.getByText('Make room for your next learning goal')).toBeInTheDocument()
   expect(screen.getAllByRole('button', { name: 'Customize page' })).toHaveLength(2)

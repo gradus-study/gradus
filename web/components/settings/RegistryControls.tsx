@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import Tooltip from "@/shared/ui/Tooltip";
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
@@ -7,6 +8,12 @@ import { useTranslation } from "react-i18next";
 import { apiFetch, apiUrl } from "@/lib/api";
 import type { Discovery } from "@/lib/provider-registry";
 import { useOutsideClick } from "@/hooks/use-outside-click";
+import {
+  FieldSaveStatus,
+  InlineFieldActions,
+  InlineTextConfirmField,
+  useInlineFieldEdit,
+} from "./InlineSettingField";
 import type { ProviderProbeInput } from "./ProviderModelDiscovery";
 import { inputClass, subPanelClass } from "./shared";
 
@@ -15,25 +22,71 @@ import { inputClass, subPanelClass } from "./shared";
 // on press and shows a real focus ring. Disabled buttons keep pointer events —
 // several of them explain why they are disabled through `title`.
 const registryButtonBase =
-  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3 text-[13px] font-medium outline-none transition-[background-color,border-color,color,box-shadow,transform] duration-150 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:opacity-40 disabled:active:scale-100";
+  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3 text-[13px] font-medium outline-hidden transition-[background-color,border-color,color,box-shadow,transform] duration-150 active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:opacity-40 disabled:active:scale-100";
 export const registryButton =
   `${registryButtonBase} border-[var(--border)] hover:border-[color-mix(in_srgb,var(--foreground)_20%,var(--border))] hover:bg-[var(--accent)] disabled:hover:border-[var(--border)] disabled:hover:bg-transparent`;
 /** Destructive action: reads as neutral until you reach for it. */
 export const registryDanger =
   `${registryButtonBase} border-[var(--border)] text-[var(--muted-foreground)] hover:border-red-300 hover:bg-red-50 hover:text-red-600 disabled:hover:border-[var(--border)] disabled:hover:bg-transparent disabled:hover:text-[var(--muted-foreground)] dark:hover:border-red-900 dark:hover:bg-red-950 dark:hover:text-red-400`;
 export const registryPrimary =
-  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[var(--foreground)] px-4 text-[13px] font-medium text-[var(--background)] outline-none transition-[background-color,box-shadow,transform] duration-150 hover:bg-[color-mix(in_srgb,var(--foreground)_86%,var(--background))] active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:opacity-40 disabled:hover:bg-[var(--foreground)] disabled:active:scale-100";
+  "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-[var(--foreground)] px-4 text-[13px] font-medium text-[var(--background)] outline-hidden transition-[background-color,box-shadow,transform] duration-150 hover:bg-[color-mix(in_srgb,var(--foreground)_86%,var(--background))] active:scale-[0.97] focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)] disabled:opacity-40 disabled:hover:bg-[var(--foreground)] disabled:active:scale-100";
 
 export function EditableRegistryName({
   name,
   onChange,
+  onCommit,
   label,
 }: {
   name: string;
-  onChange: (value: string) => void;
+  onChange?: (value: string) => void;
+  onCommit?: (value: string) => Promise<void>;
   label: string;
 }) {
   const [editing, setEditing] = useState(false);
+  const inline = useInlineFieldEdit({
+    value: name,
+    onCommit: async (next) => {
+      if (onCommit) await onCommit(next);
+      setEditing(false);
+    },
+  });
+
+  if (editing && onCommit)
+    return (
+      <div className="space-y-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            autoFocus
+            aria-label={label}
+            className={`${inputClass} flex-1`}
+            value={inline.draftValue}
+            disabled={inline.isSaving}
+            onChange={(e) => inline.setDraftValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                inline.cancel();
+                setEditing(false);
+                return;
+              }
+              inline.handleKeyDown(e);
+            }}
+          />
+          <InlineFieldActions
+            dirty={inline.isDirty}
+            saving={inline.isSaving}
+            onApply={() => {
+              void inline.apply();
+            }}
+            onCancel={() => {
+              inline.cancel();
+              setEditing(false);
+            }}
+          />
+        </div>
+        <FieldSaveStatus feedback={inline.feedback} />
+      </div>
+    );
   if (editing)
     return (
       <input
@@ -41,7 +94,7 @@ export function EditableRegistryName({
         aria-label={label}
         className={inputClass}
         value={name}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => onChange?.(e.target.value)}
         onBlur={() => setEditing(false)}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === "Escape") setEditing(false);
@@ -106,9 +159,8 @@ const CATEGORIES = [
   "Embedding models",
   "Search",
   "Voice",
-  "Multimodal generation",
 ];
-const CATEGORY_KEYS = ["llm", "embedding", "search", "voice", "generation"];
+const CATEGORY_KEYS = ["llm", "embedding", "search", "voice"];
 
 export function RegistryProbe({
   input,
@@ -235,7 +287,7 @@ function ProbeForm({
           )}
           {input.binding === "searxng" && result.status !== "connected" && usesLoopbackAddress(input.base_url) && (
             <p className="mt-2">
-              {t("This test runs from the DeepTutor backend. In Docker, localhost points to the DeepTutor container. Use a shared-network service name and container port, or host.docker.internal and the published host port.")}
+              {t("This test runs from the Gradus backend. In Docker, localhost points to the Gradus container. Use a shared-network service name and container port, or host.docker.internal and the published host port.")}
             </p>
           )}
           {result.status === "connected" &&
@@ -283,15 +335,17 @@ export function RegistryField({
   label,
   value,
   onChange,
+  onCommit,
   placeholder,
   type = "text",
   disabled = false,
 }: {
   label: string;
   value: string;
-  onChange: (value: string) => void;
+  onChange?: (value: string) => void;
+  onCommit?: (value: string) => Promise<void>;
   placeholder?: string;
-  type?: string;
+  type?: "text" | "url" | "number" | "password";
   disabled?: boolean;
 }) {
   const id = useId();
@@ -300,15 +354,27 @@ export function RegistryField({
       <label htmlFor={id} className="block text-[13px] font-medium">
         {label}
       </label>
-      <input
-        id={id}
-        type={type}
-        disabled={disabled}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        className={inputClass}
-      />
+      {onCommit ? (
+        <InlineTextConfirmField
+          id={id}
+          type={type}
+          disabled={disabled}
+          value={value}
+          placeholder={placeholder}
+          className={inputClass}
+          onCommit={onCommit}
+        />
+      ) : (
+        <input
+          id={id}
+          type={type}
+          disabled={disabled}
+          value={value}
+          onChange={(e) => onChange?.(e.target.value)}
+          placeholder={placeholder}
+          className={inputClass}
+        />
+      )}
     </div>
   );
 }
@@ -332,6 +398,7 @@ export function RegistryModelIdField({
   value,
   options,
   onChange,
+  onCommit,
   placeholder,
   disabled = false,
   required = false,
@@ -340,7 +407,8 @@ export function RegistryModelIdField({
   label: string;
   value: string;
   options: string[];
-  onChange: (value: string) => void;
+  onChange?: (value: string) => void;
+  onCommit?: (value: string) => Promise<void>;
   placeholder?: string;
   disabled?: boolean;
   required?: boolean;
@@ -354,10 +422,21 @@ export function RegistryModelIdField({
   const [active, setActive] = useState(-1);
   useOutsideClick(box, open, () => setOpen(false));
 
+  const inline = useInlineFieldEdit({
+    value,
+    validate: (next) =>
+      required && !next.trim() ? t("Model ID is required.") : null,
+    onCommit: async (next) => {
+      if (onCommit) await onCommit(next);
+    },
+  });
+
+  const currentValue = onCommit ? inline.draftValue : value;
+
   // A value that *is* one of the options keeps the list whole: narrowing it to
   // the single option the field already holds would turn "show me the models"
   // into "show me the one I picked".
-  const query = value.trim().toLowerCase();
+  const query = currentValue.trim().toLowerCase();
   const matches =
     !query || options.some((option) => option.toLowerCase() === query)
       ? options
@@ -373,19 +452,33 @@ export function RegistryModelIdField({
       ?.scrollIntoView?.({ block: "nearest" });
   }, [visible, active]);
 
+  const setFieldText = (next: string) => {
+    if (onCommit) {
+      inline.setDraftValue(next);
+    } else {
+      onChange?.(next);
+    }
+  };
+
   const pick = (option: string) => {
-    onChange(option);
+    setFieldText(option);
     setActive(-1);
     setOpen(false);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
-      if (!open) return;
-      // Contained on purpose: Escape in an open list means "close the list",
-      // not "leave the editor" to whatever is listening further up.
-      event.stopPropagation();
-      setOpen(false);
+      if (open) {
+        // Contained on purpose: Escape in an open list means "close the list",
+        // not "leave the editor" to whatever is listening further up.
+        event.stopPropagation();
+        setOpen(false);
+        return;
+      }
+      if (onCommit && (inline.isDirty || inline.feedback.status === "error")) {
+        event.preventDefault();
+        inline.cancel();
+      }
       return;
     }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
@@ -408,8 +501,20 @@ export function RegistryModelIdField({
     if (event.key === "Enter" && visible && active >= 0) {
       event.preventDefault();
       pick(matches[active]);
+      return;
+    }
+    if (
+      onCommit &&
+      event.key === "Enter" &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      setOpen(false);
+      if (inline.isDirty) void inline.apply();
     }
   };
+
+  const hasError = onCommit ? inline.feedback.status === "error" : invalid;
 
   return (
     <div ref={box} className="space-y-1.5">
@@ -421,95 +526,112 @@ export function RegistryModelIdField({
           </span>
         )}
       </label>
-      <div className="relative">
-        <input
-          id={id}
-          role="combobox"
-          aria-label={label}
-          aria-expanded={visible}
-          aria-controls={`${id}-listbox`}
-          aria-autocomplete="list"
-          aria-activedescendant={
-            visible && active >= 0 ? `${id}-option-${active}` : undefined
-          }
-          aria-invalid={invalid || undefined}
-          aria-describedby={invalid ? `${id}-error` : undefined}
-          required={required}
-          disabled={disabled}
-          className={`${inputClass} pr-9 font-mono placeholder:font-sans`}
-          value={value}
-          placeholder={placeholder}
-          onChange={(event) => {
-            onChange(event.target.value);
-            setActive(-1);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          onKeyDown={onKeyDown}
-        />
-        {options.length > 0 && !disabled && (
-          <button
-            type="button"
-            aria-label={t("Show listed models")}
-            // Not a tab stop: the keyboard already opens the list from the
-            // field itself, so this would only be a second way to the same
-            // place on the way to the next field.
-            tabIndex={-1}
-            onClick={() => {
-              setActive(-1);
-              setOpen((current) => !current);
-            }}
-            className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
-          >
-            <ChevronDown
-              size={15}
-              className={`transition-transform ${visible ? "rotate-180" : ""}`}
-            />
-          </button>
-        )}
-        {visible && (
-          <div
-            ref={listRef}
-            id={`${id}-listbox`}
-            role="listbox"
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <input
+            id={id}
+            role="combobox"
             aria-label={label}
-            // Seven rows and a sliver of the eighth, then a scrollbar. The
-            // point of the cap: the list is a control on the page, not a
-            // second page over it — and the clipped row says it scrolls.
-            className="absolute inset-x-0 top-full z-40 mt-1 max-h-[248px] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-lg"
-          >
-            {matches.map((option, index) => (
-              <button
-                key={option}
-                type="button"
-                id={`${id}-option-${index}`}
-                role="option"
-                aria-selected={option === value}
-                data-active={index === active ? "true" : undefined}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => pick(option)}
-                // The page's own font, not the field's monospace: the popup
-                // this replaced was drawn by the browser in the UI font, and a
-                // list of names reads better in it than a column of typewriter
-                // text. The field stays monospaced, where an ID is edited a
-                // character at a time.
-                className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] leading-5 transition-colors ${
-                  index === active
-                    ? "bg-[var(--accent)]"
-                    : "hover:bg-[var(--accent)]"
-                }`}
-              >
-                <span className="min-w-0 flex-1 truncate">{option}</span>
-                {option === value && <Check size={13} className="shrink-0" />}
-              </button>
-            ))}
-          </div>
+            aria-expanded={visible}
+            aria-controls={`${id}-listbox`}
+            aria-autocomplete="list"
+            aria-activedescendant={
+              visible && active >= 0 ? `${id}-option-${active}` : undefined
+            }
+            aria-invalid={hasError || undefined}
+            aria-describedby={hasError ? `${id}-error` : undefined}
+            required={required}
+            disabled={disabled || (onCommit ? inline.isSaving : false)}
+            className={`${inputClass} pr-9 font-mono placeholder:font-sans`}
+            value={currentValue}
+            placeholder={placeholder}
+            onChange={(event) => {
+              setFieldText(event.target.value);
+              setActive(-1);
+              setOpen(true);
+            }}
+            onFocus={() => setOpen(true)}
+            onKeyDown={onKeyDown}
+          />
+          {options.length > 0 && !disabled && (
+            <button
+              type="button"
+              aria-label={t("Show listed models")}
+              // Not a tab stop: the keyboard already opens the list from the
+              // field itself, so this would only be a second way to the same
+              // place on the way to the next field.
+              tabIndex={-1}
+              onClick={() => {
+                setActive(-1);
+                setOpen((current) => !current);
+              }}
+              className="absolute inset-y-0 right-0 flex w-9 items-center justify-center text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
+            >
+              <ChevronDown
+                size={15}
+                className={`transition-transform ${visible ? "rotate-180" : ""}`}
+              />
+            </button>
+          )}
+          {visible && (
+            <div
+              ref={listRef}
+              id={`${id}-listbox`}
+              role="listbox"
+              aria-label={label}
+              // Seven rows and a sliver of the eighth, then a scrollbar. The
+              // point of the cap: the list is a control on the page, not a
+              // second page over it — and the clipped row says it scrolls.
+              className="absolute inset-x-0 top-full z-40 mt-1 max-h-[248px] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--popover)] py-1 shadow-lg"
+            >
+              {matches.map((option, index) => (
+                <button
+                  key={option}
+                  type="button"
+                  id={`${id}-option-${index}`}
+                  role="option"
+                  aria-selected={option === currentValue}
+                  data-active={index === active ? "true" : undefined}
+                  onMouseEnter={() => setActive(index)}
+                  onClick={() => pick(option)}
+                  // The page's own font, not the field's monospace: the popup
+                  // this replaced was drawn by the browser in the UI font, and a
+                  // list of names reads better in it than a column of typewriter
+                  // text. The field stays monospaced, where an ID is edited a
+                  // character at a time.
+                  className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-[13px] leading-5 transition-colors ${
+                    index === active
+                      ? "bg-[var(--accent)]"
+                      : "hover:bg-[var(--accent)]"
+                  }`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{option}</span>
+                  {option === currentValue && <Check size={13} className="shrink-0" />}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        {onCommit && (
+          <InlineFieldActions
+            dirty={inline.isDirty}
+            saving={inline.isSaving}
+            disabled={disabled}
+            onApply={() => {
+              void inline.apply();
+            }}
+            onCancel={inline.cancel}
+          />
         )}
       </div>
-      {invalid && (
-        <p id={`${id}-error`} role="alert" className="text-[13px] text-red-600">
-          {t("Model ID is required.")}
-        </p>
+      {onCommit ? (
+        <FieldSaveStatus feedback={inline.feedback} />
+      ) : (
+        invalid && (
+          <p id={`${id}-error`} role="alert" className="text-[13px] text-red-600">
+            {t("Model ID is required.")}
+          </p>
+        )
       )}
     </div>
   );

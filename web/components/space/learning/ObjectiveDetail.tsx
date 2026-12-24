@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { Check, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -24,7 +25,6 @@ export function ObjectiveDetail({
   zh: boolean;
 }) {
   const { t } = useTranslation();
-  const qualitative = report.gate === "qualitative";
   const evidence = report.evidence ?? [];
   const evidenceCount = report.evidence_count ?? evidence.length;
   return (
@@ -59,7 +59,7 @@ export function ObjectiveDetail({
         </Row>
       )}
 
-      {qualitative && report.explanation && (
+      {report.explanation && (
         <Row label={t("Your explanation")}>
           <span className="italic">{report.explanation}</span>
         </Row>
@@ -116,8 +116,6 @@ export function ObjectiveDetail({
       )}
 
       {report.explained && <Row label={t("Explained")}>{report.explained.summary}</Row>}
-      {!!report.required_visual_tasks?.length && <Row label={t("Independent visual evidence")}>{report.demonstrated_visual_tasks?.length ?? 0} / {report.required_visual_tasks.length}</Row>}
-      {!!report.required_visual_tasks?.some((task) => !report.demonstrated_visual_tasks?.includes(task)) && <p className="text-xs text-[var(--muted-foreground)]">{t("Independent visual evidence is still required for this objective.")}</p>}
       {report.attempts.some((attempt) => attempt.independent === false) && <p className="text-xs text-[var(--muted-foreground)]">{t("Assisted practice is recorded separately from independent mastery.")}</p>}
       {evidence.length > 0 && (
         <div>
@@ -134,7 +132,6 @@ export function ObjectiveDetail({
               >
                 <span>
                   {t(evidence.result)} · {t(evidence.assessment_type)}
-                  {evidence.visual_context?.task && ` · ${t("Visual practice")}${evidence.hints_used ? ` · ${t("Assisted")}` : ""}`}
                   {evidence.quality !== null &&
                     ` · ${Math.round(evidence.quality * 100)}%`}
                 </span>
@@ -164,19 +161,9 @@ export function ObjectiveDetail({
 /** Mastery against the gate it has to clear. */
 function GateBar({ report }: { report: ObjectiveReport }) {
   const { t } = useTranslation();
-  const qualitative = report.gate === "qualitative";
-  // A qualitative gate is a boolean, so all-or-nothing is the only honest
-  // fill. `mastery` carries quiz accuracy for these objectives too, and
-  // drawing that as gate progress is how a waypoint comes to show a full bar
-  // beside a hollow dot — the learner reads "100%, still not cleared".
-  const pct = qualitative
-    ? report.mastered
-      ? 100
-      : 0
-    : Math.round(report.mastery * 100);
+  const pct = Math.round(report.mastery * 100);
   const thresholdPct = Math.round(report.threshold * 100);
   const perfectButBelowGate =
-    report.gate === "quantitative" &&
     report.attempts.length > 0 &&
     report.correct_count === report.attempts.length &&
     report.mastery < report.threshold;
@@ -184,9 +171,7 @@ function GateBar({ report }: { report: ObjectiveReport }) {
     <div>
       <div className="flex items-baseline justify-between text-xs">
         <span className="text-[var(--muted-foreground)]">
-          {report.gate === "qualitative"
-            ? t("Qualitative gate: explain it in your own words")
-            : t("Quantitative gate: {{pct}}%", { pct: thresholdPct })}
+          {t("Quantitative gate: {{pct}}%", { pct: thresholdPct })}
         </span>
         <span
           className={
@@ -203,25 +188,16 @@ function GateBar({ report }: { report: ObjectiveReport }) {
           className={`h-full ${report.mastered ? "bg-[var(--primary)]" : "bg-[var(--muted-foreground)]"}`}
           style={{ width: `${pct}%` }}
         />
-        {report.gate === "quantitative" && (
-          <div
-            className="absolute inset-y-0 w-px bg-[var(--foreground)]/40"
-            style={{ left: `${thresholdPct}%` }}
-          />
-        )}
+        <div
+          className="absolute inset-y-0 w-px bg-[var(--foreground)]/40"
+          style={{ left: `${thresholdPct}%` }}
+        />
       </div>
       {perfectButBelowGate && (
         <p className="mt-1.5 text-[11px] leading-4 text-[var(--muted-foreground)]">
           {t(
             "Even with {{correct}}/{{total}} correct so far, mastery also weighs evidence volume, difficulty, and recent consistency. One more discriminating practice can raise it further.",
             { correct: report.correct_count, total: report.attempts.length },
-          )}
-        </p>
-      )}
-      {qualitative && !report.mastered && report.attempts.length > 0 && (
-        <p className="mt-1.5 text-[11px] leading-4 text-[var(--muted-foreground)]">
-          {t(
-            "Practice questions do not open this gate — it opens when you explain the idea in your own words and your tutor records that. Your answers here still count as practice.",
           )}
         </p>
       )}

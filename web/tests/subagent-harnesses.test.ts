@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -74,7 +75,7 @@ test("new harnesses have settings routes and independent editors", () => {
   const category = readWebFile(
     "components",
     "settings",
-    "SettingsPageContent.tsx",
+    "upstream-pages.tsx",
   );
   const nav = readWebFile(
     "features",

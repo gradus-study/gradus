@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -15,9 +16,10 @@ const appearancePagePath = path.join(
 
 const overviewPagePath = path.join(
   process.cwd(),
-  "components",
+  "features",
   "settings",
-  "SettingsOverview.tsx",
+  "sections",
+  "GeneralSettingsSection.tsx",
 );
 
 function readAppearancePage() {
@@ -28,7 +30,7 @@ function readOverviewPage() {
   return fs.readFileSync(overviewPagePath, "utf8");
 }
 
-test("settings source contract: language settings live on Overview instead of Appearance", () => {
+test("settings source contract: language settings live on General instead of Appearance", () => {
   const appearance = readAppearancePage();
   const overview = readOverviewPage();
 
@@ -44,7 +46,7 @@ test("settings source contract: model output language offers the extended regist
 
   assert.match(overview, /RESPONSE_LANGUAGE_OPTIONS\.map/);
   const responseRow = overview.indexOf('t("Model output language")');
-  const responseControl = overview.indexOf("<select", responseRow);
+  const responseControl = overview.indexOf("<ImmediateSelect", responseRow);
   const responseHandler = overview.indexOf(
     "updateResponseLanguage",
     responseControl,
@@ -108,6 +110,15 @@ test("appearance source contract: select maps the shared theme registry", () => 
 
   assert.ok(CODE_BLOCK_THEME_OPTIONS.length > 0);
   assert.match(source, /CODE_BLOCK_THEME_OPTIONS\.map/);
+});
+
+test("appearance source contract: the unified theme picker lives in Appearance, not General", () => {
+  assert.match(readAppearancePage(), /<ThemeChoicePicker/);
+  assert.doesNotMatch(readOverviewPage(), /ThemeChoicePicker/);
+  // The Tokyo Night Storm syntax theme is part of the selectable registry.
+  assert.ok(
+    CODE_BLOCK_THEME_OPTIONS.some((option) => option.id === "tokyo-night-storm"),
+  );
 });
 
 test("appearance source contract: preview contains a line that demonstrates wrapping", () => {

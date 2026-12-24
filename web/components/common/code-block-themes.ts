@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /// <reference path="./react-syntax-highlighter-prism-themes.d.ts" />
 
 import type { CSSProperties } from "react";
@@ -8,6 +9,7 @@ type PrismTheme = {
 
 // Individual theme imports - using direct imports, not barrel imports
 import oneDark from "react-syntax-highlighter/dist/esm/styles/prism/one-dark";
+import tokyoNightStorm from "./prism-tokyo-night-storm";
 import a11yDark from "react-syntax-highlighter/dist/esm/styles/prism/a11y-dark";
 import a11yOneLight from "react-syntax-highlighter/dist/esm/styles/prism/a11y-one-light";
 import atomDark from "react-syntax-highlighter/dist/esm/styles/prism/atom-dark";
@@ -105,7 +107,8 @@ export type CodeBlockThemeId =
   | "vs"
   | "vscDarkPlus"
   | "xonokai"
-  | "zTouch";
+  | "zTouch"
+  | "tokyo-night-storm";
 
 /** A single Prism theme option with display label and the style object. */
 export interface CodeBlockThemeOption {
@@ -177,6 +180,11 @@ export const CODE_BLOCK_THEME_OPTIONS: readonly CodeBlockThemeOption[] = [
   { id: "vscDarkPlus", label: "VSC Dark Plus", style: vscDarkPlus },
   { id: "xonokai", label: "Xonokai", style: xonokai },
   { id: "zTouch", label: "Z Touch", style: zTouch },
+  {
+    id: "tokyo-night-storm",
+    label: "Tokyo Night Storm",
+    style: tokyoNightStorm,
+  },
 ] as const;
 
 /** The default theme ID when no user preference is set. */

@@ -1,12 +1,15 @@
+/* Modified by the Gradus project, 2026. */
 /* Modern UI tokens and styles. Shared components read the tokens;
    everything else here styles modern-only components. */
+
+@reference "../../../app/globals.css";
 
 /* ---- Foundation ------------------------------------------------------
    One ink drives every neutral: text, borders and hover fills are that ink
    at fixed strengths, so surfaces stay quiet on white and on the grey
    sidebar alike. Shadows are layered (hairline + soft lift), never a single
    heavy drop. */
-:root[data-ui-layout="modern"] {
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) {
   --dt-page-title-font: theme("fontFamily.sans");
   --dt-ink: 55 53 47;
   --dt-shadow-xs: 0 0 0 1px rgb(15 15 15 / 0.04), 0 1px 2px rgb(15 15 15 / 0.06);
@@ -17,8 +20,8 @@
   --dt-radius-lg: 12px;
   --dt-ease: cubic-bezier(0.2, 0, 0, 1);
 }
-:root[data-ui-layout="modern"].dark,
-:root[data-ui-layout="modern"].theme-glass {
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]).dark,
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]).theme-glass {
   --dt-ink: 255 255 255;
   --dt-shadow-xs: 0 0 0 1px rgb(255 255 255 / 0.06), 0 1px 2px rgb(0 0 0 / 0.3);
   --dt-shadow-sm: 0 0 0 1px rgb(255 255 255 / 0.07), 0 2px 4px rgb(0 0 0 / 0.3), 0 6px 16px -6px rgb(0 0 0 / 0.4);
@@ -27,7 +30,7 @@
 
 /* The default light theme turns warm: Notion-like warm grey canvas and ink.
    The brand blue stays, kept for actions and links. */
-:root[data-ui-layout="modern"].theme-snow {
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]).theme-snow {
   --foreground: #37352f;
   --card-foreground: #37352f;
   --popover-foreground: #37352f;
@@ -44,25 +47,25 @@
 
 /* ---- Pages -----------------------------------------------------------
    Titles are bold and tight; every FeaturePage gets more air above it. */
-:root[data-ui-layout="modern"] .dt-page-title {
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) .dt-page-title {
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.2;
 }
 @container feature-page (min-width: 640px) {
-  :root[data-ui-layout="modern"] .dt-page-title { font-size: 32px; }
+  :root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) .dt-page-title { font-size: 32px; }
 }
 /* The page's own icon, Notion-style, sitting above its title. */
-:root[data-ui-layout="modern"] .dt-page-icon {
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) .dt-page-icon {
   display: flex; align-items: center; justify-content: center;
   width: 52px; height: 52px; margin-bottom: 18px;
   border-radius: 14px; background: var(--muted); color: rgb(var(--dt-ink) / 0.72);
   box-shadow: inset 0 0 0 1px rgb(var(--dt-ink) / 0.04);
 }
-:root[data-ui-layout="modern"] [data-page-header] > div > p { margin-top: 8px; font-size: 14px; line-height: 1.6; }
-:root[data-ui-layout="modern"] [data-feature-page] > .dt-page-container { padding-top: 48px; }
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) [data-page-header] > div > p { margin-top: 8px; font-size: 14px; line-height: 1.6; }
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) [data-feature-page] > .dt-page-container { padding-top: 48px; }
 @media (min-width: 1024px) {
-  :root[data-ui-layout="modern"] [data-feature-page] > .dt-page-container { padding-top: 64px; }
+  :root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) [data-feature-page] > .dt-page-container { padding-top: 64px; }
 }
 
 /* The same application, with four contextual navigation shelves. */
@@ -138,50 +141,15 @@
 .dt-navigation-empty { padding: 4px var(--dt-nav-pad-x); font-size: 11.5px; line-height: 1.7; color: var(--muted-foreground); }
 .dt-category-content-fixed { display: flex; flex-direction: column; height: 100%; min-height: 0; padding-bottom: 0; }
 .dt-category-content-fixed > .dt-navigation-section { flex-shrink: 0; margin-top: 4px; }
-.dt-partner-navigation { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: 14px; padding-top: 10px; }
-.dt-partner-preview { flex-shrink: 0; }
-.dt-partner-navigation .dt-navigation-heading { flex-shrink: 0; }
 .dt-navigation-heading h2 { display: flex; align-items: center; min-width: 0; gap: 7px; font: inherit; }
 .dt-navigation-count { font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; opacity: .6; }
 .dt-navigation-actions { display: flex; align-items: center; gap: 2px; margin-right: -6px; }
 .dt-navigation-actions .dt-nav-icon { width: 24px; height: 24px; border-radius: 6px; }
 .dt-navigation-view-all { display: inline-flex; align-items: center; gap: 1px; height: 24px; padding: 0 4px 0 6px; border-radius: 6px; font-size: 11.5px; font-weight: 400; white-space: nowrap; transition: background-color 140ms, color 140ms; }
 .dt-navigation-view-all:hover { background: var(--accent); color: var(--foreground); }
-/* Roster: one compact strip that slides sideways; PartnerRoster packs what
-   continues past an edge. The selected partner is marked on its avatar. */
-.dt-partner-roster {
-  /* The offsetParent its items measure against. */
-  position: relative;
-  display: flex;
-  overflow-x: auto;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
-  scroll-padding-inline: 52px;
-  /* Set by PartnerRoster: fades only the sides that have more beyond them. */
-  mask-image: linear-gradient(to right, transparent, #000 var(--dt-roster-fade-l, 0px), #000 calc(100% - var(--dt-roster-fade-r, 0px)), transparent);
-  scrollbar-width: none;
-  padding: 3px 0 2px;
-  cursor: grab;
-  user-select: none;
-}
-.dt-partner-roster::-webkit-scrollbar { display: none; }
-.dt-partner-roster.is-dragging { cursor: grabbing; scroll-snap-type: none; }
-.dt-partner-roster-item { position: relative; display: flex; flex: 0 0 46px; align-items: center; flex-direction: column; gap: 5px; padding: 4px 1px 2px; min-width: 0; scroll-snap-align: start; transform-origin: 50% 20px; will-change: transform, opacity; -webkit-user-drag: none; }
-.dt-partner-roster-item > :first-child { transition: box-shadow 160ms; }
-.dt-partner-roster-item:hover > :first-child { box-shadow: 0 0 0 2px var(--secondary), 0 0 0 3.5px color-mix(in srgb, var(--foreground) 22%, transparent); }
-.dt-partner-roster-item[aria-current="page"] > :first-child { box-shadow: 0 0 0 2px var(--secondary), 0 0 0 3.5px var(--foreground); }
-.dt-partner-roster-item[aria-current="page"] > span:last-child { color: var(--foreground); font-weight: 500; }
-.dt-partner-roster-item:hover > span:last-child { color: var(--foreground); }
-.dt-partner-roster-item > span:last-child { font-size: 11px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; overflow: hidden; max-width: 100%; color: var(--muted-foreground); opacity: var(--dt-roster-label, 1); transition: color 140ms; }
-.dt-partner-roster-item:focus-visible { outline: none; }
-.dt-partner-roster-item:focus-visible > :first-child { box-shadow: 0 0 0 2px var(--secondary), 0 0 0 4px var(--ring); }
-.dt-partner-sessions { display: flex; flex: 1; flex-direction: column; min-height: 0; padding-top: 12px; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
-/* Keep the tooltip's visually hidden text inside this scroll container too. */
-.dt-partner-session-list { position: relative; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 0 8px; }
-.dt-partner-session-list .dt-navigation-row, .dt-learning-record-list .dt-navigation-row { font-size: var(--dt-nav-list-text); }
+.dt-learning-record-list .dt-navigation-row { font-size: var(--dt-nav-list-text); }
 /* Lists that scroll above the footer fade out instead of being cut by it. */
-.dt-partner-session-list, .dt-learning-record-list { mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
-.dt-partner-session-list:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 7px; }
+.dt-learning-record-list { mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent); }
 .dt-navigation-view-all:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 @container (max-width: 240px) { .dt-category-bar [role="tab"] { padding: 0 5px; gap: 4px; } .dt-category-bar [role="tab"] > span:not(.dt-category-pill) { font-size: 12px; } }
 
@@ -202,7 +170,6 @@
    with sort and search on its right, then the rows by day. */
 .dt-record-header { flex-shrink: 0; padding-top: 12px; }
 .dt-session-section .dt-record-header, .dt-session-section .dt-record-group > h2 { margin-inline: -4px; }
-.dt-partner-sessions .dt-record-header { padding-top: 0; }
 /* A conversation row wraps its time with the actions that replace it. */
 .dt-session-section .dt-record-time, .dt-record-children .dt-record-time, .dt-record-loose .dt-record-time { max-width: none; }
 .dt-record-header .dt-nav-icon.is-active, .dt-record-header .dt-nav-icon[aria-expanded="true"] { background: var(--accent); color: var(--foreground); }
@@ -303,7 +270,7 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
 .dt-new-conversation:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 
 /* ---- ⌘K command palette --------------------------------------------- */
-.dt-palette-backdrop { position: fixed; inset: 0; z-index: 900; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; background: rgb(15 15 15 / 0.32); animation: dt-fade-in 120ms ease-out; }
+.dt-palette-backdrop { position: fixed; inset: 0; z-index: 900; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; background: var(--overlay); animation: dt-fade-in 120ms ease-out; }
 .dt-palette {
   display: flex; flex-direction: column; width: min(640px, 100%); max-height: min(560px, 76vh); overflow: hidden;
   border-radius: 14px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--dt-shadow-md);
@@ -325,28 +292,28 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
 @media (prefers-reduced-motion: reduce) { .dt-palette, .dt-palette-backdrop, .dt-popover { animation: none; } }
 
 /* ---- Chat home ----------------------------------------------------------
-   The greeting stays as classic has it — the mark beside a serif line, as
+   The greeting stays as classic has it — the mark beside a sans line, as
    Claude does — warm against the sans UI. The composer and the suggestions
    join the modern surfaces. */
-:root[data-ui-layout="modern"] .dt-composer-surface {
-  z-index: 1; border-radius: 20px; border-color: transparent;
-  box-shadow: 0 0 0 1px rgb(var(--dt-ink) / 0.1), 0 1px 2px rgb(15 15 15 / 0.04), 0 10px 28px -12px rgb(15 15 15 / 0.14);
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) .dt-composer-surface {
+  z-index: 1; border-radius: 20px; border-color: var(--input);
+  box-shadow: 0 1px 2px rgb(15 15 15 / 0.04), 0 10px 28px -12px rgb(15 15 15 / 0.14);
   transition: box-shadow 200ms var(--dt-ease);
 }
-:root[data-ui-layout="modern"] .dt-composer-surface:focus-within {
-  box-shadow: 0 0 0 1px rgb(var(--dt-ink) / 0.18), 0 1px 2px rgb(15 15 15 / 0.05), 0 16px 38px -14px rgb(15 15 15 / 0.2);
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) .dt-composer-surface:focus-within {
+  box-shadow: 0 0 0 1px var(--ring), 0 1px 2px rgb(15 15 15 / 0.05), 0 16px 38px -14px rgb(15 15 15 / 0.2);
 }
-:root[data-ui-layout="modern"] :has(> .dt-composer-tray) .dt-composer-surface {
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) :has(> .dt-composer-tray) .dt-composer-surface {
   /* Over the tray the soft drop lay on it as a grey wash; a short seam is
      enough to lift the box off the layer under it. */
-  box-shadow: 0 0 0 1px rgb(var(--dt-ink) / 0.1), 0 1px 2px rgb(15 15 15 / 0.04), 0 3px 8px -4px rgb(15 15 15 / 0.08);
+  box-shadow: 0 1px 2px rgb(15 15 15 / 0.04), 0 3px 8px -4px rgb(15 15 15 / 0.08);
 }
-:root[data-ui-layout="modern"] :has(> .dt-composer-tray) .dt-composer-surface:focus-within {
-  box-shadow: 0 0 0 1px rgb(var(--dt-ink) / 0.18), 0 1px 2px rgb(15 15 15 / 0.05), 0 4px 10px -4px rgb(15 15 15 / 0.11);
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) :has(> .dt-composer-tray) .dt-composer-surface:focus-within {
+  box-shadow: 0 0 0 1px var(--ring), 0 1px 2px rgb(15 15 15 / 0.05), 0 4px 10px -4px rgb(15 15 15 / 0.11);
 }
-:root[data-ui-layout="modern"] .dt-composer-surface textarea,
-:root[data-ui-layout="modern"] .dt-composer-surface .dt-composer-lead { font-size: 15.5px; line-height: 1.6; letter-spacing: -0.003em; }
-:root[data-ui-layout="modern"] .dt-composer-surface textarea::placeholder { color: rgb(var(--dt-ink) / 0.4); }
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) .dt-composer-surface textarea,
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) .dt-composer-surface .dt-composer-lead { font-size: 15.5px; line-height: 1.6; letter-spacing: -0.003em; }
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) .dt-composer-surface textarea::placeholder { color: rgb(var(--dt-ink) / 0.4); }
 
 /* What this message uses, written at its start: blue words the text runs
    on after, the way a command reads. Each turns into a remove mark on hover;
@@ -478,7 +445,7 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
   position: absolute; z-index: 70; display: flex; flex-direction: column; width: min(328px, calc(100vw - 32px));
   max-height: min(480px, 60vh); padding: 6px;
   border-radius: 14px; background: var(--popover); color: var(--popover-foreground);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 75%, transparent), 0 18px 44px -14px rgb(15 15 15 / 0.24), 0 3px 10px -4px rgb(15 15 15 / 0.08);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 75%, transparent), var(--shadow-raised);
 }
 .dt-tray-popover.is-down { top: calc(100% + 8px); }
 .dt-tray-popover.is-up { bottom: calc(100% + 8px); }
@@ -529,7 +496,7 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
 .dt-tray-budget {
   display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 4px 4px 44px; padding: 3px 4px 3px 10px;
   border-radius: 8px; background: rgb(var(--dt-ink, 55 53 47) / 0.04); font-size: 11.5px; color: var(--muted-foreground);
-  animation: dt-starter-drop 160ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: dt-soft-drop 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .dt-tray-budget button { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; transition: background-color 120ms, color 120ms; }
 .dt-tray-budget button:hover:not(:disabled) { background: var(--accent); color: var(--foreground); }
@@ -567,77 +534,8 @@ button.dt-record-toggle:focus-visible { outline: 2px solid var(--ring); outline-
   .dt-tray-value-icon { animation: none; }
 }
 
-/* Ways to start: a row that opens one card of requests at a time, then one
-   line of the learner's own. Picking a request fills the composer; it never
-   sends. */
-/* Close under the composer, so the ways and the advice read as belonging to
-   the box above: the composer gives up some of the room it keeps under
-   itself, and with a hover pill's 8px the words sit about 22px below the
-   tray. The advice keeps a little air of its own below the ways (~20px). */
-:root[data-ui-layout="modern"] :has(+ .dt-starters) { padding-bottom: 14px; }
-/* Each way is its mark and its word held close, the ways kept well apart:
-   the pairs read as five things, not one evenly spaced line. */
-.dt-starter-tabs { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; }
-.dt-starter-tab {
-  position: relative; isolation: isolate; display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 12px;
-  border-radius: 999px; font-size: 14px; color: var(--muted-foreground); transition: background-color 140ms, color 140ms;
-}
-.dt-starter-tab > svg, .dt-starter-advice svg { flex: none; }
-.dt-starter-tab:hover { color: var(--foreground); background: color-mix(in srgb, var(--foreground) 4%, transparent); }
-.dt-starter-tab[aria-expanded="true"] { color: var(--foreground); background: transparent; }
-.dt-starter-pill { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: color-mix(in srgb, var(--foreground) 6.5%, transparent); }
-.dt-starter-tab:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.dt-starter-menu { position: relative; z-index: 20; }
-/* Drops out of the row it belongs to: quick to appear, soft to settle. */
-.dt-starter-card {
-  position: absolute; top: calc(100% + 8px); left: 0; right: 0; margin: 0 auto; max-width: 600px;
-  padding: 6px; border-radius: 16px; background: var(--popover); color: var(--popover-foreground);
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--border) 70%, transparent), 0 14px 36px -14px rgb(15 15 15 / 0.22), 0 2px 6px -2px rgb(15 15 15 / 0.06);
-  transform-origin: 50% 0; animation: dt-starter-drop 150ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-.dt-starter-card-body { animation: dt-starter-swap 110ms ease-out; }
-@keyframes dt-starter-drop { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
-@keyframes dt-starter-swap { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .dt-starter-card, .dt-starter-card-body { animation: none; } }
-.dt-starter-row {
-  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; padding: 0 14px;
-  border-radius: 10px; font-size: 14px; text-align: left; color: color-mix(in srgb, var(--foreground) 86%, transparent);
-  transition: background-color 120ms, color 120ms;
-}
-.dt-starter-row:hover, .dt-starter-row:focus-visible { background: var(--accent); color: var(--foreground); outline: none; }
-.dt-starter-row:disabled { opacity: 0.45; cursor: not-allowed; }
-.dt-starter-enter { flex: none; opacity: 0; color: var(--muted-foreground); transform: translateX(-3px); transition: opacity 120ms, transform 160ms; }
-.dt-starter-row:hover .dt-starter-enter, .dt-starter-row:focus-visible .dt-starter-enter { opacity: 1; transform: none; }
-.dt-starter-item { display: block; }
-.dt-starter-advice {
-  display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 32px; margin-top: 5px;
-  font-size: 14px; color: var(--muted-foreground);
-}
-/* The offer is one strip: the label in the quiet tone of the ways above,
-   the suggestion in ink, and one hover that lights the whole of it. */
-.dt-starter-advice-chip {
-  display: inline-flex; align-items: center; min-width: 0; max-width: 100%; height: 32px; padding-right: 3px;
-  border-radius: 999px; transition: background-color 140ms;
-}
-.dt-starter-advice-chip:hover, .dt-starter-advice-chip:focus-within { background: color-mix(in srgb, var(--foreground) 4%, transparent); }
-.dt-starter-advice .dt-starter-advice-main {
-  display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 32px; padding: 0 4px 0 12px;
-  border-radius: 999px; background: transparent;
-}
-.dt-starter-advice-label { flex: none; }
-.dt-starter-advice-text {
-  min-width: 0; max-width: min(440px, 56vw); margin-left: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  color: color-mix(in srgb, var(--foreground) 86%, transparent); transition: color 140ms;
-}
-.dt-starter-advice-main:hover .dt-starter-advice-text { color: var(--foreground); }
-.dt-starter-advice-more { display: inline-grid; flex: none; place-items: center; width: 24px; height: 24px; border-radius: 999px; transition: background-color 120ms, color 120ms; }
-.dt-starter-advice-action { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px; border-radius: 999px; transition: background-color 120ms, color 120ms; }
-.dt-starter-advice-status { display: inline-flex; align-items: center; gap: 6px; padding: 0 4px; }
-.dt-starter-advice :is(.dt-starter-advice-more, .dt-starter-advice-action):hover { background: color-mix(in srgb, var(--foreground) 5.5%, transparent); color: var(--foreground); }
-.dt-starter-advice-main:hover { color: var(--foreground); }
-.dt-starter-advice button:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.dt-starter-advice button:disabled { opacity: 0.45; cursor: not-allowed; }
-:root[data-ui-layout="modern"] .dt-chat-title { font-family: theme("fontFamily.sans"); font-size: 15px; letter-spacing: -0.01em; }
+@keyframes dt-soft-drop { from { opacity: 0; transform: translateY(-6px) scale(0.98); } }
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) .dt-chat-title { font-family: theme("fontFamily.sans"); font-size: 15px; letter-spacing: -0.01em; }
 /* Its title and actions went up into the page bar; nothing is left of the row. */
 .dt-chat-head:empty { display: none; }
 
@@ -739,8 +637,8 @@ main:has(.dt-page-bar[data-exact]) [data-page-header][data-level="1"]:not(:has(>
 /* With the bar above, pages need less air of their own: the bar is the
    title, so the content starts right under it. Scoped to the layout like the
    48/64px title air it replaces, which would otherwise win on specificity. */
-:root[data-ui-layout="modern"] main:has(.dt-page-bar) [data-feature-page] > .dt-page-container { padding-top: 8px; }
-:root[data-ui-layout="modern"] main:has(.dt-page-bar:not([data-exact])) [data-feature-page] > .dt-page-container { padding-top: 20px; }
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) main:has(.dt-page-bar) [data-feature-page] > .dt-page-container { padding-top: 8px; }
+:root:is([data-ui-layout="modern"], [data-ui-layout="tm"]) main:has(.dt-page-bar:not([data-exact])) [data-feature-page] > .dt-page-container { padding-top: 20px; }
 /* The header has folded into the bar; the block after it starts the page,
    as does the first thing inside that block. */
 main:has(.dt-page-bar[data-exact]) [data-page-header][data-level="1"]:not(:has(> [data-page-actions])) + *,
@@ -791,36 +689,6 @@ a.dt-panel-row:hover, button.dt-panel-row:hover, .dt-panel-row[aria-pressed="tru
 /* A text field that rests as a soft ring and wakes with the accent. */
 .dt-soft-input { box-shadow: 0 0 0 1px rgb(var(--dt-ink, 55 53 47) / 0.09), 0 1px 2px rgb(15 15 15 / 0.03); transition: box-shadow 160ms var(--dt-ease); }
 .dt-soft-input:focus-within { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent), 0 0 0 4px color-mix(in srgb, var(--primary) 10%, transparent); }
-
-/* ---- Immersive reading: one desk, two sheets ---------------------------
-   The reader was three tones stacked edge to edge: a white bar, a white
-   title strip, a grey canvas and a white companion column, each meeting the
-   next at a hard line. Now there is one desk — bar, contents, the document's
-   own title row all sit on it — and two kinds of paper on top: the document's
-   pages, and the companion as one sheet with the same soft lift. What is
-   white is something to read; what is grey is where it lies. */
-:root[data-ui-layout="modern"] .dt-reading-desk { background: var(--secondary); }
-:root[data-ui-layout="modern"] .dt-reading-desk :is(.dt-reading-bar, .dt-reading-canvas, .dt-reader-pane, .dt-reader-scroll) {
-  background: transparent;
-}
-:root[data-ui-layout="modern"] .dt-reading-desk .dt-reading-extensions { border-bottom: 0; background: transparent; }
-/* Docked, the contents are part of the desk; as a sheet over a narrow
-   reader they need a surface of their own. */
-@media (min-width: 1024px) {
-  :root[data-ui-layout="modern"] .dt-reading-desk .dt-reading-navigator { background: transparent; }
-}
-@media (max-width: 1023.98px) {
-  :root[data-ui-layout="modern"] .dt-reading-desk .dt-reading-navigator { background: var(--secondary); }
-}
-@media (min-width: 1280px) {
-  :root[data-ui-layout="modern"] .dt-reading-desk .dt-reading-companion {
-    margin: 10px 10px 10px 0; overflow: hidden; border-radius: 16px;
-    background: var(--background); box-shadow: var(--dt-shadow-sm);
-  }
-}
-/* The bar names the document only when one is open. */
-.dt-reading-bar:has(.dt-reader-head-slot:empty) .dt-reading-crumb-sep { display: none; }
-.dt-reader-head-slot > span:first-of-type { font-size: 13px; }
 
 /* A card in a list that is being edited (a book's chapters before it is
    written): a soft field like the panels, a touch deeper on hover. */

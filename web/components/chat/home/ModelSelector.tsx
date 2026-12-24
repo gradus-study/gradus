@@ -1,13 +1,14 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { AlertCircle, Bot, Check, ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useLingerExpand } from "@/hooks/use-linger-expand";
 import { useOutsideClick } from "@/hooks/use-outside-click";
 import Tooltip from "@/shared/ui/Tooltip";
 import ToolbarLabel from "./ToolbarLabel";
-import ProviderIcon from "@/components/common/ProviderIcon";
+import ModelVendorIcon from "@/components/common/ModelVendorIcon";
 import type { LLMSelection } from "@/features/chat/model/protocol";
 import {
   llmSelectionKey,
@@ -38,12 +39,12 @@ function ModelOptionRow({
   onSelect: () => void;
 }) {
   const { t } = useTranslation();
-  // Official model ID as the primary label (what gets sent to the API),
-  // per design. The user-given nickname and profile live in the tooltip.
-  const modelLabel = option.model || option.model_name;
+  // The display name as configured — provider words included, because that is
+  // how the user named the model. The vendor mark is read from the id.
+  const modelLabel = option.model_name || option.model;
   const contextWindow = formatContextWindow(option.context_window);
-  // Long model ids ("google/gemini-3-flash-preview") get ellipsized by the
-  // inline layout; hovering the row reveals the full id as an overlay. The
+  // Long model names get ellipsized by the inline layout; hovering the row
+  // reveals the full name as an overlay. The
   // scrollWidth check at mouseenter time keeps the overlay away from rows
   // that aren't actually truncated.
   const nameRef = useRef<HTMLSpanElement>(null);
@@ -51,7 +52,7 @@ function ModelOptionRow({
   return (
     <button
       type="button"
-      aria-label={`${option.model_name} | ${option.profile_name}`}
+      aria-label={`${modelLabel} | ${option.profile_name}`}
       onClick={onSelect}
       onMouseEnter={() => {
         const el = nameRef.current;
@@ -62,12 +63,10 @@ function ModelOptionRow({
         selected ? "bg-[var(--primary)]/[0.06]" : "hover:bg-[var(--muted)]/45"
       }`}
     >
-      <ProviderIcon
-        provider={option.provider}
+      <ModelVendorIcon
+        modelId={option.model}
         size={14}
-        className={
-          selected ? "text-[var(--primary)]" : "text-[var(--muted-foreground)]"
-        }
+        className={selected ? "text-[var(--primary)]" : undefined}
       />
       <span
         ref={nameRef}
@@ -153,6 +152,9 @@ export default function ModelSelector({
       null,
     [options, selectedSelection],
   );
+  const selectedModelLabel = selectedOption
+    ? selectedOption.model_name || selectedOption.model
+    : "";
 
   useOutsideClick(rootRef, open, () => {
     setOpen(false);
@@ -174,11 +176,14 @@ export default function ModelSelector({
         : t("Models unavailable")
       : allowSystemDefault && !selectedSelection
         ? defaultLabel
-        : selectedOption?.model ||
-          selectedOption?.model_name ||
-          t("Select model");
+        : selectedModelLabel || t("Select model");
   const menuPlacementClass =
     placement === "bottom" ? "top-full mt-1.5" : "bottom-full mb-1.5";
+  const triggerAriaLabel = canRefresh
+    ? t("Refresh models")
+    : selectedModelLabel
+      ? `${t("Select model")}: ${selectedModelLabel}`
+      : t("Select model");
 
   return (
     <div ref={rootRef} className="relative">
@@ -195,7 +200,7 @@ export default function ModelSelector({
             }
             setOpen((current) => !current);
           }}
-          aria-label={canRefresh ? t("Refresh models") : t("Select model")}
+          aria-label={triggerAriaLabel}
           aria-expanded={open}
           {...lingerProps}
           className={`inline-flex h-8 shrink-0 items-center rounded-lg px-2 text-[14px] font-medium transition-[background-color,color,transform] duration-150 active:scale-[0.97] ${
@@ -209,7 +214,7 @@ export default function ModelSelector({
           {error ? (
             <AlertCircle size={16} strokeWidth={1.7} className="shrink-0" />
           ) : (
-            <ProviderIcon provider={selectedOption?.provider} size={16} />
+            <ModelVendorIcon modelId={selectedOption?.model} size={16} />
           )}
           <ToolbarLabel expanded={expanded} fullWidth>
             <span className="min-w-0">{label}</span>

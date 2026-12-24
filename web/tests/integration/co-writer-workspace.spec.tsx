@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,9 +14,11 @@ describe("co-writer workspace boundaries", () => {
     expect(route.split("\n").length).toBeLessThan(20);
   });
 
-  it("uses revisioned blocks and scoped recovery", () => {
+  it("uses revisioned Markdown and scoped recovery", () => {
     const workspace = source("features/notes/components/NoteWorkspace.tsx");
-    expect(workspace).toMatch(/reviewSuggestion/);
+    expect(workspace).toMatch(/MarkdownEditor/);
+    expect(workspace).toMatch(/content: snapshot.content/);
+    expect(workspace).not.toMatch(/reviewSuggestion|BlockNote|note_generation|note_document_id/);
     expect(workspace).toMatch(/expected_revision/);
     expect(workspace).toMatch(/persistDraft/);
     expect(workspace).not.toMatch(/\.localStorage\.(?:getItem|setItem|removeItem)/);

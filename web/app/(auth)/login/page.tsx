@@ -1,189 +1,127 @@
-"use client";
+// Modified by the Gradus project, 2026.
+'use client'
 
-import { Suspense, useCallback, useState, useEffect } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import Link from "next/link";
-import { useTranslation } from "react-i18next";
-import { login, fetchAuthStatus, checkIsFirstUser } from "@/lib/auth";
-import {
-  inheritLoginHash,
-  normalizeInternalReturnPath,
-} from "@/shared/auth/return-url";
+import { Suspense, useCallback, useEffect, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
+import { useTranslation } from 'react-i18next'
+import { Wordmark } from '@/components/layout/Wordmark'
+import { fetchAuthStatus, fetchAccountConfig, unifiedLoginHref } from '@/lib/auth'
+import { inheritLoginHash, normalizeInternalReturnPath } from '@/shared/auth/return-url'
+import { browserStorage, defineStorageKey } from '@/shared/storage'
+
+// If the browser does not keep the session, signing in leads straight back here.
+// After a few such rounds the page waits for a click, so that the two do not loop.
+const LOOP_WINDOW_MS = 15_000
+const MAX_REDIRECTS = 3
+const redirectsKey = defineStorageKey<number[]>({
+  name: 'login.redirects',
+  scope: 'session',
+  version: 1,
+  fallback: [],
+  validate: (value): value is number[] =>
+    Array.isArray(value) && value.every(time => typeof time === 'number'),
+})
+
+/** Whether to go on to the sign-in by itself; counts the visit if so. */
+function mayRedirect(): boolean {
+  const recent = browserStorage
+    .read(redirectsKey)
+    .filter(time => Date.now() - time < LOOP_WINDOW_MS)
+  // Rounds that cannot be counted could go on forever.
+  return recent.length < MAX_REDIRECTS && browserStorage.write(redirectsKey, [...recent, Date.now()])
+}
 
 function LoginPageContent() {
-  const { t } = useTranslation();
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const next = normalizeInternalReturnPath(searchParams.get("next"));
+  const { t } = useTranslation()
+  const router = useRouter()
+  const searchParams = useSearchParams()
+  const next = normalizeInternalReturnPath(searchParams.get('next'))
   const resolvedNext = useCallback(
-    () =>
-      inheritLoginHash(
-        next,
-        typeof window === "undefined" ? "" : window.location.hash,
-      ),
-    [next],
-  );
+    () => inheritLoginHash(next, typeof window === 'undefined' ? '' : window.location.hash),
+    [next]
+  )
 
-  const registered = searchParams.get("registered") === "1";
-
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  // The unified account may still be signed in after a sign-out here, and would
+  // sign the same person straight back in.
+  const ssoMayRemain = searchParams.get('sso') === 'may_remain'
+  const [view, setView] = useState<'waiting' | 'sign-in' | 'unavailable'>('waiting')
 
   useEffect(() => {
-    // If already authenticated, skip login
-    fetchAuthStatus().then((status) => {
-      if (status?.authenticated) {
-        router.replace(resolvedNext());
-        return;
-      }
-      // No users registered yet — send straight to the registration page
-      checkIsFirstUser().then((first) => {
-        if (first) router.replace("/register");
-      });
-    });
-  }, [router, resolvedNext]);
-
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setError("");
-    setLoading(true);
-
-    const result = await login(username, password);
-
-    if (result.ok) {
-      // A password an admin assigned is temporary by definition — send the
-      // owner straight to the form rather than letting them settle in with it.
-      router.replace(
-        result.mustChangePassword ? "/profile?change=1" : resolvedNext(),
-      );
-    } else {
-      setError(result.error ?? t("Login failed"));
-      setLoading(false);
+    let left = false
+    void Promise.all([fetchAuthStatus(), fetchAccountConfig()]).then(([status, config]) => {
+      if (left) return
+      if (status?.authenticated) router.replace(resolvedNext())
+      else if (!config?.oidc_enabled) setView('unavailable')
+      else if (!status || ssoMayRemain || !mayRedirect()) setView('sign-in')
+      // Replaced, not pushed: Back must not land here and be sent off again.
+      else window.location.replace(unifiedLoginHref(resolvedNext()))
+    })
+    return () => {
+      left = true
     }
-  }
+  }, [router, resolvedNext, ssoMayRemain])
 
   return (
     <div className="w-full max-w-sm">
       {/* Logo / Title */}
       <div className="text-center mb-8">
-        <h1 className="font-serif text-2xl font-semibold text-[var(--foreground)] tracking-tight">
-          DeepTutor
+        <h1>
+          <Wordmark className="text-4xl" />
         </h1>
-        <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-          {t("Sign in to your account")}
-        </p>
+        {view === 'waiting' && (
+          <p role="status" className="mt-3 text-sm text-[var(--muted-foreground)]">
+            {t('Loading sign in...')}
+          </p>
+        )}
       </div>
 
-      {/* Registered success notice */}
-      {registered && (
-        <div className="mb-4 rounded-lg border border-green-500/30 bg-green-500/10 px-4 py-3 text-sm text-green-600 dark:text-green-400">
-          {t("Account created! Sign in to continue.")}
+      {view !== 'waiting' && (
+        <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl shadow-sm px-8 py-8">
+          {view === 'unavailable' ? (
+            <>
+              <p role="status" className="text-sm text-[var(--muted-foreground)]">
+                {t('auth.configUnavailable')}
+              </p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="mt-4 text-sm text-[var(--primary)]"
+              >
+                {t('Retry')}
+              </button>
+            </>
+          ) : (
+            <>
+              {ssoMayRemain && (
+                <p role="status" className="mb-4 text-sm text-[var(--muted-foreground)]">
+                  {t('auth.ssoMayRemain')}
+                </p>
+              )}
+              <a
+                href={unifiedLoginHref(resolvedNext())}
+                className="block w-full rounded-lg bg-[var(--primary)] px-4 py-2.5 text-center text-sm font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--primary)]"
+              >
+                {t('auth.unifiedSignIn')}
+              </a>
+            </>
+          )}
         </div>
       )}
-
-      {/* Card */}
-      <div className="bg-[var(--card)] border border-[var(--border)] rounded-2xl shadow-sm px-8 py-8">
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Email or username */}
-          <div>
-            <label
-              htmlFor="username"
-              className="block text-sm font-medium text-[var(--foreground)] mb-1.5"
-            >
-              {t("Email or username")}
-            </label>
-            <input
-              id="username"
-              type="text"
-              autoComplete="username"
-              required
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-[var(--border)]
-                         bg-[var(--background)] text-[var(--foreground)]
-                         placeholder:text-[var(--muted-foreground)]
-                         focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:border-transparent
-                         transition-shadow text-sm"
-              placeholder="you@example.com"
-            />
-          </div>
-
-          {/* Password */}
-          <div>
-            <label
-              htmlFor="password"
-              className="block text-sm font-medium text-[var(--foreground)] mb-1.5"
-            >
-              {t("Password")}
-            </label>
-            <input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-[var(--border)]
-                         bg-[var(--background)] text-[var(--foreground)]
-                         placeholder:text-[var(--muted-foreground)]
-                         focus:outline-none focus:ring-2 focus:ring-[var(--primary)] focus:border-transparent
-                         transition-shadow text-sm"
-              placeholder="••••••••"
-            />
-          </div>
-
-          {/* Error message */}
-          {error && (
-            <p className="text-sm text-red-500 bg-red-500/10 rounded-lg px-3 py-2">
-              {error}
-            </p>
-          )}
-
-          {/* Submit */}
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2.5 px-4 rounded-lg font-medium text-sm
-                       bg-[var(--primary)] text-[var(--primary-foreground)]
-                       hover:opacity-90 active:opacity-80
-                       disabled:opacity-50 disabled:cursor-not-allowed
-                       transition-opacity"
-          >
-            {loading ? t("Signing in…") : t("Sign in")}
-          </button>
-        </form>
-      </div>
-
-      <p className="mt-6 text-center text-sm text-[var(--muted-foreground)]">
-        {t("Don't have an account?")}{" "}
-        <Link
-          href="/register"
-          className="text-[var(--primary)] hover:underline font-medium"
-        >
-          {t("Create one")}
-        </Link>
-      </p>
-
-      <p className="mt-3 text-center text-xs text-[var(--muted-foreground)]">
-        {t("DeepTutor · Agent-Native Learning")}
-      </p>
     </div>
-  );
+  )
 }
 
 export default function LoginPage() {
-  const { t } = useTranslation();
+  const { t } = useTranslation()
   return (
     <Suspense
       fallback={
         <div className="w-full max-w-sm text-center text-sm text-[var(--muted-foreground)]">
-          {t("Loading sign in...")}
+          {t('Loading sign in...')}
         </div>
       }
     >
       <LoginPageContent />
     </Suspense>
-  );
+  )
 }

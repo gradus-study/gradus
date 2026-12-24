@@ -1,5 +1,5 @@
+// Modified by the Gradus project, 2026.
 import { NextRequest, NextResponse } from "next/server";
-import { parseAuthEnabled } from "./lib/api";
 import { resolveBackendApiBase } from "./lib/backend-runtime-config";
 import { prepareBackendForwardHeaders } from "./lib/backend-forward";
 import {
@@ -24,10 +24,6 @@ import {
 // host that name resolves to ::1 first, while uvicorn binds 0.0.0.0 (IPv4
 // only), so every rewrite would fail to connect.
 const API_BASE_URL = resolveBackendApiBase();
-
-const AUTH_ENABLED = parseAuthEnabled(
-  process.env.DEEPTUTOR_AUTH_ENABLED ?? process.env.NEXT_PUBLIC_AUTH_ENABLED,
-);
 
 // Redirect to the login page, preserving the intended destination in `next`.
 // A present-but-invalid cookie is cleared so the browser stops resending it;
@@ -75,11 +71,9 @@ export function proxy(req: NextRequest): NextResponse {
     });
   }
 
-  // 2. Auth gate — multi-user mode only. Disabled by default, and never blocks
-  //    auth pages, Next.js internals, or public static assets (see
-  //    isAuthExempt: that exemption is what keeps the logo/banner images
-  //    loading once login is enabled — issue #599).
-  if (!AUTH_ENABLED || isAuthExempt(pathname)) {
+  // 2. Login is mandatory. Auth pages, Next.js internals, and public static
+  //    assets stay exempt so the sign-in page can load without a session.
+  if (isAuthExempt(pathname)) {
     return NextResponse.next();
   }
 
@@ -100,10 +94,11 @@ export const config = {
   // pass through the normal backend rewrite below. Excluding multipart routes
   // here is crucial:
   // merely entering Proxy makes Next clone and cap the multipart body.
+  // The same holds for a file sent to /files/uploads; its other paths are rewritten.
   // the browser's /_next/image optimizer requests are excluded here, while the
   // optimizer's loopback fetch for the source image (e.g. /logo.png) is let
   // through the auth gate by isAuthExempt.
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|api/knowledge-bases(?:$|/[^/]+/upload(?:/|$))).*)",
+    "/((?!_next/static|_next/image|favicon.ico|api/knowledge-bases(?:$|/[^/]+/upload(?:/|$))|files/uploads/?$).*)",
   ],
 };

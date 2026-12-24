@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -14,14 +15,13 @@ function report(overrides: Partial<ObjectiveReport> = {}): ObjectiveReport {
     type: "concept",
     module_name: "Module 1",
     status: "learning",
-    gate: "qualitative",
+    gate: "quantitative",
     mastered: false,
     assessed_mastered: false,
     mastery_source: "",
     override_note: "",
-    // Quiz accuracy, which the qualitative gate never reads.
-    mastery: 1,
-    threshold: 1,
+    mastery: 0.5,
+    threshold: 0.8,
     attempts: [
       {
         question_id: "q1",
@@ -41,20 +41,14 @@ function report(overrides: Partial<ObjectiveReport> = {}): ObjectiveReport {
 }
 
 describe("objective gate bar", () => {
-  it("does not draw quiz accuracy as progress toward a qualitative gate", () => {
-    // The reading that made this necessary: mastery 1.0 against threshold 1.0
-    // on an objective that is not mastered. Shown as a bar it says "full, yet
-    // not cleared" — beside an outline dot that is correctly still hollow.
+  it("reports real progress against the gate for every objective type", () => {
     render(<ObjectiveDetail report={report()} zh={false} />);
 
-    expect(screen.getByText("0%")).toBeTruthy();
-    expect(screen.queryByText("100%")).toBeNull();
-    expect(
-      screen.getByText(/Practice questions do not open this gate/),
-    ).toBeTruthy();
+    expect(screen.getByText("50%")).toBeTruthy();
+    expect(screen.getByText("Quantitative gate: 80%")).toBeTruthy();
   });
 
-  it("fills the bar once the qualitative gate actually opens", () => {
+  it("fills the bar once the gate opens", () => {
     render(
       <ObjectiveDetail
         report={report({
@@ -62,33 +56,23 @@ describe("objective gate bar", () => {
           assessed_mastered: true,
           status: "mastered",
           mastery_source: "system",
+          mastery: 1,
         })}
         zh={false}
       />,
     );
 
     expect(screen.getByText("100%")).toBeTruthy();
-    expect(
-      screen.queryByText(/Practice questions do not open this gate/),
-    ).toBeNull();
   });
 
-  it("still reports real progress against a quantitative gate", () => {
+  it("keeps showing the learner's explanation on a concept objective", () => {
     render(
       <ObjectiveDetail
-        report={report({
-          type: "memory",
-          gate: "quantitative",
-          mastery: 0.5,
-          threshold: 0.9,
-        })}
+        report={report({ explanation: "It is exclusive or." })}
         zh={false}
       />,
     );
 
-    expect(screen.getByText("50%")).toBeTruthy();
-    expect(
-      screen.queryByText(/Practice questions do not open this gate/),
-    ).toBeNull();
+    expect(screen.getByText("It is exclusive or.")).toBeTruthy();
   });
 });

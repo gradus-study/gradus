@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useTranslation } from "react-i18next";
@@ -10,7 +11,7 @@ export default function ModulesPanel() {
     <section className="my-6 rounded-xl border p-5">
       <h2 className="text-lg font-semibold">{t("Modules")}</h2>
       <p className="my-2 text-sm text-[var(--muted-foreground)]">
-        {t("Stop DeepTutor before changing modules. Removing a module keeps your data.")}
+        {t("Stop Gradus before changing modules. Removing a module keeps your data.")}
       </p>
       {error && <button onClick={reload}>{t("Retry")}</button>}
       {!modules && !error && <p aria-busy="true">{t("Loading...")}</p>}
@@ -18,7 +19,7 @@ export default function ModulesPanel() {
         <table className="w-full text-left text-sm">
           <thead><tr>
             <th className="py-2">{t("Module")}</th><th>{t("Installed")}</th>
-            <th>{t("Enabled")}</th><th>{t("Ready")}</th><th>{t("Command")}</th>
+            <th>{t("Enabled")}</th><th>{t("Ready")}</th>
           </tr></thead>
           <tbody>{modules?.map(module => <tr key={module.id} className="border-t align-top">
             <td className="py-2 pr-3"><code>{module.id}</code>
@@ -26,8 +27,6 @@ export default function ModulesPanel() {
             </td>
             {[module.installed, module.enabled, module.ready].map((value, index) =>
               <td className="py-2 pr-3" key={index}>{value ? t("Yes") : t("No")}</td>)}
-            <td className="py-2"><code>{module.id === "core" ? "—" :
-              `deeptutor module ${!module.installed ? "install" : !module.enabled ? "enable" : "disable"} ${module.id}`}</code></td>
           </tr>)}</tbody>
         </table>
       </div>

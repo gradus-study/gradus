@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 'use client'
 
 import { CalendarDays } from 'lucide-react'
@@ -10,15 +11,12 @@ import { MessageCircle, Search, Columns3, PenLine } from 'lucide-react'
 import {
   HomeShelfIcon,
   LearningShelfIcon,
-  PartnersShelfIcon,
   PersonalizationShelfIcon,
   ResourcesShelfIcon,
 } from './ShelfIcons'
 import { useTranslation } from 'react-i18next'
 import Tooltip from '@/shared/ui/Tooltip'
 import { categoryForPath, type NavigationCategory } from '@/lib/navigation'
-import { navVisibleUnderPolicy } from './nav-entries'
-import { useAuthStatus } from '@/hooks/useAuthStatus'
 import { navigateTask } from '@/lib/workspace-scope'
 import { NavigationRow, OverviewRow, Section } from './NavigationPrimitives'
 import { SHORTCUTS } from '@/lib/shortcuts'
@@ -27,9 +25,6 @@ import type { LearningSessions } from './LearningNavigation'
 // Feature libraries load when their category opens, not in every workspace.
 const LearningNavigation = dynamic(() =>
   import('./LearningNavigation').then(module => module.LearningNavigation)
-)
-const PartnerNavigation = dynamic(() =>
-  import('./PartnerNavigation').then(module => module.PartnerNavigation)
 )
 const ResourcesNavigation = dynamic(() =>
   import('./ResourcesNavigation').then(module => module.ResourcesNavigation)
@@ -47,7 +42,6 @@ export const CATEGORIES = [
   { id: 'home', label: 'navigation.home', icon: HomeShelfIcon, href: '/chat', account: false },
   { id: 'learning', label: 'navigation.learning', icon: LearningShelfIcon, href: '/learning', account: false },
   { id: 'resources', label: 'navigation.resources', icon: ResourcesShelfIcon, href: '/space', account: false },
-  { id: 'partners', label: 'navigation.partners', icon: PartnersShelfIcon, href: '/partners', account: true },
   {
     id: 'personalization',
     label: 'navigation.personalization',
@@ -59,10 +53,7 @@ export const CATEGORIES = [
 
 export function useCategoryNavigation() {
   const pathname = usePathname()
-  const { learningPolicy } = useAuthStatus()
-  const categories = CATEGORIES.filter(item =>
-    navVisibleUnderPolicy(item.href, learningPolicy?.allowedSurfaces ?? null)
-  )
+  const categories = CATEGORIES
   const [visited, setVisited] = useState<NavigationCategory[]>([])
   const [selection, setSelection] = useState<{
     pathname: string
@@ -80,7 +71,6 @@ export function useCategoryNavigation() {
         setSelection({ pathname, category: next })
       })
     },
-    allowedSurfaces: learningPolicy?.allowedSurfaces ?? null,
   }
 }
 type Navigation = ReturnType<typeof useCategoryNavigation>
@@ -225,21 +215,18 @@ export function CategoryBody({
       id="category-content"
       role="tabpanel"
       aria-labelledby={`category-${nav.category}`}
-      className={`dt-category-content ${['partners', 'learning'].includes(nav.category) ? 'dt-category-content-fixed' : ''}`}
+      className={`dt-category-content ${nav.category === 'learning' ? 'dt-category-content-fixed' : ''}`}
     >
       {nav.category === 'home' && (
         <>
           {/* The tutor itself leads the shelf; the tools it works with follow. */}
-          {navVisibleUnderPolicy('/chat', nav.allowedSurfaces) && (
             <OverviewRow href="/chat" label={t('navigation.chat')} icon={MessageCircle} />
-          )}
           <Section title={t('navigation.workspace')}>
             {[
               { href: '/calendar', label: 'Calendar', icon: CalendarDays },
               { href: '/kanban', label: 'Task Board', icon: Columns3 },
-              { href: '/co-writer', label: 'Co-Writer', icon: PenLine },
+              { href: '/co-writer', label: 'Notebook workspace', icon: PenLine },
             ]
-              .filter(item => navVisibleUnderPolicy(item.href, nav.allowedSurfaces))
               .map(item => (
                 <NavigationRow
                   key={item.href}
@@ -257,11 +244,7 @@ export function CategoryBody({
           <LearningNavigation active={nav.category === 'learning'} sessions={learningSessions} />
         </div>
       )}
-      {(nav.category === 'partners' || nav.visited.includes('partners')) && (
-        <div hidden={nav.category !== 'partners'} className="dt-category-panel">
-          <PartnerNavigation active={nav.category === 'partners'} />
-        </div>
-      )}
+
       {(nav.category === 'resources' || nav.visited.includes('resources')) && (
         <div hidden={nav.category !== 'resources'}>
           <ResourcesNavigation />
@@ -269,7 +252,7 @@ export function CategoryBody({
       )}
       {(nav.category === 'personalization' || nav.visited.includes('personalization')) && (
         <div hidden={nav.category !== 'personalization'}>
-          <PersonalizationNavigation allowedSurfaces={nav.allowedSurfaces} />
+          <PersonalizationNavigation />
         </div>
       )}
     </div>

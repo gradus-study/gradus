@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type { ComponentType } from "react";
 import type { SidebarShellProps } from "./classic/ClassicSidebarShell";
 
@@ -21,6 +22,10 @@ export interface UiLayoutSlots {
   SidebarShell: ComponentType<SidebarShellProps>;
   /** `/learning` page body. */
   LearningHome: ComponentType;
+  /** `/learning/courses/<id>` page body: a course's page. */
+  CourseDetail: ComponentType<{ courseId: string }>;
+  /** `/knowledge-bases` page body: the Gradus catalogue, or the legacy console. */
+  KnowledgePage: ComponentType;
   /** Location bar above section index pages, or none. */
   PageBar: ComponentType | null;
 }

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type { LoopConfig, LoopState } from "../core/contracts.js";
 import { validateConfig } from "../core/contracts.js";
 
@@ -54,7 +55,6 @@ export interface NativeInput {
       system?: string;
       context?: string;
       sources?: Record<string, string>;
-      memoryRoots?: string[];
     }
   >;
   source: string;
@@ -168,13 +168,6 @@ export function validateToolRuntime(
   for (const item of Object.values(runtime)) {
     const config = record(item);
     if (config.provider !== undefined) validateProvider(config.provider);
-    if (
-      config.memoryRoots !== undefined &&
-      (!Array.isArray(config.memoryRoots) ||
-        config.memoryRoots.length > 2 ||
-        config.memoryRoots.some((x) => typeof x !== "string"))
-    )
-      throw new Error("Invalid memory admission");
     for (const key of ["system", "context"])
       if (config[key] !== undefined && typeof config[key] !== "string")
         throw new Error("Invalid model tool context");

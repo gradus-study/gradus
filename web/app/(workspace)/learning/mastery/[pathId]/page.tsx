@@ -1,9 +1,10 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { PageBarSlot } from "@/components/layout/PageChrome";
 import { PageContainer, PAGE_DESCRIPTION_CLASS } from '@/components/layout/FeaturePage'
 import { scopedUrl } from "@/lib/workspace-scope";
-import { MASTERY_HOME, masterySessionRoute as existingMasterySessionRoute, masterySessionsRoute } from "@/lib/learning-routes";
+import { MASTERY_HOME, chatSessionRoute, learningChatRoute } from "@/lib/learning-routes";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -28,7 +29,7 @@ import {
 import {
   MASTERY_OPENING_SCOPE,
   masteryOpeningMessage,
-  masterySessionRoute,
+  learningConversationRoute,
 } from "@/lib/mastery-mode";
 import { LearnerProfileCard } from "@/components/space/learning/LearnerProfileCard";
 import { ModuleOutline } from "@/components/space/learning/ModuleOutline";
@@ -365,7 +366,7 @@ export default function MasteryTopicPage() {
       `Please tutor me on: ${knowledgePointName}. Start with a quick check of what I already know, then guide me step by step.`,
       "mastery_path",
     );
-    router.push(masterySessionsRoute(pathId));
+    router.push(learningChatRoute({ pathId }));
   };
 
   const startReview = (objectiveId: string, knowledgePointName: string) => {
@@ -376,7 +377,7 @@ export default function MasteryTopicPage() {
       MASTERY_OPENING_SCOPE,
     );
     setSelectedId(objectiveId);
-    router.push(masterySessionRoute(pathId, "review"));
+    router.push(learningConversationRoute(pathId, "review"));
   };
 
   if (loading && !topic) {
@@ -474,7 +475,7 @@ export default function MasteryTopicPage() {
                   onClick={(event) =>
                     openConfirmation("delete", event.currentTarget)
                   }
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-red-600 hover:bg-red-500/10"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-destructive-surface-foreground hover:bg-destructive/10"
                 >
                   <Trash2 className="h-3.5 w-3.5" /> {t("Delete topic")}
                 </button>
@@ -557,7 +558,7 @@ export default function MasteryTopicPage() {
             <button
               type="button"
               onClick={(event) => openEditor(event.currentTarget)}
-              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90"
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--primary-hover)]"
             >
               <PencilRuler className="h-4 w-4" />
               {t("Add modules")}
@@ -579,12 +580,12 @@ export default function MasteryTopicPage() {
               }}
               href={
                 continuationSessionId
-                  ? existingMasterySessionRoute(pathId, continuationSessionId)
+                  ? chatSessionRoute(continuationSessionId)
                   : topic.next.action === "review"
-                    ? masterySessionRoute(pathId, "review")
-                    : masterySessionsRoute(pathId)
+                    ? learningConversationRoute(pathId, "review")
+                    : learningChatRoute({ pathId })
               }
-              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90"
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-[13px] font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--primary-hover)]"
             >
               {nextCta
                 ? zh
@@ -621,8 +622,8 @@ export default function MasteryTopicPage() {
                     MASTERY_OPENING_SCOPE,
                   )
                 }
-                href={masterySessionRoute(pathId, "outline")}
-                className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-medium text-[var(--primary-foreground)] transition hover:opacity-90"
+                href={learningConversationRoute(pathId, "outline")}
+                className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--primary-hover)]"
               >
                 {t("Design the outline with the tutor")}
                 <ArrowRight className="h-4 w-4" />

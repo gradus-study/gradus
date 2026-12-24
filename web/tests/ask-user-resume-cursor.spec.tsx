@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { useEffect } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -51,7 +52,7 @@ class TestSocket extends EventTarget {
     this.dispatchEvent(
       new MessageEvent("message", {
         data: JSON.stringify({
-          protocol_version: "2.0",
+          protocol_version: "8.0",
           type,
           turn_id: turnId,
           session_id: "session-quiz",
@@ -115,7 +116,7 @@ async function poseCard() {
 function acknowledge(socket: TestSocket, commandId: unknown, accepted = true) {
   act(() => socket.dispatchEvent(new MessageEvent("message", {
     data: JSON.stringify({
-      protocol_version: "2.0", type: "command_ack", command_type: "submit_user_reply",
+      protocol_version: "8.0", type: "command_ack", command_type: "submit_user_reply",
       command_id: commandId, accepted, turn_id: "turn-quiz",
     }),
   })));

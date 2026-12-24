@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 'use client'
 
 import { useId } from 'react'
@@ -8,6 +9,7 @@ import {
   MIN_SPEECH_REQUEST_TIMEOUT,
   MAX_SPEECH_REQUEST_TIMEOUT,
 } from '@/lib/voice-settings'
+import { InlineTextConfirmField } from './InlineSettingField'
 import { RegistryField, RegistryModelIdField } from './RegistryControls'
 import { inputClass } from './shared'
 
@@ -17,7 +19,7 @@ export function VoiceModelFields({
   model,
   options,
   preset,
-  update,
+  commitField,
   disabled,
 }: {
   service: 'tts' | 'stt'
@@ -25,7 +27,7 @@ export function VoiceModelFields({
   model: CatalogModel
   options?: VoiceOptions
   preset?: VoiceModelOption
-  update: (field: keyof CatalogModel, value: string) => void
+  commitField: (field: keyof CatalogModel, value: string) => Promise<void>
   disabled: boolean
 }) {
   const { t } = useTranslation()
@@ -42,17 +44,17 @@ export function VoiceModelFields({
             <label htmlFor={timeoutId} className="text-xs font-medium">
               {t('Request timeout (seconds)')}
             </label>
-            <input
+            <InlineTextConfirmField
               id={timeoutId}
               type="number"
               className={inputClass}
               disabled={disabled}
-              value={model.request_timeout ?? ''}
+              value={String(model.request_timeout ?? '')}
               min={MIN_SPEECH_REQUEST_TIMEOUT}
               max={MAX_SPEECH_REQUEST_TIMEOUT}
               step={1}
               placeholder={String(DEFAULT_SPEECH_REQUEST_TIMEOUT)}
-              onChange={e => update('request_timeout', e.target.value)}
+              onCommit={v => commitField('request_timeout', v)}
             />
             <p className="text-xs text-[var(--muted-foreground)]">
               {t(
@@ -68,7 +70,7 @@ export function VoiceModelFields({
               value={model.response_format ?? ''}
               options={preset?.formats ?? []}
               disabled={disabled}
-              onChange={v => update('response_format', v)}
+              onCommit={v => commitField('response_format', v)}
               placeholder={preset?.formats[0] ?? 'mp3'}
             />
           </>
@@ -79,7 +81,7 @@ export function VoiceModelFields({
             value={model.language ?? ''}
             disabled={disabled}
             options={languages.map(l => l.id)}
-            onChange={v => update('language', v)}
+            onCommit={v => commitField('language', v)}
             placeholder={t('Auto detect')}
           />
         )}
@@ -88,7 +90,7 @@ export function VoiceModelFields({
             <label htmlFor={speedId} className="text-xs font-medium">
               {t('Speech speed')}
             </label>
-            <input
+            <InlineTextConfirmField
               id={speedId}
               type="number"
               className={inputClass}
@@ -98,7 +100,7 @@ export function VoiceModelFields({
               max={preset.speed.max}
               step={preset.speed.step}
               placeholder="1.0"
-              onChange={e => update('speed', e.target.value)}
+              onCommit={v => commitField('speed', v)}
             />
             <p className="text-xs text-[var(--muted-foreground)]">
               {preset.speed.min}–{preset.speed.max}×
@@ -112,7 +114,7 @@ export function VoiceModelFields({
             disabled={disabled}
             options={preset.sample_rates.map(String)}
             placeholder="24000"
-            onChange={v => update('sample_rate', v)}
+            onCommit={v => commitField('sample_rate', v)}
           />
         )}
         {service === 'stt' && provider === 'volcengine_speech' && (
@@ -121,7 +123,7 @@ export function VoiceModelFields({
             value={model.resource_id ?? ''}
             disabled={disabled}
             placeholder="volc.bigasr.auc_turbo"
-            onChange={v => update('resource_id', v)}
+            onCommit={v => commitField('resource_id', v)}
           />
         )}
       </div>
@@ -130,13 +132,14 @@ export function VoiceModelFields({
           <label htmlFor={instructionId} className="text-xs font-medium">
             {t('Voice instructions')}
           </label>
-          <textarea
+          <InlineTextConfirmField
             id={instructionId}
+            multiline
+            rows={2}
             className={inputClass}
             disabled={disabled}
-            rows={2}
             value={model.instructions ?? ''}
-            onChange={e => update('instructions', e.target.value)}
+            onCommit={v => commitField('instructions', v)}
             placeholder={t('For example: speak warmly and slowly.')}
           />
         </div>

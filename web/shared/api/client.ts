@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { ApiError, type AppError, type AppErrorScope } from "./errors";
 import { browserReturnPath, loginHref } from "../auth/return-url";
 import { scopedUrl } from "@/lib/workspace-scope";
@@ -7,22 +8,12 @@ export interface RequestOptions extends RequestInit {
   skipAuthRedirect?: boolean;
 }
 
-let runtimeAuthEnabled = false;
-
 export function apiUrl(path: string): string {
   return scopedUrl(path);
 }
 
 export function wsUrl(path: string): string {
   return scopedUrl(path);
-}
-
-export function parseAuthEnabled(raw: string | undefined): boolean {
-  return /^(1|true|yes|on)$/i.test((raw ?? "").trim());
-}
-
-export function setRuntimeAuthEnabled(enabled: boolean): void {
-  runtimeAuthEnabled = enabled;
 }
 
 export async function apiFetch(
@@ -37,7 +28,6 @@ export async function apiFetch(
 
   if (
     response.status === 401 &&
-    runtimeAuthEnabled &&
     !skipAuthRedirect &&
     typeof window !== "undefined"
   ) {

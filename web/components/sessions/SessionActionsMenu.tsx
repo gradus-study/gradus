@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * The actions one conversation offers, wherever it is offered from: its row
@@ -76,7 +77,7 @@ export function SessionMenuDivider() {
 
 export function SessionMenuCaption({ children }: { children: ReactNode }) {
   return (
-    <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]/65">
+    <div className="px-2 py-1 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
       {children}
     </div>
   );

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { ComposerTray } from '@/components/chat/home/ComposerTray'
@@ -34,14 +35,13 @@ beforeEach(() => {
   localStorage.clear()
 })
 
-it('offers Visualize once even when the full catalog includes the legacy animator', () => {
+it('offers research and forwards the selected mode', () => {
   const onChange = vi.fn()
   render(<ComposerTray placement="down" mode={{ capabilities: CHAT_CAPABILITIES, value: '', onChange }} />)
   fireEvent.click(screen.getByRole('button', { name: 'Mode' }))
-  expect(screen.getAllByText('Visualize')).toHaveLength(1)
-  expect(screen.queryByText('Math Animator')).not.toBeInTheDocument()
-  fireEvent.click(screen.getByText('Visualize'))
-  expect(onChange).toHaveBeenCalledWith('visualize')
+  expect(screen.getAllByText('Research')).toHaveLength(1)
+  fireEvent.click(screen.getByText('Research'))
+  expect(onChange).toHaveBeenCalledWith('deep_research')
 })
 
 it('folds behind the composer from its grip, and opens again from the lip', () => {

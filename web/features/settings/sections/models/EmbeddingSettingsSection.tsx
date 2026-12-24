@@ -1,18 +1,6 @@
 "use client";
-import { useTranslation } from "react-i18next";
-import { ModelsWorkspace } from "@/components/settings/ModelsWorkspace";
-import { SettingsPageHeader } from "@/components/settings/shared";
+// Modified by the Gradus project, 2026.
+import { AdminModelsWorkspace } from "@/components/settings/admin/AdminModelsWorkspace";
 export default function EmbeddingSettingsPage() {
-  const { t } = useTranslation();
-  return (
-    <div>
-      <SettingsPageHeader
-        title={t("Embedding models")}
-        description={t(
-          "Manage embedding models for retrieval and knowledge bases.",
-        )}
-      />
-      <ModelsWorkspace page="embedding" />
-    </div>
-  );
+  return <AdminModelsWorkspace initialTab="embedding" />;
 }

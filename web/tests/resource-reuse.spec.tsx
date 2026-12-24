@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -17,18 +18,19 @@ function Harness({ scope, message }: { scope: string; message?: number }) {
   const reuse = useResourceReusePolicy(scope, message);
   return (
     <ResourceReuseContext.Provider value={reuse}>
-      <ResourceReuseControl kind="books" />
+      <ResourceReuseControl kind="knowledge" />
     </ResourceReuseContext.Provider>
   );
 }
 it("keeps repeat choices per conversation when switching back", () => {
   const view = render(<Harness scope="first" />);
+  expect(screen.getByRole("checkbox")).toBeChecked();
   fireEvent.click(screen.getByRole("checkbox"));
-  expect(screen.getByRole("checkbox")).toBeChecked();
-  view.rerender(<Harness scope="second" />);
   expect(screen.getByRole("checkbox")).not.toBeChecked();
-  view.rerender(<Harness scope="first" />);
+  view.rerender(<Harness scope="second" />);
   expect(screen.getByRole("checkbox")).toBeChecked();
+  view.rerender(<Harness scope="first" />);
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
 });
 it("retains knowledge and collaborating agents independently", () => {
   const names = ["book", "agent"];
@@ -49,8 +51,10 @@ it("retains knowledge and collaborating agents independently", () => {
 
 it("preserves repeat policy when a sent draft receives its server ID", () => {
   const view = render(<Harness scope="draft_1" />);
+  expect(screen.getByRole("checkbox")).toBeChecked();
   fireEvent.click(screen.getByRole("checkbox"));
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
   view.rerender(<Harness scope="draft_1" message={123} />);
   view.rerender(<Harness scope="server-id" message={123} />);
-  expect(screen.getByRole("checkbox")).toBeChecked();
+  expect(screen.getByRole("checkbox")).not.toBeChecked();
 });

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Helpers for rendering AI-generated HTML inside a sandboxed `<iframe>`:
  * - {@link injectKaTeX} ensures the page can render `$...$` / `$$...$$`
@@ -6,7 +7,7 @@
  *   interactive scripts isolated by the caller's sandboxed iframe.
  *
  * These were originally written for the (now-deprecated) Guided Learning
- * page; the visualize capability now reuses them for `render_mode=html`.
+ * page; the visualization output renderer reuses them for HTML blocks.
  */
 
 const KATEX_RESOURCES = [

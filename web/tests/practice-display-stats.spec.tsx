@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -88,7 +89,6 @@ it("keeps the complete stem and choices visible while hiding answer evidence", a
         selected={false}
         disabled={false}
         onToggleSelected={vi.fn()}
-        onToggleBookmark={vi.fn()}
         onToggleResolved={vi.fn()}
         onDelete={vi.fn()}
         onFile={vi.fn()}
@@ -103,7 +103,8 @@ it("keeps the complete stem and choices visible while hiding answer evidence", a
   expect(screen.getByText("Fields are merged.")).not.toBeVisible();
   expect(screen.getByRole("link", { name: "Original Session" })).toHaveAttribute(
     "href",
-    "/learning/mastery/path-a/sessions/session-a"
+    // A learning conversation opens on the chat page.
+    "/chat/session-a"
   );
   await userEvent.click(screen.getByText("Answer and explanation"));
   await waitFor(() => expect(screen.getByText(/Your pick/)).toBeVisible());
@@ -137,7 +138,6 @@ it("shows independent provenance without inventing an original-session link", ()
         selected={false}
         disabled={false}
         onToggleSelected={vi.fn()}
-        onToggleBookmark={vi.fn()}
         onToggleResolved={vi.fn()}
         onDelete={vi.fn()}
         onFile={vi.fn()}
@@ -151,49 +151,9 @@ it("shows independent provenance without inventing an original-session link", ()
   expect(screen.getByText("lesson.csv")).toBeVisible();
 });
 
-it("keeps legacy Partner notebook entries readable without a synthetic chat link", () => {
-  const entry = {
-    id: 3,
-    question: "A Partner question",
-    question_type: "short",
-    options: {},
-    correct_answer: "A",
-    user_answer: "B",
-    result: "incorrect",
-    source: "partner_chat",
-    origin_type: "conversation",
-    origin_ref: "partner-notebook:p1:admin",
-    session_id: "partner-notebook:p1:admin",
-    session_title: "Tutor (Partner)",
-    categories: [],
-    created_at: 100,
-    updated_at: 100,
-  } as unknown as NotebookEntry;
-  render(
-    <ul>
-      <QuestionCard
-        entry={entry}
-        categories={[]}
-        selected={false}
-        disabled={false}
-        onToggleSelected={vi.fn()}
-        onToggleBookmark={vi.fn()}
-        onToggleResolved={vi.fn()}
-        onDelete={vi.fn()}
-        onFile={vi.fn()}
-        onUnfile={vi.fn()}
-        onCreateAndFile={vi.fn()}
-      />
-    </ul>
-  );
-
-  expect(screen.queryByRole("link", { name: "Tutor (Partner)" })).not.toBeInTheDocument();
-  expect(screen.getByText("Tutor (Partner)")).toBeVisible();
-});
-
 it("switches metrics and charts without losing the selected view and exposes exact daily values", async () => {
   const { rerender } = render(<PracticeInsights revision={0} />);
-  await screen.findByText("Mastery Path");
+  await screen.findByText("Course");
   fireEvent.click(screen.getByRole("button", { name: /New mistakes/ }));
   expect(replace.mock.calls.at(-1)?.[0]).toContain(
     "view=mistakes&stats_metric=mistakes"
@@ -214,6 +174,6 @@ it("shows an error and permits retry instead of presenting failed data as zero",
   render(<PracticeInsights revision={0} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Offline");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await screen.findByText("Mastery Path");
+  await screen.findByText("Course");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

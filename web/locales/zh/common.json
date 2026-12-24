@@ -1,11 +1,11 @@
 {
+  "_comment": "Modified by the Gradus project, 2026.",
   "language.english": "English",
   "language.chinese": "中文",
   "common.loading": "加载中...",
   "common.save": "保存",
   "common.cancel": "取消",
   "common.close": "关闭",
-  "Suggestions could not be generated. Please try again.": "暂时无法生成探索方向，请重试。",
   "Assigned resources": "分配资源",
   "Resources are managed in Learning Space. Assigning them creates references; removing an assignment keeps the original resource.": "资源在学习空间统一管理。分配仅建立引用；取消分配会保留原资源。",
   "MCP services": "MCP 服务",
@@ -39,7 +39,7 @@
   "Workspace instructions": "工作区提示词",
   "Set learning goals, teaching style and response preferences for this workspace. Leave blank to use the default behavior.": "设置这个工作区的学习目标、教学方式和回答偏好。留空时使用默认行为。",
   "For example: I am learning linear algebra. Explain the geometric intuition before introducing formulas, and give hints before complete solutions.": "例如：我正在学习线性代数。先解释几何直觉，再引入公式；先给提示，再给完整解答。",
-  "Applies to Chat, Solve, Ask Questions, Guided Learning, Reading and standard visualizations. Changes take effect on the next turn.": "适用于对话、解题、主动提问、引导学习、沉浸式阅读和常规可视化。从下一轮开始生效。",
+  "Applies to Chat, Guided Learning and standard visualizations. Changes take effect on the next turn.": "适用于聊天、课程和标准可视化。更改从下一轮生效。",
   "Clear instructions": "清空提示词",
   "{{used}} / {{limit}} characters": "{{used}} / {{limit}} 字符"
 }

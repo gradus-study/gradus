@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import type { ResponseLanguage } from "@/i18n/languages";
@@ -6,7 +7,9 @@ import { browserStorage } from "@/shared/storage";
 import { activeWorkspaceId } from "@/lib/workspace-scope";
 import {
   normalizeLanguage as normalizeAppLanguage,
+  preferredLanguagesFromLocales,
   type AppLanguage,
+  type LanguagePreference,
 } from "@/i18n/languages";
 
 export type { AppLanguage } from "@/i18n/languages";
@@ -158,6 +161,28 @@ export function readStoredLanguage(): AppLanguage {
   }
 }
 
+/** The browser/system language preference for an account with no saved choice.
+ *
+ * `navigator.languages` is ordered by preference; `navigator.language` is the
+ * fallback for older engines. SSR returns the old English default because
+ * there is no browser to inspect until after hydration.
+ */
+export function readBrowserLanguagePreference(): LanguagePreference {
+  if (typeof window === "undefined") {
+    return { language: "en", responseLanguage: "en" };
+  }
+  try {
+    const navigatorLanguages = window.navigator?.languages;
+    const locales =
+      Array.isArray(navigatorLanguages) && navigatorLanguages.length > 0
+        ? navigatorLanguages
+        : [window.navigator?.language ?? ""];
+    return preferredLanguagesFromLocales(locales);
+  } catch {
+    return { language: "en", responseLanguage: "en" };
+  }
+}
+
 /** Whether this browser has ever recorded a choice.
  *
  * ``readStoredLanguage`` cannot answer this: it normalizes a missing value to
@@ -174,13 +199,18 @@ export function hasStoredLanguage(): boolean {
   }
 }
 
-export function writeStoredLanguage(language: AppLanguage): void {
+export type LanguageWriteSource = "user" | "hydrate";
+
+export function writeStoredLanguage(
+  language: AppLanguage,
+  options?: { source?: LanguageWriteSource },
+): void {
   if (typeof window === "undefined") return;
   try {
     browserStorage.writeRaw("local", LANGUAGE_STORAGE_KEY, language);
     window.dispatchEvent(
       new CustomEvent(LANGUAGE_EVENT, {
-        detail: { language },
+        detail: { language, source: options?.source ?? "user" },
       }),
     );
   } catch {
@@ -219,13 +249,16 @@ export function readStoredResponseLanguage(): ResponseLanguage {
   }
 }
 
-export function writeStoredResponseLanguage(language: ResponseLanguage): void {
+export function writeStoredResponseLanguage(
+  language: ResponseLanguage,
+  options?: { source?: LanguageWriteSource },
+): void {
   if (typeof window === "undefined") return;
   try {
     browserStorage.writeRaw("local", RESPONSE_LANGUAGE_STORAGE_KEY, language);
     window.dispatchEvent(
       new CustomEvent(RESPONSE_LANGUAGE_EVENT, {
-        detail: { language },
+        detail: { language, source: options?.source ?? "user" },
       }),
     );
   } catch {

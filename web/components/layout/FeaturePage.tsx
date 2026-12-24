@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type { ComponentPropsWithRef, ReactNode, Ref, UIEventHandler } from 'react'
 import type { LucideIcon } from 'lucide-react'
 import { PageBarSlot } from './PageChrome'
@@ -6,7 +7,7 @@ import { PageBarSlot } from './PageChrome'
  * - Centered 1180px outer box; horizontal gutters 24px, 36px from 768px.
  * - Vertical padding 28px, 36px from 1024px; 24px from header to content.
  * - Page title 27px / 30px at 640px of usable content; no title icon. Its
- *   face is a UI layout token (serif classic, sans modern).
+ *   face is a UI layout token (sans; serif is kept for reader body text).
  * - Sans description 12.5px, section label 13.5px; one h1 per page.
  * - Actions stack below the title under 640px of content and wrap in order.
  * - Grids share 520 / 800 / 1040px container breakpoints and a 12px gap.
@@ -119,9 +120,9 @@ export function PageHeader({
 }
 
 export function pageActionClass(variant: 'primary' | 'secondary' = 'primary') {
-  return `dt-page-action inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-[12.5px] font-medium leading-[18px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-60 ${
+  return `dt-page-action inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-[12.5px] font-medium leading-[18px] transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-60 ${
     variant === 'primary'
-      ? 'bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90'
+      ? 'bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)]'
       : 'border border-[var(--border)] text-[var(--foreground)] hover:bg-[var(--muted)]'
   }`
 }

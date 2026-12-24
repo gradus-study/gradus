@@ -1,6 +1,9 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { CHAT_SCROLL_CANCEL_EVENT } from "@/lib/chat-outline";
 
 interface AutoScrollOptions {
   hasMessages: boolean;
@@ -14,7 +17,9 @@ interface AutoScrollOptions {
 /** Follow layout changes until the reader intentionally leaves the live end.
  * Observe content size, not an arbitrary post-stream timeout: markdown, images
  * and disclosure animations can settle independently of the transport.
- * The scroll root must retain overflow-anchor: none to avoid competing writers.
+ * While the hook owns the pin the scroll root keeps overflow-anchor: none so
+ * the browser cannot compete with it; once the reader owns the position the
+ * anchor is handed back. See ``syncScrollAnchoring``.
  */
 export function useChatAutoScroll({
   hasMessages, isStreaming, composerHeight, messageCount,
@@ -24,6 +29,8 @@ export function useChatAutoScroll({
   const endRef = useRef<HTMLDivElement>(null);
   const shouldAutoScrollRef = useRef(true);
   const positionRef = useRef({ top: 0, height: 0, viewport: 0 });
+  /** Render-visible form of "the live end is on screen". */
+  const [isAtBottom, setIsAtBottom] = useState(true);
 
   const rememberPosition = useCallback((container: HTMLDivElement) => {
     positionRef.current = {
@@ -33,10 +40,30 @@ export function useChatAutoScroll({
     };
   }, []);
 
+  /**
+   * The CSS contract keeps `overflow-anchor: none` on the scroll root so the
+   * browser cannot fight the auto-scroll pin. That has a cost once the reader
+   * owns the position: rows above the viewport still carry a
+   * `content-visibility: auto` height estimate until they render, and when a
+   * real height replaces an estimate the text under the cursor jumps. Hand
+   * native anchoring back only while following is off; re-pinning turns it
+   * off again before the next streamed delta grows the live row.
+   */
+  const syncScrollAnchoring = useCallback(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    container.style.overflowAnchor = shouldAutoScrollRef.current
+      ? "none"
+      : "auto";
+  }, []);
+
   const pinToBottom = useCallback(() => {
     const container = containerRef.current;
     if (!container) return;
+    // Any in-flight jump correction must yield: this call owns the scroll now.
+    container.dispatchEvent(new CustomEvent(CHAT_SCROLL_CANCEL_EVENT));
     container.scrollTop = container.scrollHeight;
+    container.style.overflowAnchor = "none";
     rememberPosition(container);
   }, [rememberPosition]);
 
@@ -57,12 +84,14 @@ export function useChatAutoScroll({
     const max = Math.max(0, container.scrollHeight - container.clientHeight);
     const expected = Math.min(previous.top, max);
     const remaining = container.scrollHeight - container.scrollTop - container.clientHeight;
+    setIsAtBottom(remaining < 80);
     if (remaining < 80 && (shouldAutoScrollRef.current || container.scrollTop > expected + 4)) {
       shouldAutoScrollRef.current = true;
     }
     else if (container.scrollTop < expected - 4) shouldAutoScrollRef.current = false;
+    syncScrollAnchoring();
     rememberPosition(container);
-  }, [rememberPosition]);
+  }, [rememberPosition, syncScrollAnchoring]);
 
   useEffect(() => {
     if (!hasMessages) return;
@@ -74,7 +103,10 @@ export function useChatAutoScroll({
       rafId = requestAnimationFrame(() => {
         rafId = 0;
         if (shouldAutoScrollRef.current) pinToBottom();
-        else rememberPosition(container);
+        else {
+          syncScrollAnchoring();
+          rememberPosition(container);
+        }
       });
     };
     // A scrollport's own box does not grow with scrollHeight. Observe its
@@ -96,7 +128,10 @@ export function useChatAutoScroll({
     container.addEventListener("load", schedule, true);
     observeContent();
 
-    const release = () => { shouldAutoScrollRef.current = false; };
+    const release = () => {
+      shouldAutoScrollRef.current = false;
+      syncScrollAnchoring();
+    };
     const onWheel = (event: WheelEvent) => { if (event.deltaY < 0) release(); };
     let touchY = 0;
     const onTouchStart = (event: TouchEvent) => { touchY = event.touches[0]?.clientY ?? 0; };
@@ -131,12 +166,20 @@ export function useChatAutoScroll({
       container.removeEventListener("pointerdown", onPointerDown, true);
       if (rafId) cancelAnimationFrame(rafId);
     };
-  }, [hasMessages, pinToBottom, rememberPosition]);
+  }, [hasMessages, pinToBottom, rememberPosition, syncScrollAnchoring]);
 
   const scrollToBottom = useCallback((_behavior: ScrollBehavior) => {
     void _behavior;
     pinToBottom();
+    setIsAtBottom(true);
   }, [pinToBottom]);
 
-  return { containerRef, endRef, shouldAutoScrollRef, scrollToBottom, handleScroll };
+  return {
+    containerRef,
+    endRef,
+    shouldAutoScrollRef,
+    isAtBottom,
+    scrollToBottom,
+    handleScroll,
+  };
 }

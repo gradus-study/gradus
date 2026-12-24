@@ -1,9 +1,10 @@
+// Modified by the Gradus project, 2026.
 /**
  * The wiring between what a turn actually emits and what the activity row shows.
  *
  * The fixture is not hand-written: it is the trace metadata recorded from real
- * LLM turns against a real MCP server (Wolfram) and a real installed CLI app
- * (mermaid), trimmed to the fields the row reads. That matters, because the first
+ * LLM turns against a real MCP server (Wolfram), trimmed to the fields the row
+ * reads. That matters, because the first
  * attempt at verifying this in the browser produced a *false negative* — a
  * long-lived dev backend was serving code from before the change — and a fixture
  * copied from the real wire is the thing that keeps this honest without a server.
@@ -35,16 +36,11 @@ function rowFor(events: StreamEvent[]) {
   return { provider, row: describeProviderTool(toolName, args, provider, t) };
 }
 
-test("a recorded CLI app call resolves to a row naming the app and its arguments", () => {
+test("a historical CLI app call falls back to the generic tool row", () => {
   const { provider, row } = rowFor(recorded.cli);
 
   assert.deepEqual(provider, { source: "cli", id: "mermaid" });
-  assert.deepEqual(row, {
-    glyph: "command",
-    verb: "Running mermaid",
-    chip: "--help",
-    mono: true,
-  });
+  assert.equal(row, null);
 });
 
 test("a recorded MCP call resolves to a row naming the service and its tool", () => {

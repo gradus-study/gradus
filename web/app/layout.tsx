@@ -1,39 +1,32 @@
+// Modified by the Gradus project, 2026.
+// The document title is the product name, Gradus, and the icon is the Gradus saucer;
+// the Gradus layout's styles load with the others.
+// The app-wide keyboard-shortcut help dialog mounts here once.
 import type { Metadata, Viewport } from "next";
-import { Geist, Lora } from "next/font/google";
+import "@fontsource-variable/inter";
+import "./themes/fonts/noto-sans-sc.css";
 import "./globals.css";
+import "./themes/tokens.css";
 import "@/features/ui-layout/classic/classic.css";
 import "@/features/ui-layout/modern/modern.css";
+import "@/features/ui-layout/tm/tm.css";
 import ThemeScript from "@/components/ThemeScript";
 import ToastViewport from "@/components/common/ToastViewport";
+import ShortcutHelpDialog from "@/components/common/ShortcutHelpDialog";
 import MotionProvider from "@/components/common/MotionProvider";
 import SettingsReturnTracker from "@/components/settings/SettingsReturnTracker";
 import { WorkspaceNavigation } from "@/components/workspaces/WorkspaceNavigation";
 import { AppShellProvider } from "@/context/AppShellContext";
 import { I18nClientBridge } from "@/i18n/I18nClientBridge";
 
-// Geist matches the public site (deeptutor.info) and stays crisp at the
-// small UI sizes the composer/toolbars use, unlike the rounder Jakarta.
-const fontSans = Geist({
-  subsets: ["latin"],
-  display: "swap",
-  variable: "--font-sans",
-});
-
-const fontSerif = Lora({
-  subsets: ["latin"],
-  display: "swap",
-  variable: "--font-serif",
-});
-
 export const viewport: Viewport = { interactiveWidget: "resizes-content" };
 
 export const metadata: Metadata = {
-  title: "DeepTutor",
-  description: "Agent-native intelligent learning companion",
+  title: "Gradus",
   icons: {
     icon: [
-      { url: "/brand/favicon-16x16.png", sizes: "16x16", type: "image/png" },
-      { url: "/brand/favicon-32x32.png", sizes: "32x32", type: "image/png" },
+      { url: "/brand/icon.svg", type: "image/svg+xml" },
+      { url: "/brand/icon-32.png", type: "image/png", sizes: "32x32" },
     ],
     apple: "/brand/apple-touch-icon.png",
   },
@@ -49,7 +42,6 @@ export default function RootLayout({
       lang="en"
       suppressHydrationWarning
       data-scroll-behavior="smooth"
-      className={`${fontSans.variable} ${fontSerif.variable}`}
     >
       <head>
         <ThemeScript />
@@ -65,6 +57,7 @@ export default function RootLayout({
             <I18nClientBridge>{children}</I18nClientBridge>
           </MotionProvider>
           <ToastViewport />
+          <ShortcutHelpDialog />
         </AppShellProvider>
       </body>
     </html>

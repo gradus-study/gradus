@@ -1,10 +1,16 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useTranslation } from "react-i18next";
-import { fetchAuthStatus, type AuthStatus } from "@/lib/auth";
+import {
+  AUTH_PROFILE_CHANGED_EVENT,
+  fetchAuthStatus,
+  type AuthStatus,
+} from "@/lib/auth";
+import { displayNameOf } from "@/lib/display-name";
 import { UserAvatar } from "@/components/UserAvatar";
 import Tooltip from "@/shared/ui/Tooltip";
 
@@ -18,10 +24,19 @@ export function ProfileLink({ collapsed = false }: ProfileLinkProps) {
   const [status, setStatus] = useState<AuthStatus | null>(null);
 
   useEffect(() => {
-    fetchAuthStatus().then((next) => {
-      // Only surface the link when auth is on AND the user is signed in.
-      if (next?.enabled && next?.authenticated) setStatus(next);
-    });
+    let alive = true;
+    const load = () => {
+      void fetchAuthStatus().then((next) => {
+        // Only surface the link when auth is on AND the user is signed in.
+        if (alive && next?.enabled && next?.authenticated) setStatus(next);
+      });
+    };
+    load();
+    window.addEventListener(AUTH_PROFILE_CHANGED_EVENT, load);
+    return () => {
+      alive = false;
+      window.removeEventListener(AUTH_PROFILE_CHANGED_EVENT, load);
+    };
   }, []);
 
   if (!status?.username) return null;
@@ -30,6 +45,7 @@ export function ProfileLink({ collapsed = false }: ProfileLinkProps) {
   const avatar = (
     <UserAvatar
       username={status.username}
+      displayName={status.display_name}
       userId={status.user_id}
       avatar={status.avatar}
       role={status.role}
@@ -40,7 +56,7 @@ export function ProfileLink({ collapsed = false }: ProfileLinkProps) {
 
   if (collapsed) {
     return (
-      <Tooltip label={`${t("My profile")} — ${status.username}`} side="right">
+      <Tooltip label={`${t("My profile")} — ${displayNameOf(status)}`} side="right">
         <Link
           href="/profile"
           className={`rounded-lg p-2 transition-colors
@@ -69,7 +85,7 @@ export function ProfileLink({ collapsed = false }: ProfileLinkProps) {
           }`}
       >
         {avatar}
-        <span className="truncate">{status.username}</span>
+        <span className="truncate">{displayNameOf(status)}</span>
       </Link>
     </Tooltip>
   );

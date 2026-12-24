@@ -1,8 +1,10 @@
+// Modified by the Gradus project, 2026.
 import { browserStorage } from "@/shared/storage";
 
 /**
  * Which product UI the app renders.
  *
+ * - `tm`      — Gradus, the default and the only one Settings offers (none).
  * - `classic` — the UI as it ships on dev, kept as a frozen snapshot.
  * - `modern`  — the dt-exp redesign, free to keep evolving.
  *
@@ -10,16 +12,16 @@ import { browserStorage } from "@/shared/storage";
  * not belong in the account's interface.json. `ThemeScript` mirrors it onto
  * `<html data-ui-layout>` before hydration so variant CSS tokens paint right.
  */
-export type UiLayout = "classic" | "modern";
+export type UiLayout = "tm" | "classic" | "modern";
 
-export const UI_LAYOUTS: readonly UiLayout[] = ["classic", "modern"];
-export const DEFAULT_UI_LAYOUT: UiLayout = "modern";
-export const UI_LAYOUT_STORAGE_KEY = "deeptutor.ui-layout";
+export const UI_LAYOUTS: readonly UiLayout[] = ["tm", "classic", "modern"];
+export const DEFAULT_UI_LAYOUT: UiLayout = "tm";
+export const UI_LAYOUT_STORAGE_KEY = "gradus.ui-layout";
 export const UI_LAYOUT_EVENT = "deeptutor:ui-layout";
 export const UI_LAYOUT_ATTRIBUTE = "data-ui-layout";
 
 export function isUiLayout(value: unknown): value is UiLayout {
-  return value === "classic" || value === "modern";
+  return value === "tm" || value === "classic" || value === "modern";
 }
 
 export function readStoredUiLayout(): UiLayout {

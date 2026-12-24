@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 'use client'
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
@@ -141,7 +142,7 @@ export function UsageFooter({ turn, session }: { turn: UsageSummary; session: Us
             aria-label={t('Token usage and performance')}
             tabIndex={-1}
             style={position}
-            className="fixed z-[100] w-[272px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 text-xs text-[var(--foreground)] shadow-lg outline-none"
+            className="fixed z-[100] w-[272px] max-w-[calc(100vw-24px)] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-xl border border-[var(--border)] bg-[var(--background)] p-3 text-xs text-[var(--foreground)] shadow-lg outline-hidden"
           >
             <div
               className="mb-3 flex items-center gap-1"

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createRef, useEffect } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -17,16 +18,6 @@ import { buildSessionActivity } from "@/lib/session-activity";
 import type { SessionSummary } from "@/lib/session-api";
 
 vi.mock("@/components/tasks/TaskPanelSection", () => ({ default: () => null }));
-vi.mock("@/hooks/usePartnerRoster", () => ({
-  usePartnerRoster: () => ({
-    partners: [{ partner_id: "ada", name: "Ada" }],
-    loading: false,
-    error: false,
-  }),
-}));
-vi.mock("@/hooks/usePartnerGroups", () => ({
-  usePartnerGroups: () => ({ groups: [], loading: false, error: false }),
-}));
 
 // The composer is where the next send's quoted_message_id is decided; the
 // probe shows the anchor the tab would submit, without mounting the composer.
@@ -57,7 +48,7 @@ afterEach(() => {
 });
 
 const conversation = { title: "Fork and exec", leafMessageId: 12, language: "en" };
-const ada = { kind: "partner" as const, id: "ada", name: "Ada" };
+const ada = { kind: "subagent" as const, id: "ada", name: "Ada" };
 
 function renderPanel(onController?: (controller: QuizFollowupController) => void) {
   const ref = createRef<SessionViewerPanelHandle>();
@@ -102,7 +93,7 @@ function threadRow(sourceMessageId: number | string | null): SessionSummary {
     preferences: {
       parent_session_id: "session-a",
       session_kind: "selection_tutor",
-      answer_by: "partner:ada",
+      answer_by: "subagent:ada",
       tutor_source_message_id: sourceMessageId,
     },
   };

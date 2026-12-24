@@ -1,9 +1,10 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
- * Clearing a knowledge point's gate is the one real payoff Mastery Path
- * offers. This is that payoff made visible: three confetti cannons fired
- * from the bottom edge, portalled straight to ``document.body``.
+ * Clearing a knowledge point's gate is the one real payoff Course offers.
+ * This is that payoff made visible: three confetti cannons fired from the
+ * bottom edge, portalled straight to ``document.body``.
  *
  * Portalled rather than rendered in place: this screen's shell uses
  * ``overflow-hidden`` and the outline column has its own stacking context,

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
@@ -118,8 +119,6 @@ function makeCatalog(): Catalog {
       embedding: emptyService(),
       tts: emptyService(),
       stt: emptyService(),
-      imagegen: emptyService(),
-      videogen: emptyService(),
     },
   }
 }
@@ -154,7 +153,7 @@ function resetStorage() {
   mockWindow()
 }
 
-// ─── 验收 1a：patch 后本地存储与 store 同步 ─────────────────────────────────
+// ─── patch 后本地存储与 store 同步 ─────────────────────────────────
 
 test('sync writes backend-loaded code-block values into app-shell storage and returns the normalized values', () => {
   resetStorage()
@@ -247,7 +246,7 @@ test('persistUiSettingsPatch PUTs the patch to the workspace-scoped ui endpoint'
   })
 })
 
-test('persistUiSettingsPatch sends a full ui patch verbatim — no field rewriting', async () => {
+test('persistUiSettingsPatch never sends the browser-local theme', async () => {
   const { calls, fetcher } = recordingFetcher()
   const patch: Partial<UiSettings> = {
     theme: 'glass',
@@ -260,7 +259,13 @@ test('persistUiSettingsPatch sends a full ui patch verbatim — no field rewriti
 
   await settingsContext.persistUiSettingsPatch(patch, fetcher)
 
-  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), patch)
+  assert.deepEqual(JSON.parse(String(calls[0].init?.body)), {
+    language: 'zh',
+    response_language: 'zh',
+    code_block_theme: 'oneDark',
+    code_block_show_line_numbers: false,
+    code_block_wrap_long_lines: true,
+  })
 })
 
 test('persistUiSettingsPatch surfaces fetch failures instead of swallowing them', async () => {
@@ -272,7 +277,7 @@ test('persistUiSettingsPatch surfaces fetch failures instead of swallowing them'
   )
 })
 
-// ─── 验收 1b：非法值归一化不抛错 ────────────────────────────────────────────
+// ─── 非法值归一化不抛错 ────────────────────────────────────────────
 
 test('sync on an empty patch falls back to defaults without throwing', () => {
   resetStorage()
@@ -457,15 +462,13 @@ test('TOUR_STEPS walk the settings navigator in order with complete steps', () =
     '/settings/network',
     '/settings/llm',
     '/settings/knowledge',
-    '/settings/starters',
-    '/settings/memory',
   ])
 })
 
 test('RESPONSE_LANGUAGE_OPTIONS covers the supported response languages exactly once each', () => {
   const options = settingsContext.RESPONSE_LANGUAGE_OPTIONS
 
-  assert.equal(option_label(options, "tr"), "Türkçe")
+  assert.equal(option_label(options, "ja"), "日本語")
   const values = options.map(option => option.value)
   assert.equal(new Set(values).size, values.length, 'no duplicated codes')
   for (const value of values) {
@@ -486,13 +489,11 @@ test('defaultCatalog has one bucket per service and is fresh on every call', () 
 
   assert.deepEqual(Object.keys(catalog.services).sort(), [
     'embedding',
-    'imagegen',
     'llm',
     'search',
     'stt',
     'task',
     'tts',
-    'videogen',
   ])
   for (const [service, bucket] of Object.entries(catalog.services)) {
     assert.deepEqual(bucket.profiles, [], `${service} starts without profiles`)
@@ -520,14 +521,10 @@ test('cloneCatalog returns a deep copy — edits to the clone never reach the so
   assert.deepEqual(source.services.llm.profiles[0].extra_headers, {})
 })
 
-test('voiceService and generationService classify audio and media services', () => {
+test('voiceService classifies audio services', () => {
   assert.equal(settingsContext.voiceService('tts'), true)
   assert.equal(settingsContext.voiceService('stt'), true)
   assert.equal(settingsContext.voiceService('llm'), false)
-  assert.equal(settingsContext.generationService('imagegen'), true)
-  assert.equal(settingsContext.generationService('videogen'), true)
-  assert.equal(settingsContext.generationService('llm'), false)
-  assert.equal(settingsContext.generationService('tts'), false)
 })
 
 test('getActiveProfile resolves the active profile, falls back to the first, else null', () => {
@@ -631,14 +628,3 @@ test('serviceReadiness derives its four states from configuration and diagnostic
   )
 })
 
-test('servicePendingApply compares one service bucket at a time', () => {
-  const catalog = makeCatalog()
-  const draft = settingsContext.cloneCatalog(catalog)
-
-  assert.equal(settingsContext.servicePendingApply(catalog, draft, 'llm'), false)
-  draft.services.llm.active_model_id = 'm2'
-  assert.equal(settingsContext.servicePendingApply(catalog, draft, 'llm'), true)
-  // Other buckets stay clean.
-  assert.equal(settingsContext.servicePendingApply(catalog, draft, 'search'), false)
-  assert.equal(settingsContext.servicePendingApply(catalog, draft, 'tts'), false)
-})

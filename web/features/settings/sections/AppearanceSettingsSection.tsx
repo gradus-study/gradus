@@ -1,7 +1,8 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import dynamic from "next/dynamic";
-import type { CSSProperties } from "react";
+import { type CSSProperties } from "react";
 import {
   CONTENT_FONT_SCALES,
   CONTENT_LINE_SPACING,
@@ -12,9 +13,14 @@ import { useTranslation } from "react-i18next";
 
 import type { CodeBlockThemeId } from "@/components/common/code-block-themes";
 import { CODE_BLOCK_THEME_OPTIONS } from "@/components/common/code-block-themes";
+import {
+  FieldSaveStatus,
+  ImmediateSelect,
+  useFieldSaveFeedback,
+} from "@/components/settings/InlineSettingField";
 import { Toggle } from "@/components/settings/Toggle";
 import { useUiSettings } from "@/features/settings/store";
-import { ThemePreviewCard } from "@/components/settings/ThemePreviewCard";
+import ThemeChoicePicker from "@/components/settings/ThemeChoicePicker";
 import {
   SettingRow,
   SettingSection,
@@ -46,7 +52,6 @@ const RichCodeBlockPreview = dynamic(
 export default function AppearanceSettingsPage() {
   const { t } = useTranslation();
   const {
-    theme,
     contentFontScale,
     contentLineSpacing,
     updateContentFontScale,
@@ -55,75 +60,44 @@ export default function AppearanceSettingsPage() {
     codeBlockTheme,
     codeBlockShowLineNumbers,
     codeBlockWrapLongLines,
-    updateTheme,
     updateCodeBlockTheme,
     updateCodeBlockShowLineNumbers,
     updateCodeBlockWrapLongLines,
   } = useUiSettings();
 
+  const resetTextFeedback = useFieldSaveFeedback();
+  const lineNumbersFeedback = useFieldSaveFeedback();
+  const wrapLinesFeedback = useFieldSaveFeedback();
+
   // All code-block values come straight from the settings context (backed by
   // AppShellContext, the single source of truth), so the toggles reflect the
   // current preference without any local mirror state.
   const handleShowLineNumbersChange = (next: boolean) => {
-    void updateCodeBlockShowLineNumbers(next);
+    void lineNumbersFeedback.runSave(() => updateCodeBlockShowLineNumbers(next));
   };
 
   const handleWrapLongLinesChange = (next: boolean) => {
-    void updateCodeBlockWrapLongLines(next);
+    void wrapLinesFeedback.runSave(() => updateCodeBlockWrapLongLines(next));
   };
 
   return (
     <div data-tour="tour-appearance">
       <SettingsPageHeader
         title={t("Appearance")}
-        description={t(
-          "Customize the visual theme, learning text, and code blocks. Apply changes using the bar below.",
-        )}
       />
 
       <SettingSection
         title={t("Theme")}
-        description={t(
-          "Pick the colour palette and interface style. Each tile previews the theme it applies.",
-        )}
       >
-        <div className="py-3.5">
-          {/* Order is intentional: System (follow the OS; the default for
-              a new browser) → Default (pure-white neutral; theme id "snow"
-              kept for stored preferences) → warm-light Cream → warm-dark
-              Dark → cool-dark Glass. */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-            {(
-              [
-                { id: "system", label: t("System") },
-                { id: "snow", label: t("Default") },
-                { id: "light", label: t("Cream") },
-                { id: "dark", label: t("Dark") },
-                { id: "glass", label: t("Glass") },
-              ] as const
-            ).map(({ id, label }) => (
-              <ThemePreviewCard
-                key={id}
-                theme={id}
-                label={label}
-                selected={theme === id}
-                onSelect={updateTheme}
-              />
-            ))}
-          </div>
-          <p className="mt-4 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]/80">
-            {t("System follows the device's light or dark appearance.")}{" "}
-            {t(
-              "Default is a clean pure-white theme with a blue accent. Cream is warm and paper-like with a terracotta accent. Dark keeps Cream's warmth on near-black. Glass adds translucent purple panels on a deep gradient.",
-            )}
-          </p>
-        </div>
+        {/* One list for every palette, browser-local, with the
+            OS-following upstream skin migrated to a real tile on load. */}
+        <ThemeChoicePicker />
       </SettingSection>
 
       <SettingSection
         title={t("Learning text")}
         description={t(
-          "Adjust messages, lessons, and practice text. Your changes stay in this preview until you apply them. Immersive Reading has its own display controls.",
+          "Adjust messages, lessons, and practice text.",
         )}
       >
         <SettingRow
@@ -132,13 +106,11 @@ export default function AppearanceSettingsPage() {
             "Scale learning content while keeping navigation and controls the same size.",
           )}
           control={
-            <select
+            <ImmediateSelect
               aria-label={t("Learning text size")}
-              value={contentFontScale}
-              onChange={(event) =>
-                void updateContentFontScale(
-                  Number(event.target.value) as ContentFontScale,
-                )
+              value={String(contentFontScale)}
+              onCommit={(next) =>
+                updateContentFontScale(Number(next) as ContentFontScale)
               }
               className={selectClass}
             >
@@ -147,20 +119,18 @@ export default function AppearanceSettingsPage() {
                   {scale}%
                 </option>
               ))}
-            </select>
+            </ImmediateSelect>
           }
         />
         <SettingRow
           title={t("Line spacing")}
           description={t("Choose the space between lines of learning text.")}
           control={
-            <select
+            <ImmediateSelect
               aria-label={t("Learning line spacing")}
               value={contentLineSpacing}
-              onChange={(event) =>
-                void updateContentLineSpacing(
-                  event.target.value as ContentLineSpacing,
-                )
+              onCommit={(next) =>
+                updateContentLineSpacing(next as ContentLineSpacing)
               }
               className={selectClass}
             >
@@ -173,7 +143,7 @@ export default function AppearanceSettingsPage() {
               <option value="relaxed" className={selectOptionClass}>
                 {t("Relaxed")}
               </option>
-            </select>
+            </ImmediateSelect>
           }
         />
         <div className="border-t border-[var(--border)]/50 py-4">
@@ -182,7 +152,7 @@ export default function AppearanceSettingsPage() {
           </div>
           <div
             data-testid="learning-text-preview"
-            className="learning-text space-y-3 rounded-lg bg-[var(--muted)]/40 p-4 font-serif [overflow-wrap:anywhere]"
+            className="learning-text space-y-3 rounded-lg bg-[var(--muted)]/40 p-4 font-sans [overflow-wrap:anywhere]"
             style={
               {
                 "--learning-text-base": "16px",
@@ -200,21 +170,22 @@ export default function AppearanceSettingsPage() {
               学习从一个问题开始。探索新的想法，将它与已有的知识联系起来，再用自己的语言解释。
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void resetLearningText()}
-            className="mt-4 rounded-md border border-[var(--border)] px-3 py-2 text-[13px] font-medium transition-colors hover:bg-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-          >
-            {t("Reset learning text")}
-          </button>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void resetTextFeedback.runSave(resetLearningText)}
+              className="rounded-md border border-[var(--border)] px-3 py-2 text-[13px] font-medium transition-colors hover:bg-[var(--muted)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+            >
+              {t("Reset learning text")}
+            </button>
+            <FieldSaveStatus feedback={resetTextFeedback.feedback} />
+          </div>
         </div>
       </SettingSection>
 
       <SettingSection
         title={t("Code blocks")}
-        description={t(
-          "Choose how code snippets look across the app after you apply changes.",
-        )}
+        description={t("Choose how code snippets look across the app.")}
       >
         <div className="border-t border-[var(--border)]/50 py-3.5 first:border-t-0">
           <div className="text-[13.5px] font-medium text-[var(--foreground)]">
@@ -235,12 +206,10 @@ export default function AppearanceSettingsPage() {
             "Select the Prism theme used for highlighted code blocks.",
           )}
           control={
-            <select
+            <ImmediateSelect
               value={codeBlockTheme}
-              onChange={(event) =>
-                void updateCodeBlockTheme(
-                  event.target.value as CodeBlockThemeId,
-                )
+              onCommit={(next) =>
+                updateCodeBlockTheme(next as CodeBlockThemeId)
               }
               className={`${selectClass} min-w-[220px] pr-8`}
             >
@@ -253,7 +222,7 @@ export default function AppearanceSettingsPage() {
                   {option.label}
                 </option>
               ))}
-            </select>
+            </ImmediateSelect>
           }
         />
 
@@ -263,10 +232,13 @@ export default function AppearanceSettingsPage() {
             "Display a gutter with line numbers beside each code block.",
           )}
           control={
-            <Toggle
-              checked={codeBlockShowLineNumbers}
-              onChange={handleShowLineNumbersChange}
-            />
+            <div className="flex flex-col items-end gap-1.5">
+              <Toggle
+                checked={codeBlockShowLineNumbers}
+                onChange={handleShowLineNumbersChange}
+              />
+              <FieldSaveStatus feedback={lineNumbersFeedback.feedback} />
+            </div>
           }
         />
 
@@ -276,10 +248,13 @@ export default function AppearanceSettingsPage() {
             "Wrap long code lines instead of forcing horizontal scrolling.",
           )}
           control={
-            <Toggle
-              checked={codeBlockWrapLongLines}
-              onChange={handleWrapLongLinesChange}
-            />
+            <div className="flex flex-col items-end gap-1.5">
+              <Toggle
+                checked={codeBlockWrapLongLines}
+                onChange={handleWrapLongLinesChange}
+              />
+              <FieldSaveStatus feedback={wrapLinesFeedback.feedback} />
+            </div>
           }
         />
       </SettingSection>

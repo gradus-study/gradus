@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Utility functions for LaTeX processing
  *
@@ -7,6 +8,7 @@
  */
 
 import { normalizeAtxHeadings } from "./markdown-display";
+import { MarkdownHeadingAnchor } from "./markdown-heading-anchor";
 import {
   hasBareLatexTrigger,
   hasInlineMathCandidate,
@@ -163,14 +165,6 @@ type HeadingEntry = {
   slug: string;
 };
 
-function slugifyHeading(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/[^\w\s-]/g, "")
-    .replace(/\s+/g, "-");
-}
-
 function collectMarkdownHeadings(content: string): HeadingEntry[] {
   const lines = content.split("\n");
   const headings: HeadingEntry[] = [];
@@ -190,7 +184,7 @@ function collectMarkdownHeadings(content: string): HeadingEntry[] {
     const atxMatch = /^(#{1,6})\s+(.+?)\s*$/.exec(line);
     if (atxMatch) {
       const text = atxMatch[2].replace(/\s+#+\s*$/, "").trim();
-      const slug = slugifyHeading(text);
+      const slug = MarkdownHeadingAnchor.forHeading(text);
       if (slug) headings.push({ level: atxMatch[1].length, text, slug });
       continue;
     }
@@ -199,14 +193,14 @@ function collectMarkdownHeadings(content: string): HeadingEntry[] {
     if (!trimmed || !next) continue;
 
     if (/^=+$/.test(next)) {
-      const slug = slugifyHeading(trimmed);
+      const slug = MarkdownHeadingAnchor.forHeading(trimmed);
       if (slug) headings.push({ level: 1, text: trimmed, slug });
       i += 1;
       continue;
     }
 
     if (/^-+$/.test(next)) {
-      const slug = slugifyHeading(trimmed);
+      const slug = MarkdownHeadingAnchor.forHeading(trimmed);
       if (slug) headings.push({ level: 2, text: trimmed, slug });
       i += 1;
     }

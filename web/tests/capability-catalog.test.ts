@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,6 +12,12 @@ import {
   mergeCapabilityPresentations,
   visibleCapabilityPresentations,
 } from "../features/capabilities/presentation";
+
+// Presentation labels are i18n keys (the English source copy). Read the
+// catalog to pin what the user actually sees.
+const en = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), "locales/en/app.json"), "utf8"),
+) as Record<string, string>;
 
 test("backend descriptors own identity, availability, manifest, and schema", () => {
   const catalog = parseCapabilityCatalogPayload({
@@ -69,18 +76,23 @@ test("unknown available extensions receive a generic presentation", () => {
   );
 });
 
-test("direct mastery capability is catalogued but not duplicated as a browser action", () => {
+test("both mastery capabilities are catalogued but neither is a browser action", () => {
   const merged = mergeCapabilityPresentations(
-    parseCapabilityCatalogPayload({ capabilities: ["chat", "mastery_path"] }),
+    parseCapabilityCatalogPayload({
+      capabilities: ["chat", "tm_mastery", "mastery_path"],
+    }),
   );
 
-  assert.equal(
-    merged.some((item) => item.value === "mastery_path"),
-    true,
-  );
+  const tm = merged.find((item) => item.value === "tm_mastery");
+  const legacy = merged.find((item) => item.value === "mastery_path");
+  assert.ok(tm && legacy);
+  assert.equal(en[tm.label], "Course");
+  assert.equal(en[legacy.label], "Course");
+  assert.ok(tm && tm.allowedTools.includes("web_search"));
+  assert.ok(legacy && legacy.allowedTools.includes("web_search"));
   assert.equal(
     visibleCapabilityPresentations(merged).some(
-      (item) => item.value === "mastery_path",
+      (item) => item.value === "tm_mastery" || item.value === "mastery_path",
     ),
     false,
   );
@@ -89,13 +101,7 @@ test("direct mastery capability is catalogued but not duplicated as a browser ac
 test("home capability menu uses the curated order and workspace boundaries", () => {
   const merged = mergeCapabilityPresentations(
     parseCapabilityCatalogPayload({
-      capabilities: [
-        "ask_questions",
-        "immersive_reading",
-        "chat",
-        "deep_question",
-        "deep_solve",
-      ],
+      capabilities: ["deep_research", "chat"],
     }),
   );
   const visible = visibleCapabilityPresentations(merged);
@@ -104,17 +110,13 @@ test("home capability menu uses the curated order and workspace boundaries", () 
     visible
       .filter((capability) => !capability.secondary)
       .map((capability) => capability.value),
-    ["", "ask_questions", "deep_question"],
+    [""],
   );
   assert.deepEqual(
     visible
       .filter((capability) => capability.secondary)
       .map((capability) => capability.value),
-    ["deep_solve"],
-  );
-  assert.equal(
-    visible.some((capability) => capability.value === "immersive_reading"),
-    false,
+    ["deep_research"],
   );
 });
 

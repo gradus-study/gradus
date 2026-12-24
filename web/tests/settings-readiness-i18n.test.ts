@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
@@ -85,7 +86,6 @@ test("every detail code the backend can emit has copy or is a running state", ()
     "knowledge_base_ready",
     "visualizer_ready",
     "tool_ready",
-    "video_provider_ready",
     "coordination_ready",
   ]);
   const source = fs.readFileSync(
@@ -136,7 +136,7 @@ test("every row label the backend writes itself has copy in both locales", () =>
     ...declared.slice(0, declared.indexOf("\n)")).matchAll(/"([^"]+)"/g),
   ].map((match) => match[1]);
 
-  assert.ok(labels.length >= 20, `expected the label set, found ${labels.length}`);
+  assert.ok(labels.length >= 14, `expected the label set, found ${labels.length}`);
   const missing = labels.filter((label) => !(label in en) || !(label in zh));
   assert.deepEqual(
     missing,

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
@@ -86,17 +87,8 @@ test("literal frontend navigation targets resolve to real pages", () => {
 
 test("session URLs accept zero or one session id, never extra segments", () => {
   for (const [indexPath, sessionPath, invalidPath] of [
+    // Learning conversations included: a mode of /chat.
     ["/chat", "/chat/session-1", "/chat/session-1/extra"],
-    [
-      "/learning/mastery/path-1/sessions",
-      "/learning/mastery/path-1/sessions/session-1",
-      "/learning/mastery/path-1/sessions/session-1/extra",
-    ],
-    [
-      "/learning/reading/workspace-1/sessions",
-      "/learning/reading/workspace-1/sessions/session-1",
-      "/learning/reading/workspace-1/sessions/session-1/extra",
-    ],
   ]) {
     assert.equal(isPagePath(indexPath), true, indexPath);
     assert.equal(isPagePath(sessionPath), true, sessionPath);

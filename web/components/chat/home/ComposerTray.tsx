@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import Link from "next/link";
 import { m, type MotionStyle } from "framer-motion";
@@ -22,7 +23,7 @@ import {
   TraySearch,
   type TrayPlacement,
 } from "./ComposerTrayMenu";
-import AnswerModeMenu, { PartnerLinkMenu, type AnswerModeProps, type PartnerLinkProps } from "./AnswerModeMenu";
+import AnswerModeMenu, { AgentLinkMenu, type AnswerModeProps, type AgentLinkProps } from "./AnswerModeMenu";
 import { ConnectorHubIcon, SkillDeckIcon, modeIcon } from "./ComposerIcons";
 import type { ComposerControls } from "@/lib/page-customization";
 import { useTrayFold } from "./ComposerTrayFold";
@@ -121,7 +122,7 @@ export interface TrayCreate {
  * each list is "everything this workspace allows", and picking some limits
  * the conversation to those. What is picked shows at the start of the
  * message itself, so the tray only has to say how many. The far side is
- * about people, not tools: who DeepTutor works with (partners) and who
+ * about people, not tools: who DeepTutor works with (agents) and who
  * answers at all.
  *
  * A grip at the middle of its lower edge folds it up behind the box, by a
@@ -133,7 +134,7 @@ export function ComposerTray({
   mode,
   resources,
   create,
-  partners,
+  agents,
   answer,
   end,
 }: {
@@ -143,7 +144,7 @@ export function ComposerTray({
   mode?: TrayMode;
   resources?: TrayResources;
   create?: TrayCreate;
-  partners?: PartnerLinkProps;
+  agents?: AgentLinkProps;
   answer?: AnswerModeProps;
   /** A surface's own control for the far end, where who answers sits. */
   end?: ReactNode;
@@ -181,7 +182,7 @@ export function ComposerTray({
         {resources && controls?.skills !== false && <SkillsMenu {...resources} placement={placement} />}
         {resources && controls?.mcp !== false && <ConnectorsMenu {...resources} placement={placement} />}
         {create && controls?.create !== false && <CreateMenu {...create} placement={placement} />}
-        {partners && controls?.partners !== false && <PartnerLinkMenu {...partners} placement={placement} />}
+        {agents && <AgentLinkMenu {...agents} placement={placement} />}
         {answer && controls?.preferences !== false && <AnswerModeMenu {...answer} placement={placement} />}
         {end}
       </div>

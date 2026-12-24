@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -28,8 +29,8 @@ const snapshot: RuntimeStatusSnapshot = {
     leaseTtlSeconds: 30,
     renewIntervalSeconds: 10,
     recoveryIntervalSeconds: 5,
-    protocolVersion: "2.0",
-    minimumWebProtocolVersion: "2.0",
+    protocolVersion: "8.0",
+    minimumWebProtocolVersion: "8.0",
   },
 };
 

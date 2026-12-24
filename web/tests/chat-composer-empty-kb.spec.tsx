@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { useRef, useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -65,17 +66,13 @@ function Harness({
       llmSelection={null}
       llmOptionsLoading={false}
       llmOptionsError={false}
-      selectedNotebookRecords={[]}
-      selectedBookReferences={[]}
+
       selectedHistorySessions={[]}
       selectedAgentSessions={[]}
       selectedQuestionEntries={[]}
-      notebookReferenceGroups={[]}
       selectedPersona={null}
-      selectedMemoryFiles={[]}
       selectedKnowledgeBases={selectedKnowledgeBases}
       isStreaming={false}
-      isVisualizeMode={false}
       capabilityNeedsConfig={false}
       capabilityConfigConfirmed={false}
       onRequestConfigConfirm={() => {}}
@@ -84,21 +81,17 @@ function Harness({
       onSetSpaceMenuOpen={setSpaceOpen}
       onToggleKB={() => {}}
       onSelectLLM={() => {}}
-      onSelectNotebookPicker={() => {}}
-      onSelectBookPicker={() => {}}
+
       onSelectHistoryPicker={() => {}}
       onSelectAgentsPicker={() => {}}
       onSelectQuestionBankPicker={() => {}}
       onSelectPersonaPicker={() => {}}
-      onSelectMemoryPicker={() => {}}
       onClearPersona={() => {}}
-      onToggleMemoryFile={() => {}}
       onSend={() => {}}
       onRemoveAttachment={() => {}}
       onRemoveHistory={() => {}}
       onRemoveAgent={() => {}}
-      onRemoveBookReference={() => {}}
-      onRemoveNotebook={() => {}}
+
       onRemoveQuestion={() => {}}
       onDragEnter={() => {}}
       onDragLeave={() => {}}
@@ -106,6 +99,7 @@ function Harness({
       onDrop={() => {}}
       onPaste={() => {}}
       onAddFiles={() => {}}
+      onRestoreAttachments={() => {}}
       onSelectCapability={() => {}}
       onCancelStreaming={() => {}}
     />

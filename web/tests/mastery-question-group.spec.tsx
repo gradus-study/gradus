@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+// Modified by the Gradus project, 2026.
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -291,24 +292,6 @@ describe("grouped mastery assessment", () => {
     expect(onSkip).toHaveBeenCalledExactlyOnceWith("group-1");
   });
 
-  it("keeps a failed source image from submitting the group", async () => {
-    const user = userEvent.setup();
-    const visualGroup = extractMasteryQuestion([event({ mastery_question: {
-      ...group, questions: [group.questions[0], { ...group.questions[1], visual: {
-        task: "identification", key_status: "verified", answer_cues: "none", sources: [
-          { image_url: "/api/knowledge-bases/k/visual-assets/i", url: "/api/knowledge-bases/k/files/book.pdf", source_path: "book.pdf", page: 1 },
-        ],
-      } }],
-    } })])!;
-    render(<MasteryQuestionCard question={visualGroup} grade={null} answered={false}
-      submittedAnswer="" onSubmit={() => true} />);
-    await user.click(screen.getByRole("button", { name: /Matching description/ }));
-    await user.type(screen.getByRole("textbox"), "Answer");
-    expect(screen.getByRole("button", { name: "Submit" })).toBeEnabled();
-    fireEvent.error(screen.getByRole("img"));
-    expect(screen.getByRole("button", { name: "Submit" })).toBeDisabled();
-  });
-
   it("forwards both answer IDs through the actual message list callback", async () => {
     const user = userEvent.setup();
     const onAnswer = vi.fn(() => true);
@@ -392,5 +375,21 @@ describe("grouped mastery assessment", () => {
     expect(screen.queryByRole("button", { name: "Submit" })).toBeNull();
     expect(screen.getAllByText("Correct")).toHaveLength(2);
     expect(screen.queryByText("These answers could not be submitted. Please review or retry.")).toBeNull();
+  });
+
+  it("forwards grouped answers for a tm_mastery turn", async () => {
+    const user = userEvent.setup();
+    const onAnswer = vi.fn(() => true);
+    render(<ChatMessageList messages={[{ id: 1, role: "assistant", content: "",
+      parentMessageId: null, capability: "tm_mastery", events: [event({ mastery_question: group })] }]}
+      isStreaming={false} onCopyAssistantMessage={async () => undefined}
+      onRegenerateMessage={() => undefined} onAnswerMasteryQuestion={onAnswer} />);
+    await user.click(screen.getByRole("button", { name: /Matching description/ }));
+    await user.type(screen.getByRole("textbox"), "New identity answer");
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith({
+      questionId: "group-1", text: "1. A\n2. New identity answer",
+      answers: [{ questionId: "part-a", text: "A" }, { questionId: "part-b", text: "New identity answer" }],
+    });
   });
 });

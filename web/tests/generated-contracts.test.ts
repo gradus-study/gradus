@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,7 +6,7 @@ import test from "node:test";
 
 const generatedRoot = path.resolve(process.cwd(), "contracts", "generated");
 
-test("generated turn protocol covers the complete v2 lifecycle", () => {
+test("generated turn protocol covers the complete v8 lifecycle", () => {
   const source = fs.readFileSync(
     path.join(generatedRoot, "turn-protocol.ts"),
     "utf8",
@@ -26,6 +27,10 @@ test("generated turn protocol covers the complete v2 lifecycle", () => {
   ]) {
     assert.match(source, new RegExp(value));
   }
+  assert.match(source, /export type ProtocolVersion = "8\.0"/);
+  assert.doesNotMatch(source, /consult_partner_id|partner_discussion_group_id|partner_group_references/);
+  assert.doesNotMatch(source, /note_document_id|note_generation|NoteGeneration/);
+  assert.match(source, /answer_by\?: AnswerBy/);
 });
 
 test("generated OpenAPI types expose backend-owned browser models", () => {

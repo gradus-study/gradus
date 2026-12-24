@@ -1,10 +1,28 @@
+// Modified by the Gradus project, 2026.
 import { apiFetch, apiUrl } from "@/lib/api";
 import type {
-  AdminBook,
-  BookPermission,
+  DefaultGrantView,
   GrantPayload,
   MultiUserResources,
+  ResetGrantView,
+  UserGrantView,
 } from "./types";
+
+/**
+ * A failed multi-user request that keeps the HTTP status. Callers need the
+ * status to tell a real failure apart from the backend's deliberate 403 for
+ * admin accounts (which have no grant or book assignment), so they can show a
+ * localized explanation instead of the backend's English detail string.
+ */
+export class MultiUserApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "MultiUserApiError";
+    this.status = status;
+  }
+}
 
 async function readError(res: Response, fallback: string): Promise<string> {
   try {
@@ -15,23 +33,23 @@ async function readError(res: Response, fallback: string): Promise<string> {
   }
 }
 
+async function throwIfNotOk(res: Response, fallback: string): Promise<void> {
+  if (res.ok) return;
+  throw new MultiUserApiError(await readError(res, fallback), res.status);
+}
+
 export async function fetchAdminResources(): Promise<MultiUserResources> {
   const res = await apiFetch(apiUrl("/api/multi-user/admin/resources"));
-  if (!res.ok)
-    throw new Error(
-      await readError(res, "Failed to load assignable resources"),
-    );
+  await throwIfNotOk(res, "Failed to load assignable resources");
   return (await res.json()) as MultiUserResources;
 }
 
-export async function fetchUserGrant(userId: string): Promise<GrantPayload> {
+export async function fetchUserGrant(userId: string): Promise<UserGrantView> {
   const res = await apiFetch(
     apiUrl(`/api/multi-user/users/${encodeURIComponent(userId)}/grants`),
   );
-  if (!res.ok)
-    throw new Error(await readError(res, "Failed to load user grant"));
-  const data = await res.json();
-  return data.grant as GrantPayload;
+  await throwIfNotOk(res, "Failed to load user grant");
+  return (await res.json()) as UserGrantView;
 }
 
 export async function saveUserGrant(
@@ -46,50 +64,34 @@ export async function saveUserGrant(
       body: JSON.stringify({ grant }),
     },
   );
-  if (!res.ok)
-    throw new Error(await readError(res, "Failed to save user grant"));
+  await throwIfNotOk(res, "Failed to save user grant");
   const data = await res.json();
   return data.grant as GrantPayload;
 }
 
-export async function fetchAdminBooks(): Promise<AdminBook[]> {
-  const res = await apiFetch(apiUrl("/api/multi-user/admin/books"));
-  if (!res.ok)
-    throw new Error(await readError(res, "Failed to load shared books"));
-  const data = await res.json();
-  return data.books as AdminBook[];
+export async function resetUserGrant(userId: string): Promise<ResetGrantView> {
+  const res = await apiFetch(
+    apiUrl(`/api/multi-user/users/${encodeURIComponent(userId)}/grants`),
+    { method: "DELETE" },
+  );
+  await throwIfNotOk(res, "Failed to reset user grant");
+  return (await res.json()) as ResetGrantView;
 }
 
-export async function fetchBookPermission(
-  userId: string,
-): Promise<BookPermission> {
-  const res = await apiFetch(
-    apiUrl(
-      `/api/multi-user/users/${encodeURIComponent(userId)}/book-permission`,
-    ),
-  );
-  if (!res.ok)
-    throw new Error(await readError(res, "Failed to load book permission"));
-  const data = await res.json();
-  return data.permission as BookPermission;
+export async function fetchDefaultGrant(): Promise<DefaultGrantView> {
+  const res = await apiFetch(apiUrl("/api/multi-user/admin/default-grant"));
+  await throwIfNotOk(res, "Failed to load default grant");
+  return (await res.json()) as DefaultGrantView;
 }
 
-export async function saveBookPermission(
-  userId: string,
-  permission: BookPermission,
-): Promise<BookPermission> {
-  const res = await apiFetch(
-    apiUrl(
-      `/api/multi-user/users/${encodeURIComponent(userId)}/book-permission`,
-    ),
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(permission),
-    },
-  );
-  if (!res.ok)
-    throw new Error(await readError(res, "Failed to save book permission"));
-  const data = await res.json();
-  return data.permission as BookPermission;
+export async function saveDefaultGrant(
+  grant: GrantPayload,
+): Promise<DefaultGrantView> {
+  const res = await apiFetch(apiUrl("/api/multi-user/admin/default-grant"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ grant }),
+  });
+  await throwIfNotOk(res, "Failed to save default grant");
+  return (await res.json()) as DefaultGrantView;
 }

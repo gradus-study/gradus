@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   Check,
@@ -192,7 +193,7 @@ function NameRow({
             onRenameCancel();
           }
         }}
-        className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-[13px] font-medium text-[var(--foreground)] outline-none focus:border-[var(--ring)]"
+        className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-[13px] font-medium text-[var(--foreground)] outline-hidden focus:border-[var(--ring)]"
       />
     );
   }
@@ -446,7 +447,7 @@ export function ModelCard({
         }
       />
       <div className="flex min-w-0 items-center gap-2">
-        <p className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-[var(--muted-foreground)]/80">
+        <p className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-[var(--muted-foreground)]">
           {model.model || t("No model id yet")}
         </p>
         <button
@@ -456,7 +457,7 @@ export function ModelCard({
             event.stopPropagation();
             onDelete();
           }}
-          className="shrink-0 rounded-md p-1 text-[var(--muted-foreground)]/0 transition-colors hover:bg-[var(--accent)] hover:text-red-500 focus-visible:text-red-500 group-hover:text-[var(--muted-foreground)]/70 max-sm:text-[var(--muted-foreground)]/70"
+          className="shrink-0 rounded-md p-1 text-[var(--muted-foreground)]/0 transition-colors hover:bg-[var(--accent)] hover:text-red-500 focus-visible:text-red-500 group-hover:text-[var(--muted-foreground)] max-sm:text-[var(--muted-foreground)]"
         >
           <Trash2 className="h-3 w-3" />
         </button>

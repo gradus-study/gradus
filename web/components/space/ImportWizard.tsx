@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   useCallback,
@@ -266,7 +267,7 @@ export default function ImportWizard({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder={SOURCE_LABEL[scan.source]}
-                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] text-[var(--foreground)] outline-none transition focus:border-[var(--primary)]/50 focus:ring-2 focus:ring-[var(--primary)]/15"
+                  className="w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] text-[var(--foreground)] outline-hidden transition focus:border-[var(--primary)]/50 focus:ring-2 focus:ring-[var(--primary)]/15"
                 />
                 <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
                   {unit === "dates"
@@ -311,7 +312,7 @@ function IntroView() {
         <div className="min-w-0 space-y-1">
           <p className="text-[13px] leading-relaxed text-[var(--foreground)]">
             {t(
-              "Import a local Claude Code or Codex folder, or choose the conversations.json file from an official ChatGPT data export. DeepTutor parses it in your browser before saving the conversations you import.",
+              "Import a local Claude Code or Codex folder, or choose the conversations.json file from an official ChatGPT data export. Gradus parses it in your browser before saving the conversations you import.",
             )}
           </p>
           <p className="text-[12px] leading-relaxed text-[var(--muted-foreground)]">
@@ -363,7 +364,7 @@ function ImportingView({
         icon={<Loader2 className="h-5 w-5 animate-spin" />}
         title={
           progress.stage === "parsing"
-            ? t("Reading conversations…")
+            ? t("Document Parsing")
             : t("Saving to your space…")
         }
         subtitle={

@@ -1,19 +1,17 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   useEffect,
   useId,
-  useRef,
-  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { X } from "lucide-react";
+import { useModalDialog } from "@/hooks/useModalDialog";
 import { IconButton } from "./IconButton";
 import { cn } from "./styles";
-
-const FOCUSABLE =
-  'a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 
 export interface DialogProps {
   open: boolean;
@@ -29,6 +27,8 @@ export interface DialogProps {
   busy?: boolean;
   alert?: boolean;
   className?: string;
+  /** Where focus goes on close; by default, whatever held it when opened. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 const widths = {
@@ -52,65 +52,23 @@ export function Dialog({
   busy = false,
   alert = false,
   className,
+  returnFocusRef,
 }: DialogProps) {
-  const dialogRef = useRef<HTMLDivElement>(null);
+  // Escape is the hook's; `closeOnEscape` and a busy dialog disable it there.
+  const dialogRef = useModalDialog(onClose, busy || !closeOnEscape, returnFocusRef, open);
   const titleId = useId();
   const descriptionId = useId();
 
   useEffect(() => {
     if (!open) return;
-    const previous = document.activeElement as HTMLElement | null;
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    const frame = requestAnimationFrame(() => {
-      const root = dialogRef.current;
-      const target =
-        root?.querySelector<HTMLElement>("[data-autofocus]") ??
-        root?.querySelector<HTMLElement>(FOCUSABLE) ??
-        root;
-      target?.focus();
-    });
-
     return () => {
-      cancelAnimationFrame(frame);
       document.body.style.overflow = previousOverflow;
-      if (previous && document.contains(previous)) previous.focus();
     };
   }, [open]);
 
-  useEffect(() => {
-    if (!open || !closeOnEscape || busy) return;
-    const handleEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      onClose();
-    };
-    window.addEventListener("keydown", handleEscape);
-    return () => window.removeEventListener("keydown", handleEscape);
-  }, [busy, closeOnEscape, onClose, open]);
-
   if (!open) return null;
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "Tab") return;
-    const focusable = Array.from(
-      dialogRef.current?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [],
-    );
-    if (focusable.length === 0) {
-      event.preventDefault();
-      dialogRef.current?.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  };
 
   const handleBackdrop = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget && closeOnBackdrop && !busy) {
@@ -131,7 +89,6 @@ export function Dialog({
         aria-describedby={description ? descriptionId : undefined}
         aria-busy={busy || undefined}
         tabIndex={-1}
-        onKeyDown={handleKeyDown}
         className={cn(
           "surface-raised flex max-h-[min(90vh,52rem)] w-full flex-col overflow-hidden rounded-2xl border border-border text-foreground",
           widths[size],

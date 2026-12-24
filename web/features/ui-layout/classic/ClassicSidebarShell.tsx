@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 // Classic UI snapshot — web/components/sidebar/SidebarShell.tsx as it ships on
 // dev (frozen at 3cbecb2). Do not evolve this copy; the modern shell lives
@@ -21,16 +22,15 @@ import { useAppShell } from "@/context/AppShellContext";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useChatWorkspaces } from "@/hooks/useChatWorkspaces";
+import { Wordmark } from "@/components/layout/Wordmark";
 import SessionList from "@/components/SessionList";
 import { useSidebarDrawer } from "@/components/layout/AppShell";
 import { useDevice } from "@/hooks/useDevice";
-import { VersionBadge } from "@/components/sidebar/VersionBadge";
 import type {
   SessionOrganizationPatch,
   SessionSummary,
 } from "@/lib/session-api";
 import type { MasteryTopicLabel } from "@/lib/learning-api";
-import type { ReadingCollectionLabel } from "@/lib/reading-workspace-api";
 import { useSidebarResize } from "@/hooks/useSidebarResize";
 import { SidebarHome, SidebarNav } from "@/components/sidebar/SidebarNav";
 import { SECONDARY_NAV, isNavActive } from "@/components/sidebar/nav-entries";
@@ -74,8 +74,6 @@ export interface SidebarShellProps {
   onDeleteSession?: (sessionId: string) => void | Promise<void>;
   /** Topic labels for grouping mastery study conversations under their path. */
   masteryTopics?: MasteryTopicLabel[];
-  /** Collection labels for grouping reading conversations under their shelf. */
-  readingCollections?: ReadingCollectionLabel[];
   onOrganizeSession?: (
     sessionId: string,
     patch: SessionOrganizationPatch,
@@ -99,7 +97,6 @@ export function ClassicSidebarShell({
   onRenameSession,
   onDeleteSession,
   masteryTopics = [],
-  readingCollections = [],
   onOrganizeSession,
   footerSlot,
 }: SidebarShellProps) {
@@ -189,15 +186,15 @@ export function ClassicSidebarShell({
           <Link
             href="/"
             prefetch={false}
-            aria-label="DeepTutor"
+            aria-label="Gradus"
             className="flex items-center justify-center transition-opacity duration-150 group-hover/sb:opacity-0"
           >
             <Image
-              src="/brand/color-logo.png"
-              alt="DeepTutor"
-              width={22}
-              height={22}
-              className="h-[22px] w-[22px] rounded-md"
+              src="/brand/icon.svg"
+              alt="Gradus"
+              width={28}
+              height={28}
+              className="h-7 w-7"
             />
           </Link>
           <button
@@ -241,7 +238,6 @@ export function ClassicSidebarShell({
             );
           })}
           {renderedFooter}
-          <VersionBadge onNavigate={closeDrawerOnNav} />
         </div>
       </aside>
     );
@@ -256,21 +252,7 @@ export function ClassicSidebarShell({
       {/* Header: logo + collapse toggle */}
       <div className="flex h-[52px] shrink-0 items-center justify-between px-4">
         <Link href="/" prefetch={false} className="group flex items-center gap-1.5">
-          <Image
-            src="/brand/color-logo.png"
-            alt="DeepTutor"
-            width={22}
-            height={22}
-            className="h-[22px] w-[22px] transition-transform duration-200 group-hover:scale-105"
-          />
-          <Image
-            src="/brand/color-word.png"
-            alt="DeepTutor"
-            width={1200}
-            height={310}
-            priority
-            className="h-[22px] w-auto transition-transform duration-200 group-hover:scale-105"
-          />
+          <Wordmark />
         </Link>
         {/* The rail is a desktop affordance; in the drawer the scrim and the
             top-bar toggle already own "make this go away". */}
@@ -319,7 +301,6 @@ export function ClassicSidebarShell({
                 sessions={visibleSessions}
                 workspaces={workspaces}
                 masteryTopics={masteryTopics}
-                readingCollections={readingCollections}
                 activeSessionId={activeSessionId}
                 liveSessionIds={liveSessionIds}
                 manualOrder={sessionOrder}
@@ -374,7 +355,6 @@ export function ClassicSidebarShell({
               </Link>
             );
           })}
-          <VersionBadge onNavigate={closeDrawerOnNav} />
         </div>
       </div>
       {!isMobile && (
@@ -387,7 +367,7 @@ export function ClassicSidebarShell({
           aria-valuenow={resize.width}
           tabIndex={0}
           {...resize.handleProps}
-          className="group/resize absolute inset-y-0 -right-1 z-30 w-2 touch-none cursor-col-resize outline-none max-md:hidden"
+          className="group/resize absolute inset-y-0 -right-1 z-30 w-2 touch-none cursor-col-resize outline-hidden max-md:hidden"
         >
           <div
             className={`mx-auto h-full w-0.5 transition-colors group-hover/resize:bg-[var(--ring)] group-focus-visible/resize:bg-[var(--ring)] ${resize.resizing ? "bg-[var(--ring)]" : "bg-transparent"}`}

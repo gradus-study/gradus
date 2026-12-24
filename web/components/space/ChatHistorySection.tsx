@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import { navigateTask } from "@/lib/workspace-scope";
@@ -22,10 +23,6 @@ import {
   type MasteryTopicLabel,
 } from "@/lib/learning-api";
 import { sessionRoute } from "@/lib/mastery-session";
-import {
-  fetchReadingCollectionIndex,
-  type ReadingCollectionLabel,
-} from "@/lib/reading-workspace-api";
 import { collectArchivedConversations } from "@/lib/session-archive";
 import { notifySessionsChanged } from "@/lib/session-events";
 import {
@@ -43,9 +40,7 @@ import {
  * The learning space's conversation history: search, filter, and the archive.
  *
  * A conversation reopens on the surface it was held in (see ``sessionRoute``),
- * not always in the main chat. This page used to send everything to `/chat`,
- * which for a reading conversation meant reopening it with its material closed
- * and its citations pointing at a document that is not on screen.
+ * not always in the main chat. This page used to send everything to `/chat`.
  */
 export interface ChatHistorySectionProps {
   icon?: LucideIcon;
@@ -64,9 +59,6 @@ export default function ChatHistorySection({
   const { activeSessionId, setActiveSessionId } = useAppShell();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [masteryTopics, setMasteryTopics] = useState<MasteryTopicLabel[]>([]);
-  const [readingCollections, setReadingCollections] = useState<
-    ReadingCollectionLabel[]
-  >([]);
   const [loading, setLoading] = useState(true);
   const [restoringId, setRestoringId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -87,16 +79,12 @@ export default function ChatHistorySection({
       // Topic and collection labels only name which surface an archived
       // conversation came from, so losing them costs that line, never the
       // conversation.
-      const [nextSessions, nextTopics, nextCollections] = await Promise.all([
+      const [nextSessions, nextTopics] = await Promise.all([
         listAllSessions({ force }),
         fetchMasteryTopicIndex().catch(() => [] as MasteryTopicLabel[]),
-        fetchReadingCollectionIndex().catch(
-          () => [] as ReadingCollectionLabel[],
-        ),
       ]);
       setSessions(nextSessions);
       setMasteryTopics(nextTopics);
-      setReadingCollections(nextCollections);
     } finally {
       if (!quiet) setLoading(false);
     }
@@ -223,9 +211,8 @@ export default function ChatHistorySection({
       collectArchivedConversations({
         sessions: filteredSessions,
         masteryTopics,
-        readingCollections,
       }),
-    [filteredSessions, masteryTopics, readingCollections],
+    [filteredSessions, masteryTopics],
   );
 
   const handleRestore = useCallback(
@@ -311,7 +298,7 @@ export default function ChatHistorySection({
               onChange={(event) => setQuery(event.target.value)}
               maxLength={200}
               placeholder={t("Search chat history...")}
-              className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]/55"
+              className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--foreground)] outline-hidden placeholder:text-[var(--muted-foreground)]"
             />
           </label>
           <div className={`mt-2 ${pageGridClass(2)}`}>
@@ -322,7 +309,7 @@ export default function ChatHistorySection({
               id="history-kind-filter"
               value={kindFilter}
               onChange={(event) => setKindFilter(event.target.value)}
-              className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-[12px] text-[var(--foreground)] outline-none focus:border-[var(--ring)]"
+              className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-[12px] text-[var(--foreground)] outline-hidden focus:border-[var(--ring)]"
             >
               <option value="all">{t("All conversation types")}</option>
               <option value="chat">{t("Main conversations")}</option>
@@ -335,7 +322,7 @@ export default function ChatHistorySection({
               id="history-archive-filter"
               value={archiveFilter}
               onChange={(event) => setArchiveFilter(event.target.value)}
-              className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-[12px] text-[var(--foreground)] outline-none focus:border-[var(--ring)]"
+              className="rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-[12px] text-[var(--foreground)] outline-hidden focus:border-[var(--ring)]"
             >
               <option value="active">{t("Active")}</option>
               <option value="archived">{t("Archived")}</option>

@@ -1,7 +1,8 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useTranslation } from "react-i18next";
-import { Bookmark, CheckCircle2, FolderOpen, Inbox, LayoutGrid, XCircle } from "lucide-react";
+import { CheckCircle2, FolderOpen, Inbox, LayoutGrid, XCircle } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { NotebookCategory, QuestionBankStats } from "@/lib/notebook-api";
 import type { BankScope } from "./useQuestionBank";
@@ -15,7 +16,7 @@ interface BankScopeRailProps {
 }
 
 const STATUS_SCOPES: {
-  kind: "all" | "wrong" | "unresolved" | "bookmarked" | "uncategorized";
+  kind: "all" | "wrong" | "unresolved" | "uncategorized";
   label: string;
   icon: LucideIcon;
   count: (stats: QuestionBankStats) => number;
@@ -27,12 +28,6 @@ const STATUS_SCOPES: {
     label: "Needs Review",
     icon: CheckCircle2,
     count: s => s.unresolved,
-  },
-  {
-    kind: "bookmarked",
-    label: "Marked",
-    icon: Bookmark,
-    count: s => s.bookmarked,
   },
   {
     kind: "uncategorized",

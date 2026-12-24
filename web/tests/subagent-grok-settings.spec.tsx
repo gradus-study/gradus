@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import {
   fireEvent,
   render,
@@ -11,44 +12,21 @@ import { SubagentSettingsEditor } from "@/components/settings/SubagentSettingsEd
 import {
   getBackendOptions,
   getSubagentSettings,
+  updateSubagentSettings,
 } from "@/lib/subagents-api";
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ i18n: { language: "en" } }),
-}));
-
-const staged = vi.hoisted(() => {
-  const payloads = new Map<string, unknown>();
-  return {
-    payloads,
-    pendingExtensionPayload: (key: string) => payloads.get(key),
-    registerExtension: vi.fn(
-      (key: string, edit: { payload: unknown } | null) => {
-        if (edit) payloads.set(key, edit.payload);
-        else payloads.delete(key);
-      },
-    ),
-  };
-});
-
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => ({
-    applying: false,
-    draftRevision: 0,
-    pendingExtensionPayload: staged.pendingExtensionPayload,
-    registerExtension: staged.registerExtension,
-  }),
+  useTranslation: () => ({ t: (s: string) => s, i18n: { language: "en" } }),
 }));
 
 vi.mock("@/lib/subagents-api", () => ({
   getBackendOptions: vi.fn(),
   getSubagentSettings: vi.fn(),
   syncBackendOptions: vi.fn(),
+  updateSubagentSettings: vi.fn(),
 }));
 
 beforeEach(() => {
-  staged.payloads.clear();
-  staged.registerExtension.mockClear();
   vi.mocked(getBackendOptions).mockResolvedValue([
     {
       kind: "grok",
@@ -67,10 +45,18 @@ beforeEach(() => {
     consult_budget: 5,
     backends: {},
   });
+  vi.mocked(updateSubagentSettings).mockImplementation(async (payload) => ({
+    consult_budget: 5,
+    backends: {
+      grok: {
+        ...(payload.backends?.grok ?? {}),
+      },
+    },
+  }));
 });
 
 describe("Grok CLI settings", () => {
-  it("defaults to dontAsk and exposes only supported permission and input controls", async () => {
+  it("defaults to dontAsk and saves permission mode immediately on select", async () => {
     render(<SubagentSettingsEditor kind="grok" />);
 
     const permissions = await screen.findByRole("combobox", {
@@ -94,22 +80,24 @@ describe("Grok CLI settings", () => {
     ).toBeEnabled();
     expect(screen.queryByText("Forward images")).not.toBeInTheDocument();
     expect(screen.queryByText("Auto-approve")).not.toBeInTheDocument();
-    expect(staged.payloads.size).toBe(0);
+    expect(updateSubagentSettings).not.toHaveBeenCalled();
 
     fireEvent.change(permissions, { target: { value: "plan" } });
     await waitFor(() =>
-      expect(staged.payloads.get("subagent:grok")).toMatchObject({
-        permission_mode: "plan",
+      expect(updateSubagentSettings).toHaveBeenCalledWith({
+        backends: {
+          grok: { permission_mode: "plan" },
+        },
       }),
     );
   });
 
-  it("saves a manually entered model, effort, and rules without overwriting permissions", async () => {
+  it("saves manually entered model, effort, and rules via field Apply without sending on blur or overwriting permissions", async () => {
     vi.mocked(getSubagentSettings).mockResolvedValue({
       consult_budget: 5,
       backends: { grok: { permission_mode: "plan" } },
     });
-    const { rerender } = render(<SubagentSettingsEditor kind="grok" />);
+    render(<SubagentSettingsEditor kind="grok" />);
 
     const modelSelector = await screen.findByRole("combobox", {
       name: "Model",
@@ -118,46 +106,42 @@ describe("Grok CLI settings", () => {
     fireEvent.change(modelSelector, { target: { value: "__custom__" } });
     const model = screen.getByRole("textbox", { name: "Custom model" });
     fireEvent.change(model, { target: { value: " user-model " } });
-    rerender(<SubagentSettingsEditor kind="grok" />);
     fireEvent.blur(model);
+    expect(updateSubagentSettings).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() =>
-      expect(staged.payloads.get("subagent:grok")).toMatchObject({
-        model: "user-model",
-        permission_mode: "plan",
+      expect(updateSubagentSettings).toHaveBeenLastCalledWith({
+        backends: { grok: { model: "user-model" } },
       }),
     );
-    rerender(<SubagentSettingsEditor kind="grok" />);
 
     const effort = screen.getByRole("textbox", { name: "Reasoning effort" });
     await waitFor(() => expect(effort).toBeEnabled());
     fireEvent.change(effort, { target: { value: " high " } });
-    rerender(<SubagentSettingsEditor kind="grok" />);
     fireEvent.blur(effort);
+    expect(updateSubagentSettings).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(effort, { key: "Enter" });
     await waitFor(() =>
-      expect(staged.payloads.get("subagent:grok")).toMatchObject({
-        model: "user-model",
-        effort: "high",
-        permission_mode: "plan",
+      expect(updateSubagentSettings).toHaveBeenLastCalledWith({
+        backends: { grok: { effort: "high" } },
       }),
     );
-    rerender(<SubagentSettingsEditor kind="grok" />);
 
     const rules = screen.getByRole("textbox", { name: "System prompt" });
     await waitFor(() => expect(rules).toBeEnabled());
     fireEvent.change(rules, {
       target: { value: "Check the textbook before explaining." },
     });
-    rerender(<SubagentSettingsEditor kind="grok" />);
-    fireEvent.blur(rules);
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() =>
-      expect(staged.payloads.get("subagent:grok")).toMatchObject({
-        model: "user-model",
-        effort: "high",
-        permission_mode: "plan",
-        system_prompt: "Check the textbook before explaining.",
+      expect(updateSubagentSettings).toHaveBeenLastCalledWith({
+        backends: {
+          grok: { system_prompt: "Check the textbook before explaining." },
+        },
       }),
     );
-    rerender(<SubagentSettingsEditor kind="grok" />);
     expect(
       screen.getByRole("combobox", { name: "Permission mode" }),
     ).toHaveValue("plan");

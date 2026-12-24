@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import ChatHistorySection from "@/components/space/ChatHistorySection";
@@ -26,9 +27,6 @@ vi.mock("@/lib/workspace-scope", () => ({
 }));
 vi.mock("@/lib/learning-api", () => ({
   fetchMasteryTopicIndex: vi.fn(async () => []),
-}));
-vi.mock("@/lib/reading-workspace-api", () => ({
-  fetchReadingCollectionIndex: vi.fn(async () => []),
 }));
 vi.mock("@/lib/session-archive", () => ({
   collectArchivedConversations: vi.fn(() => ({ groups: [] })),

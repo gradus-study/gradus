@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -6,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import PickerShell from "@/components/common/PickerShell";
 import PickerHeader from "@/components/common/PickerHeader";
 import { listPersonas, type PersonaInfo } from "@/lib/personas-api";
+import { personaDescription, personaLabel } from "@/lib/persona-display";
 
 interface PersonaPickerProps {
   open: boolean;
@@ -57,11 +59,15 @@ export default function PersonaPicker({
     const keyword = query.trim().toLowerCase();
     if (!keyword) return personas;
     return personas.filter((persona) => {
-      const name = persona.name.toLowerCase();
-      const desc = (persona.description || "").toLowerCase();
+      const name = personaLabel(t, persona).toLowerCase();
+      const desc = personaDescription(t, persona).toLowerCase();
       return name.includes(keyword) || desc.includes(keyword);
     });
-  }, [personas, query]);
+  }, [personas, query, t]);
+
+  // The stored value is an id; the footer names the persona it stands for.
+  const selectedPersona = personas.find((item) => item.name === selected);
+  const selectedLabel = selectedPersona ? personaLabel(t, selectedPersona) : "…";
 
   const handleApply = () => {
     onApply(selected);
@@ -109,10 +115,10 @@ export default function PersonaPicker({
             </div>
             <div className="min-w-0 flex-1">
               <div className="text-[14px] font-medium text-[var(--foreground)]">
-                {t("No persona")}
+                {t("shell.persona.default")}
               </div>
               <p className="mt-0.5 text-[12px] leading-5 text-[var(--muted-foreground)]">
-                {t("Use the default assistant behavior for this turn.")}
+                {t("shell.persona.defaultDescription")}
               </p>
             </div>
           </button>
@@ -124,7 +130,7 @@ export default function PersonaPicker({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={t("Search personas by name or description")}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--card)] py-2.5 pl-9 pr-3 text-[13px] text-[var(--foreground)] outline-none transition focus:border-[var(--primary)]/50 focus:ring-2 focus:ring-[var(--primary)]/15"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--card)] py-2.5 pl-9 pr-3 text-[13px] text-[var(--foreground)] outline-hidden transition focus:border-[var(--primary)]/50 focus:ring-2 focus:ring-[var(--primary)]/15"
               />
             </div>
           </div>
@@ -138,6 +144,8 @@ export default function PersonaPicker({
               <div className="divide-y divide-[var(--border)]">
                 {filteredPersonas.map((persona) => {
                   const active = selected === persona.name;
+                  const label = personaLabel(t, persona);
+                  const description = personaDescription(t, persona);
                   return (
                     <button
                       key={persona.name}
@@ -160,7 +168,7 @@ export default function PersonaPicker({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-[14px] font-medium text-[var(--foreground)]">
-                            {persona.name}
+                            {label}
                           </span>
                           {persona.source === "admin" ? (
                             <span className="rounded-md bg-[var(--muted)] px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
@@ -168,9 +176,9 @@ export default function PersonaPicker({
                             </span>
                           ) : null}
                         </div>
-                        {persona.description ? (
+                        {description ? (
                           <p className="mt-1 line-clamp-2 text-[12px] leading-5 text-[var(--muted-foreground)]">
-                            {persona.description}
+                            {description}
                           </p>
                         ) : null}
                       </div>
@@ -190,12 +198,12 @@ export default function PersonaPicker({
           <div className="mt-4 flex items-center justify-between gap-3">
             <div className="text-[12px] text-[var(--muted-foreground)]">
               {selected
-                ? t("Persona: {{name}}", { name: selected })
+                ? t("Persona: {{name}}", { name: selectedLabel })
                 : t("No persona selected")}
             </div>
             <button
               onClick={handleApply}
-              className="btn-primary rounded-xl bg-[var(--primary)] px-4 py-2.5 text-[13px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
+              className="btn-primary rounded-xl bg-[var(--primary)] px-4 py-2.5 text-[13px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)]"
             >
               {selected ? t("Use Persona") : t("Continue without persona")}
             </button>

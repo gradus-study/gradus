@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Tiny app-wide notification pub-sub. A single ToastViewport (mounted in
  * the workspace layout) subscribes and renders any toast emitted by
@@ -8,8 +9,8 @@
  * force every non-React caller into a hook-friendly shape it doesn't need.
  * Pub-sub lets us emit from anywhere and render in one place.
  *
- * Replaces three hand-rolled toasts that lived inside individual pages
- * (agents, settings, MemorySection) — each with their own state and
+ * Replaces hand-rolled toasts that lived inside individual pages
+ * (agents and settings) — each with their own state and
  * styling. New code should call `notify()` rather than start a fourth.
  */
 

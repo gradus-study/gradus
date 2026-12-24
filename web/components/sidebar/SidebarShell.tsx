@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { navigateTask } from "@/lib/workspace-scope";
@@ -27,14 +28,14 @@ import type {
   SessionSummary,
 } from "@/lib/session-api";
 import type { MasteryTopicLabel } from "@/lib/learning-api";
-import { isNoteSession } from "@/lib/mastery-session";
-import type { ReadingCollectionLabel } from "@/lib/reading-workspace-api";
 import { useSidebarResize } from "@/hooks/useSidebarResize";
 import { CategoryBody, CategoryTabs, useCategoryNavigation } from "@/components/sidebar/CategoryNavigation";
 import { isLearningSession } from "@/lib/navigation";
 import Tooltip from "@/shared/ui/Tooltip";
+import { Wordmark } from "@/components/layout/Wordmark";
 import { WorkspaceMenu } from "@/components/sidebar/WorkspaceMenu";
 import { SHORTCUTS, matchesShortcut } from "@/lib/shortcuts";
+import { handleShortcutHelpKey } from "@/lib/shortcut-help";
 import { RecordHeader, useRecordView } from "@/components/sidebar/RecordList";
 import type { LearningSessions } from "@/components/sidebar/LearningNavigation";
 
@@ -87,8 +88,6 @@ export interface SidebarShellProps {
   onDeleteSession?: (sessionId: string) => void | Promise<void>;
   /** Topic labels for grouping mastery study conversations under their path. */
   masteryTopics?: MasteryTopicLabel[];
-  /** Collection labels for grouping reading conversations under their shelf. */
-  readingCollections?: ReadingCollectionLabel[];
   onOrganizeSession?: (
     sessionId: string,
     patch: SessionOrganizationPatch,
@@ -118,7 +117,6 @@ export function SidebarShell({
   onRenameSession,
   onDeleteSession,
   masteryTopics = [],
-  readingCollections = [],
   onOrganizeSession,
   footerSlot,
 }: SidebarShellProps) {
@@ -167,6 +165,8 @@ export function SidebarShell({
   // sees the current category list; the listener itself is installed once.
   const hotkeys = useRef<(event: KeyboardEvent) => void>(() => {});
   const handleHotkey = (event: KeyboardEvent) => {
+    // The shortcut help (`?`, Ctrl/⌘ /) rides this existing listener.
+    if (handleShortcutHelpKey(event)) return;
     if (matchesShortcut(event, SHORTCUTS.search)) {
       event.preventDefault();
       setPaletteOpen((open) => !open);
@@ -200,7 +200,6 @@ export function SidebarShell({
         open
         onClose={() => setPaletteOpen(false)}
         categories={categoryNav.categories}
-        allowedSurfaces={categoryNav.allowedSurfaces}
         sessions={sessions}
         onSelectSession={onSelectSession}
         onNewChat={startNewChat}
@@ -217,8 +216,7 @@ export function SidebarShell({
   const listed = sessions.filter(
     (session) =>
       !session.preferences?.archived &&
-      !session.preferences?.parent_session_id &&
-      !isNoteSession(session),
+      !session.preferences?.parent_session_id,
   );
   const visibleSessions = bodySlot ? listed : listed.filter((session) => !isLearningSession(session));
 
@@ -280,7 +278,6 @@ export function SidebarShell({
               workspaces={workspaces}
               timeline={chatView}
               masteryTopics={masteryTopics}
-              readingCollections={readingCollections}
               activeSessionId={activeSessionId}
               liveSessionIds={liveSessionIds}
               onSelect={(sessionId) => {
@@ -304,8 +301,8 @@ export function SidebarShell({
         {/* The open sidebar's header, stood on end: the workspace (with its
             menu of settings and account), the way back out, then search. */}
         {bodySlot ? (
-          <Link href={brandHref} prefetch={false} aria-label="DeepTutor" className="dt-rail-brand">
-            <Image src="/brand/color-logo.png" alt="DeepTutor" width={22} height={22} className="h-[22px] w-[22px] rounded-md" />
+          <Link href={brandHref} prefetch={false} aria-label="Gradus" className="dt-rail-brand">
+            <Image src="/brand/icon.svg" alt="Gradus" width={28} height={28} className="h-7 w-7" />
           </Link>
         ) : (
           <WorkspaceMenu compact accountSlot={renderedFooter} onNavigate={() => drawer?.close()} />
@@ -363,21 +360,7 @@ export function SidebarShell({
       {bodySlot ? (
         <div className="flex h-[52px] shrink-0 items-center justify-between px-4">
           <Link href={brandHref} prefetch={false} className="group flex items-center gap-1.5">
-            <Image
-              src="/brand/color-logo.png"
-              alt="DeepTutor"
-              width={22}
-              height={22}
-              className="h-[22px] w-[22px] transition-transform duration-200 group-hover:scale-105"
-            />
-            <Image
-              src="/brand/color-word.png"
-              alt="DeepTutor"
-              width={1200}
-              height={310}
-              priority
-              className="h-[22px] w-auto transition-transform duration-200 group-hover:scale-105"
-            />
+            <Wordmark />
           </Link>
           {/* The rail is a desktop affordance; in the drawer the scrim and the
               top-bar toggle already own "make this go away". */}
@@ -423,7 +406,7 @@ export function SidebarShell({
       {/* Partner previews stay visible while their conversation list scrolls. */}
       <div
         ref={recentsScrollRef}
-        className={`min-h-0 flex-1 ${!bodySlot && ["partners", "learning"].includes(categoryNav.category) ? "overflow-hidden" : "overflow-y-auto overscroll-contain pb-2"}`}
+        className={`min-h-0 flex-1 ${!bodySlot && ["learning"].includes(categoryNav.category) ? "overflow-hidden" : "overflow-y-auto overscroll-contain pb-2"}`}
       >
         <Suspense fallback={<div aria-busy="true" className="mx-4 mt-5 h-3 w-28 rounded bg-muted" />}>
           {bodySlot ? bodySlot(false) : <CategoryBody nav={categoryNav} collapsed={false} sessions={sessionContent} learningSessions={learningSessions} />}
@@ -451,7 +434,7 @@ export function SidebarShell({
           aria-valuenow={resize.width}
           tabIndex={0}
           {...resize.handleProps}
-          className="group/resize absolute inset-y-0 -right-1 z-30 w-2 touch-none cursor-col-resize outline-none max-md:hidden"
+          className="group/resize absolute inset-y-0 -right-1 z-30 w-2 touch-none cursor-col-resize outline-hidden max-md:hidden"
         >
           <div
             className={`mx-auto h-full w-0.5 transition-colors group-hover/resize:bg-[var(--ring)] group-focus-visible/resize:bg-[var(--ring)] ${resize.resizing ? "bg-[var(--ring)]" : "bg-transparent"}`}

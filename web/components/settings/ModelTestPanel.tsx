@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { CheckCircle2, CircleAlert, FlaskConical, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -9,6 +10,7 @@ import {
   type ServiceName,
 } from '@/features/settings/store/SettingsStore'
 import { modelTestFingerprint, modelTestKey } from '@/lib/model-settings'
+import { FieldSaveStatus, useFieldSaveFeedback } from './InlineSettingField'
 import { formatContextWindowSource, subPanelClass } from './shared'
 
 /** Tests the model on screen, never the runtime default. Results survive
@@ -23,36 +25,42 @@ export function ModelTestPanel({
   model?: CatalogModel | null
 }) {
   const { t } = useTranslation()
-  const { draft, modelTests, testRunning, runDetailedTest, mutateCatalog } = useSettings()
+  const { catalog, modelTests, testRunning, runDetailedTest, saveRegistryWithStatus } = useSettings()
+  const adoptFeedback = useFieldSaveFeedback()
   const result = modelTests[modelTestKey(service, profile.id, model?.id)]
   const current =
-    result?.fingerprint === modelTestFingerprint(draft, service, profile.id, model?.id)
+    result?.fingerprint === modelTestFingerprint(catalog, service, profile.id, model?.id)
   const running = current && result?.state === 'running'
   const usable = service === 'search' || Boolean(model?.model.trim())
   const context = current ? result?.context : undefined
   const dimension = current ? result?.dimension : undefined
-  const adopt = () =>
-    mutateCatalog(next => {
-      // A late response or a deleted model must never write into a different selection.
-      if (
-        !result ||
-        result.fingerprint !== modelTestFingerprint(next, service, profile.id, model?.id)
-      )
-        return
-      const target = next.services[service].profiles
-        .find(item => item.id === profile.id)
-        ?.models.find(item => item.id === model?.id)
-      if (!target) return
-      if (context) {
-        target.context_window = String(context.value)
-        target.context_window_source = context.source
-        target.context_window_detected_at = context.detectedAt
-      }
-      if (dimension) {
-        target.dimension = String(dimension)
-        target.supported_dimensions = (result.supportedDimensions ?? []).join(',')
+  const adopt = () => {
+    if (!result || !model) return
+    if (result.fingerprint !== modelTestFingerprint(catalog, service, profile.id, model.id)) {
+      return
+    }
+    const nextModel: CatalogModel = { ...model }
+    if (context) {
+      nextModel.context_window = String(context.value)
+      nextModel.context_window_source = context.source
+      nextModel.context_window_detected_at = context.detectedAt
+    }
+    if (dimension) {
+      nextModel.dimension = String(dimension)
+      nextModel.supported_dimensions = (result.supportedDimensions ?? []).join(',')
+    }
+    void adoptFeedback.runSave(async () => {
+      const saved = await saveRegistryWithStatus({
+        kind: 'model',
+        service,
+        profile_id: profile.id,
+        model: nextModel,
+      })
+      if (!saved.ok) {
+        throw new Error(saved.message ?? t('Could not save.'))
       }
     })
+  }
   const adopted = context
     ? Number(model?.context_window) === context.value
     : dimension
@@ -148,23 +156,27 @@ export function ModelTestPanel({
                     </p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={adopt}
-                  disabled={
-                    context?.source === 'default' ||
-                    adopted ||
-                    result.state !== 'success' ||
-                    Boolean(profile.read_only || model?.managed_by)
-                  }
-                  className="rounded-md border border-[var(--border)] px-2.5 py-1.5 disabled:opacity-50"
-                >
-                  {context?.source === 'default'
-                    ? t('Set context capacity manually')
-                    : adopted
-                      ? t('Already applied')
-                      : t('Use detected value')}
-                </button>
+                <div className="flex flex-col items-end gap-1">
+                  <button
+                    type="button"
+                    onClick={adopt}
+                    disabled={
+                      context?.source === 'default' ||
+                      adopted ||
+                      adoptFeedback.feedback.status === 'saving' ||
+                      result.state !== 'success' ||
+                      Boolean(profile.read_only || model?.managed_by)
+                    }
+                    className="rounded-md border border-[var(--border)] px-2.5 py-1.5 disabled:opacity-50"
+                  >
+                    {context?.source === 'default'
+                      ? t('Set context capacity manually')
+                      : adopted
+                        ? t('Already applied')
+                        : t('Use detected value')}
+                  </button>
+                  <FieldSaveStatus feedback={adoptFeedback.feedback} />
+                </div>
               </div>
             )}
           </div>

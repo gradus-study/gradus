@@ -1,8 +1,10 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { Tooltip } from "./Tooltip";
 import { cn } from "./styles";
+import type { Shortcut } from "@/lib/shortcuts";
 
 export interface IconButtonProps extends Omit<
   ButtonHTMLAttributes<HTMLButtonElement>,
@@ -12,6 +14,10 @@ export interface IconButtonProps extends Omit<
   icon: ReactNode;
   size?: "sm" | "md" | "lg";
   tooltipSide?: "top" | "right" | "bottom" | "left";
+  /** Hide the tooltip while the button owns an open menu or popover. */
+  tooltipSuppressed?: boolean;
+  /** Keys that trigger the same action, printed after the label. */
+  shortcut?: Shortcut;
 }
 
 const sizes = {
@@ -27,6 +33,8 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
       icon,
       size = "md",
       tooltipSide = "bottom",
+      tooltipSuppressed = false,
+      shortcut,
       className,
       type = "button",
       ...props
@@ -34,14 +42,19 @@ export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(
     ref,
   ) {
     return (
-      <Tooltip label={label} side={tooltipSide}>
+      <Tooltip
+        label={label}
+        side={tooltipSide}
+        suppressed={tooltipSuppressed}
+        shortcut={shortcut}
+      >
         <button
           ref={ref}
           type={type}
           aria-label={label}
           className={cn(
             "inline-flex shrink-0 items-center justify-center text-muted-foreground transition-colors duration-[var(--motion-fast)] hover:bg-muted hover:text-foreground",
-            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+            "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
             "disabled:pointer-events-none disabled:opacity-45",
             sizes[size],
             className,

@@ -1,15 +1,21 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import Tooltip from "@/shared/ui/Tooltip";
-import { useStagedSettings } from "@/features/settings/store/useStagedSettings";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Loader2, Lock, Search, Wrench, X } from "lucide-react";
 import Link from "next/link";
 import { useTranslation } from "react-i18next";
 
+import {
+  FieldSaveStatus,
+  type FieldSaveFeedbackState,
+} from "@/components/settings/InlineSettingField";
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { SettingsPageHeader } from "@/components/settings/shared";
 import { apiFetch, apiUrl } from "@/lib/api";
+import { createSerialQueue } from "@/lib/serial-queue";
+import { invalidateEnabledOptionalToolsCache } from "@/lib/tools-settings";
 import {
   toolAvailabilityCopy,
   toolEffectiveEnabled,
@@ -47,7 +53,7 @@ type BuiltinTool = {
   // cannot invoke them. The settings UI surfaces them with a locked-off
   // toggle and a "Coming soon" badge.
   coming_soon?: boolean;
-  // The capability that owns this tool (e.g. "solve" / "mastery"), or null
+  // The capability that owns this tool (e.g. "mastery"), or null
   // for a plain system built-in. Owned tools render in their own section
   // below the built-in tools.
   capability?: string | null;
@@ -70,22 +76,29 @@ type ToolSection = {
 
 // Display labels for capability-owned tool sections, keyed by the backend's
 // capability id. Falls back to the raw id for any unmapped capability.
-const CAPABILITY_LABELS: Record<string, { zh: string; en: string }> = {
-  solve: { zh: "深度解题", en: "Deep Solve" },
-  mastery: { zh: "精通路径", en: "Mastery Path" },
+export const CAPABILITY_LABELS: Record<string, { zh: string; en: string }> = {
+  mastery: { zh: "课程", en: "Course" },
 };
 
 export default function ToolsSettingsPage() {
   const { t } = useTranslation();
-  const { language, draftRevision } = useSettings();
+  const { language } = useSettings();
   const hintLanguage = language === "zh" ? "zh" : "en";
   const [tools, setTools] = useState<BuiltinTool[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const [liveTools, setLiveTools] = useState({ enabled_tools: [] as string[] });
-  const [toolDraft, setToolDraft] = useStagedSettings("tools", liveTools, setLiveTools);
-  const enabled = new Set(toolDraft.enabled_tools);
-  const pending = new Set<string>();
+  const [enabledTools, setEnabledTools] = useState<string[]>([]);
+  const [pending, setPending] = useState<Set<string>>(() => new Set());
+  const [toolFeedback, setToolFeedback] = useState<
+    Record<string, FieldSaveFeedbackState>
+  >({});
+  const serverEnabledRef = useRef<string[]>([]);
+  const optimisticEnabledRef = useRef<Set<string>>(new Set());
+  const toolOpIdRef = useRef<Record<string, number>>({});
+  const opCounterRef = useRef(0);
+  const enqueueRef = useRef<ReturnType<typeof createSerialQueue> | null>(null);
+  if (!enqueueRef.current) enqueueRef.current = createSerialQueue();
+  const enabled = new Set(enabledTools);
 
   const [query, setQuery] = useState("");
 
@@ -97,8 +110,11 @@ export default function ToolsSettingsPage() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const payload = (await res.json()) as ToolsResponse;
         if (!cancelled) {
+          const loaded = (payload.enabled_optional_tools ?? []).slice().sort();
+          serverEnabledRef.current = loaded;
+          optimisticEnabledRef.current = new Set(loaded);
           setTools(payload.tools);
-          setLiveTools({ enabled_tools: (payload.enabled_optional_tools ?? []).slice().sort() });
+          setEnabledTools(loaded);
         }
       } catch (err) {
         if (!cancelled) {
@@ -109,15 +125,69 @@ export default function ToolsSettingsPage() {
     return () => {
       cancelled = true;
     };
-  }, [draftRevision]);
+  }, []);
 
-  const handleToggleEnabled = (toolName: string) => {
-    setToolDraft((current) => {
-      const next = new Set(current.enabled_tools);
-      if (next.has(toolName)) next.delete(toolName);
-      else next.add(toolName);
-      return { enabled_tools: Array.from(next).sort() };
-    });
+  const handleToggleEnabled = async (toolName: string) => {
+    if (pending.has(toolName)) return;
+    const nextEnabled = !optimisticEnabledRef.current.has(toolName);
+    const opId = ++opCounterRef.current;
+    toolOpIdRef.current[toolName] = opId;
+    if (nextEnabled) optimisticEnabledRef.current.add(toolName);
+    else optimisticEnabledRef.current.delete(toolName);
+
+    setEnabledTools(Array.from(optimisticEnabledRef.current).sort());
+    setPending((curr) => new Set(curr).add(toolName));
+    setToolFeedback((curr) => ({
+      ...curr,
+      [toolName]: { status: "saving", message: null },
+    }));
+    try {
+      await enqueueRef.current!(async () => {
+        const nextSet = new Set(serverEnabledRef.current);
+        if (nextEnabled) nextSet.add(toolName);
+        else nextSet.delete(toolName);
+        const nextList = Array.from(nextSet).sort();
+        const res = await apiFetch(apiUrl("/api/settings/enabled-tools"), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ enabled_tools: nextList }),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const payload = (await res.json().catch(() => ({}))) as {
+          enabled_optional_tools?: string[];
+        };
+        serverEnabledRef.current = Array.isArray(payload.enabled_optional_tools)
+          ? payload.enabled_optional_tools.slice().sort()
+          : nextList;
+        invalidateEnabledOptionalToolsCache();
+      });
+      setToolFeedback((curr) => ({
+        ...curr,
+        [toolName]: { status: "idle", message: null },
+      }));
+    } catch (err) {
+      if (toolOpIdRef.current[toolName] === opId) {
+        if (serverEnabledRef.current.includes(toolName)) {
+          optimisticEnabledRef.current.add(toolName);
+        } else {
+          optimisticEnabledRef.current.delete(toolName);
+        }
+        setEnabledTools(Array.from(optimisticEnabledRef.current).sort());
+      }
+      setToolFeedback((curr) => ({
+        ...curr,
+        [toolName]: {
+          status: "error",
+          message: err instanceof Error ? err.message : t("Could not save."),
+        },
+      }));
+    } finally {
+      setPending((curr) => {
+        const next = new Set(curr);
+        next.delete(toolName);
+        return next;
+      });
+    }
   };
 
   const sections = useMemo<ToolSection[] | null>(() => {
@@ -254,7 +324,7 @@ export default function ToolsSettingsPage() {
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("Search tools")}
             aria-label={t("Search tools")}
-            className="w-full rounded-xl border border-[var(--border)] bg-[var(--card)] py-2.5 pl-10 pr-10 text-[13px] text-[var(--foreground)] outline-none transition-colors placeholder:text-[var(--muted-foreground)]/60 focus:border-[var(--ring)] focus:ring-2 focus:ring-[var(--ring)]/20"
+            className="w-full rounded-xl border border-[var(--border)] bg-[var(--card)] py-2.5 pl-10 pr-10 text-[13px] text-[var(--foreground)] outline-hidden transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--ring)] focus:ring-2 focus:ring-[var(--ring)]/20"
             spellCheck={false}
           />
           {query && (
@@ -264,7 +334,7 @@ export default function ToolsSettingsPage() {
                   type="button"
                   onClick={() => setQuery("")}
                   aria-label={t("Clear")}
-                  className="rounded-md p-1.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)] focus:outline-none focus:ring-2 focus:ring-[var(--ring)]/30"
+                  className="rounded-md p-1.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)] focus:outline-hidden focus:ring-2 focus:ring-[var(--ring)]/30"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -346,7 +416,7 @@ export default function ToolsSettingsPage() {
                           <Wrench
                             className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
                               isComingSoon || !isAvailable
-                                ? "text-[var(--muted-foreground)]/40"
+                                ? "text-[var(--muted-foreground)]"
                                 : "text-[var(--muted-foreground)]"
                             }`}
                           />
@@ -368,7 +438,7 @@ export default function ToolsSettingsPage() {
                                   {tool.name}
                                 </span>
                                 {tool.aliases.length > 0 && (
-                                  <span className="text-[10.5px] text-[var(--muted-foreground)]/70">
+                                  <span className="text-[10.5px] text-[var(--muted-foreground)]">
                                     {tool.aliases.join(" · ")}
                                   </span>
                                 )}
@@ -388,7 +458,7 @@ export default function ToolsSettingsPage() {
                               <p
                                 className={`mt-1 text-[12.5px] leading-relaxed ${
                                   isComingSoon
-                                    ? "text-[var(--muted-foreground)]/70"
+                                    ? "text-[var(--muted-foreground)]"
                                     : "text-[var(--muted-foreground)]"
                                 }`}
                               >
@@ -440,12 +510,17 @@ export default function ToolsSettingsPage() {
                                 }
                               />
                             ) : tool.toggleable ? (
-                              <ToolToggle
-                                checked={isEnabled}
-                                disabled={isPending}
-                                onChange={() => handleToggleEnabled(tool.name)}
-                                label={t(isEnabled ? "On" : "Off")}
-                              />
+                              <div className="flex flex-col items-end gap-1">
+                                <ToolToggle
+                                  checked={isEnabled}
+                                  disabled={isPending}
+                                  onChange={() => void handleToggleEnabled(tool.name)}
+                                  label={t(isEnabled ? "On" : "Off")}
+                                />
+                                {toolFeedback[tool.name] && (
+                                  <FieldSaveStatus feedback={toolFeedback[tool.name]} />
+                                )}
+                              </div>
                             ) : (
                               <Tooltip
                                 label={t(
@@ -491,7 +566,7 @@ export default function ToolsSettingsPage() {
                             )}
                             {tool.parameters.length > 0 && (
                               <div>
-                                <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--muted-foreground)]/80">
+                                <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--muted-foreground)]">
                                   {t("Parameters")}
                                 </div>
                                 <ul className="space-y-1.5">
@@ -503,7 +578,7 @@ export default function ToolsSettingsPage() {
                                       <span className="font-mono text-[12px] text-[var(--foreground)]">
                                         {p.name}
                                       </span>
-                                      <span className="text-[10.5px] text-[var(--muted-foreground)]/70">
+                                      <span className="text-[10.5px] text-[var(--muted-foreground)]">
                                         {p.type}
                                         {p.required
                                           ? ""
@@ -579,7 +654,7 @@ function Field({
 }) {
   return (
     <div>
-      <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--muted-foreground)]/80">
+      <div className="mb-1 text-[10.5px] font-semibold uppercase tracking-[0.14em] text-[var(--muted-foreground)]">
         {label}
       </div>
       <p

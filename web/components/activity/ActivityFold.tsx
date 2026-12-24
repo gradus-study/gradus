@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import type { ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
@@ -26,7 +27,7 @@ export function FoldCaret({ open }: { open: boolean }) {
   return (
     <ChevronRight
       aria-hidden
-      className={`size-3 shrink-0 text-[var(--muted-foreground)]/45 transition-[transform,color] group-hover/act:text-current ${FOLD_EASE} ${
+      className={`size-3 shrink-0 text-[var(--muted-foreground)] transition-[transform,color] group-hover/act:text-current ${FOLD_EASE} ${
         open ? "rotate-90" : ""
       }`}
     />

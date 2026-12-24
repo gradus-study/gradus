@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   useCallback,
@@ -26,7 +27,7 @@ import { Search } from "lucide-react";
  */
 
 const CARD_BASE =
-  "group relative w-full rounded-xl border px-4 py-3.5 text-left outline-none transition-[background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]";
+  "group relative w-full rounded-xl border px-4 py-3.5 text-left outline-hidden transition-[background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-[var(--ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--background)]";
 
 /** Row in a workspace rail. `active` is the row being edited, not the runtime default. */
 export function workspaceCardClass(active: boolean): string {
@@ -202,7 +203,7 @@ export function WorkspaceRail({
           value={search.value}
           onChange={(event) => search.onChange(event.target.value)}
           placeholder={search.placeholder}
-          className="min-h-10 w-full rounded-lg border border-[var(--border)] bg-transparent py-2.5 pl-8 pr-3 text-[13px] outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_75%,transparent)] hover:border-[color-mix(in_srgb,var(--foreground)_22%,var(--border))] focus:border-[var(--ring)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--ring)_16%,transparent)]"
+          className="min-h-10 w-full rounded-lg border border-[var(--border)] bg-transparent py-2.5 pl-8 pr-3 text-[13px] outline-hidden transition-[border-color,box-shadow] duration-150 placeholder:text-[var(--muted-foreground)] hover:border-[color-mix(in_srgb,var(--foreground)_22%,var(--border))] focus:border-[var(--ring)] focus:ring-2 focus:ring-[color-mix(in_srgb,var(--ring)_16%,transparent)]"
         />
       </div>
       {filter}
@@ -232,11 +233,11 @@ export function WorkspaceRail({
               it has to look like it continues rather than like it broke. */}
           <span
             aria-hidden
-            className={`pointer-events-none absolute inset-x-0 top-0 h-5 bg-gradient-to-b from-[var(--background)] to-transparent transition-opacity duration-150 ${edges.top ? "opacity-100" : "opacity-0"}`}
+            className={`pointer-events-none absolute inset-x-0 top-0 h-5 bg-linear-to-b/srgb from-[var(--background)] to-transparent transition-opacity duration-150 ${edges.top ? "opacity-100" : "opacity-0"}`}
           />
           <span
             aria-hidden
-            className={`pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-[var(--background)] to-transparent transition-opacity duration-150 ${edges.bottom ? "opacity-100" : "opacity-0"}`}
+            className={`pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-linear-to-t/srgb from-[var(--background)] to-transparent transition-opacity duration-150 ${edges.bottom ? "opacity-100" : "opacity-0"}`}
           />
         </div>
       )}

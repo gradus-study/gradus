@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -11,16 +12,8 @@ import { initI18n } from "@/i18n/init";
 import { buildSessionActivity } from "@/lib/session-activity";
 
 vi.mock("@/components/tasks/TaskPanelSection", () => ({ default: () => null }));
-// Responder names come from the shared rosters; these tests name them directly.
-vi.mock("@/hooks/usePartnerRoster", () => ({
-  usePartnerRoster: () => ({
-    partners: [{ partner_id: "ada", name: "Ada" }],
-    loading: false,
-    error: false,
-  }),
-}));
-vi.mock("@/hooks/usePartnerGroups", () => ({
-  usePartnerGroups: () => ({ groups: [], loading: false, error: false }),
+vi.mock("@/hooks/useConnectedAgentKinds", () => ({
+  useConnectedAgentKinds: () => ({ Ada: "codex" }),
 }));
 // The composer is the main chat's; what this suite checks is the tab around it.
 vi.mock("@/components/quiz/FollowupChatComposer", () => ({ default: () => null }));
@@ -52,6 +45,7 @@ function renderPanel(props: Partial<SessionViewerPanelProps> = {}) {
     sessionId: "session-a",
     sessionKey: "session-a",
     activity: buildSessionActivity([]),
+    agents: [{ name: "Ada", kind: "codex" }],
     onClose: () => {},
     onAutoOpen: () => {},
     ...props,
@@ -129,7 +123,7 @@ it("opens a side chat on the conversation it was started from", async () => {
 it("asks about a passage in the side chat already talking to that responder", async () => {
   const { ref } = renderPanel({ conversation });
   await entered();
-  const ada = { kind: "partner" as const, id: "ada", name: "Ada" };
+  const ada = { kind: "subagent" as const, id: "ada", name: "Ada" };
 
   act(() => ref.current!.openSideChatTab({ responder: ada, quote: "rc = fork()" }));
   expect(await within(tabBar()).findByRole("button", { name: "Ada" })).toBeVisible();
@@ -190,7 +184,7 @@ it("brings an earlier side chat back with its history and who answered it", asyn
       preferences: {
         parent_session_id: "session-a",
         session_kind: "selection_tutor",
-        answer_by: "partner:ada",
+        answer_by: "subagent:Ada",
       },
     },
   ]);

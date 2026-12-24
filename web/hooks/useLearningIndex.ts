@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { useCallback, useEffect, useState } from 'react'
 import { readClientCache, withClientCache } from '@/lib/client-cache'
@@ -9,7 +10,7 @@ import type { LearningKind, LearningSources } from '@/lib/learning-dashboard'
 
 const CACHE_KEY = 'navigation:learning-index'
 type LearningIndex = { sources: LearningSources; failed: LearningKind[] }
-const EMPTY: LearningSources = { books: [], mastery: [], reading: [], watching: [], practice: [] }
+const EMPTY: LearningSources = { mastery: [], practice: [] }
 export function useLearningIndex(enabled = true) {
   const pathname = usePathname()
   const [sources, setSources] = useState<LearningSources>(

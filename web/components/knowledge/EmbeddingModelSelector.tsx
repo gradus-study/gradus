@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
@@ -53,7 +54,7 @@ export default function EmbeddingModelSelector({
         )}
       </p>
       {catalog.error && (
-        <p role="alert" className="text-xs text-red-600">
+        <p role="alert" className="text-xs text-destructive-surface-foreground">
           {catalog.error}
         </p>
       )}

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   Suspense,
@@ -12,20 +13,17 @@ import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { CreateTopicWizard } from "@/components/space/learning/CreateTopicWizard";
+import { useCoursePlanningHandoff } from "@/components/space/learning/useCourseCreation";
 import { TopicAtlas } from "@/components/space/learning/TopicAtlas";
 import { learningLibrary } from "@/lib/learning-library";
 import { useCreateRequest, requestedLearningCreation } from "@/components/learning/create-request";
 import { type MasteryTopic } from "@/lib/learning-api";
-import {
-  MASTERY_OPENING_SCOPE,
-  masteryOpeningMessage,
-  masterySessionRoute,
-} from "@/lib/mastery-mode";
-import { setPendingPrompt } from "@/lib/pending-prompt";
+import { masteryTopicRoute } from "@/lib/learning-routes";
 
 function MasteryPathRoute() {
   const router = useRouter();
   const { t } = useTranslation();
+  const openPlanning = useCoursePlanningHandoff();
   const [topics, setTopics] = useState<MasteryTopic[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +71,11 @@ function MasteryPathRoute() {
         <CreateTopicWizard
           returnFocusRef={wizardTriggerRef}
           onClose={() => setWizardOpen(false)}
-          onCreated={async (topic) => {
+          onOpenCourse={(course) => {
+            setWizardOpen(false);
+            router.push(masteryTopicRoute(course.path_id));
+          }}
+          onCreated={(topic) => {
             setWizardOpen(false);
             // Straight into the goal's outline session: a goal is created
             // without an outline, and that kind of session is the one that
@@ -81,11 +83,7 @@ function MasteryPathRoute() {
             // reading their materials rather than waiting to be prompted.
             // The button they pressed is the request; the conversation opens
             // by sending it rather than by asking them to phrase it again.
-            setPendingPrompt(
-              masteryOpeningMessage("outline", t),
-              MASTERY_OPENING_SCOPE,
-            );
-            router.push(masterySessionRoute(topic.path_id, "outline"));
+            openPlanning(topic);
           }}
         />
       )}

@@ -1,9 +1,11 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { forwardRef } from "react";
 import type { LucideIcon } from "lucide-react";
 
 import Tooltip from "@/shared/ui/Tooltip";
+import { shortcutAria, type Shortcut } from "@/lib/shortcuts";
 
 const FILLED_ACTIVE =
   "bg-[color-mix(in_srgb,var(--primary)_10%,transparent)] text-[var(--primary)]";
@@ -27,20 +29,28 @@ const HeaderActionButton = forwardRef<
     label: string;
     title?: string;
     menuOpen?: boolean;
+    /** Keys that do the same thing, printed beside the label and announced. */
+    shortcut?: Shortcut;
   }
 >(function HeaderActionButton(
-  { onClick, disabled, active, icon: Icon, label, title, menuOpen },
+  { onClick, disabled, active, icon: Icon, label, title, menuOpen, shortcut },
   ref,
 ) {
   const opensMenu = menuOpen !== undefined;
   return (
-    <Tooltip label={title ?? label} side="bottom" suppressed={menuOpen}>
+    <Tooltip
+      label={title ?? label}
+      side="bottom"
+      suppressed={menuOpen}
+      shortcut={shortcut}
+    >
       <button
         ref={ref}
         type="button"
         onClick={onClick}
         disabled={disabled}
         aria-label={label}
+        aria-keyshortcuts={shortcut ? shortcutAria(shortcut) : undefined}
         aria-pressed={opensMenu ? undefined : active}
         aria-haspopup={opensMenu ? "menu" : undefined}
         aria-expanded={opensMenu ? menuOpen : undefined}

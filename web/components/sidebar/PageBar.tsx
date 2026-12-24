@@ -1,8 +1,8 @@
+// Modified by the Gradus project, 2026.
 'use client'
 
 import { usePathname } from 'next/navigation'
 import { useTranslation } from 'react-i18next'
-import { useAuthStatus } from '@/hooks/useAuthStatus'
 import { useDevice } from '@/hooks/useDevice'
 import { useCapabilityFilter } from '@/features/capabilities/useCapabilityCatalog'
 import { usePageSlotRef } from '@/components/layout/PageChrome'
@@ -11,12 +11,10 @@ import { locatePage, pageSections } from './page-sections'
 
 function useShelves() {
   const { t, i18n } = useTranslation()
-  const { learningPolicy } = useAuthStatus()
   const isAvailable = useCapabilityFilter()
   return pageSections({
     t,
     zh: (i18n?.language ?? '').startsWith('zh'),
-    allowedSurfaces: learningPolicy?.allowedSurfaces ?? null,
     isAvailable,
   })
 }

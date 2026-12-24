@@ -1,11 +1,12 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useState } from "react";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import Link from "next/link";
+import { beginOpeningChatSession } from "@/lib/chat-opening";
 import { useTranslation } from "react-i18next";
 import {
-  Bookmark,
   CheckCheck,
   ExternalLink,
   MessageSquare,
@@ -15,15 +16,15 @@ import {
 } from "lucide-react";
 import type { NotebookCategory, NotebookEntry } from "@/lib/notebook-api";
 import { optionIsAnswer, questionResult, questionResultBadge } from "@/lib/question-bank-answers";
-import { bookRoute, masterySessionRoute } from "@/lib/learning-routes";
+import { chatSessionRoute } from "@/lib/learning-routes";
 import CategoryMenu from "./CategoryMenu";
 import { practiceMarkdown } from "@/lib/practice-content";
 import Tooltip from "@/shared/ui/Tooltip";
 
 const SOURCE_LABELS: Record<NotebookEntry["source"], string> = {
+  // Historical notebook entries retain their original source after generation was retired.
   deep_question: "Deep Question",
   mastery_path: "Mastery Path",
-  immersive_reading: "Immersive Reading",
   book: "Book",
   partner_chat: "Partner Chat",
   import: "Imported",
@@ -70,7 +71,6 @@ interface QuestionCardProps {
   selected: boolean;
   disabled: boolean;
   onToggleSelected: () => void;
-  onToggleBookmark: () => void;
   onToggleResolved: () => void;
   onDelete: () => void;
   onFile: (categoryId: number) => Promise<boolean>;
@@ -141,7 +141,6 @@ export default function QuestionCard({
   selected,
   disabled,
   onToggleSelected,
-  onToggleBookmark,
   onToggleResolved,
   onDelete,
   onFile,
@@ -160,12 +159,10 @@ export default function QuestionCard({
     !!entry.practice?.is_mistake || mistakesOnly || result === "incorrect" || result === "partial";
   const hasConversationSession =
     !!entry.session_id &&
-    !entry.session_id.startsWith("reading-notebook:") &&
     !entry.session_id.startsWith("partner-notebook:");
   const independentProvenance =
     !hasConversationSession &&
     entry.source !== "book" &&
-    entry.source !== "immersive_reading" &&
     entry.source !== "mastery_path"
       ? entry.material_title ||
         entry.section_title ||
@@ -254,21 +251,6 @@ export default function QuestionCard({
             onUnpick={onUnfile}
             onCreate={onCreateAndFile}
           />
-          <Tooltip label={entry.bookmarked ? t("Unmark question") : t("Mark question")}>
-            <button
-              type="button"
-              onClick={onToggleBookmark}
-              disabled={disabled}
-              aria-label={entry.bookmarked ? t("Unmark question") : t("Mark question")}
-              className={`rounded-lg p-1.5 transition-colors disabled:opacity-40 ${
-                entry.bookmarked
-                  ? "text-[var(--primary)]"
-                  : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
-              }`}
-            >
-              <Bookmark className="h-3.5 w-3.5" fill={entry.bookmarked ? "currentColor" : "none"} />
-            </button>
-          </Tooltip>
           {showReviewState && (
             <Tooltip label={entry.resolved ? t("Reopen Review") : t("Mark Resolved")}>
               <button
@@ -458,14 +440,9 @@ export default function QuestionCard({
             ))}
             {hasConversationSession && entry.source !== "import" && (
               <Link
-                href={
-                  entry.source === "mastery_path" && (entry.mastery_path_id || entry.material_id)
-                    ? masterySessionRoute(
-                        entry.mastery_path_id || entry.material_id,
-                        entry.session_id
-                      )
-                    : `/chat/${encodeURIComponent(entry.session_id)}`
-                }
+                // A learning conversation is a chat conversation in learning
+                // mode: it opens on the chat page like any other.
+                href={chatSessionRoute(entry.session_id)}
                 className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--muted)]/40 px-2 py-0.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
               >
                 <ExternalLink size={10} />
@@ -478,13 +455,9 @@ export default function QuestionCard({
               </span>
             )}
             {entry.source === "book" && entry.material_id && (
-              <Link
-                href={bookRoute(entry.material_id, entry.section_id)}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--muted)]/40 px-2 py-0.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-              >
-                <ExternalLink size={10} />
-                {entry.section_title || entry.material_title || t("Material")}
-              </Link>
+              <span className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--muted)]/40 px-2 py-0.5 text-[var(--muted-foreground)]">
+                {t("Removed material")}
+              </span>
             )}
             {entry.source === "mastery_path" && entry.material_title && (
               <span className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--muted)]/40 px-2 py-0.5 text-[var(--muted-foreground)]">
@@ -492,15 +465,13 @@ export default function QuestionCard({
                 {entry.section_title ? ` · ${entry.section_title}` : ""}
               </span>
             )}
-            {entry.source === "immersive_reading" &&
-              (entry.material_title || entry.section_title || entry.material_id) && (
-                <span className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--muted)]/40 px-2 py-0.5 text-[var(--muted-foreground)]">
-                  {entry.section_title || entry.material_title || entry.material_id}
-                </span>
-              )}
             {entry.followup_session_id && (
               <Link
                 href={`/chat/${encodeURIComponent(entry.followup_session_id)}`}
+                onClick={(event) => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return;
+                  beginOpeningChatSession(entry.followup_session_id ?? null);
+                }}
                 className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--muted)]/40 px-2 py-0.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
               >
                 <MessageSquare size={10} />

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { createLucideIcon, type LucideIcon } from 'lucide-react'
 
 /**
@@ -52,42 +53,6 @@ export const PlainVoiceIcon = createLucideIcon('plain-voice', [
  * works on, and a single solid accent for what it brings to it.
  */
 
-/** Ask Questions: Dito turns the question around. */
-const AskBackIcon = createLucideIcon('mode-ask', [
-  [
-    'path',
-    {
-      d: 'M5.5 3h13A2.5 2.5 0 0 1 21 5.5V15a2.5 2.5 0 0 1-2.5 2.5H12l-4.5 3.5v-3.5h-2A2.5 2.5 0 0 1 3 15V5.5A2.5 2.5 0 0 1 5.5 3z',
-      className: duo,
-      key: 'bubble',
-    },
-  ],
-  ['path', { d: 'M9.65 8.35a2.35 2.35 0 1 1 3.525 2.035c-.72.42-1.175.9-1.175 1.6', strokeWidth: '1.8', key: 'hook' }],
-  ['circle', { cx: '12', cy: '14.45', r: '.95', className: solid, stroke: 'none', key: 'dot' }],
-])
-
-/** Quiz: a sheet checked as it is answered — one mark right, one still open. */
-const QuizSheetIcon = createLucideIcon('mode-quiz', [
-  ['rect', { x: '4', y: '2.75', width: '16', height: '18.5', rx: '3', className: duo, key: 'sheet' }],
-  ['path', { d: 'm7.25 9 1.6 1.6 3.15-3.35', strokeWidth: '1.9', key: 'right' }],
-  ['path', { d: 'M14.25 9h2.5', key: 'a' }],
-  ['circle', { cx: '9.4', cy: '15.25', r: '1.75', key: 'open' }],
-  ['path', { d: 'M14.25 15.25h2.5', key: 'b' }],
-])
-
-/** Visualize: a pie with one share drawn out and lit. */
-const VisualizeRingIcon = createLucideIcon('mode-visualize', [
-  ['path', { d: 'M11 5a8 8 0 1 0 8 8h-8z', className: duo, key: 'rest' }],
-  ['path', { d: 'M13 3v8h8a8 8 0 0 0-8-8z', className: solid, key: 'share' }],
-])
-
-/** Solve: a stair climbed one step at a time, the answer flagged at the top. */
-const SolveStepsIcon = createLucideIcon('mode-solve', [
-  ['path', { d: 'M3 21v-4h6v-4h6V9h6v12z', className: duo, key: 'stairs' }],
-  ['path', { d: 'M17.25 9V3.5', key: 'pole' }],
-  ['path', { d: 'M17.25 3.5 21.5 5.4l-4.25 1.9z', className: solid, key: 'flag' }],
-])
-
 /** Research: a lens, and what it turns up. */
 const ResearchLensIcon = createLucideIcon('mode-research', [
   ['circle', { cx: '10.5', cy: '10.5', r: '7.25', className: duo, key: 'lens' }],
@@ -103,28 +68,9 @@ const ResearchLensIcon = createLucideIcon('mode-research', [
   ],
 ])
 
-/** Audio Overview: a recording, voices rising and falling. */
-const AudioVoicesIcon = createLucideIcon('mode-audio', [
-  ['rect', { x: '2.5', y: '4.75', width: '19', height: '14.5', rx: '7.25', className: duo, key: 'tape' }],
-  ['path', { d: 'M7 10.75v2.5M9.5 8.5v7M12 9.75v4.5M14.5 8v8M17 10.5v3', strokeWidth: '1.8', key: 'wave' }],
-])
-
-/** Math animation: a curve set going. */
-const MathMotionIcon = createLucideIcon('mode-math-animator', [
-  ['rect', { x: '2.75', y: '4.5', width: '18.5', height: '15', rx: '3', className: duo, key: 'frame' }],
-  ['path', { d: 'M5.75 12c1.25-3.5 2.5-3.5 3.75 0s2.5 3.5 3.75 0', key: 'curve' }],
-  ['path', { d: 'M15.75 9.6v4.8l3.75-2.4z', className: solid, strokeLinejoin: 'round', key: 'play' }],
-])
-
 /** The tray's own marks for each mode; anything else keeps the icon it came with. */
 export const MODE_ICONS: Record<string, LucideIcon> = {
-  ask_questions: AskBackIcon,
-  deep_question: QuizSheetIcon,
-  visualize: VisualizeRingIcon,
-  deep_solve: SolveStepsIcon,
   deep_research: ResearchLensIcon,
-  audio_overview: AudioVoicesIcon,
-  math_animator: MathMotionIcon,
 }
 
 export function modeIcon(capability: { value: string; icon: LucideIcon }): LucideIcon {

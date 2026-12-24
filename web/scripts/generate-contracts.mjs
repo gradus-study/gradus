@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -62,7 +63,10 @@ try {
 
     const target = path.join(generatedRoot, output.name);
     const generated = await format(
-      readFileSync(path.join(temporaryRoot, output.name), "utf8"),
+      (["api.ts", "turn-protocol.ts"].includes(output.name)
+        ? "// Modified by the Gradus project, 2026.\n"
+        : "") +
+        readFileSync(path.join(temporaryRoot, output.name), "utf8"),
       { filepath: target },
     );
     let current = null;

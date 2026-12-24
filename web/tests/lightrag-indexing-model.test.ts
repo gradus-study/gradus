@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -183,7 +184,7 @@ test("ordinary error-state knowledge bases can replace failed files unless index
   const kb: KnowledgeBase = {
     name: "vectors",
     status: "error",
-    statistics: { rag_provider: "llamaindex", raw_documents: 1 },
+    statistics: { rag_provider: "cheap_first", raw_documents: 1 },
   };
   assert.equal(kbCanUploadDocuments(kb, false), true);
   assert.equal(kbCanUploadDocuments(kb, true), false);

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useEffect, useId, useRef } from "react";
@@ -130,7 +131,7 @@ export default function Modal({
       // mousedown rather than click so dragging out of an input doesn't
       // accidentally close on mouseup.
       onMouseDown={handleBackdropMouseDown}
-      className="fixed inset-0 bg-[var(--overlay)] backdrop-blur-sm flex items-center justify-center z-50 animate-in fade-in"
+      className="fixed inset-0 bg-[var(--overlay)] backdrop-blur-xs flex items-center justify-center z-50 animate-in fade-in"
     >
       <div
         ref={dialogRef}
@@ -157,7 +158,7 @@ export default function Modal({
                 type="button"
                 onClick={onClose}
                 aria-label={t("Close")}
-                className="flex h-9 w-9 items-center justify-center rounded-lg p-1 transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+                className="flex h-9 w-9 items-center justify-center rounded-lg p-1 transition-colors hover:bg-[var(--muted)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
               >
                 <X className="w-5 h-5 text-[var(--muted-foreground)]" />
               </button>

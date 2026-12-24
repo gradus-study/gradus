@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CommandDeliveryError } from "../features/chat/transport/command-delivery";
@@ -84,7 +85,7 @@ function stream(seq: number, type = "content"): Record<string, unknown> {
     timestamp: seq,
     content: `token-${seq}`,
     metadata: {},
-    protocol_version: "2.0",
+    protocol_version: "8.0",
   };
 }
 
@@ -162,7 +163,7 @@ test("large sequence gaps request reconciliation instead of emitting", () => {
     type: "resume_from",
     turn_id: "turn-1",
     seq: 1,
-    protocol_version: "2.0",
+    protocol_version: "8.0",
   });
 });
 
@@ -224,7 +225,7 @@ test("heartbeats and invalid or future frames never become chat events", () => {
   const { client, diagnostics, events, sockets } = harness();
   client.connect();
   sockets[0].open();
-  sockets[0].message({ type: "pong", protocol_version: "2.0" });
+  sockets[0].message({ type: "pong", protocol_version: "8.0" });
   sockets[0].message({ type: "future", content: "private" });
   sockets[0].message("not json");
   assert.equal(events.length, 0);
@@ -271,7 +272,7 @@ test("mutations survive unrelated events and reconnects until their matching ack
     turn_id: "turn-1",
     error_code: "",
     message: "",
-    protocol_version: "2.0",
+    protocol_version: "8.0",
   });
 
   sockets[2].close();
@@ -293,7 +294,7 @@ test("mutations survive unrelated events and reconnects until their matching ack
     turn_id: "turn-1",
     error_code: "turn_not_active",
     message: "already terminal",
-    protocol_version: "2.0",
+    protocol_version: "8.0",
   });
 
   sockets[3].close();
@@ -340,7 +341,7 @@ test("a rejected reply resolves its waiter instead of leaving the card pending",
     turn_id: "turn-1",
     error_code: "turn_not_waiting_input",
     message: "not awaiting",
-    protocol_version: "2.0",
+    protocol_version: "8.0",
   });
 
   assert.equal(await verdict, false);
@@ -366,7 +367,7 @@ test("an accepted reply resolves true", async () => {
     turn_id: "turn-1",
     error_code: "",
     message: "",
-    protocol_version: "2.0",
+    protocol_version: "8.0",
   });
 
   assert.equal(await verdict, true);

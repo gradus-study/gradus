@@ -1,4 +1,5 @@
-// Lightweight client-side event bus for Co-Writer document mutations.
+// Modified by the Gradus project, 2026.
+// Lightweight client-side event bus for notebook document mutations.
 //
 // `CoWriterRecent` (sidebar) and the home page list need to refresh whenever a
 // document is created, updated (autosave), or deleted from anywhere in the

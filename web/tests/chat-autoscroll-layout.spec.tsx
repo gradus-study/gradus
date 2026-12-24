@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useChatAutoScroll } from "@/hooks/useChatAutoScroll";
@@ -130,4 +131,26 @@ it("lets the reader drag the scrollbar up while the reply is still growing (#207
   expect(following.current).toBe(true);
   height = 1600; flushLayout();
   expect(top).toBe(1400);
+});
+
+it("hands native scroll anchoring back to the browser once the reader leaves the live end", () => {
+  // jsdom has no layout engine, so the content-visibility resize itself cannot
+  // be measured here. What is testable is the contract the browser needs: the
+  // scroll root keeps `overflow-anchor: none` while the app owns the pin, and
+  // switches to `auto` while the reader owns the position, so a skipped row
+  // above the viewport can grow to its real height without moving the text
+  // under the reader's eyes. Manual check: in a long conversation, scroll up
+  // through several turns; the first visible line must stay put while rows
+  // above it render.
+  render(<Harness />); flushLayout();
+  const scroll = screen.getByTestId("scroll");
+  expect(scroll.style.overflowAnchor).toBe("none");
+
+  top = 400;
+  fireEvent.scroll(scroll);
+  expect(scroll.style.overflowAnchor).toBe("auto");
+
+  top = 800;
+  fireEvent.scroll(scroll);
+  expect(scroll.style.overflowAnchor).toBe("none");
 });

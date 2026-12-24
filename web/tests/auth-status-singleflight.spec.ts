@@ -1,9 +1,11 @@
+// Modified by the Gradus project, 2026.
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   fetchAuthStatus,
   invalidateAuthStatusCache,
 } from "@/lib/auth";
+import { recoveryPrincipal } from "@/lib/recovery-principal";
 
 describe("fetchAuthStatus single-flight cache", () => {
   afterEach(() => {
@@ -50,5 +52,22 @@ describe("fetchAuthStatus single-flight cache", () => {
     await fetchAuthStatus();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["the connection is lost", () => Promise.reject(new TypeError("offline")), "user:u1"],
+    ["the server is down", async () => new Response("", { status: 502 }), "user:u1"],
+    ["the server refuses to tell", async () => new Response("", { status: 403 }), null],
+  ])("settles whose page this is when %s", async (_case, answer, principal) => {
+    const status = { enabled: true, authenticated: true, user_id: "u1" };
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(status)));
+    vi.stubGlobal("fetch", fetchMock);
+    vi.useFakeTimers();
+    await fetchAuthStatus();
+    vi.advanceTimersByTime(6_000);
+    fetchMock.mockImplementation(answer);
+    expect(await fetchAuthStatus()).toBeNull();
+    vi.useRealTimers();
+    expect(recoveryPrincipal()).toBe(principal);
   });
 });

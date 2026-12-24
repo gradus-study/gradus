@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { defineConfig, devices } from "@playwright/test";
 
 const BASE_URL =
@@ -51,6 +52,11 @@ export default defineConfig({
     {
       name: "epub-reader-webkit",
       testMatch: "**/epub-reader.audit.ts",
+      use: { ...devices["iPhone 13"] },
+    },
+    {
+      name: "mobile-keyboard-webkit",
+      testMatch: "**/e2e/mobile-keyboard.audit.ts",
       use: { ...devices["iPhone 13"] },
     },
   ],

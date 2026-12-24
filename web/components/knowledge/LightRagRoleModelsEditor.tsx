@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useTranslation } from "react-i18next";
 import type {
@@ -316,7 +317,7 @@ export default function LightRagRoleModelsEditor({
                     option.model_id === effective?.model_id &&
                     option.supports_vision,
                 ) && (
-                  <p className="text-xs text-red-600">
+                  <p className="text-xs text-destructive-surface-foreground">
                     {t("The selected VLM model does not support image inputs.")}
                   </p>
                 )}

@@ -1,4 +1,6 @@
+// Modified by the Gradus project, 2026.
 /** Prefer the recorded assessment result over the legacy binary projection. */
+
 export function questionResult(entry: { result?: string; is_correct: boolean }): string {
   return entry.result || (entry.is_correct ? "correct" : "incorrect");
 }
@@ -25,8 +27,7 @@ export function foldedAnswer(value: string): string {
 }
 
 /**
- * Choice records store either the option letter (Book / Deep Question) or
- * the option text (Immersive Reading). Match both so a review card can mark
+ * Choice records store either the option letter or the option text. Match both so a review card can mark
  * the learner's pick and the reference answer.
  */
 export function optionIsAnswer(

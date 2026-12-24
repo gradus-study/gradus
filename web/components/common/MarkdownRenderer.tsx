@@ -1,9 +1,11 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import dynamic from "next/dynamic";
 import { hasMarkdownMath } from "@/lib/latex";
 import SimpleMarkdownRenderer from "./SimpleMarkdownRenderer";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
+import { ChatImageGalleryProvider } from "@/components/chat/ChatImageGallery";
 
 export type { MarkdownRendererProps } from "./markdown-renderer-types";
 
@@ -40,6 +42,9 @@ export default function MarkdownRenderer({
   enableImages,
   allowHtml,
   trackSourceLines,
+  onCitationClick,
+  citationLinkFor,
+  citationVersion,
 }: MarkdownRendererProps) {
   const resolvedEnableMath = enableMath ?? hasMarkdownMath(content);
   const resolvedEnableCode = enableCode ?? detectCodeContent(content);
@@ -65,27 +70,37 @@ export default function MarkdownRenderer({
 
   if (!shouldUseRich) {
     return (
-      <SimpleMarkdownRenderer
-        content={content}
-        learningTextSize={learningTextSize}
-        className={className}
-        variant={variant}
-      />
+      <ChatImageGalleryProvider>
+        <SimpleMarkdownRenderer
+          content={content}
+          learningTextSize={learningTextSize}
+          className={className}
+          variant={variant}
+          onCitationClick={onCitationClick}
+          citationLinkFor={citationLinkFor}
+          citationVersion={citationVersion}
+        />
+      </ChatImageGalleryProvider>
     );
   }
 
   return (
-    <RichMarkdownRenderer
-      content={content}
-      learningTextSize={learningTextSize}
-      className={className}
-      variant={variant}
-      enableMath={resolvedEnableMath}
-      enableCode={resolvedEnableCode}
-      enableMermaid={resolvedEnableMermaid}
-      enableImages={enableImages}
-      allowHtml={resolvedAllowHtml}
-      trackSourceLines={trackSourceLines}
-    />
+    <ChatImageGalleryProvider>
+      <RichMarkdownRenderer
+        content={content}
+        learningTextSize={learningTextSize}
+        className={className}
+        variant={variant}
+        enableMath={resolvedEnableMath}
+        enableCode={resolvedEnableCode}
+        enableMermaid={resolvedEnableMermaid}
+        enableImages={enableImages}
+        allowHtml={resolvedAllowHtml}
+        trackSourceLines={trackSourceLines}
+        onCitationClick={onCitationClick}
+        citationLinkFor={citationLinkFor}
+        citationVersion={citationVersion}
+      />
+    </ChatImageGalleryProvider>
   );
 }

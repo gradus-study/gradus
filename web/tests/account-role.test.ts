@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -11,7 +12,7 @@ test("all account roles retain distinct display labels", () => {
   assert.equal(accountRoleLabelKey("student"), "Student");
   assert.equal(accountRoleLabelKey("user"), "User");
 
-  for (const language of ["en", "zh", "de", "fr", "uk", "pl", "pt", "vi", "ja", "tr"]) {
+  for (const language of ["en", "zh", "ja"]) {
     const labels = JSON.parse(
       readFileSync(path.resolve(process.cwd(), `locales/${language}/app.json`), "utf8"),
     ) as Record<string, string>;

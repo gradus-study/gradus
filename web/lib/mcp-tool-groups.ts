@@ -1,6 +1,6 @@
+// Modified by the Gradus project, 2026.
 /**
- * Grouping and tri-state selection math for provider-supplied tools — MCP
- * servers today, CLI apps later (the backend tags every row with `kind`).
+ * Grouping and tri-state selection math for provider-supplied tools.
  *
  * A whitelist is stored as a FLAT list of tool names, both in a partner config
  * and in a user grant. The grouping here is purely presentational: every helper
@@ -15,7 +15,7 @@ export interface ProviderToolLike {
   /** Grouping key; `server` is the pre-provider spelling of the same value. */
   provider_id?: string;
   server?: string;
-  /** `"mcp"` today; a `"cli"` kind arrives with the CLI-app providers. */
+  /** Provider kind supplied by the backend. */
   kind?: string;
 }
 

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import CalendarPage from '@/features/calendar/components/CalendarPage'
@@ -17,7 +18,6 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: translate, i18n: l
 vi.mock('@/hooks/useAuthStatus', () => ({
   useAuthStatus: () => ({
     loading: false,
-    learningPolicy: null,
     enabled: false,
     authenticated: true,
   }),

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 'use client'
 
 import { useTranslation } from 'react-i18next'
@@ -121,11 +122,6 @@ export function ProviderServices({
                     {service === 'search' && (
                       <p className="leading-relaxed text-[var(--muted-foreground)]">
                         {t('settings.providerServices.searchProtocol')}
-                      </p>
-                    )}
-                    {service === 'videogen' && (
-                      <p className="leading-relaxed text-[var(--muted-foreground)]">
-                        {t('settings.serviceConfig.video')}
                       </p>
                     )}
                   </div>

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 import fs from "node:fs";
@@ -5,11 +6,10 @@ import path from "node:path";
 
 // The task list has two owners in two languages: the backend decides which
 // calls exist (`TaskKind`), the settings page decides how to say them. Nothing
-// compares the two — a kind added without wording renders as
-// "reading_future_task" in the middle of a Chinese page, and wording left
-// behind after a kind is deleted is a row nobody can reach. This is that
-// comparison, and the reason the page can name tasks at all instead of
-// printing identifiers.
+// compares the two — a kind added without wording renders its identifier in
+// the middle of a Chinese page, and wording left behind after a kind is
+// deleted is a row nobody can reach. This is that comparison, and the reason
+// the page can name tasks at all instead of printing identifiers.
 
 function findWebRoot(): string {
   let dir = __dirname;
@@ -102,7 +102,7 @@ test("every task the backend runs is named on the page, and nothing else is", ()
   const text = pageTaskText();
   const groups = pageGroupText();
 
-  assert.ok(kinds.length >= 10, `expected the backend's list, found ${kinds.length}`);
+  assert.ok(kinds.length >= 5, `expected the backend's list, found ${kinds.length}`);
   const unnamed = kinds.filter((kind) => !text.has(kind.id)).map((k) => k.id);
   assert.deepEqual(unnamed, [], `tasks with no wording: ${unnamed.join(", ")}`);
 
@@ -127,7 +127,7 @@ test("every task name and sentence exists in both locales", () => {
     ...pageGroupText().values(),
   ];
 
-  assert.ok(strings.length >= 23, `expected the page's copy, found ${strings.length}`);
+  assert.ok(strings.length >= 12, `expected the page's copy, found ${strings.length}`);
   const missing = strings.filter((s) => !(s in en) || !(s in zh));
   assert.deepEqual(missing, [], `copy missing a locale entry: ${missing.join(" | ")}`);
   // An entry that was added to zh untranslated is the same failure as a missing

@@ -1,11 +1,18 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { AnimatePresence, m as motion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { getModeBadgeLabel } from "@/features/chat/messages";
-import type { ChatOutlineEntry } from "@/lib/chat-outline";
+import {
+  anchorOfTick,
+  isQuestionTick,
+  questionJumpAnchor,
+  tickKeyOf,
+  type ChatOutlineEntry,
+} from "@/lib/chat-outline";
 
 /**
  * A rail of ticks in the transcript's left gutter — one per question the
@@ -46,6 +53,18 @@ import type { ChatOutlineEntry } from "@/lib/chat-outline";
  * laptop widths, where the prose still had ~48 px of empty margin.
  */
 const MIN_GUTTER_PX = 44;
+
+function findByAttr(
+  root: ParentNode | null | undefined,
+  attr: string,
+  value: string,
+): HTMLElement | null {
+  if (!root) return null;
+  for (const el of root.querySelectorAll<HTMLElement>(`[${attr}]`)) {
+    if (el.getAttribute(attr) === value) return el;
+  }
+  return null;
+}
 /** Resting distance from the scrollport's left edge. */
 const EDGE_PAD_PX = 14;
 /**
@@ -112,10 +131,18 @@ export function TurnNavigator({
   // streamed content delta (which rebuilds entries but not their keys)
   // doesn't re-subscribe the scroll and keyboard listeners.
   const keys = useMemo(
-    () => entries.map((entry) => entry.key).join("\n"),
+    () => JSON.stringify(entries.map((entry) => tickKeyOf(entry))),
     [entries],
   );
-  const keyList = useMemo(() => (keys ? keys.split("\n") : []), [keys]);
+  const keyList = useMemo<string[]>(
+    () => JSON.parse(keys) as string[],
+    [keys],
+  );
+  /** Alt+↑/↓ keeps walking the learner's questions only. */
+  const questionTicks = useMemo(
+    () => keyList.filter(isQuestionTick),
+    [keyList],
+  );
 
   // Keyboard focus counts as "reaching for the rail" too, so a tabbing
   // user gets the same expanded target the pointer gets.
@@ -169,14 +196,12 @@ export function TurnNavigator({
       rafId = 0;
       const containerTop = container.getBoundingClientRect().top;
       let current: string | null = null;
-      for (const key of keyList) {
-        const el = container.querySelector<HTMLElement>(
-          `[data-turn-key="${key}"]`,
-        );
+      for (const tick of keyList) {
+        const key = anchorOfTick(tick);
+        const el = findByAttr(container, "data-turn-key", key);
         if (!el) continue;
-        if (el.getBoundingClientRect().top - containerTop <= ACTIVE_LINE_PX) {
-          current = key;
-        } else break;
+        if (el.getBoundingClientRect().top - containerTop > ACTIVE_LINE_PX) break;
+        current = tick;
       }
       setActiveKey(current ?? keyList[0] ?? null);
     };
@@ -186,8 +211,30 @@ export function TurnNavigator({
 
     schedule();
     container.addEventListener("scroll", schedule, { passive: true });
+    // Tail-first rendering mounts earlier rows in idle batches after initial
+    // paint; re-scan once any missing [data-turn-key] enters the DOM.
+    let observer: MutationObserver | null = null;
+    if (
+      typeof MutationObserver !== "undefined" &&
+      keyList.some(
+        (tick) => !findByAttr(container, "data-turn-key", anchorOfTick(tick)),
+      )
+    ) {
+      observer = new MutationObserver(() => {
+        schedule();
+        const allPresent = keyList.every((tick) =>
+          Boolean(findByAttr(container, "data-turn-key", anchorOfTick(tick))),
+        );
+        if (allPresent) {
+          observer?.disconnect();
+          observer = null;
+        }
+      });
+      observer.observe(container, { childList: true, subtree: true });
+    }
     return () => {
       container.removeEventListener("scroll", schedule);
+      observer?.disconnect();
       if (rafId) cancelAnimationFrame(rafId);
     };
   }, [scrollRootRef, keyList]);
@@ -195,9 +242,9 @@ export function TurnNavigator({
   // Keep the current tick in view when the track itself has to scroll.
   useEffect(() => {
     if (!activeKey) return;
-    trackRef.current
-      ?.querySelector<HTMLElement>(`[data-tick="${activeKey}"]`)
-      ?.scrollIntoView({ block: "nearest" });
+    findByAttr(trackRef.current, "data-tick", activeKey)?.scrollIntoView({
+      block: "nearest",
+    });
   }, [activeKey]);
 
   // ─── Keyboard ───
@@ -215,19 +262,20 @@ export function TurnNavigator({
         target?.tagName === "TEXTAREA"
       )
         return;
-      if (!keyList.length) return;
-      const at = activeKey ? keyList.indexOf(activeKey) : -1;
+      if (!questionTicks.length) return;
       event.preventDefault();
       if (event.key === "ArrowUp") {
-        onJump(keyList[Math.max(0, (at === -1 ? keyList.length : at) - 1)]);
+        const previousQuestion = questionJumpAnchor(keyList, activeKey, "up");
+        if (previousQuestion) onJump(previousQuestion);
         return;
       }
-      if (at === -1 || at >= keyList.length - 1) onJumpToBottom();
-      else onJump(keyList[at + 1]);
+      const nextQuestion = questionJumpAnchor(keyList, activeKey, "down");
+      if (nextQuestion) onJump(nextQuestion);
+      else onJumpToBottom();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeKey, keyList, onJump, onJumpToBottom]);
+  }, [activeKey, keyList, questionTicks, onJump, onJumpToBottom]);
 
   // The card is parked beside the tick it describes, computed from the
   // rail's own geometry rather than measured: the row heights are still
@@ -254,9 +302,11 @@ export function TurnNavigator({
   if (entries.length < 3) return null;
 
   const row = rowHeight(entries.length, hot);
+  const questionCount = questionTicks.length;
   const hovered = hoveredKey
-    ? (entries.find((entry) => entry.key === hoveredKey) ?? null)
+    ? (entries.find((entry) => tickKeyOf(entry) === hoveredKey) ?? null)
     : null;
+  const hoveredKind = hovered?.kind ?? "question";
 
   return (
     <div
@@ -289,24 +339,31 @@ export function TurnNavigator({
           style={{ maxHeight: `${TRACK_MAX_VH * 100}vh` }}
         >
           {entries.map((entry, index) => {
-            const isActive = entry.key === activeKey;
-            const isHovered = entry.key === hoveredKey;
+            const tick = tickKeyOf(entry);
+            const kind = entry.kind ?? "question";
+            const isActive = tick === activeKey;
+            const isHovered = tick === hoveredKey;
+            const kindLabel = kind === "card" ? t("Practice") : null;
             const focus = () => {
-              setHoveredKey(entry.key);
+              setHoveredKey(tick);
               parkCardAt(index, entries.length);
             };
             return (
               <button
-                key={entry.key}
+                key={tick}
                 type="button"
-                data-tick={entry.key}
+                data-tick={tick}
                 onMouseEnter={focus}
                 onFocus={focus}
                 onBlur={() => setHoveredKey(null)}
-                onClick={() => onJump(entry.key)}
+                onClick={() => onJump(anchorOfTick(entry.key))}
                 aria-current={isActive ? "true" : undefined}
-                aria-label={`${entry.ordinal}. ${entry.title}`}
-                className="flex shrink-0 items-center outline-none transition-[height] duration-[240ms] ease-out motion-reduce:transition-none"
+                aria-label={
+                  kindLabel
+                    ? `${kindLabel}: ${entry.title || kindLabel}`
+                    : `${entry.ordinal}. ${entry.title}`
+                }
+                className="flex shrink-0 items-center outline-hidden transition-[height] duration-[240ms] ease-out motion-reduce:transition-none"
                 style={{
                   height: row,
                   transitionDelay: hot
@@ -316,12 +373,12 @@ export function TurnNavigator({
               >
                 <span
                   className={`h-[2px] rounded-full transition-[width,opacity,background-color] duration-[240ms] ease-out motion-reduce:transition-none ${
-                    entry.tone === "peer"
+                    kind === "card"
                       ? isHovered || isActive
-                        ? "bg-[var(--primary)] opacity-100"
+                        ? "bg-[var(--foreground)] opacity-75"
                         : hot
-                          ? "bg-[var(--primary)] opacity-70"
-                          : "bg-[var(--primary)] opacity-40"
+                          ? "bg-[var(--foreground)] opacity-50"
+                          : "bg-[var(--foreground)] opacity-25"
                       : isHovered
                         ? "bg-[var(--foreground)] opacity-100"
                         : isActive
@@ -348,7 +405,7 @@ export function TurnNavigator({
         <AnimatePresence>
           {hovered ? (
             <motion.div
-              key={hovered.key}
+              key={hoveredKey}
               initial={{ opacity: 0, x: -6 }}
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -4 }}
@@ -358,26 +415,20 @@ export function TurnNavigator({
             >
               <div className="flex items-baseline gap-2 text-[10px] font-medium uppercase tracking-[0.08em] text-[var(--muted-foreground)]">
                 <span className="tabular-nums">
-                  {hovered.ordinal}/{entries.length}
+                  {hoveredKind === "question"
+                    ? `${hovered.ordinal}/${questionCount}`
+                    : t("Practice")}
                 </span>
-                {hovered.badge ? (
-                  <span
-                    className={`truncate normal-case tracking-normal ${
-                      hovered.tone === "peer"
-                        ? "text-[var(--primary)]"
-                        : "opacity-80"
-                    }`}
-                  >
-                    {hovered.badge}
-                  </span>
-                ) : hovered.capability && hovered.capability !== "chat" ? (
+                {hoveredKind === "question" &&
+                  hovered.capability &&
+                  hovered.capability !== "chat" ? (
                   <span className="truncate normal-case tracking-normal opacity-80">
                     {t(getModeBadgeLabel(hovered.capability))}
                   </span>
                 ) : null}
               </div>
               <div className="mt-1.5 line-clamp-3 text-[12.5px] font-medium leading-[1.5]">
-                {hovered.title}
+                {hovered.title || (hoveredKind === "card" ? t("Practice") : "")}
               </div>
               {hovered.reply ? (
                 <div className="mt-1.5 line-clamp-2 text-[11.5px] leading-[1.55] text-[var(--muted-foreground)]">

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { activeWorkspaceId, navigateTask } from "@/lib/workspace-scope";
@@ -19,10 +20,6 @@ import {
   type SessionSummary,
 } from "@/lib/session-api";
 import {
-  fetchReadingCollectionIndex,
-  type ReadingCollectionLabel,
-} from "@/lib/reading-workspace-api";
-import {
   fetchMasteryTopicIndex,
   type MasteryTopicLabel,
 } from "@/lib/learning-api";
@@ -35,9 +32,6 @@ export default function UtilitySidebar() {
   const { activeSessionId, setActiveSessionId } = useAppShell();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [masteryTopics, setMasteryTopics] = useState<MasteryTopicLabel[]>([]);
-  const [readingCollections, setReadingCollections] = useState<
-    ReadingCollectionLabel[]
-  >([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const hasLoadedSessionsRef = useRef(false);
 
@@ -47,15 +41,13 @@ export default function UtilitySidebar() {
     }
     try {
       // Labels only name a heading, so losing them costs grouping, not the list.
-      const [nextSessions, nextTopics, nextCollections] =
+      const [nextSessions, nextTopics] =
         await Promise.all([
           listAllSessions({ force: true }),
           fetchMasteryTopicIndex().catch(() => [] as MasteryTopicLabel[]),
-          fetchReadingCollectionIndex().catch(() => [] as ReadingCollectionLabel[]),
         ]);
       setSessions(nextSessions);
       setMasteryTopics(nextTopics);
-      setReadingCollections(nextCollections);
       hasLoadedSessionsRef.current = true;
     } catch (error) {
       console.error("Failed to load sessions", error);
@@ -143,7 +135,6 @@ export default function UtilitySidebar() {
       showSessions
       sessions={sessions}
       masteryTopics={masteryTopics}
-      readingCollections={readingCollections}
       activeSessionId={activeSessionId}
       loadingSessions={loadingSessions}
       onNewChat={() => setActiveSessionId(null)}

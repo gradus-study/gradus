@@ -1,10 +1,12 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -13,28 +15,37 @@ import type { Capability } from "@/lib/capability-routes";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { listLLMOptions } from "@/lib/llm-options";
 
+const RETRY_DELAYS_MS = [500, 1000] as const;
+
+type ProbeError = Error & { status?: number };
+
+function probeError(reason: unknown): ProbeError {
+  if (reason instanceof Error) return reason as ProbeError;
+  return new Error(String(reason));
+}
+
 type CapabilityAccessValue = {
-  /** True until the first access probe resolves. */
+  /** Blocks gated content during the first probe and its automatic retries. */
   loading: boolean;
-  /** Admins manage the catalog directly and are never gated. */
+  /** Initial probe failure after retries; background failures retain prior access. */
+  error: Error | null;
+  /** A settings catalog grants administrators access without a per-user model. */
   isAdmin: boolean;
-  /** Whether the current user has at least one usable LLM model. */
+  /** Whether the last accepted probe found an available chat model. */
   hasLlm: boolean;
-  /** Whether the current user may use a gated capability. */
+  /** Unknown access stays permissive; consumers must check loading and error first. */
   has: (capability: Capability) => boolean;
-  /** Re-probe access (used on tab focus to pick up mid-session grant changes). */
-  refresh: () => Promise<void>;
+  /** Manual retry starts a fresh bounded probe sequence. */
+  refresh: () => Promise<boolean>;
 };
 
-// Default value keeps the hook safe outside a provider (e.g. shared components
-// rendered in the admin tree): everything reads as available, and the backend
-// remains the real enforcement boundary.
 const DEFAULT_VALUE: CapabilityAccessValue = {
   loading: false,
+  error: null,
   isAdmin: true,
   hasLlm: true,
   has: () => true,
-  refresh: async () => {},
+  refresh: async () => true,
 };
 
 const CapabilityAccessContext =
@@ -49,67 +60,125 @@ export function CapabilityAccessProvider({
 }: {
   children: ReactNode;
 }) {
-  // Optimistic until the first probe resolves so we never flash a locked UI
-  // (admins and users-with-access stay unlocked; the backend enforces anyway).
   const [isAdmin, setIsAdmin] = useState(true);
   const [hasLlm, setHasLlm] = useState(true);
+  const [hasResult, setHasResult] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<Error | null>(null);
+  const requestIdRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(false);
+  const hasResultRef = useRef(false);
 
-  const refresh = useCallback(async () => {
-    try {
-      // The settings payload only exposes the catalog to admins, so its
-      // presence is our admin signal — admins are never gated.
-      const res = await apiFetch(apiUrl("/api/settings"));
-      if (!res.ok) return;
-      const payload = (await res.json()) as { catalog?: unknown };
-      if (payload.catalog) {
-        setIsAdmin(true);
-        setHasLlm(true);
-        return;
-      }
-      setIsAdmin(false);
-      // Non-admins: their grant-filtered LLM options decide access.
-      const { options } = await listLLMOptions();
-      setHasLlm(options.length > 0);
-    } catch {
-      // Keep last known state; the backend still enforces access on every call.
-    } finally {
-      setLoading(false);
+  const probeOnce = useCallback(async (): Promise<{
+    isAdmin: boolean;
+    hasLlm: boolean;
+  }> => {
+    const res = await apiFetch(apiUrl("/api/settings"));
+    if (!res.ok) {
+      throw Object.assign(new Error(`Settings request failed: ${res.status}`), {
+        status: res.status,
+      });
     }
+    const payload = (await res.json()) as { catalog?: unknown };
+    if (payload.catalog) {
+      return { isAdmin: true, hasLlm: true };
+    }
+    const { options } = await listLLMOptions();
+    return { isAdmin: false, hasLlm: options.length > 0 };
   }, []);
 
-  useEffect(() => {
-    void refresh();
-  }, [refresh]);
+  const runProbe = useCallback(
+    async (showInitialLoading: boolean): Promise<boolean> => {
+      const requestId = ++requestIdRef.current;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
+      if (showInitialLoading && !hasResultRef.current) {
+        setLoading(true);
+        setError(null);
+      }
 
-  // Re-check when the user returns to the tab. This is what surfaces a
-  // mid-session revocation (admin removed the grant while the tab was open)
-  // without any polling — the next focus re-reads access and locks the UI.
+      for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+        try {
+          const result = await probeOnce();
+          if (!mountedRef.current || requestId !== requestIdRef.current)
+            return false;
+          setIsAdmin(result.isAdmin);
+          setHasLlm(result.hasLlm);
+          hasResultRef.current = true;
+          setHasResult(true);
+          setError(null);
+          setLoading(false);
+          return true;
+        } catch (reason) {
+          if (!mountedRef.current || requestId !== requestIdRef.current)
+            return false;
+          const failure = probeError(reason);
+          if (failure.status === 401 || failure.status === 403) {
+            if (!hasResultRef.current) setLoading(false);
+            return false;
+          }
+          if (attempt === RETRY_DELAYS_MS.length) {
+            if (!hasResultRef.current) {
+              setError(failure);
+              setLoading(false);
+            }
+            return false;
+          }
+          await new Promise<void>((resolve) => {
+            timerRef.current = setTimeout(() => {
+              timerRef.current = null;
+              resolve();
+            }, RETRY_DELAYS_MS[attempt]);
+          });
+          if (!mountedRef.current || requestId !== requestIdRef.current)
+            return false;
+        }
+      }
+      return false;
+    },
+    [probeOnce],
+  );
+
+  const refresh = useCallback(
+    () => runProbe(!hasResult),
+    [hasResult, runProbe],
+  );
+
   useEffect(() => {
-    const onFocus = () => void refresh();
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void refresh();
+    mountedRef.current = true;
+    queueMicrotask(() => {
+      if (mountedRef.current) void runProbe(true);
+    });
+    return () => {
+      mountedRef.current = false;
+      requestIdRef.current += 1;
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
     };
-    window.addEventListener("focus", onFocus);
+  }, [runProbe]);
+
+  useEffect(() => {
+    const refreshSilently = () => void runProbe(false);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") refreshSilently();
+    };
+    window.addEventListener("focus", refreshSilently);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("focus", refreshSilently);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [refresh]);
+  }, [runProbe]);
 
   const has = useCallback(
-    (_capability: Capability): boolean => {
-      // Only LLM is gated today. Admins and the pre-load window are never gated.
-      if (isAdmin || loading) return true;
-      return hasLlm;
-    },
-    [isAdmin, loading, hasLlm],
+    (_capability: Capability): boolean => isAdmin || !hasResult || hasLlm,
+    [isAdmin, hasResult, hasLlm],
   );
 
   return (
     <CapabilityAccessContext.Provider
-      value={{ loading, isAdmin, hasLlm, has, refresh }}
+      value={{ loading, error, isAdmin, hasLlm, has, refresh }}
     >
       {children}
     </CapabilityAccessContext.Provider>

@@ -1,9 +1,10 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { Lock } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { CAPABILITY_LABEL, type Capability } from "@/lib/capability-routes";
+import { CAPABILITY_LOCKED_MESSAGE, type Capability } from "@/lib/capability-routes";
 
 import { useCapabilityAccess } from "./CapabilityAccessContext";
 
@@ -18,11 +19,10 @@ export function LockedFeatureNotice({
   capability: Capability;
 }) {
   const { t } = useTranslation();
-  const modelLabel = t(CAPABILITY_LABEL[capability]);
 
   return (
     <div className="flex h-full w-full items-center justify-center p-6">
-      <div className="flex max-w-md flex-col items-center gap-4 rounded-2xl border border-[var(--border)] bg-[var(--secondary)]/40 px-8 py-10 text-center">
+      <div className="flex max-w-md flex-col items-center gap-4 rounded-2xl border border-[var(--border)] bg-[var(--secondary)] px-8 py-10 text-center">
         <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--background)] text-[var(--muted-foreground)]">
           <Lock size={20} strokeWidth={1.8} />
         </div>
@@ -30,10 +30,7 @@ export function LockedFeatureNotice({
           {t("Feature locked")}
         </h2>
         <p className="text-sm leading-relaxed text-[var(--muted-foreground)]">
-          {t(
-            "Your account doesn't have {{model}} assigned yet. Please contact your administrator to get access.",
-            { model: modelLabel },
-          )}
+          {t(CAPABILITY_LOCKED_MESSAGE[capability])}
         </p>
       </div>
     </div>
@@ -51,7 +48,25 @@ export function RequireCapability({
   capability: Capability | null;
   children: React.ReactNode;
 }) {
-  const { has } = useCapabilityAccess();
+  const { has, loading, error, refresh } = useCapabilityAccess();
+  const { t } = useTranslation();
+  if (capability && loading) {
+    return (
+      <div className="p-6" aria-busy="true">
+        {t("Loading...")}
+      </div>
+    );
+  }
+  if (capability && error) {
+    return (
+      <div className="flex flex-col items-center gap-3 p-6" role="alert">
+        <p>{t("Could not load access. Check your connection and retry.")}</p>
+        <button type="button" onClick={() => void refresh()}>
+          {t("Retry")}
+        </button>
+      </div>
+    );
+  }
   if (capability && !has(capability)) {
     return <LockedFeatureNotice capability={capability} />;
   }

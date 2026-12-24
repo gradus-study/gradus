@@ -1,23 +1,45 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import {
+  useEffect,
+  useRef,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from "react";
 
 /**
  * Menu-button behaviour for a small popover: focus the first item on open,
  * close on outside pointer or Escape (returning focus to the trigger), and
  * move between `[role="menuitem"]`s with the arrow keys.
+ *
+ * `layerRef` is for a menu rendered in a portal, outside the trigger's
+ * subtree: outside-pointer dismissal and keyboard navigation treat both
+ * elements as the popover.
  */
 export function useMenuPopover<T extends HTMLElement>(
   open: boolean,
   setOpen: Dispatch<SetStateAction<boolean>>,
+  layerRef?: RefObject<HTMLElement | null>,
 ) {
   const rootRef = useRef<T>(null);
   useEffect(() => {
     if (!open) return;
     const root = rootRef.current;
-    root?.querySelector<HTMLElement>('[role="menuitem"][aria-current="page"], [role="menuitem"]')?.focus();
+    const parts = () => [root, layerRef?.current];
+    const items = () =>
+      parts().flatMap((part) => [
+        ...(part?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
+      ]);
+    (
+      root?.querySelector<HTMLElement>(
+        '[role="menuitem"][aria-current="page"]',
+      ) ?? items()[0]
+    )?.focus();
     const dismiss = (event: PointerEvent) => {
-      if (!root?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      if (!parts().some((part) => part?.contains(target))) setOpen(false);
     };
     const keys = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -27,10 +49,10 @@ export function useMenuPopover<T extends HTMLElement>(
       }
       if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
       event.preventDefault();
-      const items = [...(root?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
-      const index = items.indexOf(document.activeElement as HTMLElement);
+      const menuItems = items();
+      const index = menuItems.indexOf(document.activeElement as HTMLElement);
       const next = event.key === "ArrowDown" ? index + 1 : index - 1;
-      items[(next + items.length) % items.length]?.focus();
+      menuItems[(next + menuItems.length) % menuItems.length]?.focus();
     };
     document.addEventListener("pointerdown", dismiss);
     document.addEventListener("keydown", keys);
@@ -38,6 +60,6 @@ export function useMenuPopover<T extends HTMLElement>(
       document.removeEventListener("pointerdown", dismiss);
       document.removeEventListener("keydown", keys);
     };
-  }, [open, setOpen]);
+  }, [open, setOpen, layerRef]);
   return rootRef;
 }

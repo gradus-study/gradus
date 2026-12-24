@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * FollowupChatComposer — the main chat composer, routing its sends into
@@ -20,6 +21,12 @@ import { useTranslation } from "react-i18next";
 import StandaloneComposer, {
   type StandaloneComposerSubmission,
 } from "@/components/chat/home/StandaloneComposer";
+import {
+  composeOwnerForQuestion,
+  noComposeTab,
+  useComposeTab,
+  type ComposeTabState,
+} from "@/components/chat/home/ComposeTabContext";
 import {
   type FollowupThreadState,
   type QuizFollowupTabContext,
@@ -78,6 +85,22 @@ function FollowupChatComposerImpl({
   const { t } = useTranslation();
   const controller = useQuizFollowupController();
   const thread = useFollowupThread(context.questionKey);
+  // A follow-up composer lives inside the sidebar. Expanding it opens the
+  // panel's Compose tab and portals this composer's own editor there; the
+  // panel keeps the follow-up tab mounted underneath so nothing is lost.
+  const composeTab = useComposeTab();
+  const composeOwner = composeOwnerForQuestion(context.questionKey);
+  const composeTabState = useMemo<ComposeTabState>(
+    () =>
+      composeTab
+        ? {
+            open: composeTab.open,
+            owner: composeTab.owner,
+            active: composeTab.active,
+          }
+        : noComposeTab,
+    [composeTab],
+  );
 
   const isFirstSend = !thread.sessionId && thread.messages.length === 0;
 
@@ -101,34 +124,6 @@ function FollowupChatComposerImpl({
       }
       if (thread.isStreaming) return;
 
-      // The learner's own answer images belong to the question, not to the
-      // composer — they ride along once, on the send that opens the thread.
-      const answerImageAttachments = isFirstSend
-        ? context.answerImages
-            .map((image) => {
-              if (image.base64) {
-                return {
-                  type: "image",
-                  base64: image.base64,
-                  filename: image.filename,
-                  mime_type: image.mime,
-                } as const;
-              }
-              if (image.url) {
-                return {
-                  type: "image",
-                  url: image.url,
-                  filename: image.filename,
-                  mime_type: image.mime,
-                } as const;
-              }
-              return null;
-            })
-            .filter(
-              (entry): entry is NonNullable<typeof entry> => entry !== null,
-            )
-        : [];
-
       const baseConfig = context.sideChat
         ? sideChatTurnConfig(context.sideChat)
         : buildQuizFollowupConfig(
@@ -144,23 +139,17 @@ function FollowupChatComposerImpl({
             },
           );
 
-      // Memory references ride on ``config`` — same convention as the
-      // main chat sendMessage path.
-      const config: Record<string, unknown> = { ...baseConfig };
-      if (submission.memoryReferences.length > 0) {
-        config.memory_references = submission.memoryReferences;
-      }
-
       controller.sendMessage({
         questionKey: context.questionKey,
         content: submission.content,
-        attachments: [...answerImageAttachments, ...submission.attachments],
-        config,
+        attachments: submission.attachments,
+        // The learner's own answer images belong to the question, not to the
+        // composer — they ride along once, on the send that opens the thread.
+        answerImages: isFirstSend ? context.answerImages : [],
+        config: baseConfig,
         language: context.language,
         knowledgeBases: submission.knowledgeBases,
-        notebookReferences: submission.notebookReferences,
         historyReferences: submission.historyReferences,
-        bookReferences: submission.bookReferences,
         questionNotebookReferences: submission.questionNotebookReferences,
         persona: submission.persona ?? undefined,
         llmSelection: submission.llmSelection,
@@ -191,6 +180,12 @@ function FollowupChatComposerImpl({
     controller.cancelTurn(context.questionKey);
   }, [context.questionKey, controller]);
 
+  const acceptReturnedMessage = useCallback(
+    () =>
+      controller.updateThread(context.questionKey, (prev) => ({ ...prev, returned: null })),
+    [context.questionKey, controller],
+  );
+
   const seedAttachments = useMemo(() => {
     const quote = context.seedQuote ? quoteAttachment(context.seedQuote.text) : null;
     return context.seedQuote && quote
@@ -213,12 +208,14 @@ function FollowupChatComposerImpl({
       onCancelStreaming={handleCancelStreaming}
       inputPlaceholder={followupPlaceholder(context, t)}
       seedAttachments={seedAttachments}
+      returnedMessage={thread.returned}
+      onReturnedMessageAccepted={acceptReturnedMessage}
       // A pane's composer: one line tall, lists opening upward, and no mode
       // picker for a thread that only ever chats.
       docked
       showCapabilityChip={false}
       // In a side chat, who answers is the side chat — its own menu says so.
-      partnerControls={!context.sideChat}
+      agentControls={!context.sideChat}
       trayEnd={
         context.sideChat && onResponderChange ? (
           <SideChatResponderMenu
@@ -232,6 +229,13 @@ function FollowupChatComposerImpl({
       resourceCatalog={resourceCatalog}
       resourceSelection={thread.resourceSelection}
       onResourceSelectionChange={setResourceSelection}
+      composeTab={composeTabState}
+      composeOwner={composeOwner}
+      composeTabHost={composeTab?.host ?? null}
+      onOpenComposeTab={
+        composeTab ? () => composeTab.openComposeTab(composeOwner) : undefined
+      }
+      onCloseComposeTab={composeTab?.closeComposeTab}
     />
   );
 }

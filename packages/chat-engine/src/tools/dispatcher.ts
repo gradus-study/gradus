@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { randomUUID } from "node:crypto";
 import type {
   Dispatch,
@@ -13,7 +14,6 @@ import { record } from "../native/types.js";
 import { askUser } from "./ask-user.js";
 import { result, workspaceTool } from "./workspace.js";
 import { modelTool } from "./model-tool.js";
-import { readMemory } from "./read-memory.js";
 import { readSource } from "./read-source.js";
 
 function canonical(value: unknown): string {
@@ -164,9 +164,8 @@ export class ToolDispatcher {
           }
         if (item.spec.native) {
           this.nativeCalls++;
-          output = ["read_memory", "partner_read"].includes(item.call.name)
-            ? await readMemory(item.call.name, this.input, this.signal)
-            : item.call.name === "ask_user"
+          output =
+            item.call.name === "ask_user"
               ? askUser(item.args)
               : item.call.name === "read_source"
                 ? readSource(item.args, this.input)

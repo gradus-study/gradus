@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import Link from 'next/link'
@@ -187,7 +188,7 @@ export function CalendarRail({
 
       <footer className="dt-cal-rail-foot">
         {notifications === 'default' ? (
-          <Tooltip label={t('Reminders work while DeepTutor is open.')}>
+          <Tooltip label={t('Reminders work while Gradus is open.')}>
             <button type="button" className="dt-cal-rail-notify" onClick={onEnableNotifications}>
               <Bell aria-hidden size={14} strokeWidth={1.8} />
               {t('Turn on reminders')}
@@ -196,12 +197,12 @@ export function CalendarRail({
         ) : notifications === 'denied' ? (
           <p className="dt-cal-rail-hint">
             <BellOff aria-hidden size={13} strokeWidth={1.8} />
-            {t('Notifications are blocked; reminders show inside DeepTutor.')}
+            {t('Notifications are blocked; reminders show inside Gradus.')}
           </p>
         ) : notifications === 'granted' ? (
           <p className="dt-cal-rail-hint">
             <Bell aria-hidden size={13} strokeWidth={1.8} />
-            {t('Reminders work while DeepTutor is open.')}
+            {t('Reminders work while Gradus is open.')}
           </p>
         ) : null}
       </footer>

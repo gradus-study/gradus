@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import {
@@ -412,7 +413,7 @@ export default function ComposerResources({
                           onChange={(e) => setQuery(e.target.value)}
                           aria-label={t("Search resource types")}
                           placeholder={t("Search resource types")}
-                          className="min-w-0 flex-1 bg-transparent text-[13px] outline-none"
+                          className="min-w-0 flex-1 bg-transparent text-[13px] outline-hidden"
                         />
                       </div>
                       {(

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 import { optionIsAnswer } from "../lib/question-bank-answers";
@@ -13,7 +14,7 @@ test("option matching accepts a letter key", () => {
   );
 });
 
-test("option matching accepts stored choice text from reading quizzes", () => {
+test("option matching accepts stored choice text", () => {
   assert.equal(
     optionIsAnswer(
       "B",

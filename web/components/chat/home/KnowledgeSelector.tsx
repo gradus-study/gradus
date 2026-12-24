@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import Link from "next/link";
@@ -125,7 +126,7 @@ export default function KnowledgeSelector({
                 placeholder={t("Search")}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                className="w-full rounded-lg bg-[var(--muted)]/50 px-2 py-2 text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--primary)]"
+                className="w-full rounded-lg bg-[var(--muted)]/50 px-2 py-2 text-[13px] outline-hidden focus-visible:ring-1 focus-visible:ring-[var(--primary)]"
               />
             </div>
           )}
@@ -150,7 +151,7 @@ export default function KnowledgeSelector({
                   const active = selected.includes(knowledgeBaseRef(kb));
                   return (
                     <button
-                      key={knowledgeBaseRef(kb)}
+                      key={kb.id ?? knowledgeBaseRef(kb)}
                       type="button"
                       aria-pressed={active}
                       onClick={() => onToggle(knowledgeBaseRef(kb))}

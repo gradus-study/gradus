@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import React, { useEffect } from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -18,8 +19,8 @@ vi.mock("@/lib/api", () => ({
   apiFetch: (...args: unknown[]) => mocks.fetch(...args),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => mocks.router }));
-function translate(key: string) {
-  return key;
+function translate(key: string, args?: Record<string, unknown>) {
+  return key.replace(/\{\{(\w+)\}\}/g, (_, name) => String(args?.[name] ?? name));
 }
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: translate }),
@@ -95,7 +96,6 @@ beforeEach(() => {
         catalog: live,
         ui: { theme: "snow", language: "en" },
       });
-    if (url === "/api/settings/draft") return reply({ draft: null });
     if (url.includes("/start")) return reply({ run_id: "run-one" });
     return reply({});
   });
@@ -109,7 +109,7 @@ async function mount() {
   await waitFor(() => expect(settings.catalogEditable).toBe(true));
 }
 
-it("probes the addressed task model, keeps edits made during SSE, and ignores late events", async () => {
+it("probes the addressed task model without activating it, and ignores late events", async () => {
   await mount();
   await act(async () =>
     settings.runDetailedTest("task", {
@@ -123,14 +123,8 @@ it("probes the addressed task model, keeps edits made during SSE, and ignores la
   const sent = JSON.parse(options.body).catalog;
   expect(sent.services.task.mode).toBe("profiles");
   expect(sent.services.task.active_model_id).toBe("task-second-model");
-  expect(settings.draft.services.task.active_model_id).toBe(
+  expect(settings.catalog.services.task.active_model_id).toBe(
     "task-first-model",
-  );
-  act(() =>
-    settings.mutateCatalog((next) => {
-      next.services.task.profiles[1].base_url =
-        "https://changed.invalid/v1";
-    }),
   );
   act(() => {
     Stream.latest.emit({
@@ -143,25 +137,22 @@ it("probes the addressed task model, keeps edits made during SSE, and ignores la
   });
   const key = modelTestKey("task", "task-second", "task-second-model");
   expect(settings.modelTests[key].state).toBe("success");
-  expect(settings.modelTests[key].fingerprint).not.toBe(
+  expect(settings.modelTests[key].fingerprint).toBe(
     modelTestFingerprint(
-      settings.draft,
+      settings.catalog,
       "task",
       "task-second",
       "task-second-model",
     ),
   );
-  expect(settings.draft.services.task.profiles[1].base_url).toBe(
-    "https://changed.invalid/v1",
-  );
   expect(
-    settings.draft.services.task.profiles[1].models[0].context_window,
+    settings.catalog.services.task.profiles[1].models[0].context_window,
   ).toBeUndefined();
   expect(settings.testRunning).toBeNull();
   expect(Stream.latest.close).toHaveBeenCalledOnce();
 });
 
-it("saving rebases a successful test onto masked credentials without promoting other drafts", async () => {
+it("saving rebases a successful test onto masked credentials returned by the server", async () => {
   await mount();
   await act(async () =>
     settings.runDetailedTest("llm", {
@@ -172,34 +163,22 @@ it("saving rebases a successful test onto masked credentials without promoting o
   act(() => Stream.latest.emit({ type: "completed", message: "OK" }));
   const masked = structuredClone(live);
   masked.services.llm.profiles[0].api_key = "***";
-  let finish!: (value: unknown) => void;
-  mocks.fetch.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  let saving!: Promise<boolean>;
-  act(() => {
-    saving = settings.saveProvider("llm", "llm-first");
-  });
-  act(() =>
-    settings.mutateCatalog((next) => {
-      next.services.task.profiles[0].name = "New unsaved task name";
-    }),
-  );
+  mocks.fetch.mockResolvedValueOnce(reply({ catalog: masked }));
   await act(async () => {
-    finish(reply({ catalog: masked, draft: null }));
-    await saving;
+    const result = await settings.saveRegistryWithStatus({
+      kind: "provider",
+      ref: { service: "llm", profile_id: "llm-first" },
+      fields: {
+        api_key: "new-secret",
+      },
+    });
+    expect(result).toEqual({ ok: true, message: null });
   });
-  expect(settings.draft.services.llm.profiles[0].api_key).toBe("***");
-  expect(settings.draft.services.task.profiles[0].name).toBe(
-    "New unsaved task name",
-  );
+  expect(settings.catalog.services.llm.profiles[0].api_key).toBe("***");
   const key = modelTestKey("llm", "llm-first", "llm-first-model");
   expect(settings.modelTests[key].fingerprint).toBe(
     modelTestFingerprint(
-      settings.draft,
+      settings.catalog,
       "llm",
       "llm-first",
       "llm-first-model",
@@ -207,37 +186,43 @@ it("saving rebases a successful test onto masked credentials without promoting o
   );
 });
 
-it("a failed provider save leaves every draft field intact and reports failure", async () => {
+it("a failed registry save leaves catalog intact and returns an error message", async () => {
   await mount();
-  act(() =>
-    settings.mutateCatalog((next) => {
-      next.services.llm.profiles[0].api_key = "unsaved-new-key";
-    }),
-  );
-  const before = structuredClone(settings.draft);
+  const before = structuredClone(settings.catalog);
   mocks.fetch.mockResolvedValueOnce(
     reply({ detail: "Cannot write settings" }, false),
   );
-  let saved = true;
+  let result = { ok: true, message: null as string | null };
   await act(async () => {
-    saved = await settings.saveProvider("llm", "llm-first");
+    result = await settings.saveRegistryWithStatus({
+      kind: "provider",
+      ref: { service: "llm", profile_id: "llm-first" },
+      fields: {
+        api_key: "unsaved-new-key",
+      },
+    });
   });
-  expect(saved).toBe(false);
-  expect(settings.draft).toEqual(before);
-  expect(settings.catalog).toEqual(live);
-  expect(settings.applying).toBe(false);
+  expect(result.ok).toBe(false);
+  expect(result.message).toContain("Cannot write settings");
+  expect(settings.catalog).toEqual(before);
 });
 
-it("saving credentials for a retained task provider does not switch away from chat inheritance", async () => {
+it("saving credentials for a retained task provider preserves chat inheritance", async () => {
   live.services.task.mode = "inherit";
   await mount();
-  mocks.fetch.mockResolvedValueOnce(reply({ catalog: live, draft: null }));
+  mocks.fetch.mockResolvedValueOnce(reply({ catalog: live }));
   await act(async () => {
-    await settings.saveProvider("task", "task-first");
+    await settings.saveRegistryWithStatus({
+      kind: "provider",
+      ref: { service: "task", profile_id: "task-first" },
+      fields: {
+        name: "Renamed task provider",
+      },
+    });
   });
   const [, options] = mocks.fetch.mock.calls.find(
-    ([url]) => url === "/api/settings/apply/provider",
+    ([url]) => url === "/api/settings/apply/registry",
   )!;
-  expect(JSON.parse(options.body).activate).toBe(false);
-  expect(settings.draft.services.task.mode).toBe("inherit");
+  expect(JSON.parse(options.body).kind).toBe("provider");
+  expect(settings.catalog.services.task.mode).toBe("inherit");
 });

@@ -1,8 +1,9 @@
-import React, { useState } from 'react'
+// Modified by the Gradus project, 2026.
+import React from 'react'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
+import DocumentParsingSettingsPage from '@/features/settings/sections/DocumentParsingSettingsSection'
 import { ImageDescriptionModelSetting } from '@/features/settings/sections/ImageDescriptionModelSetting'
-import { applyExtensionPayload } from '@/lib/settings-extensions'
 
 const mocks = vi.hoisted(() => ({ options: vi.fn(), fetch: vi.fn() }))
 vi.mock('@/lib/llm-options', () => ({ listLLMOptions: () => mocks.options() }))
@@ -12,7 +13,10 @@ vi.mock('@/lib/api', () => ({
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
+let currentImageModel: { profile_id: string; model_id: string } | null = null
+
 beforeEach(() => {
+  currentImageModel = null
   mocks.options.mockResolvedValue({
     options: [
       {
@@ -31,47 +35,52 @@ beforeEach(() => {
       },
     ],
   })
-  mocks.fetch.mockResolvedValue({ ok: true })
+  mocks.fetch.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      const body = JSON.parse(String(init.body)) as {
+        image_description_model?: { profile_id: string; model_id: string } | null
+      }
+      if ('image_description_model' in body) {
+        currentImageModel = body.image_description_model ?? null
+      }
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        engine: 'text_only',
+        image_description_model: currentImageModel,
+        engines: { text_only: {} },
+        available_engines: [],
+        readiness: {},
+      }),
+    }
+  })
 })
 
-function Harness() {
-  const [value, setValue] = useState<{ profile_id: string; model_id: string } | null>(null)
-  return (
-    <>
-      <ImageDescriptionModelSetting value={value} disabled={false} onChange={setValue} />
-      <button
-        onClick={() =>
-          applyExtensionPayload('document-parsing', {
-            engine: 'text_only',
-            engines: { mineru: { api_token: 'must-not-overwrite' }, text_only: {} },
-            image_description_model: value,
-          })
-        }
-      >
-        Apply
-      </button>
-    </>
-  )
-}
-
-it('lists vision models and sends explicit IDs or null without overwriting the MinerU draft', async () => {
-  render(<Harness />)
+it('lists vision models and immediately persists explicit IDs or null without changing the parser', async () => {
+  render(<DocumentParsingSettingsPage />)
   await screen.findByRole('option', { name: 'Pictures / Vision' })
   expect(screen.queryByRole('option', { name: 'Chat / Text' })).toBeNull()
+
   fireEvent.change(screen.getByLabelText('Image description model'), {
     target: { value: '["vision","image"]' },
   })
-  fireEvent.click(screen.getByText('Apply'))
-  await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1))
-  expect(JSON.parse(mocks.fetch.mock.calls[0][1].body)).toEqual({
-    engine: 'text_only',
-    engines: { text_only: {} },
+  await waitFor(() =>
+    expect(
+      mocks.fetch.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'PUT'),
+    ).toHaveLength(1),
+  )
+  const putCalls = () =>
+    mocks.fetch.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'PUT')
+  expect(JSON.parse(String((putCalls()[0][1] as RequestInit).body))).toEqual({
     image_description_model: { profile_id: 'vision', model_id: 'image' },
   })
+
   fireEvent.change(screen.getByLabelText('Image description model'), { target: { value: '' } })
-  fireEvent.click(screen.getByText('Apply'))
-  await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(2))
-  expect(JSON.parse(mocks.fetch.mock.calls[1][1].body).image_description_model).toBeNull()
+  await waitFor(() => expect(putCalls()).toHaveLength(2))
+  expect(JSON.parse(String((putCalls()[1][1] as RequestInit).body))).toEqual({
+    image_description_model: null,
+  })
 })
 
 it('keeps an unavailable saved selection visible instead of silently choosing the main model', async () => {

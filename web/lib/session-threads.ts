@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Little Tutor threads filed under the message they were opened from.
  *
@@ -6,7 +7,7 @@
  * chats, and threads created before the field existed — have no message-level
  * entry point; they stay reachable from the viewer and Space history.
  *
- * Keys are strings so SQLite rowids and PocketBase record ids group alike.
+ * Keys are strings so numeric IDs and their string representations group alike.
  */
 
 import type { SessionSummary } from "@/lib/session-api";

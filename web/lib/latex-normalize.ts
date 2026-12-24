@@ -1,3 +1,5 @@
+// Modified by the Gradus project, 2026.
+
 /**
  * Turn the maths an LLM actually writes into the maths remark-math can parse.
  *
@@ -22,11 +24,12 @@
  */
 
 import { isKnownLatexCommand, isMathTriggerCommand } from "./latex-commands";
+import { tightMathSpans } from "./math-spans";
 
 const FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})/;
 const INLINE_CODE_SPAN_RE = /(`+)([^`\n]+?)\1/g;
 // `$$...$$` first so a display span is never split into two inline ones.
-const MATH_SPAN_RE = /\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\n])*?(?<!\s)\$/g;
+const MATH_SPAN_RE = tightMathSpans;
 const CJK_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]|[，。、；：？！（）《》「」【】…—]/u;
 const LATEX_STRUCTURE_RE = /\\[a-zA-Z]+|[\^_]|\\\\/;
@@ -68,7 +71,11 @@ type Mask = {
   restore: (value: string) => string;
 };
 
-function maskSpans(content: string, regex: RegExp, label: string): Mask {
+function maskSpans(
+  content: string,
+  regex: RegExp | typeof tightMathSpans,
+  label: string,
+): Mask {
   const spans: string[] = [];
   const masked = content.replace(regex, (match) => {
     spans.push(match);
@@ -179,8 +186,12 @@ function bracesBalanced(fragment: string): boolean {
  * delimiters). A loose body has to work harder to be believed, because a loose
  * `$` is overwhelmingly currency.
  */
-function plausibleMathBody(body: string, tight: boolean): boolean {
-  const value = body.trim();
+function plausibleMathBody(
+  body: string,
+  tight: boolean,
+  allowFullwidthComma = false,
+): boolean {
+  const value = allowFullwidthComma ? body.trim().replace(/，/g, ",") : body.trim();
   if (!value || value.length > 400 || value.includes("\n\n")) return false;
   if (value.includes(MASK_PREFIX)) return false;
 
@@ -200,6 +211,24 @@ function plausibleMathBody(body: string, tight: boolean): boolean {
   // all formulas; "5 and the value of " is not.
   const words = value.match(/[A-Za-z]{3,}/g) ?? [];
   return words.every((word) => MATH_WORDS.has(word.toLowerCase()));
+}
+
+/**
+ * Exposed for the CodeMirror editor's math scanner.
+ *
+ * The editor renders `$...$` with KaTeX and decides where a formula begins and
+ * ends from the source text alone. That decision has to be this function's,
+ * not a second copy of it: if the editor believes a `$` pair is a formula and
+ * the renderer believes it is currency, the same document reads differently in
+ * the composer and in the message it produces. `escapeStrayDollars` calls the
+ * same predicate, so both agree by construction.
+ */
+export function isPlausibleMathBody(
+  body: string,
+  tight: boolean,
+  allowFullwidthComma = false,
+): boolean {
+  return plausibleMathBody(body, tight, allowFullwidthComma);
 }
 
 /**
@@ -246,6 +275,9 @@ function backtickedLatex(inner: string, mathContext: boolean): string | null {
   // Bare LaTeX in a code span — `\overline{A+B}=\bar{A}\bar{B}`. Demanding a
   // trigger command keeps `$PATH`, `npm run dev` and `a[i] = b` as code.
   if (value.includes("$")) return null;
+  // `\tag` is documentation more often than an unwrapped formula, and it must
+  // stay byte-for-byte in a code span.
+  if (/\\tag(?![a-zA-Z])/.test(value)) return null;
   if (!hasTriggerCommand(value)) {
     return mathContext && looksLikePlainMathExpression(value)
       ? `$${value}$`
@@ -280,14 +312,16 @@ function normalizeDoubledDelimiters(text: string): string {
  * Demand more than a plausible body: real structure, or at least an operator
  * joining two terms.
  */
-function looksLikeDisplayMath(body: string): boolean {
+export function looksLikeDisplayMath(body: string): boolean {
   if (!plausibleMathBody(body, true)) return false;
   if (LATEX_STRUCTURE_RE.test(body)) return true;
+  if (CJK_RE.test(body)) return false;
   return /[=+\-*/<>]/.test(body) && /[A-Za-z0-9]/.test(body);
 }
 
 function convertBracketDelimiters(text: string): string {
-  return text.replace(/\\\[([\s\S]*?)\\\]/g, (match, expr: string) => {
+  return text.replace(/\$\$[\s\S]*?\$\$|\\\[([\s\S]*?)\\\]/g, (match, expr?: string) => {
+    if (expr === undefined) return match;
     const body = expr.trim();
     if (!looksLikeDisplayMath(body)) return match;
     return `\n$$\n${body}\n$$\n`;
@@ -309,6 +343,271 @@ function convertParenDelimiters(text: string): string {
       });
     })
     .join("\n");
+}
+
+function findMatchingBrace(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i += 1) {
+    if (text[i] === "\\") {
+      i += 1;
+      continue;
+    }
+    if (text[i] === "{") depth += 1;
+    if (text[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Mark the content of `\text{...}` groups. Bare pipes there need text-mode
+ * handling, and full-width punctuation there belongs to the authored label.
+ */
+function textContentMask(body: string): boolean[] {
+  const mask = Array.from({ length: body.length }, () => false);
+  let i = 0;
+
+  while (i < body.length) {
+    if (body.startsWith("\\text", i)) {
+      const afterCommand = i + 5;
+      if (!/[A-Za-z]/.test(body[afterCommand] ?? "")) {
+        let open = afterCommand;
+        while (/\s/.test(body[open] ?? "")) open += 1;
+        if (body[open] === "{") {
+          const close = findMatchingBrace(body, open);
+          if (close !== -1) {
+            for (let j = open + 1; j < close; j += 1) mask[j] = true;
+            i = open + 1;
+            continue;
+          }
+        }
+      }
+    }
+
+    if (body[i] === "\\" && i + 1 < body.length) {
+      i += 2;
+    } else {
+      i += 1;
+    }
+  }
+
+  return mask;
+}
+
+function isBarePipe(body: string, index: number): boolean {
+  if (body[index] !== "|") return false;
+  let slashes = 0;
+  for (let i = index - 1; i >= 0 && body[i] === "\\"; i -= 1) slashes += 1;
+  return slashes % 2 === 0;
+}
+
+/**
+ * GFM parses table columns before remark-math sees the cell. A bare pipe in a
+ * table-cell formula therefore shreds the row unless it is made a LaTeX
+ * delimiter first. Bars inside `\text{...}` are split into text-mode pieces:
+ * KaTeX rejects `\|` inside text mode even though it is valid in math mode.
+ * Escaped pipes already survive table parsing and stay as-is.
+ */
+function normalizeTableMathPipes(text: string): string {
+  return text
+    .split("\n")
+    .map((line) => {
+      const trimmed = line.trim();
+      const separatorCells =
+        trimmed.startsWith("|") && trimmed.endsWith("|")
+          ? trimmed.slice(1, -1).split("|")
+          : [];
+      const isSeparator =
+        separatorCells.length > 0 &&
+        separatorCells.every((cell) => /^:?-+:?$/.test(cell.trim()));
+      if (
+        !trimmed.startsWith("|") ||
+        !trimmed.endsWith("|") ||
+        isSeparator
+      ) {
+        return line;
+      }
+
+      return line.replace(MATH_SPAN_RE, (match) => {
+        const delimiter = match.startsWith("$$") ? "$$" : "$";
+        const body = match.slice(delimiter.length, -delimiter.length);
+        const textMask = textContentMask(body);
+        const barePipes: number[] = [];
+        for (let i = 0; i < body.length; i += 1) {
+          if (!textMask[i] && isBarePipe(body, i)) barePipes.push(i);
+        }
+
+        // Odd pipes have no reliable pairing. Even pipes are also ambiguous
+        // unless a bar anchors the expression at either edge; treating those
+        // as relations avoids inventing absolute-value delimiters.
+        const firstPipe = barePipes[0];
+        const lastPipe = barePipes[barePipes.length - 1];
+        const firstContent = body.search(/\S/);
+        const lastContent = body.search(/\s*$/) - 1;
+        const anchored =
+          barePipes.length > 0 &&
+          (firstPipe === firstContent || lastPipe === lastContent);
+        const shouldPair = barePipes.length % 2 === 0 && anchored;
+        let openNext = true;
+        let normalized = "";
+
+        for (let i = 0; i < body.length; i += 1) {
+          const ch = body[i];
+          if (ch === "\\") {
+            normalized += body.slice(i, i + 2);
+            i += 1;
+            continue;
+          }
+          if (ch !== "|") {
+            normalized += ch;
+            continue;
+          }
+          if (textMask[i]) {
+            normalized += "}\\vert \\text{";
+          } else if (!shouldPair) {
+            normalized += " \\vert ";
+          } else {
+            normalized += openNext ? "\\lvert " : " \\rvert";
+            // A control word ending in `rt` would otherwise absorb the next
+            // letter (`\rverty`). Operators do not need the separator.
+            if (!openNext && /[\p{L}\p{N}]/u.test(body[i + 1] ?? "")) {
+              normalized += " ";
+            }
+            openNext = !openNext;
+          }
+        }
+
+        return `${delimiter}${normalized.trim()}${delimiter}`;
+      });
+    })
+    .join("\n");
+}
+
+/**
+ * Is the character at `offset` escaped? An odd run of preceding backslashes
+ * escapes it; an even run (including none) leaves it a real delimiter, so
+ * `\$` is a literal dollar while `\\$` is a line break followed by one.
+ */
+function isEscaped(text: string, offset: number): boolean {
+  let backslashes = 0;
+  for (let i = offset - 1; i >= 0 && text[i] === "\\"; i -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
+}
+
+/**
+ * KaTeX accepts most Unicode mathematics glyphs directly. The full-width comma
+ * is the tested exception: before normalization the pair is rejected as
+ * currency/prose, and after recognition it is not a supported math token.
+ */
+function normalizeMathUnicode(text: string): string {
+  return text.replace(MATH_SPAN_RE, (match, offset: number) => {
+    if (isEscaped(text, offset)) return match;
+
+    const delimiter = match.startsWith("$$") ? "$$" : "$";
+    const body = match.slice(delimiter.length, -delimiter.length);
+    const tight = !/^\s/.test(body) && !/\s$/.test(body);
+    const allowFullwidthComma =
+      body.includes("，") && !body.trimEnd().endsWith("，");
+    if (!plausibleMathBody(body, tight, allowFullwidthComma)) return match;
+
+    const textMask = textContentMask(body);
+    let normalized = "";
+    for (let i = 0; i < body.length; i += 1) {
+      normalized += body[i] === "，" && !textMask[i] ? "," : body[i];
+    }
+    return `${delimiter}${normalized}${delimiter}`;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// inline tags
+// ---------------------------------------------------------------------------
+
+/**
+ * A quoted textbook definition often carries its equation number inside the
+ * formula: `$AX=\lambda X \tag{7-10}$`. KaTeX's `\tag` is display-only, so in
+ * an inline formula it colours the whole expression red and prints the source.
+ * Remark/KaTeX give us no way to tell the parser "treat this as the number",
+ * so rewrite it into plain inline markup: `\quad\text{(7-10)}` for `\tag{...}`
+ * and `\quad\text{7-10}` for `\tag*{...}` when the label is plain text (falling
+ * back to `\quad(...)` / `\quad ...` when it contains LaTeX math syntax), moved
+ * to the end of the formula where the equation number belongs. Display math
+ * keeps real `\tag` semantics.
+ */
+const TAG_MATH_SYNTAX_RE = /[\\$^_{}&#%~]/;
+
+function rewriteInlineTags(body: string): string {
+  const tags: string[] = [];
+  let out = "";
+  let i = 0;
+
+  while (i < body.length) {
+    if (body[i] !== "\\") {
+      out += body[i];
+      i += 1;
+      continue;
+    }
+
+    // `\\tag` is a line break followed by the letters "tag", not a command.
+    const command = /^\\([a-zA-Z]+)(\*?)/.exec(body.slice(i));
+    if (!command || command[1] !== "tag") {
+      const width = command ? command[0].length : Math.min(2, body.length - i);
+      out += body.slice(i, i + width);
+      i += width;
+      continue;
+    }
+
+    let argument = i + command[0].length;
+    while (/\s/.test(body[argument] ?? "")) argument += 1;
+    const close =
+      body[argument] === "{" ? findMatchingBrace(body, argument) : -1;
+    if (close === -1) {
+      // `\tag` with no braced argument is not something we can rewrite.
+      out += body.slice(i, i + command[0].length);
+      i += command[0].length;
+      continue;
+    }
+
+    const content = body.slice(argument + 1, close).trim();
+    if (content) {
+      if (TAG_MATH_SYNTAX_RE.test(content)) {
+        tags.push(
+          command[2] === "*" ? `\\quad ${content}` : `\\quad(${content})`,
+        );
+      } else {
+        const label = command[2] === "*" ? content : `(${content})`;
+        tags.push(`\\quad\\text{${label}}`);
+      }
+    }
+    out = out.replace(/[ \t]+$/, "");
+    i = close + 1;
+  }
+
+  return out + tags.join("");
+}
+
+/**
+ * Rewrite `\tag` inside single-`$` spans only. `$$` spans and every other
+ * display form (`\[...\]`, environments) are left alone: KaTeX accepts tags
+ * there, and normalising them would change real equation numbering.
+ */
+function normalizeInlineTags(text: string): string {
+  if (!text.includes("\\tag")) return text;
+  return text.replace(MATH_SPAN_RE, (match, offset: number) => {
+    // `$` under an odd number of backslashes is a literal dollar, so the span
+    // is not maths: rewriting it would strip the escape and swallow markdown.
+    if (isEscaped(text, offset)) return match;
+    if (match.startsWith("$$")) return match;
+    const body = match.slice(1, -1);
+    // An environment carries its own display-mode numbering; leave it alone
+    // even when a writer wrapped it in single dollars.
+    if (/\\begin\{[a-zA-Z*]+\}/.test(body)) return match;
+    return `$${rewriteInlineTags(body)}$`;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -556,7 +855,10 @@ function escapeStrayDollars(text: string): string {
     const body = text.slice(i + 1, close);
     const tight = !/^\s/.test(body) && !/\s$/.test(body);
 
-    if (!plausibleMathBody(body, tight)) {
+    const allowFullwidthComma =
+      body.includes("，") && !body.trimEnd().endsWith("，");
+
+    if (!plausibleMathBody(body, tight, allowFullwidthComma)) {
       out += "\\$";
       i += 1;
       continue;
@@ -594,10 +896,13 @@ function normalizeProse(text: string, mathContext: boolean): string {
   );
   result = convertBracketDelimiters(result);
   result = convertParenDelimiters(result);
+  result = normalizeTableMathPipes(result);
 
   const math = maskSpans(result, MATH_SPAN_RE, "MATH");
   result = math.restore(wrapBareLatex(math.masked));
   result = escapeStrayDollars(result);
+  result = normalizeMathUnicode(result);
+  result = normalizeInlineTags(result);
 
   return code.restore(result);
 }
@@ -629,7 +934,9 @@ export function hasInlineMathCandidate(content: string): boolean {
   for (const match of withoutEscaped.matchAll(/\$([^$\n]{1,400})\$/g)) {
     const body = match[1];
     const tight = !/^\s/.test(body) && !/\s$/.test(body);
-    if (plausibleMathBody(body, tight)) return true;
+    const allowFullwidthComma =
+      body.includes("，") && !body.trimEnd().endsWith("，");
+    if (plausibleMathBody(body, tight, allowFullwidthComma)) return true;
   }
   return false;
 }

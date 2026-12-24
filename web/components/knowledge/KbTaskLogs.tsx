@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useTranslation } from "react-i18next";
 import ProcessLogs from "@/components/common/ProcessLogs";
@@ -63,7 +64,7 @@ export default function KbTaskLogs({
       {task?.error && (
         <p
           role="alert"
-          className="whitespace-pre-wrap break-words text-xs text-red-600 dark:text-red-300"
+          className="whitespace-pre-wrap break-words text-xs text-destructive-surface-foreground"
         >
           {task.error}
         </p>

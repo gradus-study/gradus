@@ -1,5 +1,7 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
@@ -27,6 +29,17 @@ test("ESLint ignores generated and scratch output", () => {
   ]) {
     assert.match(config, new RegExp(`["]${ignored.replaceAll("*", "\\*")}["]`));
   }
+});
+
+test("local PostCSS plugins are named by absolute path", () => {
+  // `next dev` requires plugins from its build folder; a relative path answers 500 there.
+  const { plugins } = createRequire(path.resolve(webRoot, "package.json"))(
+    path.resolve(webRoot, "postcss.config.js"),
+  ) as { plugins: Record<string, unknown> };
+  const local = Object.keys(plugins).filter((name) => /^[./]/.test(name));
+
+  assert.ok(local.length > 0);
+  for (const name of local) assert.ok(path.isAbsolute(name) && existsSync(name), name);
 });
 
 test("TypeScript includes canonical source roots and no named build output", () => {

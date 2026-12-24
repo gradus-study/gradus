@@ -1,129 +1,102 @@
+// Modified by the Gradus project, 2026.
 'use client'
+
 import Link from 'next/link'
-import type { FavoriteSnapshot } from '@/lib/favorite-content'
 import { useState } from 'react'
-import { FilePlus2 } from 'lucide-react'
+import { FilePlus2, Pin } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import {
-  listNotes,
-  createNote,
-  getNote,
-  saveNote,
-  noteRequest,
-  type NoteSummary,
-} from '@/lib/notes-api'
+import { IconButton } from '@/shared/ui/IconButton'
+import { useMenuPopover } from '@/shared/ui/useMenuPopover'
+import { listNotes, createNote, noteRequest, type NoteSummary } from '@/lib/notes-api'
 import { notifyCoWriterChanged } from '@/lib/co-writer-events'
+import { presentationToMarkdown } from '@/lib/presentation/to-markdown'
+
+const safeSourceLink = (url: string) => /^(https?:\/\/|\/(?!\/))/i.test(url)
+
 export default function AddToNote({
   title,
   markdown,
   sourceUrl = '',
   sourceId = '',
-  onSaved,
-  favorite,
-  className = 'px-5 py-3 text-sm',
 }: {
   title: string
   markdown: string
   sourceUrl?: string
   sourceId?: string
-  onSaved?: () => void
-  favorite?: FavoriteSnapshot
-  /** The wrapper's box; a toolbar passes its own. */
-  className?: string
 }) {
   const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
   const [pages, setPages] = useState<NoteSummary[] | null>(null)
   const [target, setTarget] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
-  const save = async () => {
+  const root = useMenuPopover<HTMLDivElement>(open, setOpen)
+  const save = async (id: string) => {
+    setTarget(id)
     setBusy(true)
     setError('')
     try {
-      let id = target
-      if (!id) {
-        const doc = await createNote(title)
-        id = doc.id
-        setTarget(id)
-        setPages(current => [{ ...doc, preview: doc.content.slice(0, 160) }, ...(current || [])])
+      let noteId = id
+      if (!noteId) {
+        noteId = target || (await createNote(title)).id
+        setTarget(noteId)
       }
-      const page = await getNote(id)
-      if (page.blocks === null && page.content.trim()) {
-        const { parseLegacyNoteContent } = await import('./NoteEditor')
-        await saveNote(id, {
-          blocks: parseLegacyNoteContent(page.content),
-          expected_revision: page.revision,
-        })
-      }
-      await noteRequest(`/${id}/clips`, {
-        title,
-        markdown,
-        source_url: sourceUrl,
-        source_id: sourceId,
-        favorite_type: favorite?.type || '',
-        summary: favorite?.summary || '',
-        favorite_metadata: favorite?.metadata || {},
-      })
+      // Notes are plain Markdown: directives become Markdown and the source link is written in the reader's language.
+      const body = presentationToMarkdown(markdown)
+      const link = safeSourceLink(sourceUrl) ? `\n\n[${t('Source conversation')}](${sourceUrl})` : ''
+      await noteRequest(`/${noteId}/clips`, { title, markdown: body + link, source_url: '', source_id: sourceId })
+      setTarget(noteId)
       setSaved(true)
       notifyCoWriterChanged()
-      onSaved?.()
+      setOpen(false)
     } catch (err) {
-      setError(String(err))
+      setError(err instanceof Error ? err.message.replace(/^Error:\s*/, '') : String(err))
     } finally {
       setBusy(false)
     }
   }
+  const toggle = async () => {
+    if (!pages) {
+      try {
+        const result = await listNotes()
+        setPages([...result.documents].sort((a, b) => Number(b.pinned) - Number(a.pinned) || (b.updated_at ?? 0) - (a.updated_at ?? 0)))
+      } catch (err) {
+        setError(err instanceof Error ? err.message.replace(/^Error:\s*/, '') : String(err))
+      }
+    }
+    setOpen(value => !value)
+  }
   return (
-    <div className={className}>
-      {pages === null ? (
-        <button
-          className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 hover:bg-[var(--secondary)]"
-          onClick={() => {
-            void listNotes()
-              .then(r => setPages(r.documents))
-              .catch(e => setError(String(e)))
-          }}
-        >
-          <FilePlus2 size={14} strokeWidth={1.7} />
-          {t('Add to a note')}
-        </button>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label={t('Target page')}
-            className="max-w-64 rounded bg-[var(--secondary)] p-2"
-            value={target}
-            onChange={e => {
-              setTarget(e.target.value)
-              setSaved(false)
-            }}
-          >
-            <option value="">{t('New page')}</option>
-            {pages.map(p => (
-              <option key={p.id} value={p.id}>
-                {p.title}
-              </option>
-            ))}
-          </select>
-          <button
-            className="rounded px-2 py-1.5 hover:bg-[var(--secondary)]"
-            disabled={busy || saved || !markdown.trim()}
-            onClick={() => void save()}
-          >
-            {t(saved ? 'Added to note' : busy ? 'Saving…' : 'Add to a note')}
+    <div className="relative" ref={root}>
+      <IconButton
+        label={t('Save to note')}
+        icon={<FilePlus2 size={16} strokeWidth={1.7} />}
+        size="sm"
+        tooltipSuppressed={open}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        disabled={!markdown.trim()}
+        onClick={() => void toggle()}
+      />
+      {saved && target && !open && (
+        <Link className="dt-popover right-0 z-50 w-max px-2 py-1 text-xs" href={`/co-writer/${target}`}>{t('Open note')}</Link>
+      )}
+      {open && (
+        <div className="dt-popover right-0 z-50 w-64" role="menu" aria-label={t('Target note')}>
+          <button role="menuitem" className="dt-menu-item" disabled={busy} onClick={() => void save(target)}>
+            <FilePlus2 size={14} />{t('New note')}
           </button>
-          {saved && target && (
-            <Link
-              href={`/co-writer/${target}`}
-              className="rounded px-2 py-1.5 text-[var(--primary)] hover:underline"
-            >
-              {t('Open note')}
-            </Link>
-          )}
+          <div className="dt-menu-divider" />
+          {pages?.map(note => (
+            <button key={note.id} role="menuitem" className="dt-menu-item" disabled={busy} onClick={() => void save(note.id)}>
+              {note.pinned && <Pin size={13} />}
+              <span className="truncate">{note.title || t('Untitled')}</span>
+            </button>
+          ))}
+          {error && <p role="alert" className="px-2 py-1 text-xs text-[var(--destructive)]">{error}</p>}
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
     </div>
   )
 }

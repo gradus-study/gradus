@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * What a passage selected in a reply can become.
@@ -52,7 +53,7 @@ export default function SelectionActions({
   onDismiss,
 }: {
   anchor: SelectionAnchor;
-  /** Connected agents (not partners) this account can talk to. */
+  /** Connected agents this account can talk to. */
   agents: { name: string; kind?: string }[];
   onAddToChat: () => void;
   onAsk: (responder: SideChatResponder) => void;
@@ -74,7 +75,7 @@ export default function SelectionActions({
   }, [menuOpen, onDismiss]);
 
   const segment =
-    "inline-flex h-full items-center gap-1.5 px-2.5 text-[12.5px] font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--background)_14%,transparent)] focus-visible:outline-none focus-visible:bg-[color-mix(in_srgb,var(--background)_18%,transparent)]";
+    "inline-flex h-full items-center gap-1.5 px-2.5 text-[12.5px] font-medium transition-colors hover:bg-[color-mix(in_srgb,var(--background)_14%,transparent)] focus-visible:outline-hidden focus-visible:bg-[color-mix(in_srgb,var(--background)_18%,transparent)]";
 
   return (
     <div

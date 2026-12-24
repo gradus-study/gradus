@@ -1,9 +1,6 @@
+// Modified by the Gradus project, 2026.
 /**
  * Resolving a catalog entry to a brand mark.
- *
- * Two namespaces, kept apart: an MCP server id and a CLI app id can collide
- * (`exa` is both a hosted search MCP and an installed CLI), and they are not the
- * same product. Callers say which store they are rendering.
  *
  * Everything here is a pure lookup over the generated tables, so the store pages
  * stay free of icon logic and this stays testable.
@@ -11,12 +8,11 @@
 
 import {
   BRAND_ICONS,
-  CLI_ICON_SLUGS,
   MCP_ICON_SLUGS,
   type BrandIcon,
 } from "@/lib/brand-icons.generated";
 
-export type BrandNamespace = "mcp" | "cli";
+export type BrandNamespace = "mcp";
 
 /**
  * The mark for *id* in *namespace*, or `null` when there is none.
@@ -29,7 +25,7 @@ export function brandIconFor(
   namespace: BrandNamespace,
   id: string,
 ): BrandIcon | null {
-  const table = namespace === "mcp" ? MCP_ICON_SLUGS : CLI_ICON_SLUGS;
+  const table = { mcp: MCP_ICON_SLUGS }[namespace];
   for (const key of candidateKeys(id)) {
     const slug = table[key];
     if (slug) return BRAND_ICONS[slug] ?? null;
@@ -40,10 +36,8 @@ export function brandIconFor(
 /**
  * The keys to try for *id*, exact form first.
  *
- * Exact-first matters: several catalog ids genuinely end in `-cli`
- * (`1password-cli`, `android-cli`, `minimax-cli`), and a normaliser that always
- * stripped that suffix would look up `1password` and find nothing. The looser
- * forms exist only for a *renamed* install — the MCP store lets the installer
+ * Exact-first preserves catalog ids before trying aliases. The looser forms
+ * exist only for a *renamed* install — the MCP store lets the installer
  * choose a local name, and the common edits are case and separator changes.
  */
 function candidateKeys(id: string): string[] {

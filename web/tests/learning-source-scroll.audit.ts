@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { test, expect } from '@playwright/test'
 import { sourceModuleInventory } from './e2e/fixtures/modules'
 
@@ -20,9 +21,6 @@ test('source picker wheel scrolls its parent wizard', async ({ page }) => {
     }
     if (path.startsWith('/api/dashboard/learning-library/')) {
       return route.fulfill({ json: { items: [], unavailable_workspaces: [], can_create: true } })
-    }
-    if (path === '/api/partners' || path === '/api/partner-groups') {
-      return route.fulfill({ json: [] })
     }
     return route.fulfill({ status: 404, json: { detail: 'Unused audit endpoint' } })
   })

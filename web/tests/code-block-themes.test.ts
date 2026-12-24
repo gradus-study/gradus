@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
@@ -158,6 +159,7 @@ test("code-block-themes: registry matches the curated theme ID contract", () => 
     "vscDarkPlus",
     "xonokai",
     "zTouch",
+    "tokyo-night-storm",
   ];
 
   const actualIds = CODE_BLOCK_THEME_OPTIONS.map((opt) => opt.id).sort();
@@ -166,6 +168,26 @@ test("code-block-themes: registry matches the curated theme ID contract", () => 
     expectedIds.sort(),
     "Theme IDs should match expected list",
   );
+});
+
+test("code-block-themes: Tokyo Night Storm is a dark theme with the Enkia palette", () => {
+  const option = CODE_BLOCK_THEME_OPTIONS.find(
+    (opt) => opt.id === "tokyo-night-storm",
+  );
+  assert.ok(option, "tokyo-night-storm option should exist");
+  assert.equal(option.label, "Tokyo Night Storm");
+  // Dark-classified the way the other dark prism styles are: the style object
+  // carries its own dark editor surface, which the background helper reads.
+  assert.equal(
+    getCodeBlockThemeBackground(option.style),
+    "#24283b",
+  );
+  assert.equal(option.style['code[class*="language-"]'].color, "#a9b1d6");
+  assert.equal(option.style.keyword.color, "#bb9af7");
+  assert.equal(option.style.string.color, "#9ece6a");
+  assert.equal(option.style.function.color, "#7aa2f7");
+  assert.equal(option.style.comment.fontStyle, "italic");
+  assert.strictEqual(getCodeBlockTheme("tokyo-night-storm"), option.style);
 });
 
 test("app-shell-context: theme change subscription is registered exactly once", () => {

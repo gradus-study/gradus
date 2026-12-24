@@ -1,7 +1,9 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import Link from 'next/link'
+import { beginOpeningChatSession } from '@/lib/chat-opening'
 import {
   AlarmClock,
   ArrowUpRight,
@@ -203,6 +205,10 @@ export function TaskDetails({
               className="dt-cal-text-button mr-3"
               key={id}
               href={`/chat/${encodeURIComponent(id)}`}
+              onClick={event => {
+                if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return
+                beginOpeningChatSession(id)
+              }}
             >
               {t('Conversation {{number}}', { number: index + 1 })}
             </Link>
@@ -309,6 +315,10 @@ export function AutomationDetails({
           <Link
             href={`/chat/${encodeURIComponent(run.session_id)}`}
             prefetch={false}
+            onClick={event => {
+              if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return
+              beginOpeningChatSession(run.session_id ?? null)
+            }}
             className="dt-cal-text-button"
           >
             <MessageSquare aria-hidden size={13} />
@@ -343,7 +353,14 @@ export function FootprintDetails({ day, onClose }: { day: FootprintDay; onClose:
         <ul className="dt-cal-detail-links">
           {day.sessions.map(session => (
             <li key={session.id}>
-              <Link href={`/chat/${encodeURIComponent(session.id)}`} prefetch={false}>
+              <Link
+                href={`/chat/${encodeURIComponent(session.id)}`}
+                prefetch={false}
+                onClick={event => {
+                  if (event.metaKey || event.ctrlKey || event.shiftKey || event.button === 1) return
+                  beginOpeningChatSession(session.id)
+                }}
+              >
                 <MessageSquare aria-hidden size={14} strokeWidth={1.8} />
                 <span className="min-w-0 flex-1 truncate">
                   {session.title || t('Untitled conversation')}

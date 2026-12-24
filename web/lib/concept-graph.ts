@@ -1,4 +1,5 @@
-import type { ConceptGraph } from "@/lib/book-types";
+// Modified by the Gradus project, 2026.
+import type { ConceptGraph } from "@/features/notes/model/learning-blocks";
 
 function safeNodeId(nodeId: string, used: Set<string>): string {
   const cleaned =

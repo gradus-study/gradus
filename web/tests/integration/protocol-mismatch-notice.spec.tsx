@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -14,13 +15,13 @@ describe("protocol mismatch notice", () => {
     render(
       <ProtocolMismatchNotice
         clientVersion="2.0"
-        serverVersion="3.0"
+        serverVersion="6.0"
         onReload={onReload}
       />,
     );
 
     expect(screen.getByRole("alert")).toHaveTextContent("2.0");
-    expect(screen.getByRole("alert")).toHaveTextContent("3.0");
+    expect(screen.getByRole("alert")).toHaveTextContent("6.0");
     await user.click(screen.getByRole("button", { name: "Reload" }));
     expect(onReload).toHaveBeenCalledOnce();
   });

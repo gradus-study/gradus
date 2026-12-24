@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,38 +18,46 @@ export type ContextBudget = {
 };
 
 /**
- * Mid-tone hues only. The swatches and the stacked bar sit on --popover,
- * which flips between near-white and near-black, so anything very light or
- * very dark vanishes in one of the two themes. Red is deliberately absent:
- * a segment being large is information, not an error.
+ * Categorical series from the theme's --chart-1…16 tokens, one per segment
+ * key so no two rows share a hue. Each palette sets values that stay readable
+ * on its own --popover, --background and --card (near-white or near-black), so
+ * a swatch never vanishes when the theme flips. `capability` is the neutral
+ * remainder and uses --muted-foreground. Red is deliberately absent: a segment
+ * being large is information, not an error.
  */
 const SEGMENT_COLORS: Record<string, string> = {
-  messages: "#6366f1",
-  system_prompt: "#0ea5e9",
-  system_tools: "#14b8a6",
-  mcp_tools: "#10b981",
-  tool_manifest: "#84cc16",
-  extended_tools: "#f59e0b",
-  persona_style: "#f97316",
-  partner_turn_policy: "#d946ef",
-  memory: "#a855f7",
-  learning_journal: "#3b82f6",
-  knowledge_base_note: "#8b5cf6",
-  skills: "#06b6d4",
-  sources: "#0891b2",
-  notebooks: "#e879a3",
-  workspace: "#65a30d",
-  workspace_instructions: "#0d9488",
-  capability: "#64748b",
+  messages: "var(--chart-1)",
+  system_prompt: "var(--chart-2)",
+  system_tools: "var(--chart-3)",
+  mcp_tools: "var(--chart-4)",
+  tool_manifest: "var(--chart-5)",
+  extended_tools: "var(--chart-6)",
+  persona_style: "var(--chart-7)",
+  knowledge_base_note: "var(--chart-11)",
+  skills: "var(--chart-12)",
+  sources: "var(--chart-13)",
+  workspace: "var(--chart-15)",
+  workspace_instructions: "var(--chart-16)",
+  capability: "var(--muted-foreground)",
 };
 
 const FALLBACK_COLORS = [
-  "#6366f1",
-  "#0ea5e9",
-  "#14b8a6",
-  "#f59e0b",
-  "#a855f7",
-  "#64748b",
+  "var(--chart-1)",
+  "var(--chart-2)",
+  "var(--chart-3)",
+  "var(--chart-4)",
+  "var(--chart-5)",
+  "var(--chart-6)",
+  "var(--chart-7)",
+  "var(--chart-8)",
+  "var(--chart-9)",
+  "var(--chart-10)",
+  "var(--chart-11)",
+  "var(--chart-12)",
+  "var(--chart-13)",
+  "var(--chart-14)",
+  "var(--chart-15)",
+  "var(--chart-16)",
 ];
 
 function segmentColor(key: string): string {
@@ -152,7 +161,7 @@ function SegmentRow({
       <span className="shrink-0 text-[11.5px] tabular-nums text-[var(--muted-foreground)]">
         {formatTokens(tokens)}
       </span>
-      <span className="w-9 shrink-0 text-right text-[11px] tabular-nums text-[var(--muted-foreground)]/70">
+      <span className="w-9 shrink-0 text-right text-[11px] tabular-nums text-[var(--muted-foreground)]">
         {formatPercent(share)}
       </span>
     </div>
@@ -239,7 +248,7 @@ export default function ContextBudgetChip({
           open
             ? "bg-[var(--muted)] text-[var(--foreground)]"
             : nearFull
-              ? "text-amber-500 hover:bg-amber-500/10"
+              ? "text-warning hover:bg-warning/10"
               : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]/55 hover:text-[var(--foreground)]"
         }`}
       >
@@ -260,7 +269,7 @@ export default function ContextBudgetChip({
                 {t("contextBudget.title")}
               </span>
               {budget.model ? (
-                <span className="min-w-0 truncate text-[10.5px] text-[var(--muted-foreground)]/70">
+                <span className="min-w-0 truncate text-[10.5px] text-[var(--muted-foreground)]">
                   {budget.model}
                 </span>
               ) : null}
@@ -314,7 +323,7 @@ export default function ContextBudgetChip({
           </div>
 
           {hasNotes && (
-            <div className="space-y-1 border-t border-[var(--border)]/60 px-3 py-2 text-[10.5px] leading-[1.5] text-[var(--muted-foreground)]/80">
+            <div className="space-y-1 border-t border-[var(--border)]/60 px-3 py-2 text-[10.5px] leading-[1.5] text-[var(--muted-foreground)]">
               {estimatedWindow && (
                 <p>{t("contextBudget.note.estimatedWindow")}</p>
               )}

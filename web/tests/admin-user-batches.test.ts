@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -36,7 +37,8 @@ test("users page wires CSV import and multi-select deletion", () => {
   assert.match(usersPage, /type="checkbox"/);
   assert.match(usersPage, /disabled=\{isSelf\}/);
   assert.match(usersPage, /setShowBatchDeleteConfirm\(true\)/);
-  assert.match(usersPage, /colSpan=\{5\}/);
+  assert.match(usersPage, /toggleSelectedUsername/);
+  assert.match(usersPage, /deleteUsers\(selectedUsernames\)/);
 });
 
 test("batch import cannot provision administrators", () => {

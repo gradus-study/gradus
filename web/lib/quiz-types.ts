@@ -1,5 +1,6 @@
+// Modified by the Gradus project, 2026.
 /**
- * Shared types for Quiz Generation (deep_question capability).
+ * Shared types for persisted quiz cards and their review.
  */
 
 import { decodeEscapedUnicodeForDisplay } from "./markdown-display";
@@ -7,40 +8,6 @@ import {
   type NormalizedQuizQuestionType,
   normalizeQuizQuestionType,
 } from "./quiz-question-type";
-
-export type DeepQuestionMode = "custom" | "mimic";
-
-export interface DeepQuestionFormConfig {
-  mode: DeepQuestionMode;
-  topic: string;
-  num_questions: number;
-  difficulty: string;
-  /**
-   * Multi-select allowed-types whitelist. Empty list = "auto" (planner
-   * picks any type per question). When ≥1 type is selected, the planner
-   * is restricted to those types.
-   */
-  question_types: NormalizedQuizQuestionType[];
-  /**
-   * Per-type quantity targets (sums to num_questions when non-empty).
-   * Only populated when ≥2 types are selected and the user has tweaked
-   * the ratio bar; empty means "distribute evenly across allowed types".
-   */
-  per_type_counts: Partial<Record<NormalizedQuizQuestionType, number>>;
-  paper_path: string;
-  max_questions: number;
-}
-
-export const DEFAULT_QUIZ_CONFIG: DeepQuestionFormConfig = {
-  mode: "custom",
-  topic: "",
-  num_questions: 3,
-  difficulty: "auto",
-  question_types: [],
-  per_type_counts: {},
-  paper_path: "",
-  max_questions: 10,
-};
 
 export interface QuizQuestion {
   question_id: string;
@@ -185,7 +152,7 @@ export function extractQuizTurnId(
 
 /**
  * Extract QuizQuestion[] from the raw `result` event metadata returned by
- * the deep_question capability.
+ * the retired generation capability (legacy data compatibility).
  */
 export function extractQuizQuestions(
   resultMetadata: Record<string, unknown> | undefined,
@@ -246,11 +213,6 @@ export function buildQuizFollowupConfig(
   };
 }
 
-function titleCase(value: string): string {
-  if (!value) return "";
-  return value.charAt(0).toUpperCase() + value.slice(1);
-}
-
 export const QUIZ_TYPE_LABEL_KEYS: Record<NormalizedQuizQuestionType, string> =
   {
     choice: "Multiple Choice",
@@ -260,66 +222,3 @@ export const QUIZ_TYPE_LABEL_KEYS: Record<NormalizedQuizQuestionType, string> =
     written: "Essay",
     coding: "Coding",
   };
-
-/**
- * One-line summary of the quiz form, shown next to the collapsed `Settings`
- * chevron in the composer. Pass `translate` (`t` from `react-i18next`) so the
- * summary follows the active UI language.
- */
-export function summarizeQuizConfig(
-  cfg: DeepQuestionFormConfig,
-  translate?: (key: string) => string,
-): string {
-  const tr = translate ?? ((s: string) => s);
-  if (cfg.mode === "mimic") {
-    const target = cfg.paper_path.trim() || tr("no paper");
-    return [
-      tr("Mimic Paper"),
-      target,
-      `${tr("Max")} ${cfg.max_questions}`,
-    ].join(" · ");
-  }
-  const typeSummary =
-    cfg.question_types.length === 0
-      ? tr("Auto")
-      : cfg.question_types.length === 1
-        ? tr(QUIZ_TYPE_LABEL_KEYS[cfg.question_types[0]])
-        : `${cfg.question_types.length} ${tr("types")}`;
-  return [
-    tr("Custom"),
-    `${cfg.num_questions} ${tr("questions")}`,
-    tr(titleCase(cfg.difficulty || "auto")),
-    typeSummary,
-  ].join(" · ");
-}
-
-/**
- * Build the `config` payload to send over WebSocket for a quiz generation
- * request.
- */
-export function buildQuizWSConfig(
-  cfg: DeepQuestionFormConfig,
-): Record<string, unknown> {
-  if (cfg.mode === "mimic") {
-    return {
-      mode: "mimic",
-      paper_path: cfg.paper_path.trim(),
-      max_questions: cfg.max_questions,
-    };
-  }
-  // Only forward per-type counts when >=2 types are selected AND the user
-  // actually populated counts that sum to num_questions. Otherwise let
-  // the backend distribute freely across the allowed set.
-  const countsValid =
-    cfg.question_types.length >= 2 &&
-    Object.keys(cfg.per_type_counts).length > 0 &&
-    Object.values(cfg.per_type_counts).reduce((sum, v) => sum + (v || 0), 0) ===
-      cfg.num_questions;
-  return {
-    mode: "custom",
-    num_questions: cfg.num_questions,
-    difficulty: cfg.difficulty === "auto" ? "" : cfg.difficulty,
-    question_types: cfg.question_types,
-    per_type_counts: countsValid ? cfg.per_type_counts : {},
-  };
-}

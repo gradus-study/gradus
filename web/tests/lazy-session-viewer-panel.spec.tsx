@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, cleanup, render } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -23,6 +24,8 @@ vi.mock("next/dynamic", async () => {
       openFileTab: () => fixture.calls.push("file"),
       openWebTab: (url) => fixture.calls.push(url),
       openMarkdownNoteTab: () => fixture.calls.push("markdown"),
+      openComposeTab: () => fixture.calls.push("compose"),
+      closeComposeTab: () => fixture.calls.push("close-compose"),
       openQuizFollowupTab: () => fixture.calls.push("quiz"),
       openSideChatTab: () => fixture.calls.push("side-chat"),
       openSideChatThread: (thread) => fixture.calls.push(`thread:${thread.session_id}`),
@@ -32,6 +35,7 @@ vi.mock("next/dynamic", async () => {
         fixture.calls.push(`clear-source:${threadSessionId}:${String(sourceMessageId)}`),
       openGeogebraTab: () => fixture.calls.push("geogebra"),
       openSubagentTab: () => fixture.calls.push("subagent"),
+      openReaderTab: () => fixture.calls.push("reader"),
       focusActivityHome: () => fixture.calls.push("activity"),
     }));
     return null;
@@ -93,6 +97,29 @@ it("replays viewer actions in order when the chunk loads", () => {
   fixture.ready = true;
   view.rerender(<LazySessionViewerPanel {...props} ref={ref} />);
   expect(fixture.calls).toEqual(["https://example.com", "activity"]);
+});
+
+it("drops a Compose open queued before the panel closed", () => {
+  const ref = createRef<SessionViewerPanelHandle>();
+  const props = {
+    open: false,
+    sessionId: "session-a",
+    activity: {} as SessionViewerPanelProps["activity"],
+    onClose: () => {},
+    onAutoOpen: () => {},
+  };
+  const view = render(<LazySessionViewerPanel {...props} ref={ref} />);
+  expect(fixture.mounts).toBe(0);
+
+  act(() => {
+    ref.current?.openComposeTab();
+    ref.current?.closeComposeTab();
+  });
+  expect(fixture.calls).toEqual([]);
+
+  fixture.ready = true;
+  view.rerender(<LazySessionViewerPanel {...props} ref={ref} />);
+  expect(fixture.calls).toEqual(["close-compose"]);
 });
 
 it("drops queued actions from the previous session", () => {

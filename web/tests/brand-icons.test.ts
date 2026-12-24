@@ -1,10 +1,10 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
 import { brandIconFor, brandInitials } from "../lib/brand-icons";
 import { BRAND_ICONS } from "../lib/brand-icons.generated";
 import {
-  CLI_BRAND_SLUGS,
   MCP_BRAND_SLUGS,
   referencedSlugs,
 } from "../lib/brand-slugs";
@@ -37,12 +37,8 @@ test("every mark is a usable 24x24 path", () => {
   }
 });
 
-test("a known entry resolves in its own namespace only", () => {
-  // `exa` is a hosted search MCP *and* an installed CLI; they are different
-  // products, so one namespace's curation must not answer for the other.
+test("a known MCP entry resolves", () => {
   assert.ok(brandIconFor("mcp", "github"));
-  assert.equal(brandIconFor("cli", "github"), null);
-  assert.ok(brandIconFor("cli", "blender"));
   assert.equal(brandIconFor("mcp", "blender"), null);
 });
 
@@ -58,23 +54,21 @@ test("a renamed install still finds its mark", () => {
   // are case and separator changes.
   assert.ok(brandIconFor("mcp", "GitHub"));
   assert.ok(brandIconFor("mcp", "google_maps"));
-  assert.ok(brandIconFor("cli", "OBS_Studio"));
   assert.ok(
-    brandIconFor("cli", "blender-cli"),
+    brandIconFor("mcp", "github-cli"),
     "a -cli suffix is not part of the brand",
   );
 });
 
 test("resolution never throws on junk", () => {
   for (const value of ["", "   ", "../etc/passwd", "-", "___"]) {
-    assert.doesNotThrow(() => brandIconFor("cli", value));
+    assert.doesNotThrow(() => brandIconFor("mcp", value));
   }
 });
 
-test("the two namespaces stay in sync with what is generated", () => {
+test("the MCP catalog stays in sync with what is generated", () => {
   for (const [namespace, table] of [
     ["mcp", MCP_BRAND_SLUGS],
-    ["cli", CLI_BRAND_SLUGS],
   ] as const) {
     for (const id of Object.keys(table)) {
       assert.ok(

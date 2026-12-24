@@ -1,9 +1,10 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * CapabilityConfigCard — section card hosted at the bottom of the chat
  * Activity panel that holds the configuration form for the active
- * capability (Quiz / Animator / Visualize / Research).
+ * capability (Quiz / Research).
  *
  * The body (the actual form) is provided by the parent as children so this
  * card stays agnostic of which fields the capability collects. The card
@@ -17,20 +18,13 @@
 
 import { memo, type ReactNode } from "react";
 import {
-  BarChart3,
   Check,
-  Clapperboard,
   Microscope,
-  PenLine,
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-export type ConfigurableCapability =
-  | "deep_question"
-  | "math_animator"
-  | "visualize"
-  | "deep_research";
+export type ConfigurableCapability = "deep_research";
 
 interface CapabilityChrome {
   icon: LucideIcon;
@@ -38,9 +32,6 @@ interface CapabilityChrome {
 }
 
 const CAPABILITY_CHROME: Record<ConfigurableCapability, CapabilityChrome> = {
-  deep_question: { icon: PenLine, label: "Quiz settings" },
-  math_animator: { icon: Clapperboard, label: "Animator settings" },
-  visualize: { icon: BarChart3, label: "Visualize settings" },
   deep_research: { icon: Microscope, label: "Research settings" },
 };
 
@@ -97,7 +88,7 @@ function CapabilityConfigCardInner({
         </ul>
       ) : null}
       <footer className="flex items-center justify-between gap-2 border-t border-[var(--border)]/35 bg-[var(--background)]/40 px-3.5 py-2">
-        <span className="min-w-0 flex-1 truncate text-[10.5px] text-[var(--muted-foreground)]/75">
+        <span className="min-w-0 flex-1 truncate text-[10.5px] text-[var(--muted-foreground)]">
           {confirmed
             ? t("Edit any field to update settings.")
             : t("Confirm settings to enable sending.")}
@@ -108,8 +99,8 @@ function CapabilityConfigCardInner({
           disabled={confirmed || !canConfirm}
           className={`shrink-0 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-[background-color,box-shadow,opacity] disabled:cursor-not-allowed ${
             confirmed
-              ? "bg-transparent text-[var(--muted-foreground)]/45"
-              : "bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[0_2px_6px_color-mix(in_srgb,var(--primary)_28%,transparent)] hover:shadow-[0_4px_10px_color-mix(in_srgb,var(--primary)_40%,transparent)] disabled:bg-[var(--muted-foreground)]/15 disabled:text-[var(--muted-foreground)]/40 disabled:shadow-none"
+              ? "bg-transparent text-[var(--muted-foreground)]"
+              : "bg-[var(--primary)] text-[var(--primary-foreground)] shadow-[0_2px_6px_color-mix(in_srgb,var(--primary)_28%,transparent)] hover:shadow-[0_4px_10px_color-mix(in_srgb,var(--primary)_40%,transparent)] disabled:bg-[var(--muted-foreground)]/15 disabled:text-[var(--muted-foreground)] disabled:shadow-none"
           }`}
         >
           {confirmed ? t("Confirmed") : t("Confirm")}

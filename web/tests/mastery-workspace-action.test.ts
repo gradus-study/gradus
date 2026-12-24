@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,26 +12,36 @@ import {
   mergeCapabilityPresentations,
 } from "../features/capabilities/presentation";
 
+// Presentation labels are i18n keys (the English source copy). Read the
+// catalog to pin what the user actually sees.
+const en = JSON.parse(
+  fs.readFileSync(path.resolve(process.cwd(), "locales/en/app.json"), "utf8"),
+) as Record<string, string>;
+
 const capability = (value: string) =>
   CHAT_CAPABILITIES.find((entry) => entry.value === value);
 
-test("the study screen runs the tutor loop, not chat", () => {
+test("the study screen runs tm_mastery while retaining the legacy entry", () => {
   // The screen used to open on "Chat", which reached the tutor anyway through
   // the workspace flag. The visible label named the wrong loop, and picking
-  // "Mastery Path" from the same menu was a second route to one place.
-  assert.equal(MASTERY_CAPABILITY_VALUE, "mastery_path");
+  // "Course" from the same menu was a second route to one place.
+  assert.equal(MASTERY_CAPABILITY_VALUE, "tm_mastery");
   assert.ok(capability(MASTERY_CAPABILITY_VALUE));
+  assert.ok(capability("mastery_path"));
+  assert.equal(en[capability("mastery_path")!.label], "Course");
 });
 
 test("entering a course does not take a tool away from the learner", () => {
   const chat = capability("");
-  const mastery = capability(MASTERY_CAPABILITY_VALUE);
-
-  assert.ok(chat && mastery);
-  assert.deepEqual(
-    [...mastery.allowedTools].sort(),
-    [...chat.allowedTools].sort(),
-  );
+  assert.ok(chat);
+  for (const value of [MASTERY_CAPABILITY_VALUE, "mastery_path"]) {
+    const mastery = capability(value);
+    assert.ok(mastery);
+    assert.deepEqual(
+      [...mastery.allowedTools].sort(),
+      [...chat.allowedTools].sort(),
+    );
+  }
 });
 
 test("the tutor loop is reached by being in the workspace, never picked from a menu", () => {
@@ -40,7 +51,11 @@ test("the tutor loop is reached by being in the workspace, never picked from a m
   for (const list of [VISIBLE_CHAT_CAPABILITIES, WORKSPACE_CHAT_CAPABILITIES]) {
     assert.ok(
       !list.some((entry) => entry.value === MASTERY_CAPABILITY_VALUE),
-      "mastery_path must not appear in an action menu",
+      "tm_mastery must not appear in an action menu",
+    );
+    assert.ok(
+      !list.some((entry) => entry.value === "mastery_path"),
+      "legacy mastery_path must not appear in an action menu",
     );
   }
 });
@@ -64,26 +79,27 @@ test("the catalog still resolves the tutor loop when the backend offers it", () 
   assert.ok(resolved.allowedTools.length > 2);
 });
 
-test("the mastery composer pins its action and renders no action menu", () => {
-  const source = fs.readFileSync(
-    path.join(process.cwd(), "components/space/learning/MasteryComposer.tsx"),
+test("learning mode pins its action and renders no action menu", () => {
+  // Learning mode is the chat page's; its composer is the chat composer.
+  const page = fs.readFileSync(
+    path.join(process.cwd(), "features/chat/components/ChatWorkspace.tsx"),
     "utf8",
   );
-
-  assert.match(source, /pinnedCapability: MASTERY_CAPABILITY_VALUE/);
-  assert.match(source, /showCapabilityChip=\{false\}/);
-  // The pin has to also be on the session configuration, or every
-  // configuration pass would reset the capability to chat.
-  const sessionHook = fs.readFileSync(
-    path.join(process.cwd(), "hooks/useMasteryStudySession.ts"),
+  assert.match(page, /showCapabilityChip=\{!isLearning\}/);
+  assert.match(page, /capabilities=\{isLearning \? NO_CAPABILITIES : visibleCapabilities\}/);
+  // The pin follows the mode (mastery_path for outline, tm_mastery for study
+  // and review) and it is asserted on the conversation, so nothing resets it to chat.
+  const learning = fs.readFileSync(
+    path.join(process.cwd(), "features/chat/learning/useLearningMode.ts"),
     "utf8",
   );
-  assert.match(sessionHook, /capability: MASTERY_CAPABILITY_VALUE/);
+  assert.match(learning, /const wantedCapability = masteryCapabilityForMode\(sessionMode\)/);
+  assert.match(learning, /capability: masteryCapabilityForMode\(mode\)/);
 });
 
-test("the mastery composer reuses Chat's skill and MCP pickers", () => {
+test("learning mode reuses Chat's skill and MCP pickers", () => {
   const source = fs.readFileSync(
-    path.join(process.cwd(), "components/space/learning/MasteryComposer.tsx"),
+    path.join(process.cwd(), "features/chat/components/ChatWorkspace.tsx"),
     "utf8",
   );
   assert.match(source, /useComposerResources/);

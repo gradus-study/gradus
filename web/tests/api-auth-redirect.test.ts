@@ -1,12 +1,8 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
-// Auth state is resolved at runtime, not from a build-time env var: apiFetch's
-// 401 → /login redirect is gated by a flag set via setRuntimeAuthEnabled (which
-// web/lib/auth.ts → fetchAuthStatus calls once the backend reports the real
-// state). The frontend uses relative paths; URL forwarding happens in proxy.ts
-// at request time, reading DEEPTUTOR_API_BASE_URL set by the launcher / Docker
-// entrypoint from data/user/settings.
+// Every unauthorized response redirects unless the caller handles it inline.
 
 let apiModulePromise: Promise<typeof import("../lib/api")> | null = null;
 
@@ -64,9 +60,8 @@ function tick(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-test("apiFetch redirects to /login on 401 when auth is enabled and no opt-out", async () => {
-  const { apiFetch, setRuntimeAuthEnabled } = await loadApiModule();
-  setRuntimeAuthEnabled(true);
+test("apiFetch redirects to /login on 401 before auth status is loaded", async () => {
+  const { apiFetch } = await loadApiModule();
   const win = installWindow("/notebooks/notes-1", "?record=record-2", "#notes");
   const restore = stubFetch(jsonResponse(401, { detail: "unauthorized" }));
   try {
@@ -83,35 +78,28 @@ test("apiFetch redirects to /login on 401 when auth is enabled and no opt-out", 
   }
 });
 
-test("apiFetch does NOT redirect on 401 when auth is disabled (default)", async () => {
-  // Regression guard: in the default auth-disabled deployment the runtime flag
-  // is never turned on, so a stray 401 must NOT bounce the user to /login.
-  const { apiFetch, setRuntimeAuthEnabled } = await loadApiModule();
-  setRuntimeAuthEnabled(false);
+test("apiFetch redirects subsequent unauthorized requests too", async () => {
+  const { apiFetch } = await loadApiModule();
   const win = installWindow("/dashboard");
   const restore = stubFetch(jsonResponse(401, { detail: "unauthorized" }));
   try {
-    const res = await apiFetch("http://localhost:8001/api/knowledge-bases");
-    assert.equal(res.status, 401);
-    assert.equal(win.redirectedTo(), null);
+    void apiFetch("http://localhost:8001/api/knowledge-bases");
+    await tick();
+    assert.equal(win.redirectedTo(), "/login?next=%2Fdashboard");
   } finally {
     restore();
     clearWindow();
-    setRuntimeAuthEnabled(true);
   }
 });
 
 test("apiFetch does NOT redirect on 401 when skipAuthRedirect is set", async () => {
-  // Regression guard: the login endpoint returns 401 for wrong credentials, and
-  // that must reach the caller as an inline error instead of reloading the page.
   const { apiFetch } = await loadApiModule();
   const win = installWindow("/login");
   const restore = stubFetch(
     jsonResponse(401, { detail: "Incorrect username or password" }),
   );
   try {
-    const res = await apiFetch("http://localhost:8001/api/auth/login", {
-      method: "POST",
+    const res = await apiFetch("http://localhost:8001/api/auth/status", {
       skipAuthRedirect: true,
     });
     assert.equal(res.status, 401);

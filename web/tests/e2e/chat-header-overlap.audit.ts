@@ -1,5 +1,7 @@
+// Modified by the Gradus project, 2026.
 import { sourceModuleInventory } from './fixtures/modules'
 import { expect, test, type Page } from '@playwright/test'
+import { UI_LAYOUT_STORAGE_KEY } from '../../lib/ui-layout'
 
 const SESSION_ID = 'chat-header-overlap'
 const THAI_TITLE = 'ทดสอบการแสดงผลภาษาไทย'
@@ -37,14 +39,11 @@ function session(title: string) {
 
 async function mockChat(page: Page, title: string) {
   const writes: { path: string; method: string; body: unknown }[] = []
-  await page.addInitScript(() => {
+  await page.addInitScript(layoutKey => {
     localStorage.setItem('deeptutor-theme', 'light')
     localStorage.setItem('deeptutor-language', 'en')
-    localStorage.setItem(
-      'deeptutor.ui-layout',
-      sessionStorage.getItem('chat-header-audit-layout') ?? 'modern'
-    )
-  })
+    localStorage.setItem(layoutKey, sessionStorage.getItem('chat-header-audit-layout') ?? 'tm')
+  }, UI_LAYOUT_STORAGE_KEY)
   await page.route('**/api/**', async route => {
     const request = route.request()
     const path = new URL(request.url()).pathname
@@ -60,8 +59,7 @@ async function mockChat(page: Page, title: string) {
       return json({
         chat: {
           hidden_modes: [],
-          controls: { skills: true, mcp: true, partners: true, preferences: true, voice: true },
-          starters: {},
+          controls: { skills: true, mcp: true, preferences: true, voice: true },
         },
         learning: { hidden_features: [] },
       })
@@ -103,7 +101,6 @@ async function mockChat(page: Page, title: string) {
     if (path.includes('knowledge')) return json({ knowledge_bases: [] })
     if (path.includes('folders')) return json({ folders: [] })
     if (path.includes('tags')) return json({ tags: [] })
-    if (path.includes('partners') || path.includes('partner-groups')) return json([])
     if (path.includes('activities')) return json({ activities: [] })
     if (path.includes('learning-index')) return json({ sources: {}, failed: [] })
     if (path.includes('health')) return json({ status: 'ok' })
@@ -152,23 +149,37 @@ test.describe('chat title header overlap', () => {
     })
   }
 
-  test('keeps the title bounded at mobile widths and in the Classic layout', async ({ page }) => {
+  test('keeps the title bounded at mobile widths in every layout', async ({ page }) => {
     const writes = await mockChat(page, THAI_TITLE)
     await page.setViewportSize({ width: 320, height: 800 })
     await page.goto(`/chat/${SESSION_ID}`, { waitUntil: 'domcontentloaded' })
-    for (const width of [320, 360, 390, 1440]) {
-      await page.setViewportSize({ width, height: 800 })
-      await expectTitleBeforeActions(page)
-      await page.screenshot({
-        path: test.info().outputPath(`${EVIDENCE_PHASE}-modern-${width}.png`),
-        fullPage: true,
-      })
+    // Gradus (`tm`, the default) first, then modern, then classic.
+    for (const layout of ['tm', 'modern']) {
+      if (layout !== 'tm') {
+        await page.evaluate(
+          ({ layout, layoutKey }) => {
+            sessionStorage.setItem('chat-header-audit-layout', layout)
+            localStorage.setItem(layoutKey, layout)
+          },
+          { layout, layoutKey: UI_LAYOUT_STORAGE_KEY }
+        )
+        await page.setViewportSize({ width: 320, height: 800 })
+        await page.reload({ waitUntil: 'domcontentloaded' })
+      }
+      for (const width of [320, 360, 390, 1440]) {
+        await page.setViewportSize({ width, height: 800 })
+        await expectTitleBeforeActions(page)
+        await page.screenshot({
+          path: test.info().outputPath(`${EVIDENCE_PHASE}-${layout}-${width}.png`),
+          fullPage: true,
+        })
+      }
     }
-    await page.evaluate(() => {
+    await page.evaluate(layoutKey => {
       sessionStorage.setItem('chat-header-audit-layout', 'classic')
-      localStorage.setItem('deeptutor.ui-layout', 'classic')
+      localStorage.setItem(layoutKey, 'classic')
       document.documentElement.setAttribute('data-ui-layout', 'classic')
-    })
+    }, UI_LAYOUT_STORAGE_KEY)
     await page.reload({ waitUntil: 'domcontentloaded' })
     await page.setViewportSize({ width: 320, height: 800 })
     await expectTitleBeforeActions(page)

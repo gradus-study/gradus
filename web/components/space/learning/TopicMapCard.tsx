@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { masteryTopicRoute } from '@/lib/learning-routes'
 
@@ -27,7 +28,7 @@ export function TopicMapCard({ topic }: { topic: MasteryTopic }) {
         mastered,
         total,
       })}
-      className="mastery-map-card group block overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+      className="mastery-map-card group block overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--card)] focus:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     >
       <div className="flex items-center gap-3 p-4">
         <LearningCardContent
@@ -44,6 +45,9 @@ export function TopicMapCard({ topic }: { topic: MasteryTopic }) {
           {mastered}/{total} {t('knowledge points')}
         </span>
         <span>{t('{{count}} sessions', { count: topic.session_count })}</span>
+        {topic.replan_required && (
+          <span className="font-medium text-[var(--warning)]">{t('This path needs re-planning')}</span>
+        )}
       </div>
     </Link>
   )

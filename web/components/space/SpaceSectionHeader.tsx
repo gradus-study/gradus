@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { type ReactNode } from "react";
 import { usePathname } from "next/navigation";
@@ -8,7 +9,7 @@ import { ALL_ITEMS } from "@/components/space/dashboard-groups";
 
 interface SpaceSectionHeaderProps {
   title: string;
-  description: string;
+  description?: string;
   action?: ReactNode;
   meta?: ReactNode;
   level?: 1 | 2;

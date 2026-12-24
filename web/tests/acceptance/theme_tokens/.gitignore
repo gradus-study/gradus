@@ -1,0 +1,4 @@
+# Visual baselines are captured locally before a theme change and are not committed.
+__baseline__/
+# Runner and dev-server scratch (TMPDIR, test-results).
+.work/

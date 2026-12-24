@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { CheckCircle2, FileWarning, Loader2 } from "lucide-react";
@@ -58,7 +59,7 @@ export function CoverageNotice({
                 className="truncate text-[11.5px] text-[var(--muted-foreground)]"
               >
                 {gap.document}
-                <span className="text-[color-mix(in_srgb,var(--muted-foreground)_70%,transparent)]">
+                <span className="text-[var(--muted-foreground)]">
                   {` · ${gap.label}`}
                 </span>
               </li>
@@ -73,7 +74,7 @@ export function CoverageNotice({
             type="button"
             onClick={() => onCover(missing.map((gap) => gap.document))}
             disabled={busy}
-            className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[var(--primary)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90 disabled:opacity-50"
+            className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[var(--primary)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--primary-hover)] disabled:opacity-50"
           >
             {busy && <Loader2 className="h-3 w-3 animate-spin" />}
             {t("Regenerate covering these too")}

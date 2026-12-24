@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -27,7 +28,6 @@ test("question cards distinguish partial and ungraded results", () => {
   assert.match(card, /result === "incorrect"\s*\? "wrong"/);
   assert.match(card, /ASSESSMENT_TYPE_LABELS/);
   assert.match(card, /Focus Check/);
-  assert.match(card, /source === "immersive_reading"/);
   assert.match(english, /"Partially Correct": "Partially Correct"/);
   assert.match(chinese, /"Partially Correct": "部分正确"/);
   assert.match(english, /"Not Graded": "Not Graded"/);

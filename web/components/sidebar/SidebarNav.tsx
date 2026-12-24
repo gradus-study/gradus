@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { browserStorage } from "@/shared/storage";
 
@@ -43,10 +44,8 @@ import {
   DEFAULT_COLLAPSED_NAV,
   PRIMARY_NAV_HREFS,
   isNavActive,
-  navVisibleUnderPolicy,
 } from "@/components/sidebar/nav-entries";
 import { useModules, moduleRouteAvailable } from "@/hooks/useModules";
-import { useAuthStatus } from "@/hooks/useAuthStatus";
 import { Tooltip } from "@/shared/ui/Tooltip";
 import { useDragSort, type DragSort } from "@/hooks/useDragSort";
 import { placeMenu, type FloatingMenuPosition } from "@/lib/floating-menu";
@@ -112,15 +111,13 @@ export function SidebarNav({
     setMoreExpanded(browserStorage.readRaw("local", MORE_EXPANDED_KEY) === "1");
   }, []);
 
-  const { learningPolicy } = useAuthStatus();
   const { modules } = useModules();
   const moduleHrefs = useMemo(
     () =>
       MODULE_NAV_HREFS.filter((href) =>
-        modules !== null && moduleRouteAvailable(href, modules) &&
-        navVisibleUnderPolicy(href, learningPolicy?.allowedSurfaces ?? null),
+        modules !== null && moduleRouteAvailable(href, modules),
       ),
-    [learningPolicy, modules],
+    [modules],
   );
   const resolved = useMemo(
     () => resolveNavLayout(moduleHrefs, layout, DEFAULT_COLLAPSED_NAV),
@@ -266,7 +263,7 @@ export function SidebarNav({
                     <span
                       key={href}
                       aria-disabled
-                      className="flex cursor-not-allowed items-center gap-2 rounded-lg px-2 py-1.5 text-muted-foreground/45"
+                      className="flex cursor-not-allowed items-center gap-2 rounded-lg px-2 py-1.5 text-muted-foreground"
                     >
                       <Icon size={14} strokeWidth={1.6} />
                       <span className="min-w-0 flex-1 truncate">
@@ -364,7 +361,7 @@ export function SidebarNav({
             <div
               aria-label={`${label} — ${lockedTooltip}`}
               aria-disabled
-              className={`${rowClass} cursor-not-allowed text-muted-foreground/40`}
+              className={`${rowClass} cursor-not-allowed text-muted-foreground`}
             >
               {body}
             </div>
@@ -540,15 +537,8 @@ export function SidebarHome({
   const { t } = useTranslation();
   const pathname = usePathname();
   const { has } = useCapabilityAccess();
-  const { learningPolicy } = useAuthStatus();
   const { modules } = useModules();
   const entry = NAV_BY_HREF.get("/chat")!;
-  if (
-    learningPolicy &&
-    !navVisibleUnderPolicy("/chat", learningPolicy.allowedSurfaces)
-  ) {
-    return null;
-  }
   const active = isNavActive(pathname, entry.href);
   const locked = entry.requires ? !has(entry.requires) : false;
   const lockedTooltip = t("Locked — contact your administrator to get access.");
@@ -585,7 +575,7 @@ export function SidebarHome({
           <div
             aria-disabled
             aria-label={`${t(entry.label)} — ${lockedTooltip}`}
-            className={`${className} cursor-not-allowed text-muted-foreground/40`}
+            className={`${className} cursor-not-allowed text-muted-foreground`}
           >
             {content}
             <Lock size={13} className="ml-auto" />
@@ -639,13 +629,13 @@ function RailRow({
         <div
           aria-label={`${label} — ${lockedTooltip}`}
           aria-disabled
-          className="relative flex h-9 w-9 cursor-not-allowed items-center justify-center rounded-xl text-muted-foreground/40"
+          className="relative flex h-9 w-9 cursor-not-allowed items-center justify-center rounded-xl text-muted-foreground"
         >
           <Icon size={18} strokeWidth={1.6} />
           <Lock
             size={10}
             strokeWidth={2}
-            className="absolute bottom-1 right-1 text-muted-foreground/70"
+            className="absolute bottom-1 right-1 text-muted-foreground"
           />
         </div>
       </Tooltip>

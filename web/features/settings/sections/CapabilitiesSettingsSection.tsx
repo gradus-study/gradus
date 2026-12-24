@@ -1,17 +1,21 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { useSerializedObjectCommit } from "@/hooks/useSerializedObjectCommit";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { EXTENSION_ENDPOINTS } from "@/lib/settings-extensions";
 import {
-  SettingRow,
+  ImmediateToggleSettingRow,
+  InlineNumberSettingRow,
+} from "@/components/settings/InlineSettingField";
+import {
   SettingSection,
   SettingsPageHeader,
 } from "@/components/settings/shared";
-import { useSettings } from "@/features/settings/store/SettingsStore";
 
 // ── Shape mirrors deeptutor/services/config/capabilities_settings.py ──────
 
@@ -38,30 +42,10 @@ interface ResearchExtras {
   };
 }
 
-interface QuestionExtras {
-  exploring: {
-    max_iterations: number;
-    tool_summarizer: {
-      enabled: boolean;
-      max_tokens: number;
-    };
-  };
-}
-
-interface SolveExtras {
-  max_rounds: number;
-  max_replans: number;
-}
-
 interface CapabilitiesSettingsDTO {
   chat: ChatBlock;
-  solve: SimpleLLMBlock & SolveExtras;
+  solve: SimpleLLMBlock;
   research: SimpleLLMBlock & ResearchExtras;
-  question: SimpleLLMBlock & QuestionExtras;
-  co_writer: SimpleLLMBlock;
-  vision_solver: SimpleLLMBlock;
-  math_animator: SimpleLLMBlock;
-  visualize: SimpleLLMBlock;
 }
 
 function isValidCapabilitiesDTO(
@@ -77,24 +61,20 @@ function isValidCapabilitiesDTO(
     typeof chat.max_rounds === "number" &&
     !!chat.stage_budgets &&
     !!solve &&
-    typeof solve.max_rounds === "number" &&
-    typeof solve.max_replans === "number" &&
-    !!v.research &&
-    !!v.question &&
-    !!v.visualize
+    typeof solve.temperature === "number" &&
+    typeof solve.max_tokens === "number" &&
+    !!v.research
   );
 }
 
 export default function CapabilitiesSettingsPage() {
   const { t } = useTranslation();
-  const { registerExtension, pendingExtensionPayload, draftRevision } =
-    useSettings();
   const [settings, setSettings] = useState<CapabilitiesSettingsDTO | null>(
     null,
   );
-  const [serverSnapshot, setServerSnapshot] =
-    useState<CapabilitiesSettingsDTO | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const { setServerValue, commitWithLatest } =
+    useSerializedObjectCommit<CapabilitiesSettingsDTO>();
 
   const load = useCallback(async () => {
     try {
@@ -117,11 +97,8 @@ export default function CapabilitiesSettingsPage() {
         );
         return;
       }
-      const pending = pendingExtensionPayload("capabilities") as
-        | CapabilitiesSettingsDTO
-        | undefined;
-      setSettings(pending ?? data);
-      setServerSnapshot(data);
+      setServerValue(data);
+      setSettings(data);
       setLoadError(null);
     } catch (err) {
       setLoadError(
@@ -130,139 +107,91 @@ export default function CapabilitiesSettingsPage() {
           : t("Failed to load capability settings."),
       );
     }
-  }, [pendingExtensionPayload, t]);
+  }, [setServerValue, t]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void load();
     }, 0);
     return () => window.clearTimeout(timer);
-    // Re-read when a draft is discarded so the page drops its stale copy.
-  }, [draftRevision, load]);
+  }, [load]);
 
-  const dirty =
-    !!settings &&
-    !!serverSnapshot &&
-    JSON.stringify(settings) !== JSON.stringify(serverSnapshot);
+  const commitSettings = useCallback(
+    async (
+      updater: (current: CapabilitiesSettingsDTO) => CapabilitiesSettingsDTO,
+    ) => {
+      await commitWithLatest(async (current) => {
+        const next = updater(current);
+        const res = await apiFetch(apiUrl(EXTENSION_ENDPOINTS.capabilities), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(next),
+        });
+        if (!res.ok) {
+          throw new Error(
+            t("Failed to save capability settings (HTTP {{status}})", {
+              status: res.status,
+            }),
+          );
+        }
+        const data: unknown = await res.json();
+        if (!isValidCapabilitiesDTO(data)) {
+          throw new Error(
+            t("Backend returned an unexpected payload after save."),
+          );
+        }
+        setSettings(data);
+        return { saved: data };
+      });
+    },
+    [commitWithLatest, t],
+  );
 
-  const settingsRef = useRef(settings);
-  useEffect(() => {
-    settingsRef.current = settings;
-  }, [settings]);
-  const save = useCallback(async () => {
-    const current = settingsRef.current;
-    if (!current) return;
-    const res = await apiFetch(apiUrl(EXTENSION_ENDPOINTS.capabilities), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(current),
-    });
-    if (!res.ok) {
-      throw new Error(
-        t("Failed to save capability settings (HTTP {{status}})", {
-          status: res.status,
-        }),
-      );
-    }
-    const data: unknown = await res.json();
-    if (!isValidCapabilitiesDTO(data)) {
-      throw new Error(t("Backend returned an unexpected payload after save."));
-    }
-    setSettings(data);
-    setServerSnapshot(data);
-  }, [t]);
-
-  useEffect(() => {
-    registerExtension("capabilities", { dirty, save, payload: settings });
-    return () => registerExtension("capabilities", null);
-  }, [dirty, save, settings, registerExtension]);
-
-  function patchChat<K extends keyof ChatBlock>(key: K, value: ChatBlock[K]) {
-    if (!settings) return;
-    setSettings({ ...settings, chat: { ...settings.chat, [key]: value } });
+  function commitChat<K extends keyof ChatBlock>(key: K, value: ChatBlock[K]) {
+    return commitSettings((current) => ({
+      ...current,
+      chat: { ...current.chat, [key]: value },
+    }));
   }
 
-  function patchStageBudget(
+  function commitStageBudget(
     stage: keyof ChatBlock["stage_budgets"],
     value: number,
   ) {
-    if (!settings) return;
-    setSettings({
-      ...settings,
+    return commitSettings((current) => ({
+      ...current,
       chat: {
-        ...settings.chat,
-        stage_budgets: { ...settings.chat.stage_budgets, [stage]: value },
+        ...current.chat,
+        stage_budgets: { ...current.chat.stage_budgets, [stage]: value },
       },
-    });
+    }));
   }
 
-  function patchSimple(
-    cap:
-      | "solve"
-      | "co_writer"
-      | "vision_solver"
-      | "math_animator"
-      | "visualize",
+  function commitSimple(
+    cap: "solve",
     value: Partial<SimpleLLMBlock>,
   ) {
-    if (!settings) return;
-    setSettings({ ...settings, [cap]: { ...settings[cap], ...value } });
+    return commitSettings((current) => ({
+      ...current,
+      [cap]: { ...current[cap], ...value },
+    }));
   }
 
-  function patchSolveExtras(value: Partial<SolveExtras>) {
-    if (!settings) return;
-    setSettings({ ...settings, solve: { ...settings.solve, ...value } });
+  function commitResearch(value: Partial<SimpleLLMBlock>) {
+    return commitSettings((current) => ({
+      ...current,
+      research: { ...current.research, ...value },
+    }));
   }
 
-  function patchResearch(value: Partial<SimpleLLMBlock>) {
-    if (!settings) return;
-    setSettings({ ...settings, research: { ...settings.research, ...value } });
-  }
-
-  function patchResearching(value: Partial<ResearchExtras["researching"]>) {
-    if (!settings) return;
-    setSettings({
-      ...settings,
+  function commitResearching(value: Partial<ResearchExtras["researching"]>) {
+    return commitSettings((current) => ({
+      ...current,
       research: {
-        ...settings.research,
-        researching: { ...settings.research.researching, ...value },
+        ...current.research,
+        researching: { ...current.research.researching, ...value },
       },
-    });
-  }
-
-  function patchQuestion(value: Partial<SimpleLLMBlock>) {
-    if (!settings) return;
-    setSettings({ ...settings, question: { ...settings.question, ...value } });
-  }
-
-  function patchExploring(value: Partial<QuestionExtras["exploring"]>) {
-    if (!settings) return;
-    setSettings({
-      ...settings,
-      question: {
-        ...settings.question,
-        exploring: { ...settings.question.exploring, ...value },
-      },
-    });
-  }
-
-  function patchExploringSummarizer(
-    value: Partial<QuestionExtras["exploring"]["tool_summarizer"]>,
-  ) {
-    if (!settings) return;
-    setSettings({
-      ...settings,
-      question: {
-        ...settings.question,
-        exploring: {
-          ...settings.question.exploring,
-          tool_summarizer: {
-            ...settings.question.exploring.tool_summarizer,
-            ...value,
-          },
-        },
-      },
-    });
+    }));
   }
 
   if (loadError) {
@@ -306,131 +235,61 @@ export default function CapabilitiesSettingsPage() {
           "Exploring agent loop followed by a respond stage. Stage budgets cap max_tokens per LLM round.",
         )}
       >
-        <NumberRow
+        <InlineNumberSettingRow
           label={t("Temperature")}
           help={t("Sampling temperature shared across every chat stage.")}
           value={settings.chat.temperature}
-          onChange={(n) => patchChat("temperature", n)}
+          onCommit={(n) => commitChat("temperature", n)}
           min={0}
           max={2}
           step={0.05}
           isFloat
         />
-        <NumberRow
+        <InlineNumberSettingRow
           label={t("Max rounds")}
           help={t(
             "Hard cap on exploring-loop LLM rounds per turn. A round without tool calls ends the loop early.",
           )}
           value={settings.chat.max_rounds}
-          onChange={(n) => patchChat("max_rounds", n)}
+          onCommit={(n) => commitChat("max_rounds", n)}
           min={1}
           max={50}
         />
-        <NumberRow
+        <InlineNumberSettingRow
           label={t("Exploring (max tokens)")}
           help={t("Budget per exploring-loop round (notes + tool calls).")}
           value={settings.chat.stage_budgets.exploring}
-          onChange={(n) => patchStageBudget("exploring", n)}
+          onCommit={(n) => commitStageBudget("exploring", n)}
           min={256}
           max={200000}
           step={100}
         />
-        <NumberRow
+        <InlineNumberSettingRow
           label={t("Responding (max tokens)")}
           help={t("Budget for the final user-facing response.")}
           value={settings.chat.stage_budgets.responding}
-          onChange={(n) => patchStageBudget("responding", n)}
+          onCommit={(n) => commitStageBudget("responding", n)}
           min={256}
           max={200000}
           step={100}
         />
       </SettingSection>
 
-      <SettingSection
-        title={t("Solve")}
-        description={t(
-          "Deep solve runs as one agent loop with a plan / finish-step / replan spine.",
-        )}
-      >
-        <NumberRow
+      <SettingSection title={t("Reason")}>
+        <InlineNumberSettingRow
           label={t("Temperature")}
           value={settings.solve.temperature}
-          onChange={(n) => patchSimple("solve", { temperature: n })}
+          onCommit={(n) => commitSimple("solve", { temperature: n })}
           min={0}
           max={2}
           step={0.05}
           isFloat
         />
-        <NumberRow
+        <InlineNumberSettingRow
           label={t("Max tokens")}
           value={settings.solve.max_tokens}
-          onChange={(n) => patchSimple("solve", { max_tokens: n })}
+          onCommit={(n) => commitSimple("solve", { max_tokens: n })}
           min={256}
-          max={200000}
-          step={100}
-        />
-        <NumberRow
-          label={t("Max rounds")}
-          help={t(
-            "Total LLM-round budget for one solve turn (plan, tool calls and finishing all count).",
-          )}
-          value={settings.solve.max_rounds}
-          onChange={(n) => patchSolveExtras({ max_rounds: n })}
-          min={1}
-          max={50}
-        />
-        <NumberRow
-          label={t("Max replans")}
-          help={t(
-            "How many times the planner may revise the plan within one turn.",
-          )}
-          value={settings.solve.max_replans}
-          onChange={(n) => patchSolveExtras({ max_replans: n })}
-          min={0}
-          max={10}
-        />
-      </SettingSection>
-
-      <SettingSection
-        title={t("Question")}
-        description={t("Deep question (quiz) generation pipeline.")}
-      >
-        <NumberRow
-          label={t("Temperature")}
-          value={settings.question.temperature}
-          onChange={(n) => patchQuestion({ temperature: n })}
-          min={0}
-          max={2}
-          step={0.05}
-          isFloat
-        />
-        <NumberRow
-          label={t("Max tokens")}
-          value={settings.question.max_tokens}
-          onChange={(n) => patchQuestion({ max_tokens: n })}
-          min={256}
-          max={200000}
-          step={100}
-        />
-        <NumberRow
-          label={t("Explore max iterations")}
-          help={t("Cap on the explore loop before planning.")}
-          value={settings.question.exploring.max_iterations}
-          onChange={(n) => patchExploring({ max_iterations: n })}
-          min={1}
-          max={50}
-        />
-        <ToggleRow
-          label={t("Tool summarizer enabled")}
-          help={t("Summarize long tool outputs to keep the prompt budget low.")}
-          value={settings.question.exploring.tool_summarizer.enabled}
-          onChange={(v) => patchExploringSummarizer({ enabled: v })}
-        />
-        <NumberRow
-          label={t("Tool summarizer (max tokens)")}
-          value={settings.question.exploring.tool_summarizer.max_tokens}
-          onChange={(n) => patchExploringSummarizer({ max_tokens: n })}
-          min={128}
           max={200000}
           step={100}
         />
@@ -442,201 +301,48 @@ export default function CapabilitiesSettingsPage() {
           "Deep research pipeline. Iteration count is controlled per request via the depth selector (quick / standard / deep / manual) in the chat input, not here.",
         )}
       >
-        <NumberRow
+        <InlineNumberSettingRow
           label={t("Temperature")}
           value={settings.research.temperature}
-          onChange={(n) => patchResearch({ temperature: n })}
+          onCommit={(n) => commitResearch({ temperature: n })}
           min={0}
           max={2}
           step={0.05}
           isFloat
         />
-        <NumberRow
+        <InlineNumberSettingRow
           label={t("Max tokens")}
           value={settings.research.max_tokens}
-          onChange={(n) => patchResearch({ max_tokens: n })}
+          onCommit={(n) => commitResearch({ max_tokens: n })}
           min={256}
           max={200000}
           step={100}
         />
-        <NumberRow
+        <InlineNumberSettingRow
           label={t("Tool timeout (s)")}
           help={t("Per-tool wall-clock timeout for the researching phase.")}
           value={settings.research.researching.tool_timeout}
-          onChange={(n) => patchResearching({ tool_timeout: n })}
+          onCommit={(n) => commitResearching({ tool_timeout: n })}
           min={1}
           max={600}
         />
-        <NumberRow
+        <InlineNumberSettingRow
           label={t("Tool max retries")}
           value={settings.research.researching.tool_max_retries}
-          onChange={(n) => patchResearching({ tool_max_retries: n })}
+          onCommit={(n) => commitResearching({ tool_max_retries: n })}
           min={0}
           max={10}
         />
-        <NumberRow
+        <InlineNumberSettingRow
           label={t("Paper search years limit")}
           help={t("How far back paper search will scan.")}
           value={settings.research.researching.paper_search_years_limit}
-          onChange={(n) => patchResearching({ paper_search_years_limit: n })}
+          onCommit={(n) => commitResearching({ paper_search_years_limit: n })}
           min={1}
           max={50}
         />
       </SettingSection>
 
-      <SettingSection
-        title={t("Math animator")}
-        description={t("Manim animation / image generation pipeline.")}
-      >
-        <NumberRow
-          label={t("Temperature")}
-          value={settings.math_animator.temperature}
-          onChange={(n) => patchSimple("math_animator", { temperature: n })}
-          min={0}
-          max={2}
-          step={0.05}
-          isFloat
-        />
-        <NumberRow
-          label={t("Max tokens")}
-          value={settings.math_animator.max_tokens}
-          onChange={(n) => patchSimple("math_animator", { max_tokens: n })}
-          min={256}
-          max={200000}
-          step={100}
-        />
-      </SettingSection>
-
-      <SettingSection
-        title={t("Visualize")}
-        description={t("SVG / chart / diagram generation loop.")}
-      >
-        <NumberRow
-          label={t("Temperature")}
-          value={settings.visualize.temperature}
-          onChange={(n) => patchSimple("visualize", { temperature: n })}
-          min={0}
-          max={2}
-          step={0.05}
-          isFloat
-        />
-        <NumberRow
-          label={t("Max tokens")}
-          help={t(
-            "A reasoning model can spend most of this on internal reasoning; raise it if a canvas comes back empty.",
-          )}
-          value={settings.visualize.max_tokens}
-          onChange={(n) => patchSimple("visualize", { max_tokens: n })}
-          min={256}
-          max={200000}
-          step={100}
-        />
-      </SettingSection>
-
-      <SettingSection
-        title={t("Co-writer")}
-        description={t("Selection edit / inline rewrite agent.")}
-      >
-        <NumberRow
-          label={t("Temperature")}
-          value={settings.co_writer.temperature}
-          onChange={(n) => patchSimple("co_writer", { temperature: n })}
-          min={0}
-          max={2}
-          step={0.05}
-          isFloat
-        />
-        <NumberRow
-          label={t("Max tokens")}
-          value={settings.co_writer.max_tokens}
-          onChange={(n) => patchSimple("co_writer", { max_tokens: n })}
-          min={256}
-          max={200000}
-          step={100}
-        />
-      </SettingSection>
     </div>
-  );
-}
-
-// ── Field components (mirrors memory page) ─────────────────────────────
-
-interface NumberRowProps {
-  label: string;
-  help?: string;
-  value: number;
-  onChange: (n: number) => void;
-  min?: number;
-  max?: number;
-  step?: number;
-  isFloat?: boolean;
-}
-
-function NumberRow({
-  label,
-  help,
-  value,
-  onChange,
-  min,
-  max,
-  step = 1,
-  isFloat = false,
-}: NumberRowProps) {
-  return (
-    <SettingRow
-      title={label}
-      description={help}
-      control={
-        <input
-          type="number"
-          value={value}
-          min={min}
-          max={max}
-          step={step}
-          onChange={(e) => {
-            const raw = e.target.value;
-            if (raw === "") return;
-            const n = isFloat ? parseFloat(raw) : parseInt(raw, 10);
-            if (!Number.isNaN(n)) onChange(n);
-          }}
-          className="w-28 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-right text-[12px] outline-none focus:border-[var(--primary)]"
-        />
-      }
-    />
-  );
-}
-
-interface ToggleRowProps {
-  label: string;
-  help?: string;
-  value: boolean;
-  onChange: (v: boolean) => void;
-}
-
-function ToggleRow({ label, help, value, onChange }: ToggleRowProps) {
-  return (
-    <SettingRow
-      title={label}
-      description={help}
-      control={
-        <button
-          type="button"
-          role="switch"
-          aria-checked={value}
-          onClick={() => onChange(!value)}
-          className={
-            "relative inline-flex h-5 w-9 items-center rounded-full transition " +
-            (value ? "bg-[var(--primary)]" : "bg-[var(--muted)]")
-          }
-        >
-          <span
-            className={
-              "inline-block h-4 w-4 transform rounded-full bg-white shadow transition " +
-              (value ? "translate-x-4" : "translate-x-0.5")
-            }
-          />
-        </button>
-      }
-    />
   );
 }

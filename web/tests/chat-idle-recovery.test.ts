@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -24,7 +25,7 @@ test("an idle live turn is resumed instead of being marked failed", () => {
         type: "resume_from",
         turn_id: "turn_research",
         seq: 42,
-        protocol_version: "2.0",
+        protocol_version: "8.0",
       },
     },
   );

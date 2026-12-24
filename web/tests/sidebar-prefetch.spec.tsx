@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import type { ComponentProps, ReactNode } from "react";
@@ -19,7 +20,6 @@ vi.mock("@/hooks/useAuthStatus", () => ({
     userId: null,
     statusAvailable: true,
     loading: false,
-    learningPolicy: null,
   }),
 }));
 
@@ -63,10 +63,6 @@ vi.mock("@/hooks/useDevice", () => ({
 }));
 vi.mock("@/hooks/useChatWorkspaces", () => ({
   useChatWorkspaces: () => ({ workspaces: [], error: "" }),
-}));
-vi.mock("@/lib/app-update", () => ({
-  fetchAppUpdateStatus: vi.fn(() => Promise.resolve({ current_version: "1.0" })),
-  subscribeAppUpdateStatus: vi.fn(() => () => undefined),
 }));
 
 function expectSidebarLinksToDisablePrefetch() {

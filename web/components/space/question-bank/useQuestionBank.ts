@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -32,7 +33,7 @@ import {
  * uncategorized" representable when it is not a real thing.
  */
 export type BankScope =
-  | { kind: "all" | "wrong" | "unresolved" | "bookmarked" | "uncategorized" }
+  | { kind: "all" | "wrong" | "unresolved" | "uncategorized" }
   | { kind: "category"; categoryId: number };
 
 export type BankSort = "recent" | "oldest";
@@ -59,7 +60,6 @@ export function buildQuestionBankFilter(
   return {
     category_id: scope.kind === "category" ? scope.categoryId : undefined,
     uncategorized: scope.kind === "uncategorized" || undefined,
-    bookmarked: scope.kind === "bookmarked" ? true : undefined,
     is_correct: scope.kind === "wrong" || scope.kind === "unresolved" ? false : undefined,
     source: filters.source || undefined,
     material_id: filters.materialId || undefined,
@@ -103,7 +103,6 @@ export interface QuestionBankController {
   // Mutations resolve to whether the write landed. Failures are reported
   // once, as a toast, from inside the hook — the boolean is for the caller's
   // own UI decisions (keep the menu open, keep the typed name).
-  toggleBookmark: (entry: NotebookEntry) => Promise<boolean>;
   toggleResolved: (entry: NotebookEntry) => Promise<boolean>;
   removeEntry: (entry: NotebookEntry) => Promise<boolean>;
   fileEntries: (ids: number[], categoryId: number) => Promise<boolean>;
@@ -450,7 +449,6 @@ export function useQuestionBank(
       toggleSelected,
       selectAll,
       clearSelection,
-      toggleBookmark,
       toggleResolved,
       removeEntry,
       fileEntries,
@@ -483,7 +481,6 @@ export function useQuestionBank(
       toggleSelected,
       selectAll,
       clearSelection,
-      toggleBookmark,
       toggleResolved,
       removeEntry,
       fileEntries,

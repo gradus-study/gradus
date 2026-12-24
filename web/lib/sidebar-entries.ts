@@ -1,14 +1,15 @@
+// Modified by the Gradus project, 2026.
 /**
  * What the sidebar's history region lists, and in what order.
  *
  * The region used to be three stacked tables — a "Chat" heading over the home
- * conversations, then one heading per mastery topic, then one per reading
- * collection — so a conversation held ten minutes ago sat below headings whose
+ * conversations, then one heading per mastery topic — so a conversation held
+ * ten minutes ago sat below headings whose
  * newest conversation was a week old, and the surface you were last working in
  * was never the thing at the top.
  *
- * Here there is one list instead. A home conversation is an entry; a topic or a
- * collection is *also* an entry — a single collapsible unit sitting at the same
+ * Here there is one list instead. A home conversation is an entry; a topic is
+ * *also* an entry — a single collapsible unit sitting at the same
  * level as a conversation, ranked by the newest conversation inside it. So the
  * list reads by recency all the way down whatever surface the work happened on,
  * and one hand-arranged order (see ``applyManualOrder``) covers both kinds.
@@ -17,13 +18,12 @@
  */
 
 import type { MasteryTopicLabel } from "@/lib/learning-api";
-import { masteryPathIdOf, readingWorkspaceIdOf } from "@/lib/mastery-session";
-import type { ReadingCollectionLabel } from "@/lib/reading-workspace-api";
+import { masteryPathIdOf } from "@/lib/mastery-session";
 import type { SessionSummary } from "@/lib/session-api";
 import { applyManualOrder } from "@/lib/sidebar-layout";
 
 /** Which surface a group entry stands for. Decides only its mark. */
-export type SidebarGroupKind = "mastery" | "reading" | "recent";
+export type SidebarGroupKind = "mastery" | "recent";
 
 export interface SidebarSessionEntry {
   kind: "session";
@@ -34,7 +34,7 @@ export interface SidebarSessionEntry {
 
 export interface SidebarGroupEntry {
   kind: "group";
-  /** Topic or collection id — this entry's key in the order. */
+  /** Topic id — this entry's key in the order. */
   id: string;
   group: SidebarGroupKind;
   label: string;
@@ -51,8 +51,6 @@ export interface SidebarEntriesInput {
   recents?: boolean;
   /** Topics whose study conversations get their own entry. Omit for none. */
   masteryTopics?: readonly MasteryTopicLabel[];
-  /** Collections whose reading conversations get their own entry. */
-  readingCollections?: readonly ReadingCollectionLabel[];
   /** Hand-arranged order over the entries, by entry id. */
   manualOrder?: readonly string[];
 }
@@ -66,14 +64,13 @@ interface Container {
 /**
  * The group a conversation belongs in, or null when it stands on its own.
  *
- * Study conversations file under their topic, and reading conversations under
- * their collection. If its label is gone, a conversation is listed on its own.
+ * Study conversations file under their topic. If its label is gone, a
+ * conversation is listed on its own.
  */
 function containerOf(
   session: SessionSummary,
   labels: {
     topics: ReadonlyMap<string, MasteryTopicLabel>;
-    collections: ReadonlyMap<string, ReadingCollectionLabel>;
     recents: boolean;
   },
 ): Container | null {
@@ -84,13 +81,6 @@ function containerOf(
   if (topicId) {
     const topic = labels.topics.get(topicId);
     return topic ? { id: topicId, group: "mastery", label: topic.name } : null;
-  }
-  const collectionId = readingWorkspaceIdOf(session);
-  if (collectionId) {
-    const collection = labels.collections.get(collectionId);
-    return collection
-      ? { id: collectionId, group: "reading", label: collection.title }
-      : null;
   }
   return null;
 }
@@ -107,18 +97,11 @@ export function buildSidebarEntries({
   roots,
   recents = false,
   masteryTopics = [],
-  readingCollections = [],
   manualOrder = [],
 }: SidebarEntriesInput): SidebarEntry[] {
   const labels = {
     recents,
     topics: new Map(masteryTopics.map((topic) => [topic.path_id, topic])),
-    collections: new Map(
-      readingCollections.map((collection) => [
-        collection.workspace_id,
-        collection,
-      ]),
-    ),
   };
 
   const entries: SidebarEntry[] = [];

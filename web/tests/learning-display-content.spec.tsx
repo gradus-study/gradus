@@ -1,8 +1,9 @@
+// Modified by the Gradus project, 2026.
 import React from 'react'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+import path from 'node:path'
 import postcss from 'postcss'
-import tailwindcss from 'tailwindcss'
+import tailwindcss from '@tailwindcss/postcss'
 import QuestionCard from '@/components/space/question-bank/QuestionCard'
 import type { NotebookEntry } from '@/lib/notebook-api'
 import type { MarkdownRendererProps } from '@/components/common/markdown-renderer-types'
@@ -30,7 +31,7 @@ it.each([SimpleMarkdownRenderer, RichMarkdownRenderer])(
     ).toBe('16px')
     view.rerender(<Renderer content={content} variant="trace" learningTextSize={16} />)
     expect(view.container.querySelector('.md-renderer')).not.toHaveClass('learning-text')
-    // Immersive Reading's actual RichMarkdownRenderer API call has no opt-in.
+    // Reading's actual RichMarkdownRenderer API call has no opt-in.
     view.rerender(<Renderer content={content} variant="prose" />)
     expect(view.container.querySelector('.md-renderer')).not.toHaveClass('learning-text')
   }
@@ -72,16 +73,22 @@ it('preserves the actual 16px Markdown baseline after the Tailwind utility casca
   // memory. This checks the incumbent cascade without a Next build or browser.
   const globals = readFileSync('app/globals.css', 'utf8')
   const proseRule = globals.match(/\.prose \{[^}]+\}/)![0]
-  const require = createRequire(`${process.cwd()}/package.json`)
-  const config = require('./tailwind.config.js')
   const css = await postcss([
-    tailwindcss({
-      ...config,
-      content: [{ raw: '<div class="prose prose-sm text-[13px] text-[14px]">', extension: 'html' }],
-    }),
-  ]).process(`@tailwind utilities;\n${proseRule}`, { from: undefined })
+    tailwindcss(),
+  ]).process(
+    `@import "tailwindcss" source(none);\n@config "../tailwind.config.js";\n@source inline("text-[13px] text-[14px]");\n${proseRule}`,
+    { from: path.resolve('app/globals.css') },
+  )
+  expect(css.css).toContain('.text-\\[13px\\]')
+  expect(css.css).toContain('.text-\\[14px\\]')
+  const parsed = postcss.parse(css.css)
+  parsed.walkAtRules('property', rule => { rule.remove() })
+  parsed.walkAtRules('layer', rule => {
+    if (rule.nodes) rule.replaceWith(...rule.nodes)
+    else rule.remove()
+  })
   const style = document.createElement('style')
-  style.textContent = css.css
+  style.textContent = parsed.toString()
   document.head.append(style)
   try {
     for (const Renderer of [SimpleMarkdownRenderer, RichMarkdownRenderer]) {
@@ -143,7 +150,6 @@ it('uses the 16px baseline for question bank stems, options, answers and explana
       selected={false}
       disabled={false}
       onToggleSelected={() => {}}
-      onToggleBookmark={() => {}}
       onToggleResolved={() => {}}
       onDelete={() => {}}
       onFile={async () => true}
@@ -164,7 +170,6 @@ it('uses the 16px baseline for question bank stems, options, answers and explana
       selected={false}
       disabled={false}
       onToggleSelected={() => {}}
-      onToggleBookmark={() => {}}
       onToggleResolved={() => {}}
       onDelete={() => {}}
       onFile={async () => true}

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
@@ -199,7 +200,7 @@ export function SettingsTourOverlay() {
               type="button"
               onClick={skipTour}
               aria-label={t("Skip tour")}
-              className="rounded-md p-1 text-[var(--muted-foreground)]/60 transition-colors hover:bg-[var(--muted)]/40 hover:text-[var(--foreground)]"
+              className="rounded-md p-1 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)]/40 hover:text-[var(--foreground)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -230,7 +231,7 @@ export function SettingsTourOverlay() {
           <button
             type="button"
             onClick={skipTour}
-            className="text-[12px] text-[var(--muted-foreground)]/60 transition-colors hover:text-[var(--muted-foreground)]"
+            className="text-[12px] text-[var(--muted-foreground)] transition-colors hover:text-[var(--muted-foreground)]"
           >
             {t("Skip tour")}
           </button>

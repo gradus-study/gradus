@@ -1,3 +1,5 @@
+// Modified by the Gradus project, 2026.
+
 function segment(value: string): string {
   return encodeURIComponent(value.trim());
 }
@@ -19,31 +21,25 @@ export function decodeResourceSegment(value?: string | null): string | null {
   }
 }
 
-export function notebookRoute(
-  notebookId?: string | null,
-  recordId?: string | null,
-): string {
-  const pathname = notebookId?.trim()
-    ? `/notebooks/${segment(notebookId)}`
-    : "/notebooks";
-  const query = [
-    recordId?.trim() ? `record=${segment(recordId)}` : "",
-  ]
-    .filter(Boolean)
-    .join("&");
-  return query ? `${pathname}?${query}` : pathname;
-}
-
 export function knowledgeBaseRoute(name?: string | null): string {
   return name?.trim()
     ? `/knowledge-bases/${segment(name)}`
     : "/knowledge-bases";
 }
 
-/** A stable link back to an archived favorite, including after a move. */
-export function favoriteRecordRoute(
-  collectionId: string,
-  recordId: string,
+/**
+ * The catalogue page with one library selected and, optionally, one book's
+ * detail open. `kb` takes an id or a library name; the page resolves a name to
+ * the qualified id, so a reader that only knows the name can still link here.
+ * `book` is the catalogue's document key, the identity both pages share.
+ */
+export function knowledgeBookRoute(
+  kbReference?: string | null,
+  documentKey?: string | null,
 ): string {
-  return notebookRoute(collectionId, recordId);
+  const params = new URLSearchParams();
+  if (kbReference?.trim()) params.set("kb", kbReference.trim());
+  if (documentKey?.trim()) params.set("book", documentKey.trim());
+  const query = params.toString();
+  return query ? `/knowledge-bases?${query}` : "/knowledge-bases";
 }

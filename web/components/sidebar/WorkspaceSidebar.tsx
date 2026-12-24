@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { activeWorkspaceId, navigateTask } from "@/lib/workspace-scope";
@@ -21,15 +22,10 @@ import {
   type SessionSummary,
 } from "@/lib/session-api";
 import {
-  fetchReadingCollectionIndex,
-  type ReadingCollectionLabel,
-} from "@/lib/reading-workspace-api";
-import {
   fetchMasteryTopicIndex,
   type MasteryTopicLabel,
 } from "@/lib/learning-api";
-import { readingWorkspaceIdOf, sessionRoute } from "@/lib/mastery-session";
-import { readingCollectionRoute } from "@/lib/learning-routes";
+import { sessionRoute } from "@/lib/mastery-session";
 import { subscribeSessionChanges } from "@/lib/session-events";
 
 export default function WorkspaceSidebar() {
@@ -45,9 +41,6 @@ export default function WorkspaceSidebar() {
   } = useChatStateAdapter();
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [masteryTopics, setMasteryTopics] = useState<MasteryTopicLabel[]>([]);
-  const [readingCollections, setReadingCollections] = useState<
-    ReadingCollectionLabel[]
-  >([]);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const hasLoadedSessionsRef = useRef(false);
 
@@ -59,15 +52,13 @@ export default function WorkspaceSidebar() {
       // Only this workspace's conversations: switching workspace is switching
       // stores. Topic labels only name a group heading, so a failure to load
       // them must not cost the session list.
-      const [nextSessions, nextTopics, nextCollections] =
+      const [nextSessions, nextTopics] =
         await Promise.all([
           listAllSessions({ force: true }),
           fetchMasteryTopicIndex().catch(() => [] as MasteryTopicLabel[]),
-          fetchReadingCollectionIndex().catch(() => [] as ReadingCollectionLabel[]),
         ]);
       setSessions(nextSessions);
       setMasteryTopics(nextTopics);
-      setReadingCollections(nextCollections);
       hasLoadedSessionsRef.current = true;
     } catch (error) {
       console.error("Failed to load sessions", error);
@@ -187,15 +178,7 @@ export default function WorkspaceSidebar() {
       if (selectedSessionId === sessionId) {
         cancelStreamingTurn();
         newSession({ workspaceId: activeWorkspaceId() || null });
-        // A reading conversation was open beside its material; deleting it
-        // should leave the reader on that material, not throw them to /chat.
-        const readingId = deleted ? readingWorkspaceIdOf(deleted) : "";
-        navigateTask(
-          readingId
-            ? readingCollectionRoute(readingId, sessionWorkspaceId(deleted))
-            : "/chat",
-          router.push,
-        );
+        navigateTask("/chat", router.push);
       }
     },
     [cancelStreamingTurn, newSession, router, selectedSessionId, t, sessions],
@@ -233,7 +216,6 @@ export default function WorkspaceSidebar() {
       sessions={liveSessions}
       liveSessionIds={liveSessionIds}
       masteryTopics={masteryTopics}
-      readingCollections={readingCollections}
       activeSessionId={selectedSessionId}
       loadingSessions={loadingSessions}
       onNewChat={handleNewChat}

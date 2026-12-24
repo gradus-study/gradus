@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * ChatSessionMenu — the chat header's "⋯": the open conversation's own
@@ -8,9 +9,9 @@
  * notebook, export it as Markdown — moved here off the header itself.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BookmarkPlus, Download, MoreHorizontal, Unlink } from "lucide-react";
+import { Download, MoreHorizontal, Unlink } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -45,8 +46,6 @@ interface ChatSessionMenuProps {
   workspaces: ChatWorkspaceRegistration[];
   /** A turn is streaming. */
   live: boolean;
-  canSave: boolean;
-  onSave: () => void;
   canExport: boolean;
   onExport: () => void;
   /** Start editing the title in place. */
@@ -57,15 +56,13 @@ interface ChatSessionMenuProps {
   onDeleted: () => void;
 }
 
-export default function ChatSessionMenu({
+export default memo(function ChatSessionMenu({
   sessionId,
   workspaceId,
   row,
   title,
   workspaces,
   live,
-  canSave,
-  onSave,
   canExport,
   onExport,
   onRename,
@@ -245,15 +242,6 @@ export default function ChatSessionMenu({
                     ) : null}
                     <SessionMenuDivider />
                     <SessionMenuItem
-                      icon={BookmarkPlus}
-                      label={t("Save to Notebook")}
-                      disabled={!canSave}
-                      onClick={() => {
-                        close();
-                        onSave();
-                      }}
-                    />
-                    <SessionMenuItem
                       icon={Download}
                       label={t("Download Markdown")}
                       disabled={!canExport}
@@ -271,4 +259,4 @@ export default function ChatSessionMenu({
         : null}
     </>
   );
-}
+});

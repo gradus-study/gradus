@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 // Theme resolution: explicit prop → ancestor data-theme/.dark|.light
 // class (watched live) → prefers-color-scheme (subscribed live).
 // SSR-safe: everything runs in effects; the pre-mount fallback is dark.
@@ -95,6 +96,54 @@ export function parseTint(color: string | undefined): Tint | undefined {
  * four themes are both "dark" substrates but carry different brand hues, so
  * a dark→dark switch changes the ink without changing `dark`.
  */
+// Shared ink cache + single MutationObserver across all mounted orbs so N orbs
+// do not trigger N subtree MutationObservers, while still respecting each orb's
+// own `tone` / className / inline style / inherited parent color.
+const sharedInkCache = new Map<string, string | undefined>();
+const parentElementIds = new WeakMap<Element, number>();
+let nextParentElementId = 1;
+let sharedInkObserver: MutationObserver | null = null;
+const sharedInkListeners = new Set<() => void>();
+
+function getParentElementId(parent: Element | null): number {
+  if (!parent) return 0;
+  let id = parentElementIds.get(parent);
+  if (id === undefined) {
+    id = nextParentElementId++;
+    parentElementIds.set(parent, id);
+  }
+  return id;
+}
+
+function getInkCacheKey(el: Element): string {
+  return `${getParentElementId(el.parentElement)}|${el.getAttribute('class') ?? ''}|${el.getAttribute('style') ?? ''}`;
+}
+
+function readElementInk(el: Element): string | undefined {
+  if (typeof getComputedStyle === 'undefined') return undefined;
+  const key = getInkCacheKey(el);
+  if (sharedInkCache.has(key)) {
+    return sharedInkCache.get(key);
+  }
+  const color = getComputedStyle(el).color || undefined;
+  sharedInkCache.set(key, color);
+  return color;
+}
+
+function ensureSharedInkObserver(): void {
+  if (!sharedInkObserver && typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+    sharedInkObserver = new MutationObserver(() => {
+      sharedInkCache.clear();
+      sharedInkListeners.forEach((listener) => listener());
+    });
+    sharedInkObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class', 'data-theme'],
+      subtree: true
+    });
+  }
+}
+
 export function useResolvedInk(hostRef: RefObject<Element | null>): string | undefined {
   const [ink, setInk] = useState<string | undefined>(undefined);
 
@@ -102,20 +151,22 @@ export function useResolvedInk(hostRef: RefObject<Element | null>): string | und
     const el = hostRef.current;
     if (!el || typeof getComputedStyle === 'undefined') return;
 
-    const read = () => setInk(getComputedStyle(el).color || undefined);
-    read();
+    const update = () => {
+      const next = readElementInk(el);
+      setInk((prev) => (prev === next ? prev : next));
+    };
+    sharedInkListeners.add(update);
+    ensureSharedInkObserver();
+    update();
 
-    let mo: MutationObserver | null = null;
-    if (typeof MutationObserver !== 'undefined') {
-      mo = new MutationObserver(read);
-      mo.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ['class', 'data-theme'],
-        subtree: true
-      });
-    }
-
-    return () => mo?.disconnect();
+    return () => {
+      sharedInkListeners.delete(update);
+      if (sharedInkListeners.size === 0) {
+        sharedInkObserver?.disconnect();
+        sharedInkObserver = null;
+        sharedInkCache.clear();
+      }
+    };
   }, [hostRef]);
 
   return ink;

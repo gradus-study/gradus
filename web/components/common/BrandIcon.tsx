@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useTranslation } from "react-i18next";
 
@@ -75,7 +76,7 @@ export function TrademarkNote({ className = "" }: { className?: string }) {
   const { t } = useTranslation();
   return (
     <p
-      className={`text-[11px] leading-relaxed text-[var(--muted-foreground)]/70 ${className}`}
+      className={`text-[11px] leading-relaxed text-[var(--muted-foreground)] ${className}`}
     >
       {t(
         "Product names and logos are trademarks of their respective owners, shown for identification only.",

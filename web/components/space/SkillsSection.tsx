@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { pageGridClass } from '@/components/layout/FeaturePage'
@@ -15,14 +16,12 @@ import {
   Pencil,
   Plus,
   Sparkles,
-  Store,
   Tag as TagIcon,
   Trash2,
   Wand2,
   X,
 } from "lucide-react";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
-import EduHubImportModal from "@/components/space/EduHubImportModal";
 import { isValidSkillName, slugifySkillName } from "@/lib/skill-slug";
 import {
   createSkill,
@@ -59,7 +58,7 @@ interface SkillViewerState {
 }
 
 // Lazy-load the markdown renderer so the heavier markdown deps only ship
-// when a user actually opens a skill viewer (matches MemorySection).
+// when a user actually opens a skill viewer.
 const SkillMarkdown = dynamic(
   () => import("@/components/common/SimpleMarkdownRenderer"),
   { ssr: false },
@@ -85,7 +84,6 @@ export default function SkillsSection() {
   const [editor, setEditor] = useState<SkillEditorState | null>(null);
   const [viewer, setViewer] = useState<SkillViewerState | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
-  const [importOpen, setImportOpen] = useState(false);
 
   const [filterTag, setFilterTag] = useState<string | "all" | "untagged">(
     "all",
@@ -410,22 +408,13 @@ export default function SkillsSection() {
           </span>
         }
         action={
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => setImportOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--card)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--foreground)] shadow-sm transition-colors hover:bg-[var(--muted)]/50"
-            >
-              <Store size={13} strokeWidth={1.9} />
-              {t("Import from EduHub")}
-            </button>
-            <button
-              onClick={openCreate}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] shadow-sm transition-opacity hover:opacity-90"
-            >
-              <Plus size={13} strokeWidth={2} />
-              {t("New skill")}
-            </button>
-          </div>
+          <button
+            onClick={openCreate}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] shadow-sm transition-colors hover:bg-[var(--primary-hover)]"
+          >
+            <Plus size={13} strokeWidth={2} />
+            {t("New skill")}
+          </button>
         }
       />
 
@@ -488,7 +477,7 @@ export default function SkillsSection() {
                         if (e.key === "Escape") setRenamingTag(null);
                       }}
                       onBlur={() => void handleRenameTag()}
-                      className="flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 text-[12px] text-[var(--foreground)] outline-none"
+                      className="flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 text-[12px] text-[var(--foreground)] outline-hidden"
                     />
                   ) : (
                     <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--foreground)]">
@@ -535,7 +524,7 @@ export default function SkillsSection() {
                 onChange={(e) => setNewTagDraft(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && void handleCreateTag()}
                 placeholder={t("New tag name...")}
-                className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[12px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
+                className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[12px] text-[var(--foreground)] outline-hidden placeholder:text-[var(--muted-foreground)]"
               />
               <button
                 onClick={() => void handleCreateTag()}
@@ -603,7 +592,7 @@ export default function SkillsSection() {
           </p>
           <button
             onClick={openCreate}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] shadow-sm transition-opacity hover:opacity-90"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] shadow-sm transition-colors hover:bg-[var(--primary-hover)]"
           >
             <Plus size={13} strokeWidth={2} />
             {t("Create your first skill")}
@@ -637,7 +626,7 @@ export default function SkillsSection() {
                       void openView(skill);
                     }
                   }}
-                  className="group relative flex h-full cursor-pointer flex-col rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-sm transition-all hover:border-[var(--foreground)]/30 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/40"
+                  className="group relative flex h-full cursor-pointer flex-col rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-sm transition-all hover:border-[var(--foreground)]/30 hover:shadow-md focus:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--primary)]/40"
                 >
                   <div className="mb-2 flex items-start justify-between gap-2">
                     <div className="flex items-start gap-2.5">
@@ -661,7 +650,7 @@ export default function SkillsSection() {
                             {skill.description}
                           </p>
                         ) : (
-                          <p className="mt-0.5 text-[12px] italic text-[var(--muted-foreground)]/60">
+                          <p className="mt-0.5 text-[12px] italic text-[var(--muted-foreground)]">
                             {t("No description.")}
                           </p>
                         )}
@@ -724,7 +713,7 @@ export default function SkillsSection() {
                     </div>
                   ) : (
                     <div className="mt-auto pt-2">
-                      <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--border)] px-2 py-0.5 text-[10.5px] text-[var(--muted-foreground)]/70">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--border)] px-2 py-0.5 text-[10.5px] text-[var(--muted-foreground)]">
                         <TagIcon size={10} />
                         {t("Untagged")}
                       </span>
@@ -850,7 +839,7 @@ export default function SkillsSection() {
                     })
                   }
                   placeholder={t("e.g. socratic-math-mentor")}
-                  className={`w-full rounded-lg border bg-[var(--background)] px-3 py-2 text-[13px] outline-none transition-colors focus:border-[var(--foreground)]/25 ${
+                  className={`w-full rounded-lg border bg-[var(--background)] px-3 py-2 text-[13px] outline-hidden transition-colors focus:border-[var(--foreground)]/25 ${
                     editorNameInvalid
                       ? "border-red-400 dark:border-red-600"
                       : "border-[var(--border)]"
@@ -860,7 +849,7 @@ export default function SkillsSection() {
                   className={`mt-1 text-[11px] transition-colors ${
                     editorNameInvalid
                       ? "text-red-500 dark:text-red-400"
-                      : "text-[var(--muted-foreground)]/70"
+                      : "text-[var(--muted-foreground)]"
                   }`}
                 >
                   {t("Lowercase letters, digits, and hyphens only.")}
@@ -877,7 +866,7 @@ export default function SkillsSection() {
                     setEditor({ ...editor, description: e.target.value })
                   }
                   placeholder={t("Short summary used by Auto mode")}
-                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] outline-none transition-colors focus:border-[var(--foreground)]/25"
+                  className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] outline-hidden transition-colors focus:border-[var(--foreground)]/25"
                 />
               </div>
 
@@ -887,7 +876,7 @@ export default function SkillsSection() {
                 </label>
                 <div className="flex flex-wrap gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--background)] p-2">
                   {availableTagsForEditor.length === 0 && (
-                    <span className="px-1 text-[11px] italic text-[var(--muted-foreground)]/70">
+                    <span className="px-1 text-[11px] italic text-[var(--muted-foreground)]">
                       {t("No tags yet — add one below.")}
                     </span>
                   )}
@@ -925,7 +914,7 @@ export default function SkillsSection() {
                       }
                     }}
                     placeholder={t("Add a tag...")}
-                    className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[12px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]"
+                    className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[12px] text-[var(--foreground)] outline-hidden placeholder:text-[var(--muted-foreground)]"
                   />
                   <button
                     type="button"
@@ -950,9 +939,9 @@ export default function SkillsSection() {
                   }
                   rows={14}
                   spellCheck={false}
-                  className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12px] leading-relaxed outline-none transition-colors focus:border-[var(--foreground)]/25"
+                  className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12px] leading-relaxed outline-hidden transition-colors focus:border-[var(--foreground)]/25"
                 />
-                <p className="mt-1 text-[11px] text-[var(--muted-foreground)]/70">
+                <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">
                   {t(
                     "YAML frontmatter is optional and is auto-managed for name, description, and tags.",
                   )}
@@ -987,14 +976,6 @@ export default function SkillsSection() {
           </div>
         </div>
       )}
-
-      {importOpen && (
-        <EduHubImportModal
-          onClose={() => setImportOpen(false)}
-          onInstalled={() => void load()}
-          installedNames={new Set(skills.map((s) => s.name))}
-        />
-      )}
     </div>
   );
 }
@@ -1021,14 +1002,14 @@ function TagFilterChip({
         active
           ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
           : muted
-            ? "border-dashed border-[var(--border)] text-[var(--muted-foreground)]/80 hover:text-[var(--foreground)]"
+            ? "border-dashed border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
             : "border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--foreground)]/30 hover:text-[var(--foreground)]"
       }`}
     >
       {label}
       <span
         className={`tabular-nums ${
-          active ? "opacity-80" : "text-[var(--muted-foreground)]/70"
+          active ? "opacity-80" : "text-[var(--muted-foreground)]"
         }`}
       >
         {count}

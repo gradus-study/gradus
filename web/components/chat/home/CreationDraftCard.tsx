@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { memo, useEffect, useState } from "react";
@@ -131,7 +132,7 @@ export const CreationDraftCard = memo(function CreationDraftCard({
   };
 
   const fieldClass =
-    "w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[12px] text-[var(--foreground)] outline-none transition focus:border-[var(--ring)]";
+    "w-full rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[12px] text-[var(--foreground)] outline-hidden transition focus:border-[var(--ring)]";
 
   return (
     <div className="mt-3 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--card)] shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_24px_rgba(0,0,0,0.05)]">

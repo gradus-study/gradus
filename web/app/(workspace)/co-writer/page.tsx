@@ -1,6 +1,6 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
-import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -29,14 +29,10 @@ import { formatRelativeTime } from "@/lib/relative-time";
 import { useMenuPopover } from "@/shared/ui/useMenuPopover";
 import "@/features/notes/components/note-library.css";
 
-const NoteReview = dynamic(() => import("@/features/notes/components/NoteReview"), {
-  ssr: false,
-});
-
 function PageCard({
   page,
   parent,
-  childCount,
+  hasChildren,
   locale,
   busy,
   onPin,
@@ -44,7 +40,7 @@ function PageCard({
 }: {
   page: NoteSummary;
   parent?: NoteSummary;
-  childCount: number;
+  hasChildren: boolean;
   locale: string;
   busy: boolean;
   onPin: () => void;
@@ -61,26 +57,19 @@ function PageCard({
   const menu = useMenuPopover<HTMLDivElement>(open, setOpen);
   const title = page.title || t("Untitled");
   return (
-    <article className={`dt-notes-card ${page.cover ? "has-cover" : ""} ${open ? "is-menu-open" : ""}`}>
+      <article className={`dt-notes-card ${open ? "is-menu-open" : ""}`}>
       <Link href={`/co-writer/${page.id}`} className="dt-notes-card-link" aria-label={title}>
-        {page.cover ? <div className="dt-notes-card-cover" style={{ background: page.cover }} /> : null}
         <div className="dt-notes-card-body">
           <span className="dt-notes-card-icon" aria-hidden>
-            {page.icon || <FileText size={18} strokeWidth={1.6} />}
+            <FileText size={18} strokeWidth={1.6} />
           </span>
           <h3>{title}</h3>
           <p className={page.preview ? "" : "is-empty"}>{page.preview || t("Empty page")}</p>
           <footer>
-            {page.pinned && <Pin size={11} aria-label={t("Pinned page")} />}
+            {page.pinned && <Pin size={11} aria-label={t("Pinned note")} />}
             {parent && <span className="truncate">{parent.title || t("Untitled")}</span>}
             {parent && <span aria-hidden>·</span>}
             <span>{formatRelativeTime(page.updated_at, locale)}</span>
-            {childCount > 0 && (
-              <>
-                <span aria-hidden>·</span>
-                <span>{t("{{count}} subpages", { count: childCount })}</span>
-              </>
-            )}
           </footer>
         </div>
       </Link>
@@ -112,9 +101,7 @@ function PageCard({
             {confirming ? (
               <>
                 <p className="dt-notes-confirm">
-                  {childCount > 0
-                    ? t("Delete this page? Its subpages move up one level.")
-                    : t("Delete this page? This cannot be undone.")}
+                  {t(hasChildren ? "Delete this note? Its child notes will move up one level. This cannot be undone." : "Delete this note? This cannot be undone.")}
                 </p>
                 <button
                   role="menuitem"
@@ -226,19 +213,13 @@ export default function CoWriterHomePage() {
   };
 
   const byId = useMemo(() => new Map(pages.map((page) => [page.id, page])), [pages]);
-  const childCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const page of pages)
-      if (page.parent_id) counts.set(page.parent_id, (counts.get(page.parent_id) ?? 0) + 1);
-    return counts;
-  }, [pages]);
   const needle = query.trim().toLocaleLowerCase();
-  // Browsing shows the notebook's top level; a search reaches every page.
+  // Every document remains reachable after removing the page tree.
   const visible = needle
     ? pages.filter((page) =>
         `${page.title} ${page.preview}`.toLocaleLowerCase().includes(needle),
       )
-    : pages.filter((page) => !page.parent_id || !byId.has(page.parent_id));
+    : pages;
   const pinned = visible.filter((page) => page.pinned);
   const rest = visible.filter((page) => !page.pinned);
 
@@ -246,8 +227,8 @@ export default function CoWriterHomePage() {
     <PageCard
       key={page.id}
       page={page}
-      parent={needle && page.parent_id ? byId.get(page.parent_id) : undefined}
-      childCount={childCounts.get(page.id) ?? 0}
+      parent={page.parent_id ? byId.get(page.parent_id) : undefined}
+      hasChildren={pages.some(item => item.parent_id === page.id)}
       locale={i18n.language}
       busy={busyId === page.id}
       onPin={() => void handlePin(page)}
@@ -271,10 +252,8 @@ export default function CoWriterHomePage() {
       <PageHeader
         icon={PenLine}
         title={t("Learning notebook")}
-        description={t("Pages for what you are learning — write, link, and study them with Dito.")}
         action={
           <div className="flex shrink-0 items-center gap-2">
-            <NoteReview />
             <button
               type="button"
               onClick={() => importInputRef.current?.click()}
@@ -309,7 +288,7 @@ export default function CoWriterHomePage() {
         <div className="dt-notes-empty">
           <span aria-hidden>📓</span>
           <h2>{t("Your notebook is empty")}</h2>
-          <p>{t("Start a page for a topic, a lecture or a paper. Dito can help you write and turn it into practice.")}</p>
+          <p>{t("Start a page for a topic, a lecture or a paper.")}</p>
           <div>
             <button
               type="button"

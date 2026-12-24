@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -8,11 +9,8 @@ import {
 import { buildVisiblePath } from "@/lib/message-branches";
 import { initI18n } from "@/i18n/init";
 import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+import { writeStoredResponseLanguage } from "@/context/app-shell-storage";
 import * as notifications from "@/lib/notifications";
-import {
-  resetReadingTurnState, setReadingMaterial, setReadingViewport,
-  setReadingWorkspace,
-} from "@/lib/reading-turn-state";
 import {
   clearFailedSubmission,
   moveFailedSubmissions,
@@ -69,8 +67,14 @@ vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
   },
 }));
 
+vi.mock("@/features/chat/api/file-uploads", () => ({
+  uploadInlineFiles: async (files: Array<Record<string, unknown>>) =>
+    files.map(({ base64: _base64, ...rest }) => ({ ...rest, id: "up-1", upload: true })),
+}));
+
 vi.mock("@/lib/session-api", () => ({
   supportsSubmissionReplacement: async () => fixture.replacementSupported,
+  ConversationChangedError: class extends Error {},
   replaceSubmission: async (original: string, request: Record<string, unknown>) => {
     fixture.replacementCalls.push({ original, request: { ...request } });
     if (fixture.replacementPending) await fixture.replacementPending;
@@ -98,13 +102,6 @@ vi.mock("@/lib/session-api", () => ({
   },
   updateBranchSelection: async () => ({}),
   updateSessionTitle: async () => fixture.session ?? {},
-  updateSessionReplyLanguage: async (
-    _sessionId: string,
-    language: string | null,
-  ) => ({
-    ...(fixture.session ?? {}),
-    preferences: { reply_language_override: language },
-  }),
 }));
 
 /** A server transcript: one completed user/assistant exchange. */
@@ -160,7 +157,7 @@ function Harness() {
   const [discardResult, setDiscardResult] = useState<boolean | null>(null);
   const { state, sendMessage, resendLastMessage, loadSession, cancelStreamingTurn,
     configureSession, setPersonaSelection, setLLMSelection,
-    setReplyLanguageOverride, discardFailedSubmission, switchBranch, editMessage, retryFailedSubmission } =
+    discardFailedSubmission, switchBranch, editMessage, retryFailedSubmission } =
     useChatStateAdapter();
   return (
     <>
@@ -223,20 +220,14 @@ function Harness() {
       })}</div>
       <button onClick={() => {
         configureSession({
-          capability: "deep_research", workspaceMode: "immersive_reading",
+          capability: "deep_research", workspaceMode: "mastery_path",
           workspaceId: "other-workspace",
           masteryPathId: "other-path", masterySessionMode: "study",
         });
         setPersonaSelection("other-persona");
         setLLMSelection({ model_id: "other-model", profile_id: "other-profile" });
-        void setReplyLanguageOverride("zh");
+        writeStoredResponseLanguage("zh");
       }}>Change live settings</button>
-      <button onClick={() => {
-        configureSession({ workspaceMode: "immersive_reading", workspaceId: "ws-reading" });
-        setReadingWorkspace("ws-reading");
-        setReadingMaterial("deadbeef", 2);
-        setReadingViewport({ locator: 7, selection: "old passage", timeSeconds: 12 });
-      }}>Prepare reading</button>
       <div data-testid="submissionFailed">
         {String(state.submissionFailed)}
       </div>
@@ -293,7 +284,6 @@ beforeEach(() => {
   updateRecoveryPrincipal({ enabled: false, authenticated: true });
   localStorage.clear();
   sessionStorage.clear();
-  resetReadingTurnState();
   fixture.connected = false;
   fixture.sent = [];
   fixture.deleted = [];
@@ -360,7 +350,7 @@ it("durably edits an unsent message with its original attachment and request sco
   expect(fixture.replacementCalls[0].original).toBe("original-edit");
   const command = fixture.replacementCalls[0].request;
   expect(command).toMatchObject({ content: "Edited offline", knowledge_bases: ["original-kb"], tools: ["reason"],
-    attachments: [{ type: "image", base64: "YWJj", filename: "source.png" }] });
+    attachments: [{ type: "upload", upload_id: "up-1" }] });
   expect(command.client_submission_id).not.toBe("original-edit");
   expect(fixture.sent).toEqual([{ type: "subscribe_turn", turn_id: "edited-turn", after_seq: 0 }]);
   expect(readFailedSubmissions("s1")).toHaveLength(1);
@@ -878,10 +868,8 @@ it("retries a failed draft with its original settings after live settings change
       type: "start_turn", content: "Hello offline", capability: null,
       workspace_mode: "", workspace_id: null,
       mastery_path_id: null, mastery_session_mode: null, persona: "",
-      llm_selection: null, language: "en", reading_workspace_id: null,
-      reading_material_id: null, timed_media_id: null,
+      llm_selection: null, language: "en",
     });
-    expect(fixture.sent.at(-1)).not.toHaveProperty("reply_language_override");
   } finally {
     vi.useRealTimers();
   }
@@ -916,34 +904,7 @@ it("edits a saved question with the live model and reply language (#2106)", asyn
     llm_selection: { model_id: "other-model", profile_id: "other-profile" },
     language: "zh",
   });
-  // The session already carries its language as a server-side preference, so
-  // only the resolved answer language travels with the turn.
-  expect(sent).not.toHaveProperty("reply_language_override");
 });
-
-it("retries the original reading viewport after the live document changes", async () => {
-  vi.useFakeTimers();
-  try {
-    render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
-    fireEvent.click(screen.getByText("Prepare reading"));
-    fireEvent.click(screen.getByText("Send"));
-    await act(async () => { await vi.advanceTimersByTimeAsync(GIVE_UP_MS); });
-    setReadingWorkspace("ws-other");
-    setReadingMaterial("feedface", 3);
-    setReadingViewport({ locator: 99, selection: "new passage", timeSeconds: 33 });
-    fixture.connected = true;
-    await act(async () => { fireEvent.click(screen.getByText("Resend")); });
-    expect(fixture.sent.at(-1)).toMatchObject({
-      type: "start_turn", workspace_id: "ws-reading",
-      reading_workspace_id: "ws-reading", reading_material_id: "deadbeef",
-      reading_material_revision: 2,
-      reading_viewport: { locator: 7, selection: "old passage", time_seconds: 12 },
-    });
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
 
 it("Stop before admission cannot erase another tab's newer same-ID retry", async () => {
   vi.useFakeTimers();
@@ -1078,7 +1039,7 @@ it.each(["Hello offline", ""])("recovers legacy draft %j by fencing its old ID b
   expect(fixture.replacementCalls[0].original).toBe(originalId);
   expect(fixture.replacementCalls[0].request.content).toBe(content);
   expect(fixture.replacementCalls[0].request.attachments).toEqual([
-    { type: "image", base64: "YWJj", filename: "source.png" },
+    { type: "upload", upload_id: "up-1" },
   ]);
   expect(fixture.replacementCalls[0].request.client_submission_id).not.toBe(originalId);
   expect(fixture.sent).toEqual([{ type: "subscribe_turn", turn_id: "edited-turn", after_seq: 0 }]);
@@ -1787,8 +1748,6 @@ it("resends a saved failed turn with the model and reply language selected now",
   fixture.connected = true;
   render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
   await act(async () => { fireEvent.click(screen.getByText("Load")); });
-  // The server echoes the persisted reply-language preference.
-  (fixture.session.preferences as Record<string, unknown>).reply_language_override = "zh";
   await act(async () => { fireEvent.click(screen.getByText("Change live settings")); });
   await act(async () => { fireEvent.click(screen.getByText("Resend")); });
   expect(fixture.sent.at(-1)).toMatchObject({

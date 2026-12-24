@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type { AppLanguage } from "@/i18n/languages";
 
 export type ToolAvailabilityLanguage = AppLanguage;
@@ -24,13 +25,13 @@ export function toolAvailabilityCopy(
     return language === "zh"
       ? {
           badge: "未配置",
-          detail: "请先在搜索设置中选择提供商。DuckDuckGo 无需 API 密钥。",
+          detail: "请先在搜索设置中配置搜索提供商。",
           href: "/settings#search",
         }
       : {
           badge: "Not configured",
           detail:
-            "Choose a provider in Search settings first. DuckDuckGo needs no API key.",
+            "Configure a search provider in Search settings first.",
           href: "/settings#search",
         };
   }

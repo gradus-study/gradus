@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type { StartTurnCommand } from "@/contracts/generated/turn-protocol";
 import { buildStartTurn } from "@/contracts/parse/turn-command";
 import { ApiError } from "@/shared/api/errors";
@@ -16,9 +17,10 @@ const RUNTIME_ONLY_CONFIG_KEYS = new Set([
   "followup_question_context",
   "selection_tutor_context",
   "subagent_consult_budget",
+  "answer_by",
   "consult_partner_id",
   "partner_discussion_group_id",
-  "answer_by",
+  "partner_group_references",
 ]);
 
 function invalid(message: string): never {
@@ -36,6 +38,9 @@ function capabilityConfig(input: StartTurnInput): Record<string, unknown> {
     ? new Set(input.allowedCapabilityConfigKeys)
     : null;
   for (const key of Object.keys(config)) {
+    if (key === "note_document_id" || key === "note_generation") {
+      invalid(`Retired note field ${key} is not supported`);
+    }
     if (RUNTIME_ONLY_CONFIG_KEYS.has(key)) {
       invalid(`Runtime field ${key} must use its typed turn property`);
     }
@@ -55,20 +60,9 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
   if (input.subagentConsultBudget != null && input.subagentConsultBudget < 0) {
     invalid("Subagent consult budget must be non-negative");
   }
-  if (
-    input.readingMaterialRevision != null &&
-    input.readingMaterialRevision < 1
-  ) {
-    invalid("Reading material revision must be positive");
+  if (input.answerBy && !/^subagent:\S.*$/.test(input.answerBy)) {
+    invalid("Answerer must name a connected subagent");
   }
-  if (
-    input.timedMediaViewport &&
-    (!Number.isFinite(input.timedMediaViewport.time_seconds) ||
-      input.timedMediaViewport.time_seconds < 0)
-  ) {
-    invalid("Timed media position must be non-negative");
-  }
-
   return buildStartTurn({
     ...(input.workspaceId !== undefined ? { workspace_id: input.workspaceId } : {}),
     content: input.content,
@@ -78,18 +72,12 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     tools: input.tools ?? null,
     knowledge_bases: input.knowledgeBases ?? [],
     language: input.language ?? null,
-    ...(input.replyLanguageOverride !== undefined
-      ? { reply_language_override: input.replyLanguageOverride }
-      : {}),
     config: capabilityConfig(input),
     attachments: input.attachments ?? [],
-    notebook_references: input.notebookReferences ?? [],
     history_references: input.historyReferences ?? [],
-    partner_group_references: input.partnerGroupReferences ?? [],
     question_notebook_references: input.questionNotebookReferences ?? [],
     book_references: input.bookReferences ?? [],
-    reading_references: input.readingReferences ?? [],
-    memory_references: input.memoryReferences ?? [],
+    memory_references: [],
     skills: input.skills ?? [],
     mcp: input.mcp ?? [],
     persona: input.persona ?? null,
@@ -97,8 +85,6 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     workspace_mode: input.workspaceMode ?? null,
     mastery_path_id: input.masteryPathId ?? null,
     mastery_session_mode: input.masterySessionMode ?? null,
-    ...(input.noteDocumentId ? { note_document_id: input.noteDocumentId } : {}),
-    ...(input.noteGeneration ? { note_generation: input.noteGeneration } : {}),
     // Always sent, string or null: this is the wire contract (see
     // CreateTarget in turn-protocol.ts) — the kind of artifact this turn
     // authors towards, or explicitly none.
@@ -106,14 +92,14 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     mastery_path_lease_managed: input.masteryPathLeaseManaged ?? false,
     mastery_answer: input.masteryAnswer ?? null,
     mastery_skip: input.masterySkip ?? null,
-    reading_material_id: input.readingMaterialId ?? null,
-    reading_material_revision: input.readingMaterialRevision ?? null,
-    reading_workspace_id: input.readingWorkspaceId ?? null,
-    reading_viewport: input.readingViewport ?? null,
-    timed_media_id: input.timedMediaId ?? null,
-    timed_media_viewport: input.timedMediaViewport ?? null,
     ...(input.parentMessageId !== undefined
       ? { parent_message_id: input.parentMessageId }
+      : {}),
+    ...(input.editedMessageId !== undefined
+      ? { edited_message_id: input.editedMessageId }
+      : {}),
+    ...(input.newestSeenMessageId !== undefined
+      ? { newest_seen_message_id: input.newestSeenMessageId }
       : {}),
     persist_user_message: input.persistUserMessage ?? true,
     regenerate: input.regenerate ?? false,
@@ -122,8 +108,6 @@ export function buildStartTurnInput(input: StartTurnInput): StartTurnCommand {
     followup_question_context: input.followupQuestionContext ?? null,
     selection_tutor_context: input.selectionTutorContext ?? null,
     subagent_consult_budget: input.subagentConsultBudget ?? null,
-    ...(input.consultPartnerId ? { consult_partner_id: input.consultPartnerId } : {}),
-    ...(input.partnerDiscussionGroupId ? { partner_discussion_group_id: input.partnerDiscussionGroupId } : {}),
     ...(input.answerBy ? { answer_by: input.answerBy } : {}),
     auto_route: input.autoRoute ?? null,
     ...(input.capabilityOnce ? { capability_once: true } : {}),
@@ -143,10 +127,8 @@ export function legacySendMessageInput(
     content: legacy.content,
     attachments: legacy.attachments,
     capabilityConfig: legacy.config,
-    notebookReferences: legacy.notebookReferences,
     historyReferences: legacy.historyReferences,
     questionNotebookReferences: legacy.questionNotebookReferences,
     persona: legacy.persona,
-    memoryReferences: legacy.memoryReferences,
   };
 }

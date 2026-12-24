@@ -1,8 +1,10 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { memo, useState } from "react";
+import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { ChevronDown, X, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { UploadState } from "@/features/chat/controllers/uploads";
 
 /**
  * One row in the reference tree: an attachment, a Space reference, a
@@ -22,6 +24,15 @@ export interface ContextTreeItem {
   thumbnailUrl?: string;
   /** Optional click action (e.g. open attachment preview). */
   onClick?: () => void;
+  /** A named way into another surface (e.g. "Open in reader"). */
+  action?: {
+    label: string;
+    href: string;
+    /** Runs before the link's default navigation; the action may prevent it. */
+    onClick?: (event: ReactMouseEvent<HTMLAnchorElement>) => void;
+  };
+  /** How far a file is on its way to the server (composer only). */
+  upload?: UploadState | null;
   /** Optional remove action (composer only). */
   onRemove?: () => void;
 }
@@ -52,7 +63,7 @@ function ElbowMark({
       height="12"
       viewBox="0 0 12 12"
       fill="none"
-      className={`mt-[3.5px] shrink-0 self-start text-[var(--muted-foreground)]/45 ${flip}`}
+      className={`mt-[3.5px] shrink-0 self-start text-[var(--muted-foreground)] ${flip}`}
     >
       {/* vertical arm from the box edge, rounded corner, horizontal arm */}
       <path
@@ -79,7 +90,7 @@ function FoldMark({ visible }: { visible: boolean }) {
       height="12"
       viewBox="0 0 12 12"
       fill="none"
-      className="shrink-0 text-[var(--muted-foreground)]/55"
+      className="shrink-0 text-[var(--muted-foreground)]"
     >
       {visible && (
         <>
@@ -149,7 +160,7 @@ export default memo(function ContextReferenceTree({
             <span className="shrink-0 font-medium text-[var(--muted-foreground)]">
               {item.kind}
             </span>
-            <span className="min-w-0 truncate text-[var(--muted-foreground)]/80">
+            <span className="min-w-0 truncate text-[var(--muted-foreground)]">
               {item.label}
             </span>
           </>
@@ -163,7 +174,7 @@ export default memo(function ContextReferenceTree({
               <button
                 type="button"
                 onClick={item.onClick}
-                className={`flex min-w-0 items-center gap-1.5 rounded-md text-left transition-colors hover:text-[var(--foreground)] [&>span]:hover:text-[var(--foreground)] ${rowDirClass}`}
+                className={`flex min-w-0 items-center gap-1.5 rounded-md text-left transition-colors hover:text-[var(--foreground)] hover:[&>span]:text-[var(--foreground)] ${rowDirClass}`}
               >
                 {Inner}
               </button>
@@ -175,10 +186,19 @@ export default memo(function ContextReferenceTree({
                 type="button"
                 onClick={item.onRemove}
                 aria-label={t("Remove")}
-                className="shrink-0 rounded p-0.5 text-[var(--muted-foreground)]/60 opacity-0 transition-opacity hover:text-[var(--foreground)] focus-visible:opacity-100 group-hover/ref:opacity-100"
+                className="shrink-0 rounded p-0.5 text-[var(--muted-foreground)] opacity-0 transition-opacity hover:text-[var(--foreground)] focus-visible:opacity-100 group-hover/ref:opacity-100"
               >
                 <X size={11} strokeWidth={2} />
               </button>
+            ) : null}
+            {item.action ? (
+              <a
+                href={item.action.href}
+                onClick={item.action.onClick}
+                className="shrink-0 rounded px-1 py-0.5 text-[11px] font-medium text-[var(--muted-foreground)] underline-offset-2 transition-colors hover:text-[var(--foreground)] hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              >
+                {item.action.label}
+              </a>
             ) : null}
           </span>
         );
@@ -190,7 +210,7 @@ export default memo(function ContextReferenceTree({
       type="button"
       onClick={() => setExpanded((prev) => !prev)}
       aria-expanded={expanded}
-      className={`flex items-center gap-1.5 rounded-md text-[12px] font-medium leading-[1.6] text-[var(--muted-foreground)]/80 transition-colors hover:text-[var(--foreground)] ${rowDirClass}`}
+      className={`flex items-center gap-1.5 rounded-md text-[12px] font-medium leading-[1.6] text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)] ${rowDirClass}`}
     >
       <FoldMark visible={!expanded} />
       <span>

@@ -1,18 +1,20 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 // Classic UI snapshot — web/components/learning/LearningDashboard.tsx as it
 // ships on dev (frozen at 3cbecb2). Do not evolve this copy; the modern
 // learning home lives in components/learning/LearningDashboard.tsx.
 
-import { pageGridClass } from '@/components/layout/FeaturePage'
+import { pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
+import Link from 'next/link'
 import { useEffect, useState } from 'react'
-import { BookOpen, Route } from 'lucide-react'
+import { MessageCirclePlus, Route } from 'lucide-react';
 import { useTranslation } from 'react-i18next'
 import { apiFetch, apiUrl } from '@/lib/api'
 import { scopedUrl } from '@/lib/workspace-scope'
-import { bookRoute } from '@/lib/learning-routes'
+import { learningChatRoute } from '@/lib/learning-routes'
 import {
-  masterySessionRoute,
+  learningConversationRoute,
   masteryOpeningMessage,
   MASTERY_OPENING_SCOPE,
 } from '@/lib/mastery-mode'
@@ -36,10 +38,7 @@ import { LEARNING_SURFACES, learningSurface } from '@/components/learning/surfac
 export function ClassicLearningDashboard() {
   const { t } = useTranslation()
   const [sources, setSources] = useState<LearningSources>({
-    books: [],
     mastery: [],
-    reading: [],
-    watching: [],
   })
   const [failed, setFailed] = useState<LearningKind[]>([])
   const [loading, setLoading] = useState(true)
@@ -52,22 +51,19 @@ export function ClassicLearningDashboard() {
       if (busy || document.visibilityState === 'hidden') return
       busy = true
       let failures: LearningKind[] = []
-      let result: LearningSources = { books: [], mastery: [], reading: [], watching: [] }
+      let result: LearningSources = { mastery: [] }
       try {
         const response = await apiFetch(apiUrl(scopedUrl('/api/dashboard/learning-index', '')), { signal: AbortSignal.timeout(20000) })
         if (!response.ok) throw new Error('Learning index unavailable')
         const payload = await response.json() as { sources: LearningSources; failed: LearningKind[] }
         result = payload.sources
         failures = payload.failed
-      } catch { failures = ['books', 'mastery', 'reading', 'watching'] }
-      const { books, mastery, reading, watching } = result
+      } catch { failures = ['mastery'] }
+      const { mastery } = result
       if (alive) {
         // Preserve previously loaded content if a refresh fails.
         setSources(previous => ({
-          books: failures.includes('books') && !books.length ? previous.books : books,
           mastery: failures.includes('mastery') && !mastery.length ? previous.mastery : mastery,
-          reading: failures.includes('reading') && !reading.length ? previous.reading : reading,
-          watching: failures.includes('watching') && !watching.length ? previous.watching : watching,
         }))
         setFailed(failures)
         setLoading(false)
@@ -93,6 +89,12 @@ export function ClassicLearningDashboard() {
       back={false}
       title={t('Personalized Learning')}
       subtitle={t('One tutor, your own way to learn.')}
+      action={
+        <Link href={learningChatRoute()} prefetch={false} className={pageActionClass('secondary')}>
+          <MessageCirclePlus size={15} />
+          {t('New learning conversation')}
+        </Link>
+      }
     >
       {/* The ways in lead the page: everything below them assumes you already
           chose one. Each opens its own introduction before it commits you. */}
@@ -111,7 +113,7 @@ export function ClassicLearningDashboard() {
         <LearningSkeleton count={4} />
       ) : (
         <>
-          {(todos.reviews.length > 0 || todos.books.length > 0) && (
+          {(todos.reviews.length > 0) && (
             <section aria-labelledby="learning-todos" className="mb-9">
               <h2 id="learning-todos" className="mb-3 text-[13.5px] font-semibold">
                 {t('What needs your attention')}
@@ -120,7 +122,7 @@ export function ClassicLearningDashboard() {
                 {todos.reviews.map(topic => (
                   <LearningCard
                     key={`${topic.content_workspace_id}:${topic.path_id}`}
-                    href={scopedUrl(masterySessionRoute(topic.path_id, 'review', topic.content_workspace_id || ''), topic.content_workspace_id || '')}
+                    href={scopedUrl(learningConversationRoute(topic.path_id, 'review', topic.content_workspace_id || ''), topic.content_workspace_id || '')}
                     title={topic.name || topic.metadata.goal}
                     icon={<Route size={19} />}
                     subtitle={t('{{count}} reviews due', {
@@ -136,22 +138,6 @@ export function ClassicLearningDashboard() {
                         }),
                         MASTERY_OPENING_SCOPE
                       )
-                    }
-                  />
-                ))}
-                {todos.books.map(book => (
-                  <LearningCard
-                    key={`${book.content_workspace_id}:${book.id}`}
-                    href={scopedUrl(bookRoute(book.id, null, ""), book.content_workspace_id || "")}
-                    title={book.title}
-                    icon={<BookOpen size={19} />}
-                    subtitle={
-                      <>
-                        {book.status === 'paused' ? t('Paused') : t('Compiling')}
-                        {book.status === 'paused' && book.metadata.pause_reason
-                          ? ` · ${book.metadata.pause_reason}`
-                          : ''}
-                      </>
                     }
                   />
                 ))}
@@ -184,7 +170,7 @@ export function ClassicLearningDashboard() {
           {!recent.length && failed.length === 0 && (
             <LearningEmptyState
               title={t('Your next learning journey starts here')}
-              description={t('Choose a book, a topic, a collection or a video to begin.')}
+              description={t('Explore a topic, or open a collection.')}
             />
           )}
         </>

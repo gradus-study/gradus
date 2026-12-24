@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -10,6 +11,7 @@ import {
   repairChineseEmphasis,
   repairMalformedStrongEmphasis,
   safeDecodeURIComponent,
+  stripHtmlCommentsForDisplay,
 } from "../lib/markdown-display";
 
 test("repairChineseEmphasis repairs punctuation boundaries only for CJK replies", () => {
@@ -212,7 +214,6 @@ test("normalizeMarkdownForDisplay does not mistake code-like prose for HTML bloc
   const inputs = [
     "`<pre>`\n###Heading",
     String.raw`\<pre>` + "\n###Heading",
-    "<!-- example: <pre> -->\n###Heading",
     "<code@example.com>\n###Heading",
   ];
 
@@ -222,6 +223,11 @@ test("normalizeMarkdownForDisplay does not mistake code-like prose for HTML bloc
       input.replace("###Heading", "### Heading"),
     );
   }
+  // A comment is hidden from display, and the heading after it still normalizes.
+  assert.equal(
+    normalizeMarkdownForDisplay("<!-- example: <pre> -->\n###Heading"),
+    "### Heading",
+  );
 });
 
 test("normalizeMarkdownForDisplay decodes dense non-ASCII JSON escapes", () => {
@@ -531,4 +537,37 @@ test("appendWithEmphasisRepair leaves non-Chinese replies untouched", () => {
     appendWithEmphasisRepair("ignored", "**bold**", "text**bold**", "en"),
     "text**bold**",
   );
+});
+
+test("normalizeMarkdownForDisplay hides HTML comments outside code", () => {
+  assert.equal(
+    normalizeMarkdownForDisplay("Before <!-- tm:cite q:3 --> after"),
+    "Before  after",
+  );
+  assert.equal(
+    normalizeMarkdownForDisplay("Line one\n<!--\nmulti\nline\n-->\nLine two"),
+    "Line one\n\nLine two",
+  );
+  // A comment still being streamed (no closing marker yet) is hidden too.
+  assert.equal(normalizeMarkdownForDisplay("Answer <!-- partial"), "Answer ");
+  assert.equal(hasVisibleMarkdownContent("<!-- only a comment -->"), false);
+});
+
+test("HTML comments inside code fences and inline code are kept", () => {
+  const fenced = "Text\n\n```html\n<!-- kept in fence -->\n<p>x</p>\n```\n\n<!-- hidden -->";
+  const shown = normalizeMarkdownForDisplay(fenced);
+  assert.ok(shown.includes("<!-- kept in fence -->"));
+  assert.ok(!shown.includes("hidden"));
+  const inline = normalizeMarkdownForDisplay("Use `<!-- note -->` in HTML.");
+  assert.ok(inline.includes("`<!-- note -->`"));
+  // An open fence while streaming keeps its comments as well.
+  const streaming = normalizeMarkdownForDisplay("Code:\n\n```html\n<!-- still typing");
+  assert.ok(streaming.includes("<!-- still typing"));
+});
+
+test("stripHtmlCommentsForDisplay can preserve source line numbers", () => {
+  const source = "a\n<!-- x\ny -->\nb";
+  assert.equal(stripHtmlCommentsForDisplay(source, true), "a\n\n\nb");
+  assert.equal(stripHtmlCommentsForDisplay(source, true).split("\n").length, source.split("\n").length);
+  assert.equal(stripHtmlCommentsForDisplay("no comment"), "no comment");
 });

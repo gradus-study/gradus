@@ -1,16 +1,21 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import {
+  InlineNumberSettingRow,
+  InlineTextConfirmField,
+} from "@/components/settings/InlineSettingField";
 import {
   SettingRow,
   SettingSection,
   SettingsPageHeader,
   inputClass,
 } from "@/components/settings/shared";
-import { useSettings } from "@/features/settings/store/SettingsStore";
+import { useSerializedObjectCommit } from "@/hooks/useSerializedObjectCommit";
 import { apiFetch, apiUrl } from "@/lib/api";
 import {
   RuntimeHealthCard,
@@ -95,15 +100,14 @@ function DetailTile({
 export default function NetworkSettingsPage() {
   const { t } = useTranslation();
   const runtime = useRuntimeStatus();
-  const { registerExtension, pendingExtensionPayload, draftRevision } =
-    useSettings();
   const apiBasePlaceholder = "https://api.example.com";
   const corsPlaceholder = "https://learn.example.com\nhttp://10.0.0.5:3782";
   const [payload, setPayload] = useState<NetworkSettingsPayload | null>(null);
-  const [draft, setDraft] = useState<NetworkSettings | null>(null);
-  const [corsText, setCorsText] = useState("");
+  const [settings, setSettings] = useState<NetworkSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { setServerValue, commitWithLatest } =
+    useSerializedObjectCommit<NetworkSettings>();
 
   useEffect(() => {
     let cancelled = false;
@@ -123,12 +127,10 @@ export default function NetworkSettingsPage() {
         }
         if (cancelled) return;
         const next = data as NetworkSettingsPayload;
+        const normalized = normalizeDraft(next);
+        setServerValue(normalized);
         setPayload(next);
-        const pending = pendingExtensionPayload("network") as
-          NetworkSettings | undefined;
-        const resolved = pending ?? normalizeDraft(next);
-        setDraft(resolved);
-        setCorsText((resolved.cors_origins || []).join("\n"));
+        setSettings(normalized);
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : String(err));
@@ -137,72 +139,40 @@ export default function NetworkSettingsPage() {
         if (!cancelled) setLoading(false);
       }
     }
-    load();
+    void load();
     return () => {
       cancelled = true;
     };
-  }, [draftRevision, pendingExtensionPayload, t]);
+  }, [setServerValue, t]);
 
-  const dirty = useMemo(() => {
-    if (!payload || !draft) return false;
-    const current = normalizeDraft(payload);
-    return (
-      current.backend_port !== draft.backend_port ||
-      current.frontend_port !== draft.frontend_port ||
-      current.public_api_base !== draft.public_api_base ||
-      JSON.stringify(current.cors_origins) !==
-        JSON.stringify(splitOrigins(corsText))
-    );
-  }, [corsText, draft, payload]);
-
-  // Flush through the global Apply (top toolbar) instead of a local button.
-  // Refs keep the registered ``save`` closure reading the latest draft.
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const corsRef = useRef(corsText);
-  corsRef.current = corsText;
-  const save = useCallback(async () => {
-    const current = draftRef.current;
-    if (!current) return;
-    setError(null);
-    try {
-      const response = await apiFetch(apiUrl("/api/settings/network"), {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...current,
-          cors_origins: splitOrigins(corsRef.current),
-        }),
+  const commitNetworkPatch = useCallback(
+    async (patch: Partial<NetworkSettings>) => {
+      await commitWithLatest(async (current) => {
+        setError(null);
+        const nextSettings: NetworkSettings = { ...current, ...patch };
+        const response = await apiFetch(apiUrl("/api/settings/network"), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(nextSettings),
+        });
+        const data = (await response.json().catch(() => ({}))) as
+          NetworkSettingsPayload | { detail?: string };
+        if (!response.ok) {
+          throw new Error(
+            "detail" in data && data.detail
+              ? data.detail
+              : t("Failed to save network settings."),
+          );
+        }
+        const next = data as NetworkSettingsPayload;
+        const normalized = normalizeDraft(next);
+        setPayload(next);
+        setSettings(normalized);
+        return { saved: normalized };
       });
-      const data = (await response.json().catch(() => ({}))) as
-        NetworkSettingsPayload | { detail?: string };
-      if (!response.ok) {
-        throw new Error(
-          "detail" in data && data.detail
-            ? data.detail
-            : t("Failed to save network settings."),
-        );
-      }
-      const next = data as NetworkSettingsPayload;
-      setPayload(next);
-      setDraft(normalizeDraft(next));
-      setCorsText((next.settings.cors_origins || []).join("\n"));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      throw err;
-    }
-  }, [t]);
-
-  useEffect(() => {
-    registerExtension("network", {
-      dirty,
-      save,
-      payload: draft
-        ? { ...draft, cors_origins: splitOrigins(corsText) }
-        : null,
-    });
-    return () => registerExtension("network", null);
-  }, [dirty, draft, corsText, save, registerExtension]);
+    },
+    [commitWithLatest, t],
+  );
 
   return (
     <div data-tour="tour-network">
@@ -250,7 +220,7 @@ export default function NetworkSettingsPage() {
         </div>
       )}
 
-      {!loading && payload && draft && (
+      {!loading && payload && settings && (
         <>
           <div className="mb-7 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             <DetailTile
@@ -293,51 +263,21 @@ export default function NetworkSettingsPage() {
               "These ports are read during startup. Docker port mappings must match the container-side values.",
             )}
           >
-            <SettingRow
-              title={t("Backend port")}
-              description={t("FastAPI listens on this port.")}
-              control={
-                <input
-                  className={`${inputClass} w-28`}
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={draft.backend_port}
-                  onChange={(event) =>
-                    setDraft((current) =>
-                      current
-                        ? {
-                            ...current,
-                            backend_port: Number(event.target.value),
-                          }
-                        : current,
-                    )
-                  }
-                />
-              }
+            <InlineNumberSettingRow
+              label={t("Backend port")}
+              help={t("FastAPI listens on this port.")}
+              min={1}
+              max={65535}
+              value={settings.backend_port}
+              onCommit={(n) => commitNetworkPatch({ backend_port: n })}
             />
-            <SettingRow
-              title={t("Frontend port")}
-              description={t("Next.js serves the Web UI on this port.")}
-              control={
-                <input
-                  className={`${inputClass} w-28`}
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={draft.frontend_port}
-                  onChange={(event) =>
-                    setDraft((current) =>
-                      current
-                        ? {
-                            ...current,
-                            frontend_port: Number(event.target.value),
-                          }
-                        : current,
-                    )
-                  }
-                />
-              }
+            <InlineNumberSettingRow
+              label={t("Frontend port")}
+              help={t("Next.js serves the Web UI on this port.")}
+              min={1}
+              max={65535}
+              value={settings.frontend_port}
+              onCommit={(n) => commitNetworkPatch({ frontend_port: n })}
             />
           </SettingSection>
 
@@ -353,16 +293,13 @@ export default function NetworkSettingsPage() {
                 "Leave blank for local Docker. Use the externally reachable backend URL, including any proxy path.",
               )}
               control={
-                <input
-                  className={`${inputClass} w-[360px] max-w-[48vw]`}
+                <InlineTextConfirmField
+                  ariaLabel={t("Public API base")}
                   placeholder={apiBasePlaceholder}
-                  value={draft.public_api_base}
-                  onChange={(event) =>
-                    setDraft((current) =>
-                      current
-                        ? { ...current, public_api_base: event.target.value }
-                        : current,
-                    )
+                  className={`${inputClass} w-[360px] max-w-[48vw]`}
+                  value={settings.public_api_base}
+                  onCommit={(nextBase) =>
+                    commitNetworkPatch({ public_api_base: nextBase })
                   }
                 />
               }
@@ -376,11 +313,15 @@ export default function NetworkSettingsPage() {
             )}
           >
             <div className="py-4">
-              <textarea
-                className={`${inputClass} min-h-28 resize-y font-mono text-[12.5px] leading-relaxed`}
+              <InlineTextConfirmField
+                multiline
+                ariaLabel={t("CORS origins")}
                 placeholder={corsPlaceholder}
-                value={corsText}
-                onChange={(event) => setCorsText(event.target.value)}
+                className={`${inputClass} min-h-28 resize-y font-mono text-[12.5px] leading-relaxed`}
+                value={(settings.cors_origins || []).join("\n")}
+                onCommit={(nextText) =>
+                  commitNetworkPatch({ cors_origins: splitOrigins(nextText) })
+                }
               />
               <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--muted-foreground)]">
                 {t(

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -231,7 +232,7 @@ test("Codex OAuth reports a stable error for an invalid successful response", as
       assert.equal(error.code, "invalid_response");
       assert.equal(
         error.message,
-        "DeepTutor returned an invalid Codex OAuth response.",
+        "Gradus returned an invalid Codex OAuth response.",
       );
       assert.equal(error.message.includes(responseBody), false);
       assert.equal(error.message.includes("text/html"), false);
@@ -402,7 +403,7 @@ test("Codex status polling waits for each request and stops state updates after 
   const pollingEffect = componentBlock(
     source,
     "if (pending || !status || !shouldPollCodexStatus(status)) return;",
-    "// Reloading replaces",
+    "const syncCatalog",
   );
 
   assert.match(
@@ -591,8 +592,8 @@ test("Remote Codex guidance uses the real callback port and explicit user action
     "const openAuthorization",
   );
   assert.match(copyCommand, /navigator\.clipboard\.writeText\(sshCommand\)/);
-  assert.match(copyCommand, /setToast\(t\("codex\.oauth\.commandCopied"\)\)/);
-  assert.match(copyCommand, /setToast\(t\("codex\.oauth\.copyFailed"\)\)/);
+  assert.match(copyCommand, /t\("codex\.oauth\.commandCopied"\)/);
+  assert.match(copyCommand, /t\("codex\.oauth\.copyFailed"\)/);
 
   const openAuthorization = componentBlock(
     source,

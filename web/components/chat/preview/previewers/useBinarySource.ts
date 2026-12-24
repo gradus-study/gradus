@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
@@ -18,6 +19,11 @@ export type BinarySourceState =
  * renderer (docx-preview / exceljs). Size-guards via the content-length
  * header and aborts on unmount / url change. Mirrors {@link useTextSource}
  * but yields raw bytes instead of decoded text.
+ *
+ * Passing *objectMimeType* also exposes the bytes as an object URL for an
+ * `<img>`. The response's `Content-Type` is authoritative for that blob; the
+ * argument is only the fallback for a response that omits the header, so a
+ * WebP body is never labelled as PNG.
  */
 export function useBinarySource(url: string | null, objectMimeType?: string): BinarySourceState {
   const [state, setState] = useState<BinarySourceState>({ kind: "loading" });
@@ -46,7 +52,14 @@ export function useBinarySource(url: string | null, objectMimeType?: string): Bi
         }
         const buffer = await res.arrayBuffer();
         if (controller.signal.aborted || reqIdRef.current !== reqId) return; // superseded
-        if (objectMimeType) objectUrl = URL.createObjectURL(new Blob([buffer], { type: objectMimeType }));
+        if (objectMimeType !== undefined) {
+          const headerType =
+            res.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+          const type = headerType || objectMimeType;
+          objectUrl = URL.createObjectURL(
+            type ? new Blob([buffer], { type }) : new Blob([buffer]),
+          );
+        }
         setState({ kind: "ready", buffer, ...(objectUrl ? { objectUrl } : {}) });
       } catch (err) {
         if (controller.signal.aborted) return;

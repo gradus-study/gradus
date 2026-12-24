@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Maps a chat attachment to the preview renderer it should use.
  *
@@ -31,10 +32,10 @@ export interface FilePreviewSource {
   /** Backend classification — "image" or anything else. Useful for
    *  attachments where the filename has no extension but the MIME is set. */
   type?: string;
-  /** Public URL served by /files/attachments. Preferred over base64. */
+  /** Served URL, or a blob: URL of a file this page is still uploading. */
   url?: string;
-  /** Inline base64 payload — only present for pending (un-sent) attachments
-   *  or messages that pre-date the storage rollout. */
+  /** Inline base64 payload — only present in messages that pre-date the
+   *  storage rollout. */
   base64?: string;
   /** Plain-text rendering of office docs, populated by the backend. */
   extractedText?: string;
@@ -125,8 +126,7 @@ export function previewKindFor(source: FilePreviewSource): PreviewKind {
 
 /**
  * Build the in-browser-loadable URL for the preview, falling back to a
- * data URL when the original file lives only as base64 in memory (the
- * pending-attachment case in the composer).
+ * data URL when a message pre-dates the storage rollout.
  *
  * Returns ``null`` when neither is available; renderers should then show a
  * "preview not available" affordance.

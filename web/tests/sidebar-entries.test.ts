@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -35,15 +36,7 @@ function inTopic(id: string, pathId: string): SessionSummary {
   });
 }
 
-function inCollection(id: string, workspaceId: string): SessionSummary {
-  return session(id, {
-    workspace_mode: "immersive_reading",
-    reading_workspace_id: workspaceId,
-  });
-}
-
 const TOPICS = [{ path_id: "langgraph", name: "LangGraph", emoji: "" }];
-const COLLECTIONS = [{ workspace_id: "shelf", title: "Papers" }];
 
 test("a group sits in the slot of the newest conversation inside it", () => {
   const entries = buildSidebarEntries({
@@ -61,39 +54,26 @@ test("a group sits in the slot of the newest conversation inside it", () => {
   );
 });
 
-test("a group is one entry holding its rows in arrival order", () => {
-  const entries = buildSidebarEntries({
-    roots: [
-      inCollection("read-new", "shelf"),
-      session("chat"),
-      inCollection("read-old", "shelf"),
-    ],
-    readingCollections: COLLECTIONS,
-  });
-  const group = entries[0];
-  assert.equal(group.kind, "group");
-  if (group.kind !== "group") return;
-  assert.equal(group.group, "reading");
-  assert.equal(group.label, "Papers");
-  assert.deepEqual(
-    group.rows.map((row) => row.session_id),
-    ["read-new", "read-old"],
-  );
-  assert.equal(entries.length, 2);
-});
-
 test("conversations whose group label is gone are listed on their own", () => {
-  // A topic index that failed to load, or a deleted collection: filing the
-  // conversation under a heading nobody can name would lose it entirely.
   const entries = buildSidebarEntries({
-    roots: [inTopic("study", "langgraph"), inCollection("read", "shelf")],
+    roots: [inTopic("study", "langgraph"), inTopic("orphan", "missing-topic")],
+    masteryTopics: TOPICS,
   });
   assert.deepEqual(
     entries.map((entry) => `${entry.kind}:${entry.id}`),
-    ["session:study", "session:read"],
+    ["group:langgraph", "session:orphan"],
   );
 });
 
+test("conversations remain visible when the topic index fails to load", () => {
+  const entries = buildSidebarEntries({
+    roots: [inTopic("study", "langgraph"), inTopic("orphan", "missing-topic")],
+  });
+  assert.deepEqual(
+    entries.map((entry) => `${entry.kind}:${entry.id}`),
+    ["session:study", "session:orphan"],
+  );
+});
 
 test("a hand-dragged order moves a group above a conversation", () => {
   const roots = [

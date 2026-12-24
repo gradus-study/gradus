@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
@@ -6,9 +7,11 @@ import { useUiLayout } from "@/hooks/useUiLayout";
 import type { UiLayout } from "@/lib/ui-layout";
 import { classicTokens } from "./classic/tokens";
 import { modernTokens } from "./modern/tokens";
+import { tmTokens } from "./tm/tokens";
 import type { UiLayoutTokens } from "./types";
 
 const UI_LAYOUT_TOKENS: Record<UiLayout, UiLayoutTokens> = {
+  tm: tmTokens,
   classic: classicTokens,
   modern: modernTokens,
 };

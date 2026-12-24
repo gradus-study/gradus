@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type {
   ProviderRef,
   Catalog,
@@ -50,8 +51,6 @@ export const REGISTRY_SERVICES: ServiceName[] = [
   "search",
   "tts",
   "stt",
-  "imagegen",
-  "videogen",
 ];
 export const SERVICE_TITLES: Record<ServiceName, string> = {
   llm: "Language models",
@@ -60,8 +59,6 @@ export const SERVICE_TITLES: Record<ServiceName, string> = {
   search: "Search",
   tts: "Text-to-Speech",
   stt: "Speech-to-Text",
-  imagegen: "Image Generation",
-  videogen: "Video Generation",
 };
 export function providerIdentity(ref: ProviderRef): string {
   return ref.connection_id
@@ -162,7 +159,7 @@ export function providerUsage(
       ) === source.id,
   ).length;
 }
-export const PROVIDER_SERVICES: ServiceName[] = ["llm", "embedding", "tts", "stt", "imagegen", "videogen", "search"];
+export const PROVIDER_SERVICES: ServiceName[] = ["llm", "embedding", "tts", "stt", "search"];
 
 export function providerServiceSupport(
   source: ProviderSource, service: ServiceName,
@@ -338,6 +335,19 @@ export function reconcileRegistrySave(
             bucket.profiles = bucket.profiles.filter((p) => p.id !== now.id);
         }
       }
+    } else if (
+      !now &&
+      !before &&
+      saved &&
+      edit.kind === "model" &&
+      edit.model?.provider_ref &&
+      !edit.delete
+    ) {
+      // Adding a model creates its profile in the same request. Neither the
+      // draft nor the submitted snapshot has that profile yet, so adopting
+      // only the addressed profile keeps the new row visible after the save
+      // without a page reload or replacing unrelated local edits.
+      bucket.profiles.push(structuredClone(saved));
     }
     if (
       same(

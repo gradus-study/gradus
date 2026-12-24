@@ -1,7 +1,6 @@
+// Modified by the Gradus project, 2026.
 import { apiFetch, apiUrl } from "@/lib/api";
 import type { AccountRole } from "@/lib/account-role";
-
-export type AccountPreset = "standard" | "learner" | "custom";
 
 export interface UserRecord {
   id: string;
@@ -9,58 +8,10 @@ export interface UserRecord {
   role: AccountRole;
   created_at: string;
   disabled?: boolean;
+  /** User-chosen display name; null/absent falls back to the username. */
+  display_name?: string | null;
   /** Avatar marker: "", "icon:<name>:<color>", or "img:<version>". */
   avatar?: string;
-  preset?: AccountPreset;
-  book_permission?: {
-    create: boolean;
-    default: "none" | "read";
-    books: Record<string, "none" | "read" | "edit">;
-  };
-}
-
-export interface LearnerProfile {
-  age?: number;
-  grade_level?: string;
-  curriculum?: string;
-  language?: string;
-  reading_level?: string;
-  explanation_style?: string;
-}
-
-export async function getLearnerProfile(
-  username: string,
-): Promise<LearnerProfile | null> {
-  const res = await apiFetch(
-    apiUrl(`/api/auth/users/${encodeURIComponent(username)}/learner-profile`),
-  );
-  if (!res.ok) throw new Error("Failed to fetch learner profile");
-  const data = (await res.json()) as {
-    learner_profile?: LearnerProfile | null;
-  };
-  return data.learner_profile ?? null;
-}
-
-export async function setLearnerProfile(
-  username: string,
-  profile: LearnerProfile,
-): Promise<LearnerProfile | null> {
-  const res = await apiFetch(
-    apiUrl(`/api/auth/users/${encodeURIComponent(username)}/learner-profile`),
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(profile),
-    },
-  );
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.detail ?? "Failed to save learner profile");
-  }
-  const data = (await res.json()) as {
-    learner_profile?: LearnerProfile | null;
-  };
-  return data.learner_profile ?? null;
 }
 
 export async function listUsers(): Promise<UserRecord[]> {
@@ -159,23 +110,71 @@ export async function setUserRole(
   }
 }
 
+/**
+ * Reset another account's password (admin only). The backend marks the
+ * account must-change-password, so the user picks a new one at next sign-in.
+ * Wraps the existing PUT /users/{username}/password endpoint; no backend change.
+ */
+export async function resetUserPassword(
+  username: string,
+  newPassword: string,
+): Promise<void> {
+  const res = await apiFetch(
+    apiUrl(`/api/auth/users/${encodeURIComponent(username)}/password`),
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ new_password: newPassword }),
+    },
+  );
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const detail = data?.detail;
+    const message =
+      typeof detail === "string"
+        ? detail
+        : Array.isArray(detail) && detail.length > 0 && detail[0]?.msg
+          ? String(detail[0].msg)
+          : "Failed to reset password";
+    throw new Error(message);
+  }
+}
+
 export interface CreatedUser {
   user_id: string;
   username: string;
   role: AccountRole;
   is_admin: boolean;
-  preset: AccountPreset;
+  display_name?: string | null;
+}
+
+/**
+ * A failed account creation, carrying the HTTP status so the dialog can map
+ * display-name failures (422 invalid, 400 unsupported deployment) to
+ * translated messages instead of showing the raw backend detail.
+ */
+export class CreateUserError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
 }
 
 export async function createUser(
   username: string,
   password: string,
-  preset: AccountPreset = "standard",
+  displayName?: string,
 ): Promise<CreatedUser> {
   const res = await apiFetch(apiUrl("/api/auth/users"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ username, password, preset }),
+    body: JSON.stringify({
+      username,
+      password,
+      ...(displayName ? { display_name: displayName } : {}),
+    }),
   });
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -186,7 +185,7 @@ export async function createUser(
         : Array.isArray(detail) && detail.length > 0 && detail[0]?.msg
           ? String(detail[0].msg)
           : "Failed to create user";
-    throw new Error(message);
+    throw new CreateUserError(res.status, message);
   }
   return (await res.json()) as CreatedUser;
 }

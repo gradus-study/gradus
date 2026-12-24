@@ -1,5 +1,6 @@
+// Modified by the Gradus project, 2026.
 import { describe, expect, it } from 'vitest'
-import { SHORTCUTS, matchesShortcut, shortcutKeys } from '@/lib/shortcuts'
+import { SHORTCUTS, matchesShortcut, shortcutAria, shortcutKeys } from '@/lib/shortcuts'
 
 const key = (init: KeyboardEventInit) => new KeyboardEvent('keydown', init)
 
@@ -20,5 +21,14 @@ describe('shortcuts', () => {
   it('prints the same keys it matches', () => {
     expect(shortcutKeys(SHORTCUTS.newChat, true)).toEqual(['⌘', '⇧', 'O'])
     expect(shortcutKeys(SHORTCUTS.category(2), false)).toEqual(['Ctrl', 'Alt', '3'])
+  })
+
+  it('gives find both platform variants for the aria hint', () => {
+    expect(shortcutKeys(SHORTCUTS.find, true)).toEqual(['⌘', 'F'])
+    expect(shortcutKeys(SHORTCUTS.find, false)).toEqual(['Ctrl', 'F'])
+    expect(shortcutAria(SHORTCUTS.find)).toBe('Control+F Meta+F')
+    expect(shortcutAria(SHORTCUTS.newChat)).toBe(
+      'Control+Shift+O Meta+Shift+O',
+    )
   })
 })

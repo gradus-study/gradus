@@ -1,3 +1,5 @@
+// Modified by the Gradus project, 2026.
+
 /**
  * Auto-grow a controlled textarea so it fits its content from a single
  * line up to a fixed maximum, after which it scrolls. Sharing one hook
@@ -18,16 +20,24 @@ export interface AutoSizedTextareaOptions {
   min?: number;
   /** Maximum height in pixels; beyond this the textarea scrolls. */
   max?: number;
+  /** Marked text belongs to the browser; even resizing can end it on iOS. */
+  isComposingRef?: RefObject<boolean>;
 }
 
 export function useAutoSizedTextarea(
   ref: RefObject<HTMLTextAreaElement | null>,
   value: string,
-  { min = 0, max = Number.POSITIVE_INFINITY }: AutoSizedTextareaOptions = {},
-): void {
+  {
+    min = 0,
+    max = Number.POSITIVE_INFINITY,
+    isComposingRef,
+  }: AutoSizedTextareaOptions = {},
+): () => void {
   const resize = useCallback(() => {
     const el = ref.current;
-    if (!el) return;
+    // Freeze the size while the browser owns marked text. A long pinyin
+    // sequence may clip until commit; ComposerInput forces a final resize.
+    if (!el || isComposingRef?.current) return;
     // scrollHeight includes wrapped placeholder text in an empty textarea.
     // A narrow/entering reading sidebar must not turn that hint into a tall
     // empty composer. Measure the input itself, then restore the hint.
@@ -39,7 +49,7 @@ export function useAutoSizedTextarea(
     const bounded = Math.min(Math.max(natural, min), max);
     el.style.height = `${bounded}px`;
     el.style.overflowY = natural > max ? "auto" : "hidden";
-  }, [ref, min, max]);
+  }, [ref, min, max, isComposingRef]);
 
   useLayoutEffect(resize, [resize, value]);
 
@@ -59,4 +69,6 @@ export function useAutoSizedTextarea(
     observer.observe(el);
     return () => observer.disconnect();
   }, [ref, resize]);
+
+  return resize;
 }

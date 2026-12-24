@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useRef, useState } from "react";
 
@@ -102,7 +103,7 @@ export function revealGapMs(
  *
  * The hook is intentionally generic: it knows nothing about markdown
  * or assistant turns, so it can be reused for any streaming surface
- * (chat, quiz follow-up, book chat, memory workbench, …).
+ * (chat, quiz follow-up, book chat, …).
  */
 export function useSmoothStreamText(
   content: string,

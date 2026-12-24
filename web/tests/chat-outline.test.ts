@@ -1,8 +1,13 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  anchorOfTick,
   buildChatOutline,
+  isQuestionTick,
+  messageHasPracticeOrGradeCard,
   plainTextPreview,
+  tickKeyOf,
   turnAnchorKey,
 } from "../lib/chat-outline";
 
@@ -143,6 +148,116 @@ test("weights are relative to the longest question in the session", () => {
 
 test("empty session yields no ticks", () => {
   assert.deepEqual(buildChatOutline([], {}), []);
+});
+
+function cardConversation(): Msg[] {
+  return [
+    { id: 1, role: "user", content: "Start vectors", parentMessageId: null },
+    {
+      id: 2,
+      role: "assistant",
+      content: "A vector has magnitude and direction.",
+      parentMessageId: 1,
+      events: [
+        {
+          type: "tool_result",
+          source: "mastery",
+          stage: "responding",
+          content: "",
+          metadata: {
+            tool_metadata: {
+              mastery_question: {
+                question_id: "q-practice",
+                prompt: "Which vector is a unit vector?",
+                question_type: "choice",
+              },
+            },
+          },
+          session_id: "synthetic-session",
+          turn_id: "synthetic-turn",
+          seq: 1,
+          timestamp: 0,
+        },
+      ],
+    },
+  ];
+}
+
+test("questions-only mode keeps the reading companion off card ticks", () => {
+  const messages = cardConversation();
+  assert.deepEqual(
+    buildChatOutline(messages, {}).map((entry) => entry.kind ?? "question"),
+    ["question", "card"],
+  );
+
+  const questions = buildChatOutline(messages, {}, { questionsOnly: true });
+  assert.deepEqual(
+    questions.map((entry) => entry.kind ?? "question"),
+    ["question"],
+  );
+  assert.deepEqual(
+    questions.map((entry) => [entry.ordinal, entry.title]),
+    [[1, "Start vectors"]],
+  );
+});
+
+test("a card earns a unique key and jumps to its message row", () => {
+  const entries = buildChatOutline(cardConversation(), {});
+  const keys = entries.map((entry) => entry.key);
+  assert.equal(new Set(keys).size, keys.length, keys.join(","));
+
+  const card = entries.find((entry) => entry.kind === "card");
+  assert.equal(card?.key, "m2:card");
+  assert.equal(card?.tickKey, "m2:card");
+  assert.equal(anchorOfTick(card?.key ?? ""), "m2");
+  assert.equal(tickKeyOf(entries[0]), "m1");
+  assert.equal(tickKeyOf(card!), "m2:card");
+  assert.equal(isQuestionTick("m1"), true);
+  assert.equal(isQuestionTick("m2:card"), false);
+  assert.equal(card?.weight, 0.45);
+  assert.equal(entries[0].weight, 1);
+});
+
+test("practice and grade payloads earn cards without changing question numbering", () => {
+  const messages = cardConversation();
+  const event = messages[1].events![0];
+  messages.push(
+    { id: 3, role: "user", content: "My answer", parentMessageId: 2 },
+    {
+      id: 4,
+      role: "assistant",
+      content: "Your answer was reviewed.",
+      parentMessageId: 3,
+      events: [{ ...event, metadata: { grade_review: { result: "correct" } } }],
+    },
+  );
+  const outline = buildChatOutline(messages, {});
+  assert.deepEqual(
+    outline.map((entry) => [entry.kind ?? "question", entry.ordinal]),
+    [
+      ["question", 1],
+      ["card", 0],
+      ["question", 2],
+      ["card", 0],
+    ],
+  );
+  assert.equal(outline[3].weight, 0.45);
+  for (const metadata of [
+    { mastery_grade: { result: "correct" } },
+    { tool_metadata: { grade_review: { result: "correct" } } },
+    { practice_card: {} },
+    { call_kind: "practice_card_emitted" },
+    { call_kind: "grade_review_emitted" },
+  ]) {
+    assert.equal(
+      messageHasPracticeOrGradeCard({ events: [{ ...event, metadata }] }),
+      true,
+    );
+  }
+  assert.equal(
+    messageHasPracticeOrGradeCard({ events: [{ ...event, metadata: {} }] }),
+    false,
+  );
 });
 
 test("preview flattens markdown to one readable line", () => {

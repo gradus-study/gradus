@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Edit-branching tree helpers.
  *
@@ -218,6 +219,91 @@ export function persistedBranchSelections(
     if (Number.isInteger(id) && id > 0) result[key] = id
   }
   return result
+}
+
+/** Selections that put ``leafId`` on the visible path. A choice is recorded
+ *  only where its ancestors have siblings; every other choice is kept. */
+export function selectPathTo(
+  allMessages: BranchMessage[],
+  selectedBranches: Record<string, number>,
+  leafId: number
+): Record<string, number> {
+  const byId = new Map<number, BranchMessage>()
+  const childCount = new Map<string, number>()
+  for (const message of allMessages) {
+    if (message.id === undefined) continue
+    byId.set(message.id, message)
+    const key = parentKey(message.parentMessageId)
+    childCount.set(key, (childCount.get(key) ?? 0) + 1)
+  }
+  const result = { ...selectedBranches }
+  const visited = new Set<number>()
+  let current = byId.get(leafId)
+  while (current?.id !== undefined && !visited.has(current.id)) {
+    visited.add(current.id)
+    const key = parentKey(current.parentMessageId)
+    if ((childCount.get(key) ?? 0) > 1) result[key] = current.id
+    current = current.parentMessageId == null ? undefined : byId.get(current.parentMessageId)
+  }
+  return result
+}
+
+/** The nearest message at or above ``id`` that the server has saved. */
+export function nearestSavedId(
+  allMessages: BranchMessage[],
+  id: number | null | undefined
+): number | null {
+  const byId = new Map(allMessages.map(message => [message.id, message]))
+  const visited = new Set<number>()
+  let current = id ?? null
+  while (current !== null && current < 0 && !visited.has(current)) {
+    visited.add(current)
+    current = byId.get(current)?.parentMessageId ?? null
+  }
+  return current !== null && current > 0 ? current : null
+}
+
+/** The newest of the ``seen`` messages below ``parentId``, in every version. */
+export function newestSeenBelow(
+  allMessages: BranchMessage[],
+  seen: ReadonlySet<number>,
+  parentId: number | null | undefined
+): number {
+  const below = new Set([parentKey(parentId)])
+  let newest = 0
+  let grew = true
+  // Rows are normally in tree order, so one pass and a check are enough.
+  while (grew) {
+    grew = false
+    for (const { id, parentMessageId } of allMessages) {
+      if (id === undefined || below.has(String(id)) || !below.has(parentKey(parentMessageId))) continue
+      below.add(String(id))
+      grew = true
+      if (seen.has(id)) newest = Math.max(newest, id)
+    }
+  }
+  return newest
+}
+
+/** Whether the server saved this page's message under a parent the page did
+ *  not expect, which means the page is missing turns sent from elsewhere. */
+export function missedEarlierTurns(
+  allMessages: (BranchMessage & { role: string })[],
+  userMessageId: number,
+  savedParentId: number | null
+): boolean {
+  if (savedParentId !== null && !allMessages.some(message => message.id === savedParentId)) {
+    return true
+  }
+  const sent = [...allMessages]
+    .reverse()
+    .find(
+      message =>
+        message.role === 'user' &&
+        message.id !== undefined &&
+        (message.id === userMessageId || message.id < 0)
+    )
+  return sent !== undefined && nearestSavedId(allMessages, sent.parentMessageId) !== savedParentId
 }
 
 /** Select a freshly-created child at a branch point.

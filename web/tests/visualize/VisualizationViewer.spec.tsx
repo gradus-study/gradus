@@ -1,10 +1,8 @@
+// Modified by the Gradus project, 2026.
 import React from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import VisualizationViewer from "@/components/visualize/VisualizationViewer";
-import type {
-  MathAnimatorResult,
-} from "@/lib/math-animator-types";
 import type {
   VisualizeCanvasResult,
   VisualizeResult,
@@ -61,18 +59,6 @@ vi.mock("next/dynamic", async () => {
         );
       return DynamicComponent;
     },
-  };
-});
-
-vi.mock("@/components/math-animator/MathAnimatorViewer", async () => {
-  const React = await import("react");
-  return {
-    default: (props: { result: MathAnimatorResult }) =>
-      React.createElement(
-        "div",
-        { "data-testid": "math-animator-stub" },
-        props.result.output_mode,
-      ),
   };
 });
 
@@ -137,24 +123,6 @@ function canvasResult(
     ...overrides,
   };
 }
-
-const manimResult: VisualizeResult = {
-  render_type: "manim_video",
-  manim: {
-    response: "",
-    output_mode: "video",
-    code: { language: "python", content: "scene = Scene()" },
-    artifacts: [
-      {
-        type: "video",
-        url: "https://example.test/scene.mp4",
-        filename: "scene.mp4",
-      },
-    ],
-    timings: {},
-    render: {},
-  },
-};
 
 beforeEach(() => {
   fixture.chartInstances.length = 0;
@@ -624,13 +592,4 @@ it("renders an unknown native renderer as an explicit error", () => {
   expect(
     screen.getByText("No native renderer is registered for particle3d."),
   ).toBeInTheDocument();
-});
-
-it("delegates manim results to the math animator viewer", async () => {
-  render(<VisualizationViewer result={manimResult} />);
-  expect(await screen.findByTestId("math-animator-stub")).toBeInTheDocument();
-  expect(screen.getByText("video")).toBeInTheDocument();
-  expect(
-    screen.queryByRole("button", { name: "Show code" }),
-  ).not.toBeInTheDocument();
 });

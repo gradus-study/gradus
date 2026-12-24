@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Reading a mastery question — and its verdict — out of a turn's events.
  *
@@ -48,7 +49,6 @@ export interface MasteryQuestion {
   allowFreeText: boolean;
   /** A single durable interaction may own several independently graded items. */
   questions?: MasteryQuestion[];
-  visual?: { task: string; answerCues: string; keyStatus: string; hintsUsed: number; pixelsInspected?: boolean; sources: { imageUrl: string; url: string; sourcePath: string; page: number | null }[] };
 }
 
 export interface MasteryGradeResult {
@@ -117,10 +117,6 @@ function parseQuestion(value: unknown): MasteryQuestion | null {
         .filter((option) => option.label)
     : [];
   const attempt = Number(raw.attempt);
-  const visual = asRecord(raw.visual);
-  const visualSources = Array.isArray(visual?.sources) ? visual.sources.map(asRecord).filter((ref): ref is Record<string, unknown> => ref !== null)
-    .filter((ref) => text(ref.image_url).startsWith("/api/knowledge-bases/") && text(ref.url).startsWith("/api/knowledge-bases/"))
-    .map((ref) => ({ imageUrl: text(ref.image_url), url: text(ref.url), sourcePath: text(ref.source_path), page: typeof ref.page === "number" ? ref.page : null })) : [];
   return {
     questionId,
     prompt: text(raw.prompt),
@@ -131,7 +127,6 @@ function parseQuestion(value: unknown): MasteryQuestion | null {
     options,
     allowFreeText: raw.allow_free_text !== false,
     ...(questions ? { questions } : {}),
-    ...(visual ? { visual: { task: text(visual.task), answerCues: text(visual.answer_cues), keyStatus: text(visual.key_status), hintsUsed: Number(visual.hints_used) || 0, pixelsInspected: visual.pixels_inspected === true, sources: visualSources } } : {}),
   };
 }
 

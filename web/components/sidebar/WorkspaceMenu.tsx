@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import Image from 'next/image'
 import Link from 'next/link'
@@ -8,8 +9,7 @@ import { useTranslation } from 'react-i18next'
 import { useMenuPopover } from '@/shared/ui/useMenuPopover'
 import Tooltip from '@/shared/ui/Tooltip'
 import { useWorkspaceChoices } from '@/components/workspaces/useWorkspaceChoices'
-import { VersionBadge } from '@/components/sidebar/VersionBadge'
-import { clientEditionLabel } from '@/lib/version'
+import { clientLabel } from '@/lib/version'
 
 const GLYPH_TINTS = ['#e3655b', '#d9822b', '#c9a227', '#4f9d69', '#3d8fb8', '#6c6fd1', '#a35fc0', '#c25b8a']
 
@@ -18,7 +18,7 @@ export function WorkspaceGlyph({ name, general, size = 22 }: { name: string; gen
   if (general)
     return (
       <span aria-hidden className="dt-workspace-glyph is-general" style={{ width: size, height: size }}>
-        <Image src="/brand/color-logo.png" alt="" width={size} height={size} className="h-full w-full object-contain" />
+        <Image src="/brand/icon.svg" alt="" width={size} height={size} className="h-full w-full object-contain" />
       </span>
     )
   let hash = 0
@@ -132,11 +132,10 @@ export function WorkspaceMenu({
           <div className="dt-menu-footer">
             <span
               className="min-w-0 truncate"
-              title={clientEditionLabel(process.env.NEXT_PUBLIC_APP_VERSION)}
+              title={clientLabel(process.env.NEXT_PUBLIC_APP_VERSION)}
             >
-              {clientEditionLabel(process.env.NEXT_PUBLIC_APP_VERSION, undefined, 'short')}
+              {clientLabel(process.env.NEXT_PUBLIC_APP_VERSION, 'short')}
             </span>
-            <VersionBadge onNavigate={close} />
           </div>
         </div>
       )}

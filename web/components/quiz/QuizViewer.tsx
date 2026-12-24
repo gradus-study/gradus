@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   type ChangeEvent,
@@ -9,7 +10,6 @@ import {
   useState,
 } from "react";
 import {
-  Bookmark,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -41,6 +41,7 @@ import {
   startQuizJudge,
   type QuizJudgeHandle,
 } from "@/lib/quiz-judge";
+import { isPhotoFile, preparePhoto, UnreadablePhotoError } from "@/lib/photo-upload";
 import { type QuizQuestion } from "@/lib/quiz-types";
 import CategoryMenu from "@/components/space/question-bank/CategoryMenu";
 import {
@@ -112,6 +113,9 @@ const EMPTY_ANSWER: AnswerState = {
   submitted: false,
   images: [],
 };
+
+/** All photos of an answer travel in one message, so each must be small. */
+const UNTOUCHED_PHOTO_BYTES = 1024 * 1024;
 
 function makeAnswerImageId(): string {
   return randomUuid().replaceAll("-", "").slice(0, 12);
@@ -205,7 +209,6 @@ export default function QuizViewer({
   const lastReportedSignatureRef = useRef("");
 
   const [entryIds, setEntryIds] = useState<Record<string, number>>({});
-  const [bookmarked, setBookmarked] = useState<Record<string, boolean>>({});
   // Captured from the notebook entry on lookup so QuizFollowupTabBody
   // can hydrate prior chat history when the follow-up tab opens.
   const [followupSessionIds, setFollowupSessionIds] = useState<
@@ -244,6 +247,11 @@ export default function QuizViewer({
     [answers],
   );
 
+  const [preparingPhotos, setPreparingPhotos] = useState(false);
+  const [unreadablePhotos, setUnreadablePhotos] = useState<
+    Record<number, string>
+  >({});
+
   const updateAnswer = useCallback(
     (patch: Partial<AnswerState>) =>
       setAnswers((prev) => ({
@@ -265,7 +273,6 @@ export default function QuizViewer({
         const entry = await lookupNotebookEntry(sId, qKey, turnId);
         if (entry) {
           setEntryIds((prev) => ({ ...prev, [qKey]: entry.id }));
-          setBookmarked((prev) => ({ ...prev, [qKey]: entry.bookmarked }));
           if (entry.followup_session_id) {
             setFollowupSessionIds((prev) => ({
               ...prev,
@@ -337,19 +344,6 @@ export default function QuizViewer({
     });
   }, [sessionId, questions, refreshEntryId]);
 
-  const handleToggleBookmark = useCallback(async () => {
-    if (!q || !sessionId) return;
-    const key = getQuestionKey(q, idx);
-    const eId = entryIds[key];
-    if (!eId) return;
-    const next = !bookmarked[key];
-    setBookmarked((prev) => ({ ...prev, [key]: next }));
-    try {
-      await updateNotebookEntry(eId, { bookmarked: next });
-    } catch {
-      setBookmarked((prev) => ({ ...prev, [key]: !next }));
-    }
-  }, [bookmarked, entryIds, idx, q, sessionId]);
 
   const loadCategories = useCallback(async () => {
     try {
@@ -501,7 +495,6 @@ export default function QuizViewer({
           is_correct: isAnswerCorrect(question, answer),
         });
         setEntryIds((prev) => ({ ...prev, [key]: entry.id }));
-        setBookmarked((prev) => ({ ...prev, [key]: entry.bookmarked }));
         // Replace freshly-uploaded ``base64`` images with the
         // AttachmentStore URLs the server hands back, so subsequent
         // upserts don't re-upload the same bytes and the previews can
@@ -574,10 +567,13 @@ export default function QuizViewer({
       event.target.value = "";
       if (files.length === 0) return;
 
+      setPreparingPhotos(true);
       const newImages: AnswerImage[] = [];
-      for (const file of files) {
-        if (!file.type.startsWith("image/")) continue;
+      const unreadable: string[] = [];
+      for (const picked of files) {
+        if (!isPhotoFile(picked)) continue;
         try {
+          const file = await preparePhoto(picked, UNTOUCHED_PHOTO_BYTES);
           const { base64, mime, name } = await readFileAsBase64(file);
           newImages.push({
             id: makeAnswerImageId(),
@@ -587,16 +583,25 @@ export default function QuizViewer({
             mime,
             previewUrl: URL.createObjectURL(file),
           });
-        } catch {
+        } catch (error) {
           /* skip this file — user can retry */
+          if (error instanceof UnreadablePhotoError) unreadable.push(picked.name);
         }
       }
+      setPreparingPhotos(false);
+      setUnreadablePhotos((prev) => ({ ...prev, [idx]: unreadable.join(", ") }));
       if (newImages.length === 0) return;
 
-      const prev = answers[idx] ?? EMPTY_ANSWER;
-      updateAnswer({ images: [...prev.images, ...newImages] });
+      // The answer may have changed while the photos were redrawn.
+      setAnswers((prev) => {
+        const current = prev[idx] ?? EMPTY_ANSWER;
+        return {
+          ...prev,
+          [idx]: { ...current, images: [...current.images, ...newImages] },
+        };
+      });
     },
-    [answers, idx, updateAnswer],
+    [idx],
   );
 
   const handleRemoveImage = useCallback(
@@ -642,7 +647,7 @@ export default function QuizViewer({
 
     // Pass the UI language through; the backend falls back to English for
     // any language it has no judge prompt for. Collapsing to "en" here
-    // meant a Ukrainian quiz was always graded in English.
+    // meant a non-English quiz could be graded in English.
     const judgeLanguage = language;
 
     const handle = startQuizJudge(
@@ -773,7 +778,6 @@ export default function QuizViewer({
   if (!q) return null;
 
   const currentEntryId = entryIds[questionKey];
-  const currentBookmarked = bookmarked[questionKey] ?? false;
 
   return (
     <div
@@ -913,25 +917,6 @@ export default function QuizViewer({
 
           {ans.submitted && (
             <div className="relative flex items-center gap-1">
-              <Tooltip label={currentBookmarked ? t("Unmark question") : t("Mark question")}>
-                <button
-                  type="button"
-                  onClick={handleToggleBookmark}
-                  disabled={!currentEntryId}
-                  aria-label={currentBookmarked ? t("Unmark question") : t("Mark question")}
-                  className={`rounded-lg p-1.5 transition-all disabled:opacity-30 ${
-                    currentBookmarked
-                      ? "scale-110 text-amber-500 dark:text-amber-400"
-                      : "text-[var(--muted-foreground)] hover:text-amber-500 dark:hover:text-amber-400"
-                  }`}
-                >
-                  <Bookmark
-                    size={18}
-                    strokeWidth={currentBookmarked ? 2.5 : 1.8}
-                    fill={currentBookmarked ? "currentColor" : "none"}
-                  />
-                </button>
-              </Tooltip>
               <CategoryMenu
                 categories={categories}
                 disabled={!currentEntryId}
@@ -1077,7 +1062,7 @@ export default function QuizViewer({
           // learner sees in the rendered question above; this is just
           // where they type the missing word/phrase.
           <div>
-            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]/70">
+            <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
               {t("Fill in the Blank")}
             </div>
             <input
@@ -1086,7 +1071,7 @@ export default function QuizViewer({
               onChange={(event) => updateAnswer({ typed: event.target.value })}
               disabled={ans.submitted}
               placeholder={t("Type your answer...")}
-              className={`w-full rounded-lg border px-3 py-2 text-[13px] outline-none transition-colors placeholder:text-[var(--muted-foreground)] ${
+              className={`w-full rounded-lg border px-3 py-2 text-[13px] outline-hidden transition-colors placeholder:text-[var(--muted-foreground)] ${
                 ans.submitted
                   ? "border-[var(--border)] bg-[var(--muted)] text-[var(--foreground)]"
                   : "border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] focus:border-[var(--primary)]/40"
@@ -1114,7 +1099,7 @@ export default function QuizViewer({
                   ? t("Write your code here...")
                   : t("Type your answer...")
               }
-              className={`w-full resize-y rounded-lg border px-3 py-2 text-[13px] outline-none transition-colors placeholder:text-[var(--muted-foreground)] ${
+              className={`w-full resize-y rounded-lg border px-3 py-2 text-[13px] outline-hidden transition-colors placeholder:text-[var(--muted-foreground)] ${
                 ans.submitted
                   ? "border-[var(--border)] bg-[var(--muted)] text-[var(--foreground)]"
                   : "border-[var(--border)] bg-[var(--background)] text-[var(--foreground)] focus:border-[var(--primary)]/40"
@@ -1184,14 +1169,27 @@ export default function QuizViewer({
               <button
                 type="button"
                 onClick={handlePickImageClick}
+                disabled={preparingPhotos}
                 className="inline-flex items-center gap-1.5 rounded-md border border-dashed border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-[12px] text-[var(--muted-foreground)] transition-colors hover:border-[var(--primary)] hover:text-[var(--primary)]"
               >
-                <ImagePlus size={13} />
+                {preparingPhotos ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <ImagePlus size={13} />
+                )}
                 {ans.images.length === 0
                   ? t("Attach an image as your answer")
                   : t("Add another image")}
               </button>
             )}
+            {unreadablePhotos[idx] ? (
+              <p role="alert" className="text-[12px] text-[var(--warning)]">
+                {t(
+                  "This browser cannot open {{name}}. Convert it to JPEG or take a screenshot, then add it again.",
+                  { name: unreadablePhotos[idx] },
+                )}
+              </p>
+            ) : null}
           </div>
         )}
 
@@ -1200,6 +1198,7 @@ export default function QuizViewer({
             <button
               onClick={handleSubmit}
               disabled={(() => {
+                if (preparingPhotos) return true;
                 if (isChoice || isConcept) return !ans.selected;
                 // For free-text / fill-blank, accept either a typed answer or
                 // an image when this question type supports image answers.
@@ -1356,7 +1355,7 @@ export default function QuizViewer({
                     </div>
                     {judgment.error ? (
                       <div className="rounded-md border border-red-200 bg-red-50 px-2 py-1 text-[12px] text-red-700 dark:border-red-950/50 dark:bg-red-950/20 dark:text-red-300">
-                        {judgment.error}
+                        {t(judgment.error)}
                       </div>
                     ) : judgment.text ? (
                       <div className="text-[13px] leading-relaxed text-[var(--foreground)]">

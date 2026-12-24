@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { SidebarShell } from "@/components/sidebar/SidebarShell";
@@ -12,7 +13,6 @@ vi.mock("@/hooks/useAuthStatus", () => ({
     userId: null,
     statusAvailable: true,
     loading: false,
-    learningPolicy: null,
   }),
 }));
 
@@ -38,9 +38,6 @@ vi.mock("@/components/layout/AppShell", () => ({
 }));
 vi.mock("@/hooks/useDevice", () => ({
   useDevice: () => ({ isMobile: false }),
-}));
-vi.mock("@/components/sidebar/VersionBadge", () => ({
-  VersionBadge: () => null,
 }));
 
 it("loads conversation history while navigation remains usable, then preserves session actions", async () => {
@@ -68,7 +65,7 @@ it("loads conversation history while navigation remains usable, then preserves s
     />,
   );
   expect(container.querySelector('[aria-busy="true"]')).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Co-Writer" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "Notebook workspace" })).toHaveAttribute(
     "href",
     "/co-writer",
   );
@@ -76,7 +73,7 @@ it("loads conversation history while navigation remains usable, then preserves s
   const history = await screen.findByText("Retained session");
   const scroller = history.closest(".overflow-y-auto");
   expect(scroller).toContainElement(
-    screen.getByRole("link", { name: "Co-Writer" }),
+    screen.getByRole("link", { name: "Notebook workspace" }),
   );
   expect(scroller).not.toContainElement(
     screen.getByRole("tab", { name: "navigation.home" }),
@@ -110,7 +107,7 @@ it("keeps Home pinned even when a previous layout folded it into More", () => {
   localStorage.setItem(
     "deeptutor.sidebar.navLayout",
     JSON.stringify({
-      order: ["/partners", "/chat", "/space"],
+      order: ["/calendar", "/chat", "/space"],
       collapsed: ["/chat"],
     }),
   );

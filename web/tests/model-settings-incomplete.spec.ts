@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { describe, expect, it } from "vitest";
 import { firstIncompleteModel, MODEL_SERVICE_PAGES } from "@/lib/model-settings";
 import type {
@@ -14,8 +15,6 @@ const SERVICES: ServiceName[] = [
   "search",
   "tts",
   "stt",
-  "imagegen",
-  "videogen",
 ];
 
 function emptyCatalog(): Catalog {
@@ -59,8 +58,6 @@ describe("firstIncompleteModel", () => {
     ["embedding", "/settings/embedding", "Embedding models"],
     ["tts", "/settings/voice", "Voice"],
     ["stt", "/settings/voice", "Voice"],
-    ["imagegen", "/settings/multimodal", "Multimodal generation"],
-    ["videogen", "/settings/multimodal", "Multimodal generation"],
   ] as const)(
     "points a blank %s model at the page that edits it",
     (service, path, labelKey) => {

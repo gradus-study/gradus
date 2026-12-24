@@ -1,8 +1,8 @@
+<!-- Modified by the Gradus project, 2026. -->
 # Knowledge engine icon sources
 
 These assets are vendored so the Knowledge Center remains usable offline.
 
-- `llamaindex.png` — run-llama GitHub organization avatar
 - `pageindex.png` — VectifyAI GitHub organization avatar
 - `graphrag.png` — Microsoft GitHub organization avatar
 - `lightrag.jpg` — HKUDS GitHub organization avatar (used by LightRAG and LightRAG Server)

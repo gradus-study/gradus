@@ -1,20 +1,17 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * Everyone a side chat can be opened with, as menu rows: Dito first, then the
- * connected agents and partner groups, and the partners last — usually the
- * longest list, so it is the one left to scroll. The selection
+ * connected agents. The selection
  * toolbar and the viewer launcher both open side chats from it, so the two
  * never offer different people.
  */
 
 import type { ReactNode } from "react";
-import { Bot, MessagesSquare, UsersRound } from "lucide-react";
+import { Bot, MessagesSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { agentGlyph } from "@/components/agents/agent-icons";
-import PartnerAvatar from "@/components/partners/PartnerAvatar";
-import { usePartnerGroups } from "@/hooks/usePartnerGroups";
-import { usePartnerRoster } from "@/hooks/usePartnerRoster";
 import { DITO, type SideChatResponder } from "@/lib/side-chat";
 
 export default function ResponderList({
@@ -22,15 +19,13 @@ export default function ResponderList({
   aboutConversation = true,
   onPick,
 }: {
-  /** Connected agents (not partners) this account can talk to. */
+  /** Connected agents this account can talk to. */
   agents: { name: string; kind?: string }[];
   /** There is a conversation for Dito to have read. */
   aboutConversation?: boolean;
   onPick: (responder: SideChatResponder) => void;
 }) {
   const { t } = useTranslation();
-  const { partners } = usePartnerRoster(true);
-  const { groups } = usePartnerGroups(true);
   return (
     <>
       <MenuSection label={t("Open a side chat with")}>
@@ -59,59 +54,6 @@ export default function ResponderList({
               />
             );
           })}
-        </MenuSection>
-      ) : null}
-      {groups.length > 0 ? (
-        <MenuSection label={t("Partner groups")}>
-          {groups.map((group) => (
-            <MenuRow
-              key={group.group_id}
-              icon={
-                group.emoji ? (
-                  <span className="text-[14px] leading-none">
-                    {group.emoji}
-                  </span>
-                ) : (
-                  <UsersRound size={15} strokeWidth={1.7} />
-                )
-              }
-              label={group.name}
-              onClick={() =>
-                onPick({
-                  kind: "partner_group",
-                  id: group.group_id,
-                  name: group.name,
-                })
-              }
-            />
-          ))}
-        </MenuSection>
-      ) : null}
-      {partners.length > 0 ? (
-        <MenuSection label={t("Partners")}>
-          {partners.map((partner) => (
-            <MenuRow
-              key={partner.partner_id}
-              icon={
-                <PartnerAvatar
-                  name={partner.name}
-                  emoji={partner.emoji}
-                  color={partner.color}
-                  image={partner.avatar}
-                  size={18}
-                  className="shrink-0"
-                />
-              }
-              label={partner.name}
-              onClick={() =>
-                onPick({
-                  kind: "partner",
-                  id: partner.partner_id,
-                  name: partner.name,
-                })
-              }
-            />
-          ))}
         </MenuSection>
       ) : null}
     </>
@@ -151,7 +93,7 @@ function MenuRow({
       type="button"
       role="menuitem"
       onClick={onClick}
-      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--muted)] focus-visible:bg-[var(--muted)] focus-visible:outline-none"
+      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--muted)] focus-visible:bg-[var(--muted)] focus-visible:outline-hidden"
     >
       <span className="flex size-5 shrink-0 items-center justify-center text-[var(--muted-foreground)]">
         {icon}

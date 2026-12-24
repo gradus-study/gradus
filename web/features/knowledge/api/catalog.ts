@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 export {
   connectImaKnowledgeBase,
   connectKiwix,
@@ -22,7 +23,6 @@ export {
   type LightRagRebuildConfig,
   retryKnowledgeBase,
   searchKiwixArticles,
-  importKiwixArticle,
   listKiwixArchives,
   setDefaultKnowledgeBase,
 } from "./client";

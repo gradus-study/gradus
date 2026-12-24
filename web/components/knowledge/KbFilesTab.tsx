@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { useEffect, useMemo, useState } from "react";
@@ -68,6 +69,7 @@ export default function KbFilesTab({ kb, task }: KbFilesTabProps) {
         onSelect={setSelectedFile}
         collapsed={fileListPanel.collapsed}
         onToggleCollapsed={fileListPanel.toggle}
+        readOnly={Boolean(kb.read_only)}
       />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {selectedFile && <KbVisualCoverage key={`${kbRef}/${selectedFile.name}`} kbName={kbRef} sourcePath={selectedFile.name} revision={refreshKey} />}

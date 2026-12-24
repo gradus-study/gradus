@@ -1,12 +1,18 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { useStagedSettings } from "@/features/settings/store/useStagedSettings";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ExternalLink, RefreshCw, ShieldCheck, Unplug } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import {
+  FieldSaveStatus,
+  ImmediateSelect,
+  useFieldSaveFeedback,
+} from "@/components/settings/InlineSettingField";
 import Button from "@/components/ui/Button";
 import { invalidateLLMOptionsCache } from "@/lib/llm-options";
+import { createSerialQueue } from "@/lib/serial-queue";
 import { reasoningEffortOptionsFromSupportedLevels } from "@/lib/reasoning-effort";
 import {
   buildSshForwardCommand,
@@ -20,6 +26,7 @@ import {
   isLoopbackHostname,
   logoutCodex,
   refreshCodexModels,
+  setCodexReasoningEffort,
   shouldPollCodexStatus,
   startCodexLogin,
   type CodexLoginStart,
@@ -31,10 +38,14 @@ import { useSettings } from "@/features/settings/store/SettingsStore";
 
 export function CodexOAuthCard() {
   const { t } = useTranslation();
-  const { catalogEditable, reloadSettings, hasUnsavedChanges, setToast } =
-    useSettings();
-  const [liveEfforts, setLiveEfforts] = useState<Record<string, string | null>>({});
-  const [efforts, setEfforts] = useStagedSettings("codex-reasoning", liveEfforts, setLiveEfforts);
+  const { catalogEditable, reloadSettings } = useSettings();
+  const [efforts, setEfforts] = useState<Record<string, string | null>>({});
+  const effortQueuesRef = useRef<
+    Map<string, ReturnType<typeof createSerialQueue>>
+  >(new Map());
+  const effortOpRef = useRef<Record<string, number>>({});
+  const copyFeedback = useFieldSaveFeedback();
+  const [copyMessage, setCopyMessage] = useState<string | null>(null);
   const [status, setStatus] = useState<CodexOAuthStatus | null>(null);
   const [pending, setPending] = useState(false);
   const [errorKey, setErrorKey] = useState<string | null>(null);
@@ -51,7 +62,14 @@ export function CodexOAuthCard() {
 
   const recordStatus = useCallback((nextStatus: CodexOAuthStatus) => {
     setStatus(nextStatus);
-    setLiveEfforts(Object.fromEntries(nextStatus.models.map((model) => [model.model, model.reasoning_effort || null])));
+    setEfforts(
+      Object.fromEntries(
+        nextStatus.models.map((model) => [
+          model.model,
+          model.reasoning_effort || null,
+        ]),
+      ),
+    );
     const terminalOperation =
       nextStatus.operation_state === "completed" ||
       nextStatus.operation_state === "cancelled" ||
@@ -130,21 +148,10 @@ export function CodexOAuthCard() {
     };
   }, [loadStatus, pending, status, pollTick]);
 
-  // Reloading replaces the whole catalog draft, so this must never run behind
-  // the operator's back while they have unsaved edits open on another provider.
   const syncCatalog = useCallback(async () => {
-    // Every model picker reads a cached option list — derived from the catalog
-    // for an administrator, from /settings/llm-options for an ordinary user —
-    // and a sign-in, logout, or model refresh changes what belongs in it. Drop
-    // the cache first, and unconditionally: the server has already changed
-    // even when the catalog reload below is deferred.
     invalidateLLMOptionsCache();
-    if (hasUnsavedChanges) {
-      setToast(t("codex.oauth.reloadDeferred"));
-      return;
-    }
     await reloadSettings();
-  }, [hasUnsavedChanges, reloadSettings, setToast, t]);
+  }, [reloadSettings]);
 
   useEffect(() => {
     if (
@@ -216,12 +223,13 @@ export function CodexOAuthCard() {
 
   const copyCommand = async () => {
     if (!sshCommand) return;
-    try {
+    setCopyMessage(null);
+    const ok = await copyFeedback.runSave(async () => {
       await navigator.clipboard.writeText(sshCommand);
-      setToast(t("codex.oauth.commandCopied"));
-    } catch {
-      setToast(t("codex.oauth.copyFailed"));
-    }
+    });
+    setCopyMessage(
+      ok ? t("codex.oauth.commandCopied") : t("codex.oauth.copyFailed"),
+    );
   };
 
   const openAuthorization = () => {
@@ -289,9 +297,25 @@ export function CodexOAuthCard() {
     }
   };
 
-  const updateReasoningEffort = (model: CodexReasoningModel, value: string) => {
-    setEfforts((current) => ({ ...current, [model.model]: value || null }));
-
+  const updateReasoningEffort = async (
+    model: CodexReasoningModel,
+    value: string,
+  ) => {
+    let queue = effortQueuesRef.current.get(model.model);
+    if (!queue) {
+      queue = createSerialQueue();
+      effortQueuesRef.current.set(model.model, queue);
+    }
+    const opId = (effortOpRef.current[model.model] ?? 0) + 1;
+    effortOpRef.current[model.model] = opId;
+    const nextValue = value || null;
+    await queue(async () => {
+      const nextStatus = await setCodexReasoningEffort(model.model, nextValue);
+      recordStatus(nextStatus);
+      if (effortOpRef.current[model.model] === opId) {
+        setEfforts((current) => ({ ...current, [model.model]: nextValue }));
+      }
+    });
   };
 
   const submitCallbackUrl = async () => {
@@ -374,19 +398,24 @@ export function CodexOAuthCard() {
                     );
                     if (options.length === 0) return null;
                     return (
-                      <label key={model.model} className="block">
-                        <span className="mb-1 block truncate text-xs font-medium">
+                      <div key={model.model} className="space-y-1">
+                        <label
+                          htmlFor={`codex-effort-${model.model}`}
+                          className="block truncate text-xs font-medium"
+                        >
                           {model.name}
-                        </span>
-                        <select
-                          className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 text-sm text-[var(--foreground)] outline-none focus:border-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-60"
-                          value={model.model in efforts ? efforts[model.model] || "" : model.reasoning_effort || ""}
+                        </label>
+                        <ImmediateSelect
+                          id={`codex-effort-${model.model}`}
+                          className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 text-sm text-[var(--foreground)] outline-hidden focus:border-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-60"
+                          value={
+                            model.model in efforts
+                              ? efforts[model.model] || ""
+                              : model.reasoning_effort || ""
+                          }
                           disabled={pending}
-                          onChange={(event) =>
-                            void updateReasoningEffort(
-                              model,
-                              event.target.value,
-                            )
+                          onCommit={(next) =>
+                            updateReasoningEffort(model, next)
                           }
                         >
                           {options.map((option) => (
@@ -397,8 +426,8 @@ export function CodexOAuthCard() {
                               {t(option.label)}
                             </option>
                           ))}
-                        </select>
-                      </label>
+                        </ImmediateSelect>
+                      </div>
                     );
                   })}
                 </div>
@@ -426,7 +455,7 @@ export function CodexOAuthCard() {
               <pre className="mt-3 overflow-x-auto rounded-md bg-[var(--muted)] p-2 text-xs">
                 <code>{sshCommand}</code>
               </pre>
-              <div className="mt-3 flex flex-wrap gap-2">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Button
                   type="button"
                   size="sm"
@@ -435,6 +464,11 @@ export function CodexOAuthCard() {
                 >
                   {t("codex.oauth.copyCommand")}
                 </Button>
+                {copyMessage && (
+                  <span className="text-xs text-[var(--muted-foreground)]">
+                    {copyMessage}
+                  </span>
+                )}
                 <Button
                   type="button"
                   size="sm"

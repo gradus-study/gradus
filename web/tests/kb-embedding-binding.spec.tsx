@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import React from "react";
 import {
   cleanup,
@@ -97,7 +98,7 @@ it("lets a healthy KB explicitly re-index with another configured embedding mode
     metadata: { embedding_selection: a, embedding_status: "ready" },
     statistics: {
       raw_documents: 2,
-      rag_provider: "llamaindex",
+      rag_provider: "graphrag",
       active_match: true,
       index_versions: [],
     },
@@ -182,7 +183,7 @@ it("lets an empty LightRAG KB replace a deleted embedding model before its first
 it("sends model IDs on create and re-index without activating a global model", async () => {
   await createKnowledgeBase({
     name: "notes",
-    provider: "llamaindex",
+    provider: "cheap_first",
     files: [],
     embeddingModel: a,
   });

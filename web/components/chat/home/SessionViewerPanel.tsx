@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import TaskPanelSection from "@/components/tasks/TaskPanelSection";
 
@@ -28,6 +29,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -39,6 +41,7 @@ import {
   AlertCircle,
   ArrowLeft,
   Bot,
+  BookOpen,
   Compass,
   Download,
   ExternalLink,
@@ -48,6 +51,7 @@ import {
   MessagesSquare,
   NotebookPen,
   Paperclip,
+  PenLine,
   Plus,
   UserRound,
   UsersRound,
@@ -68,7 +72,17 @@ import ViewerLauncher, {
   type LauncherClosedTab,
   type LauncherThread,
 } from "@/components/chat/home/ViewerLauncher";
+import {
+  composeOwnerForQuestion,
+  ComposeTabContext,
+  mainComposeOwner,
+  noComposeTab,
+  type ComposeTabState,
+  type ComposeTabContextValue,
+} from "@/components/chat/home/ComposeTabContext";
 import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
+import { useDevice } from "@/hooks/useDevice";
+import { useInertBackground } from "@/hooks/useModalDialog";
 import ResponderFace from "@/components/chat/home/ResponderFace";
 import QuizFollowupTabBody from "@/components/quiz/QuizFollowupTabBody";
 import ConsultationTabBody from "@/components/chat/home/ConsultationTabBody";
@@ -79,6 +93,7 @@ import {
 import type { GeogebraTabPayload } from "@/context/GeogebraTabContext";
 import { apiUrl } from "@/lib/api";
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
+import { attachmentSourceUrl, currentUrl, useMovedFiles } from "@/features/chat/controllers/uploads";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import Tooltip from "@/shared/ui/Tooltip";
 import { normalizeSelectedText } from "@/lib/selection-text";
@@ -89,12 +104,20 @@ import {
   sideChatKey,
   type SideChatResponder,
 } from "@/lib/side-chat";
-import { usePartnerRoster } from "@/hooks/usePartnerRoster";
-import { usePartnerGroups } from "@/hooks/usePartnerGroups";
 import { listSessionThreads, type SessionSummary } from "@/lib/session-api";
 import { subscribeSessionChanges } from "@/lib/session-events";
 import { isPlaceholderSessionTitle } from "@/lib/session-title";
 import { SHORTCUTS } from "@/lib/shortcuts";
+import { useAuthStatus } from "@/hooks/useAuthStatus";
+import { readerPageRoute } from "@/lib/learning-routes";
+import { knowledgeBookRoute } from "@/lib/resource-routes";
+import {
+  clearSidebarReaderState,
+  decodeReaderBookId,
+  readSidebarReaderState,
+  writeSidebarReaderState,
+  type ReaderTabTarget,
+} from "@/lib/reader";
 
 const PdfPreview = dynamic(
   () => import("@/components/chat/preview/previewers/PdfPreview"),
@@ -136,6 +159,10 @@ const ChatMarkdownNoteTabBody = dynamic(
 const Geogebra = dynamic(() => import("@/components/Geogebra"), {
   ssr: false,
 });
+const ReaderTabBody = dynamic(
+  () => import("@/features/ui-layout/tm/reader/ReaderTabBody").then((mod) => mod.ReaderTabBody),
+  { ssr: false, loading: () => null },
+);
 
 /* Resizable width — the panel overlays from the right and the chat shell
    reserves space for it via the ``--viewer-width`` CSS var (see globals.css).
@@ -146,6 +173,8 @@ const VIEWER_WIDTH_KEY = "dt:viewer-width";
 const VIEWER_WIDTH_DEFAULT = 520;
 const VIEWER_WIDTH_MIN = 400;
 const VIEWER_WIDTH_MAX = 960;
+const READER_TAB_MIN_WIDTH = 440;
+const READER_TAB_VIEWPORT_FRACTION = 1 / 3;
 
 function clampViewerWidth(px: number): number {
   // Hard floor/ceiling, plus a soft ceiling that always leaves the chat
@@ -160,13 +189,13 @@ function clampViewerWidth(px: number): number {
   return Math.round(Math.max(VIEWER_WIDTH_MIN, Math.min(px, ceiling)));
 }
 
-function readStoredViewerWidth(): number {
-  if (typeof window === "undefined") return VIEWER_WIDTH_DEFAULT;
+function readStoredViewerWidth(fallback: number = VIEWER_WIDTH_DEFAULT): number {
+  if (typeof window === "undefined") return fallback;
   const raw = browserStorage.readRaw("local", VIEWER_WIDTH_KEY);
   const parsed = raw ? Number(raw) : NaN;
   return Number.isFinite(parsed)
     ? clampViewerWidth(parsed)
-    : VIEWER_WIDTH_DEFAULT;
+    : fallback;
 }
 
 /* ------------------------------------------------------------------ */
@@ -177,6 +206,9 @@ type ViewerTab =
   | { kind: "file"; id: string; label: string; source: FilePreviewSource }
   | { kind: "web"; id: string; label: string; url: string }
   | { kind: "markdown-note"; id: string; label: string }
+  /** ``owner`` is the composer that owns the draft: the chat page's inline
+   *  composer (``main``) or a composer inside one of the panel's own tabs. */
+  | { kind: "compose"; id: string; label: string; owner: string }
   | {
       kind: "quiz-followup";
       id: string;
@@ -204,6 +236,12 @@ type ViewerTab =
       label: string;
       callId: string;
       events: StreamEvent[];
+    }
+  | {
+      kind: "reader";
+      id: string;
+      label: string;
+      target: ReaderTabTarget;
     };
 
 export interface SessionViewerPanelHandle {
@@ -211,6 +249,10 @@ export interface SessionViewerPanelHandle {
   openWebTab(url: string): void;
   /** Opens the session-scoped inline Markdown editor tab. */
   openMarkdownNoteTab(): void;
+  /** Opens (or focuses) the composer's writing tab. */
+  openComposeTab(owner?: string): void;
+  /** Closes the writing tab; the composer takes the draft back. */
+  closeComposeTab(): void;
   /** Opens (or focuses) the follow-up chat tab for a quiz question. */
   openQuizFollowupTab(context: QuizFollowupTabContext): void;
   /**
@@ -236,6 +278,8 @@ export interface SessionViewerPanelHandle {
   openGeogebraTab(payload: GeogebraTabPayload): void;
   /** Opens (first time) or live-updates a connected subagent's run tab. */
   openSubagentTab(callId: string, label: string, events: StreamEvent[], focus?: boolean): void;
+  /** Opens the book at a cited page, or moves the open reader tab there. */
+  openReaderTab(target: ReaderTabTarget): void;
   /** Opens the panel and switches to the Activity home (where the
    *  capability-config card lives). */
   focusActivityHome(): void;
@@ -280,12 +324,24 @@ export interface SessionViewerPanelProps {
   activity: SessionActivity;
   /** Optional capability-config card appended below the activity sections. */
   configSection?: ReactNode;
+  /** Optional section at the top of the Activity home view (Gradus learning: the course's outline). */
+  leadSection?: ReactNode;
+  /** The width before the learner first drags the panel (Gradus: 440). */
+  defaultWidth?: number;
   taskDraftIds?: string[];
   onTaskDraftChange?: (ids: string[]) => void;
   /** The conversation's skills and connectors, for side chats to narrow to. */
   resourceCatalog?: ComposerResourceCatalog;
   /** Connected agents a side chat can be handed to. */
   agents?: { name: string; kind?: string }[];
+  /**
+   * The conversation's Compose tab: whether it exists, whose draft it carries
+   * and whether it is the visible tab. The composer owns the draft; the panel
+   * only reports where that draft lives.
+   */
+  onComposeTabStateChange?: (state: ComposeTabState) => void;
+  /** Where the composer portals its editor when the Compose tab is focused. */
+  composeTabHostRef?: (node: HTMLDivElement | null) => void;
 }
 
 const NO_AGENTS: { name: string; kind?: string }[] = [];
@@ -300,6 +356,9 @@ function webTabIdFor(url: string): string {
 
 const markdownNoteTabId = "markdown-note";
 
+/** One writing tab per conversation. */
+const composeTabId = "compose";
+
 /** One launcher tab at a time — a second "+" focuses it instead of piling
  *  up blank tabs. */
 const newTabId = "new-tab";
@@ -312,11 +371,27 @@ function sideChatTabIdFor(questionKey: string): string {
   return `side-chat:${questionKey}`;
 }
 
+function readerTabIdFor(bookId: string): string {
+  return `reader:${bookId}`;
+}
+
+function readerTabFromTarget(
+  target: ReaderTabTarget,
+  label: string,
+): Extract<ViewerTab, { kind: "reader" }> {
+  return {
+    kind: "reader",
+    id: readerTabIdFor(target.bookId),
+    // The tab is the reading surface; the book's own title stays in the
+    // reader header, where the wide column has room for it.
+    label,
+    target: { ...target },
+  };
+}
+
 const RESPONDER_ICONS: Record<SideChatResponder["kind"], LucideIcon> = {
   dito: MessagesSquare,
-  partner: UserRound,
   subagent: Bot,
-  partner_group: UsersRound,
 };
 
 function geogebraTabIdFor(payloadId: string): string {
@@ -334,6 +409,8 @@ function tabIcon(tab: ViewerTab): LucideIcon {
       return Globe;
     case "markdown-note":
       return NotebookPen;
+    case "compose":
+      return PenLine;
     case "side-chat":
       return RESPONDER_ICONS[tab.context.sideChat?.responder.kind ?? "dito"];
     case "quiz-followup":
@@ -342,6 +419,8 @@ function tabIcon(tab: ViewerTab): LucideIcon {
       return Compass;
     case "subagent":
       return Bot;
+    case "reader":
+      return BookOpen;
     case "new":
       return Plus;
     default:
@@ -353,6 +432,8 @@ interface StashedTabs {
   tabs: ViewerTab[];
   activeTabId: string | null;
   closedTabs: ViewerTab[];
+  /** The tab the Compose tab was opened over; it stays mounted underneath. */
+  composeUnderlayTabId: string | null;
 }
 
 /** Conversations whose tabs are kept for when the learner comes back. */
@@ -373,7 +454,7 @@ function attachmentToPreviewSource(a: MessageAttachment): FilePreviewSource {
     filename: a.filename || "",
     mimeType: a.mime_type,
     type: a.type,
-    url: a.url,
+    url: attachmentSourceUrl(a),
     base64: a.base64,
     extractedText: a.extracted_text,
     id: a.id,
@@ -397,18 +478,81 @@ function SessionViewerPanelInner(
     onAutoOpen,
     activity,
     configSection,
+    leadSection,
+    defaultWidth = VIEWER_WIDTH_DEFAULT,
     taskDraftIds,
     onTaskDraftChange,
     resourceCatalog,
     agents = NO_AGENTS,
+    onComposeTabStateChange,
+    composeTabHostRef,
   }: SessionViewerPanelProps,
   ref: React.Ref<SessionViewerPanelHandle>,
 ) {
   const { t } = useTranslation();
+  const { userId } = useAuthStatus();
+  const { isCompact } = useDevice();
   const followups = useOptionalQuizFollowupController();
+  // Read the address bar after mount, never during the first render: the
+  // server has no window, and a client-only initializer would hydrate a
+  // different tab set from the server HTML.
   const [tabs, setTabs] = useState<ViewerTab[]>([]);
   const [activeTabId, setActiveTabId] = useState<string | null>(null);
   const [closedTabs, setClosedTabs] = useState<ViewerTab[]>([]);
+  const readerRestorePendingRef = useRef(false);
+  const readerRestoreDoneRef = useRef(false);
+  // The tab a follow-up composer was writing in when it expanded. Keeping it
+  // mounted under the Compose tab is what lets that composer portal its own
+  // editor here without losing the draft.
+  const [composeUnderlayTabId, setComposeUnderlayTabId] = useState<
+    string | null
+  >(null);
+  const [composeHost, setComposeHost] = useState<HTMLDivElement | null>(null);
+  /** The Compose tab, whether or not the panel is showing it. */
+  const composeTab: Extract<ViewerTab, { kind: "compose" }> | null =
+    tabs.find(
+      (tab): tab is Extract<ViewerTab, { kind: "compose" }> =>
+        tab.kind === "compose",
+    ) ?? null;
+
+  // The composer keeps the draft; the panel only says where it lives. Owner
+  // and visibility are reported separately: a tab claimed by another
+  // composer, or hidden behind another tab, has not closed — the composer
+  // that used to own it must hand the draft back without grabbing focus.
+  const reportedComposeTabRef = useRef<ComposeTabState>(noComposeTab);
+  useEffect(() => {
+    const next: ComposeTabState = {
+      open: Boolean(composeTab),
+      owner: composeTab?.owner ?? null,
+      active: Boolean(composeTab) && activeTabId === composeTab?.id,
+    };
+    const previous = reportedComposeTabRef.current;
+    if (
+      previous.open === next.open &&
+      previous.owner === next.owner &&
+      previous.active === next.active
+    ) {
+      return;
+    }
+    reportedComposeTabRef.current = next;
+    onComposeTabStateChange?.(next);
+  }, [activeTabId, composeTab, onComposeTabStateChange]);
+
+  useEffect(() => {
+    if (readerRestoreDoneRef.current) return;
+    readerRestoreDoneRef.current = true;
+    const restored = readSidebarReaderState();
+    if (!restored) return;
+    readerRestorePendingRef.current = true;
+    // The URL is external state; install its tab once after mount instead of
+    // reading `window` during render (which would break hydration).
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTabs((previous) => [
+      ...previous,
+      readerTabFromTarget(restored, t("Reading")),
+    ]);
+    setActiveTabId(readerTabIdFor(restored.bookId));
+  }, [t]);
 
   // Drag-to-resize width. The width is NOT React state — the panel reads it
   // from the ``--viewer-width`` CSS var (so does the chat shell's squeeze),
@@ -416,16 +560,16 @@ function SessionViewerPanelInner(
   // constant string (no SSR/client hydration mismatch) and means a drag
   // re-styles one DOM node per frame instead of re-rendering the whole panel
   // every pointer move — the difference between janky and buttery.
-  const widthRef = useRef(VIEWER_WIDTH_DEFAULT);
+  const widthRef = useRef(defaultWidth);
   useEffect(() => {
     // Restore the persisted width after mount (kept out of the initial render
     // so server and client agree on the fallback width).
-    widthRef.current = readStoredViewerWidth();
+    widthRef.current = readStoredViewerWidth(defaultWidth);
     document.documentElement.style.setProperty(
       VIEWER_WIDTH_VAR,
       `${widthRef.current}px`,
     );
-  }, []);
+  }, [defaultWidth]);
 
   const startResize = useCallback((e: React.PointerEvent) => {
     e.preventDefault();
@@ -487,7 +631,12 @@ function SessionViewerPanelInner(
       const next = new Map(stash);
       next.delete(trackedKey);
       next.delete(tabsKey);
-      next.set(trackedKey, { tabs, activeTabId, closedTabs });
+      next.set(trackedKey, {
+        tabs,
+        activeTabId,
+        closedTabs,
+        composeUnderlayTabId,
+      });
       for (const key of next.keys()) {
         if (next.size <= STASHED_CONVERSATIONS) break;
         next.delete(key);
@@ -496,18 +645,21 @@ function SessionViewerPanelInner(
       setTabs(restored?.tabs ?? []);
       setActiveTabId(restored?.activeTabId ?? null);
       setClosedTabs(restored?.closedTabs ?? []);
+      setComposeUnderlayTabId(restored?.composeUnderlayTabId ?? null);
     }
   }
+
+  // The address brings back only the reader; a reload loses any other tab,
+  // also those kept for a conversation the learner may come back to.
+  const holdsTabs = [tabs, ...Array.from(stash.values(), (kept) => kept.tabs)].some(
+    (kept) => kept.some((tab) => tab.kind !== "reader"),
+  );
 
   const openFileTab = useCallback(
     (a: MessageAttachment) => {
       setTabs((prev) => {
         const id = fileTabIdFor(a, prev.length);
         const existingIdx = prev.findIndex((tab) => tab.id === id);
-        if (existingIdx >= 0) {
-          setActiveTabId(id);
-          return prev;
-        }
         const label = a.filename || "Attachment";
         const next: ViewerTab = {
           kind: "file",
@@ -515,6 +667,14 @@ function SessionViewerPanelInner(
           label,
           source: attachmentToPreviewSource(a),
         };
+        if (existingIdx >= 0) {
+          setActiveTabId(id);
+          const existing = prev[existingIdx];
+          // The file may have moved since, as when its message was sent.
+          return existing.kind === "file" && existing.source.url !== next.source.url
+            ? prev.with(existingIdx, next)
+            : prev;
+        }
         setActiveTabId(id);
         return [...prev, next];
       });
@@ -555,6 +715,38 @@ function SessionViewerPanelInner(
     setActiveTabId(newTabId);
   }, [t]);
 
+  const openReaderTab = useCallback(
+    (target: ReaderTabTarget) => {
+      if (!target.bookId) return;
+      const id = readerTabIdFor(target.bookId);
+      setTabs((prev) => {
+        const index = prev.findIndex((tab) => tab.id === id);
+        const next = readerTabFromTarget(target, t("Reading"));
+        if (index === -1) return [...prev, next];
+        const tabs = [...prev];
+        tabs[index] = next;
+        return tabs;
+      });
+      setActiveTabId(id);
+      onAutoOpen();
+    },
+    [onAutoOpen, t],
+  );
+
+  const updateReaderPage = useCallback((tabId: string, pageId: string) => {
+    setTabs((prev) => {
+      let changed = false;
+      const next = prev.map((tab) => {
+        if (tab.id !== tabId || tab.kind !== "reader" || tab.target.pageId === pageId) {
+          return tab;
+        }
+        changed = true;
+        return { ...tab, target: { ...tab.target, pageId } };
+      });
+      return changed ? next : prev;
+    });
+  }, []);
+
   /** The launcher tab becomes whatever it opens, browser-style: drop it,
    *  then open (or focus) the target, which lands where it stood. */
   const openFromNewTab = useCallback((openTarget: () => void) => {
@@ -579,6 +771,35 @@ function SessionViewerPanelInner(
     });
     onAutoOpen();
   }, [onAutoOpen, t]);
+
+  const openComposeTab = useCallback((owner: string = mainComposeOwner) => {
+    if (activeTabId && activeTabId !== composeTabId) {
+      setComposeUnderlayTabId(activeTabId);
+    }
+    setActiveTabId(composeTabId);
+    setTabs((prev) => {
+      const existing = prev.find((tab) => tab.id === composeTabId);
+      if (existing) {
+        if (existing.kind === "compose" && existing.owner !== owner) {
+          setActiveTabId(composeTabId);
+          return prev.map((tab) =>
+            tab.kind === "compose" ? { ...tab, owner } : tab,
+          );
+        }
+        setActiveTabId(composeTabId);
+        return prev;
+      }
+      const next: ViewerTab = {
+        kind: "compose",
+        id: composeTabId,
+        label: t("Compose"),
+        owner,
+      };
+      setActiveTabId(composeTabId);
+      return [...prev, next];
+    });
+    onAutoOpen();
+  }, [activeTabId, onAutoOpen, t]);
 
   const openQuizFollowupTab = useCallback(
     (context: QuizFollowupTabContext) => {
@@ -616,22 +837,7 @@ function SessionViewerPanelInner(
 
   // Names for a responder known only by id (a thread reopened from the
   // server); the shared rosters fill them in once loaded.
-  const { partners } = usePartnerRoster(open);
-  const { groups } = usePartnerGroups(open);
-  const named = useCallback(
-    (responder: SideChatResponder): SideChatResponder => {
-      if (responder.kind === "partner") {
-        const partner = partners.find((p) => p.partner_id === responder.id);
-        return partner ? { ...responder, name: partner.name } : responder;
-      }
-      if (responder.kind === "partner_group") {
-        const group = groups.find((g) => g.group_id === responder.id);
-        return group ? { ...responder, name: group.name } : responder;
-      }
-      return responder;
-    },
-    [groups, partners],
-  );
+  const named = useCallback((responder: SideChatResponder) => responder, []);
   const responderLabel = useCallback(
     (responder: SideChatResponder) => (responder.kind === "dito" ? "Dito" : responder.name),
     [],
@@ -881,12 +1087,39 @@ function SessionViewerPanelInner(
   }, [onAutoOpen]);
 
   const closeTab = useCallback(
-    (id: string, options?: { remember?: boolean }) => {
+    (id: string, options?: { remember?: boolean; fallbackId?: string }) => {
+      const underlay = id === composeTabId ? composeUnderlayTabId : null;
+      const closingTab = tabs.find((tab) => tab.id === id);
+      // Closing the tab of the composer that owns the Compose tab takes the
+      // Compose tab with it. The draft belongs to the thread that is gone;
+      // leaving the tab behind would show an empty, non-editable editor.
+      const closesComposeOwner =
+        id !== composeTabId &&
+        composeTab !== null &&
+        composeTab.owner !== mainComposeOwner &&
+        closingTab !== undefined &&
+        (closingTab.kind === "quiz-followup" ||
+          closingTab.kind === "side-chat") &&
+        composeOwnerForQuestion(closingTab.context.questionKey) ===
+          composeTab.owner;
+      if (
+        id === composeTabId ||
+        id === composeUnderlayTabId ||
+        closesComposeOwner
+      ) {
+        setComposeUnderlayTabId(null);
+      }
       setTabs((prev) => {
         const idx = prev.findIndex((tab) => tab.id === id);
         if (idx === -1) return prev;
         const closed = prev[idx];
-        if (closed.kind !== "new" && options?.remember !== false) {
+        // The Compose tab is only opened from the composer, so it is not
+        // offered back through the "+" launcher's recently-closed list.
+        if (
+          closed.kind !== "new" &&
+          closed.kind !== "compose" &&
+          options?.remember !== false
+        ) {
           setClosedTabs((recent) =>
             [closed, ...recent.filter((tab) => tab.id !== id)].slice(
               0,
@@ -894,12 +1127,27 @@ function SessionViewerPanelInner(
             ),
           );
         }
-        const next = prev.filter((tab) => tab.id !== id);
-        if (activeTabId === id) {
+        const next = prev.filter(
+          (tab) =>
+            tab.id !== id &&
+            !(closesComposeOwner && tab.id === composeTabId),
+        );
+        if (
+          activeTabId === id ||
+          (closesComposeOwner && activeTabId === composeTabId)
+        ) {
           // Fall back to the previous tab, or to the Activity home when none
           // remain — the panel stays open since the home is always useful.
+          if (closesComposeOwner) {
+            setActiveTabId(null);
+            return next;
+          }
+          const fallback =
+            options?.fallbackId ?? underlay ?? undefined;
           setActiveTabId(
-            next.length === 0
+            fallback && next.some((tab) => tab.id === fallback)
+              ? fallback
+              : next.length === 0
               ? null
               : (next[Math.max(0, idx - 1)] ?? next[0]).id,
           );
@@ -907,7 +1155,19 @@ function SessionViewerPanelInner(
         return next;
       });
     },
-    [activeTabId],
+    [activeTabId, composeTab, composeUnderlayTabId, tabs],
+  );
+
+  const closeComposeTab = useCallback(() => {
+    closeTab(composeTabId);
+  }, [closeTab]);
+
+  const setComposeTabHost = useCallback(
+    (node: HTMLDivElement | null) => {
+      setComposeHost(node);
+      composeTabHostRef?.(node);
+    },
+    [composeTabHostRef],
   );
 
   /** Close the tab showing a thread that no longer exists (e.g. it was
@@ -978,6 +1238,8 @@ function SessionViewerPanelInner(
       openFileTab,
       openWebTab,
       openMarkdownNoteTab,
+      openComposeTab,
+      closeComposeTab,
       openQuizFollowupTab,
       openSideChatTab,
       openSideChatThread,
@@ -985,12 +1247,15 @@ function SessionViewerPanelInner(
       clearSideChatSource,
       openGeogebraTab,
       openSubagentTab,
+      openReaderTab,
       focusActivityHome,
     }),
     [
       openFileTab,
       openWebTab,
       openMarkdownNoteTab,
+      openComposeTab,
+      closeComposeTab,
       openQuizFollowupTab,
       openSideChatTab,
       openSideChatThread,
@@ -998,6 +1263,7 @@ function SessionViewerPanelInner(
       clearSideChatSource,
       openGeogebraTab,
       openSubagentTab,
+      openReaderTab,
       focusActivityHome,
     ],
   );
@@ -1088,6 +1354,7 @@ function SessionViewerPanelInner(
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
         e.stopPropagation();
         onClose();
       }
@@ -1115,7 +1382,163 @@ function SessionViewerPanelInner(
   // tabs.length === 0 case renders a "Landing" page where the user can
   // paste a URL or pick a local file to open as the first tab.
   const visible = open && entered;
+  // On a narrow screen the panel covers the conversation, so it behaves like a
+  // dialog: the page behind it is inert and Tab stays inside. Wide screens
+  // keep it beside the conversation, where neither applies.
+  const panelRef = useRef<HTMLDivElement>(null);
+  useInertBackground(panelRef, open && isCompact);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasVisibleRef = useRef(false);
+  useEffect(() => {
+    if (visible && !wasVisibleRef.current) {
+      openerRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const first = panelRef.current?.querySelector<HTMLElement>(
+        'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+      );
+      (first ?? panelRef.current)?.focus({ preventScroll: true });
+    } else if (!open && wasVisibleRef.current) {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    }
+    wasVisibleRef.current = visible && open;
+  }, [open, visible]);
+
+  const trapTab = useCallback(
+    (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (!isCompact || event.key !== "Tab") return;
+      const focusable = Array.from(
+        panelRef.current?.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ) ?? [],
+      ).filter((element) => !element.closest("[inert]"));
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === panelRef.current)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    },
+    [isCompact],
+  );
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
+  const activeComposeTab = activeTab?.kind === "compose" ? activeTab : null;
+  // Only a composer inside one of the panel's tabs needs to stay mounted
+  // while its editor is portaled into Compose. Every other tab can unmount
+  // exactly as it always has.
+  const composeUnderlayTab =
+    activeComposeTab && composeUnderlayTabId
+      ? (tabs.find(
+          (tab) =>
+            tab.id === composeUnderlayTabId &&
+            (tab.kind === "quiz-followup" || tab.kind === "side-chat"),
+        ) ?? null)
+      : null;
+  const composeContextValue = useMemo<ComposeTabContextValue>(
+    () => ({
+      open: Boolean(composeTab),
+      owner: composeTab?.owner ?? null,
+      active: Boolean(activeComposeTab),
+      host: composeHost,
+      openComposeTab,
+      closeComposeTab,
+      closePanel: onClose,
+    }),
+    [
+      activeComposeTab,
+      closeComposeTab,
+      composeHost,
+      composeTab,
+      onClose,
+      openComposeTab,
+    ],
+  );
+  // When Compose is focused, a follow-up composer keeps its tab body mounted
+  // underneath so the editor it portals into Compose is never unmounted.
+  const bodyTab = activeComposeTab ? composeUnderlayTab : activeTab;
+  const showBody = !activeComposeTab || composeUnderlayTab !== null;
+  const activeReaderTab = activeTab?.kind === "reader" ? activeTab : null;
+  const activeReaderTabId = activeReaderTab?.id ?? null;
+  const activeReaderBookId = activeReaderTab?.target.bookId ?? null;
+  const activeViewKey = activeTabId ?? "activity";
+  // Every view in this panel shares one edge. Re-assert the learner's width
+  // whenever the focused view changes: the reader owns the var while it is
+  // open, and anything else that touched `--viewer-width` in between (a
+  // second panel mounting, a restored reader) must not leak into Compose or
+  // Activity. Dragging still writes the var directly, so this effect runs only
+  // on a tab change, never per pointer move.
+  useLayoutEffect(() => {
+    if (activeReaderTabId) return;
+    document.documentElement.style.setProperty(
+      VIEWER_WIDTH_VAR,
+      `${widthRef.current}px`,
+    );
+  }, [activeReaderTabId, activeViewKey, open]);
+  // Only a catalogue book id (`kb1.…`) names a knowledge base and document;
+  // the synthetic demo book has no catalogue entry to open.
+  const activeReaderLibraryRef = activeReaderBookId
+    ? decodeReaderBookId(activeReaderBookId)
+    : null;
+  const activeReaderPageId = activeReaderTab?.target.pageId ?? null;
+  const activeReaderCitedPageId = activeReaderTab?.target.citedPageId ?? null;
+  const activeReaderSource = activeReaderTab?.target.source ?? null;
+
+  // The reader tab gets a third of a desktop viewport, but never less than a
+  // 440px reading column. Other tabs keep the width the learner dragged to;
+  // leaving the reader restores it. Phones stay full-width through the panel's
+  // existing max-md override.
+  useEffect(() => {
+    if (!activeReaderTabId) return;
+    const root = document.documentElement;
+    const applyReaderWidth = () => {
+      const width = Math.max(
+        READER_TAB_MIN_WIDTH,
+        Math.round(window.innerWidth * READER_TAB_VIEWPORT_FRACTION),
+      );
+      root.style.setProperty(VIEWER_WIDTH_VAR, `${width}px`);
+    };
+    applyReaderWidth();
+    window.addEventListener("resize", applyReaderWidth);
+    return () => {
+      window.removeEventListener("resize", applyReaderWidth);
+      root.style.setProperty(VIEWER_WIDTH_VAR, `${widthRef.current}px`);
+    };
+  }, [activeReaderTabId]);
+
+  // The side-panel reader's book/page/cited state lives in the URL so a
+  // refresh restores it. Switching tabs clears it; while the panel is closed
+  // this effect leaves the URL alone so the chat shell can restore the panel
+  // first (child effects run before the shell's effect on the same pass).
+  useEffect(() => {
+    if (!activeReaderBookId) {
+      // On the first commit the mount effect above is about to install the
+      // restored reader; leave the URL alone for that one commit.
+      if (readerRestorePendingRef.current) {
+        readerRestorePendingRef.current = false;
+        return;
+      }
+      clearSidebarReaderState();
+      return;
+    }
+    if (!open) return;
+    writeSidebarReaderState({
+      bookId: activeReaderBookId,
+      pageId: activeReaderPageId ?? "",
+      citedPageId: activeReaderCitedPageId,
+      source: activeReaderSource,
+    });
+  }, [
+    activeReaderBookId,
+    activeReaderCitedPageId,
+    activeReaderPageId,
+    activeReaderSource,
+    open,
+  ]);
 
   const openLocalFile = useCallback(
     (file: File) => {
@@ -1130,87 +1553,63 @@ function SessionViewerPanelInner(
     [openFileTab],
   );
 
-  /* Below the drawer breakpoint the panel is a full-screen sheet, not a side
-     panel: there is no chat column left to sit beside, and VIEWER_WIDTH_MIN is
-     wider than the phone it would overlay. That override lives in CSS
-     (`max-md:!w-full`) rather than `useDevice()` so it is right on the first
-     paint and follows an orientation change for free — the var-driven width
-     and its drag handle stay desktop-only machinery. The slide, the inset
-     sheet shape, and the shadow live in `.dt-viewer-panel` (globals.css),
-     sharing one curve with the chat column's squeeze. */
-  return (
-    <div
-      role="dialog"
-      aria-hidden={!visible}
-      data-open={visible ? "true" : "false"}
-      className="dt-viewer-panel fixed right-0 top-0 z-[30] flex h-dvh flex-col bg-[var(--card)] max-md:!w-full md:max-w-[92vw]"
-      style={{
-        // Constant string (not a state value) so SSR and the first client
-        // render agree; the real width lives in the var, updated imperatively.
-        width: `var(${VIEWER_WIDTH_VAR}, ${VIEWER_WIDTH_DEFAULT}px)`,
-        willChange: "transform",
-      }}
-    >
-      {/* Left-edge resize handle. A narrow invisible hit-area whose grip pill
-          shows on hover — drag left/right to set the panel width. */}
-      <div
-        onPointerDown={startResize}
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={t("Resize viewer")}
-        className="group/resize absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize max-md:hidden"
-      >
-        <span className="absolute left-[3px] top-1/2 h-10 w-[3px] -translate-y-1/2 rounded-full bg-transparent transition-colors group-hover/resize:bg-[color-mix(in_srgb,var(--muted-foreground)_35%,transparent)]" />
-      </div>
-      <TabBar
-        tabs={tabs}
-        activeTabId={activeTabId}
-        homeActive={activeTab === null}
-        onSelectHome={() => setActiveTabId(null)}
-        onSelect={setActiveTabId}
-        onCloseTab={closeTab}
-        onNewTab={openNewTab}
-        onClosePanel={onClose}
-        agents={agents}
-        actions={
-          activeTab?.kind === "file" ? (
-            <FileTabActions source={activeTab.source} />
-          ) : null
-        }
-      />
-      <div className="relative min-h-0 flex-1 overflow-hidden bg-[var(--card)]">
-        {activeTab?.kind === "file" ? (
-          <FileTabBody source={activeTab.source} />
-        ) : activeTab?.kind === "web" ? (
-          <WebTabBody key={activeTab.url} url={activeTab.url} />
-        ) : activeTab?.kind === "markdown-note" ? (
+  /** A file opened before its message was sent has moved into the conversation since. */
+  useMovedFiles();
+  const sentSource = (source: FilePreviewSource): FilePreviewSource => {
+    const url = currentUrl(source.url);
+    return url === source.url ? source : { ...source, url };
+  };
+
+  /** One tab's body. Kept as a function so the Compose tab can leave the
+   *  tab it was opened from mounted underneath (a follow-up composer owns
+   *  the editor it portals into Compose). */
+  const renderTabBody = (tab: ViewerTab | null): ReactNode => {
+    switch (tab?.kind) {
+      case "file":
+        return <FileTabBody source={sentSource(tab.source)} />;
+      case "web":
+        return <WebTabBody key={tab.url} url={tab.url} />;
+      case "compose":
+        return (
+          <div ref={setComposeTabHost} className="h-full" data-compose-tab-host />
+        );
+      case "markdown-note":
+        return (
           <ChatMarkdownNoteTabBody
-            key={`${activeTab.id}:${sessionId ?? "pending"}`}
+            key={`${tab.id}:${sessionId ?? "pending"}`}
             sessionId={sessionId}
           />
-        ) : activeTab?.kind === "quiz-followup" ? (
+        );
+      case "quiz-followup":
+        return (
           <QuizFollowupTabBody
-            key={activeTab.context.questionKey}
-            context={activeTab.context}
+            key={tab.context.questionKey}
+            context={tab.context}
             resourceCatalog={resourceCatalog}
           />
-        ) : activeTab?.kind === "side-chat" ? (
+        );
+      case "side-chat":
+        return (
           <QuizFollowupTabBody
-            key={activeTab.context.questionKey}
-            context={activeTab.context}
+            key={tab.context.questionKey}
+            context={tab.context}
             resourceCatalog={resourceCatalog}
             agents={agents}
             onResponderChange={(responder) =>
-              setSideChatResponder(activeTab.id, responder)
+              setSideChatResponder(tab.id, responder)
             }
           />
-        ) : activeTab?.kind === "geogebra" ? (
+        );
+      case "geogebra":
+        return (
           <GeogebraTabBody
-            key={activeTab.id}
-            script={activeTab.script}
-            editable={activeTab.editable}
+            key={tab.id}
+            script={tab.script}
+            editable={tab.editable}
           />
-        ) : activeTab?.kind === "new" ? (
+        );
+      case "new":
+        return (
           <ViewerLauncher
             onOpenUrl={(url) => openFromNewTab(() => openWebTab(url))}
             onOpenLocalFile={(file) => openFromNewTab(() => openLocalFile(file))}
@@ -1231,13 +1630,47 @@ function SessionViewerPanelInner(
             closedTabs={launcherClosedTabs}
             onReopenTab={reopenClosedTab}
           />
-        ) : activeTab?.kind === "subagent" ? (
+        );
+      case "subagent":
+        return (
           <ConsultationTabBody
-            key={activeTab.id}
-            tabEvents={activeTab.events}
+            key={tab.id}
+            tabEvents={tab.events}
             sessionId={sessionId}
           />
-        ) : (
+        );
+      case "reader":
+        return (
+          <ReaderTabBody
+            key={tab.id}
+            target={tab.target}
+            userId={userId}
+            onBack={() => closeTab(tab.id)}
+            onPageChange={(pageId) => updateReaderPage(tab.id, pageId)}
+            onOpenInLibrary={(pageId) => {
+              window.location.assign(
+                readerPageRoute(
+                  tab.target.bookId,
+                  pageId || tab.target.pageId || tab.target.citedPageId,
+                  { source: tab.target.source },
+                ),
+              );
+            }}
+            onViewInLibrary={
+              activeReaderLibraryRef
+                ? () =>
+                    window.location.assign(
+                      knowledgeBookRoute(
+                        activeReaderLibraryRef.kbName,
+                        activeReaderLibraryRef.documentKey,
+                      ),
+                    )
+                : undefined
+            }
+          />
+        );
+      default:
+        return (
           <ActivityHome
             sessionId={sessionId}
             taskDraftIds={taskDraftIds}
@@ -1245,12 +1678,99 @@ function SessionViewerPanelInner(
             activity={activity}
             open={visible}
             configSection={configSection}
+            leadSection={leadSection}
             onOpenAttachment={openFileTab}
             onClose={onClose}
           />
-        )}
+        );
+    }
+  };
+
+  /* Below the drawer breakpoint the panel is a full-screen sheet, not a side
+     panel: there is no chat column left to sit beside, and VIEWER_WIDTH_MIN is
+     wider than the phone it would overlay. That override lives in CSS
+     (`max-md:!w-full`) rather than `useDevice()` so it is right on the first
+     paint and follows an orientation change for free — the var-driven width
+     and its drag handle stay desktop-only machinery. The slide, the inset
+     sheet shape, and the shadow live in `.dt-viewer-panel` (globals.css),
+     sharing one curve with the chat column's squeeze. */
+  return (
+    <ComposeTabContext.Provider value={composeContextValue}>
+      <div
+        ref={panelRef}
+        role="dialog"
+        aria-hidden={!visible}
+        aria-modal={isCompact && visible ? true : undefined}
+        aria-label={t("Viewer panel")}
+        data-keep-page={holdsTabs || undefined}
+        tabIndex={-1}
+        inert={!visible ? true : undefined}
+        onKeyDown={trapTab}
+        data-open={visible ? "true" : "false"}
+        className="dt-viewer-panel fixed right-0 top-0 z-[30] flex h-[var(--app-vvh,100dvh)] flex-col bg-[var(--card)] max-md:!w-full md:max-w-[92vw]"
+        style={{
+          // Constant string (not a state value) so SSR and the first client
+          // render agree; the real width lives in the var, updated imperatively.
+          width: `var(${VIEWER_WIDTH_VAR}, ${defaultWidth}px)`,
+          willChange: "transform",
+        }}
+      >
+      {/* Left-edge resize handle. A narrow invisible hit-area whose grip pill
+          shows on hover — drag left/right to set the panel width. */}
+      <div
+        onPointerDown={startResize}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t("Resize viewer")}
+        className={`group/resize absolute inset-y-0 left-0 z-10 w-2 cursor-col-resize max-md:hidden ${
+          activeReaderTab ? "hidden" : ""
+        }`}
+      >
+        <span className="absolute left-[3px] top-1/2 h-10 w-[3px] -translate-y-1/2 rounded-full bg-transparent transition-colors group-hover/resize:bg-[color-mix(in_srgb,var(--muted-foreground)_35%,transparent)]" />
       </div>
-    </div>
+      {/* On a phone the full-screen reader owns the whole sheet: its own row
+          carries the close control, so the panel tabs step aside until it
+          closes. Desktop keeps the tabs exactly as they were. */}
+      <div className={activeReaderTab ? "max-md:hidden" : ""}>
+        <TabBar
+          tabs={tabs}
+          activeTabId={activeTabId}
+          homeActive={activeTab === null}
+          onSelectHome={() => setActiveTabId(null)}
+          onSelect={setActiveTabId}
+          onCloseTab={closeTab}
+          onNewTab={openNewTab}
+          onClosePanel={onClose}
+          agents={agents}
+          actions={
+            activeTab?.kind === "file" ? (
+              <FileTabActions source={sentSource(activeTab.source)} />
+            ) : null
+          }
+        />
+      </div>
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-[var(--card)]">
+        {showBody ? (
+          <div
+            className={activeComposeTab ? "invisible h-full" : "h-full"}
+            aria-hidden={activeComposeTab ? true : undefined}
+            inert={activeComposeTab ? true : undefined}
+          >
+            {renderTabBody(bodyTab)}
+          </div>
+        ) : null}
+        {activeComposeTab ? (
+          // The composer owns this draft and portals its editor in here, so
+          // opening and closing the tab never copies or converts the text.
+          <div
+            ref={setComposeTabHost}
+            className="absolute inset-0"
+            data-compose-tab-host
+          />
+        ) : null}
+      </div>
+      </div>
+    </ComposeTabContext.Provider>
   );
 }
 
@@ -1412,6 +1932,7 @@ function ActivityHome({
   activity,
   open,
   configSection,
+  leadSection,
   onOpenAttachment,
   onClose,
 }: {
@@ -1421,23 +1942,25 @@ function ActivityHome({
   activity: SessionActivity;
   open: boolean;
   configSection?: ReactNode;
+  leadSection?: ReactNode;
   onOpenAttachment: (a: MessageAttachment) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
   return (
     <div className="h-full space-y-5 overflow-y-auto px-3 pb-8 pt-1 sm:px-3.5">
-      <div className="sticky top-0 z-10 -mx-3 flex justify-start border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--card)_94%,transparent)] px-3 py-2 backdrop-blur-sm sm:-mx-3.5 sm:px-3.5">
+      <div className="dt-viewer-back sticky top-0 z-10 -mx-3 flex justify-start border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--card)_94%,transparent)] px-3 py-2 backdrop-blur-xs sm:-mx-3.5 sm:px-3.5">
         <button
           type="button"
           onClick={onClose}
-          className="inline-flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+          className="inline-flex h-9 items-center gap-2 rounded-lg px-2.5 text-sm font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
           aria-label={t("Back to conversation")}
         >
           <ArrowLeft size={16} strokeWidth={1.8} />
           <span>{t("Back to conversation")}</span>
         </button>
       </div>
+      {leadSection}
       <TaskPanelSection
         sessionId={sessionId}
         draftTaskIds={taskDraftIds}
@@ -1458,8 +1981,7 @@ function ActivityHome({
 /* ------------------------------------------------------------------ */
 
 /** Where a file tab's bytes can be fetched: the served URL, or a data URL
- *  for a pending (un-sent) base64 attachment so download / open-in-browser
- *  still work before it is uploaded. */
+ *  for a message saved before files had their own storage. */
 function fileUrlFor(source: FilePreviewSource): string | null {
   const previewUrl = resolveSourceUrl(source, apiUrl);
   if (previewUrl) return previewUrl;
@@ -1616,15 +2138,21 @@ function WebTabBody({ url }: { url: string }) {
   const [loaded, setLoaded] = useState(false);
   const [timedOut, setTimedOut] = useState(false);
   const host = hostnameFor(url);
+  const canEmbed =
+    typeof window !== "undefined" && canEmbedWebUrl(url, window.location.origin);
+
+  const openableUrl =
+    typeof window !== "undefined" ? browserOpenableUrl(url, window.location.href) : null;
 
   const openInBrowser = useCallback(() => {
-    window.open(url, "_blank", "noopener,noreferrer");
-  }, [url]);
+    if (openableUrl) window.open(openableUrl, "_blank", "noopener,noreferrer");
+  }, [openableUrl]);
 
   useEffect(() => {
+    if (!canEmbed) return;
     const timer = window.setTimeout(() => setTimedOut(true), 4500);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [canEmbed]);
 
   const blocked = timedOut && !loaded;
 
@@ -1649,8 +2177,9 @@ function WebTabBody({ url }: { url: string }) {
         <button
           type="button"
           onClick={openInBrowser}
-          className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-            blocked
+          disabled={!openableUrl}
+          className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+            !canEmbed || blocked
               ? "bg-[var(--primary)] text-[var(--primary-foreground)] hover:bg-[color-mix(in_srgb,var(--primary)_90%,transparent)]"
               : "border border-[color-mix(in_srgb,var(--border)_55%,transparent)] text-[var(--muted-foreground)] hover:border-[color-mix(in_srgb,var(--primary)_35%,transparent)] hover:text-[var(--primary)]"
           }`}
@@ -1662,43 +2191,47 @@ function WebTabBody({ url }: { url: string }) {
 
       {/* Persistent info banner — explains the iframe limitation. Swaps to
           a louder warning once we suspect the site has refused to embed. */}
-      <div
-        className={`flex shrink-0 items-start gap-2 border-b border-[color-mix(in_srgb,var(--border)_30%,transparent)] px-4 py-2 text-[11px] leading-snug ${
-          blocked
-            ? "bg-[color-mix(in_srgb,var(--primary)_8%,var(--card))] text-[var(--foreground)]"
-            : "bg-[color-mix(in_srgb,var(--muted)_45%,var(--card))] text-[var(--muted-foreground)]"
-        }`}
-      >
-        <AlertCircle
-          size={12}
-          strokeWidth={1.9}
-          className={`mt-[1px] shrink-0 ${
-            blocked ? "text-[var(--primary)]" : "text-[var(--muted-foreground)]"
+      {canEmbed ? (
+        <div
+          className={`flex shrink-0 items-start gap-2 border-b border-[color-mix(in_srgb,var(--border)_30%,transparent)] px-4 py-2 text-[11px] leading-snug ${
+            blocked
+              ? "bg-[color-mix(in_srgb,var(--primary)_8%,var(--card))] text-[var(--foreground)]"
+              : "bg-[color-mix(in_srgb,var(--muted)_45%,var(--card))] text-[var(--muted-foreground)]"
           }`}
-        />
-        <span>
-          {blocked
-            ? t(
-                "This site looks like it refused to embed (its security headers block iframes). Use “Open in browser” to view it in a real tab.",
-              )
-            : t(
-                "Many sites refuse to embed for security reasons. If the page below stays blank, use “Open in browser”.",
-              )}
-        </span>
-      </div>
+        >
+          <AlertCircle
+            size={12}
+            strokeWidth={1.9}
+            className={`mt-[1px] shrink-0 ${
+              blocked ? "text-[var(--primary)]" : "text-[var(--muted-foreground)]"
+            }`}
+          />
+          <span>
+            {blocked
+              ? t(
+                  "This site looks like it refused to embed (its security headers block iframes). Use “Open in browser” to view it in a real tab.",
+                )
+              : t(
+                  "Many sites refuse to embed for security reasons. If the page below stays blank, use “Open in browser”.",
+                )}
+          </span>
+        </div>
+      ) : null}
 
       <div className="relative flex-1 overflow-hidden bg-[var(--background)]">
-        <iframe
-          key={url}
-          src={url}
-          title={host}
-          onLoad={() => setLoaded(true)}
-          className="h-full w-full border-0"
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-          referrerPolicy="no-referrer"
-        />
-        {!loaded && !timedOut ? (
-          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[color-mix(in_srgb,var(--card)_70%,transparent)] text-[12px] text-[var(--muted-foreground)] backdrop-blur-sm">
+        {canEmbed ? (
+          <iframe
+            key={url}
+            src={url}
+            title={host}
+            onLoad={() => setLoaded(true)}
+            className="h-full w-full border-0"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+            referrerPolicy="no-referrer"
+          />
+        ) : null}
+        {canEmbed && !loaded && !timedOut ? (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[color-mix(in_srgb,var(--card)_70%,transparent)] text-[12px] text-[var(--muted-foreground)] backdrop-blur-xs">
             <Loader2
               size={18}
               strokeWidth={1.7}
@@ -1710,6 +2243,32 @@ function WebTabBody({ url }: { url: string }) {
       </div>
     </div>
   );
+}
+
+/** Resolves a preview URL for "Open in browser"; only HTTP(S) targets open. */
+function browserOpenableUrl(url: string, baseHref: string): string | null {
+  if (!url.trim()) return null;
+  try {
+    const parsed = new URL(url, baseHref);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function canEmbedWebUrl(url: string, appOrigin: string): boolean {
+  if (!/^https?:\/\//i.test(url.trim())) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      (parsed.protocol === "http:" || parsed.protocol === "https:") &&
+      parsed.origin !== appOrigin
+    );
+  } catch {
+    return false;
+  }
 }
 
 /* ------------------------------------------------------------------ */

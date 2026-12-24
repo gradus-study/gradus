@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -49,11 +50,11 @@ describe("useWorkspaceChatActions with a stored action the workspace hides", () 
   });
 
   it("keeps an action the workspace offers", async () => {
-    captured.activeCapability = "deep_solve";
+    captured.activeCapability = "deep_research";
     const { result } = renderHook(() => useWorkspaceChatActions());
     await act(async () => {});
 
-    expect(result.current.activeCapabilityValue).toBe("deep_solve");
+    expect(result.current.activeCapabilityValue).toBe("deep_research");
     expect(captured.setCapability).not.toHaveBeenCalled();
   });
 

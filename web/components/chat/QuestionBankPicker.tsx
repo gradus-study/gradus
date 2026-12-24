@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
@@ -249,7 +250,7 @@ export default function QuestionBankPicker({
               value={activeMaterialId}
               onChange={(event) => setActiveMaterialId(event.target.value)}
               aria-label={t("Material")}
-              className="w-full rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-[12px] text-[var(--foreground)] outline-none sm:max-w-xs"
+              className="w-full rounded-xl border border-[var(--border)] bg-[var(--card)] px-3 py-2.5 text-[12px] text-[var(--foreground)] outline-hidden sm:max-w-xs"
             >
               <option value="">{t("All Materials")}</option>
               {materials.map((material) => (
@@ -267,7 +268,7 @@ export default function QuestionBankPicker({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder={t("Search questions by content")}
-                className="w-full rounded-xl border border-[var(--border)] bg-[var(--card)] py-2.5 pl-9 pr-3 text-[13px] text-[var(--foreground)] outline-none transition focus:border-[var(--primary)]/50 focus:ring-2 focus:ring-[var(--primary)]/15"
+                className="w-full rounded-xl border border-[var(--border)] bg-[var(--card)] py-2.5 pl-9 pr-3 text-[13px] text-[var(--foreground)] outline-hidden transition focus:border-[var(--primary)]/50 focus:ring-2 focus:ring-[var(--primary)]/15"
               />
             </div>
             <button
@@ -355,7 +356,7 @@ export default function QuestionBankPicker({
                           {entry.question}
                         </p>
                         {provenanceLabel(entry) && (
-                          <div className="mt-1 truncate text-[11px] text-[var(--muted-foreground)]/85">
+                          <div className="mt-1 truncate text-[11px] text-[var(--muted-foreground)]">
                             {provenanceLabel(entry)}
                           </div>
                         )}
@@ -383,7 +384,7 @@ export default function QuestionBankPicker({
               type="button"
               onClick={handleApply}
               disabled={!selectedById.size && !initialSelected.length}
-              className="btn-primary rounded-xl bg-[var(--primary)] px-4 py-2.5 text-[13px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="btn-primary rounded-xl bg-[var(--primary)] px-4 py-2.5 text-[13px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {selectedById.size
                 ? t("Use Selected Questions ({{n}})", { n: selectedById.size })

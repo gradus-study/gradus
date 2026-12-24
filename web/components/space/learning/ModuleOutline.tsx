@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -24,10 +25,18 @@ import { knowledgeTypeLabel, topicDisplayName, type Translate } from "./format";
 import { ObjectiveDetail } from "./ObjectiveDetail";
 
 function statusLabel(point: MapKnowledgePoint, t: Translate) {
-  if (point.mastery_source === "learner") return t("Marked as known");
-  if (point.status === "mastered") return t("Mastered");
-  if (point.status === "learning") return t("In progress");
-  return t("Not started");
+  let teaching: string;
+  switch (point.teaching_state) {
+    case "migration_pending": teaching = t("Not ready"); break;
+    case "in_progress": teaching = t("Teaching in progress"); break;
+    case "taught": teaching = t("Taught"); break;
+    case "taught_qa": teaching = t("Taught through Q&A"); break;
+    default: teaching = t("Not taught");
+  }
+  if (point.mastery_source === "learner") return `${t("Marked as known")} · ${teaching}`;
+  if (point.status === "mastered") return `${t("Mastered")} · ${teaching}`;
+  if (point.status === "learning") return `${t("In progress")} · ${teaching}`;
+  return teaching;
 }
 
 function StatusMark({ point }: { point: MapKnowledgePoint }) {
@@ -304,7 +313,7 @@ function ObjectiveDrawer({
                       onChange={(event) => setNote(event.target.value)}
                       rows={2}
                       maxLength={500}
-                      className="mt-2 w-full resize-none rounded-xl border border-[var(--input)] bg-[var(--background)] p-3 text-xs outline-none focus:border-[var(--ring)]"
+                      className="mt-2 w-full resize-none rounded-xl border border-[var(--input)] bg-[var(--background)] p-3 text-xs outline-hidden focus:border-[var(--ring)]"
                     />
                   </label>
                   <div className="mt-2 flex justify-end gap-2">

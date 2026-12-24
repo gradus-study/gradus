@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -27,7 +28,6 @@ function session(
 }
 
 const TOPICS = [{ path_id: "langgraph", name: "LangGraph", emoji: "" }];
-const COLLECTIONS = [{ workspace_id: "shelf", title: "Papers" }];
 
 test("archived conversations sort into their own surface", () => {
   const buckets = collectArchivedConversations({
@@ -39,22 +39,15 @@ test("archived conversations sort into their own surface", () => {
         workspace_mode: "mastery_path",
         mastery_path_id: "langgraph",
       }),
-      session("read", {
-        archived: true,
-        workspace_mode: "immersive_reading",
-        reading_workspace_id: "shelf",
-      }),
     ],
     masteryTopics: TOPICS,
-    readingCollections: COLLECTIONS,
   });
   assert.deepEqual(
     buckets.chat.map((row) => row.session.session_id),
     ["chat"],
   );
   assert.deepEqual(buckets.mastery[0].container, "LangGraph");
-  assert.deepEqual(buckets.reading[0].container, "Papers");
-  assert.equal(archiveCount(buckets), 3);
+  assert.equal(archiveCount(buckets), 2);
 });
 
 test("an active conversation never appears in the archive", () => {

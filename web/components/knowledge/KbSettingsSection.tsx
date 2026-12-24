@@ -1,9 +1,16 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useTranslation } from "react-i18next";
 import { useEffect, useState } from "react";
 import { ArrowRight, Star, Trash2 } from "lucide-react";
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { useAuthStatus } from "@/hooks/useAuthStatus";
+import {
+  getKbStudentVisibility,
+  setKbStudentVisibility,
+} from "@/features/knowledge/api/client";
+import { cn } from "@/shared/ui/styles";
 import {
   listWorkspaces,
   previewKnowledgeMove,
@@ -12,6 +19,7 @@ import {
 } from "@/lib/workspaces-api";
 import {
   formatKnowledgeTimestamp,
+  isDefaultShareableKb,
   isMarginNoteKb,
   providerUsesEmbeddingMetadata,
   type KnowledgeBase,
@@ -36,6 +44,20 @@ export default function KbSettingsSection({
   const [movePreview, setMovePreview] = useState<KnowledgeMovePreview | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
   const [moveError, setMoveError] = useState<string | null>(null);
+  const auth = useAuthStatus();
+  // The flag only governs the shared-by-default read set, so the switch is an
+  // admin affordance on admin (shared) libraries — never on a student's own KB
+  // or on a read-only shared library a student is merely reading. Connected /
+  // pointer and subagent kinds are never default-shared, so the switch would
+  // have no effect on them and stays hidden (matches DefaultSharedLibraries).
+  const canManageStudents =
+    auth.statusAvailable &&
+    (!auth.enabled || auth.isAdmin) &&
+    kb.source === "admin" &&
+    isDefaultShareableKb(kb);
+  const [studentVisible, setStudentVisible] = useState<boolean | null>(null);
+  const [visibilityBusy, setVisibilityBusy] = useState(false);
+  const [visibilityError, setVisibilityError] = useState<string | null>(null);
   const sourceId = knowledgeBaseRef(kb);
   const sourceWorkspaceId = sourceId.startsWith("account:kb:")
     ? ""
@@ -46,6 +68,34 @@ export default function KbSettingsSection({
   useEffect(() => {
     void listWorkspaces().then(setWorkspaces).catch(() => setWorkspaces([]));
   }, []);
+
+  useEffect(() => {
+    if (!canManageStudents) return;
+    let alive = true;
+    getKbStudentVisibility(kb.name)
+      .then((value) => {
+        if (alive) setStudentVisible(value);
+      })
+      .catch(() => {
+        if (alive) setStudentVisible(true);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [canManageStudents, kb.name]);
+
+  const toggleStudentVisibility = async () => {
+    if (studentVisible === null) return;
+    setVisibilityBusy(true);
+    setVisibilityError(null);
+    try {
+      setStudentVisible(await setKbStudentVisibility(kb.name, !studentVisible));
+    } catch (error) {
+      setVisibilityError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setVisibilityBusy(false);
+    }
+  };
 
   const reviewMove = async () => {
     setMoveBusy(true);
@@ -77,8 +127,8 @@ export default function KbSettingsSection({
   const isMarginNote = isMarginNoteKb(kb);
   const provider = isMarginNote
     ? t("MarginNote 4")
-    : kb.statistics?.rag_provider || "llamaindex";
-  const pageIndexProvider =
+    : kb.statistics?.rag_provider || "cheap_first";
+  const modelIndependentProvider =
     isMarginNote || !providerUsesEmbeddingMetadata(provider);
   const embeddingLabel = meta.embedding_model
     ? typeof meta.embedding_dim === "number"
@@ -103,7 +153,7 @@ export default function KbSettingsSection({
 
         <dl className="grid gap-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3 sm:grid-cols-2">
           <Field label={t("RAG provider")}>{provider}</Field>
-          {!pageIndexProvider && (
+          {!modelIndependentProvider && (
             <Field label={t("Embedding")}>{embeddingLabel}</Field>
           )}
           <Field label={t("Created")}>{created || "—"}</Field>
@@ -111,49 +161,90 @@ export default function KbSettingsSection({
           {!isMarginNote && (
             <Field label={t("Last indexed")}>{lastIndexed || "—"}</Field>
           )}
-          {isMarginNote
-            ? meta.db_path && (
-                <Field label={t("Synced store")} className="sm:col-span-2">
-                  <span className="font-mono text-[10.5px] text-[var(--muted-foreground)]">
-                    {meta.db_path}
-                  </span>
-                </Field>
-              )
-            : kb.path && (
-                <Field label={t("On-disk path")} className="sm:col-span-2">
-                  <span className="font-mono text-[10.5px] text-[var(--muted-foreground)]">
-                    {kb.path}
-                  </span>
-                </Field>
-              )}
+          {!isMarginNote && kb.path && (
+            <Field label={t("On-disk path")} className="sm:col-span-2">
+              <span className="font-mono text-[10.5px] text-[var(--muted-foreground)]">
+                {kb.path}
+              </span>
+            </Field>
+          )}
         </dl>
       </section>
 
-      <section className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
-        <div>
-          <div className="text-[12.5px] font-medium text-[var(--foreground)]">
-            {t("Default knowledge base")}
+      {/* The default is stored with its library, so only the owner sets one. */}
+      {(kb.is_default || (!kb.read_only && !kb.assigned)) && (
+        <section className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
+          <div>
+            <div className="text-[12.5px] font-medium text-[var(--foreground)]">
+              {t("Default knowledge base")}
+            </div>
+            <p className="mt-0.5 text-[11.5px] text-[var(--muted-foreground)]">
+              {t("The default KB is selected automatically in chat.")}
+            </p>
           </div>
-          <p className="mt-0.5 text-[11.5px] text-[var(--muted-foreground)]">
-            {t("The default KB is selected automatically in chat & partners.")}
-          </p>
-        </div>
-        {kb.is_default ? (
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-amber-100 px-2.5 py-1 text-[12px] font-medium text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
-            <Star className="h-3 w-3" fill="currentColor" />
-            {t("Currently default")}
-          </span>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void onSetDefault()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]"
-          >
-            <Star className="h-3 w-3" />
-            {t("Set as default")}
-          </button>
-        )}
-      </section>
+          {kb.is_default ? (
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-warning-surface px-2.5 py-1 text-[12px] font-medium text-warning-foreground">
+              <Star className="h-3 w-3" fill="currentColor" />
+              {t("Currently default")}
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void onSetDefault()}
+              className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)]"
+            >
+              <Star className="h-3 w-3" />
+              {t("Set as default")}
+            </button>
+          )}
+        </section>
+      )}
+
+      {canManageStudents && (
+        <section className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <div className="text-[12.5px] font-medium text-[var(--foreground)]">
+                {t("Visible to students")}
+              </div>
+              <p className="mt-0.5 text-[11.5px] text-[var(--muted-foreground)]">
+                {t(
+                  "Students can read this shared library by default. Turn off to hide it unless explicitly assigned.",
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={studentVisible === true}
+              aria-label={t("Visible to students")}
+              disabled={visibilityBusy || studentVisible === null}
+              onClick={() => void toggleStudentVisibility()}
+              className={cn(
+                "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors",
+                "focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                "disabled:cursor-wait disabled:opacity-50",
+                studentVisible ? "bg-primary" : "bg-muted ring-1 ring-inset ring-border",
+              )}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "inline-block h-5 w-5 rounded-full shadow-sm transition-transform motion-reduce:transition-none",
+                  studentVisible
+                    ? "translate-x-5 bg-primary-foreground"
+                    : "translate-x-0 bg-muted-foreground",
+                )}
+              />
+            </button>
+          </div>
+          {visibilityError && (
+            <p role="alert" className="text-[11.5px] text-destructive-surface-foreground">
+              {visibilityError}
+            </p>
+          )}
+        </section>
+      )}
 
       {!kb.read_only && onMove && sourceWorkspaceId !== null && (
         <section className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
@@ -196,14 +287,14 @@ export default function KbSettingsSection({
                 <p>{t("Assignments updated: {{names}}", { names: movePreview.assignments.map((row) => row.display_name).join(", ") })}</p>
               )}
               {movePreview.blockers.map((blocker) => (
-                <p key={blocker} role="alert" className="text-red-600">{blocker}</p>
+                <p key={blocker} role="alert" className="text-destructive-surface-foreground">{blocker}</p>
               ))}
               {movePreview.blockers.length === 0 && (
                 <button
                   type="button"
                   disabled={moveBusy}
                   onClick={() => void commitMove()}
-                  className="inline-flex items-center gap-1 rounded-md bg-[var(--primary)] px-2.5 py-1 text-white disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-md bg-[var(--primary)] px-2.5 py-1 text-[var(--primary-foreground)] disabled:opacity-50"
                 >
                   <ArrowRight className="h-3 w-3" />
                   {t("Move knowledge base")}
@@ -211,34 +302,36 @@ export default function KbSettingsSection({
               )}
             </div>
           )}
-          {moveError && <p role="alert" className="text-[11.5px] text-red-600">{moveError}</p>}
+          {moveError && <p role="alert" className="text-[11.5px] text-destructive-surface-foreground">{moveError}</p>}
         </section>
       )}
 
-      <section className="space-y-3 rounded-lg border border-red-200 bg-red-50/40 p-3 dark:border-red-900/60 dark:bg-red-950/15">
-        <div>
-          <div className="text-[12.5px] font-medium text-red-700 dark:text-red-300">
-            {t("Danger zone")}
+      {!kb.read_only && (!kb.assigned || auth.isAdmin) && (
+        <section className="space-y-3 rounded-lg border border-destructive/30 bg-destructive-surface p-3">
+          <div>
+            <div className="text-[12.5px] font-medium text-destructive-surface-foreground">
+              {t("Danger zone")}
+            </div>
+            <p className="mt-0.5 text-[11.5px] text-destructive-surface-foreground">
+              {isMarginNote
+                ? t(
+                    "Deleting this library removes its synced objects and unpairs every device. Nothing in MarginNote 4 itself is touched.",
+                  )
+                : t(
+                    "Deleting a knowledge base permanently removes its raw documents and index versions.",
+                  )}
+            </p>
           </div>
-          <p className="mt-0.5 text-[11.5px] text-red-700/80 dark:text-red-300/80">
-            {isMarginNote
-              ? t(
-                  "Deleting this library removes its synced objects and unpairs every device. Nothing in MarginNote 4 itself is touched.",
-                )
-              : t(
-                  "Deleting a knowledge base permanently removes its raw documents and index versions.",
-                )}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void onDelete()}
-          className="inline-flex items-center gap-1.5 rounded-md border border-red-300 bg-red-50 px-2.5 py-1 text-[12px] font-medium text-red-700 transition-colors hover:bg-red-100 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/50"
-        >
-          <Trash2 className="h-3 w-3" />
-          {t("Delete knowledge base")}
-        </button>
-      </section>
+          <button
+            type="button"
+            onClick={() => void onDelete()}
+            className="inline-flex items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive-surface px-2.5 py-1 text-[12px] font-medium text-destructive-surface-foreground transition-colors hover:bg-destructive/15"
+          >
+            <Trash2 className="h-3 w-3" />
+            {t("Delete knowledge base")}
+          </button>
+        </section>
+      )}
     </div>
   );
 }

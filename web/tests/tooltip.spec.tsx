@@ -1,4 +1,6 @@
+// Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import Tooltip, { placeTooltip } from "@/shared/ui/Tooltip";
 
@@ -128,4 +130,207 @@ it("flips and clamps near viewport edges", () => {
   expect(placed.left).toBeGreaterThanOrEqual(8);
   expect(placed.top).toBeGreaterThanOrEqual(8);
   expect(placed.left + 180).toBeLessThanOrEqual(232);
+});
+
+it("dismisses on a pointer press before the click can reflow the trigger", async () => {
+  render(
+    <Tooltip label="Collapse sidebar">
+      <button type="button">Collapse</button>
+    </Tooltip>,
+  );
+  const trigger = screen.getByRole("button", { name: "Collapse" });
+  const wrapper = trigger.parentElement!;
+  fireEvent.pointerEnter(wrapper, {
+    pointerType: "mouse",
+    clientX: 10,
+    clientY: 10,
+  });
+  await waitFor(() =>
+    expect(visualTooltip()).toHaveTextContent("Collapse sidebar"),
+  );
+
+  fireEvent.pointerDown(trigger, {
+    pointerType: "mouse",
+    clientX: 10,
+    clientY: 10,
+  });
+  expect(visualTooltip()).toBeNull();
+});
+
+it("keeps the hint dismissed through a press, focus, and click in one activation", async () => {
+  render(
+    <Tooltip label="Collapse sidebar">
+      <button type="button">Collapse</button>
+    </Tooltip>,
+  );
+  const trigger = screen.getByRole("button", { name: "Collapse" });
+  const wrapper = trigger.parentElement!;
+  fireEvent.pointerEnter(wrapper, {
+    pointerType: "mouse",
+    clientX: 10,
+    clientY: 10,
+  });
+  await waitFor(() =>
+    expect(visualTooltip()).toHaveTextContent("Collapse sidebar"),
+  );
+
+  fireEvent.pointerDown(trigger, { pointerType: "mouse" });
+  // The browser focuses the button between pointerdown and pointerup; that is
+  // pointer-origin focus, not a keyboard request for the hint.
+  fireEvent.focus(trigger);
+  fireEvent.pointerUp(trigger, { pointerType: "mouse" });
+  fireEvent.click(trigger);
+  expect(visualTooltip()).toBeNull();
+
+  fireEvent.pointerLeave(wrapper, { pointerType: "mouse" });
+  expect(visualTooltip()).toBeNull();
+});
+
+it("dismisses on a keyboard activation before the trigger is replaced", async () => {
+  render(
+    <Tooltip label="Collapse sidebar">
+      <button type="button">Collapse</button>
+    </Tooltip>,
+  );
+  const trigger = screen.getByRole("button", { name: "Collapse" });
+  const wrapper = trigger.parentElement!;
+  fireEvent.pointerEnter(wrapper, { pointerType: "mouse" });
+  await waitFor(() =>
+    expect(visualTooltip()).toHaveTextContent("Collapse sidebar"),
+  );
+
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  expect(visualTooltip()).toBeNull();
+});
+
+function SidebarLike({ initiallyCollapsed = false }: { initiallyCollapsed?: boolean }) {
+  const [collapsed, setCollapsed] = useState(initiallyCollapsed);
+  if (collapsed) {
+    return (
+      <aside>
+        <Tooltip label="Expand sidebar" side="right">
+          <button type="button" onClick={() => setCollapsed(false)}>
+            Expand
+          </button>
+        </Tooltip>
+      </aside>
+    );
+  }
+  return (
+    <aside>
+      <Tooltip label="Collapse sidebar">
+        <button type="button" onClick={() => setCollapsed(true)}>
+          Collapse
+        </button>
+      </Tooltip>
+    </aside>
+  );
+}
+
+it("dismisses the sidebar toggle's hint when the click swaps it for the rail control", async () => {
+  render(<SidebarLike />);
+  const trigger = screen.getByRole("button", { name: "Collapse" });
+  const wrapper = trigger.parentElement!;
+  fireEvent.pointerEnter(wrapper, {
+    pointerType: "mouse",
+    clientX: 10,
+    clientY: 10,
+  });
+  await waitFor(() =>
+    expect(visualTooltip()).toHaveTextContent("Collapse sidebar"),
+  );
+
+  fireEvent.pointerDown(trigger, { pointerType: "mouse" });
+  fireEvent.pointerUp(trigger, { pointerType: "mouse" });
+  fireEvent.click(trigger);
+
+  expect(screen.getByRole("button", { name: "Expand" })).toBeInTheDocument();
+  expect(visualTooltip()).toBeNull();
+  fireEvent.pointerLeave(trigger, { pointerType: "mouse" });
+  expect(visualTooltip()).toBeNull();
+});
+
+it("dismisses the rail toggle's hint when the click opens the sidebar", async () => {
+  render(<SidebarLike initiallyCollapsed />);
+  const trigger = screen.getByRole("button", { name: "Expand" });
+  const wrapper = trigger.parentElement!;
+  fireEvent.pointerEnter(wrapper, {
+    pointerType: "mouse",
+    clientX: 10,
+    clientY: 10,
+  });
+  await waitFor(() =>
+    expect(visualTooltip()).toHaveTextContent("Expand sidebar"),
+  );
+
+  fireEvent.pointerDown(trigger, { pointerType: "mouse" });
+  fireEvent.pointerUp(trigger, { pointerType: "mouse" });
+  fireEvent.click(trigger);
+
+  expect(screen.getByRole("button", { name: "Collapse" })).toBeInTheDocument();
+  expect(visualTooltip()).toBeNull();
+  // The rail trigger is gone, so the browser can never deliver its
+  // pointerleave; that must not be what makes the hint disappear.
+  fireEvent.pointerLeave(trigger, { pointerType: "mouse" });
+  expect(visualTooltip()).toBeNull();
+});
+
+it("dismisses an open tooltip on visibilitychange hidden and window blur", async () => {
+  render(
+    <Tooltip label="Regenerate">
+      <button type="button">Regenerate</button>
+    </Tooltip>,
+  );
+  const trigger = screen.getByRole("button", { name: "Regenerate" });
+  const wrapper = trigger.parentElement!;
+
+  fireEvent.pointerEnter(wrapper, { pointerType: "mouse" });
+  await waitFor(() =>
+    expect(visualTooltip()).toHaveTextContent("Regenerate"),
+  );
+
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: "hidden",
+  });
+  Object.defineProperty(document, "hidden", {
+    configurable: true,
+    value: true,
+  });
+  fireEvent(document, new Event("visibilitychange"));
+  expect(visualTooltip()).toBeNull();
+
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: "visible",
+  });
+  Object.defineProperty(document, "hidden", {
+    configurable: true,
+    value: false,
+  });
+  fireEvent(document, new Event("visibilitychange"));
+  expect(visualTooltip()).toBeNull();
+
+  fireEvent.focus(trigger);
+  await waitFor(() =>
+    expect(visualTooltip()).toHaveTextContent("Regenerate"),
+  );
+  fireEvent(window, new Event("blur"));
+  expect(visualTooltip()).toBeNull();
+});
+
+it("blurs a pointer-clicked button so it does not keep stale focus", () => {
+  render(
+    <Tooltip label="Play aloud">
+      <button type="button">Play aloud</button>
+    </Tooltip>,
+  );
+  const trigger = screen.getByRole("button", { name: "Play aloud" });
+  fireEvent.pointerDown(trigger, { pointerType: "mouse" });
+  trigger.focus();
+  expect(trigger).toHaveFocus();
+  fireEvent.pointerUp(trigger, { pointerType: "mouse" });
+  fireEvent.click(trigger, { detail: 1 });
+  expect(trigger).not.toHaveFocus();
+  expect(visualTooltip()).toBeNull();
 });

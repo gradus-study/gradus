@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /** @type {import('next').NextConfig} */
 
 const fs = require("fs");
@@ -21,15 +22,6 @@ function firstNonEmpty(...values) {
   return "";
 }
 
-function normalizeBoolean(value) {
-  if (value === "__NEXT_PUBLIC_AUTH_ENABLED_PLACEHOLDER__") {
-    return value;
-  }
-  return ["1", "true", "yes", "on"].includes(String(value).trim().toLowerCase())
-    ? "true"
-    : "false";
-}
-
 /** This machine's non-loopback IPv4 addresses — the hosts `next dev` prints
  *  as "Network:", i.e. the ones a phone on the same WiFi actually types. */
 function localNetworkHosts() {
@@ -46,7 +38,6 @@ function localNetworkHosts() {
 
 const SETTINGS_DIR = path.resolve(__dirname, "..", "data", "user", "settings");
 const SYSTEM_SETTINGS = readJsonFile(path.join(SETTINGS_DIR, "system.json"));
-const AUTH_SETTINGS = readJsonFile(path.join(SETTINGS_DIR, "auth.json"));
 const BACKEND_PORT = firstNonEmpty(
   process.env.BACKEND_PORT,
   SYSTEM_SETTINGS.backend_port,
@@ -63,36 +54,43 @@ const NEXT_PUBLIC_API_BASE = firstNonEmpty(
   `http://localhost:${BACKEND_PORT}`,
 );
 
-const NEXT_PUBLIC_AUTH_ENABLED = normalizeBoolean(
-  firstNonEmpty(
-    process.env.NEXT_PUBLIC_AUTH_ENABLED,
-    process.env.AUTH_ENABLED,
-    AUTH_SETTINGS.enabled,
-    "false",
-  ),
-);
-
 process.env.NEXT_PUBLIC_API_BASE = NEXT_PUBLIC_API_BASE;
-process.env.NEXT_PUBLIC_AUTH_ENABLED = NEXT_PUBLIC_AUTH_ENABLED;
 
-// Resolve the build-time application version from the single source of
-// truth at ``deeptutor/__version__.py``. The Python file is parsed with a
-// small regex so the JS build does not need to execute Python.
-const APP_VERSION = (() => {
-  try {
-    const text = fs.readFileSync(
-      path.resolve(__dirname, "..", "deeptutor", "__version__.py"),
-      "utf8",
-    );
-    const match = text.match(/__version__\s*=\s*["']([^"']+)["']/);
-    if (match) return match[1];
-  } catch {}
-  return "";
-})();
+// Keep this assignment format aligned with release-image.yml.
+const productVersionPath = path.resolve(
+  __dirname,
+  "..",
+  "deeptutor",
+  "gradus_version.py",
+);
+const productVersionSource = fs.readFileSync(productVersionPath, "utf8");
+const productVersionMatches = [
+  ...productVersionSource.matchAll(/^PRODUCT_VERSION = "([^"\r\n]+)"$/gm),
+];
+if (productVersionMatches.length !== 1) {
+  throw new Error(
+    `Expected exactly one PRODUCT_VERSION assignment in ${productVersionPath}`,
+  );
+}
+const APP_VERSION = productVersionMatches[0][1];
+if (
+  !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$/.test(
+    APP_VERSION,
+  )
+) {
+  throw new Error(`Invalid product version in ${productVersionPath}: ${APP_VERSION}`);
+}
+
+// Next compiles in worker processes that load this file again but inherit the
+// environment, so the first load decides the id for the whole build.
+process.env.NEXT_PUBLIC_BUILD_ID =
+  process.env.NODE_ENV === "development"
+    ? "development"
+    : firstNonEmpty(process.env.NEXT_PUBLIC_BUILD_ID, Date.now().toString(36));
 
 const nextConfig = {
-  // Keep the production build used by `deeptutor start` separate from the
-  // `.next` development cache used by the explicit `deeptutor start --dev`.
+  // Keep the production build separate from the
+  // `.next` development cache used by the development server.
   // Without separate directories either command can invalidate the other
   // process while it is running.
   distDir: process.env.DEEPTUTOR_NEXT_DIST_DIR || ".next",
@@ -108,7 +106,7 @@ const nextConfig = {
   env: {
     NEXT_PUBLIC_APP_VERSION: APP_VERSION,
     NEXT_PUBLIC_API_BASE,
-    NEXT_PUBLIC_AUTH_ENABLED,
+    NEXT_PUBLIC_BUILD_ID: process.env.NEXT_PUBLIC_BUILD_ID,
   },
 
   // Standalone output: self-contained server.js + minimal node_modules
@@ -150,10 +148,9 @@ const nextConfig = {
       // "cannot have a negative time stamp" overlay (vercel/next.js#86060).
       { source: "/", destination: "/chat", permanent: false },
       // Existing clips used the singular URL; preserve their record query.
-      { source: "/notebook/:path*", destination: "/notebooks/:path*", permanent: true },
-      { source: "/mastery/:pathId/study", destination: "/learning/mastery/:pathId/sessions", statusCode: 301 },
-      { source: "/mastery/:pathId/study/:sessionId", destination: "/learning/mastery/:pathId/sessions/:sessionId", statusCode: 301 },
-      ...["books", "mastery", "reading", "watching"].map((surface) => ({
+      // Learning conversations have no route of their own any more:
+      // they open on /chat. Their old URLs are not redirected.
+      ...["books", "mastery"].map((surface) => ({
         source: `/${surface}/:path*`,
         destination: `/learning/${surface}/:path*`,
         statusCode: 301,

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import type { ReactNode } from "react";
 
@@ -61,7 +62,7 @@ export function ActivityDivider({
 }) {
   return (
     <div
-      className={`flex items-center gap-2 py-1 text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--muted-foreground)]/45 ${className}`}
+      className={`flex items-center gap-2 py-1 text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--muted-foreground)] ${className}`}
     >
       <span className={active ? "dt-breathing-text" : ""}>{label}</span>
       <span className="h-px flex-1 bg-[var(--border)]/25" />

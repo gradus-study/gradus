@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { Check, Pencil, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -7,7 +8,6 @@ import { sessionWorkspaceId, type SessionSummary } from "@/lib/session-api";
 import { normalizeMessageContent, truncateText } from "@/lib/message-content";
 import {
   deriveSessionMark,
-  sessionKindOf,
   SessionAvatar,
 } from "@/components/sidebar/SessionAvatar";
 import { useUnreadSessions } from "@/lib/session-unread";
@@ -120,13 +120,13 @@ export default function SessionList({
   if (sessions.length === 0) {
     if (compact) {
       return (
-        <div className="px-3 py-4 text-center text-[11px] text-muted-foreground/70">
+        <div className="px-3 py-4 text-center text-[11px] text-muted-foreground">
           {t("No conversations yet")}
         </div>
       );
     }
     return (
-      <div className="px-3 py-4 text-center text-[11px] text-muted-foreground/70">
+      <div className="px-3 py-4 text-center text-[11px] text-muted-foreground">
         {t("No conversations yet")}
       </div>
     );
@@ -161,7 +161,6 @@ export default function SessionList({
                 sessionId={session.session_id}
                 workspaceId={sessionWorkspaceId(session)}
                 mark={deriveSessionMark(session, undefined, unread)}
-                kind={sessionKindOf(session)}
                 className={
                   session.status === "running" ? "opacity-100" : "opacity-80"
                 }
@@ -180,7 +179,7 @@ export default function SessionList({
                     }
                   }}
                   onClick={(event) => event.stopPropagation()}
-                  className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-1.5 py-px text-[12px] text-[var(--foreground)] outline-none focus:ring-1 focus:ring-primary/40"
+                  className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-1.5 py-px text-[12px] text-[var(--foreground)] outline-hidden focus:ring-1 focus:ring-primary/40"
                 />
               ) : isPlaceholderSessionTitle(session.title) ? (
                 <span
@@ -288,7 +287,7 @@ export default function SessionList({
                             }
                           }}
                           onClick={(event) => event.stopPropagation()}
-                          className="w-full rounded border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 text-[12px] text-[var(--foreground)] outline-none focus:ring-1 focus:ring-primary/40"
+                          className="w-full rounded border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 text-[12px] text-[var(--foreground)] outline-hidden focus:ring-1 focus:ring-primary/40"
                         />
                       ) : (
                         <div className="flex items-center">

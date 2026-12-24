@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import React from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -23,9 +24,6 @@ vi.mock("@/components/knowledge/KbSettingsSection", () => ({
   default: () => null,
 }));
 vi.mock("@/components/knowledge/KbGitHubSourcesSection", () => ({
-  default: () => null,
-}));
-vi.mock("@/components/knowledge/KbWebSourcesSection", () => ({
   default: () => null,
 }));
 vi.mock("@/components/knowledge/KbMarginNoteDevicesSection", () => ({

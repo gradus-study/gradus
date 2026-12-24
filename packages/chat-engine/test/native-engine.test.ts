@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type ServerResponse } from "node:http";
@@ -760,51 +761,6 @@ test("a parallel native model-tool batch shares transport and includes subcall u
     );
   } finally {
     await fixture.close();
-  }
-});
-
-test("native memory reads fixed scoped files, sees updates and keeps partner layers separate", async () => {
-  const { mkdir } = await import("node:fs/promises");
-  const { readMemory } = await import("../src/tools/read-memory.js");
-  const root = await mkdtemp(join(tmpdir(), "native-memory-"));
-  const own = join(root, "own"),
-    shared = join(root, "shared");
-  try {
-    await mkdir(join(own, "L3"), { recursive: true });
-    await mkdir(join(shared, "L3"), { recursive: true });
-    await writeFile(join(own, "L3/preferences.md"), "Own preference 😀");
-    await writeFile(join(shared, "L3/profile.md"), "Shared read-only");
-    const config = input("http://127.0.0.1:1");
-    config.toolRuntime = {
-      read_memory: { memoryRoots: [own] },
-      partner_read: { memoryRoots: [shared, own] },
-    };
-    const signal = new AbortController().signal;
-    assert.equal(
-      (await readMemory("read_memory", config, signal)).content,
-      "Own preference 😀\n",
-    );
-    const partner = await readMemory("partner_read", config, signal);
-    assert.match(
-      partner.content,
-      /Shared memory.*read-only[\s\S]*Shared read-only[\s\S]*Your own memory[\s\S]*Own preference/,
-    );
-    assert.equal(partner.metadata.has_shared, true);
-    await writeFile(join(own, "L3/preferences.md"), "Updated");
-    assert.equal(
-      (await readMemory("read_memory", config, signal)).content,
-      "Updated\n",
-    );
-    await symlink(join(shared, "L3/profile.md"), join(own, "L3/recent.md"));
-    await assert.rejects(readMemory("read_memory", config, signal));
-    assert.equal(
-      await (
-        await import("node:fs/promises")
-      ).readFile(join(shared, "L3/profile.md"), "utf8"),
-      "Shared read-only",
-    );
-  } finally {
-    await rm(root, { recursive: true, force: true });
   }
 });
 

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { KnowledgeBaseCrumb } from "@/components/layout/instance-crumbs";
@@ -14,7 +15,6 @@ import {
   FileText,
   FolderSync,
   Github,
-  Globe,
   Layers,
   Loader2,
   RefreshCw,
@@ -50,7 +50,6 @@ import KbIndexVersionsSection from "./KbIndexVersionsSection";
 import KbSettingsSection from "./KbSettingsSection";
 import KbGitHubSourcesSection from "./KbGitHubSourcesSection";
 import KbLinkedFoldersSection from "./KbLinkedFoldersSection";
-import KbWebSourcesSection from "./KbWebSourcesSection";
 import KbMarginNoteDevicesSection from "./KbMarginNoteDevicesSection";
 import KbKiwixArticlesSection from "./KbKiwixArticlesSection";
 import KnowledgeEngineIcon, {
@@ -98,7 +97,6 @@ const SECTION_CHROME: Record<
   add: { label: "Add documents", Icon: Upload },
   folders: { label: "Linked folders", Icon: FolderSync },
   github: { label: "GitHub", Icon: Github },
-  web: { label: "Web", Icon: Globe },
   versions: { label: "Index versions", Icon: Layers },
   devices: { label: "Devices", Icon: Smartphone },
   kiwix: { label: "Articles", Icon: FileText },
@@ -148,7 +146,7 @@ export default function KnowledgeBaseDetail({
           <button
             type="button"
             onClick={onCreate}
-            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
+            className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)]"
           >
             {t("Create your first knowledge base")}
           </button>
@@ -157,16 +155,19 @@ export default function KnowledgeBaseDetail({
     );
   }
 
+  // Sub-panels remount only when the selected library actually changes. The
+  // display name is a label; the qualified id is the identity React needs.
+  const kbIdentity = kb.id ?? knowledgeBaseRef(kb);
   const meta = kb.metadata || {};
   const isMarginNote = isMarginNoteKb(kb);
   // A MarginNote library records no engine and no embedding: defaulting to
-  // "llamaindex · Default embedding" here described a pipeline it never runs.
+  // engine metadata here would describe a pipeline it never runs.
   const provider = kb.metadata?.type === "kiwix"
     ? t("Kiwix / ZIM")
     : isMarginNote
     ? t("MarginNote 4")
-    : kb.statistics?.rag_provider || "llamaindex";
-  const pageIndexProvider =
+    : kb.statistics?.rag_provider || "cheap_first";
+  const modelIndependentProvider =
     isMarginNote || kb.metadata?.type === "kiwix" || !providerUsesEmbeddingMetadata(provider);
   const embeddingLabel = meta.embedding_model
     ? typeof meta.embedding_dim === "number"
@@ -231,17 +232,17 @@ export default function KnowledgeBaseDetail({
                 </button>
               )}
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="truncate font-serif text-[18px] font-semibold tracking-tight text-[var(--foreground)]">
+                <h1 className="truncate font-sans text-[18px] font-semibold tracking-tight text-[var(--foreground)]">
                   {kb.name}
                 </h1>
                 {kb.is_default && (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-warning-surface px-2 py-0.5 text-[10px] font-medium text-warning-foreground">
                     <Star className="h-3 w-3" fill="currentColor" />
                     {t("Default")}
                   </span>
                 )}
                 {(kb.assigned || kb.provenance_label) && (
-                  <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                  <span className="inline-flex items-center rounded-full bg-success/10 px-2 py-0.5 text-[10px] font-medium text-success-foreground">
                     {kb.provenance_label || t("Assigned by admin")}
                   </span>
                 )}
@@ -252,7 +253,7 @@ export default function KnowledgeBaseDetail({
               </div>
               <p className="mt-1 text-[12px] text-[var(--muted-foreground)]">
                 {provider}
-                {!pageIndexProvider ? ` · ${embeddingLabel}` : ""} ·{" "}
+                {!modelIndependentProvider ? ` · ${embeddingLabel}` : ""} ·{" "}
                 {t("Updated")} {updatedLabel}
                 {lastIndexedLabel
                   ? ` · ${t("Last indexed")} ${lastIndexedLabel}`
@@ -269,7 +270,7 @@ export default function KnowledgeBaseDetail({
                 type="button"
                 onClick={handleRetry}
                 disabled={retrySubmitting || isReindexingLocally}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-[12px] font-medium text-red-700 transition-colors hover:bg-red-100 disabled:opacity-50 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-destructive/30 bg-destructive-surface px-2.5 py-1 text-[12px] font-medium text-destructive-surface-foreground transition-colors hover:bg-destructive/15 disabled:opacity-50"
               >
                 {retrySubmitting || isReindexingLocally ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -313,11 +314,11 @@ export default function KnowledgeBaseDetail({
       </div>
 
       {/* Body */}
-      <KbTaskLogs key={knowledgeBaseRef(kb)} kb={kb} task={task} />
-      <KbIndexingRun key={`run-${knowledgeBaseRef(kb)}`} kbName={knowledgeBaseRef(kb)} readOnly={kb.read_only} />
+      <KbTaskLogs key={kbIdentity} kb={kb} task={task} />
+      <KbIndexingRun key={`run-${kbIdentity}`} kbName={knowledgeBaseRef(kb)} readOnly={kb.read_only} />
       <div className="min-h-0 flex-1 overflow-hidden">
         {activeSection === "files" ? (
-          <KbFilesTab key={knowledgeBaseRef(kb)} kb={kb} task={task} />
+          <KbFilesTab key={kbIdentity} kb={kb} task={task} />
         ) : (
           <div className="h-full overflow-y-auto px-6 py-5">
             <div className={fullBleed ? "" : "mx-auto max-w-3xl"}>
@@ -338,7 +339,7 @@ export default function KnowledgeBaseDetail({
               )}
               {activeSection === "folders" && (
                 <KbLinkedFoldersSection
-                  key={knowledgeBaseRef(kb)}
+                  key={kbIdentity}
                   kb={kb}
                   task={task}
                   onLinkFolder={async (folderPath) => {
@@ -370,17 +371,14 @@ export default function KnowledgeBaseDetail({
               {activeSection === "github" && (
                 <KbGitHubSourcesSection kbName={knowledgeBaseRef(kb)} />
               )}
-              {activeSection === "web" && (
-                <KbWebSourcesSection kbName={knowledgeBaseRef(kb)} />
-              )}
               {activeSection === "devices" && (
                 <KbMarginNoteDevicesSection
-                  key={knowledgeBaseRef(kb)}
+                  key={kbIdentity}
                   kb={kb}
                 />
               )}
               {activeSection === "kiwix" && (
-                <KbKiwixArticlesSection key={knowledgeBaseRef(kb)} kb={kb} />
+                <KbKiwixArticlesSection key={kbIdentity} kb={kb} />
               )}
               {activeSection === "settings" && (
                 <KbSettingsSection

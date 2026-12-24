@@ -1,3 +1,6 @@
+// Modified by the Gradus project, 2026.
+// MIT-licensed project file (not derived from DeepTutor sources).
+
 export type GrantPayload = {
   version: number;
   user_id: string;
@@ -6,28 +9,29 @@ export type GrantPayload = {
   };
   knowledge_bases: Array<Record<string, unknown>>;
   skills: Array<Record<string, unknown>>;
-  /** Admin-assigned partners the user may see & consult ([{ partner_id }]). */
-  partners: Array<Record<string, unknown>>;
   /** null = default (all system tools), [] = none, array = whitelist. */
   enabled_tools: string[] | null;
   /** null = default (all MCP tools), [] = none, array = whitelist. */
   mcp_tools: string[] | null;
   /** null = follow deployment exec policy, false = always disabled. */
   exec_enabled: boolean | null;
-  learning_policy: LearningPolicy | null;
 };
 
-export type LearningPolicy = {
-  age_band: "6-8" | "9-12" | "13-15";
-  locked_persona: "teacher";
-  allowed_capabilities: Array<"chat" | "immersive_reading">;
-  default_capability: "chat" | "immersive_reading";
-  allowed_surfaces: Array<"chat" | "reading">;
-  reading: {
-    allow_upload: boolean;
-    material_ids: string[];
-    extensions: string[];
-  };
+/** A user's effective grant plus whether it comes from the system default. */
+export type UserGrantView = {
+  grant: GrantPayload;
+  uses_default_grant: boolean;
+};
+
+/** The admin-maintained grant inherited by unassigned accounts. */
+export type DefaultGrantView = {
+  grant: GrantPayload;
+  configured: boolean;
+  error?: string | null;
+};
+
+export type ResetGrantView = UserGrantView & {
+  removed: boolean;
 };
 
 export type ToolOption = { name: string; description?: string };
@@ -37,7 +41,7 @@ export type McpToolOption = {
   /** Provider grouping key; `server` is its pre-provider spelling. */
   provider_id?: string;
   server?: string;
-  /** `"mcp"` today, `"cli"` once CLI-app providers land. */
+  /** `"mcp"` for current providers; accepts legacy kinds for compatibility. */
   kind?: string;
   description?: string;
 };
@@ -56,33 +60,6 @@ export type MultiUserResources = {
     source: "admin";
   }>;
   skills: Array<{ name: string; description?: string; tags?: string[] }>;
-  partners: Array<{ partner_id: string; name: string; description?: string }>;
-  reading_materials: Array<{
-    material_id: string;
-    title: string;
-    filename: string;
-    render_mode: string;
-  }>;
-  reading_extensions: Array<{
-    id: string;
-    name: string;
-    version: string;
-  }>;
   tools: ToolOption[];
   mcp_tools: McpToolOption[];
-};
-
-export type BookPermissionLevel = "none" | "read" | "edit";
-
-export type BookPermission = {
-  create: boolean;
-  default: "none" | "read";
-  books: Record<string, BookPermissionLevel>;
-};
-
-export type AdminBook = {
-  book_id: string;
-  title: string;
-  status: string;
-  updated_at: number;
 };

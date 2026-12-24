@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -66,6 +67,14 @@ describe("Mastery teaching visibility", () => {
     expect(screen.getByText(lesson)).toBeVisible();
     expect(screen.getByText(transition)).toBeVisible();
     view.rerender(<AssistantMessage {...props(events, false)} />);
+    expect(screen.getByText(lesson)).toBeVisible();
+    expect(screen.getByText(transition)).toBeVisible();
+    expect(await screen.findByText(question.prompt)).toBeVisible();
+  });
+
+  it("keeps tm_mastery teaching visible while a quiz is pending", async () => {
+    const events = lessonEvents(false);
+    render(<AssistantMessage msg={{ content: lesson + transition, capability: "tm_mastery", events }} />);
     expect(screen.getByText(lesson)).toBeVisible();
     expect(screen.getByText(transition)).toBeVisible();
     expect(await screen.findByText(question.prompt)).toBeVisible();

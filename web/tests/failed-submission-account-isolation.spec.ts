@@ -1,10 +1,11 @@
+// Modified by the Gradus project, 2026.
 import { beforeEach, expect, it, vi } from "vitest";
 import { fetchAuthStatus, invalidateAuthStatusCache } from "@/lib/auth";
 import { RECOVERY_PRINCIPAL_CHANGED, recoveryPrincipal, updateRecoveryPrincipal } from "@/lib/recovery-principal";
 import { clearFailedSubmission, moveFailedSubmissions, readFailedSubmissions, storeFailedSubmission } from "@/lib/failed-submissions";
 
 const fixture = vi.hoisted(() => ({ fetch: vi.fn() }));
-vi.mock("@/lib/api", () => ({ apiFetch: fixture.fetch, apiUrl: (path: string) => path, setRuntimeAuthEnabled: vi.fn() }));
+vi.mock("@/lib/api", () => ({ apiFetch: fixture.fetch, apiUrl: (path: string) => path }));
 
 beforeEach(() => {
   localStorage.clear();

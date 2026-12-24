@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type { TFunction } from "i18next";
 
 export interface KnowledgeUploadPolicy {
@@ -14,36 +15,11 @@ export const DEFAULT_UPLOAD_POLICY: KnowledgeUploadPolicy = {
   allow_any_extension: false,
 };
 
-const PAGEINDEX_UPLOAD_EXTENSIONS: Record<string, string[]> = {
-  pageindex: [
-    ".pdf",
-    ".md",
-    ".markdown",
-    ".txt",
-    ".docx",
-    ".doc",
-    ".pptx",
-    ".ppt",
-    ".xlsx",
-    ".xls",
-    ".csv",
-  ],
-  "pageindex-oss": [".pdf"],
-};
-
 export function uploadPolicyForProvider(
   policy: KnowledgeUploadPolicy,
   provider?: string,
 ): KnowledgeUploadPolicy {
-  const extensions = PAGEINDEX_UPLOAD_EXTENSIONS[provider || ""];
-  return extensions
-    ? {
-        ...policy,
-        extensions,
-        accept: extensions.join(","),
-        allow_any_extension: false,
-      }
-    : policy;
+  return policy;
 }
 
 export interface ProgressInfo {
@@ -184,16 +160,12 @@ export interface KnowledgeBase {
     type?: string;
     /** Absolute path of a connected Obsidian vault (when type === "obsidian"). */
     vault_path?: string;
-    /** SQLite store of a connected MarginNote 4 library (when type === "marginnote4"). */
-    db_path?: string;
     /** Connected Kiwix archive; article bytes remain on the configured server. */
     server_url?: string;
     zim_name?: string;
     zim_title?: string;
-    /** Backend of a connected subagent (when type === "subagent"): "claude_code" | "codex" | "antigravity" | "kimi" | "opencode" | "mimo" | "hermes" | "openclaw" | "deepseek_harness" | "partner". */
+    /** Backend of a connected subagent (when type === "subagent"): "claude_code" | "codex" | "antigravity" | "kimi" | "opencode" | "mimo" | "hermes" | "openclaw" | "deepseek_harness". */
     agent_kind?: string;
-    /** Bound partner id when agent_kind === "partner". */
-    partner_id?: string;
     indexing_policy?: LightRagIndexingPolicy;
     indexing_model_unavailable?: boolean;
   };
@@ -222,7 +194,7 @@ export type ProviderConnectionStatus =
   "ready" | "needs_key" | "needs_setup" | "unavailable";
 
 export const providerUsesEmbeddingMetadata = (provider?: string): boolean =>
-  provider !== "pageindex" && provider !== "pageindex-oss";
+  Boolean(provider);
 
 export const providerConnectionStatus = (provider: {
   id: string;
@@ -307,7 +279,7 @@ export const formatKnowledgeTimestamp = (value?: string): string | null => {
 export const MARGINNOTE4_KB_TYPE = "marginnote4";
 
 /**
- * A connected subagent (partner or local CLI), reachable live via
+ * A connected local or remote subagent, reachable live via
  * `consult_subagent`. It owns no documents and nothing to retrieve, so any
  * picker that feeds static context into a generation step (Mastery topic
  * sources, Book sources) must exclude it — unlike the chat composer's
@@ -328,12 +300,36 @@ export const isSubagentKb = (kb: KnowledgeBase): boolean =>
 export const isMarginNoteKb = (kb: KnowledgeBase): boolean =>
   kb.metadata?.type === MARGINNOTE4_KB_TYPE;
 
+/**
+ * Connected/pointer kinds, mirroring the backend `CONNECTED_KB_TYPES`
+ * (`deeptutor/knowledge/kb_types.py`). They own no local book collection, so
+ * `DefaultSharedLibraries` never shares them by default.
+ */
+const CONNECTED_KB_TYPES: ReadonlySet<string> = new Set([
+  "obsidian",
+  "linked",
+  SUBAGENT_KB_TYPE,
+  "lightrag_server",
+  "ima",
+  "weknora",
+  MARGINNOTE4_KB_TYPE,
+  "kiwix",
+]);
+
+/**
+ * Whether a library can be default-shared with students: an ordinary indexed
+ * book library, not a connected/pointer or subagent kind. Mirrors
+ * `DefaultSharedLibraries`' exclusion rule so the student-visibility switch
+ * only appears where it actually has an effect.
+ */
+export const isDefaultShareableKb = (kb: KnowledgeBase): boolean =>
+  !CONNECTED_KB_TYPES.has(kb.metadata?.type ?? "");
+
 export const KB_DETAIL_SECTIONS = [
   "files",
   "add",
   "folders",
   "github",
-  "web",
   "versions",
   "devices",
   "kiwix",
@@ -347,15 +343,22 @@ export type KbDetailSection = (typeof KB_DETAIL_SECTIONS)[number];
  *
  * A MarginNote library owns no raw files and builds no index, so files /
  * add-documents / index-versions would all render empty against it; what it
- * does have is the devices that feed it. Every other KB has the reverse.
+ * does have is the devices that feed it. Every other KB has the reverse. A
+ * reader without write access gets no section for adding material.
  */
 export const kbDetailSections = (kb: KnowledgeBase): KbDetailSection[] =>
   isMarginNoteKb(kb)
-    ? ["devices", "settings"]
+    ? kb.read_only
+      ? ["settings"]
+      : ["devices", "settings"]
     : kb.metadata?.type === "kiwix"
       ? ["kiwix", "settings"]
     : KB_DETAIL_SECTIONS.filter(
-        (section) => section !== "devices" && section !== "kiwix" && (section !== "folders" || !kb.metadata?.type),
+        (section) =>
+          section !== "devices" &&
+          section !== "kiwix" &&
+          (section !== "folders" || !kb.metadata?.type) &&
+          !(kb.read_only && ["add", "folders", "github"].includes(section)),
       );
 
 /** Local source folders belong to ordinary, DeepTutor-managed indexed KBs. */
@@ -370,7 +373,7 @@ export const kbProvider = (kb: KnowledgeBase): string => {
   return (
     (kb.statistics?.rag_provider as string | undefined) ||
     (kb.metadata?.rag_provider as string | undefined) ||
-    "llamaindex"
+    "cheap_first"
   );
 };
 
@@ -478,7 +481,7 @@ export const kbCanReindex = (kb: KnowledgeBase): boolean => {
       : true;
   if (!hasSourceFiles) return false;
   if (status === "error") return true;
-  if (["llamaindex", "lightrag", "graphrag"].includes(kbProvider(kb))) return !kbHasLiveProgress(kb);
+  if (["lightrag", "graphrag"].includes(kbProvider(kb))) return !kbHasLiveProgress(kb);
   return (
     Boolean(kb.statistics?.needs_reindex) ||
     kb.statistics?.active_match === false

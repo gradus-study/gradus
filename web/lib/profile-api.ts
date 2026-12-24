@@ -1,38 +1,6 @@
+// Modified by the Gradus project, 2026.
 import { apiFetch, apiUrl } from "@/lib/api";
 import type { AccountRole } from "@/lib/account-role";
-
-export interface LearnerProfile {
-  age?: number;
-  grade_level?: string;
-  curriculum?: string;
-  language?: string;
-  reading_level?: string;
-  explanation_style?: string;
-}
-
-export async function getOwnLearnerProfile(): Promise<LearnerProfile | null> {
-  const res = await apiFetch(apiUrl("/api/auth/profile/learner-profile"));
-  if (!res.ok) throw new Error("Failed to fetch learner profile");
-  const data = (await res.json()) as {
-    learner_profile?: LearnerProfile | null;
-  };
-  return data.learner_profile ?? null;
-}
-
-export async function setOwnLearnerProfile(
-  profile: LearnerProfile,
-): Promise<LearnerProfile | null> {
-  const res = await apiFetch(apiUrl("/api/auth/profile/learner-profile"), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(profile),
-  });
-  if (!res.ok) throw new Error("Failed to save learner profile");
-  const data = (await res.json()) as {
-    learner_profile?: LearnerProfile | null;
-  };
-  return data.learner_profile ?? null;
-}
 
 export interface ProfileInfo {
   id: string;
@@ -40,6 +8,8 @@ export interface ProfileInfo {
   role: AccountRole;
   created_at: string;
   disabled?: boolean;
+  /** User-chosen display name; null/absent falls back to the username. */
+  display_name?: string | null;
   /** True while the account still uses an administrator-assigned password. */
   must_change_password?: boolean;
   can_change_password?: boolean;
@@ -83,6 +53,43 @@ export async function getProfile(): Promise<ProfileInfo> {
   const res = await apiFetch(apiUrl("/api/auth/profile"));
   if (!res.ok) throw new Error("Failed to fetch profile");
   return res.json();
+}
+
+/** A display-name save failure, carrying the HTTP status for translation. */
+export class DisplayNameError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * Set (or clear, with an empty string) the signed-in user's display name.
+ * Returns the stored value, or null when cleared. The status is preserved on
+ * failure so the UI maps 422 / 400 / 404 to translated messages.
+ */
+export async function setOwnDisplayName(
+  displayName: string,
+): Promise<string | null> {
+  const res = await apiFetch(apiUrl("/api/auth/profile/display-name"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ display_name: displayName }),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new DisplayNameError(
+      res.status,
+      extractDetail(data, "Failed to update display name"),
+    );
+  }
+  const data = (await res.json()) as {
+    ok?: boolean;
+    display_name?: string | null;
+  };
+  return data.display_name ?? null;
 }
 
 /**

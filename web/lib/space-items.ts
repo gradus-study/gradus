@@ -1,10 +1,10 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   Bot,
   ClipboardList,
   History,
-  NotebookPen,
   UserRound,
   Wand2,
   type LucideIcon,
@@ -13,12 +13,9 @@ import {
 export type SpaceItemKey =
   | "chat_history"
   | "agents"
-  | "notebooks"
   | "question_bank"
   | "personas"
   | "skills";
-
-export type SpaceMemoryFile = "summary" | "profile";
 
 export interface SpaceItem {
   key: SpaceItemKey;
@@ -42,14 +39,6 @@ export const SPACE_ITEMS: SpaceItem[] = [
     label: "My Agents",
     description: "Chat with imported Claude Code and Codex agents.",
     icon: Bot,
-  },
-  {
-    key: "notebooks",
-    href: "/notebooks",
-    label: "Notebooks",
-    description:
-      "Organize saved outputs from chat, research, Co-Writer, and more.",
-    icon: NotebookPen,
   },
   {
     key: "question_bank",

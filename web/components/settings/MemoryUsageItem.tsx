@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import Tooltip from "@/shared/ui/Tooltip";
@@ -167,7 +168,7 @@ export default function MemoryUsageItem() {
         {usage.partial && (
           <Tooltip
             label={t(
-              "Only the backend and its own children. Start DeepTutor through the launcher to include the web server.",
+              "Only the backend and its own children.",
             )}
             side="top"
           >

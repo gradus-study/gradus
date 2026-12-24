@@ -1,8 +1,9 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { Suspense } from "react";
 import { Loader2 } from "lucide-react";
-import KnowledgePage from "@/components/knowledge/KnowledgePage";
+import { LayoutKnowledgePage } from "@/features/ui-layout/slots";
 
 export default function Page() {
   return (
@@ -13,7 +14,7 @@ export default function Page() {
         </div>
       }
     >
-      <KnowledgePage />
+      <LayoutKnowledgePage />
     </Suspense>
   );
 }

@@ -1,7 +1,7 @@
+// Modified by the Gradus project, 2026.
 import SettingsMain from "@/components/settings/SettingsMain";
 import {
   ModelCatalogProvider,
-  SettingsDraftProvider,
   SettingsProvider,
   UiSettingsProvider,
 } from "@/features/settings/store";
@@ -18,12 +18,10 @@ export default function SettingsLayout({
       <SettingsAccessProvider>
         <UiSettingsProvider>
           <ModelCatalogProvider>
-            <SettingsDraftProvider>
-              <SettingsMain>{children}</SettingsMain>
-              {/* Mounted once at the layout level so the cross-route guided tour
-                  survives navigation between the hub and its sub-pages. */}
-              <SettingsTourOverlay />
-            </SettingsDraftProvider>
+            <SettingsMain>{children}</SettingsMain>
+            {/* Mounted once at the layout level so the cross-route guided tour
+                survives navigation between the hub and its sub-pages. */}
+            <SettingsTourOverlay />
           </ModelCatalogProvider>
         </UiSettingsProvider>
       </SettingsAccessProvider>

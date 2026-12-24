@@ -1,32 +1,39 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import Link from "next/link";
-import { stageRegistryAction, type RegistryEdit } from "@/lib/provider-registry";
 import { useTranslation } from "react-i18next";
-import { useSettings } from "@/features/settings/store/SettingsStore";
-import { flattenModels, modelProvider } from "@/lib/provider-registry";
-import { SettingRow, SettingSection, selectClass } from "./shared";
+import { useState, type ReactNode } from "react";
+import { useSettings, type Catalog } from "@/features/settings/store/SettingsStore";
+import {
+  flattenModels,
+  modelProvider,
+  type RegistryEdit,
+} from "@/lib/provider-registry";
+import { createSerialQueue } from "@/lib/serial-queue";
+import { PageHeader } from "@/components/layout/FeaturePage";
+import {
+  FieldSaveStatus,
+  useImmediateSelect,
+} from "@/components/settings/InlineSettingField";
+import { selectClass } from "./shared";
 
 /**
  * The background task model, and the tasks that run on it.
  *
  * DeepTutor makes a dozen small calls nobody asked for — a conversation title,
- * the starter chips, a composer hint, a vocabulary lookup. They used to share a
- * single selector tucked under the language model list, which said nothing about
- * *what* it governed: the page named one model and left the reader to guess
- * which of the product's behaviours changed when they moved it. So the tasks are
- * listed here by name, each able to name its own model, with one global choice
- * above them for the (common) case where they should all agree.
+ * a vocabulary lookup. They used to share a single selector tucked under the
+ * language model list, which said nothing about *what* it governed. So the
+ * tasks are listed here by name, each able to name its own model, with one
+ * global choice above them for the (common) case where they should all agree.
  *
  * A task with no choice of its own follows the global one. That is the absence
  * of a row in `services.task.overrides`, not a fourth mode — see the backend's
  * `TaskKind` module — so the list below has exactly one default and no way for
  * two records of it to drift apart.
  *
- * Every select applies immediately rather than staging a draft. A model pointer
- * is one field with no partial state to review, and applying means the control
- * can only ever show what is actually running: a rejected save leaves the
- * catalog untouched, so the select snaps back on its own.
+ * Each select saves its own choice immediately. A model pointer is one field
+ * with no partial state to review, so there is nothing for a page-wide draft
+ * bar to hold; the row says saving, saved or failed beside the select.
  */
 
 /** Follow the global task model — sent as a mode, stored as no override at all. */
@@ -45,41 +52,25 @@ const TASK_TEXT: Record<string, { label: string; detail: string }> = {
     label: "Conversation titles",
     detail: "Names a conversation from its opening exchange.",
   },
-  chat_starters: {
-    label: "Starter suggestions",
-    detail: "Writes the openings offered under an empty composer.",
-  },
-  chat_ask_hint: {
-    label: "Composer hint",
-    detail: "Predicts the line you are likely to type next.",
+  session_summary: {
+    label: "Conversation summaries",
+    detail: "Condenses older turns of a long conversation so it can keep going.",
   },
   mastery_goal_name: {
     label: "Mastery goal names",
     detail: "Turns what you asked to learn into a short name.",
   },
-  mastery_ask_hint: {
-    label: "Study composer hint",
-    detail: "Offers a question to ask about the current waypoint.",
+  mastery_outline: {
+    label: "Course planning",
+    detail: "Designs a new course's learning path and materials with you.",
   },
-  reading_ask_hint: {
-    label: "Reading composer hint",
-    detail: "Offers a question grounded in the page you are on.",
+  exercise_rules: {
+    label: "Exercise extraction rules",
+    detail: "Works out how a registered question book prints its exercises, once per book.",
   },
-  reading_vocabulary: {
-    label: "Vocabulary help",
-    detail: "Explains a word or phrase you selected while reading.",
-  },
-  reading_translation: {
-    label: "Translation",
-    detail: "Translates a passage you selected while reading.",
-  },
-  reading_guidance: {
-    label: "Study guidance",
-    detail: "Suggests how to work through the section you are reading.",
-  },
-  reading_quiz: {
-    label: "Reading questions",
-    detail: "Writes practice questions from what you are reading.",
+  retrieval_query_writer: {
+    label: "Retrieval queries",
+    detail: "Writes the search queries used to find course material.",
   },
 };
 
@@ -87,7 +78,6 @@ const TASK_TEXT: Record<string, { label: string; detail: string }> = {
 const GROUP_TEXT: Record<string, string> = {
   chat: "Conversation",
   mastery: "Mastery path",
-  reading: "Immersive reading",
 };
 
 type TaskChoice = NonNullable<RegistryEdit["task"]>;
@@ -123,13 +113,14 @@ function choiceValue(
 
 export function TaskModelsWorkspace() {
   const { t } = useTranslation();
-  const { draft: catalog, taskKinds, catalogEditable, mutateCatalog, applying } =
-    useSettings();
+  const {
+    catalog,
+    taskKinds,
+    catalogEditable,
+    saveRegistry,
+    saveRegistryWithStatus,
+  } = useSettings();
 
-  const stageRegistry = async (edit: RegistryEdit) => {
-    mutateCatalog((next) => stageRegistryAction(next, edit));
-    return true;
-  };
   if (!catalogEditable)
     return (
       <p className="text-sm text-[var(--muted-foreground)]">
@@ -144,7 +135,10 @@ export function TaskModelsWorkspace() {
   // Catalogs written before the task service had a `mode` say which model to use
   // by holding a task profile at all, so an absent mode means "profiles" there.
   const globalValue = choiceValue(
-    { ...task, mode: task.mode ?? (task.profiles.length ? "profiles" : INHERIT) },
+    {
+      ...task,
+      mode: task.mode ?? (task.profiles.length ? "profiles" : INHERIT),
+    },
     INHERIT,
   );
 
@@ -166,55 +160,29 @@ export function TaskModelsWorkspace() {
         };
   };
 
-  const save = (value: string, taskKind?: string) => {
+  const commitChoice = async (value: string, taskKind?: string) => {
     const choice = choiceFor(value);
     if (!choice) return;
-    void stageRegistry({
+    const edit: RegistryEdit = {
       kind: "task_choice",
       task: taskKind ? { ...choice, task_kind: taskKind } : choice,
-    });
+    };
+    const result = saveRegistryWithStatus
+      ? await saveRegistryWithStatus(edit)
+      : { ok: await saveRegistry(edit), message: null };
+    if (!result.ok) {
+      throw new Error(result.message ?? t("Save failed"));
+    }
   };
 
-  /**
-   * One model select. `leading` is the option that heads the list — the global
-   * choice offers the chat model, a task offers the global model — and doubles
-   * as where an unresolvable pointer parks.
-   */
-  const modelSelect = (
-    label: string,
-    value: string,
-    leading: { value: string; label: string },
-    onPick: (value: string) => void,
-  ) => {
-    const known = value === leading.value || rows.some((r) => r.key === value);
-    return (
-      <select
-        aria-label={label}
-        className={`${selectClass} min-w-[16rem] max-w-full py-1.5 text-[13px]`}
-        disabled={applying}
-        value={known ? value : leading.value}
-        onChange={(event) => onPick(event.target.value)}
-      >
-        <option value={leading.value}>{leading.label}</option>
-        {!known && (
-          <option value={value} disabled>
-            {t("Selected model is unavailable — choose another")}
-          </option>
-        )}
-        {rows.map((row) => (
-          <option key={row.key} value={row.key}>
-            {row.model!.name || row.model!.model} ·{" "}
-            {modelProvider(catalog, row.service, row.profile, row.model)?.name ||
-              t("Provider unavailable")}
-          </option>
-        ))}
-      </select>
-    );
-  };
-
-  // Group order follows the payload, so a new group appears where the backend
-  // put it rather than wherever a hardcoded list happened to leave room.
   const groups: { group: string; kinds: string[] }[] = [];
+  const mainModelKinds = new Set(
+    taskKinds.filter((kind) => kind.default === "main").map((kind) => kind.id),
+  );
+  // These rows keep their call site's built-in model, not the global task choice.
+  const legacyModelKinds = new Set(
+    taskKinds.filter((kind) => kind.default === "legacy").map((kind) => kind.id),
+  );
   for (const kind of taskKinds) {
     const existing = groups.find((entry) => entry.group === kind.group);
     if (existing) existing.kinds.push(kind.id);
@@ -223,62 +191,156 @@ export function TaskModelsWorkspace() {
 
   return (
     <div>
-      <SettingSection
-        title={t("Global task model")}
-        description={t(
-          "Every call DeepTutor makes on its own runs here unless the task below names its own model.",
-        )}
-      >
-        <SettingRow
-          title={t("Background task model")}
-          description={t(
-            "A smaller, cheaper model is usually the right choice: these calls are short, frequent, and never the answer a learner is reading.",
-          )}
-          control={modelSelect(
-            t("Background task model"),
-            globalValue,
-            { value: INHERIT, label: t("Follow the chat model") },
-            (value) => save(value),
-          )}
-        />
-        {!rows.length && (
-          <p className="pb-3.5 text-[12px] leading-relaxed text-[var(--muted-foreground)]">
-            {t("No models configured yet.")}{" "}
-            <Link
-              href="/settings/llm"
-              className="underline underline-offset-4 transition-colors hover:text-[var(--foreground)]"
-            >
-              {t("Add a language model")}
-            </Link>
-          </p>
-        )}
-      </SettingSection>
-
-      {groups.map((entry) => (
-        <SettingSection
-          key={entry.group}
-          title={t(GROUP_TEXT[entry.group] ?? entry.group)}
-        >
-          {entry.kinds.map((kind) => {
-            const text = TASK_TEXT[kind];
-            const label = text ? t(text.label) : kind;
-            return (
-              <SettingRow
-                key={kind}
-                title={label}
-                description={text ? t(text.detail) : undefined}
-                control={modelSelect(
-                  label,
-                  choiceValue(task.overrides?.[kind] ?? null, GLOBAL),
-                  { value: GLOBAL, label: t("Follow the global task model") },
-                  (value) => save(value, kind),
-                )}
+      <PageHeader title={t("Task models")} />
+      <div className="overflow-x-auto rounded-2xl border border-[var(--border)]">
+        <table className="w-full min-w-[34rem] border-collapse text-left">
+          <tbody>
+            <TaskModelRow
+              label={t("Default")}
+              value={globalValue}
+              leading={{
+                value: INHERIT,
+                label: t("Follow the chat model"),
+              }}
+              catalog={catalog}
+              rows={rows}
+              headerClassName="w-1/2 px-4 py-2.5 text-[13.5px] font-medium"
+              statusClassName="w-28 px-4 py-2.5 text-right text-[12px] text-[var(--muted-foreground)]"
+              onCommit={(value) => commitChoice(value)}
+            />
+            {groups.map((entry) => (
+              <FragmentRows
+                key={entry.group}
+                kinds={entry.kinds}
+                renderRow={(kind) => {
+                  const text = TASK_TEXT[kind];
+                  const label = text ? t(text.label) : kind;
+                  const followLabel = mainModelKinds.has(kind)
+                    ? t("Follow the main model")
+                    : legacyModelKinds.has(kind)
+                    ? t("Keep the built-in writer")
+                    : t("Follow default");
+                  return (
+                    <TaskModelRow
+                      key={kind}
+                      label={label}
+                      value={choiceValue(task.overrides?.[kind] ?? null, GLOBAL)}
+                      leading={{ value: GLOBAL, label: followLabel }}
+                      catalog={catalog}
+                      rows={rows}
+                      headerClassName="px-4 py-2.5 text-[13px] font-normal"
+                      statusClassName="px-4 py-2.5 text-right text-[12px] text-[var(--muted-foreground)]"
+                      onCommit={(value) => commitChoice(value, kind)}
+                    />
+                  );
+                }}
+                heading={t(GROUP_TEXT[entry.group] ?? entry.group)}
               />
-            );
-          })}
-        </SettingSection>
-      ))}
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
+  );
+}
+
+/**
+ * One task-model table row with its own serial save queue and optimistic
+ * immediate-select state.
+ */
+function TaskModelRow({
+  label,
+  value,
+  leading,
+  catalog,
+  rows,
+  headerClassName,
+  statusClassName,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  leading: { value: string; label: string };
+  catalog: Catalog;
+  rows: ReturnType<typeof flattenModels>;
+  headerClassName: string;
+  statusClassName: string;
+  onCommit: (nextValue: string) => Promise<void>;
+}) {
+  const { t } = useTranslation();
+  const [enqueue] = useState(() => createSerialQueue());
+  const serverKnown =
+    value === leading.value || rows.some((row) => row.key === value);
+  const {
+    value: displayedValue,
+    feedback,
+    onChange,
+  } = useImmediateSelect({
+    value: serverKnown ? value : leading.value,
+    fallbackError: t("Save failed"),
+    onCommit: (nextValue) => enqueue(() => onCommit(nextValue)),
+  });
+  const known =
+    displayedValue === leading.value ||
+    rows.some((row) => row.key === displayedValue);
+
+  return (
+    <tr className="border-b border-[var(--border)]">
+      <th scope="row" className={headerClassName}>
+        {label}
+      </th>
+      <td className="px-4 py-2.5">
+        <select
+          aria-label={label}
+          className={`${selectClass} min-w-[15rem] max-w-full py-1.5 text-[13px]`}
+          value={known ? displayedValue : leading.value}
+          onChange={(event) => onChange(event.target.value)}
+        >
+          <option value={leading.value}>{leading.label}</option>
+          {!serverKnown && (
+            <option value={value} disabled>
+              {t("Selected model is unavailable — choose another")}
+            </option>
+          )}
+          {rows.map((row) => (
+            <option key={row.key} value={row.key}>
+              {row.model!.name || row.model!.model} ·{" "}
+              {modelProvider(catalog, row.service, row.profile, row.model)?.name ||
+                t("Provider unavailable")}
+            </option>
+          ))}
+        </select>
+      </td>
+      <td aria-live="polite" className={statusClassName}>
+        <FieldSaveStatus feedback={feedback} />
+      </td>
+    </tr>
+  );
+}
+
+/** A group heading row followed by its tasks, without a wrapper element. */
+function FragmentRows({
+  kinds,
+  heading,
+  renderRow,
+}: {
+  kinds: string[];
+  heading: string;
+  renderRow: (kind: string) => ReactNode;
+}) {
+  return (
+    <>
+      <tr className="border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--muted)_22%,transparent)]">
+        <th
+          colSpan={3}
+          scope="colgroup"
+          className="px-4 py-1.5 text-left text-[11.5px] font-semibold uppercase tracking-[0.05em] text-[var(--muted-foreground)]"
+        >
+          {heading}
+        </th>
+      </tr>
+      {kinds.map((kind) => renderRow(kind))}
+    </>
   );
 }
 

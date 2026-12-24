@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -31,7 +32,6 @@ import {
   getLightRagModelOptions,
   getLightRagServerConfig,
   getImaConfig,
-  getLlamaIndexConfig,
   setEngineActiveModel,
   probeLightRagServer,
   testGraphRagModelCompatibility,
@@ -39,7 +39,6 @@ import {
   updateImaConfig,
   updateLightRagConfig,
   updateLightRagServerConfig,
-  updateLlamaIndexConfig,
   type EnginePreflight,
   type GraphRagModelCompatibility,
   type GraphRagConfig,
@@ -47,7 +46,6 @@ import {
   type LightRagConfig,
   type LightRagServerConfig,
   type LightRagServerProbe,
-  type LlamaIndexConfig,
   type ModelOptionsByKind,
   type RagProviderSummary,
 } from "@/features/knowledge/api/engines";
@@ -61,7 +59,6 @@ import {
   type KnowledgeBase,
   type ProviderConnectionStatus,
 } from "@/lib/knowledge-helpers";
-import { PageIndexConfigForm } from "@/components/knowledge/PageIndexSettingsModal";
 import KnowledgeEngineIcon from "@/components/knowledge/KnowledgeEngineIcon";
 
 import { useAuthStatus } from "@/hooks/useAuthStatus";
@@ -119,9 +116,6 @@ const MODE_DESCRIPTIONS: Record<string, string> = {
 // catalog service — it rides on the active chat model. LightRAG owns its role
 // models separately and only uses the shared embedding selection here.
 const ENGINE_MODEL_KINDS: Record<string, ("llm" | "embedding")[]> = {
-  llamaindex: ["embedding"],
-  pageindex: [],
-  "pageindex-oss": ["llm"],
   graphrag: ["llm", "embedding"],
   lightrag: ["embedding"],
   "lightrag-server": [],
@@ -145,19 +139,13 @@ const RESPONSE_TYPE_PRESETS = [
 
 // Prerequisites prose per engine (English source doubles as i18n key).
 const ENGINE_PREREQUISITES: Record<string, string> = {
-  llamaindex:
-    "Local vector engine — works out of the box. Each knowledge base uses its selected embedding model; install the optional BM25 package to enable hybrid retrieval.",
-  pageindex:
-    "Hosted engine: documents are uploaded to PageIndex's servers and the chat agent reads them through the PageIndex MCP tools. Requires an API key; PDF, Office, text and Markdown formats.",
-  "pageindex-oss":
-    "Local chunkless and vectorless indexing. Accepts PDF files and uses the globally active chat model credential for indexing; the index remains readable after model changes.",
   graphrag:
     "Local knowledge-graph retrieval. Needs the optional dependency installed; indexing is LLM-heavy. Requires an active chat model and embedding model.",
   lightrag:
     "Graph + vector retrieval with multimodal parsing. Needs the optional dependency installed; indexing is LLM-heavy. Requires active chat and embedding models; multimodal also needs a vision model.",
   "lightrag-server":
     "Server engine: retrieval runs on a standalone LightRAG service you operate. Save a reusable URL here, test it, then override it only when a knowledge base needs another server.",
-  ima: "Hosted engine: the library lives in Tencent IMA and DeepTutor keeps no copy. Requires an IMA Client ID and API key. Chat searches it, browses its documents, reads full sources, and — only when you ask — collects a web page or saves a note.",
+  ima: "Hosted engine: the library lives in Tencent IMA and Gradus keeps no copy. Requires an IMA Client ID and API key. Chat searches it, browses its documents, reads full sources, and — only when you ask — collects a web page or saves a note.",
 };
 
 function StatusBadge({ status }: { status: ProviderConnectionStatus }) {
@@ -250,7 +238,7 @@ function CopyableCommand({ command }: { command: string }) {
   );
 }
 
-/** Number field used by the LlamaIndex tuning form. */
+/** Number field shared by engine tuning forms. */
 function NumberField({
   label,
   hint,
@@ -280,41 +268,7 @@ function NumberField({
         value={value}
         disabled={disabled}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
-      />
-      {hint && (
-        <span className="text-[11px] text-[var(--muted-foreground)]">
-          {hint}
-        </span>
-      )}
-    </label>
-  );
-}
-
-function TextField({
-  label,
-  hint,
-  value,
-  maxLength,
-  onChange,
-}: {
-  label: string;
-  hint?: string;
-  value: string;
-  maxLength: number;
-  onChange: (next: string) => void;
-}) {
-  return (
-    <label className="flex flex-col gap-1">
-      <span className="text-[12px] font-medium text-[var(--foreground)]">
-        {label}
-      </span>
-      <input
-        type="text"
-        value={value}
-        maxLength={maxLength}
-        onChange={(e) => onChange(e.target.value)}
-        className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--foreground)]/25"
+        className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
       />
       {hint && (
         <span className="text-[11px] text-[var(--muted-foreground)]">
@@ -394,349 +348,6 @@ function ModeSelector({
   );
 }
 
-/* -------------------------- LlamaIndex config form ------------------------ */
-
-export function LlamaIndexForm({
-  onChanged,
-  onError,
-}: {
-  onChanged: () => void;
-  onError: (message: string) => void;
-}) {
-  const { t } = useTranslation();
-  const [loaded, setLoaded] = useState<LlamaIndexConfig | null>(null);
-  const [form, setForm] = useState<LlamaIndexConfig | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    getLlamaIndexConfig({ force: true })
-      .then((cfg) => {
-        if (cancelled) return;
-        setLoaded(cfg);
-        setForm(cfg);
-      })
-      .catch((err) =>
-        onError(err instanceof Error ? err.message : String(err)),
-      );
-    return () => {
-      cancelled = true;
-    };
-    // onError is stable enough; we only want this on mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const dirty = useMemo(
-    () => !!form && !!loaded && JSON.stringify(form) !== JSON.stringify(loaded),
-    [form, loaded],
-  );
-
-  if (!form) {
-    return (
-      <div className="flex items-center justify-center rounded-2xl border border-[var(--border)] py-10">
-        <Loader2 className="h-4 w-4 animate-spin text-[var(--muted-foreground)]" />
-      </div>
-    );
-  }
-
-  const set = (patch: Partial<LlamaIndexConfig>) =>
-    setForm((prev) => (prev ? { ...prev, ...patch } : prev));
-
-  const save = async () => {
-    if (!form) return;
-    setSaving(true);
-    try {
-      const next = await updateLlamaIndexConfig({
-        retrieval_profile: form.retrieval_profile,
-        top_k: form.top_k,
-        vector_top_k_multiplier: form.vector_top_k_multiplier,
-        bm25_top_k_multiplier: form.bm25_top_k_multiplier,
-        reranker_model: form.reranker_model,
-        rerank_top_k: form.rerank_top_k,
-        vector_index_type: form.vector_index_type,
-        hnsw_m: form.hnsw_m,
-        hnsw_ef_construction: form.hnsw_ef_construction,
-        hnsw_ef_search: form.hnsw_ef_search,
-        chunk_size: form.chunk_size,
-        chunk_overlap: form.chunk_overlap,
-        image_description_concurrency: form.image_description_concurrency,
-        image_description_timeout_seconds:
-          form.image_description_timeout_seconds,
-      });
-      setLoaded(next);
-      setForm(next);
-      onChanged();
-    } catch (err) {
-      onError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const isHybrid = form.retrieval_profile === "hybrid";
-  const isHnsw = form.vector_index_type === "hnsw";
-  const profiles: {
-    id: LlamaIndexConfig["retrieval_profile"];
-    desc: string;
-  }[] = [
-    {
-      id: "hybrid",
-      desc: "BM25 keyword + vector semantic retrieval, fused and re-ranked. More robust recall.",
-    },
-    {
-      id: "vector",
-      desc: "Vector semantic retrieval only. Faster, but leans entirely on embedding quality.",
-    },
-  ];
-
-  const vectorIndexes: {
-    id: LlamaIndexConfig["vector_index_type"];
-    desc: string;
-  }[] = [
-    {
-      id: "flat",
-      desc: "Exact nearest-neighbor search. Best for small and medium knowledge bases.",
-    },
-    {
-      id: "hnsw",
-      desc: "Approximate graph search for large knowledge bases. Faster at scale with a small recall trade-off.",
-    },
-  ];
-
-  return (
-    <div className="space-y-6 rounded-2xl border border-[var(--border)] p-4">
-      {/* Retrieval profile */}
-      <div>
-        <div className="mb-2 text-[12px] font-medium text-[var(--foreground)]">
-          {t("Retrieval profile")}
-        </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {profiles.map((p) => {
-            const active = form.retrieval_profile === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => set({ retrieval_profile: p.id })}
-                className={`flex flex-col gap-1 rounded-xl border p-3 text-left transition-colors ${
-                  active
-                    ? "border-[var(--primary)] bg-[var(--primary)]/5"
-                    : "border-[var(--border)] hover:border-[var(--ring)]"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[12.5px] font-medium text-[var(--foreground)]">
-                    {p.id}
-                  </span>
-                  {active && (
-                    <Check className="h-3.5 w-3.5 text-[var(--primary)]" />
-                  )}
-                </div>
-                <span className="text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-                  {t(p.desc)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Retrieval breadth */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <NumberField
-          label={t("Results per query")}
-          value={form.top_k}
-          min={1}
-          max={50}
-          onChange={(v) => set({ top_k: v })}
-        />
-        <NumberField
-          label={t("Vector candidate ×")}
-          hint={isHybrid ? undefined : t("Used by hybrid only")}
-          value={form.vector_top_k_multiplier}
-          min={1}
-          max={10}
-          disabled={!isHybrid}
-          onChange={(v) => set({ vector_top_k_multiplier: v })}
-        />
-        <NumberField
-          label={t("Keyword candidate ×")}
-          hint={isHybrid ? undefined : t("Used by hybrid only")}
-          value={form.bm25_top_k_multiplier}
-          min={1}
-          max={10}
-          disabled={!isHybrid}
-          onChange={(v) => set({ bm25_top_k_multiplier: v })}
-        />
-      </div>
-
-      {/* Reranking */}
-      <div>
-        <div className="mb-2 flex items-baseline justify-between gap-2">
-          <span className="text-[12px] font-medium text-[var(--foreground)]">
-            {t("Reranking")}
-          </span>
-          <span className="text-[11px] text-[var(--muted-foreground)]">
-            {t("Applies on the next query")}
-          </span>
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[2fr_1fr]">
-          <TextField
-            label={t("Reranker model")}
-            hint={t(
-              "Leave empty to disable. Example: BAAI/bge-reranker-base. Requires the optional rag-rerank extra.",
-            )}
-            value={form.reranker_model}
-            maxLength={200}
-            onChange={(v) => set({ reranker_model: v })}
-          />
-          <NumberField
-            label={t("Rerank candidates")}
-            value={form.rerank_top_k}
-            min={1}
-            max={100}
-            onChange={(v) => set({ rerank_top_k: v })}
-          />
-        </div>
-      </div>
-
-      {/* Vector index */}
-      <div>
-        <div className="mb-2 flex items-baseline justify-between gap-2">
-          <span className="text-[12px] font-medium text-[var(--foreground)]">
-            {t("Vector index")}
-          </span>
-          <span className="text-[11px] text-[var(--muted-foreground)]">
-            {t("Applies on the next full re-index")}
-          </span>
-        </div>
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-          {vectorIndexes.map((indexType) => {
-            const active = form.vector_index_type === indexType.id;
-            return (
-              <button
-                key={indexType.id}
-                type="button"
-                onClick={() => set({ vector_index_type: indexType.id })}
-                className={`flex flex-col gap-1 rounded-xl border p-3 text-left transition-colors ${
-                  active
-                    ? "border-[var(--primary)] bg-[var(--primary)]/5"
-                    : "border-[var(--border)] hover:border-[var(--ring)]"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-[12.5px] font-medium text-[var(--foreground)]">
-                    {indexType.id}
-                  </span>
-                  {active && (
-                    <Check className="h-3.5 w-3.5 text-[var(--primary)]" />
-                  )}
-                </div>
-                <span className="text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-                  {t(indexType.desc)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        {isHnsw && (
-          <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <NumberField
-              label={t("HNSW graph degree")}
-              value={form.hnsw_m}
-              min={4}
-              max={64}
-              onChange={(v) => set({ hnsw_m: v })}
-            />
-            <NumberField
-              label={t("HNSW construction candidates")}
-              value={form.hnsw_ef_construction}
-              min={16}
-              max={512}
-              onChange={(v) => set({ hnsw_ef_construction: v })}
-            />
-            <NumberField
-              label={t("HNSW search candidates")}
-              value={form.hnsw_ef_search}
-              min={1}
-              max={512}
-              onChange={(v) => set({ hnsw_ef_search: v })}
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Chunking */}
-      <div>
-        <div className="mb-2 flex items-baseline justify-between gap-2">
-          <span className="text-[12px] font-medium text-[var(--foreground)]">
-            {t("Chunking")}
-          </span>
-          <span className="text-[11px] text-[var(--muted-foreground)]">
-            {t("Applies on the next re-index")}
-          </span>
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <NumberField
-            label={t("Chunk size")}
-            value={form.chunk_size}
-            min={64}
-            max={8192}
-            onChange={(v) => set({ chunk_size: v })}
-          />
-          <NumberField
-            label={t("Chunk overlap")}
-            value={form.chunk_overlap}
-            min={0}
-            max={Math.max(0, form.chunk_size - 1)}
-            onChange={(v) => set({ chunk_overlap: v })}
-          />
-        </div>
-      </div>
-
-      {/* Image descriptions */}
-      <div>
-        <div className="mb-2 flex items-baseline justify-between gap-2">
-          <span className="text-[12px] font-medium text-[var(--foreground)]">
-            {t("Image descriptions")}
-          </span>
-          <span className="text-[11px] text-[var(--muted-foreground)]">
-            {t("Applies on the next image indexing run")}
-          </span>
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <NumberField
-            label={t("Concurrent image descriptions")}
-            value={form.image_description_concurrency}
-            min={1}
-            max={16}
-            onChange={(v) => set({ image_description_concurrency: v })}
-          />
-          <NumberField
-            label={t("Per-image timeout (seconds)")}
-            value={form.image_description_timeout_seconds}
-            min={5}
-            max={600}
-            onChange={(v) => set({ image_description_timeout_seconds: v })}
-          />
-        </div>
-      </div>
-
-      <div className="flex justify-end">
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={!dirty || saving}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-          {t("Save changes")}
-        </button>
-      </div>
-    </div>
-  );
-}
-
 /* ------------------------- Tencent IMA credentials ------------------------ */
 
 export function ImaForm({
@@ -804,7 +415,7 @@ export function ImaForm({
           disabled={saving}
           autoComplete="off"
           placeholder={t("Enter your IMA Client ID")}
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[13px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
+          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[13px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
         />
       </div>
 
@@ -823,7 +434,7 @@ export function ImaForm({
               ? t("•••••••• (configured — leave blank to keep)")
               : t("Enter your IMA API key")
           }
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
+          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
         />
         {keySet && (
           <button
@@ -856,7 +467,7 @@ export function ImaForm({
             })
           }
           disabled={saving}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {t("Save changes")}
@@ -885,7 +496,7 @@ function ResponseTypeSelect({
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="w-full cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--foreground)]/25"
+        className="w-full cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25"
       >
         {RESPONSE_TYPE_PRESETS.map((p) => (
           <option key={p} value={p}>
@@ -958,7 +569,7 @@ function SaveButton({
         type="button"
         onClick={onSave}
         disabled={!dirty || saving || invalid}
-        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
       >
         {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
         {t("Save changes")}
@@ -1361,7 +972,7 @@ function LightRagServerForm({
               setProbe(null);
             }}
             placeholder={t("LightRAG server URL placeholder")}
-            className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12.5px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--foreground)]/25"
+            className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12.5px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25"
           />
           <button
             type="button"
@@ -1396,7 +1007,7 @@ function LightRagServerForm({
               ? t("Saved key · leave blank to keep")
               : t("Only if your server requires one")
           }
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[12.5px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--foreground)]/25"
+          className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[12.5px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25"
         />
       </label>
 
@@ -1431,7 +1042,7 @@ function LightRagServerForm({
           type="button"
           onClick={() => void save()}
           disabled={!dirty || !testedCurrentUrl || saving}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
           {t("Save as default")}
@@ -1589,7 +1200,7 @@ function ModelsSection({
                       const [pid, mid] = candidateKey.split("::");
                       void select(kind, pid, mid);
                     }}
-                    className="w-full cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] text-[var(--foreground)] outline-none transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
+                    className="w-full cursor-pointer rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-1.5 text-[13px] text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--foreground)]/25 disabled:opacity-50"
                   >
                     {entry!.options.map((o) => (
                       <option
@@ -1861,6 +1472,9 @@ export default function EngineDetail({
   onError,
 }: EngineDetailProps) {
   const { t } = useTranslation();
+  const auth = useAuthStatus();
+  // Everything but the default mode is shared by the whole deployment.
+  const canManage = auth.statusAvailable && (!auth.enabled || auth.isAdmin);
   const status = providerConnectionStatus(provider);
   const installHint = INSTALL_HINTS[provider.id];
   const hasModes = (provider.modes?.length ?? 0) > 0;
@@ -1891,7 +1505,7 @@ export default function EngineDetail({
           />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-serif text-[20px] font-semibold tracking-tight text-[var(--foreground)]">
+              <h1 className="font-sans text-[20px] font-semibold tracking-tight text-[var(--foreground)]">
                 {provider.name}
               </h1>
               <StatusBadge status={status} />
@@ -1904,14 +1518,16 @@ export default function EngineDetail({
 
         {/* Requirements & environment — collapsible, unified across engines.
             Auto-opens when the engine isn't ready so the gap is obvious. */}
-        <EnvRequirements
-          providerId={provider.id}
-          installHint={installHint}
-          defaultOpen={status !== "ready"}
-          onError={onError}
-        />
+        {canManage && (
+          <EnvRequirements
+            providerId={provider.id}
+            installHint={installHint}
+            defaultOpen={status !== "ready"}
+            onError={onError}
+          />
+        )}
 
-        {provider.id === "lightrag-server" && (
+        {canManage && provider.id === "lightrag-server" && (
           <Section label={t("Connection defaults")} icon={Server}>
             <LightRagServerForm onChanged={onChanged} onError={onError} />
           </Section>
@@ -1929,47 +1545,35 @@ export default function EngineDetail({
           </Section>
         )}
 
-        {/* LlamaIndex tuning */}
-        {provider.id === "llamaindex" && (
-          <Section label={t("Retrieval & chunking")} icon={Settings2}>
-            <LlamaIndexForm onChanged={onChanged} onError={onError} />
-          </Section>
-        )}
-
         {/* GraphRAG query knobs */}
-        {provider.id === "graphrag" && (
+        {canManage && provider.id === "graphrag" && (
           <Section label={t("Retrieval parameters")} icon={Settings2}>
             <GraphRagForm onChanged={onChanged} onError={onError} />
           </Section>
         )}
 
         {/* LightRAG query knobs */}
-        {provider.id === "lightrag" && (
+        {canManage && provider.id === "lightrag" && (
           <Section label={t("Retrieval parameters")} icon={Settings2}>
             <LightRagForm onChanged={onChanged} onError={onError} />
           </Section>
         )}
 
-        {/* PageIndex credentials */}
-        {provider.id === "pageindex" && (
-          <Section label={t("Credentials")} icon={KeyRound}>
-            <PageIndexConfigForm onChanged={onChanged} onError={onError} />
-          </Section>
-        )}
-
         {/* Tencent IMA credentials */}
-        {provider.id === "ima" && (
+        {canManage && provider.id === "ima" && (
           <Section label={t("Credentials")} icon={KeyRound}>
             <ImaForm onChanged={onChanged} onError={onError} />
           </Section>
         )}
 
         {/* Models — in-place pickers for the kinds this engine needs */}
-        <ModelsSection
-          providerId={provider.id}
-          onChanged={onChanged}
-          onError={onError}
-        />
+        {canManage && (
+          <ModelsSection
+            providerId={provider.id}
+            onChanged={onChanged}
+            onError={onError}
+          />
+        )}
 
         {/* Knowledge bases on this engine */}
         <Section
@@ -1987,7 +1591,7 @@ export default function EngineDetail({
                 const ready = resolveKbStatus(kb) === "ready";
                 return (
                   <button
-                    key={kb.name}
+                    key={kb.id ?? kb.name}
                     type="button"
                     onClick={() => onOpenKb(kb.name)}
                     className={`flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-[var(--muted)]/40 ${

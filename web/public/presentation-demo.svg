@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="160" viewBox="0 0 400 160" role="img" aria-label="Four synthetic outcomes">
+  <style>:root { color-scheme: light dark; color: CanvasText; }</style>
+  <rect width="400" height="160" rx="12" fill="Canvas"/>
+  <g fill="none" stroke="currentColor" stroke-width="2">
+    <rect x="1" y="1" width="398" height="158" rx="12"/>
+    <path d="M200 0v160M0 80h400"/>
+  </g>
+  <g fill="currentColor" font-family="sans-serif" font-size="24" text-anchor="middle">
+    <text x="100" y="48">1</text><text x="300" y="48">2</text>
+    <text x="100" y="128">3</text><text x="300" y="128">4</text>
+  </g>
+</svg>

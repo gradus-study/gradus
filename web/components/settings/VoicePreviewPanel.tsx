@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useId, useRef, useState } from 'react'
 import { Loader2, Volume2 } from 'lucide-react'
@@ -19,12 +20,12 @@ export function VoicePreviewPanel({
   modelId: string
   maxChars?: number
 }) {
-  const { draft } = useSettings()
+  const { catalog } = useSettings()
   // A different model, voice, language, parameter or credential invalidates the
   // clip and aborts any request, including late completions from old selections.
   return (
     <PreviewRequest
-      key={modelTestFingerprint(draft, 'tts', profileId, modelId)}
+      key={modelTestFingerprint(catalog, 'tts', profileId, modelId)}
       maxChars={maxChars}
       profileId={profileId}
       modelId={modelId}
@@ -41,7 +42,7 @@ function PreviewRequest({
   maxChars: number
 }) {
   const { t, i18n } = useTranslation()
-  const { draft } = useSettings()
+  const { catalog } = useSettings()
   const [text, setText] = useState(() =>
     i18n?.language?.startsWith('zh')
       ? '你好，我是你的学习伙伴。让我们一起探索新的知识。'
@@ -70,7 +71,7 @@ function PreviewRequest({
     const request = new AbortController()
     controller.current = request
     setPending(true)
-    const model = draft.services.tts.profiles.find(p => p.id === profileId)?.models.find(m => m.id === modelId)
+    const model = catalog.services.tts.profiles.find(p => p.id === profileId)?.models.find(m => m.id === modelId)
     // Allow the configured backend deadline plus time to return its error.
     const timeout = setTimeout(() => request.abort(), (speechRequestTimeout(model) + 5) * 1000)
     try {
@@ -78,7 +79,7 @@ function PreviewRequest({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: request.signal,
-        body: JSON.stringify({ catalog: draft, profile_id: profileId, model_id: modelId, text }),
+        body: JSON.stringify({ catalog, profile_id: profileId, model_id: modelId, text }),
       })
       if (!response.ok) {
         // A reverse proxy can replace the backend's JSON error with an HTML

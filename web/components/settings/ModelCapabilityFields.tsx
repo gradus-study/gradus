@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from "react";
 import { ChevronDown } from "lucide-react";
@@ -130,7 +131,7 @@ export function ModelCapabilityFields({
       </div>
       <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--muted-foreground)]">
         {t(
-          "Override what DeepTutor assumes about this model. Auto follows the built-in tables.",
+          "Override what Gradus assumes about this model. Auto follows the built-in tables.",
         )}
       </p>
     </div>

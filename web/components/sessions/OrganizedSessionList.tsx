@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import Tooltip from "@/shared/ui/Tooltip";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -15,7 +16,6 @@ import {
 import { useTranslation } from "react-i18next";
 import {
   deriveSessionMark,
-  sessionKindOf,
   SessionAvatar,
 } from "@/components/sidebar/SessionAvatar";
 import { useTaskBoard } from "@/lib/task-board-store";
@@ -24,7 +24,6 @@ import { notify } from "@/lib/notifications";
 import { useUnreadSessions } from "@/lib/session-unread";
 import type { ChatWorkspaceRegistration } from "@/lib/workspaces-api";
 import type { MasteryTopicLabel } from "@/lib/learning-api";
-import type { ReadingCollectionLabel } from "@/lib/reading-workspace-api";
 import type {
   SessionOrganizationPatch,
   SessionSummary,
@@ -79,8 +78,6 @@ interface OrganizedSessionListProps {
   times?: boolean;
   /** Topics whose study conversations get their own group. Omit for none. */
   masteryTopics?: MasteryTopicLabel[];
-  /** Collections whose reading conversations get their own group. */
-  readingCollections?: ReadingCollectionLabel[];
   activeSessionId: string | null;
   /**
    * Conversations the caller is streaming right now. They sort above the rest
@@ -121,7 +118,6 @@ export default function OrganizedSessionList({
   timeline,
   times = false,
   masteryTopics = [],
-  readingCollections = [],
   activeSessionId,
   liveSessionIds,
   emptyLabel,
@@ -186,9 +182,8 @@ export default function OrganizedSessionList({
 
   /* One list, conversations and groups at the same level.
    *
-   * A mastery topic and a reading collection are each a single unit here, sat
-   * in the slot of the newest conversation inside them, so the region reads by
-   * recency all the way down whatever surface the work happened on.
+   * A mastery topic is a single unit here, sat in the slot of the newest
+   * conversation inside it, so the region reads by recency.
    *
    * The whole list is arrangeable by hand, groups included: what sits at the
    * top of a sidebar is the learner's call, and the two kinds are peers. */
@@ -198,10 +193,9 @@ export default function OrganizedSessionList({
         roots,
         recents,
         masteryTopics,
-        readingCollections,
         manualOrder,
       }),
-    [recents, manualOrder, masteryTopics, readingCollections, roots],
+    [recents, manualOrder, masteryTopics, roots],
   );
 
   const entryIds = useMemo(() => entries.map((entry) => entry.id), [entries]);
@@ -294,7 +288,7 @@ export default function OrganizedSessionList({
 
   if (entries.length === 0) {
     return (
-      <div className="px-3 py-2 text-[11px] text-[var(--muted-foreground)]/65">
+      <div className="px-3 py-2 text-[11px] text-[var(--muted-foreground)]">
         {emptyLabel ?? t("No conversations yet")}
       </div>
     );
@@ -358,7 +352,6 @@ export default function OrganizedSessionList({
             sessionId={session.session_id}
             workspaceId={sessionWorkspaceId(session)}
             mark={deriveSessionMark(session, liveSessionIds, unread)}
-            kind={sessionKindOf(session)}
             size={child ? 11 : 12}
             className={child ? "opacity-65" : "opacity-80"}
           />
@@ -381,7 +374,7 @@ export default function OrganizedSessionList({
                 if (event.key === "Enter") void commitEdit();
                 if (event.key === "Escape") setEditingId(null);
               }}
-              className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-[12px] outline-none focus:border-[var(--ring)]"
+              className="min-w-0 flex-1 rounded border border-[var(--border)] bg-[var(--background)] px-1.5 py-0.5 text-[12px] outline-hidden focus:border-[var(--ring)]"
             />
           ) : (
             <Tooltip
@@ -578,7 +571,7 @@ export default function OrganizedSessionList({
   };
 
   /**
-   * A collapsible group — a mastery topic or a reading collection —
+   * A collapsible mastery topic group
    * standing at the same level as a single conversation, and dragged like one.
    *
    * Only the heading takes the press that starts a drag: grabbing a group by
@@ -714,8 +707,8 @@ export default function OrganizedSessionList({
  * What a group wears in the column where its conversations carry their status
  * mark.
  *
- * Mastery paths and reading collections used to show a lucide glyph here
- * (`Route` / `BookText`). At 12px those sat in the same column as a session's
+ * Course groups used to show a lucide glyph here (`Route`). At 12px that sat
+ * in the same column as a session's
  * status mark, at the same size, in an entirely different visual language —
  * which is what made a mixed list read as two lists spliced together. A
  * group's own title already says what kind of group it is, so the column is

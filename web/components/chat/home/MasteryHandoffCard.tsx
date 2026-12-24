@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { memo, useState } from "react";
@@ -162,14 +163,14 @@ const MasteryHandoff = memo(function MasteryHandoff({
 
           {draft || data.opening_message ? (
             <label className="mt-3 block">
-              <span className="text-[10.5px] text-[color-mix(in_srgb,var(--muted-foreground)_80%,transparent)]">
+              <span className="text-[10.5px] text-[var(--muted-foreground)]">
                 {t("Opens with")}
               </span>
               <textarea
                 value={draft}
                 onChange={(event) => setDraft(event.target.value)}
                 rows={2}
-                className="mt-1 w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--foreground)] outline-none transition-colors focus:border-[var(--ring)]"
+                className="mt-1 w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--background)] px-2.5 py-2 text-[12px] leading-relaxed text-[var(--foreground)] outline-hidden transition-colors focus:border-[var(--ring)]"
               />
             </label>
           ) : null}
@@ -178,7 +179,7 @@ const MasteryHandoff = memo(function MasteryHandoff({
             <button
               type="button"
               onClick={go}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--primary)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--primary-foreground)] transition hover:opacity-90"
+              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--primary)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--primary-hover)]"
             >
               {resuming ? (
                 <RotateCcw size={12} strokeWidth={2} />

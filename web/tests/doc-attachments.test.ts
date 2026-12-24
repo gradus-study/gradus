@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -124,6 +125,6 @@ test("docIconFor: fallback for unknown extension", () => {
 
 // Limits sanity check -------------------------------------------------------
 
-test("DEFAULT_MAX_ATTACHMENT_BYTES is 20 MB", () => {
-  assert.equal(DEFAULT_MAX_ATTACHMENT_BYTES, 20 * 1024 * 1024);
+test("DEFAULT_MAX_ATTACHMENT_BYTES is 80 MB", () => {
+  assert.equal(DEFAULT_MAX_ATTACHMENT_BYTES, 80 * 1024 * 1024);
 });

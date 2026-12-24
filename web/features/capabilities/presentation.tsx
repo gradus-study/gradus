@@ -1,33 +1,28 @@
+// Modified by the Gradus project, 2026.
 import {
-  BarChart3,
   BrainCircuit,
-  CircleHelp,
-  Clapperboard,
   Code2,
-  Compass,
   FileSearch,
   Globe,
   GraduationCap,
-  Image as ImageIcon,
   Lightbulb,
   MessageSquare,
   Microscope,
-  PenLine,
   Sparkles,
   type LucideIcon,
 } from "lucide-react";
 
 import type { CapabilityDescriptor } from "./model";
+import { isMasteryCapability } from "@/lib/mastery-capability";
+
+export { MASTERY_CAPABILITY_VALUE } from "@/lib/mastery-capability";
 
 export type ToolName =
   | "brainstorm"
-  | "geogebra_analysis"
   | "web_search"
   | "exec"
   | "reason"
-  | "paper_search"
-  | "imagegen"
-  | "videogen";
+  | "paper_search";
 
 export interface ToolDef {
   name: ToolName;
@@ -37,13 +32,10 @@ export interface ToolDef {
 
 export const ALL_TOOLS: ToolDef[] = [
   { name: "brainstorm", label: "Brainstorm", icon: Lightbulb },
-  { name: "geogebra_analysis", label: "GeoGebra", icon: Compass },
   { name: "web_search", label: "Web Search", icon: Globe },
   { name: "exec", label: "Execute", icon: Code2 },
   { name: "reason", label: "Reason", icon: Sparkles },
   { name: "paper_search", label: "Arxiv Search", icon: FileSearch },
-  { name: "imagegen", label: "Image Gen", icon: ImageIcon },
-  { name: "videogen", label: "Video Gen", icon: Clapperboard },
 ];
 
 export interface CapabilityDef {
@@ -72,49 +64,12 @@ export const CHAT_CAPABILITIES: ChatCapabilityDef[] = [
     icon: MessageSquare,
     allowedTools: [
       "brainstorm",
-      "geogebra_analysis",
       "web_search",
       "exec",
       "reason",
       "paper_search",
-      "imagegen",
-      "videogen",
     ],
     defaultTools: [],
-  },
-  {
-    value: "deep_solve",
-    label: "Solve",
-    description: "Multi-step reasoning & problem solving",
-    icon: BrainCircuit,
-    allowedTools: ["web_search", "exec", "reason"],
-    defaultTools: ["web_search", "exec", "reason"],
-    secondary: true,
-  },
-  {
-    value: "ask_questions",
-    label: "Ask Questions",
-    description: "Let the model ask you questions to fill in missing context",
-    icon: CircleHelp,
-    allowedTools: [
-      "brainstorm",
-      "geogebra_analysis",
-      "web_search",
-      "exec",
-      "reason",
-      "paper_search",
-      "imagegen",
-      "videogen",
-    ],
-    defaultTools: [],
-  },
-  {
-    value: "deep_question",
-    label: "Quiz",
-    description: "Auto-validated question generation",
-    icon: PenLine,
-    allowedTools: ["web_search", "exec"],
-    defaultTools: ["web_search", "exec"],
   },
   {
     value: "deep_research",
@@ -126,24 +81,7 @@ export const CHAT_CAPABILITIES: ChatCapabilityDef[] = [
     secondary: true,
   },
   {
-    value: "visualize",
-    label: "Visualize",
-    description:
-      "Generate charts, diagrams, interactive pages, or math animations",
-    icon: BarChart3,
-    allowedTools: [],
-    defaultTools: [],
-  },
-  {
-    value: "video_lesson",
-    label: "Video Lesson",
-    description: "Turn a question into an animated explainer you can play",
-    icon: Clapperboard,
-    allowedTools: [],
-    defaultTools: [],
-  },
-  {
-    value: "mastery_path",
+    value: "tm_mastery",
     label: "Mastery Path",
     description: "Mastery-based tutoring with a hard gate",
     icon: GraduationCap,
@@ -152,34 +90,42 @@ export const CHAT_CAPABILITIES: ChatCapabilityDef[] = [
     // turned on for themselves. Keep this in step with Chat's list above.
     allowedTools: [
       "brainstorm",
-      "geogebra_analysis",
       "web_search",
       "exec",
       "reason",
       "paper_search",
-      "imagegen",
-      "videogen",
     ],
     defaultTools: [],
     // Not offered in Home's action menu: it is the Mastery workspace's own
     // loop, selected by being there rather than picked from a list.
     legacy: true,
   },
+  {
+    // Historical/direct-call identity kept so old sessions and existing
+    // CLI/SDK callers retain their presentation and backend builtin.
+    value: "mastery_path",
+    label: "Mastery Path",
+    description: "Mastery-based tutoring with a hard gate",
+    icon: GraduationCap,
+    allowedTools: [
+      "brainstorm",
+      "web_search",
+      "exec",
+      "reason",
+      "paper_search",
+    ],
+    defaultTools: [],
+    legacy: true,
+  },
 ];
 
-/** The Mastery workspace's own action — the only one that screen runs. */
-export const MASTERY_CAPABILITY_VALUE = "mastery_path";
-
 export const VISIBLE_CHAT_CAPABILITIES = CHAT_CAPABILITIES.filter(
-  (capability) =>
-    capability.value !== "immersive_reading" &&
-    !capability.legacy,
+  (capability) => !capability.legacy,
 );
 
-/** Actions offered inside Reading and Mastery; workspace identity is separate. */
+/** Actions offered inside Mastery; workspace identity is separate. */
 export const WORKSPACE_CHAT_CAPABILITIES = CHAT_CAPABILITIES.filter(
-  (capability) =>
-    capability.value !== "mastery_path",
+  (capability) => !isMasteryCapability(capability.value),
 );
 
 export function getChatCapability(value: string | null): ChatCapabilityDef {
@@ -227,9 +173,8 @@ export function mergeCapabilityPresentations(
         };
       }
       // Extension manifests routinely set ``name`` to the capability id, so
-      // preferring the manifest outright surfaced rows reading "math_animator".
       // A manifest name only wins when it says something the id does not; the
-      // humanized form ("Math Animator") is also what the locale files key on.
+      // humanized form is also what the locale files key on.
       const humanized = humanizeCapabilityId(capability.id);
       const manifestName =
         typeof capability.manifest?.name === "string"
@@ -263,7 +208,6 @@ export function visibleCapabilityPresentations(
   return capabilities
     .filter(
       (capability) =>
-        capability.value !== "immersive_reading" &&
         !capability.legacy,
     )
     .map((capability, sourceIndex) => ({ capability, sourceIndex }))

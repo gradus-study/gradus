@@ -1,4 +1,5 @@
-import { masterySessionsRoute } from "@/lib/learning-routes";
+// Modified by the Gradus project, 2026.
+import { learningChatRoute } from "@/lib/learning-routes";
 /**
  * What a mastery conversation is doing right now — the client's half of
  * ``deeptutor/capabilities/mastery/mode.py``.
@@ -52,14 +53,13 @@ export const MASTERY_MODE_LABELS: Record<MasteryMode, string> = {
  * card opens review ones. A route only ever sets the *starting* mode — an
  * existing conversation carries the mode it is in.
  */
-export function masterySessionRoute(
+export function learningConversationRoute(
   pathId: string,
   mode: MasteryMode,
   workspaceId?: string,
 ): string {
-  const params = new URLSearchParams();
-  if (mode !== DEFAULT_MASTERY_MODE) params.set("mode", mode);
-  return masterySessionsRoute(pathId, params, workspaceId);
+  // Gradus: a new conversation in learning mode on the one chat page.
+  return learningChatRoute({ pathId, kind: mode }, workspaceId);
 }
 
 /**
@@ -93,8 +93,11 @@ export function masteryOpeningMessage(
   options: { dueTitles?: string[] } = {},
 ): string {
   if (mode === "outline") {
+    // The learner does not choose materials when creating a course, so the
+    // opening must not say they did: that makes the tutor call its own
+    // recommendations "the ones you chose".
     return translate(
-      "Use the materials I chose and design the outline for this goal with me.",
+      "Plan this course with me, and help me pick suitable materials.",
     );
   }
   if (mode === "review") {

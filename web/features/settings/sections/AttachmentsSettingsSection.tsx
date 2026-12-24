@@ -1,16 +1,16 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { InlineNumberSettingRow } from "@/components/settings/InlineSettingField";
 import {
-  SettingRow,
   SettingSection,
   SettingsPageHeader,
-  inputClass,
 } from "@/components/settings/shared";
-import { useSettings } from "@/features/settings/store/SettingsStore";
+import { useSerializedObjectCommit } from "@/hooks/useSerializedObjectCommit";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { EXTENSION_ENDPOINTS } from "@/lib/settings-extensions";
 
@@ -28,14 +28,12 @@ type AttachmentSettingsPayload = {
     max_total_bytes: number;
     max_chars_per_doc: number;
     max_chars_total: number;
-    ws_max_size: number;
   };
   bounds: {
     max_file_mb: [number, number];
     max_total_mb: [number, number];
     chars: [number, number];
   };
-  restart_required_for_larger_uploads: boolean;
 };
 
 function normalizeDraft(
@@ -46,14 +44,14 @@ function normalizeDraft(
 
 export default function AttachmentSettingsPage() {
   const { t } = useTranslation();
-  const { registerExtension, pendingExtensionPayload, draftRevision } =
-    useSettings();
   const [payload, setPayload] = useState<AttachmentSettingsPayload | null>(
     null,
   );
-  const [draft, setDraft] = useState<AttachmentSettings | null>(null);
+  const [settings, setSettings] = useState<AttachmentSettings | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { setServerValue, commitWithLatest } =
+    useSerializedObjectCommit<AttachmentSettings>();
 
   useEffect(() => {
     let cancelled = false;
@@ -76,11 +74,10 @@ export default function AttachmentSettingsPage() {
         }
         if (cancelled) return;
         const next = data as AttachmentSettingsPayload;
+        const normalized = normalizeDraft(next);
+        setServerValue(normalized);
         setPayload(next);
-        const pending = pendingExtensionPayload("chat-attachments") as
-          | AttachmentSettings
-          | undefined;
-        setDraft(pending ?? normalizeDraft(next));
+        setSettings(normalized);
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : String(err));
@@ -89,65 +86,43 @@ export default function AttachmentSettingsPage() {
         if (!cancelled) setLoading(false);
       }
     }
-    load();
+    void load();
     return () => {
       cancelled = true;
     };
-  }, [draftRevision, pendingExtensionPayload, t]);
+  }, [setServerValue, t]);
 
-  const dirty = useMemo(() => {
-    if (!payload || !draft) return false;
-    const current = normalizeDraft(payload);
-    return (
-      current.max_file_mb !== draft.max_file_mb ||
-      current.max_total_mb !== draft.max_total_mb ||
-      current.max_chars_per_doc !== draft.max_chars_per_doc ||
-      current.max_chars_total !== draft.max_chars_total
-    );
-  }, [draft, payload]);
-
-  // Flush through the global Apply (top toolbar) instead of a local button.
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
-  const save = useCallback(async () => {
-    const current = draftRef.current;
-    if (!current) return;
-    setError(null);
-    try {
-      const response = await apiFetch(
-        apiUrl(EXTENSION_ENDPOINTS["chat-attachments"]),
-        {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(current),
-        },
-      );
-      const data = (await response.json().catch(() => ({}))) as
-        | AttachmentSettingsPayload
-        | { detail?: string };
-      if (!response.ok) {
-        throw new Error(
-          "detail" in data && data.detail
-            ? String(data.detail)
-            : t("Failed to save attachment settings."),
+  const commitField = useCallback(
+    async (field: keyof AttachmentSettings, value: number) => {
+      await commitWithLatest(async (current) => {
+        const candidate = { ...current, [field]: value };
+        const response = await apiFetch(
+          apiUrl(EXTENSION_ENDPOINTS["chat-attachments"]),
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(candidate),
+          },
         );
-      }
-      const next = data as AttachmentSettingsPayload;
-      setPayload(next);
-      setDraft(normalizeDraft(next));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-      throw err;
-    }
-  }, [t]);
-
-  useEffect(() => {
-    registerExtension("chat-attachments", { dirty, save, payload: draft });
-    return () => registerExtension("chat-attachments", null);
-  }, [dirty, draft, save, registerExtension]);
-
-  const setField = (field: keyof AttachmentSettings) => (value: number) =>
-    setDraft((current) => (current ? { ...current, [field]: value } : current));
+        const data = (await response.json().catch(() => ({}))) as
+          | AttachmentSettingsPayload
+          | { detail?: string };
+        if (!response.ok) {
+          throw new Error(
+            "detail" in data && data.detail
+              ? String(data.detail)
+              : t("Failed to save attachment settings."),
+          );
+        }
+        const next = data as AttachmentSettingsPayload;
+        const normalized = normalizeDraft(next);
+        setPayload(next);
+        setSettings(normalized);
+        return { saved: normalized };
+      });
+    },
+    [commitWithLatest, t],
+  );
 
   const bounds = payload?.bounds;
 
@@ -156,7 +131,7 @@ export default function AttachmentSettingsPage() {
       <SettingsPageHeader
         title={t("Attachments")}
         description={t(
-          "Upload caps and extraction budgets for files attached in chat — shared by the main chat, books, quiz follow-ups, and partners.",
+          "Upload caps and extraction budgets for chat attachments.",
         )}
       />
 
@@ -173,47 +148,29 @@ export default function AttachmentSettingsPage() {
         </div>
       )}
 
-      {!loading && payload && draft && (
+      {!loading && payload && settings && (
         <>
           <SettingSection
             title={t("Size limits")}
-            description={t(
-              "After applying changes, lower limits take effect immediately. Raising limits needs a backend restart so larger uploads fit through the WebSocket transport.",
-            )}
+            description={t("New limits take effect immediately.")}
           >
-            <SettingRow
-              title={t("Max file size (MB)")}
-              description={t("Largest single file the composer accepts.")}
-              control={
-                <input
-                  className={`${inputClass} w-28`}
-                  type="number"
-                  min={bounds?.max_file_mb[0] ?? 1}
-                  max={bounds?.max_file_mb[1] ?? 1024}
-                  value={draft.max_file_mb}
-                  onChange={(event) =>
-                    setField("max_file_mb")(Number(event.target.value))
-                  }
-                />
-              }
+            <InlineNumberSettingRow
+              label={t("Max file size (MB)")}
+              help={t("Largest single file the composer accepts.")}
+              min={bounds?.max_file_mb[0] ?? 1}
+              max={bounds?.max_file_mb[1] ?? 1024}
+              value={settings.max_file_mb}
+              onCommit={(n) => commitField("max_file_mb", n)}
             />
-            <SettingRow
-              title={t("Max total per message (MB)")}
-              description={t(
+            <InlineNumberSettingRow
+              label={t("Max total per message (MB)")}
+              help={t(
                 "Combined size of all attachments on a single message. Never below the per-file cap.",
               )}
-              control={
-                <input
-                  className={`${inputClass} w-28`}
-                  type="number"
-                  min={bounds?.max_total_mb[0] ?? 1}
-                  max={bounds?.max_total_mb[1] ?? 2048}
-                  value={draft.max_total_mb}
-                  onChange={(event) =>
-                    setField("max_total_mb")(Number(event.target.value))
-                  }
-                />
-              }
+              min={bounds?.max_total_mb[0] ?? 1}
+              max={bounds?.max_total_mb[1] ?? 2048}
+              value={settings.max_total_mb}
+              onCommit={(n) => commitField("max_total_mb", n)}
             />
           </SettingSection>
 
@@ -223,43 +180,29 @@ export default function AttachmentSettingsPage() {
               "Documents are converted to text and inlined into the model context. These budgets bound how much text a single file and a whole message may contribute — raise them for large documents, at the cost of context window and tokens.",
             )}
           >
-            <SettingRow
-              title={t("Max characters per document")}
-              description={t(
+            <InlineNumberSettingRow
+              label={t("Max characters per document")}
+              help={t(
                 "Text extracted beyond this from one file is truncated with a notice.",
               )}
-              control={
-                <input
-                  className={`${inputClass} w-36`}
-                  type="number"
-                  min={bounds?.chars[0] ?? 10000}
-                  max={bounds?.chars[1] ?? 5000000}
-                  step={10000}
-                  value={draft.max_chars_per_doc}
-                  onChange={(event) =>
-                    setField("max_chars_per_doc")(Number(event.target.value))
-                  }
-                />
-              }
+              min={bounds?.chars[0] ?? 10000}
+              max={bounds?.chars[1] ?? 5000000}
+              step={10000}
+              inputWidthClass="w-36"
+              value={settings.max_chars_per_doc}
+              onCommit={(n) => commitField("max_chars_per_doc", n)}
             />
-            <SettingRow
-              title={t("Max characters per message")}
-              description={t(
+            <InlineNumberSettingRow
+              label={t("Max characters per message")}
+              help={t(
                 "Total extracted text across all documents on one message.",
               )}
-              control={
-                <input
-                  className={`${inputClass} w-36`}
-                  type="number"
-                  min={bounds?.chars[0] ?? 10000}
-                  max={bounds?.chars[1] ?? 5000000}
-                  step={10000}
-                  value={draft.max_chars_total}
-                  onChange={(event) =>
-                    setField("max_chars_total")(Number(event.target.value))
-                  }
-                />
-              }
+              min={bounds?.chars[0] ?? 10000}
+              max={bounds?.chars[1] ?? 5000000}
+              step={10000}
+              inputWidthClass="w-36"
+              value={settings.max_chars_total}
+              onCommit={(n) => commitField("max_chars_total", n)}
             />
           </SettingSection>
 

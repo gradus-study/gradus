@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useRef, useState } from "react";
 import { BrainCircuit, ChevronDown, Loader2 } from "lucide-react";
@@ -84,7 +85,7 @@ export default function ModelThinkingCard({
           <Loader2
             size={11}
             strokeWidth={1.8}
-            className="ml-1 animate-spin text-[var(--muted-foreground)]/70"
+            className="ml-1 animate-spin text-[var(--muted-foreground)]"
           />
         )}
       </summary>
@@ -92,7 +93,7 @@ export default function ModelThinkingCard({
         {hasBody ? (
           <MarkdownRenderer content={content} variant="trace" />
         ) : (
-          <div className="text-[11px] italic text-[var(--muted-foreground)]/70">
+          <div className="text-[11px] italic text-[var(--muted-foreground)]">
             {placeholder}
           </div>
         )}

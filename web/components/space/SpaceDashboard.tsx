@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { PageHeader, PAGE_SECTION_TITLE_CLASS, pageGridClass } from '@/components/layout/FeaturePage'
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -20,7 +21,6 @@ import {
   type DashKey,
 } from "@/components/space/dashboard-groups";
 
-import { scopedUrl } from "@/lib/workspace-scope";
 
 /**
  * Learning Space dashboard — the hub of `/space`.
@@ -85,8 +85,8 @@ export default function SpaceDashboard({
         icon={icon}
         title={title ?? spaceLabel}
         description={description ?? tr({
-            zh: "你的对话、智能体、笔记与题目，集中在一处 —— 从这里进入。",
-            en: "Your conversations, agents, notebooks, and questions in one place — enter from here.",
+            zh: "你的对话、智能体与题目，集中在一处 —— 从这里进入。",
+            en: "Your conversations, agents, and questions in one place — enter from here.",
           })}
       />
 
@@ -134,7 +134,7 @@ function DashboardCard({
 
   return (
     <Link
-      href={onNavigate ? `/preview#resource/${encodeURIComponent(item.href)}` : item.key === "journal" ? scopedUrl(item.href) : item.href}
+      href={onNavigate ? `/preview#resource/${encodeURIComponent(item.href)}` : item.href}
       onClick={onNavigate ? event => {
         event.preventDefault();
         onNavigate(item.href);
@@ -171,7 +171,7 @@ function DashboardCard({
         </div>
         <ArrowUpRight
           size={16}
-          className="shrink-0 text-[var(--muted-foreground)]/40 transition-colors group-hover:text-[var(--foreground)]"
+          className="shrink-0 text-[var(--muted-foreground)] transition-colors group-hover:text-[var(--foreground)]"
         />
       </div>
       <p className="mt-3 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">

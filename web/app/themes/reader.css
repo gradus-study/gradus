@@ -1,0 +1,246 @@
+/* MIT-licensed project file (not derived from DeepTutor sources). */
+/*
+ * The reader's typography layer.
+ *
+ * Font stacks and book-text typography live here, in the theme/font layer,
+ * because the serif contract (tests/acceptance/theme_tokens/fonts)
+ * allows serif only under app/themes/ and in the reader body itself — never
+ * in general UI chrome. tm.css keeps the reader's sans controls; this file
+ * owns the paper column: serif titles, sans body, OFL faces only.
+ * Loaded by ReaderScreen together with the self-hosted serif @font-face CSS.
+ */
+
+.tm-reader {
+  /* The reader uses the self-hosted OFL faces only. The app-wide stack
+     deliberately prefers PingFang SC on Apple devices; the reader
+     overrides that locally so every platform renders the same faces. */
+  --font-sans: var(--font-lead-sans, "Inter Variable"), "Inter Variable",
+    "Noto Sans SC Variable", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --font-serif: var(--font-lead-serif, "Source Serif 4 Variable"), "Source Serif 4 Variable",
+    "Noto Serif SC Variable", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+}
+
+.tm-reader-page-title {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+
+/* Continuous scroll: every page slot keeps the same height until its
+   content arrives, so the scroll position and the reported page stay put. */
+.tm-reader-page-slot {
+  /* Padding, not a margin between slots: the gap belongs to the page above,
+     so its box ends exactly where the next page's box begins. The scroll
+     tracker's intersection callback then lands on the next page's top edge. */
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--border);
+  /* Keep the page under the reader's eye when a lazy page above it changes
+     height; the reserved aspect ratio below makes that change rare. */
+  overflow-anchor: auto;
+}
+.tm-reader-page-slot:last-child {
+  border-bottom: 0;
+}
+.tm-reader-page-placeholder {
+  /* The aspect ratio comes from ReaderPageView: the decoded size of this page,
+     the book's first decoded page, or A4 before anything has loaded. A
+     viewport-height placeholder changed size with mobile browser chrome and
+     with the address bar, moving every page below it. */
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-2xl);
+  background: var(--card);
+  overflow: hidden;
+}
+
+/* Text runs shorter or longer than the printed page, so a page that waits for
+   text takes the height the text pages of this book have had so far. */
+.tm-reader-page-placeholder-text {
+  height: var(--tm-reader-reflow-estimate, auto);
+}
+
+/* A page is the page, not a card around it. The slot bleeds
+   through the column's gutter so the scan uses the full reading width, and a
+   hairline is the only thing between pages. */
+.tm-reader-page-slot-original {
+  margin-inline: -1rem;
+  padding-bottom: 0.5rem;
+}
+.tm-reader-original {
+  background: var(--background);
+}
+.tm-reader-original-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 12px 4px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.tm-reader-original-cited {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  color: var(--primary);
+  font-weight: 500;
+}
+.tm-reader-original-image-button {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.tm-reader-original-image-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+.tm-reader-original-image {
+  display: block;
+  width: 100%;
+  max-width: none;
+  height: auto;
+  background: var(--background);
+}
+.tm-reader-original-error {
+  padding: 0 12px 8px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+@media (min-width: 640px) {
+  .tm-reader-page-slot-original {
+    margin-inline: -1.5rem;
+  }
+}
+
+.tm-reader-page-slot-reflow {
+  padding-bottom: 1rem;
+}
+.tm-reader-reflow {
+  padding: 0 0 0.5rem;
+}
+
+/* A click copies a formula, as in the answers (globals.css). */
+.tm-reader-prose .katex,
+.tm-reader-prose [data-formula-block] {
+  cursor: pointer;
+}
+.tm-reader-prose a .katex {
+  cursor: inherit;
+}
+
+.tm-reader-zoom-group {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+.tm-reader-zoom-value {
+  min-width: 40px;
+  text-align: center;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.tm-reader-zoom-fit {
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.tm-reader-zoom-fit:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.tm-reader-zoom-fit[aria-pressed="true"] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.tm-reader-zoom-fit:focus-visible,
+.tm-reader-font-step:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.tm-reader-tool-button:disabled,
+.tm-reader-zoom-fit:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.tm-reader-font-step {
+  width: auto;
+  min-width: 32px;
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tm-reader-prose {
+  max-width: 62ch;
+  font-family: var(--font-sans);
+  font-size: calc(17px * var(--reader-font-scale, 1));
+  line-height: 1.9;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.tm-reader-prose p { margin: 0 0 1.15em; }
+.tm-reader-prose h2,
+.tm-reader-prose h3,
+.tm-reader-prose h4 {
+  margin: 1.6em 0 0.55em;
+  font-family: var(--font-serif);
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+}
+.tm-reader-prose h2 { font-size: 1.35em; }
+.tm-reader-prose h3 { font-size: 1.15em; }
+.tm-reader-prose strong { font-weight: 650; }
+.tm-reader-prose blockquote {
+  margin: 1.2em 0;
+  padding-left: 1em;
+  border-left: 2px solid var(--border);
+  color: var(--muted-foreground);
+}
+.tm-reader-prose ul,
+.tm-reader-prose ol { margin: 0 0 1.15em; padding-left: 1.5em; }
+.tm-reader-prose li { margin: 0.25em 0; }
+.tm-reader-prose img { max-width: 100%; height: auto; border-radius: var(--radius-md); }
+.tm-reader-prose figure { margin: 1.4em 0; }
+/* A picture keeps the share of the text column it has in the book. A narrow
+   panel would shrink it below its printed size, so there it may use more. */
+.tm-reader-prose .tm-reader-figure-size {
+  width: max(
+    var(--tm-reader-figure-share),
+    min(100%, var(--tm-reader-figure-width))
+  );
+  margin-inline: auto;
+}
+.tm-reader-prose .tm-reader-figure-grid {
+  display: grid;
+  row-gap: 0.75em;
+  align-items: start;
+}
+.tm-reader-prose .tm-reader-figure-grid > figure { min-width: 0; margin: 0; }
+.tm-reader-prose .tm-reader-figure-grid img { width: 100%; }
+.tm-reader-prose figcaption {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0.6em auto 0;
+  color: var(--muted-foreground);
+  font-size: 0.88em;
+  line-height: 1.6;
+}
+.tm-reader-prose table { width: 100%; border-collapse: collapse; margin: 1.2em 0; font-size: 0.92em; }
+.tm-reader-prose th,
+.tm-reader-prose td { padding: 0.45em 0.6em; border-bottom: 1px solid var(--border); text-align: left; }
+@media (max-width: 640px) {
+  .tm-reader-prose { font-size: calc(16px * var(--reader-font-scale, 1)); line-height: 1.85; }
+}

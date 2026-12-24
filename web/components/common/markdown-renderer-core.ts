@@ -1,4 +1,8 @@
+// Modified by the Gradus project, 2026.
+
 import React from "react";
+
+import { MarkdownHeadingAnchor } from "@/lib/markdown-heading-anchor";
 
 export function extractMarkdownText(children: React.ReactNode): string {
   return React.Children.toArray(children)
@@ -17,11 +21,14 @@ export function extractMarkdownText(children: React.ReactNode): string {
 export function markdownHeadingId(
   children: React.ReactNode,
 ): string | undefined {
-  const text = extractMarkdownText(children)
-    .toLowerCase()
-    .replace(/[^\w\s-]/g, "")
-    .replace(/\s+/g, "-");
-  return text || undefined;
+  const raw = extractMarkdownText(children).trim();
+  // The reference section heading gets the id `references` (CJK is otherwise stripped), so
+  // numeric citation chips (`#references`) can scroll to it.
+  // Scheme documented on `MarkdownHeadingAnchor`: the reference heading keeps
+  // its fixed id, Latin and mixed headings keep the historical slug, and
+  // headings with no ASCII word characters are encoded losslessly so Chinese
+  // anchors stay distinct.
+  return MarkdownHeadingAnchor.forHeading(raw) || undefined;
 }
 
 export function hasRenderableMarkdownChildren(

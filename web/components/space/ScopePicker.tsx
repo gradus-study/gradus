@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { Check, ChevronDown, ChevronRight, FolderOpen } from "lucide-react";
 import { CalendarDays } from "lucide-react";
@@ -154,7 +155,7 @@ export default function ScopePicker({
                         : group.label}
                     </span>
                     {group.sublabel ? (
-                      <span className="block truncate text-[10.5px] text-[var(--muted-foreground)]/80">
+                      <span className="block truncate text-[10.5px] text-[var(--muted-foreground)]">
                         {group.sublabel}
                       </span>
                     ) : null}
@@ -175,7 +176,7 @@ export default function ScopePicker({
                       <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--muted-foreground)]">
                         {session.provisionalTitle || t("Untitled conversation")}
                       </span>
-                      <span className="shrink-0 text-[10.5px] text-[var(--muted-foreground)]/70">
+                      <span className="shrink-0 text-[10.5px] text-[var(--muted-foreground)]">
                         {formatRelativeTime(session.lastModified / 1000, lang)}
                       </span>
                     </li>

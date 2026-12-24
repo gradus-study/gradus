@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+// Modified by the Gradus project, 2026.
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -21,14 +22,46 @@ const question = (overrides: Partial<MasteryQuestion> = {}): MasteryQuestion => 
 });
 
 describe("MasteryQuestionCard", () => {
-  it("shows original evidence and assisted meaning without exposing a reference key", () => {
-    render(<MasteryQuestionCard question={question({ visual: { task: "identification", answerCues: "visible", keyStatus: "unverified", hintsUsed: 1, sources: [{ imageUrl: "/api/knowledge-bases/kb/visual-assets/known", url: "/api/knowledge-bases/kb/files/book.pdf#page=4", sourcePath: "book.pdf", page: 4 }] } })} grade={null} answered={false} submittedAnswer="" onSubmit={() => true} />);
-    expect(screen.getByRole("img", { name: "Original source evidence" })).toHaveAttribute("src", "/api/knowledge-bases/kb/visual-assets/known");
-    expect(screen.getByText("Guided visual practice — this does not demonstrate independent mastery.")).toBeInTheDocument();
-    expect(screen.getByText("The reference key is uncertain. This practice will remain ungraded.")).toBeInTheDocument();
-    fireEvent.error(screen.getByRole("img"));
-    expect(screen.getByRole("alert")).toHaveTextContent("The source image is unavailable");
+  it("marks an unsent choice, not a retry's earlier answer, for page reloads", async () => {
+    const user = userEvent.setup();
+    const choice = question({
+      questionType: "choice",
+      allowFreeText: false,
+      options: [{ label: "A", body: "one" }, { label: "B", body: "two" }],
+    });
+    const grade = { questionId: "q-free", isCorrect: false, result: "partial" as const, final: false, learnerAnswer: "A", correctLabel: "", correctBody: "", explanation: "" };
+    const card = (props: Partial<React.ComponentProps<typeof MasteryQuestionCard>>) => (
+      <MasteryQuestionCard question={choice} grade={null} answered={false} submittedAnswer="" onSubmit={() => true} {...props} />
+    );
+    const { container, rerender, unmount } = render(card({}));
+    const kept = () => container.querySelector("[data-keep-page]") !== null;
+    expect(kept()).toBe(false);
+    await user.click(screen.getByRole("button", { name: /two/ }));
+    expect(kept()).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Submit" }));
+    rerender(card({ grade: { ...grade, learnerAnswer: "B" } }));
+    expect(kept()).toBe(false);
+    rerender(card({ answered: true }));
+    expect(kept()).toBe(false);
+    unmount();
+
+    const retry = render(card({ grade }));
+    expect(retry.container.querySelector("[data-keep-page]")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /two/ }));
+    expect(retry.container.querySelector("[data-keep-page]")).not.toBeNull();
   });
+
+  it("marks an unsent answer to one part of a group for page reloads", async () => {
+    const user = userEvent.setup();
+    const parts = ["a", "b"].map((id) => question({ questionId: id, prompt: `Part ${id}` }));
+    const { container } = render(
+      <MasteryQuestionCard question={question({ questionType: "group", questions: parts })} grade={null} answered={false} submittedAnswer="" onSubmit={() => true} />,
+    );
+    expect(container.querySelector("[data-keep-page]")).toBeNull();
+    await user.type(screen.getByRole("textbox", { name: "Part b" }), "because");
+    expect(container.querySelectorAll("[data-keep-page]")).toHaveLength(1);
+  });
+
   it("keeps uncertain grades neutral and sends a source-review challenge", async () => {
     const user = userEvent.setup();
     const onChallenge = vi.fn(() => true);

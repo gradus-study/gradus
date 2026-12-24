@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -11,30 +12,37 @@ interface MermaidProps {
 
 let mermaidLoader: Promise<(typeof import("mermaid"))["default"]> | null = null;
 
-// Read a CSS custom property from :root. We re-derive these on every render
-// so the diagram colors track the active theme rather than freezing to the
-// first-render palette.
-function cssVar(name: string, fallback: string): string {
+// Read a CSS custom property from the palette scope. We re-derive these on
+// every render so the diagram colors track the active theme rather than
+// freezing to the first-render palette.
+function cssVar(scope: Element, name: string, fallback: string): string {
   if (typeof window === "undefined") return fallback;
-  const value = getComputedStyle(document.documentElement)
-    .getPropertyValue(name)
-    .trim();
+  const value = getComputedStyle(scope).getPropertyValue(name).trim();
   return value || fallback;
 }
 
-function themeVariablesFromCss() {
+/**
+ * Where the diagram's colours come from: the app's theme on <html>, unless an
+ * ancestor asks for another palette — the off-screen print stage asks for
+ * paper, because a dark diagram is unreadable on a white sheet.
+ */
+function paletteScope(node: Element | null): Element {
+  return node?.closest("[data-diagram-palette]") ?? document.documentElement;
+}
+
+function themeVariablesFromCss(scope: Element) {
   // Mermaid expects opaque colors; we pull from the theme's --foreground /
   // --card / --border / --primary tokens so diagrams blend with the chat
   // surface in every theme (light, dark, snow, glass).
   return {
-    primaryColor: cssVar("--card", "#ffffff"),
-    primaryTextColor: cssVar("--foreground", "#1f1d1b"),
-    primaryBorderColor: cssVar("--border", "#dbd4c8"),
-    lineColor: cssVar("--muted-foreground", "#6b655f"),
-    secondaryColor: cssVar("--muted", "#ece7dd"),
-    tertiaryColor: cssVar("--background", "#faf9f6"),
-    textColor: cssVar("--foreground", "#1f1d1b"),
-    mainBkg: cssVar("--card", "#ffffff"),
+    primaryColor: cssVar(scope, "--card", "#ffffff"),
+    primaryTextColor: cssVar(scope, "--foreground", "#1f1d1b"),
+    primaryBorderColor: cssVar(scope, "--border", "#dbd4c8"),
+    lineColor: cssVar(scope, "--muted-foreground", "#6b655f"),
+    secondaryColor: cssVar(scope, "--muted", "#ece7dd"),
+    tertiaryColor: cssVar(scope, "--background", "#faf9f6"),
+    textColor: cssVar(scope, "--foreground", "#1f1d1b"),
+    mainBkg: cssVar(scope, "--card", "#ffffff"),
   };
 }
 
@@ -48,7 +56,7 @@ async function loadMermaid() {
 // Re-applied on every render so theme changes pick up. mermaid.initialize()
 // is idempotent and cheap; the heavy work is the dynamic import which the
 // loader above only runs once.
-function applyMermaidTheme(mermaid: (typeof import("mermaid"))["default"]) {
+function applyMermaidTheme(mermaid: (typeof import("mermaid"))["default"], scope: Element) {
   mermaid.initialize({
     startOnLoad: false,
     theme: "base",
@@ -59,7 +67,7 @@ function applyMermaidTheme(mermaid: (typeof import("mermaid"))["default"]) {
       htmlLabels: false,
       curve: "basis",
     },
-    themeVariables: themeVariablesFromCss(),
+    themeVariables: themeVariablesFromCss(scope),
   });
 }
 
@@ -115,7 +123,7 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
 
       try {
         const mermaid = await loadMermaid();
-        applyMermaidTheme(mermaid);
+        applyMermaidTheme(mermaid, paletteScope(containerRef.current));
         cleanupMermaidOrphans(id);
         const { svg: renderedSvg } = await mermaid.render(id, chart.trim());
         if (!cancelled) {
@@ -141,6 +149,8 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
   if (error) {
     return (
       <div
+        ref={containerRef}
+        data-mermaid-state="error"
         className={`my-4 p-4 bg-red-50 border border-red-200 rounded-lg ${className}`}
       >
         <p className="text-red-600 text-sm font-medium mb-2">
@@ -162,6 +172,8 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
   if (!stable && !svg) {
     return (
       <div
+        ref={containerRef}
+        data-mermaid-state="loading"
         className={`my-4 rounded-xl border border-[var(--border)] bg-[var(--muted)]/50 px-4 py-3 text-sm text-[var(--muted-foreground)] ${className}`}
       >
         {t("Rendering diagram...")}
@@ -172,6 +184,7 @@ export const Mermaid: React.FC<MermaidProps> = ({ chart, className = "" }) => {
   return (
     <div
       ref={containerRef}
+      data-mermaid-state="ready"
       className={`my-6 flex justify-center overflow-x-auto ${className}`}
       dangerouslySetInnerHTML={{ __html: svg }}
     />

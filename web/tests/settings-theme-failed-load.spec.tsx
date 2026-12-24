@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import React, { useEffect } from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -7,6 +8,7 @@ import {
   useSettings,
 } from "@/features/settings/store/SettingsStore";
 import { THEME_STORAGE_KEY } from "@/lib/theme";
+import { SKIN_STORAGE_KEY } from "@/lib/theme-skins";
 
 const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
 
@@ -87,6 +89,9 @@ function uiPuts() {
 
 beforeEach(() => {
   localStorage.clear();
+  // These cases check the upstream palette classes; Clarity (the default skin)
+  // maps every palette onto light/dark only (tests/theme-follow-system.spec.tsx).
+  localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
   document.documentElement.className = "";
 });
 
@@ -100,7 +105,7 @@ it("shows a stored palette after settings fail to load, instead of the system pl
   expect(settings.theme).toBe("glass");
 });
 
-it("does not apply the placeholder system theme when a later UI change is saved", async () => {
+it("applies a theme the user picks even when settings failed to load", async () => {
   localStorage.setItem(THEME_STORAGE_KEY, "glass");
   installFetch(false, "system");
   await ready();
@@ -109,13 +114,10 @@ it("does not apply the placeholder system theme when a later UI change is saved"
     await settings.updateLanguage("zh");
     await settings.updateTheme("dark");
   });
-  await act(async () => {
-    await settings.applyCatalog();
-  });
 
-  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("glass");
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
   expect(document.documentElement.classList.contains("theme-snow")).toBe(false);
-  expect(document.documentElement.classList.contains("dark")).toBe(false);
+  expect(document.documentElement.classList.contains("dark")).toBe(true);
   const puts = uiPuts();
   expect(puts).toHaveLength(1);
   const body = JSON.parse(String((puts[0][1] as RequestInit).body));
@@ -130,63 +132,61 @@ it("does not persist system when nothing is stored and settings fail to load", a
   await act(async () => {
     await settings.updateLanguage("zh");
   });
-  await act(async () => {
-    await settings.applyCatalog();
-  });
 
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
   const body = JSON.parse(String((uiPuts()[0][1] as RequestInit).body));
   expect(body).not.toHaveProperty("theme");
 });
 
-it("still sends the server theme after settings load", async () => {
+it("keeps the local theme when the server has a different one", async () => {
   localStorage.setItem(THEME_STORAGE_KEY, "glass");
   installFetch(true, "dark");
   await ready();
 
-  expect(settings.theme).toBe("dark");
+  expect(settings.theme).toBe("glass");
   await act(async () => {
     await settings.updateLanguage("zh");
-  });
-  await act(async () => {
-    await settings.applyCatalog();
   });
 
   const body = JSON.parse(String((uiPuts()[0][1] as RequestInit).body));
-  expect(body.theme).toBe("dark");
+  expect(body).not.toHaveProperty("theme");
   expect(body.language).toBe("zh");
-  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("glass");
 });
 
-it("includes the confirmed theme in a failed-load draft after retry", async () => {
-  localStorage.setItem(THEME_STORAGE_KEY, "glass");
-  document.documentElement.classList.add("dark", "theme-glass");
-  installFetch(false, "system");
+it("seeds an empty browser from the account theme exactly once", async () => {
+  installFetch(true, "dark");
   await ready();
 
-  await act(async () => {
-    await settings.updateLanguage("zh");
-    await settings.updateTheme("dark");
-  });
+  expect(settings.theme).toBe("dark");
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
 
+  // A later load with a different account value must not win.
   installFetch(true, "snow");
   await act(async () => {
     await settings.reloadSettings();
   });
 
-  expect(settings.theme).toBe("snow");
-  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("glass");
-  expect(document.documentElement.classList.contains("theme-glass")).toBe(true);
+  expect(settings.theme).toBe("dark");
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+});
+
+it("choosing a theme never writes it to the settings API", async () => {
+  localStorage.setItem(THEME_STORAGE_KEY, "snow");
+  installFetch(true, "snow");
+  await ready();
 
   await act(async () => {
-    await settings.applyCatalog();
+    await settings.updateTheme("dark");
   });
 
-  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("snow");
-  expect(document.documentElement.classList.contains("theme-snow")).toBe(true);
-  expect(document.documentElement.classList.contains("dark")).toBe(false);
-  expect(document.documentElement.classList.contains("theme-glass")).toBe(false);
-  const body = JSON.parse(String((uiPuts()[0][1] as RequestInit).body));
-  expect(body.language).toBe("zh");
-  expect(body.theme).toBe("snow");
+  expect(settings.theme).toBe("dark");
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+
+  expect(uiPuts()).toHaveLength(0);
+  const bodies = mocks.fetch.mock.calls
+    .map(([, init]) => (init as RequestInit | undefined)?.body)
+    .filter((body): body is string => typeof body === "string")
+    .map((body) => JSON.parse(body) as Record<string, unknown>);
+  expect(bodies.some((body) => "theme" in body)).toBe(false);
 });

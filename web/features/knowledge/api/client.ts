@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { apiFetch, apiUrl as baseApiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
 import type { ImaKnowledgeBaseOption } from "@/lib/ima-connection";
@@ -9,7 +10,8 @@ function inKnowledgeLibrary(): boolean {
   );
 }
 
-function apiUrl(path: string): string {
+/** Knowledge-library URL for this page; adds the library scope on `/knowledge-bases`. */
+export function apiUrl(path: string): string {
   const url = baseApiUrl(path);
   return inKnowledgeLibrary() &&
     path.startsWith("/api/knowledge-bases") &&
@@ -79,41 +81,11 @@ export interface RagProviderSummary {
   setup_required?: boolean;
 }
 
-export interface PageIndexConfig {
-  api_key_set: boolean;
-  configured: boolean;
-}
-
 /** Account-level Tencent IMA credentials, shared by every `ima` KB. */
 export interface ImaAccountConfig {
   client_id: string;
   api_key_set: boolean;
   configured: boolean;
-}
-
-export interface LlamaIndexConfig {
-  version: number;
-  /** "hybrid" (BM25 + vector fusion) or "vector" only. */
-  retrieval_profile: "hybrid" | "vector";
-  /** Default number of chunks a query returns. */
-  top_k: number;
-  vector_top_k_multiplier: number;
-  bm25_top_k_multiplier: number;
-  /** Optional Hugging Face cross-encoder model; empty disables reranking. */
-  reranker_model: string;
-  /** First-stage candidates scored by the optional cross-encoder. */
-  rerank_top_k: number;
-  /** Vector index type used by the next full index build. */
-  vector_index_type: "flat" | "hnsw";
-  hnsw_m: number;
-  hnsw_ef_construction: number;
-  hnsw_ef_search: number;
-  /** Chunk geometry — applies to documents indexed after the change. */
-  chunk_size: number;
-  chunk_overlap: number;
-  /** Bounded multimodal LLM work during image-heavy indexing. */
-  image_description_concurrency: number;
-  image_description_timeout_seconds: number;
 }
 
 export interface GraphRagConfig {
@@ -224,6 +196,10 @@ export interface KnowledgeBaseFile {
   size?: number;
   modified?: number;
   mime_type?: string | null;
+  /** No text was found in it: it opens, but search leaves it out. */
+  textless?: boolean;
+  /** A running task still has to read it. */
+  processing?: boolean;
 }
 
 const IMAGE_UPLOAD_EXTENSIONS = [
@@ -318,6 +294,39 @@ export async function listKnowledgeBases(options?: {
   );
 }
 
+/** Admin-only 「对学生可见」 flag for a shared (admin) library; missing = visible. */
+export async function getKbStudentVisibility(kbName: string): Promise<boolean> {
+  const res = await apiFetch(
+    apiUrl(`/api/knowledge-bases/${encodeURIComponent(kbName)}/student-visibility`),
+    { cache: "no-store" },
+  );
+  if (!res.ok) {
+    throw new Error(await readErrorDetail(res, "Failed to read student visibility"));
+  }
+  const data = (await res.json()) as { visible_to_students?: boolean };
+  return data.visible_to_students !== false;
+}
+
+/** Persist the 「对学生可见」 flag; returns the stored value. Saves immediately. */
+export async function setKbStudentVisibility(
+  kbName: string,
+  visibleToStudents: boolean,
+): Promise<boolean> {
+  const res = await apiFetch(
+    apiUrl(`/api/knowledge-bases/${encodeURIComponent(kbName)}/student-visibility`),
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ visible_to_students: visibleToStudents }),
+    },
+  );
+  if (!res.ok) {
+    throw new Error(await readErrorDetail(res, "Failed to update student visibility"));
+  }
+  const data = (await res.json()) as { visible_to_students?: boolean };
+  return data.visible_to_students !== false;
+}
+
 export async function listRagProviders(options?: { force?: boolean }) {
   return withClientCache<RagProviderSummary[]>(
     `${KNOWLEDGE_CACHE_PREFIX}providers`,
@@ -370,48 +379,6 @@ export function invalidateKnowledgeCaches() {
   invalidateClientCache(KNOWLEDGE_CACHE_PREFIX);
 }
 
-const PAGEINDEX_CONFIG_PATH =
-  "/api/knowledge-bases/rag-pipelines/pageindex/config";
-
-export async function getPageIndexConfig(options?: {
-  force?: boolean;
-}): Promise<PageIndexConfig> {
-  return withClientCache<PageIndexConfig>(
-    `${KNOWLEDGE_CACHE_PREFIX}pageindex-config`,
-    async () => {
-      const response = await apiFetch(apiUrl(PAGEINDEX_CONFIG_PATH), {
-        cache: "no-store",
-      });
-      if (!response.ok) {
-        throw new Error(
-          await readErrorDetail(response, "Failed to read PageIndex config"),
-        );
-      }
-      return (await response.json()) as PageIndexConfig;
-    },
-    { force: options?.force, ttlMs: 15_000 },
-  );
-}
-
-export async function updatePageIndexConfig(payload: {
-  /** Omit to keep the stored key, "" to clear it, any value to replace it. */
-  api_key?: string;
-}): Promise<PageIndexConfig> {
-  const res = await apiFetch(apiUrl(PAGEINDEX_CONFIG_PATH), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, "Failed to update PageIndex config"),
-    );
-  }
-  // The provider list's `configured` flag depends on this; refresh it.
-  invalidateKnowledgeCaches();
-  return (await res.json()) as PageIndexConfig;
-}
-
 const IMA_CONFIG_PATH = "/api/knowledge-bases/rag-pipelines/ima/config";
 
 export async function getImaConfig(options?: {
@@ -452,46 +419,6 @@ export async function updateImaConfig(payload: {
   // The provider list's `configured` flag depends on this; refresh it.
   invalidateKnowledgeCaches();
   return (await res.json()) as ImaAccountConfig;
-}
-
-const LLAMAINDEX_CONFIG_PATH =
-  "/api/knowledge-bases/rag-pipelines/llamaindex/config";
-
-export async function getLlamaIndexConfig(options?: {
-  force?: boolean;
-}): Promise<LlamaIndexConfig> {
-  return withClientCache<LlamaIndexConfig>(
-    `${KNOWLEDGE_CACHE_PREFIX}llamaindex-config`,
-    async () => {
-      const response = await apiFetch(apiUrl(LLAMAINDEX_CONFIG_PATH), {
-        cache: "no-store",
-      });
-      if (!response.ok) {
-        throw new Error(
-          await readErrorDetail(response, "Failed to read LlamaIndex config"),
-        );
-      }
-      return (await response.json()) as LlamaIndexConfig;
-    },
-    { force: options?.force, ttlMs: 15_000 },
-  );
-}
-
-export async function updateLlamaIndexConfig(
-  payload: Partial<Omit<LlamaIndexConfig, "version">>,
-): Promise<LlamaIndexConfig> {
-  const res = await apiFetch(apiUrl(LLAMAINDEX_CONFIG_PATH), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, "Failed to update LlamaIndex config"),
-    );
-  }
-  invalidateKnowledgeCaches();
-  return (await res.json()) as LlamaIndexConfig;
 }
 
 async function getEngineConfig<T>(
@@ -742,6 +669,17 @@ export interface KnowledgeTaskResponse {
   task_id?: string;
   message?: string;
   noop?: boolean;
+  files?: string[];
+  ocr_queue?: Array<{ name?: string; upload_status?: string }>;
+  skipped_files?: SkippedUploadFile[];
+}
+
+export interface SkippedUploadFile {
+  filename: string;
+  book_id: string | null;
+  document_key: string | null;
+  title: string;
+  state: string;
 }
 
 export async function readErrorDetail(
@@ -772,7 +710,6 @@ export async function createKnowledgeBase(payload: {
   provider: string;
   files: File[];
   storageWorkspaceId?: string;
-  pageindexMode?: "flash" | "standard";
   searchMode?: string;
   embeddingModel?: EmbeddingModelSelection;
 }): Promise<KnowledgeTaskResponse> {
@@ -781,9 +718,6 @@ export async function createKnowledgeBase(payload: {
   form.append("rag_provider", payload.provider);
   if (payload.storageWorkspaceId !== undefined)
     form.append("storage_workspace_id", payload.storageWorkspaceId);
-  if (payload.pageindexMode) {
-    form.append("pageindex_mode", payload.pageindexMode);
-  }
   if (payload.searchMode) form.append("search_mode", payload.searchMode);
   if (payload.embeddingModel)
     form.append("embedding_model", JSON.stringify(payload.embeddingModel));
@@ -860,24 +794,6 @@ export async function searchKiwixArticles(kbRef: string, query: string): Promise
   return body.articles;
 }
 
-export async function importKiwixArticle(payload: {
-  kbRef: string;
-  articlePath: string;
-  title: string;
-}): Promise<{ workspace: { workspace_id: string } }> {
-  const res = await apiFetch(baseApiUrl("/api/reading/library/import-zim-article"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      kb_ref: payload.kbRef,
-      article_path: payload.articlePath,
-      title: payload.title,
-    }),
-  });
-  if (!res.ok) throw new Error(await readErrorDetail(res, "Could not open Kiwix article"));
-  return (await res.json()) as { workspace: { workspace_id: string } };
-}
-
 export async function connectObsidianVault(payload: {
   name: string;
   vaultPath: string;
@@ -903,15 +819,12 @@ export async function connectObsidianVault(payload: {
 export async function connectMarginNote4Library(payload: {
   name: string;
   description?: string;
-}): Promise<{ status: string; name: string; db_path?: string }> {
+}): Promise<{ status: string; name: string }> {
   const res = await apiFetch(
     apiUrl("/api/knowledge-bases/connect-marginnote4"),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      // `db_path` is deliberately not sent: leaving it blank keeps one rule for
-      // where the store lives (derived from the name), which is what lets the
-      // pairing endpoints, the Add-on's syncs and the capability binding agree.
       body: JSON.stringify({
         name: payload.name,
         description: payload.description ?? "",
@@ -924,11 +837,7 @@ export async function connectMarginNote4Library(payload: {
     );
   }
   invalidateKnowledgeCaches();
-  return (await res.json()) as {
-    status: string;
-    name: string;
-    db_path?: string;
-  };
+  return (await res.json()) as { status: string; name: string };
 }
 
 export interface LinkedFolderProbe {
@@ -1571,6 +1480,8 @@ export interface GitHubSyncResult {
   files_added: number;
   files_updated: number;
   files_removed: number;
+  /** Paths left alone because another account added them. */
+  files_kept?: string[];
   error: string | null;
 }
 
@@ -1654,245 +1565,3 @@ export async function syncGitHubSources(
   return (body.results ?? []) as GitHubSyncResult[];
 }
 
-// ── Web sources ──────────────────────────────────────────────────────
-
-export interface BilingualPairing {
-  pairing_id: string;
-  source_url: string;
-  target_url: string;
-  source_file: string;
-  target_file: string;
-  source_lang: string;
-  target_lang: string;
-  pairing_method: string;
-  updated_at?: number;
-}
-
-export interface WebSource {
-  id: string;
-  url: string;
-  max_depth: number;
-  max_pages: number;
-  enabled: boolean;
-  auto_sync_enabled: boolean;
-  sync_interval_hours: number;
-  page_count: number;
-  last_synced_at: string;
-  last_sync_status: string;
-  last_sync_error: string | null;
-  added_at: string;
-  bilingual_pairings?: BilingualPairing[];
-}
-
-export interface AddWebSourcePayload {
-  url: string;
-  max_depth?: number;
-  max_pages?: number;
-}
-
-export interface WebSyncSourceResult {
-  source_id: string;
-  url: string;
-  ok: boolean;
-  page_count: number;
-  pages_added: number;
-  pages_updated: number;
-  pages_removed: number;
-  pages_unchanged: number;
-  error: string | null;
-}
-
-export interface WebSyncResult {
-  ok: boolean;
-  message: string;
-  results: WebSyncSourceResult[];
-}
-
-export interface WebSourceSyncJob {
-  owner_id: string;
-  kb_name: string;
-  source_id: string;
-  state: string;
-  next_run_at: number;
-  last_run_at?: number | null;
-  attempt: number;
-  error?: string | null;
-  cancel_requested: boolean;
-}
-
-export interface WebSourceSchedulePayload {
-  auto_sync_enabled: boolean;
-  sync_interval_hours: number;
-}
-
-export async function listWebSources(
-  kbName: string,
-  options?: { signal?: AbortSignal },
-): Promise<WebSource[]> {
-  const res = await apiFetch(
-    apiUrl(`/api/knowledge-bases/${encodeURIComponent(kbName)}/web-sources`),
-    { signal: options?.signal },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, `Failed to list web sources (${res.status})`),
-    );
-  }
-  return (await res.json()) as WebSource[];
-}
-
-export async function listWebSourcePairings(
-  kbName: string,
-  sourceId: string,
-  options?: { signal?: AbortSignal },
-): Promise<BilingualPairing[]> {
-  const res = await apiFetch(
-    apiUrl(
-      `/api/knowledge-bases/${encodeURIComponent(kbName)}/web-source/${encodeURIComponent(sourceId)}/pairings`,
-    ),
-    { signal: options?.signal },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(
-        res,
-        `Failed to list web source pairings (${res.status})`,
-      ),
-    );
-  }
-  return (await res.json()) as BilingualPairing[];
-}
-
-export async function addWebSource(
-  kbName: string,
-  payload: AddWebSourcePayload,
-): Promise<WebSource> {
-  const res = await apiFetch(
-    apiUrl(`/api/knowledge-bases/${encodeURIComponent(kbName)}/web-source`),
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        url: payload.url,
-        max_depth: payload.max_depth ?? 3,
-        max_pages: payload.max_pages ?? 200,
-      }),
-    },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, `Failed to add web source (${res.status})`),
-    );
-  }
-  invalidateKnowledgeCaches();
-  return (await res.json()) as WebSource;
-}
-
-export async function removeWebSource(
-  kbName: string,
-  sourceId: string,
-): Promise<void> {
-  const res = await apiFetch(
-    apiUrl(
-      `/api/knowledge-bases/${encodeURIComponent(kbName)}/web-source/${encodeURIComponent(sourceId)}`,
-    ),
-    { method: "DELETE" },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, `Failed to remove web source (${res.status})`),
-    );
-  }
-  invalidateKnowledgeCaches();
-}
-
-export async function listWebSourceSyncJobs(
-  kbName: string,
-  options?: { signal?: AbortSignal },
-): Promise<WebSourceSyncJob[]> {
-  const res = await apiFetch(
-    apiUrl(
-      `/api/knowledge-bases/${encodeURIComponent(kbName)}/web-source-sync`,
-    ),
-    { signal: options?.signal },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, `Failed to list sync jobs (${res.status})`),
-    );
-  }
-  return (await res.json()) as WebSourceSyncJob[];
-}
-
-export async function updateWebSourceSchedule(
-  kbName: string,
-  sourceId: string,
-  payload: WebSourceSchedulePayload,
-): Promise<WebSource> {
-  const res = await apiFetch(
-    apiUrl(
-      `/api/knowledge-bases/${encodeURIComponent(kbName)}/web-source/${encodeURIComponent(sourceId)}/schedule`,
-    ),
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, `Failed to update sync schedule (${res.status})`),
-    );
-  }
-  invalidateKnowledgeCaches();
-  return (await res.json()) as WebSource;
-}
-
-export async function cancelWebSourceSync(
-  kbName: string,
-  sourceId: string,
-): Promise<void> {
-  const res = await apiFetch(
-    apiUrl(
-      `/api/knowledge-bases/${encodeURIComponent(kbName)}/web-source/${encodeURIComponent(sourceId)}/cancel`,
-    ),
-    { method: "POST" },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, `Failed to cancel sync (${res.status})`),
-    );
-  }
-}
-
-export async function retryWebSourceSync(
-  kbName: string,
-  sourceId: string,
-): Promise<void> {
-  const res = await apiFetch(
-    apiUrl(
-      `/api/knowledge-bases/${encodeURIComponent(kbName)}/web-source/${encodeURIComponent(sourceId)}/retry`,
-    ),
-    { method: "POST" },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, `Failed to retry sync (${res.status})`),
-    );
-  }
-}
-
-export async function syncWebSources(kbName: string): Promise<WebSyncResult> {
-  const res = await apiFetch(
-    apiUrl(`/api/knowledge-bases/${encodeURIComponent(kbName)}/sync-web`),
-    {
-      method: "POST",
-    },
-  );
-  if (!res.ok) {
-    throw new Error(
-      await readErrorDetail(res, `Web sync failed (${res.status})`),
-    );
-  }
-  return (await res.json()) as WebSyncResult;
-}

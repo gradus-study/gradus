@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { wsUrl } from "@/lib/api";
 
 export interface QuizJudgeImage {
@@ -33,10 +34,18 @@ export interface QuizJudgeHandlers {
   onError: (message: string) => void;
 }
 
+/** The server ends the connection at 16 MB (WS_MAX_SIZE); this leaves some room. */
+const MAX_MESSAGE_BYTES = 15 * 1024 * 1024;
+
 export function startQuizJudge(
   payload: QuizJudgeRequest,
   handlers: QuizJudgeHandlers,
 ): QuizJudgeHandle {
+  const request = JSON.stringify(payload);
+  if (new Blob([request]).size > MAX_MESSAGE_BYTES) {
+    handlers.onError("The photos are too large together. Press Retry, remove some and try again.");
+    return { close: () => undefined, cancel: () => undefined };
+  }
   const ws = new WebSocket(wsUrl("/ws/questions/judge"));
   let buffer = "";
   let finished = false;
@@ -73,7 +82,7 @@ export function startQuizJudge(
   ws.onopen = () => {
     armIdleTimer();
     try {
-      ws.send(JSON.stringify(payload));
+      ws.send(request);
     } catch (err) {
       finalize("error", err instanceof Error ? err.message : String(err));
     }

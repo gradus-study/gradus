@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useTaskBoard } from "@/lib/task-board-store";
@@ -42,13 +43,11 @@ const RING_RATIO = 0.58;
 function SettledMark({
   size,
   mark,
-  kind,
   taskColor,
 }: {
   taskColor?: string;
   size: number;
   mark: SessionMark;
-  kind: SessionKind;
 }) {
   const filled = Boolean(taskColor) || mark === "unread" || mark === "failed";
   const shape = `transition-[fill] duration-300 ease-out ${
@@ -73,29 +72,14 @@ function SettledMark({
             : "text-[var(--muted-foreground)] opacity-45 group-hover/session:opacity-75"
       }`}
     >
-      {kind === "reading" && !taskColor ? (
-        // A page: the ring stood on end with its corners let out. Same box,
-        // stroke and ink, so it reads as the same mark in another key.
-        <rect
-          x="1.9"
-          y="0.9"
-          width="8.2"
-          height="10.2"
-          rx="2.4"
-          stroke="currentColor"
-          strokeWidth="1.25"
-          className={shape}
-        />
-      ) : (
-        <circle
-          cx="6"
-          cy="6"
-          r="5.1"
-          stroke="currentColor"
-          strokeWidth="1.25"
-          className={shape}
-        />
-      )}
+      <circle
+        cx="6"
+        cy="6"
+        r="5.1"
+        stroke="currentColor"
+        strokeWidth="1.25"
+        className={shape}
+      />
     </svg>
   );
 }
@@ -141,29 +125,10 @@ export function deriveSessionMark(
   return "idle";
 }
 
-/**
- * Which surface a session belongs to, as far as the resting mark cares.
- *
- * Reading conversations sit in the same sidebar list as every other chat but
- * open beside their material, so they rest as a page rather than a ring. Only
- * the idle shape differs: running, unread and failed still say the same thing
- * in the same colour, because state is what the column is for.
- */
-export type SessionKind = "chat" | "reading";
-
-export function sessionKindOf(session: {
-  preferences?: { workspace_mode?: unknown } | null;
-}): SessionKind {
-  return session.preferences?.workspace_mode === "immersive_reading"
-    ? "reading"
-    : "chat";
-}
-
 interface SessionAvatarProps {
   sessionId: string;
   workspaceId?: string;
   mark?: SessionMark;
-  kind?: SessionKind;
   size?: number;
   className?: string;
 }
@@ -187,7 +152,6 @@ export function SessionAvatar({
   sessionId,
   workspaceId = activeWorkspaceId(),
   mark = "idle",
-  kind = "chat",
   size = 12,
   className = "",
 }: SessionAvatarProps) {
@@ -221,7 +185,7 @@ export function SessionAvatar({
           running ? "scale-[1.55] opacity-0" : "scale-100 opacity-100"
         }`}
       >
-        <SettledMark size={ring} mark={mark} kind={kind} taskColor={taskColor} />
+        <SettledMark size={ring} mark={mark} taskColor={taskColor} />
       </span>
     </span>
   );

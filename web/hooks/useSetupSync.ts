@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useRef } from "react";
 
@@ -10,34 +11,21 @@ import {
   writeStoredResponseLanguage,
   type AppLanguage,
 } from "@/context/app-shell-storage";
-import { setTheme, type ThemePreference } from "@/lib/theme";
 import { collectAppliedSettingIds } from "@/lib/setup-signals";
 import type { StreamEvent } from "@/features/chat/model/protocol";
-
-const THEMES: readonly ThemePreference[] = [
-  "system",
-  "light",
-  "dark",
-  "glass",
-  "snow",
-];
-
-function asTheme(value: unknown): ThemePreference | null {
-  return typeof value === "string" &&
-    (THEMES as readonly string[]).includes(value)
-    ? (value as ThemePreference)
-    : null;
-}
 
 /**
  * Re-read UI preferences after the assistant changes them from within chat.
  *
- * The browser is the source of truth for language and theme: the app shell
- * reads them from localStorage and only consults the server when localStorage
- * holds nothing at all (see `AppShellContext`). That is right for a person
- * switching languages in one tab, but it means a change the assistant makes
- * on the server is invisible here — the user is told "done" while the
- * interface stays exactly as it was, which reads as a broken promise.
+ * The browser is the source of truth for language: the app shell reads it from
+ * localStorage and only consults the server when localStorage holds nothing at
+ * all (see `AppShellContext`). That is right for a person switching languages
+ * in one tab, but it means a change the assistant makes on the server is
+ * invisible here — the user is told "done" while the interface stays exactly
+ * as it was, which reads as a broken promise.
+ *
+ * Theme is deliberately not refreshed: it is browser-local, so a
+ * server-side write to the account field must never override this browser.
  *
  * So the backend's `apply_setting` tags its result with `setup_applied`, and
  * this hook treats that tag as "your cached copy is stale": it re-reads the
@@ -79,7 +67,6 @@ export function useSetupSync(
         const payload = (await res.json()) as {
           language?: unknown;
           response_language?: unknown;
-          theme?: unknown;
         };
         if (!mountedRef.current || requestRevision !== requestRevisionRef.current) return;
         if (isAppLanguage(payload.language)) {
@@ -93,8 +80,6 @@ export function useSetupSync(
             ),
           );
         }
-        const theme = asTheme(payload.theme);
-        if (theme) setTheme(theme);
       } catch {
         // A preference that failed to refresh is a cosmetic miss: the value is
         // stored server-side and the next load picks it up.

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 'use client'
 
 import { useState } from 'react'
@@ -7,12 +8,9 @@ import { apiFetch } from '@/lib/api'
 import { formatBytes } from '@/lib/doc-attachments'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 
-interface RenderStorage {
+interface GeneratedStorage {
   file_path: string
   file_bytes: number
-  cache_path?: string
-  cache_bytes?: number
-  cache_files?: number
   fingerprint: string
   can_reveal: boolean
 }
@@ -24,12 +22,11 @@ async function request(path: string, init?: RequestInit) {
   return body
 }
 
-export function OutputFileActions({ url, kind }: { url: string; kind: 'render' | 'generated' }) {
-  const render = kind === 'render'
+export function OutputFileActions({ url }: { url: string; kind: 'generated' }) {
   const [removed, setRemoved] = useState(false)
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
-  const [storage, setStorage] = useState<RenderStorage | null>(null)
+  const [storage, setStorage] = useState<GeneratedStorage | null>(null)
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState('')
@@ -45,11 +42,11 @@ export function OutputFileActions({ url, kind }: { url: string; kind: 'render' |
     /^\/files\/workspace-items\/ws_[0-9a-f]{32}\/wsi_[0-9a-f]{32}$/.test(path)
   if (!supported) return null
 
-  async function load(): Promise<RenderStorage | null> {
+  async function load(): Promise<GeneratedStorage | null> {
     setBusy(true)
     setError('')
     try {
-      const result = await request(endpoint(render ? 'render-storage' : 'file-storage'))
+      const result = await request(endpoint('file-storage'))
       setStorage(result)
       return result
     } catch (cause) {
@@ -65,20 +62,15 @@ export function OutputFileActions({ url, kind }: { url: string; kind: 'render' |
     setBusy(true)
     setError('')
     try {
-      const result = await request(endpoint(render ? 'clean-render-cache' : 'remove-generated-output'), {
+      await request(endpoint('remove-generated-output'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fingerprint: storage.fingerprint }),
       })
-      if (render) {
-        setStorage({ ...storage, ...result })
-        setMessage(t('Freed {{size}}. Final output is kept.', { size: formatBytes(result.freed_bytes) }))
-      } else {
-        setRemoved(true)
-        setMessage(t('Workspace file removed. The chat attachment is still available.'))
-      }
+      setRemoved(true)
+      setMessage(t('Workspace file removed. The chat attachment is still available.'))
     } catch (cause) {
-      setError(cause instanceof Error ? t(cause.message) : t('Unable to clean render files.'))
+      setError(cause instanceof Error ? t(cause.message) : t('Unable to remove generated file.'))
     } finally {
       setConfirm(false)
       setBusy(false)
@@ -146,7 +138,7 @@ export function OutputFileActions({ url, kind }: { url: string; kind: 'render' |
                       setBusy(true)
                       setError('')
                       try {
-                        await request(endpoint(render ? 'reveal' : 'reveal-generated-output'), { method: 'POST' })
+                        await request(endpoint('reveal-generated-output'), { method: 'POST' })
                       } catch {
                         setError(t('Unable to reveal this file.'))
                       } finally {
@@ -158,33 +150,22 @@ export function OutputFileActions({ url, kind }: { url: string; kind: 'render' |
                   </button>
                 ) : null}
               </div>
-              {render && <p>
-                {t('Render files: {{count}} files · {{size}}', {
-                  count: storage.cache_files ?? 0,
-                  size: formatBytes(storage.cache_bytes ?? 0),
-                })}
-              </p>}
               <p className="text-[var(--muted-foreground)]">
-                {render
-                  ? t('Cleanup keeps the final output, source code, and chat playback.')
-                  : t('Removing the workspace copy keeps the chat attachment available.')}
+                {t('Removing the workspace copy keeps the chat attachment available.')}
               </p>
-              {!removed && <button
-                type="button"
-                disabled={busy || (render && !storage.cache_files)}
-                className={buttonClass}
-                onClick={async () => {
-                  setMessage('')
-                  if (!render) {
+              {!removed && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  className={buttonClass}
+                  onClick={async () => {
+                    setMessage('')
                     setConfirm(true)
-                    return
-                  }
-                  const preview = await load()
-                  if (preview && (preview.cache_files ?? 0) > 0) setConfirm(true)
-                }}
-              >
-                {render ? t('Clean render files') : t('Remove workspace file')}
-              </button>}
+                  }}
+                >
+                  {t('Remove workspace file')}
+                </button>
+              )}
             </>
           ) : !busy ? (
             <button type="button" className={buttonClass} onClick={() => void load()}>
@@ -195,20 +176,18 @@ export function OutputFileActions({ url, kind }: { url: string; kind: 'render' |
       ) : null}
       <ConfirmDialog
         open={confirm}
-        title={render ? t('Clean render files?') : t('Remove generated file?')}
-        confirmLabel={render ? t('Clean render files') : t('Remove workspace file')}
+        title={t('Remove generated file?')}
+        confirmLabel={t('Remove workspace file')}
         tone="danger"
         busy={busy}
         onCancel={() => setConfirm(false)}
         onConfirm={() => void clean()}
       >
-        {render ? <>
-          <p>{t('Remove {{count}} render files and free {{size}}?', {
-            count: storage?.cache_files ?? 0,
-            size: formatBytes(storage?.cache_bytes ?? 0),
-          })}</p>
-          <p className="mt-2">{t('Cleanup keeps the final output, source code, and chat playback.')}</p>
-        </> : <p>{t('Remove the original generated file from the workspace? The chat attachment stays available.')}</p>}
+        <p>
+          {t(
+            'Remove the original generated file from the workspace? The chat attachment stays available.'
+          )}
+        </p>
       </ConfirmDialog>
     </div>
   )

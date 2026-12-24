@@ -1,14 +1,7 @@
+// Modified by the Gradus project, 2026.
 import { expect, it } from "vitest";
 
 import { ensureLanguage, initI18n } from "@/i18n/init";
-
-it("uses French copy now that the catalog is complete", async () => {
-  const i18n = initI18n("fr");
-  await ensureLanguage("fr");
-  await i18n.changeLanguage("fr");
-
-  expect(i18n.t("common.save")).toBe("Enregistrer");
-});
 
 it("uses English copy for a key missing from a partial locale", async () => {
   const i18n = initI18n("en");
@@ -27,10 +20,10 @@ it("uses English copy for a key missing from a partial locale", async () => {
   i18n.removeResourceBundle("partial", "app");
 });
 
-it("uses Ukrainian copy when a translation exists", async () => {
-  const i18n = initI18n("uk");
-  await ensureLanguage("uk");
-  await i18n.changeLanguage("uk");
+it("uses Japanese copy when a translation exists", async () => {
+  const i18n = initI18n("ja");
+  await ensureLanguage("ja");
+  await i18n.changeLanguage("ja");
 
-  expect(i18n.t("common.save")).toBe("зберегти");
+  expect(i18n.t("common.save")).toBe("保存");
 });

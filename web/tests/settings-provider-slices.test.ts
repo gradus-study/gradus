@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -11,15 +12,13 @@ test("settings layout installs independently memoized provider slices", () => {
   for (const provider of [
     "UiSettingsProvider",
     "ModelCatalogProvider",
-    "SettingsDraftProvider",
   ]) {
     assert.match(layout, new RegExp(`<${provider}>`));
   }
 
   const ui = read("features/settings/store/UiSettingsProvider.tsx");
   const catalog = read("features/settings/store/ModelCatalogProvider.tsx");
-  const draft = read("features/settings/store/SettingsDraftProvider.tsx");
-  for (const source of [ui, catalog, draft]) {
+  for (const source of [ui, catalog]) {
     assert.match(source, /useMemo/);
     assert.doesNotMatch(source, /\}, \[source\]\)/);
   }
@@ -36,6 +35,9 @@ test("appearance consumes only the UI preference slice", () => {
 test("settings mounts one feature section on demand, never route modules", () => {
   const page = read("components/settings/SettingsPageContent.tsx");
   assert.match(page, /dynamic\(/);
-  assert.match(page, /<Component key=\{key\}/);
+  assert.match(page, /<TabPage key=\{route\.tab\}/);
   assert.doesNotMatch(page, /CategoryScroll/);
+  const registry = read("components/settings/upstream-pages.tsx");
+  assert.match(registry, /dynamic\(/);
+  assert.match(registry, /<Component key=\{pageKey\}/);
 });

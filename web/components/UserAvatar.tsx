@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { createElement, useState } from "react";
 import {
@@ -72,6 +73,8 @@ const ADMIN_RING_COLOR = "#e0a83c";
 
 interface UserAvatarProps {
   username: string;
+  /** The name to show in hints/labels; falls back to the username. */
+  displayName?: string | null;
   /** Needed to resolve "img:" markers to an image URL. */
   userId?: string;
   /** Avatar marker; empty/undefined renders the deterministic fallback. */
@@ -86,6 +89,7 @@ interface UserAvatarProps {
 
 export function UserAvatar({
   username,
+  displayName,
   userId,
   avatar = "",
   role,
@@ -107,6 +111,9 @@ export function UserAvatar({
 
   const isAdmin = role === "admin";
   const showBadge = isAdmin && size >= 40;
+  // The display name labels the avatar; the fallback glyph stays derived
+  // from the username so setting a display name never reshuffles it.
+  const label = displayName?.trim() || username;
   const descriptor = parseAvatarMarker(avatar);
   const isImage =
     descriptor.kind === "image" && Boolean(userId) && !imageBroken;
@@ -140,8 +147,8 @@ export function UserAvatar({
     <span
       className={`relative inline-flex shrink-0 ${className ?? ""}`}
       style={{ width: size, height: size }}
-      title={suppressTitle ? undefined : isAdmin ? `${username} — ${adminLabel}` : username}
-      aria-label={isAdmin ? `${username} (${adminLabel})` : username}
+      title={suppressTitle ? undefined : isAdmin ? `${label} — ${adminLabel}` : label}
+      aria-label={isAdmin ? `${label} (${adminLabel})` : label}
     >
       {isImage ? (
         /* Dynamic backend URL with cookie auth; next/image cannot optimize it. */

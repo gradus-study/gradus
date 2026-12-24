@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
@@ -13,12 +14,11 @@ import { modelTestFingerprint } from '@/lib/model-settings'
 import { inputClass, subPanelClass } from './shared'
 import { registryButton, registryPrimary } from './RegistryControls'
 
-type Service = 'search' | 'stt' | 'imagegen' | 'videogen'
+type Service = 'search' | 'stt'
 type Result = {
-  kind: 'search' | 'transcript' | 'image' | 'video'
+  kind: 'search' | 'transcript'
   text?: string
   results?: { title: string; url: string; snippet: string }[]
-  url?: string
 }
 type Props = { service: Service; profile: CatalogProfile; model?: CatalogModel | null }
 const audioTypes: Record<string, string> = {
@@ -40,10 +40,10 @@ function safeLink(value: string) {
 
 /** Replacing the edited connection/model aborts its request and releases media. */
 export function ServicePreviewPanel(props: Props) {
-  const { draft } = useSettings()
+  const { catalog } = useSettings()
   return (
     <Preview
-      key={modelTestFingerprint(draft, props.service, props.profile.id, props.model?.id)}
+      key={modelTestFingerprint(catalog, props.service, props.profile.id, props.model?.id)}
       {...props}
     />
   )
@@ -51,7 +51,7 @@ export function ServicePreviewPanel(props: Props) {
 
 function Preview({ service, profile, model }: Props) {
   const { t } = useTranslation()
-  const { draft } = useSettings()
+  const { catalog } = useSettings()
   const [text, setText] = useState('')
   const [file, setFile] = useState<File | null>(null)
   const [audioUrl, setAudioUrl] = useState('')
@@ -59,12 +59,10 @@ function Preview({ service, profile, model }: Props) {
   const [state, setState] = useState('idle')
   const [phase, setPhase] = useState('requesting')
   const request = useRef<AbortController | null>(null)
-  const mediaUrl = useRef('')
   const running = state === 'running'
   useEffect(
     () => () => {
       request.current?.abort()
-      if (mediaUrl.current) URL.revokeObjectURL(mediaUrl.current)
     },
     []
   )
@@ -80,8 +78,6 @@ function Preview({ service, profile, model }: Props) {
   function clearResult() {
     setResult(null)
     setState('idle')
-    if (mediaUrl.current) URL.revokeObjectURL(mediaUrl.current)
-    mediaUrl.current = ''
   }
   async function run() {
     clearResult()
@@ -94,7 +90,7 @@ function Preview({ service, profile, model }: Props) {
         controller.abort()
         setState('timeout')
       },
-      service === 'videogen' ? 610000 : 130000
+      130000
     )
     try {
       let audio = ''
@@ -114,7 +110,7 @@ function Preview({ service, profile, model }: Props) {
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          catalog: draft,
+          catalog,
           profile_id: profile.id,
           model_id: model?.id,
           text: text.trim(),
@@ -147,14 +143,6 @@ function Preview({ service, profile, model }: Props) {
             }
             if (event.type === 'result') {
               const next: Result = { kind: event.kind, text: event.text, results: event.results }
-              if (event.kind === 'image' || event.kind === 'video') {
-                const raw = atob(event.data)
-                const bytes = Uint8Array.from(raw, char => char.charCodeAt(0))
-                mediaUrl.current = URL.createObjectURL(
-                  new Blob([bytes], { type: event.content_type })
-                )
-                next.url = mediaUrl.current
-              }
               setResult(next)
               setState('success')
               completed = true
@@ -290,11 +278,6 @@ function Preview({ service, profile, model }: Props) {
           {t(`settings.servicePreview.status.${message}`)}
         </p>
       )}
-      {(running || state === 'cancelled' || state === 'timeout') && service === 'videogen' && (
-        <p className="text-xs text-[var(--muted-foreground)]">
-          {t('settings.servicePreview.remoteTask')}
-        </p>
-      )}
       {result && !empty && (
         <div className="space-y-3 rounded-lg bg-[var(--background)] p-3">
           {result.text && (
@@ -319,33 +302,6 @@ function Preview({ service, profile, model }: Props) {
               </p>
             </div>
           ))}
-          {/* Provider-generated images are temporary blob URLs, never optimized. */}
-          {result.kind === 'image' && result.url && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={result.url}
-              alt={text}
-              className="max-h-96 w-full rounded-lg object-contain"
-            />
-          )}
-          {result.kind === 'video' && result.url && (
-            <video
-              controls
-              preload="metadata"
-              src={result.url}
-              aria-label={text}
-              className="max-h-96 w-full rounded-lg"
-            />
-          )}
-          {result.url && (
-            <a
-              href={result.url}
-              download={result.kind === 'image' ? 'deeptutor-preview' : 'deeptutor-preview-video'}
-              className="inline-block text-xs underline underline-offset-4"
-            >
-              {t('Download')}
-            </a>
-          )}
         </div>
       )}
     </section>

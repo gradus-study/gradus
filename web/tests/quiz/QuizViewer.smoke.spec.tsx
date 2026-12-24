@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { StrictMode } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -5,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import QuizViewer from "@/components/quiz/QuizViewer";
+import { UnreadablePhotoError } from "@/lib/photo-upload";
 import type { QuizQuestion } from "@/lib/quiz-types";
 import type { QuizJudgeHandlers } from "@/lib/quiz-judge";
 
@@ -21,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   startQuizJudge: vi.fn(),
   readFileAsBase64: vi.fn(),
   openFollowupTab: vi.fn(),
+  preparePhoto: vi.fn(),
   judgeHandle: { close: vi.fn(), cancel: vi.fn() },
   judgeHandlers: null as QuizJudgeHandlers | null,
 }));
@@ -41,6 +44,11 @@ vi.mock("@/lib/session-api", () => ({
 vi.mock("@/lib/quiz-judge", () => ({
   startQuizJudge: mocks.startQuizJudge,
   readFileAsBase64: mocks.readFileAsBase64,
+}));
+
+vi.mock("@/lib/photo-upload", async (original) => ({
+  ...(await original<typeof import("@/lib/photo-upload")>()),
+  preparePhoto: mocks.preparePhoto,
 }));
 
 vi.mock("@/context/QuizFollowupContext", () => ({
@@ -138,6 +146,7 @@ describe("QuizViewer smoke", () => {
     expect(screen.getByRole("button", { name: /Paris/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Madrid/ })).toBeInTheDocument();
     expect(screen.getByText("0/2")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^(Unmark|Mark) question$/ })).toBeNull();
     // First question: no previous page, and nothing selected yet.
     expect(screen.getByRole("button", { name: "Previous" })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Check Answer/ })).toBeDisabled();
@@ -347,6 +356,44 @@ describe("QuizViewer smoke", () => {
     expect(
       screen.queryByText("Plants convert light into chemical energy."),
     ).toBeNull();
+  });
+
+  it("sends the shrunk photos, names one it cannot open and says when all are too large", async () => {
+    URL.createObjectURL = () => "blob:photo";
+    const user = userEvent.setup({ applyAccept: false });
+    const { container } = renderViewer([shortAnswerQuestion]);
+    let finish = () => {};
+    mocks.preparePhoto.mockImplementation(async (file: File) => {
+      if (file.name === "b.heic") throw new UnreadablePhotoError(file.name);
+      await new Promise<void>((resolve) => (finish = resolve));
+      return new File(["small"], "a.jpg", { type: "image/jpeg" });
+    });
+    mocks.readFileAsBase64.mockImplementation(async (file: File) => ({
+      base64: await file.text(),
+      mime: file.type,
+      name: file.name,
+    }));
+    await user.upload(container.querySelector<HTMLInputElement>("input[type=file]")!, [
+      new File(["a huge photo"], "a.heic"),
+      new File(["odd"], "b.heic", { type: "image/heic" }),
+    ]);
+    // Text typed meanwhile stays, and the answer waits for its photos.
+    await user.type(screen.getByPlaceholderText("Type your answer..."), "see photo");
+    expect(screen.getByRole("button", { name: /Check Answer/ })).toBeDisabled();
+    await act(async () => finish());
+    expect(await screen.findByRole("alert")).toHaveTextContent("cannot open b.heic");
+    expect(mocks.preparePhoto).toHaveBeenCalledWith(expect.any(File), 1024 * 1024);
+
+    await user.click(screen.getByRole("button", { name: /Check Answer/ }));
+    await user.click(screen.getByRole("button", { name: /AI Judge/ }));
+    const [payload] = mocks.startQuizJudge.mock.lastCall!;
+    expect(payload.user_answer).toBe("see photo");
+    expect(payload.user_answer_images).toEqual([
+      { base64: "small", url: null, filename: "a.jpg", mime_type: "image/jpeg" },
+    ]);
+    const tooLarge = "The photos are too large together. Press Retry, remove some and try again.";
+    act(() => mocks.judgeHandlers!.onError(tooLarge));
+    expect(screen.getByText(tooLarge)).toBeInTheDocument();
   });
 
   it("closes in-flight judge handles on unmount", async () => {

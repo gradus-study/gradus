@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
@@ -7,6 +8,7 @@ import { useTranslation } from 'react-i18next'
 import { Check, ChevronDown, PenLine, Plus, Search, type LucideIcon } from 'lucide-react'
 import { useMenuPopover } from '@/shared/ui/useMenuPopover'
 import { formatRelativeTime } from '@/lib/relative-time'
+import { navigateTask } from '@/lib/workspace-scope'
 import type { PageEntry, PageSection } from '@/components/sidebar/page-sections'
 
 /**
@@ -173,7 +175,7 @@ export function InstanceCrumb({
   const choose = useCallback(
     (item: CrumbItem) => {
       setOpen(false)
-      if (item.href) router.push(item.href)
+      if (item.href) navigateTask(item.href, router.push)
       else onSelect?.(item)
     },
     [onSelect, router]

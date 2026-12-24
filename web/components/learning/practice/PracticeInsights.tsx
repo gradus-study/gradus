@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
@@ -21,7 +22,6 @@ const SOURCES: Record<string, string> = {
   mastery_path: "Mastery Path",
   book: "Book",
   deep_question: "Deep Question",
-  immersive_reading: "Immersive Reading",
   partner_chat: "Partner Chat",
   import: "Imported",
 };
@@ -341,7 +341,7 @@ function DailyChart({
         tabIndex={0}
         role="group"
         aria-label={t("Daily chart. Use left and right arrows to inspect dates.")}
-        className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        className="rounded-lg outline-hidden focus-visible:ring-2 focus-visible:ring-primary/40"
         onKeyDown={event => {
           if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
             event.preventDefault();

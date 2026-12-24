@@ -1,28 +1,10 @@
-import type { NotebookRecordItem } from './notebook-api'
+// Modified by the Gradus project, 2026.
+import { isMasteryCapability } from './mastery-capability'
 
 export interface FavoriteSnapshot {
   type: string
   summary: string
   metadata: Record<string, unknown>
-}
-/**
- * What a note keeps of a favorite besides its text. The collection name and
- * the save time travel with the snapshot, so the card on the page can say
- * where the excerpt came from even after the original moves or is deleted.
- */
-export function favoriteSnapshot(
-  record: NotebookRecordItem,
-  collection?: { name: string }
-): FavoriteSnapshot {
-  return {
-    type: record.type,
-    summary: record.summary || '',
-    metadata: {
-      ...(record.metadata || {}),
-      ...(collection?.name ? { favorite_collection: collection.name } : {}),
-      ...(record.created_at ? { favorite_saved_at: record.created_at } : {}),
-    },
-  }
 }
 export const FAVORITE_LABELS: Record<string, string> = {
   chat: 'Chat',
@@ -30,22 +12,22 @@ export const FAVORITE_LABELS: Record<string, string> = {
   research: 'Research',
   solve: 'Solution',
   question: 'Question',
-  reading: 'Reading',
-  video_learning: 'Video Learning',
   co_writer: 'Learning notebook',
   guided_learning: 'Guided Learning',
 }
 export function favoriteKind(type: string, metadata: Record<string, unknown> = {}): string {
+  // Historical generated favorites use either the type or capability field.
+  if (type === 'deep_question') return 'question'
   if (type !== 'chat') return type
   const source = String(metadata.capability || metadata.source || '')
+  if (isMasteryCapability(source)) return 'guided_learning'
   return (
     (
       {
-        immersive_reading: 'reading',
         deep_research: 'research',
-        deep_question: 'question',
+        // Historical favorites retain their Solution label and icon.
         deep_solve: 'solve',
-        mastery_path: 'guided_learning',
+        deep_question: 'question',
       } as Record<string, string>
     )[source] || type
   )

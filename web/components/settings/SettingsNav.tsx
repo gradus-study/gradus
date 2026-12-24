@@ -1,127 +1,165 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
-import { useState } from 'react'
-import Link from 'next/link'
-import { usePathname } from 'next/navigation'
-import { Search, X } from 'lucide-react'
+import { useRef } from 'react'
+import { usePathname, useRouter } from 'next/navigation'
+import {
+  Archive,
+  Database,
+  Info,
+  Palette,
+  Plug,
+  Settings2,
+  type LucideIcon,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import Tooltip from '@/shared/ui/Tooltip'
+import { useDevice } from '@/hooks/useDevice'
 import { useSettingsAccess } from '@/features/settings/navigation/SettingsAccessProvider'
-import { settingsAnchorHref, type Lang } from '@/features/settings/navigation/settings-nav'
 import {
-  SETTINGS_PAGE_GROUPS,
-  settingsPageFamily,
-  settingsPageIcon,
-  settingsPageLabel,
-  visibleSettingsPages,
-} from '@/features/settings/navigation/settings-pages'
+  SETTINGS_PANEL_ID,
+  SHARED_SETTINGS_TABS,
+  resolveSettingsRoute,
+  settingsTabId,
+  type SettingsTabKey,
+} from '@/features/settings/navigation/settings-tabs'
+import { useLibraryStorage } from '@/features/settings/sections/library-availability'
 
-export default function SettingsNav({ onNavigate }: { onNavigate?: () => void }) {
-  const { t, i18n } = useTranslation()
-  const zh = i18n.language?.toLowerCase().startsWith('zh')
-  const tr = (label: Lang) => (zh ? label.zh : t(label.en))
+const TAB_META: Record<SettingsTabKey, { label: string; icon: LucideIcon }> = {
+  general: { label: 'Settings tab general', icon: Settings2 },
+  appearance: { label: 'Appearance', icon: Palette },
+  kb: { label: 'Settings tab library', icon: Database },
+  archive: { label: 'Settings tab archive', icon: Archive },
+  ext: { label: 'Settings tab extensions', icon: Plug },
+  about: { label: 'Settings tab about', icon: Info },
+}
+
+interface RailEntry {
+  key: string
+  label: string
+  icon: LucideIcon
+  href: string
+}
+
+export default function SettingsNav({
+  onNavigate,
+  list = false,
+}: {
+  onNavigate?: () => void;
+  /** Mobile first-level list: full-width rows with >=44px touch targets. */
+  list?: boolean;
+}) {
+  const { t } = useTranslation()
   const pathname = usePathname()
+  const router = useRouter()
   const access = useSettingsAccess()
-  const pages = visibleSettingsPages(access)
-  const [query, setQuery] = useState('')
-  const needle = query.trim().toLocaleLowerCase()
-  const currentKey = pathname.split('/')[2] || 'general'
-  const currentFamily = settingsPageFamily(currentKey)
-  const matches = pages.filter(page =>
-    [
-      page.label.en,
-      page.label.zh,
-      page.blurb.en,
-      page.blurb.zh,
-      tr(page.label),
-      tr(page.blurb),
-      tr(settingsPageLabel(page.key, page.label)),
-      page.key,
-      page.key === 'connections' ? 'API Key token base url 密钥 凭据 地址 供应商' : '',
-      ...Object.values(settingsPageLabel(page.key, page.label)),
-    ]
-      .join(' ')
-      .toLocaleLowerCase()
-      .includes(needle)
+  const { isDesktop } = useDevice()
+  const library = useLibraryStorage(access)
+  const refs = useRef<Record<string, HTMLAnchorElement | null>>({})
+  const section = pathname.split('/')[2] || 'general'
+  const active = resolveSettingsRoute(section, access).tab
+
+  // The same seven tabs for every role; the Library tab hides when the role
+  // has no rows. About always closes the rail.
+  const entries: RailEntry[] = SHARED_SETTINGS_TABS.filter(
+    key => key !== 'kb' || library.available,
   )
-  const groups = needle
-    ? [{ label: { en: 'Search results', zh: '搜索结果' }, pages: matches }]
-    : SETTINGS_PAGE_GROUPS.map(group => ({
-        ...group,
-        pages: group.keys.flatMap(key => {
-          // If the family representative is restricted, use its first visible member.
-          const page = settingsPageFamily(key)
-            .map(member => pages.find(item => item.key === member))
-            .find(Boolean)
-          return page ? [page] : []
-        }),
-      }))
+    .map((key): RailEntry => ({
+      key,
+      label: t(TAB_META[key].label),
+      icon: TAB_META[key].icon,
+      href: `/settings/${key}`,
+    }))
+    .concat({
+      key: 'about',
+      label: t(TAB_META.about.label),
+      icon: TAB_META.about.icon,
+      href: '/settings/about',
+    })
+
+  const select = (entry: RailEntry) => {
+    onNavigate?.()
+    router.push(entry.href)
+  }
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLAnchorElement>) => {
+    const index = entries.findIndex(entry => entry.key === active)
+    let next: number | null = null
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+      next = (index + 1) % entries.length
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+      next = (index - 1 + entries.length) % entries.length
+    } else if (event.key === 'Home') {
+      next = 0
+    } else if (event.key === 'End') {
+      next = entries.length - 1
+    }
+    if (next === null) return
+    event.preventDefault()
+    const entry = entries[next]
+    refs.current[entry.key]?.focus()
+    select(entry)
+  }
+
+  const renderEntry = (entry: RailEntry) => {
+    const Icon = entry.icon
+    const selected = entry.key === active
+    const link = (
+      <a
+        key={entry.key}
+        ref={node => {
+          refs.current[entry.key] = node
+        }}
+        href={entry.href}
+        role="tab"
+        id={settingsTabId(entry.key)}
+        aria-selected={selected}
+        aria-controls={list ? undefined : SETTINGS_PANEL_ID}
+        aria-label={entry.label}
+        tabIndex={selected ? 0 : -1}
+        data-tour={`tour-nav-${entry.key}`}
+        onClick={event => {
+          event.preventDefault()
+          select(entry)
+        }}
+        onKeyDown={onKeyDown}
+        className={`flex shrink-0 items-center gap-2.5 rounded-lg text-sm outline-hidden transition-colors focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
+          list ? 'min-h-[44px] px-3' : 'h-10 w-full justify-center px-2.5 lg:justify-start'
+        } ${
+          selected
+            ? 'bg-[var(--accent)] font-medium text-[var(--foreground)]'
+            : 'text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]'
+        }`}
+      >
+        <Icon size={16} strokeWidth={1.7} aria-hidden className="shrink-0" />
+        <span className={`min-w-0 flex-1 truncate ${list ? '' : 'hidden lg:block'}`}>
+          {entry.label}
+        </span>
+      </a>
+    )
+    // The tablet rail collapses labels to icons, so the hint moves into the
+    // shared Tooltip (aria-label stays the accessible name).
+    if (list || isDesktop) return link
+    return (
+      <Tooltip key={entry.key} label={entry.label} side="right" className="w-full">
+        {link}
+      </Tooltip>
+    )
+  }
 
   return (
-    <nav aria-label={t('Settings sections')} className="flex min-h-0 flex-1 flex-col">
-      <div className="relative mx-2.5 mb-2">
-        <Search
-          size={14}
-          strokeWidth={1.8}
-          className="pointer-events-none absolute left-2.5 top-3 text-[var(--muted-foreground)]"
-        />
-        <input
-          aria-label={t('Search settings')}
-          placeholder={t('Search settings')}
-          value={query}
-          onChange={event => setQuery(event.target.value)}
-          className="w-full rounded-full bg-[var(--muted)] py-2.5 pl-8 pr-7 text-[13px] ring-1 ring-inset ring-transparent outline-none placeholder:text-muted-foreground/70 focus:ring-[var(--ring)]"
-        />
-        {query && (
-          <button
-            type="button"
-            aria-label={t('Clear')}
-            onClick={() => setQuery('')}
-            className="absolute right-1.5 top-2.5 rounded p-0.5 text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
-          >
-            <X size={14} />
-          </button>
-        )}
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 pb-6">
-        {groups
-          .filter(group => group.pages.length)
-          .map(group => (
-            <div key={group.label.en} className="mb-0.5">
-              <p className="px-2.5 pb-1.5 pt-5 text-[12px] font-medium text-muted-foreground">
-                {tr(group.label)}
-              </p>
-              <div className="space-y-0.5">
-                {group.pages.map(page => {
-                  const Icon = needle ? page.icon : settingsPageIcon(page.key, page.icon)
-                  const active = needle ? page.key === currentKey : currentFamily.includes(page.key)
-                  return (
-                    <Tooltip key={page.key} label={tr(page.blurb)} as="div" side="right">
-                      <Link
-                        href={settingsAnchorHref(page.key)}
-                        scroll={false}
-                        onClick={onNavigate}
-                        aria-current={active ? 'page' : undefined}
-                        data-tour={`tour-nav-${page.key}`}
-                        className={`flex min-h-9 items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${active ? 'bg-[var(--accent)] font-medium text-[var(--foreground)]' : 'text-[var(--foreground)] hover:bg-accent/60'}`}
-                      >
-                        <Icon size={15} strokeWidth={1.8} className="shrink-0" />
-                        <span>
-                          {tr(needle ? page.label : settingsPageLabel(page.key, page.label))}
-                        </span>
-                      </Link>
-                    </Tooltip>
-                  )
-                })}
-              </div>
-            </div>
-          ))}
-        {needle && !matches.length && (
-          <p className="px-2.5 py-5 text-[13px] text-[var(--muted-foreground)]">
-            {t('No settings match “{{query}}”.', { query: query.trim() })}
-          </p>
-        )}
-      </div>
+    <nav
+      role="tablist"
+      aria-label={t('Settings sections')}
+      aria-orientation="vertical"
+      className={
+        list
+          ? 'flex flex-col gap-1 px-3 pb-6 pt-2'
+          : 'flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-2.5 pb-6 pt-1'
+      }
+      data-settings-tabs
+    >
+      {entries.map(renderEntry)}
     </nav>
   )
 }

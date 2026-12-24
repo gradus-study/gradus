@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -60,7 +61,7 @@ export default function SubagentRunTranscript({
       style={{ fontFamily: MONO_FONT }}
     >
       {visible.length === 0 ? (
-        <div className="text-[var(--muted-foreground)]/70">…</div>
+        <div className="text-[var(--muted-foreground)]">…</div>
       ) : (
         visible.map((event, idx) => (
           <SubagentLine
@@ -106,7 +107,7 @@ function SubagentLine({ channel, text }: { channel: string; text: string }) {
       return (
         <div className="mt-1 border-t border-[var(--border)]/60 pt-2.5 first:mt-0 first:border-t-0 first:pt-0">
           <div className="mb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--primary)]">
-            {channel === "user_question" ? t("You ask") : t("DeepTutor asks")}
+            {channel === "user_question" ? t("You ask") : t("Gradus asks")}
           </div>
           <div className="whitespace-pre-wrap break-words leading-[1.6] text-[var(--foreground)]">
             {text}
@@ -142,7 +143,7 @@ function SubagentLine({ channel, text }: { channel: string; text: string }) {
       );
     default:
       return (
-        <div className="whitespace-pre-wrap break-all pl-4 text-[12px] leading-[1.55] text-[var(--muted-foreground)]/70">
+        <div className="whitespace-pre-wrap break-all pl-4 text-[12px] leading-[1.55] text-[var(--muted-foreground)]">
           {text}
         </div>
       );
@@ -172,7 +173,7 @@ function ToolResultBlock({ text }: { text: string }) {
         <button
           type="button"
           onClick={() => setOpen(!open)}
-          className="mt-1 text-[11px] text-[var(--muted-foreground)]/80 transition-colors hover:text-[var(--foreground)]"
+          className="mt-1 text-[11px] text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
         >
           {open
             ? zh

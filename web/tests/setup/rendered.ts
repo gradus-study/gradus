@@ -1,6 +1,34 @@
+// Modified by the Gradus project, 2026.
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
+import i18next, { type InitOptions } from "i18next";
 import { afterEach, beforeEach, vi } from "vitest";
+
+import zhApp from "@/locales/zh/app.json";
+
+// Every rendered test waits on a condition (`findBy*` / `waitFor`); this cap
+// only bounds how long a condition may stay false. The default 1 s is shorter
+// than an unlucky gap between polls when a worker is descheduled on a loaded
+// machine, which made those waits fail while the UI was already correct. It
+// also lives here instead of in individual specs so one file's setting cannot
+// leak into the next file that shares its worker.
+configure({ asyncUtilTimeout: 10_000 });
+
+// `initI18n(lang)` bundles only the English catalog; the app loads the others
+// on demand (`ensureLanguage`), which a synchronous render never waits for. A
+// rendered test that initialises in Chinese should see Chinese copy, so the
+// zh catalog is registered with the init itself (the acceptance tests match zh text).
+const initI18next = i18next.init.bind(i18next) as (
+  options: InitOptions,
+  callback?: unknown,
+) => ReturnType<typeof i18next.init>;
+i18next.init = ((options: InitOptions, callback?: unknown) =>
+  initI18next(
+    options && typeof options === "object" && options.lng === "zh"
+      ? { ...options, resources: { ...options.resources, zh: { app: zhApp } } }
+      : options,
+    callback,
+  )) as typeof i18next.init;
 
 // jsdom has no layout/ResizeObserver implementation. Geometry-specific tests
 // replace this with a controlled observer; unrelated component tests need only
@@ -11,6 +39,24 @@ if (typeof globalThis.ResizeObserver === "undefined") {
     unobserve() {}
     disconnect() {}
   };
+}
+
+// jsdom has no Element.scrollTo. Components that reset a scroll container on
+// mount (the admin shell, settings workspaces) would otherwise throw depending
+// on whether an earlier test in the same worker happened to define it.
+if (typeof Element.prototype.scrollTo !== "function") {
+  Object.defineProperty(Element.prototype, "scrollTo", {
+    configurable: true,
+    writable: true,
+    value: () => {},
+  });
+}
+if (typeof window.scrollTo !== "function") {
+  Object.defineProperty(window, "scrollTo", {
+    configurable: true,
+    writable: true,
+    value: () => {},
+  });
 }
 
 Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {

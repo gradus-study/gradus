@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Loader2, Terminal } from "lucide-react";
@@ -86,7 +87,7 @@ export default function ProcessLogs({
             </div>
           ))}
           {executing && logs.length === 0 && (
-            <div className="text-[var(--muted-foreground)]/60">
+            <div className="text-[var(--muted-foreground)]">
               {emptyMessage}
             </div>
           )}

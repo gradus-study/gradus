@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -46,8 +47,6 @@ function show(overrides: Partial<Parameters<typeof ChatSessionMenu>[0]> = {}) {
     title: "Learning algebra",
     workspaces: [workspace],
     live: false,
-    canSave: true,
-    onSave: vi.fn(),
     canExport: false,
     onExport: vi.fn(),
     onRename: vi.fn(),
@@ -67,7 +66,7 @@ it("waits for a conversation before offering its actions", () => {
   expect(trigger()).toBeDisabled();
 });
 
-it("acts on the open conversation like its sidebar row, plus save and export", async () => {
+it("acts on the open conversation like its sidebar row, plus export but no favorites", async () => {
   const updated = { session_id: "chat-1", title: "Learning algebra", preferences: { pinned: true } };
   api.updateSessionOrganization.mockResolvedValue(updated);
   const props = show();
@@ -77,7 +76,7 @@ it("acts on the open conversation like its sidebar row, plus save and export", a
   for (const name of ["Rename chat", "Pin", "Archive", "General workspace", "Algebra", "Delete chat"]) {
     expect(screen.getByRole("menuitem", { name })).toBeInTheDocument();
   }
-  expect(screen.getByRole("menuitem", { name: "Save to Notebook" })).toBeEnabled();
+  expect(screen.queryByRole("menuitem", { name: "Save to Notebook" })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Download Markdown" })).toBeDisabled();
 
   await act(async () => {

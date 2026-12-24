@@ -1,8 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+// Modified by the Gradus project, 2026.
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import SpaceQuestionsPage from "@/app/(utility)/space/questions/page";
 import PracticeRoutePage from "@/app/(workspace)/learning/practice/page";
 import { initI18n } from "@/i18n/init";
+import { readPracticeCount, savePracticeCount } from "@/lib/practice-count";
 import * as api from "@/lib/practice-api";
 
 const replace = vi.fn();
@@ -21,7 +23,9 @@ vi.mock("@/components/space/question-bank", () => ({
   }) => (
     <div>
       {mistakesOnly ? "Stored mistakes" : "Stored questions"}
-      {onPractice && <button onClick={() => onPractice([1])}>Practice this page</button>}
+      {onPractice && (
+        <button onClick={() => onPractice([1, 2, 3, 4, 5, 6, 7, 8])}>Practice this page</button>
+      )}
     </div>
   ),
 }));
@@ -96,7 +100,7 @@ it("opens daily review in Personalized Learning", async () => {
 });
 
 
-it("starts manual practice from the collection and returns to the same mistakes view", async () => {
+it("asks for a question count (default 5) before manual practice and returns to the same mistakes view", async () => {
   vi.mocked(api.getPracticeQuestion).mockResolvedValue({
     entry: {
       id: 1, session_id: "lesson", session_title: "Lesson", turn_id: "", question_id: "q1",
@@ -110,7 +114,12 @@ it("starts manual practice from the collection and returns to the same mistakes 
   render(<SpaceQuestionsPage />);
   await screen.findByRole("tab", { name: "Mistakes42" });
   fireEvent.click(screen.getByRole("button", { name: "Practice this page" }));
+  const dialog = await screen.findByRole("dialog", { name: "Practice" });
+  expect(within(dialog).getByRole("radio", { name: "5" })).toHaveAttribute("aria-checked", "true");
+  expect(within(dialog).getByLabelText("Number of questions")).toHaveValue(5);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Start practice" }));
   expect(await screen.findByRole("button", { name: "Back to library" })).toBeVisible();
+  expect(screen.getByText("5 remaining")).toBeVisible();
   expect(api.getPracticeQuestion).toHaveBeenCalledWith(1, undefined);
   expect(screen.queryByText("Stored mistakes")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Back to library" }));
@@ -118,4 +127,50 @@ it("starts manual practice from the collection and returns to the same mistakes 
   expect(screen.getByRole("tab", { name: "Mistakes42" })).toHaveAttribute("aria-selected", "true");
   expect(replace).not.toHaveBeenCalled();
   expect(api.getPracticeSummary).toHaveBeenLastCalledWith();
+});
+
+it("remembers the free-practice count and uses it for the next set", async () => {
+  savePracticeCount("free", 3);
+  render(<SpaceQuestionsPage />);
+  await screen.findByRole("tab", { name: "Mistakes42" });
+  fireEvent.click(screen.getByRole("button", { name: "Practice this page" }));
+  const dialog = await screen.findByRole("dialog", { name: "Practice" });
+  expect(within(dialog).getByLabelText("Number of questions")).toHaveValue(3);
+  fireEvent.change(within(dialog).getByLabelText("Number of questions"), { target: { value: "7" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Start practice" }));
+  expect(await screen.findByRole("button", { name: "Back to library" })).toBeVisible();
+  expect(screen.getByText("7 remaining")).toBeVisible();
+  expect(readPracticeCount("free")).toBe(7);
+  expect(readPracticeCount("chapter")).toBe(5);
+});
+
+it("caps the free-practice count at the selected questions and shows availability", async () => {
+  vi.mocked(api.getPracticeQuestion).mockImplementation(async (id: number) => ({
+    entry: {
+      id, session_id: "lesson", session_title: "Lesson", turn_id: "", question_id: `q${id}`,
+      question: "Which ocean?", question_type: "single_choice", options: { A: "Pacific", B: "Atlantic" },
+      correct_answer: "B", explanation: "", difficulty: "", user_answer: "",
+      source: "deep_question", material_id: "", material_title: "", section_id: "", section_title: "",
+      score_trend: "new", is_correct: false, resolved: false, bookmarked: false, followup_session_id: "", created_at: 1, updated_at: 1,
+    },
+    state: { version: 1, review_count: 0, is_mistake: false, due_at: 100 },
+  }));
+  render(<SpaceQuestionsPage />);
+  await screen.findByRole("tab", { name: "Mistakes42" });
+  // The mocked bank offers exactly eight questions.
+  fireEvent.click(screen.getByRole("button", { name: "Practice this page" }));
+  const dialog = await screen.findByRole("dialog", { name: "Practice" });
+  expect(within(dialog).getByText("8 questions available.")).toBeVisible();
+  expect(within(dialog).getByRole("radio", { name: "5" })).toHaveAttribute("aria-checked", "true");
+  for (const preset of ["10", "15", "20"]) {
+    expect(within(dialog).getByRole("radio", { name: preset })).toHaveAttribute("aria-disabled", "true");
+  }
+  const input = within(dialog).getByLabelText("Number of questions");
+  expect(input).toHaveAttribute("max", "8");
+  fireEvent.change(input, { target: { value: "12" } });
+  fireEvent.blur(input);
+  expect(input).toHaveValue(8);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Start practice" }));
+  expect(await screen.findByText("8 remaining")).toBeVisible();
+  expect(readPracticeCount("free")).toBe(8);
 });

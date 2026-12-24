@@ -1,6 +1,7 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -11,13 +12,15 @@ import {
   convertSequenceFenceToMermaid,
   processMarkdownContent,
 } from "@/lib/latex";
-import { findCitationAnchor } from "@/lib/markdown-anchors";
+import { CitationAnchor } from "@/lib/markdown-anchors";
 import {
   citationAnchorIdFor,
+  splitCitationLabel,
   escapeUnknownHtmlTagsForDisplay,
   markdownUrlTransform,
   normalizeMarkdownForDisplay,
   safeDecodeURIComponent,
+  stripHtmlCommentsForDisplay,
 } from "@/lib/markdown-display";
 import {
   InlineFileCard,
@@ -26,8 +29,14 @@ import {
   parseAttachmentHref,
   useInlineFileCardContext,
 } from "@/components/common/InlineFileCard";
+import { ChatImageView } from "@/components/chat/ChatImageGallery";
+import {
+  FormulaBlock,
+  FormulaClickCopy,
+} from "@/components/common/FormulaCopy";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
 import { rehypeDirAuto } from "@/lib/rehype-dir-auto";
+import { rehypeCaptions } from "@/lib/rehype-captions";
 import {
   extractMarkdownText as extractText,
   hasRenderableDetailsBody,
@@ -66,6 +75,58 @@ type PluginBundle = {
   rehypeRaw?: unknown;
 };
 
+// Module-level preprocessing cache so repeated content skips regex preprocessing.
+// Bounded by both entry count and total character budget (~512 KB UTF-16) so
+// long messages or large pastes cannot grow memory unboundedly.
+const PROCESSED_MARKDOWN_CACHE_LIMIT = 500;
+const PROCESSED_MARKDOWN_CACHE_MAX_CHARS = 512 * 1024;
+const PROCESSED_MARKDOWN_CACHE_MAX_ENTRY_CHARS = 64 * 1024;
+const processedMarkdownCache = new Map<string, string>();
+let processedMarkdownCacheChars = 0;
+
+function getProcessedMarkdown(
+  content: string,
+  trackSourceLines: boolean,
+  enableMath: boolean,
+  enableMermaid: boolean,
+): string {
+  const key = `${trackSourceLines ? 1 : 0}:${enableMath || enableMermaid ? 1 : 0}:${content}`;
+  const hit = processedMarkdownCache.get(key);
+  if (hit !== undefined) {
+    // Refresh LRU order on hit.
+    processedMarkdownCache.delete(key);
+    processedMarkdownCache.set(key, hit);
+    return hit;
+  }
+  const normalized = trackSourceLines
+    ? escapeUnknownHtmlTagsForDisplay(stripHtmlCommentsForDisplay(content, true))
+    : normalizeMarkdownForDisplay(content);
+  const processed =
+    trackSourceLines || !(enableMath || enableMermaid)
+      ? normalized
+      : processMarkdownContent(normalized);
+  const entryChars = key.length + processed.length;
+  if (entryChars <= PROCESSED_MARKDOWN_CACHE_MAX_ENTRY_CHARS) {
+    while (
+      processedMarkdownCache.size > 0 &&
+      (processedMarkdownCache.size >= PROCESSED_MARKDOWN_CACHE_LIMIT ||
+        processedMarkdownCacheChars + entryChars > PROCESSED_MARKDOWN_CACHE_MAX_CHARS)
+    ) {
+      const oldest = processedMarkdownCache.entries().next().value;
+      if (!oldest) break;
+      const [oldestKey, oldestValue] = oldest;
+      processedMarkdownCache.delete(oldestKey);
+      processedMarkdownCacheChars = Math.max(
+        0,
+        processedMarkdownCacheChars - (oldestKey.length + oldestValue.length),
+      );
+    }
+    processedMarkdownCache.set(key, processed);
+    processedMarkdownCacheChars += entryChars;
+  }
+  return processed;
+}
+
 function sourceLineAttr(node: any): { "data-source-line"?: number } {
   const line = node?.position?.start?.line;
   if (typeof line === "number" && Number.isFinite(line)) {
@@ -94,7 +155,7 @@ function scrollAnchorIntoView(target: HTMLElement): void {
     container = container.parentElement;
   }
   if (!container) {
-    target.scrollIntoView({ block: "start", behavior: "smooth" });
+    target.scrollIntoView?.({ block: "start", behavior: "smooth" });
     return;
   }
   const containerRect = container.getBoundingClientRect();
@@ -103,7 +164,7 @@ function scrollAnchorIntoView(target: HTMLElement): void {
   container.scrollTo({ top, behavior: "smooth" });
 }
 
-export default function RichMarkdownRenderer({
+function RichMarkdownRenderer({
   content,
   learningTextSize,
   className = "",
@@ -114,21 +175,22 @@ export default function RichMarkdownRenderer({
   enableImages = true,
   allowHtml = false,
   trackSourceLines = false,
+  readinessMarkers = false,
+  onCitationClick,
+  citationLinkFor,
+  citationVersion,
 }: MarkdownRendererProps) {
-  // When `trackSourceLines` is on the consumer wants `data-source-line`
-  // attributes that map back to the *original* markdown lines (e.g. for
-  // editor/preview scroll sync). `normalizeMarkdownForDisplay` strips empty
-  // blocks, collapses runs of blank lines, etc, all of which shift line
-  // numbers and break that contract. In that mode we only escape unknown
-  // pseudo-HTML tags (preserving line count) so AST positions stay faithful.
-  const normalizedContent = useMemo(
-    () =>
-      trackSourceLines
-        ? escapeUnknownHtmlTagsForDisplay(content)
-        : normalizeMarkdownForDisplay(content),
-    [content, trackSourceLines],
-  );
+  // The markdown component map is memoised so a streamed token does not
+  // rebuild it, which also freezes whatever the map closed over. Citation
+  // callbacks are therefore read through refs: a click always uses the
+  // current resolver, and `citationVersion` — not the callback identity —
+  // decides when the markers themselves are rebuilt with new hrefs.
+  const citationClickRef = useRef(onCitationClick);
+  citationClickRef.current = onCitationClick;
+  const citationLinkRef = useRef(citationLinkFor);
+  citationLinkRef.current = citationLinkFor;
   const [plugins, setPlugins] = useState<PluginBundle>({});
+  const rootRef = useRef<HTMLDivElement>(null);
   const isTrace = variant === "trace";
   const gap = isTrace ? "my-1" : variant === "compact" ? "my-2" : "my-4";
   const cellPad = isTrace
@@ -171,19 +233,10 @@ export default function RichMarkdownRenderer({
     };
   }, [allowHtml, enableMath]);
 
-  const processedContent = useMemo(() => {
-    // `processMarkdownContent` aggressively rewrites the source: it expands
-    // `[TOC]`, converts `flow`/`seq` fences into multi-line mermaid blocks,
-    // turns `\(...\)` / `\[...\]` into multi-line `$$...$$`, and collapses
-    // runs of blank lines. Every one of those transformations changes line
-    // numbers, which would invalidate the source line attributes we expose
-    // for scroll sync. So when `trackSourceLines` is on we render the raw
-    // markdown verbatim and rely on standard fences (` ```mermaid `, `$$`).
-    if (trackSourceLines) return normalizedContent;
-    return enableMath || enableMermaid
-      ? processMarkdownContent(normalizedContent)
-      : normalizedContent;
-  }, [enableMath, enableMermaid, normalizedContent, trackSourceLines]);
+  const processedContent = useMemo(
+    () => getProcessedMarkdown(content, trackSourceLines, enableMath, enableMermaid),
+    [content, enableMath, enableMermaid, trackSourceLines],
+  );
 
   const traceComponents: Record<string, React.ComponentType<any>> = {
     p: ({ node, ...props }: any) => (
@@ -380,6 +433,15 @@ export default function RichMarkdownRenderer({
 
   const normalComponents: Record<string, React.ComponentType<any>> = {
     ...headingComponents,
+    // A display formula gets a copy button; every other span renders as is.
+    span: ({ node, className: spanClassName, ...props }: any) => {
+      const span = <span className={spanClassName} {...props} />;
+      return isDisplayFormulaClass(spanClassName) ? (
+        <FormulaBlock className="my-[1em]">{span}</FormulaBlock>
+      ) : (
+        span
+      );
+    },
     p: ({ node, ...props }: any) => <p {...lineAttr(node)} {...props} />,
     ul: ({ node, ...props }: any) => <ul {...lineAttr(node)} {...props} />,
     ol: ({ node, ...props }: any) => <ol {...lineAttr(node)} {...props} />,
@@ -433,7 +495,7 @@ export default function RichMarkdownRenderer({
 
       if (lang === "mermaid" && enableMermaid) {
         return (
-          <div className="learning-text-excluded" {...lineProps}>
+          <div className="learning-text-excluded" data-md-figure="mermaid" {...lineProps}>
             <LazyMermaid chart={raw} className={gap} />
           </div>
         );
@@ -452,7 +514,7 @@ export default function RichMarkdownRenderer({
             : convertSequenceFenceToMermaid(raw);
         if (converted) {
           return (
-            <div className="learning-text-excluded" {...lineProps}>
+            <div className="learning-text-excluded" data-md-figure="mermaid" {...lineProps}>
               <LazyMermaid chart={converted} className={gap} />
             </div>
           );
@@ -487,7 +549,7 @@ export default function RichMarkdownRenderer({
       // theme instead of the washed-out fallback panel.
       if (isMultiline && enableCode) {
         return (
-          <div className="learning-text-excluded" {...lineProps}>
+          <div className="learning-text-excluded" data-md-figure="code" {...lineProps}>
             <LazyCodeBlock raw={raw} lang={lang || "text"} className={gap} />
           </div>
         );
@@ -536,11 +598,36 @@ export default function RichMarkdownRenderer({
         href?.startsWith("http://") || href?.startsWith("https://");
 
       if (isCitation) {
+        const citationLinkFor = citationLinkRef.current;
         const label = extractText(children);
-        const ids = label.split(/\s*,\s*/);
+        // A trailing locator is plain text, not a link.
+        const { ids, locator } = splitCitationLabel(label);
         const scrollToRef = (event: React.MouseEvent, id?: string) => {
+          // A modified click belongs to the browser: the marker's own href is
+          // the full reader route or the web source, so ctrl/cmd/shift-click
+          // and middle click open it in a new tab. Browsers report the middle
+          // button as `auxclick`, not `click`, so the same guard runs there.
+          if (
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
+            return;
+          }
+          // Read the ref here, not when the marker painted: the click must
+          // use the resolver that is current at tap time.
+          if (citationClickRef.current?.(id ? [id] : ids, locator)) {
+            event.preventDefault();
+            return;
+          }
+          // Nothing intercepted the click but the marker names a destination
+          // of its own — a web page or the full reader route. Let the browser
+          // follow it rather than scrolling to a reference entry.
+          if (id && citationLinkRef.current?.(id)?.href) return;
           event.preventDefault();
-          const target = findCitationAnchor(href, id);
+          const target = CitationAnchor.find(href, id);
           if (target) scrollAnchorIntoView(target);
         };
         return (
@@ -555,12 +642,21 @@ export default function RichMarkdownRenderer({
               const num =
                 prefix && prefixMatch ? id.slice(prefixMatch[0].length) : id;
               const citationAnchor = citationAnchorIdFor(id);
+              const resolved = citationLinkFor?.(id) ?? null;
+              const externalTarget = resolved?.external === true;
               return (
                 <React.Fragment key={`${id}-${idx}`}>
                   {idx > 0 && ", "}
                   <a
-                    href={citationAnchor ? `#${citationAnchor}` : href}
+                    href={
+                      resolved?.href ??
+                      (citationAnchor ? `#${citationAnchor}` : href)
+                    }
+                    {...(externalTarget
+                      ? { target: "_blank", rel: "noopener noreferrer" }
+                      : {})}
                     onClick={(event) => scrollToRef(event, id)}
+                    onAuxClick={(event) => scrollToRef(event, id)}
                     className="cursor-pointer text-[var(--primary)] no-underline transition-colors hover:text-[var(--primary)]/70 hover:underline"
                   >
                     {prefix ? (
@@ -577,6 +673,7 @@ export default function RichMarkdownRenderer({
                 </React.Fragment>
               );
             })}
+            {locator ? `, ${locator}` : null}
             ]
           </span>
         );
@@ -616,20 +713,20 @@ export default function RichMarkdownRenderer({
           />
         );
       }
+      if (!src) return null;
+      const altText = typeof alt === "string" ? alt : "";
       return (
-        <img
+        <ChatImageView
           src={src}
-          alt={alt || ""}
-          loading="lazy"
-          className={className}
-          {...lineAttr(node)}
-          {...props}
+          alt={altText}
+          caption={altText || undefined}
+          imgProps={{ ...lineAttr(node), ...props, className }}
         />
       );
     },
     blockquote: ({ node, ...props }: any) => (
       <blockquote
-        className={`${gap} border-s-[3px] border-[var(--muted-foreground)] ps-4 italic text-[var(--muted-foreground)] [&>p]:mb-1`}
+        className={`${gap} border-s-[3px] border-[var(--muted-foreground)] ps-4 text-[var(--muted-foreground)] [&>p]:mb-1`}
         {...lineAttr(node)}
         {...props}
       />
@@ -679,7 +776,7 @@ export default function RichMarkdownRenderer({
 
   const components = useMemo(
     () => (isTrace ? traceComponents : normalComponents),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- components only change with variant/feature flags
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- components only change with variant/feature flags or citation data
     [
       isTrace,
       variant,
@@ -687,14 +784,15 @@ export default function RichMarkdownRenderer({
       enableCode,
       enableImages,
       trackSourceLines,
+      citationVersion,
     ],
   );
 
   const rootClasses = isTrace
     ? "md-renderer max-w-none font-sans text-[11px] leading-[1.55] text-[var(--muted-foreground)]"
     : variant === "prose"
-      ? "md-renderer prose max-w-none font-serif"
-      : "md-renderer prose prose-sm max-w-none font-serif";
+      ? "md-renderer prose max-w-none"
+      : "md-renderer prose prose-sm max-w-none";
 
   // Linkify exact generated-filename mentions in the assistant's prose into
   // clickable file links (no-op outside a chat message — fileCtx is null).
@@ -718,21 +816,13 @@ export default function RichMarkdownRenderer({
     const p: Array<any> = [];
     if (allowHtml && plugins.rehypeRaw) p.push(plugins.rehypeRaw as never);
     if (enableMath && plugins.rehypeKatex) p.push(plugins.rehypeKatex as never);
+    p.push(rehypeCaptions);
     p.push(rehypeDirAuto);
     return p;
   }, [allowHtml, enableMath, plugins.rehypeRaw, plugins.rehypeKatex]);
 
-  return (
-    <div
-      className={`${rootClasses} ${className} ${learningTextSize && !isTrace ? "learning-text" : ""}`}
-      style={
-        learningTextSize && !isTrace
-          ? ({
-              "--learning-text-base": `${learningTextSize}px`,
-            } as React.CSSProperties)
-          : undefined
-      }
-    >
+  const renderedMarkdown = useMemo(
+    () => (
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins}
@@ -741,6 +831,49 @@ export default function RichMarkdownRenderer({
       >
         {processedContent}
       </ReactMarkdown>
+    ),
+    [remarkPlugins, rehypePlugins, components, processedContent],
+  );
+
+  const root = (
+    <div
+      ref={rootRef}
+      className={`${rootClasses} ${className} ${learningTextSize && !isTrace ? "learning-text" : ""}`}
+      // KaTeX arrives with a dynamically imported plugin: until it is in, the
+      // formulas on screen are still their source text. Only the export stage
+      // opts in — the marker flips when the plugin lands, so it must not leak
+      // into ordinary DOM snapshots.
+      data-md-math={
+        readinessMarkers
+          ? enableMath && !plugins.rehypeKatex
+            ? "pending"
+            : "ready"
+          : undefined
+      }
+      style={
+        learningTextSize && !isTrace
+          ? ({
+              "--learning-text-base": `${learningTextSize}px`,
+            } as React.CSSProperties)
+          : undefined
+      }
+    >
+      {renderedMarkdown}
     </div>
   );
+  // The menu sits beside the root, not in it, so the rendered answer holds only the answer.
+  return (
+    <>
+      {root}
+      {enableMath && !isTrace ? <FormulaClickCopy scopeRef={rootRef} /> : null}
+    </>
+  );
 }
+
+function isDisplayFormulaClass(value: unknown): boolean {
+  return (
+    typeof value === "string" && /(?:^|\s)katex-display(?:\s|$)/.test(value)
+  );
+}
+
+export default memo(RichMarkdownRenderer);

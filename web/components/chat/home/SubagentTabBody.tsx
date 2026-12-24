@@ -1,10 +1,12 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowUp, Square } from "lucide-react";
 
 import SubagentRunTranscript from "@/components/chat/home/SubagentRunTranscript";
+import { useAuthStatus } from "@/hooks/useAuthStatus";
 import { getTraceMeta } from "@/features/chat/trace";
 import { streamSubagentMessage } from "@/lib/subagents-api";
 import type { StreamEvent } from "@/features/chat/model/protocol";
@@ -27,6 +29,8 @@ export default function SubagentTabBody({
   sessionId: string | null;
 }) {
   const { t } = useTranslation();
+  const auth = useAuthStatus();
+  const canManage = auth.statusAvailable && (!auth.enabled || auth.isAdmin);
   const [localEvents, setLocalEvents] = useState<StreamEvent[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -133,7 +137,7 @@ export default function SubagentTabBody({
       <div className="min-h-0 flex-1 overflow-y-auto">
         <SubagentRunTranscript events={allEvents} className="min-h-full" />
       </div>
-      <div className="shrink-0 border-t border-[var(--border)] bg-[var(--background)] px-3 py-2.5">
+      {canManage && <div className="shrink-0 border-t border-[var(--border)] bg-[var(--background)] px-3 py-2.5">
         {error && (
           <div className="mb-1.5 text-[11.5px] text-red-600 dark:text-red-400">
             {error}
@@ -156,7 +160,7 @@ export default function SubagentTabBody({
                 ? t("Message {{name}} directly…", { name })
                 : t("Message the agent directly…")
             }
-            className="max-h-32 min-h-[36px] flex-1 resize-none rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-[13px] text-[var(--foreground)] outline-none transition-colors placeholder:text-[var(--muted-foreground)]/50 focus:border-[var(--ring)] disabled:opacity-60"
+            className="max-h-32 min-h-[36px] flex-1 resize-none rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-[13px] text-[var(--foreground)] outline-hidden transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--ring)] disabled:opacity-60"
           />
           <button
             type="button"
@@ -172,7 +176,7 @@ export default function SubagentTabBody({
             )}
           </button>
         </div>
-      </div>
+      </div>}
     </div>
   );
 }

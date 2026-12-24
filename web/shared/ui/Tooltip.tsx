@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   cloneElement,
@@ -21,6 +22,17 @@ const TooltipLayer = lazy(loadTooltipLayer);
 function isNestedControl(target: EventTarget): boolean {
   return target instanceof Element &&
     Boolean(target.closest("button, a, input, select, textarea"));
+}
+
+function isEditableElement(el: Element): boolean {
+  if (
+    el instanceof HTMLInputElement ||
+    el instanceof HTMLTextAreaElement ||
+    el instanceof HTMLSelectElement
+  ) {
+    return true;
+  }
+  return el instanceof HTMLElement && el.isContentEditable;
 }
 
 export interface TooltipProps {
@@ -58,6 +70,7 @@ export function Tooltip({
   const hoverRef = useRef(false);
   const keyboardFocusRef = useRef(false);
   const pointerFocusRef = useRef(false);
+  const lastPointerTypeRef = useRef<string | null>(null);
   const touchRef = useRef(false);
   const [visible, setVisible] = useState(false);
   const [layerMounted, setLayerMounted] = useState(false);
@@ -90,6 +103,26 @@ export function Tooltip({
     return () => window.clearTimeout(timeout);
   }, [hide, suppressed]);
   useEffect(() => clearTimer, [clearTimer]);
+
+  useEffect(() => {
+    const dismiss = () => {
+      hoverRef.current = false;
+      keyboardFocusRef.current = false;
+      pointerFocusRef.current = false;
+      hide();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden" || document.hidden) {
+        dismiss();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", dismiss);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", dismiss);
+    };
+  }, [hide]);
 
   useEffect(() => {
     if (!renderedVisible) return;
@@ -130,15 +163,27 @@ export function Tooltip({
       onPointerLeave={(event) => {
         if (event.pointerType === "touch") return;
         hoverRef.current = false;
+        pointerFocusRef.current = false;
         if (!keyboardFocusRef.current) hide();
       }}
       onPointerDown={(event) => {
         pointerFocusRef.current = true;
+        lastPointerTypeRef.current = event.pointerType;
+        // The pointer owns the tooltip for this interaction: any focus the
+        // press causes is not keyboard focus.
+        keyboardFocusRef.current = false;
         if (Wrapper === "li" && isNestedControl(event.target)) {
           hide();
           return;
         }
-        if (event.pointerType !== "touch") return;
+        if (event.pointerType !== "touch") {
+          // A press is an activation. Dismiss before the click can reflow the
+          // page or replace the trigger. The trigger may be gone by the time
+          // the click would bubble here, so this cannot wait for onClick.
+          hoverRef.current = false;
+          hide();
+          return;
+        }
         touchRef.current = true;
         if (renderedVisible) hide();
         else {
@@ -147,9 +192,42 @@ export function Tooltip({
         }
       }}
       onPointerUp={() => {
+        // Focus from a press is pointer-origin focus, not keyboard focus. Clear
+        // it after the browser has delivered the press's focus event. Without
+        // this, a press that never produces a click (a drag, a cancelled
+        // touch) would leave the flag set and suppress the next Tab focus.
         queueMicrotask(() => {
           pointerFocusRef.current = false;
         });
+      }}
+      onPointerCancel={() => {
+        pointerFocusRef.current = false;
+      }}
+      onClick={(event) => {
+        // Activation dismisses the hint. The trigger may move before the
+        // browser can deliver pointerleave (a click that reflows the header
+        // swaps the row's width), so waiting for the leave can leave a
+        // tooltip stranded. A touch tap opens the hint instead of dismissing
+        // it. Clear both focus flags: whatever focus this activation caused is
+        // not keyboard focus and must not keep the hint alive.
+        const isPointerActivation =
+          event.detail > 0 ||
+          (lastPointerTypeRef.current !== null &&
+            lastPointerTypeRef.current !== "touch");
+        pointerFocusRef.current = false;
+        keyboardFocusRef.current = false;
+        if (lastPointerTypeRef.current !== "touch") {
+          hide();
+          if (
+            isPointerActivation &&
+            typeof document !== "undefined" &&
+            document.activeElement instanceof HTMLElement &&
+            wrapperRef.current?.contains(document.activeElement) &&
+            !isEditableElement(document.activeElement)
+          ) {
+            document.activeElement.blur();
+          }
+        }
       }}
       onFocusCapture={(event) => {
         if (Wrapper === "li" && isNestedControl(event.target)) {
@@ -163,10 +241,23 @@ export function Tooltip({
       onBlurCapture={(event) => {
         if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
         keyboardFocusRef.current = false;
+        pointerFocusRef.current = false;
         if (!hoverRef.current) hide();
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") hide();
+        // A keyboard activation must not inherit the previous pointer's touch
+        // classification, or its click would leave the hint open.
+        lastPointerTypeRef.current = null;
+        if (
+          event.key === "Escape" ||
+          event.key === "Enter" ||
+          event.key === " "
+        ) {
+          // Escape closes the hint; Enter/Space activate the trigger. Dismiss
+          // here too: a keyboard activation can replace the trigger before
+          // its click reaches this wrapper, exactly like a pointer press.
+          hide();
+        }
       }}
     >
       {cloneElement(children, { "aria-describedby": describedBy })}

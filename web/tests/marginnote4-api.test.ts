@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -122,9 +123,8 @@ test("a failed call surfaces the server's detail", async () => {
   }
 });
 
-test("connecting a library never pins db_path", async () => {
-  // Leaving it blank is what keeps one rule for where the store lives, so
-  // pairing, the add-on's syncs and the capability binding cannot disagree.
+test("connecting a library sends only its name and description", async () => {
+  // The server derives the store from the name and refuses any other field.
   let body: Record<string, unknown> = {};
   const restore = stubFetch(async (_input, init) => {
     body = JSON.parse(String(init?.body));
@@ -133,7 +133,6 @@ test("connecting a library never pins db_path", async () => {
   try {
     await connectMarginNote4Library({ name: "Lib" });
     assert.deepEqual(body, { name: "Lib", description: "" });
-    assert.equal("db_path" in body, false);
   } finally {
     restore();
   }

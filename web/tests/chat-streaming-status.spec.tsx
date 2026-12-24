@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -27,7 +28,7 @@ describe("chat activity status", () => {
     );
 
     const status = screen.getByRole("status");
-    expect(status).toHaveTextContent("DeepTutor Exploring");
+    expect(status).toHaveTextContent("Gradus Exploring");
     expect(status).not.toHaveTextContent("Responding");
   });
 
@@ -101,6 +102,6 @@ describe("chat activity status", () => {
         content="Acting now"
       />,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("DeepTutor Exploring");
+    expect(screen.getByRole("status")).toHaveTextContent("Gradus Exploring");
   });
 });

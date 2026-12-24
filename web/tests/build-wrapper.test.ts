@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -70,7 +71,7 @@ test("the build publishes PDF.js decoder assets for standalone deployments", () 
 
 test("the reader gives PDF.js absolute same-origin decoder and CMap URLs", () => {
   const loader = read("lib", "pdfjs-loader.ts");
-  const reader = read("components", "reading", "PdfDocumentView.tsx");
+  const reader = read("features", "ui-layout", "tm", "reader", "PdfDocumentView.tsx");
   assert.match(loader, /new URL\(PDFJS_WASM_PATH, window\.location\.origin\)/);
   assert.match(loader, /new URL\(PDFJS_CMAP_PATH, window\.location\.origin\)/);
   assert.match(reader, /wasmUrl:\s*pdfjsWasmUrl\(\)/);

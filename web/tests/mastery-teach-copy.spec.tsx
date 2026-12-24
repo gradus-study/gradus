@@ -1,8 +1,9 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { LearnerProfileCard } from "@/components/space/learning/LearnerProfileCard";
-import { ModeSwitch } from "@/components/space/learning/ModeSwitch";
+import { LearningPanelSection } from "@/features/ui-layout/tm/chat/LearningPanelSection";
 import {
   NEXT_CTA_LABELS,
   NEXT_LABELS,
@@ -66,14 +67,19 @@ it("shows the teaching sequence alongside a free text preference", () => {
   ).toBeInTheDocument();
 });
 
-it("explains why a mode cannot change during a live turn", () => {
-  render(<ModeSwitch mode="study" onSelect={vi.fn()} disabled />);
+it("keeps the conversation type during a live turn (the side panel's types)", () => {
+  const onMode = vi.fn();
+  render(
+    <LearningPanelSection
+      course={{ mode: "study", onMode, modeDisabled: true, progress: { done: 1, total: 3 }, outline: null }}
+    />,
+  );
 
-  for (const button of screen.getAllByRole("button")) {
-    expect(button).toBeDisabled();
-    expect(button).not.toHaveAttribute("title");
-    expect(
-      document.getElementById(button.getAttribute("aria-describedby")!),
-    ).toHaveTextContent("Wait for the tutor to finish before changing mode");
+  const types = screen.getAllByRole("radio");
+  expect(types).toHaveLength(3);
+  for (const type of types) {
+    if (type.getAttribute("aria-checked") === "true") continue;
+    expect(type).toBeDisabled();
   }
+  expect(onMode).not.toHaveBeenCalled();
 });

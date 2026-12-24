@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useCallback } from "react";
 
@@ -34,7 +35,6 @@ export function useResearchOutlineContinuation() {
         topic,
         originalSnapshot?.attachments ?? [],
         config,
-        originalSnapshot?.notebookReferences,
         originalSnapshot?.historyReferences,
         {
           displayUserMessage: false,
@@ -44,7 +44,6 @@ export function useResearchOutlineContinuation() {
         },
         originalSnapshot?.questionNotebookReferences,
         originalSnapshot?.persona,
-        originalSnapshot?.memoryReferences,
       );
     },
     [sendMessage],

@@ -1,13 +1,15 @@
-import { StrictMode, useCallback } from "react";
+// Modified by the Gradus project, 2026.
+import { StrictMode, useCallback, useEffect } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ChatStateAdapterProvider,
   useChatStateAdapter,
 } from "@/features/chat/ChatStateAdapter";
-import { useMasteryStudySession } from "@/hooks/useMasteryStudySession";
-import { useMasteryOpening } from "@/hooks/useMasteryOpening";
-import { isMasteryDraftSendReady } from "@/lib/mastery-study-route";
+import {
+  learningDraftConfiguration,
+  useLearningMode,
+} from "@/features/chat/learning/useLearningMode";
 import { setPendingPrompt } from "@/lib/pending-prompt";
 import { MASTERY_OPENING_SCOPE } from "@/lib/mastery-mode";
 import { initI18n } from "@/i18n/init";
@@ -17,18 +19,20 @@ const mocks = vi.hoisted(() => ({
   refresh: vi.fn(),
   revision: 0,
   topic: vi.fn(),
-  sessions: vi.fn(),
   getSession: vi.fn(),
   replace: vi.fn(),
   requests: [] as Record<string, unknown>[],
   emit: undefined as
     undefined | ((event: Record<string, unknown>) => void),
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => router }));
-const router = { replace: mocks.replace };
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: mocks.replace, push: mocks.replace }) }));
 vi.mock("@/lib/learning-api", () => ({
   fetchMasteryTopic: mocks.topic,
-  fetchMasteryTopicSessions: mocks.sessions,
+  setMasterySessionMode: async () => ({}),
+}));
+vi.mock("@/lib/course-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/course-api")>()),
+  getCourseSession: async () => ({ binding: null, course: null, proposals: [] }),
 }));
 vi.mock("@/lib/session-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/session-api")>()),
@@ -69,12 +73,17 @@ function deferred<T>() {
 }
 const topic = (pathId: string) => ({
   path_id: pathId,
+  path_revision: 1,
   sources: [],
+  next: { knowledge_point_id: "", knowledge_point_name: "" },
   map: {
+    complete: false,
     modules: [],
     counts: { mastered: 0, learning: 0, new: 0, total: 0 },
   },
 });
+
+/** The chat page's part: open the route's conversation, then learning mode. */
 function Harness({
   pathId,
   sessionId,
@@ -82,46 +91,30 @@ function Harness({
   pathId: string;
   sessionId?: string;
 }) {
-  const { state, sendMessage } = useChatStateAdapter();
-  const session = useMasteryStudySession(
-    pathId,
-    sessionId,
-    "outline",
-  );
+  const { state, sendMessage, newSession, loadSession } = useChatStateAdapter();
+  useEffect(() => {
+    // The page shows a failed load itself; here it only must not open.
+    if (sessionId) loadSession(sessionId).catch(() => undefined);
+    else newSession(learningDraftConfiguration({ pathId, kind: "outline" }));
+  }, [loadSession, newSession, pathId, sessionId]);
+  const sessionLoading = Boolean(sessionId && state.sessionId !== sessionId);
   const submit = useCallback(
     (content: string) => {
-      if (
-        session.sessionLoading ||
-        session.sessionError ||
-        state.isStreaming
-      )
-        return false;
+      if (state.isStreaming) return false;
       sendMessage(content);
       return true;
     },
-    [
-      sendMessage,
-      session.sessionLoading,
-      session.sessionError,
-      state.isStreaming,
-    ],
+    [sendMessage, state.isStreaming],
   );
-  useMasteryOpening({
-    pathId,
-    topicReady: Boolean(session.topic),
-    hasMessages: state.messages.length > 0,
-    sessionLoading: session.sessionLoading,
-    sessionError: session.sessionError,
-    sessionMode: session.sessionMode,
-    isStreaming: state.isStreaming,
+  const learning = useLearningMode({
+    routeSessionId: sessionId ?? null,
+    sessionLoading,
     submit,
   });
   return (
     <>
-      <span data-testid="loading">
-        {String(session.sessionLoading)}
-      </span>
-      <span data-testid="error">{session.sessionError}</span>
+      <span data-testid="loading">{String(sessionLoading)}</span>
+      <span data-testid="topic">{learning.topic?.path_id ?? "none"}</span>
       <span data-testid="server-id">{state.sessionId ?? "none"}</span>
     </>
   );
@@ -140,28 +133,28 @@ beforeEach(() => {
   mocks.requests.length = 0;
   mocks.emit = undefined;
   mocks.topic.mockReset();
-  mocks.sessions.mockReset();
   mocks.getSession.mockReset();
   mocks.replace.mockClear();
+  sessionStorage.clear();
 });
 
-describe("mastery opening binding", () => {
-  it("waits for an empty topic's draft and sends exactly once with its path", async () => {
+describe("learning mode's opening", () => {
+  it("waits for an empty topic's map and sends exactly once with its path, without navigating", async () => {
     const pending = deferred<ReturnType<typeof topic>>();
     mocks.topic.mockReturnValue(pending.promise);
     setPendingPrompt("Design my outline", MASTERY_OPENING_SCOPE);
     render(view("topic_created"));
     expect(starts()).toHaveLength(0);
-    expect(screen.getByTestId("loading")).toHaveTextContent("true");
     await act(async () => pending.resolve(topic("topic_created")));
     await waitFor(() => expect(starts()).toHaveLength(1));
     expect(starts()[0]).toMatchObject({
+      // The outline conversation runs on DeepTutor's own mastery agent.
+      capability: "mastery_path",
       workspace_mode: "mastery_path",
       mastery_path_id: "topic_created",
       mastery_session_mode: "outline",
       content: "Design my outline",
     });
-    expect(screen.getByTestId("server-id")).toHaveTextContent("none");
     await act(async () =>
       mocks.emit?.({
         type: "session",
@@ -169,13 +162,11 @@ describe("mastery opening binding", () => {
       }),
     );
     await waitFor(() =>
-      expect(mocks.replace).toHaveBeenCalledWith(
-        "/learning/mastery/topic_created/sessions/unified_bound",
-        {
-          scroll: false,
-        },
-      ),
+      expect(screen.getByTestId("server-id")).toHaveTextContent("unified_bound"),
     );
+    // The conversation stays on the chat page: learning mode itself
+    // navigates nowhere.
+    expect(mocks.replace).not.toHaveBeenCalled();
     expect(starts()).toHaveLength(1);
   });
 
@@ -189,6 +180,7 @@ describe("mastery opening binding", () => {
     rendered.rerender(view("topic_next"));
     await act(async () => old.resolve(topic("topic_old")));
     expect(starts()).toHaveLength(0);
+    expect(screen.getByTestId("topic")).toHaveTextContent("none");
     await act(async () => next.resolve(topic("topic_next")));
     await waitFor(() => expect(starts()).toHaveLength(1));
     expect(starts()[0]).toMatchObject({
@@ -196,40 +188,20 @@ describe("mastery opening binding", () => {
     });
   });
 
-  it("does not send when existing-session membership fails", async () => {
-    mocks.topic.mockResolvedValue(topic("topic_created"));
-    mocks.sessions.mockResolvedValue([]);
-    render(view("topic_created", "other_session"));
-    await waitFor(() =>
-      expect(screen.getByTestId("error").textContent).toContain(
-        "different topic",
-      ),
-    );
-    expect(starts()).toHaveLength(0);
-  });
-
-  it("blocks opening while an existing session loads and after failure", async () => {
+  it("blocks the opening while an existing conversation loads", async () => {
     const pending = deferred<never>();
     mocks.topic.mockResolvedValue(topic("topic_created"));
-    mocks.sessions.mockResolvedValue([{ session_id: "session_saved" }]);
     mocks.getSession.mockReturnValue(pending.promise);
+    setPendingPrompt("Design my outline", MASTERY_OPENING_SCOPE);
     render(view("topic_created", "session_saved"));
     await waitFor(() => expect(mocks.getSession).toHaveBeenCalled());
-    expect(starts()).toHaveLength(0);
-    await act(async () =>
-      pending.reject(new Error("Session unavailable")),
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("error")).toHaveTextContent(
-        "Session unavailable",
-      ),
-    );
+    expect(screen.getByTestId("loading")).toHaveTextContent("true");
+    await act(async () => pending.reject(new Error("Session unavailable")));
     expect(starts()).toHaveLength(0);
   });
 
   it("preserves an existing session's stored study mode", async () => {
     mocks.topic.mockResolvedValue(topic("topic_created"));
-    mocks.sessions.mockResolvedValue([{ session_id: "session_saved" }]);
     mocks.getSession.mockResolvedValue({
       session_id: "session_saved",
       messages: [],
@@ -246,12 +218,36 @@ describe("mastery opening binding", () => {
     expect(screen.getByTestId("server-id")).toHaveTextContent(
       "session_saved",
     );
+    await waitFor(() => expect(screen.getByTestId("topic")).toHaveTextContent("topic_created"));
     expect(starts()).toHaveLength(0);
+  });
+
+  it("loads a legacy mastery session and sends tm_mastery on the next turn", async () => {
+    mocks.topic.mockResolvedValue(topic("topic_created"));
+    mocks.getSession.mockResolvedValue({
+      session_id: "session_saved",
+      messages: [],
+      preferences: {
+        capability: "mastery_path",
+        workspace_mode: "mastery_path",
+        mastery_path_id: "topic_created",
+        mastery_session_mode: "study",
+      },
+    });
+    setPendingPrompt("Continue the legacy lesson", MASTERY_OPENING_SCOPE);
+    render(view("topic_created", "session_saved"));
+    await waitFor(() => expect(starts()).toHaveLength(1));
+    expect(starts()[0]).toMatchObject({
+      capability: "tm_mastery",
+      workspace_mode: "mastery_path",
+      mastery_path_id: "topic_created",
+      mastery_session_mode: "study",
+      content: "Continue the legacy lesson",
+    });
   });
 
   it("refreshes the learning map without reloading an existing conversation", async () => {
     mocks.topic.mockResolvedValue(topic("topic_created"));
-    mocks.sessions.mockResolvedValue([{ session_id: "session_saved" }]);
     mocks.getSession.mockResolvedValue({
       session_id: "session_saved",
       messages: [],
@@ -275,67 +271,4 @@ describe("mastery opening binding", () => {
     expect(mocks.getSession).toHaveBeenCalledTimes(loads);
     expect(screen.getByTestId("loading")).toHaveTextContent("false");
   });
-
-  it("discards an in-flight session snapshot after switching paths", async () => {
-    const pending = deferred<Record<string, unknown>>();
-    mocks.topic.mockImplementation((id: string) =>
-      Promise.resolve(topic(id)),
-    );
-    mocks.sessions.mockResolvedValue([{ session_id: "session_old" }]);
-    mocks.getSession.mockReturnValue(pending.promise);
-    const rendered = render(view("topic_old", "session_old"));
-    await waitFor(() => expect(mocks.getSession).toHaveBeenCalled());
-    const signal = mocks.getSession.mock.calls[0][1] as AbortSignal;
-    rendered.rerender(view("topic_next"));
-    await waitFor(() => expect(starts()).toHaveLength(1));
-    expect(signal.aborted).toBe(true);
-    await act(async () =>
-      pending.resolve({ session_id: "session_old", messages: [] }),
-    );
-    expect(screen.getByTestId("server-id")).toHaveTextContent("none");
-    expect(starts()).toHaveLength(1);
-  });
-
-  it("ignores an old membership response after navigating to a new draft", async () => {
-    const membership = deferred<unknown[]>();
-    mocks.topic.mockImplementation((id: string) =>
-      Promise.resolve(topic(id)),
-    );
-    mocks.sessions.mockReturnValue(membership.promise);
-    const rendered = render(view("topic_old", "old_session"));
-    await waitFor(() => expect(mocks.sessions).toHaveBeenCalled());
-    rendered.rerender(view("topic_next"));
-    await waitFor(() => expect(starts()).toHaveLength(1));
-    await act(async () =>
-      membership.resolve([{ session_id: "old_session" }]),
-    );
-    expect(starts()).toHaveLength(1);
-    expect(screen.getByTestId("error")).toBeEmptyDOMElement();
-  });
-});
-
-it("only admits the exact committed draft and configuration", () => {
-  const ready = {
-    binding: { routeKey: "topic:new", draftKey: "draft-new" },
-    routeKey: "topic:new",
-    sessionKey: "draft-new",
-    workspaceMode: "mastery_path",
-    masteryPathId: "topic",
-    pathId: "topic",
-    masterySessionMode: "outline",
-    requestedMode: "outline",
-  };
-  expect(isMasteryDraftSendReady(ready)).toBe(true);
-  for (const override of [
-    { binding: null },
-    { sessionKey: "old-session" },
-    { sessionKey: "draft-old" },
-    { routeKey: "other:new" },
-    { workspaceMode: "chat" },
-    { masteryPathId: "other" },
-    { masterySessionMode: "study" },
-  ])
-    expect(isMasteryDraftSendReady({ ...ready, ...override })).toBe(
-      false,
-    );
 });

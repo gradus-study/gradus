@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import Tooltip from "@/shared/ui/Tooltip";
@@ -245,7 +246,7 @@ export default function McpCatalogBrowser({
           value={queryDraft}
           onChange={(e) => setQueryDraft(e.target.value)}
           placeholder={t("Search MCP services…")}
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--card)] py-2 pl-9 pr-3 text-[13px] text-[var(--foreground)] outline-none transition-colors placeholder:text-[var(--muted-foreground)]/70 focus:border-[var(--ring)]"
+          className="w-full rounded-lg border border-[var(--border)] bg-[var(--card)] py-2 pl-9 pr-3 text-[13px] text-[var(--foreground)] outline-hidden transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--ring)]"
           spellCheck={false}
         />
       </div>
@@ -374,7 +375,7 @@ function EntryCard({
             onOpen();
           }
         }}
-        className="group flex h-full cursor-pointer flex-col rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-sm transition-all hover:border-[var(--foreground)]/30 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]/40"
+        className="group flex h-full cursor-pointer flex-col rounded-xl border border-[var(--border)] bg-[var(--card)] p-4 shadow-sm transition-all hover:border-[var(--foreground)]/30 hover:shadow-md focus:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--primary)]/40"
       >
         <div className="flex items-start gap-2.5">
           <BrandIcon namespace="mcp" id={entry.id} name={entry.display_name} />
@@ -694,7 +695,7 @@ function EntryDetail({
             disabled={
               installing || probing || !ready || (atCapacity && !savedConfig)
             }
-            className="inline-flex items-center gap-2 rounded-lg bg-[var(--primary)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-lg bg-[var(--primary)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-60"
           >
             {installing ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -741,7 +742,7 @@ function FilterChip({
         active
           ? "border-[var(--foreground)] bg-[var(--foreground)] text-[var(--background)]"
           : muted
-            ? "border-dashed border-[var(--border)] text-[var(--muted-foreground)]/80 hover:text-[var(--foreground)]"
+            ? "border-dashed border-[var(--border)] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
             : "border-[var(--border)] text-[var(--muted-foreground)] hover:border-[var(--foreground)]/30 hover:text-[var(--foreground)]"
       }`}
     >
@@ -749,7 +750,7 @@ function FilterChip({
       {typeof count === "number" && (
         <span
           className={`tabular-nums ${
-            active ? "opacity-80" : "text-[var(--muted-foreground)]/70"
+            active ? "opacity-80" : "text-[var(--muted-foreground)]"
           }`}
         >
           {count}

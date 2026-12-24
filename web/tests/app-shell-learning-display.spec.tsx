@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import React from "react";
 import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -14,6 +15,13 @@ const principal = (id: string) =>
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: id });
 const scale = () =>
   document.documentElement.style.getPropertyValue("--learning-font-scale");
+// The app shell re-reads /api/settings/ui whenever the principal changes.
+// Let that async pass settle inside act; otherwise its `languageReady`
+// update lands after the test's act scope and trips the act warning guard.
+const settleLanguageBootstrap = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 beforeEach(() => {
   updateRecoveryPrincipal(null);
   localStorage.clear();
@@ -42,6 +50,7 @@ it("loads server preferences and resets across accounts without browser caching"
   act(() => principal(owner));
   await waitFor(() => expect(scale()).toBe("0.9"));
   act(() => updateRecoveryPrincipal(null));
+  await settleLanguageBootstrap();
   expect(scale()).toBe("1");
   expect(
     Object.keys(localStorage).some((key) =>
@@ -68,6 +77,7 @@ it("ignores stale account responses and stale Apply publications", async () => {
   );
   await waitFor(() => expect(finish).toBeDefined());
   act(() => updateRecoveryPrincipal(null));
+  await settleLanguageBootstrap();
   await act(async () => {
     finish({ content_font_scale: 150, content_line_spacing: "relaxed" });
   });

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 export type RuntimeHealth =
   | "healthy"
   | "degraded"
@@ -125,9 +126,9 @@ export function parseRuntimeStatus(raw: unknown): RuntimeStatusModel {
       "recovery_interval_seconds",
       1,
     ),
-    protocolVersion: text(source.protocol_version ?? "2.0", "protocol_version"),
+    protocolVersion: text(source.protocol_version ?? "8.0", "protocol_version"),
     minimumWebProtocolVersion: text(
-      source.minimum_web_protocol_version ?? "2.0",
+      source.minimum_web_protocol_version ?? "8.0",
       "minimum_web_protocol_version",
     ),
   };

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { apiFetch, apiUrl } from "@/lib/api";
 import { settingsAnchorHref } from "@/features/settings/navigation/settings-nav";
 
@@ -72,7 +73,6 @@ export const READINESS_SECTION_ORDER = [
   "document_parsing",
   "tools",
   "visualizers",
-  "video_learning",
   "runtime",
 ] as const;
 
@@ -159,15 +159,10 @@ export const EXPLAINED_DETAIL_CODES: ReadonlySet<string> = new Set([
   "knowledge_base_not_ready",
   "visualizer_disabled",
   "visualizer_not_installed",
-  "visualizer_runtime_missing",
   "tool_disabled",
   "tool_backend_not_configured",
   "enabled_tool_backend_failing",
   "tool_backend_unavailable",
-  "video_provider_not_selected",
-  "video_provider_not_configured",
-  "selected_video_provider_not_configured",
-  "selected_video_provider_unknown",
   "coordination_not_selected",
   "redis_url_missing",
   "redis_unreachable",
@@ -183,8 +178,6 @@ const CATALOG_ANCHORS: Record<string, string> = {
   search: "search",
   tts: "tts",
   stt: "stt",
-  imagegen: "imagegen",
-  videogen: "videogen",
 };
 
 const SECTION_ANCHORS: Record<string, string> = {
@@ -192,7 +185,6 @@ const SECTION_ANCHORS: Record<string, string> = {
   // the parsing section is the category key.
   "parser.": "knowledge",
   "tool.": "tools",
-  "video.": "video-learning",
   "runtime.": "network",
 };
 

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   useCallback,
@@ -13,12 +14,13 @@ import {
   useAnimationControls,
   useReducedMotion,
 } from "framer-motion";
+import { useInertBackground } from "@/hooks/useModalDialog";
 import { pickerFlight, peekPickerOrigin } from "@/lib/picker-origin";
 
 // Ref-count of currently-open PickerShells. While any are open we mark the
 // <body> so global CSS can freeze ambient background animations (the sidebar
 // "running session" pulse / breathing titles). Those repaints were being
-// re-sampled by the modal's `backdrop-blur`, which read as a constant flicker
+// re-sampled by the modal's `backdrop-blur-sm`, which read as a constant flicker
 // behind the frosted scrim. Freezing them keeps the backdrop rock-steady.
 let openShellCount = 0;
 function acquireBodyFlag() {
@@ -36,7 +38,7 @@ function releaseBodyFlag() {
 
 /**
  * Behavioral wrapper for fullscreen pickers (NotebookRecordPicker,
- * HistorySessionPicker, MemoryPicker, QuestionBankPicker, PersonaPicker,
+ * HistorySessionPicker, QuestionBankPicker, PersonaPicker,
  * BookReferencePicker, SaveToNotebookModal, …). Each of those was rolled
  * by hand and skipped the basic dialog-behavior contract — Escape, backdrop
  * click, body scroll lock, focus trap, ARIA roles. This component lifts
@@ -107,6 +109,7 @@ export default function PickerShell({
   backdropClass = "bg-[var(--overlay)]",
 }: PickerShellProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  useInertBackground(dialogRef, open);
   const previouslyFocusedRef = useRef<HTMLElement | null>(null);
   const reduceMotion = useReducedMotion();
   const cardControls = useAnimationControls();

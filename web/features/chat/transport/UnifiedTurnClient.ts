@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type {
   ClientCommand,
   ServerEvent,
@@ -45,7 +46,9 @@ function toStreamEvent(event: ServerEvent): StreamEvent | null {
     // Translate them for the chat reducer instead of leaving STREAM_START
     // pending forever. A failed subscription can still recover its live turn.
     const terminal = new Set([
-      "start_turn_rejected", "regenerate_rejected", "invalid_command",
+      "start_turn_rejected", "regenerate_rejected", "regenerate_busy",
+      "conversation_changed", "invalid_command",
+      "attachment_unavailable", "attachment_size_exceeded",
       "invalid_json", "unsupported_protocol_version", "unknown_message_type",
     ]).has(event.error_code);
     return {
@@ -60,6 +63,8 @@ function toStreamEvent(event: ServerEvent): StreamEvent | null {
         reason: event.error_code,
         retryable: event.retryable,
         turn_terminal: terminal,
+        // Which files were refused.
+        ...(event.metadata?.attachments ? { attachments: event.metadata.attachments } : {}),
         ...(terminal ? { status: "failed" } : {}),
       },
     };
@@ -83,13 +88,13 @@ function toStreamEvent(event: ServerEvent): StreamEvent | null {
 type OutboundTurnCommand = ChatMessage | ClientCommand;
 
 function command(message: OutboundTurnCommand): ClientCommand {
-  if ("protocol_version" in message && message.protocol_version === "2.0") {
+  if ("protocol_version" in message && message.protocol_version === "8.0") {
     return message as ClientCommand;
   }
-  return { ...message, protocol_version: "2.0" } as ClientCommand;
+  return { ...message, protocol_version: "8.0" } as ClientCommand;
 }
 
-/** Transitional surface API backed entirely by the validated v2 runtime. */
+/** Transitional surface API backed entirely by the validated v3 runtime. */
 export class UnifiedTurnClient {
   private readonly runtime: TurnRuntimeClient;
   private connectionState: RuntimeConnectionState = "idle";

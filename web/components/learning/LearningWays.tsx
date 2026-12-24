@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { pageGridClass } from '@/components/layout/FeaturePage'
 import Link from 'next/link'
@@ -82,7 +83,7 @@ export function LearningWays() {
                       <ArrowUpRight
                         size={18}
                         aria-hidden="true"
-                        className="text-muted-foreground/50 transition duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground group-focus-within:text-foreground motion-reduce:transform-none"
+                        className="text-muted-foreground transition duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground group-focus-within:text-foreground motion-reduce:transform-none"
                       />
                     </span>
                     <motion.h3
@@ -219,7 +220,7 @@ function WayPanel({
             first?.focus()
           }
         }}
-        className="relative flex overflow-hidden border border-border bg-card shadow-[0_32px_100px_-24px_rgb(0_0_0/0.3)] max-h-[calc(100dvh-1.5rem)] w-full max-w-[35rem] flex-col outline-none sm:max-h-[calc(100dvh-3rem)]"
+        className="relative flex overflow-hidden border border-border bg-card shadow-[0_32px_100px_-24px_rgb(0_0_0/0.3)] max-h-[calc(100dvh-1.5rem)] w-full max-w-[35rem] flex-col outline-hidden sm:max-h-[calc(100dvh-3rem)]"
       >
         <motion.div
           layout="position"

@@ -1,8 +1,18 @@
+// Modified by the Gradus project, 2026.
 import {
   DEFAULT_UI_LAYOUT,
+  UI_LAYOUTS,
   UI_LAYOUT_ATTRIBUTE,
   UI_LAYOUT_STORAGE_KEY,
 } from "@/lib/ui-layout";
+import {
+  CLARITY_APPEARANCE_STORAGE_KEY,
+  RADIX_APPEARANCE_STORAGE_KEY,
+  DEFAULT_SKIN,
+  SKINS,
+  SKIN_ATTRIBUTE,
+  SKIN_STORAGE_KEY,
+} from "@/lib/theme-skins";
 
 /**
  * ThemeScript - Initializes theme from localStorage before React hydration
@@ -16,37 +26,55 @@ import {
 export default function ThemeScript() {
   const themeScript = `
     (function() {
+      var html = document.documentElement;
+      // Skin axis first (see lib/theme-skins.ts): it decides how the palette
+      // below maps onto classes. A missing or unknown value gets the default.
+      var skin = '${DEFAULT_SKIN}';
       try {
-        const stored = localStorage.getItem('deeptutor-theme');
-
-        document.documentElement.classList.remove('dark', 'theme-glass', 'theme-snow');
-
-        if (stored === 'dark') {
-          document.documentElement.classList.add('dark');
-        } else if (stored === 'glass') {
-          document.documentElement.classList.add('dark', 'theme-glass');
-        } else if (stored === 'snow') {
-          document.documentElement.classList.add('theme-snow');
-        } else if (stored === 'light') {
-          // already clean
-        } else {
-          // Missing, "system", or unrecognized: paint the OS palette for this
-          // load only. Do not freeze it into localStorage.
-          if (window.matchMedia('(prefers-color-scheme: dark)').matches) {
-            document.documentElement.classList.add('dark');
-          } else {
-            document.documentElement.classList.add('theme-snow');
-          }
-        }
+        var storedSkin = localStorage.getItem('${SKIN_STORAGE_KEY}');
+        if (${JSON.stringify(SKINS)}.indexOf(storedSkin) >= 0) skin = storedSkin;
       } catch (e) {
         /* localStorage may be disabled */
+      }
+      html.setAttribute('${SKIN_ATTRIBUTE}', skin);
+      // Palette (lib/theme.ts effectivePreference + paletteClasses): Clarity / Radix
+      // reads its own light/dark key, the upstream skin its browser-local one.
+      // Missing, "system" or unrecognized: paint the OS appearance for this
+      // load only, never freezing it into localStorage.
+      var theme;
+      try {
+        if (skin !== 'deeptutor') {
+          var mode = localStorage.getItem(skin === 'radix' ? '${RADIX_APPEARANCE_STORAGE_KEY}' : '${CLARITY_APPEARANCE_STORAGE_KEY}');
+          theme = mode === 'light' ? 'snow' : mode === 'dark' ? 'dark' : null;
+        } else {
+          theme = localStorage.getItem('deeptutor-theme');
+        }
+      } catch (e) {
+        theme = null;
+      }
+      if (theme !== 'light' && theme !== 'dark' && theme !== 'glass' && theme !== 'snow') {
+        try {
+          theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'snow';
+        } catch (e) {
+          theme = 'snow';
+        }
+      }
+      html.classList.remove('dark', 'theme-glass', 'theme-snow');
+      if (skin !== 'deeptutor') {
+        if (theme === 'dark' || theme === 'glass') html.classList.add('dark');
+      } else if (theme === 'dark') {
+        html.classList.add('dark');
+      } else if (theme === 'glass') {
+        html.classList.add('dark', 'theme-glass');
+      } else if (theme === 'snow') {
+        html.classList.add('theme-snow');
       }
       // UI layout tokens (see lib/ui-layout.ts) must also paint before React.
       try {
         const layout = localStorage.getItem('${UI_LAYOUT_STORAGE_KEY}');
         document.documentElement.setAttribute(
           '${UI_LAYOUT_ATTRIBUTE}',
-          layout === 'classic' || layout === 'modern' ? layout : '${DEFAULT_UI_LAYOUT}',
+          ${JSON.stringify(UI_LAYOUTS)}.indexOf(layout) >= 0 ? layout : '${DEFAULT_UI_LAYOUT}',
         );
       } catch (e) {
         document.documentElement.setAttribute('${UI_LAYOUT_ATTRIBUTE}', '${DEFAULT_UI_LAYOUT}');

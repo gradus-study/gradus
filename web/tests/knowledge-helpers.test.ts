@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -23,26 +24,22 @@ test("knowledge upload extension matching supports compound Docling suffixes", (
   assert.equal(getFileExtension("plain.XML", allowed), ".xml");
 });
 
-test("PageIndex providers do not expose embedding metadata", () => {
-  assert.equal(providerUsesEmbeddingMetadata("pageindex"), false);
-  assert.equal(providerUsesEmbeddingMetadata("pageindex-oss"), false);
-  assert.equal(providerUsesEmbeddingMetadata("llamaindex"), true);
+test("embedding metadata requires a provider", () => {
+  assert.equal(providerUsesEmbeddingMetadata(), false);
+  assert.equal(providerUsesEmbeddingMetadata(""), false);
+  assert.equal(providerUsesEmbeddingMetadata("cheap_first"), true);
   assert.equal(providerUsesEmbeddingMetadata("graphrag"), true);
 });
 
-test("PageIndex OSS upload policy accepts PDF only", () => {
+test("supported providers preserve the parser upload policy", () => {
   const base = {
     extensions: [".pdf", ".pptx", ".txt"],
     accept: ".pdf,.pptx,.txt",
     max_file_size_bytes: 100,
   };
-  assert.deepEqual(uploadPolicyForProvider(base, "pageindex-oss"), {
-    extensions: [".pdf"],
-    accept: ".pdf",
-    max_file_size_bytes: 100,
-    allow_any_extension: false,
-  });
-  assert.equal(uploadPolicyForProvider(base, "llamaindex"), base);
+  assert.equal(uploadPolicyForProvider(base, "cheap_first"), base);
+  assert.equal(uploadPolicyForProvider(base, "graphrag"), base);
+  assert.equal(uploadPolicyForProvider(base, "lightrag"), base);
 });
 
 test("unbounded parser policy delegates unknown extensions", () => {
@@ -105,9 +102,22 @@ test("kbCanReindex supports recovery and changing a healthy KB's model", () => {
     true,
   );
   assert.equal(
-    kbCanReindex(kb({ statistics: { raw_documents: 1, active_match: true } })),
+    kbCanReindex(
+      kb({
+        statistics: {
+          rag_provider: "graphrag",
+          raw_documents: 1,
+          active_match: true,
+        },
+      }),
+    ),
     true,
   );
+  assert.equal(
+    kbCanReindex(kb({ statistics: { raw_documents: 1, active_match: true } })),
+    false,
+  );
+  assert.equal(kbProvider(kb({})), "cheap_first");
 });
 
 test("resolveKnowledgeIndexFailure preserves actionable backend metadata", () => {
@@ -189,7 +199,7 @@ test("taskFailureMessage keeps trace details out of the primary error", () => {
 });
 
 test("engine status follows the credential and install state", () => {
-  // IMA holds one account credential pair, like PageIndex.
+  // IMA holds one account credential pair.
   assert.equal(
     providerConnectionStatus({
       id: "ima",
@@ -207,12 +217,12 @@ test("engine status follows the credential and install state", () => {
     "ready",
   );
   assert.equal(
-    providerConnectionStatus({ id: "llamaindex", configured: true }),
+    providerConnectionStatus({ id: "cheap_first", configured: true }),
     "ready",
   );
   assert.equal(
     providerConnectionStatus({
-      id: "pageindex",
+      id: "future-hosted",
       configured: false,
       requires_api_key: true,
     }),
@@ -238,9 +248,13 @@ test("a MarginNote library shows devices instead of files and index versions", (
   // push objects into it.
   const marginNote: KnowledgeBase = {
     name: "MN4",
-    metadata: { type: "marginnote4", db_path: "/data/mn4/MN4.db" },
+    metadata: { type: "marginnote4" },
   };
   assert.deepEqual(kbDetailSections(marginNote), ["devices", "settings"]);
+  // Devices are managed by whoever may write to the library.
+  assert.deepEqual(kbDetailSections({ ...marginNote, read_only: true }), [
+    "settings",
+  ]);
   assert.equal(isMarginNoteKb(marginNote), true);
   assert.equal(kbProvider(marginNote), "marginnote4");
 });
@@ -248,18 +262,25 @@ test("a MarginNote library shows devices instead of files and index versions", (
 test("an ordinary knowledge base has no devices section", () => {
   const indexed: KnowledgeBase = {
     name: "Papers",
-    statistics: { rag_provider: "llamaindex" },
+    statistics: { rag_provider: "cheap_first" },
   };
   assert.deepEqual(kbDetailSections(indexed), [
     "files",
     "add",
     "folders",
     "github",
-    "web",
     "versions",
     "settings",
   ]);
   assert.equal(isMarginNoteKb(indexed), false);
+});
+
+test("a read-only knowledge base offers no section for adding material", () => {
+  assert.deepEqual(kbDetailSections({ name: "Shared", read_only: true }), [
+    "files",
+    "versions",
+    "settings",
+  ]);
 });
 
 test("connected knowledge bases do not expose local source-folder controls", () => {
@@ -268,6 +289,6 @@ test("connected knowledge bases do not expose local source-folder controls", () 
       name: "Obsidian",
       metadata: { type: "obsidian", vault_path: "/notes" },
     }),
-    ["files", "add", "github", "web", "versions", "settings"],
+    ["files", "add", "github", "versions", "settings"],
   );
 });

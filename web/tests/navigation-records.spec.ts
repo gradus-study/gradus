@@ -1,26 +1,23 @@
+// Modified by the Gradus project, 2026.
 import { expect, it } from 'vitest'
 import { allLearningActivity, type LearningSources } from '@/lib/learning-dashboard'
-import { categoryForPath, partnerSessionHref, isNavigationTargetActive } from '@/lib/navigation'
+import { categoryForPath, isNavigationTargetActive } from '@/lib/navigation'
 
 it('keeps old feature URLs in their new categories', () => {
-  for (const path of ['/chat/old-session', '/co-writer/old-document', '/kanban'])
+  for (const path of ['/chat/old-session', '/co-writer/old-document', '/kanban', '/notebooks/old-notebook'])
     expect(categoryForPath(path)).toBe('home')
-  for (const path of ['/learning/books/old-book', '/learning/reading/old-material'])
-    expect(categoryForPath(path)).toBe('learning')
-  for (const path of ['/space', '/space/chat-history', '/knowledge-bases/old-kb', '/notebooks/old-notebook'])
+  expect(categoryForPath('/learning/books/old-book')).toBe('learning')
+  for (const path of ['/space', '/space/chat-history', '/knowledge-bases/old-kb'])
     expect(categoryForPath(path)).toBe('resources')
   // The account's own places, the same in every workspace.
-  for (const path of ['/personalization', '/agents', '/space/mcp', '/space/skills', '/space/personas', '/memory/l1'])
+  for (const path of ['/personalization', '/agents', '/space/mcp', '/space/skills', '/space/personas'])
     expect(categoryForPath(path)).toBe('personalization')
-  expect(categoryForPath('/partners/groups/old-group')).toBe('partners')
 })
 
 it('retains duplicate question IDs from distinct workspaces and preserves exact origin in links', () => {
   const sources: LearningSources = {
-    books: [],
+
     mastery: [],
-    reading: [],
-    watching: [],
     practice: [
       {
         id: 1,
@@ -45,15 +42,6 @@ it('retains duplicate question IDs from distinct workspaces and preserves exact 
     '/learning/practice?question=1&dt_workspace=',
   ])
   expect(sources.practice?.[0].question).toBe('Original question')
-})
-
-it('encodes partner identities and session keys independently without rewriting them', () => {
-  const url = new URL(
-    partnerSessionHref({ kind: 'partner', owner_id: '研究伙伴', session_key: 'web:old/+?' }),
-    'https://example.test'
-  )
-  expect(decodeURIComponent(url.pathname)).toBe('/partners/研究伙伴')
-  expect(url.searchParams.get('session')).toBe('web:old/+?')
 })
 
 it('highlights only the open question in its original workspace', () => {

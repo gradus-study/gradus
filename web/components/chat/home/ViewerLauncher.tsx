@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * ViewerLauncher — the viewer's "+" tab, and the one place that names
@@ -211,7 +212,7 @@ export default function ViewerLauncher({
 
       <p className="px-1.5 text-[11.5px] leading-[1.65] text-[var(--muted-foreground)]">
         {t(
-          "Quiz follow-ups, subagent runs, figures, and the files and links in a reply open here on their own. Select text in a reply to ask Dito, a partner or an agent about just that passage.",
+          "Quiz follow-ups, subagent runs, figures, and the files and links in a reply open here on their own. Select text in a reply to ask Dito or an agent about just that passage.",
         )}
       </p>
 
@@ -259,7 +260,7 @@ function AddressBar({ onOpenUrl }: { onOpenUrl: (url: string) => void }) {
         aria-label={t("Open URL")}
         placeholder={t("Enter a web address")}
         autoFocus
-        className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--foreground)] outline-none placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_75%,transparent)]"
+        className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--foreground)] outline-hidden placeholder:text-[var(--muted-foreground)]"
       />
       <button
         type="submit"
@@ -320,8 +321,7 @@ function ToolTile({
 
 /**
  * "Ask Dito", with everyone else a side chat can be opened with one click
- * away: the tile itself opens Dito, the chevron on its edge lists partners,
- * partner groups and agents.
+ * away: the tile itself opens Dito, the chevron on its edge lists connected agents.
  */
 function SideChatTile({
   description,

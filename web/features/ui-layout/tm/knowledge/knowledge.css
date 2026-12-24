@@ -1,0 +1,550 @@
+/* MIT-licensed project file (not derived from DeepTutor sources). */
+
+/* The book catalogue in the Gradus shell. Only semantic tokens; the
+   list owns the page's one scroller and the tabs scroll inside themselves. */
+
+.kn-page { font-size: var(--font-size-sm); }
+.kn-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; }
+.kn-main { min-width: 0; }
+.kn-controls { position: relative; }
+
+.kn-notice {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--info-surface);
+  color: var(--info);
+  font-size: var(--font-size-xs);
+}
+
+.kn-tabs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 2px 0 14px;
+}
+/* A row with more libraries than fit scrolls sideways. Each arrow
+   takes its own gutter beside the scrolling viewport, so it never covers a
+   tab; the viewport narrows while an arrow is shown. The hidden edge also
+   fades inside the viewport; the fade is an alpha mask, not a colour. */
+.kn-tabs-scroller {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.kn-tabs-scroller[data-overflow-end] .kn-tablist {
+  mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
+}
+.kn-tabs-scroller[data-overflow-start] .kn-tablist {
+  mask-image: linear-gradient(to left, black calc(100% - 24px), transparent);
+}
+.kn-tabs-scroller[data-overflow-start][data-overflow-end] .kn-tablist {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 24px,
+    black calc(100% - 24px),
+    transparent
+  );
+}
+.kn-tabs-arrow {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+.kn-tabs-arrow:hover { background: var(--muted); color: var(--foreground); }
+.kn-tablist {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: none;
+}
+.kn-tablist::-webkit-scrollbar { display: none; }
+.kn-tablist-placeholder > span {
+  display: block;
+  flex-shrink: 0;
+  width: 76px;
+  height: 28px;
+  border-radius: var(--radius-md);
+  background: var(--muted);
+}
+.kn-tab {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 7px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+.kn-tab:hover { background: var(--muted); color: var(--foreground); }
+.kn-tab[aria-selected="true"] {
+  border-color: var(--foreground);
+  background: var(--card);
+  color: var(--foreground);
+  font-weight: 600;
+}
+.kn-tab[data-unavailable="true"] { border-style: dashed; }
+.kn-tab-name { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.kn-tab-count { font-weight: 400; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.kn-tab-state { font-size: var(--font-size-xs); font-weight: 400; color: var(--warning); }
+.kn-tab-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--info); }
+.kn-tab[data-status="failed"] .kn-tab-dot { background: var(--destructive); }
+.kn-tab[data-status="pending"] .kn-tab-dot { background: var(--warning); }
+
+.kn-menu-root { position: relative; z-index: 5; flex-shrink: 0; }
+.kn-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 80;
+  width: 208px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-raised);
+}
+.kn-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  text-align: left;
+  font-size: var(--font-size-sm);
+}
+.kn-menu-item:hover { background: var(--muted); }
+.kn-menu-item:disabled { opacity: 0.5; }
+.kn-menu-danger { color: var(--destructive); }
+.kn-menu-error {
+  margin: 4px;
+  padding: 6px 8px;
+  border-radius: var(--radius-md);
+  background: var(--destructive-surface);
+  color: var(--destructive-surface-foreground);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+
+.kn-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-bottom: 10px;
+}
+.kn-search-field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--muted-foreground);
+}
+.kn-search-field:focus-within { outline: 2px solid var(--ring); outline-offset: 1px; }
+.kn-search-field > input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: inherit;
+  outline: none;
+}
+.kn-search-field > input::placeholder { color: var(--muted-foreground); }
+.kn-discipline {
+  flex-shrink: 0;
+  height: 36px;
+  max-width: 168px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--background);
+  color: var(--foreground);
+  font-size: inherit;
+}
+.kn-upload-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 500;
+}
+.kn-upload-button:hover { filter: brightness(0.96); }
+
+.kn-panel { min-width: 0; }
+.kn-skeleton { padding: 0; }
+.kn-skeleton > span { height: 44px; }
+.kn-page-skeleton { min-height: 160px; }
+.kn-rows { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
+.kn-row-item { border-bottom: 1px solid var(--border); }
+.kn-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 58px;
+  padding: 10px 8px;
+  color: var(--foreground);
+  text-align: left;
+}
+.kn-row:hover { background: var(--muted); }
+/* A row with only its title (and chip) has no second line to fill the
+   minimum height. Keep it compact and centred instead of reserving a blank
+   strip under the title for text that does not exist. */
+.kn-row:not(:has(.kn-row-meta, .kn-row-hint, .kn-row-error)) {
+  min-height: 44px;
+  align-items: center;
+}
+.kn-row-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.kn-row-clickable { cursor: pointer; }
+button.kn-row-main:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.kn-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.kn-row-side {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  max-width: 48%;
+}
+.kn-row-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.kn-row-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground);
+}
+.kn-row-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  color: var(--muted-foreground);
+}
+.kn-row-error {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  line-height: 1.4;
+  color: var(--destructive-surface-foreground);
+}
+.kn-row-action {
+  flex-shrink: 0;
+  font-size: var(--font-size-xs);
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.kn-row-action:hover { opacity: 0.85; }
+.kn-row-action-danger { color: var(--destructive); }
+.kn-row-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 180px;
+  text-align: right;
+}
+.kn-row-confirm > p {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: 1.45;
+  color: var(--destructive-surface-foreground);
+}
+.kn-row-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.kn-row-confirm-error {
+  color: var(--destructive);
+}
+.kn-status {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--info-surface);
+  color: var(--info);
+  font-size: var(--font-size-xs);
+  font-weight: 500;
+}
+.kn-status-muted { padding: 0; background: transparent; color: var(--muted-foreground); font-weight: 400; }
+.kn-status[data-tone="warning"] { background: var(--warning-surface); color: var(--warning-foreground); }
+.kn-status[data-tone="failed"] { background: var(--destructive-surface); color: var(--destructive-surface-foreground); }
+.kn-status-action { border: 0; font: inherit; cursor: pointer; }
+.kn-status-action:hover { filter: brightness(0.97); }
+
+.kn-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 8px;
+}
+.kn-empty .tm-empty-tip { padding: 0; }
+.kn-more { display: flex; justify-content: center; padding: 14px 0; }
+.kn-loading-more {
+  margin: 0;
+  padding: 4px 0;
+  text-align: center;
+  font-size: var(--font-size-xs);
+  color: var(--muted-foreground);
+}
+
+.kn-detail {
+  /* Keep the open book beside the list at any scroll position. The top offset
+     clears the shell's top bar; the cap leaves the page a readable edge and
+     lets a long panel scroll inside itself instead of running off-screen. */
+  position: sticky;
+  top: 16px;
+  align-self: start;
+  min-width: 0;
+  max-height: calc(100dvh - 84px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+.kn-detail:focus { outline: none; }
+.kn-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.kn-detail-heading { min-width: 0; }
+.kn-detail-title { margin: 0; font-size: var(--font-size-base); font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.kn-detail-author { margin: 4px 0 0; color: var(--muted-foreground); font-size: var(--font-size-xs); line-height: 1.5; overflow-wrap: anywhere; }
+.kn-detail-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 10px 0 0; }
+.kn-detail-status-note { font-size: var(--font-size-xs); line-height: 1.5; color: var(--muted-foreground); }
+.kn-detail-queue-error {
+  max-width: 100%;
+  margin: 6px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--destructive-surface-foreground);
+}
+.kn-detail-list { margin: 0; padding: 0; }
+.kn-detail-row {
+  display: grid;
+  grid-template-columns: minmax(64px, 0.7fr) minmax(0, 1.3fr);
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+.kn-detail-row:last-child { border-bottom: 0; }
+.kn-detail-row > dt { color: var(--muted-foreground); }
+.kn-detail-row > dd { margin: 0; color: var(--foreground); overflow-wrap: anywhere; }
+.kn-detail-bib { margin-top: 16px; border-top: 1px solid var(--border); }
+.kn-detail-bib > summary {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  color: var(--foreground);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+.kn-detail-bib > summary::-webkit-details-marker { display: none; }
+.kn-detail-bib > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+.kn-detail-bib-caret {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  transition: transform var(--motion-fast);
+}
+.kn-detail-bib[open] .kn-detail-bib-caret { transform: rotate(90deg); }
+.kn-detail-markers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 0 0 6px;
+  padding: 0;
+}
+.kn-detail-marker {
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.kn-detail-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.kn-detail-read {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 20px;
+  border-radius: var(--radius-lg);
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+  text-decoration: none;
+}
+.kn-detail-read:hover { filter: brightness(0.96); }
+.kn-detail-read:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.kn-detail-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-weight: 500;
+}
+.kn-detail-delete:hover {
+  border-color: var(--destructive);
+  color: var(--destructive);
+}
+.kn-detail-delete:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+  border-color: var(--destructive);
+  color: var(--destructive);
+}
+.kn-detail-confirm {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--destructive-surface);
+  color: var(--destructive-surface-foreground);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+}
+.kn-detail-confirm > p { margin: 0; }
+.kn-detail-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 8px; }
+.kn-detail-error { margin: 12px 0 0; color: var(--destructive); font-size: var(--font-size-xs); }
+
+.kn-sheet-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--overlay);
+}
+.kn-sheet {
+  width: 100%;
+  max-height: 88dvh;
+  overflow-y: auto;
+  padding: 16px 18px calc(20px + env(safe-area-inset-bottom));
+  border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+  background: var(--card);
+  color: var(--foreground);
+  box-shadow: var(--shadow-raised);
+}
+.kn-sheet:focus { outline: none; }
+
+.kn-dialog-foot { justify-content: flex-end; margin: 4px 0 0; padding: 0; border: 0; }
+
+/* With no book open the right column holds one quiet line. It sits where the
+   card's title will appear, so opening a book reads as the column filling in.
+   Below the desktop width the details open as a bottom sheet instead. */
+.kn-detail-placeholder { display: none; }
+
+@media (min-width: 1024px) {
+  /* Two fixed columns from the start. The list column's width does
+     not depend on whether a book is open. */
+  .tm-page.kn-page { max-width: 1120px; }
+  .kn-layout { grid-template-columns: minmax(0, 1fr) 320px; }
+  .kn-detail-placeholder {
+    display: block;
+    position: sticky;
+    top: 16px;
+    align-self: start;
+    margin: 0;
+    padding: 17px 19px;
+    color: var(--muted-foreground);
+    font-size: var(--font-size-xs);
+    line-height: 1.5;
+  }
+}
+
+@media (max-width: 639.98px) {
+  /* A long status goes under the title instead of cutting it off. */
+  .kn-row-head { flex-wrap: wrap; row-gap: 4px; }
+  .kn-search { flex-wrap: wrap; }
+  .kn-search-field { flex-basis: 100%; }
+  .kn-discipline { flex: 1; max-width: none; }
+  .kn-tabs-row { gap: 8px; }
+  .kn-tab-name { max-width: 128px; }
+  .kn-row { min-height: 54px; padding: 9px 6px; }
+  .kn-more { padding: 16px 0; }
+}

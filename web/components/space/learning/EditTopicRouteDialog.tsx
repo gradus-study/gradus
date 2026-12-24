@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useMemo, useState, type RefObject } from "react";
@@ -76,7 +77,7 @@ export function EditTopicRouteDialog({
         aria-modal="true"
         aria-labelledby="edit-route-title"
         tabIndex={-1}
-        className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-[26px] border border-[var(--border)] bg-[var(--card)] shadow-2xl outline-none sm:rounded-xl"
+        className="flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-[26px] border border-[var(--border)] bg-[var(--card)] shadow-2xl outline-hidden sm:rounded-xl"
       >
         <header className="flex items-start justify-between border-b border-[var(--border)] px-5 py-4 sm:px-7">
           <div>

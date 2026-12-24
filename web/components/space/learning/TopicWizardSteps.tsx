@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { useId, useState } from 'react'
 import {
@@ -15,9 +16,7 @@ import {
   Loader2,
   MessagesSquare,
   Mountain,
-  Notebook,
   Orbit,
-  PenLine,
   Ruler,
   Sprout,
   Telescope,
@@ -26,7 +25,7 @@ import {
 
 import type { SourceChildren, SourceCandidate, SourceLibrary } from '@/hooks/useTopicSourceLibrary'
 
-import type { Translate } from './format'
+
 import { useTranslation } from 'react-i18next'
 
 /**
@@ -82,7 +81,7 @@ export function GoalStep({
           placeholder={t(
             'I want to build geometric intuition for vector spaces and transformations, then solve eigenvalue problems independently.'
           )}
-          className="mt-2 w-full resize-none rounded-lg border border-[var(--input)] bg-[var(--background)] px-3.5 py-3 text-sm leading-6 outline-none transition focus:border-[var(--ring)] focus:ring-2 focus:ring-[var(--ring)]/15"
+          className="mt-2 w-full resize-none rounded-lg border border-[var(--input)] bg-[var(--background)] px-3.5 py-3 text-sm leading-6 outline-hidden transition focus:border-[var(--ring)] focus:ring-2 focus:ring-[var(--ring)]/15"
         />
       </label>
       <fieldset className="mt-5">
@@ -141,12 +140,8 @@ export function SourcesStep({
   }
   const groups = [
     { key: 'knowledgeBases', label: 'Knowledge bases', icon: Database },
-    { key: 'notebooks', label: 'Notebooks', icon: Notebook },
-    { key: 'books', label: 'Books', icon: BookOpen },
     { key: 'questionSets', label: 'Question bank', icon: ListChecks },
     { key: 'chats', label: 'Conversations', icon: MessagesSquare },
-    { key: 'drafts', label: 'Co-Writer drafts', icon: PenLine },
-    { key: 'partners', label: 'Partners', icon: Users },
   ] as const
   const [tab, setTab] = useState<string>('knowledgeBases')
   const tabId = useId()
@@ -170,7 +165,7 @@ export function SourcesStep({
           placeholder={t('Search materials')}
           value={search}
           onChange={event => setSearch(event.target.value)}
-          className="h-9 min-w-40 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-none focus:ring-2 focus:ring-primary/20"
+          className="h-9 min-w-40 flex-1 rounded-lg border border-border bg-background px-3 text-sm outline-hidden focus:ring-2 focus:ring-primary/20"
         />
       </div>
       <div
@@ -179,7 +174,6 @@ export function SourcesStep({
         className="flex gap-1 overflow-x-auto border-b border-border"
       >
         {groups
-          .filter(item => item.key !== 'partners' || library.partners.length)
           .map(item => (
             <button
               type="button"
@@ -281,8 +275,7 @@ function SourceRow({
   bare?: boolean
 }) {
   const { t } = useTranslation()
-  // A container holds no text of its own — a question-bank category, a study
-  // partner. Showing it a checkbox would promise a selection the server has no
+  // A container holds no text of its own — for example a question-bank category. Showing it a checkbox would promise a selection the server has no
   // way to honour, so it renders as a plain heading and only opens.
   const selectable = item.selectable !== false
   return (
@@ -324,7 +317,7 @@ function SourceRow({
 
 /**
  * What sits inside one opened row: a library's documents, a category's
- * questions, a partner's conversations.
+ * questions.
  *
  * Taking the whole container answers "what does this say about my goal?".
  * Picking one child answers "build this around chapter 3" — a different

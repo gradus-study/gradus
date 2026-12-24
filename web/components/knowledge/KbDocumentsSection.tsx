@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useEffect, useState } from "react";
@@ -84,7 +85,7 @@ export default function KbDocumentsSection({
   const status = resolveKbStatus(kb);
   const isError = status === "error";
   const provider =
-    kb.statistics?.rag_provider || kb.metadata?.rag_provider || "llamaindex";
+    kb.statistics?.rag_provider || kb.metadata?.rag_provider || "cheap_first";
   const policyForProvider = uploadPolicyForProvider(uploadPolicy, provider);
   const publishedLightRagVersion =
     provider === "lightrag"
@@ -196,7 +197,7 @@ export default function KbDocumentsSection({
       )}
 
       {blockedReason && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[12px] text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+        <div className="rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-[12px] text-warning-foreground">
           {blockedReason}
         </div>
       )}
@@ -210,7 +211,7 @@ export default function KbDocumentsSection({
                 type="button"
                 onClick={handleRetry}
                 disabled={!canRetry || retrySubmitting}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-red-300 bg-red-100 px-2 py-1 text-[11.5px] font-medium text-red-800 transition-colors hover:bg-red-200 disabled:opacity-50 dark:border-red-800 dark:bg-red-950/50 dark:text-red-200"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive-surface px-2 py-1 text-[11.5px] font-medium text-destructive-surface-foreground transition-colors hover:bg-destructive/15 disabled:opacity-50"
               >
                 {retrySubmitting || isRetryingHere ? (
                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -262,7 +263,7 @@ export default function KbDocumentsSection({
           type="button"
           onClick={handleSubmit}
           disabled={!canSubmit}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
         >
           {submitting || isUploadingHere ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />

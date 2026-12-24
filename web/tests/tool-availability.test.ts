@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -18,7 +19,7 @@ test("search provider readiness has actionable bilingual copy", () => {
     toolAvailabilityCopy("search_provider_not_configured", "zh"),
     {
       badge: "未配置",
-      detail: "请先在搜索设置中选择提供商。DuckDuckGo 无需 API 密钥。",
+      detail: "请先在搜索设置中配置搜索提供商。",
       href: "/settings#search",
     },
   );
@@ -27,7 +28,7 @@ test("search provider readiness has actionable bilingual copy", () => {
     {
       badge: "Not configured",
       detail:
-        "Choose a provider in Search settings first. DuckDuckGo needs no API key.",
+        "Configure a search provider in Search settings first.",
       href: "/settings#search",
     },
   );

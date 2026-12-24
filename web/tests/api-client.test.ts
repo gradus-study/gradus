@@ -1,12 +1,8 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import {
-  requestBlob,
-  requestJson,
-  requestVoid,
-  setRuntimeAuthEnabled,
-} from "../shared/api/client";
+import { requestBlob, requestJson, requestVoid } from "../shared/api/client";
 import { ApiError } from "../shared/api/errors";
 
 function withFetch(stub: typeof fetch): () => void {
@@ -170,13 +166,14 @@ test("abort and network failures are distinguishable", async () => {
   }
 });
 
-test("the shared boundary keeps the single apiFetch auth redirect gate", async () => {
-  setRuntimeAuthEnabled(false);
+test("the shared boundary returns unauthorized errors to explicit inline handlers", async () => {
   const restore = withFetch(async () =>
     Response.json({ detail: "no" }, { status: 401 }),
   );
   try {
-    const error = await expectApiError(() => requestJson("/private"));
+    const error = await expectApiError(() =>
+      requestJson("/private", { skipAuthRedirect: true }),
+    );
     assert.equal(error.status, 401);
   } finally {
     restore();

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import React, { useState } from "react";
 import {
   fireEvent,
@@ -10,10 +11,12 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { act } from "@testing-library/react";
 import type {
   Catalog,
+  CatalogModel,
+  CatalogProfile,
+  ServiceName,
   SettingsContextValue,
 } from "@/features/settings/store/SettingsStore";
 import { ModelsWorkspace } from "@/components/settings/ModelsWorkspace";
-import { ProvidersWorkspace } from "@/components/settings/ProvidersWorkspace";
 import { RegistryProbe } from "@/components/settings/RegistryControls";
 import {
   flattenModels,
@@ -49,6 +52,10 @@ vi.mock("@/features/knowledge/api/engines", async (importOriginal) => ({
   ...(await importOriginal<object>()),
   getEmbeddingUsage: () => Promise.resolve([]),
 }));
+// It loads its own data and has its own test.
+vi.mock("@/components/settings/SearchUsagePanel", () => ({
+  SearchUsagePanel: () => null,
+}));
 vi.mock("@/components/settings/CodexOAuthCard", () => ({
   CodexOAuthCard: () => <div>Codex sign-in</div>,
 }));
@@ -64,8 +71,6 @@ function fixture(): Catalog {
       "search",
       "tts",
       "stt",
-      "imagegen",
-      "videogen",
     ].map((s) => [
       s,
       { active_profile_id: null, active_model_id: null, profiles: [] },
@@ -148,19 +153,44 @@ function Harness({
   page,
   providerOptions,
 }: {
-  page: "llm" | "embedding" | "search" | "multimodal" | "voice" | "providers";
+  page: "llm" | "embedding" | "search" | "voice";
   providerOptions?: Partial<SettingsContextValue["providers"]>;
 }) {
-  const [draft, setDraft] = useState(() => structuredClone(live));
-  // The mocked `useSettings` has to see this render's draft, so the harness
-  // publishes it on the way through rather than from an effect — by then the
-  // component under test has already read the previous value.
+  const [catalog, setCatalog] = useState(() => structuredClone(live));
+  const saveRegistry = async (edit: any) => {
+    mocks.save(edit);
+    setCatalog((current) => {
+      const next = structuredClone(current);
+      if (edit.kind === "model" && edit.service && edit.profile_id && edit.model) {
+        const bucket = next.services[edit.service as ServiceName];
+        let profile = bucket.profiles.find((p: CatalogProfile) => p.id === edit.profile_id);
+        if (!profile) {
+          profile = {
+            id: edit.profile_id,
+            name: edit.model.provider_ref?.binding ?? "Provider",
+            binding: edit.model.provider_ref?.binding ?? "custom",
+            api_key: "",
+            base_url: "",
+            api_version: "",
+            provider_ref: edit.model.provider_ref,
+            models: [],
+          };
+          bucket.profiles.push(profile);
+        }
+        const existingIndex = profile.models.findIndex(
+          (m: CatalogModel) => m.id === edit.model.id,
+        );
+        if (existingIndex >= 0) profile.models[existingIndex] = edit.model;
+        else profile.models.push(edit.model);
+      }
+      return next;
+    });
+    return true;
+  };
   // eslint-disable-next-line react-hooks/immutability
   mocks.settings = {
-    catalog: live,
-    draft,
+    catalog,
     catalogEditable: true,
-    applying: false,
     modelTests: {},
     testRunning: null,
     providers: {
@@ -170,25 +200,17 @@ function Harness({
       search: [{ value: "tavily", label: "Tavily", requires_api_key: true }],
       tts: [],
       stt: [],
-      imagegen: [],
-      videogen: [],
       ...providerOptions,
     },
     connectionTargets: [],
-    mutateCatalog: (change: (c: Catalog) => void) =>
-      setDraft((current) => {
-        const next = structuredClone(current);
-        change(next);
-        return next;
-      }),
-    saveRegistry: mocks.save,
+    saveRegistry,
+    saveRegistryWithStatus: async (edit: any) => {
+      await saveRegistry(edit);
+      return { ok: true, message: null };
+    },
     runDetailedTest: vi.fn(),
   } as unknown as SettingsContextValue;
-  return page === "providers" ? (
-    <ProvidersWorkspace />
-  ) : (
-    <ModelsWorkspace page={page} />
-  );
+  return <ModelsWorkspace page={page} />;
 }
 beforeEach(() => {
   live = fixture();
@@ -196,63 +218,6 @@ beforeEach(() => {
   mocks.save.mockReset();
   window.history.replaceState(null, "", "/settings/llm");
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
-});
-
-it("offers one MiniMax vendor with protocol choices instead of legacy provider aliases", () => {
-  render(<Harness page="providers" providerOptions={minimaxProviders} />);
-  fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
-  expect(screen.queryByRole("radio", { name: "MiniMax (Anthropic)" })).toBeNull();
-  expect(screen.queryByRole("radio", { name: "Custom (Anthropic API)" })).toBeNull();
-  fireEvent.change(screen.getByRole("searchbox", { name: "settings.providerServices.search" }), { target: { value: "MiniMax" } });
-  expect(screen.getAllByRole("radio")).toHaveLength(1);
-  fireEvent.click(screen.getByRole("radio", { name: "MiniMax" }));
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  expect(mocks.settings.draft.connections?.at(-1)).toMatchObject({ provider: "minimax", api_format: "auto", base_url: "" });
-  const protocol = screen.getByRole("combobox", { name: "settings.providerServices.protocol" });
-  expect(within(protocol).getByRole("option", { name: "OpenAI Chat Completions" })).toBeTruthy();
-  expect(within(protocol).getByRole("option", { name: "Anthropic Messages" })).toBeTruthy();
-});
-
-it("switches MiniMax default endpoints and probes with the chosen protocol while preserving custom URLs", async () => {
-  live.connections = [{ id: "minimax", name: "MiniMax account", provider: "minimax", source_service: "llm", api_key: "test-key", base_url: "", api_version: "", api_format: "auto" }];
-  const stored = structuredClone(live);
-  mocks.fetch.mockResolvedValue({ ok: true, json: async () => ({ status: "connected", models: [] }) });
-  render(<Harness page="providers" providerOptions={minimaxProviders} />);
-  fireEvent.click(screen.getByRole("button", { name: /MiniMax account/ }));
-  const protocol = screen.getByLabelText("settings.providerServices.protocol");
-  const url = screen.getByLabelText("Provider URL") as HTMLInputElement;
-  expect(url.placeholder).toBe("https://api.minimax.io/v1");
-  fireEvent.change(protocol, { target: { value: "anthropic" } });
-  expect(url.placeholder).toBe("https://api.minimax.io/anthropic");
-  expect(url.value).toBe("");
-  fireEvent.click(screen.getByRole("button", { name: "Test provider" }));
-  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("settings.providerServices.catalogListed"));
-  expect(JSON.parse(mocks.fetch.mock.calls[0][1].body)).toMatchObject({ binding: "minimax", api_format: "anthropic", base_url: "https://api.minimax.io/anthropic" });
-  fireEvent.change(protocol, { target: { value: "openai_chat" } });
-  expect(url.placeholder).toBe("https://api.minimax.io/v1");
-  fireEvent.change(url, { target: { value: "https://gateway.test/minimax" } });
-  fireEvent.change(protocol, { target: { value: "anthropic" } });
-  expect(url.value).toBe("https://gateway.test/minimax");
-  fireEvent.click(screen.getByRole("button", { name: "Test provider" }));
-  await waitFor(() => expect(screen.getByRole("status").textContent).toContain("settings.providerServices.catalogListed"));
-  expect(JSON.parse(mocks.fetch.mock.calls[1][1].body)).toMatchObject({ binding: "minimax", api_format: "anthropic", base_url: "https://gateway.test/minimax" });
-  expect(mocks.settings.draft.services).toEqual(stored.services);
-  expect(live).toEqual(stored);
-});
-
-it("keeps existing MiniMax Anthropic accounts and their models editable without changing identity", () => {
-  const profile = live.services.llm.profiles[0];
-  Object.assign(profile, { binding: "minimax_anthropic", base_url: "", api_format: "anthropic" });
-  const stored = structuredClone(live);
-  render(<Harness page="providers" providerOptions={minimaxProviders} />);
-  fireEvent.click(screen.getByRole("button", { name: /My account/ }));
-  expect((screen.getByLabelText("Provider URL") as HTMLInputElement).placeholder).toBe("https://api.minimax.io/anthropic");
-  const protocol = screen.getByLabelText("settings.providerServices.protocol");
-  expect(within(protocol).getAllByRole("option").map(o => o.textContent)).toEqual(["Anthropic Messages"]);
-  fireEvent.click(screen.getByRole("button", { name: "Rename provider" }));
-  fireEvent.change(screen.getByLabelText("Rename provider"), { target: { value: "Renamed MiniMax" } });
-  expect(mocks.settings.draft.services.llm.profiles[0]).toEqual({ ...stored.services.llm.profiles[0], name: "Renamed MiniMax" });
-  expect(live).toEqual(stored);
 });
 
 it("projects old accounts and models without rewriting stored data or combining accounts", () => {
@@ -267,7 +232,7 @@ it("projects old accounts and models without rewriting stored data or combining 
   ]);
   expect(live).toEqual(before);
 });
-it("keeps a flat model list, shows the selected identity, and never exposes credentials in model pages", () => {
+it("keeps a flat model list, shows the selected identity, and never exposes credentials in model pages", async () => {
   render(<Harness page="llm" />);
   fireEvent.click(screen.getByRole("button", { name: /My account.*Two/ }));
   const editor = screen.getByRole("region", { name: "Model settings" });
@@ -278,28 +243,28 @@ it("keeps a flat model list, shows the selected identity, and never exposes cred
   );
   expect(screen.queryByLabelText("API key")).toBeNull();
   expect(screen.queryByLabelText("Provider URL")).toBeNull();
-  expect(mocks.settings.draft.services.llm.active_model_id).toBe("one");
+  expect(mocks.settings.catalog.services.llm.active_model_id).toBe("one");
   fireEvent.click(within(editor).getByRole("button", { name: "Rename model" }));
   fireEvent.change(
     within(editor).getByRole("textbox", { name: "Rename model" }),
     { target: { value: "My reasoning model" } },
   );
-  fireEvent.blur(within(editor).getByLabelText("Rename model"));
-  expect(
-    within(editor).getByRole("heading", { name: "My reasoning model" }),
-  ).toBeTruthy();
-  expect(mocks.settings.draft.services.llm.profiles[0].models[1].id).toBe(
+  fireEvent.click(within(editor).getByRole("button", { name: "Apply" }));
+  await waitFor(() =>
+    expect(
+      within(editor).getByRole("heading", { name: "My reasoning model" }),
+    ).toBeTruthy(),
+  );
+  expect(mocks.settings.catalog.services.llm.profiles[0].models[1].id).toBe(
     "two",
   );
 });
-it("requires a model ID before creating the row and names it after that ID", async () => {
+it("requires a model ID before creating the row and saves it directly on Continue", async () => {
   render(<Harness page="llm" />);
   fireEvent.click(screen.getByRole("button", { name: "Add model" }));
   fireEvent.change(screen.getByLabelText("Configured provider"), {
     target: { value: "llm:legacy" },
   });
-  // A row created with an empty ID used to reach the draft and could only be
-  // fixed from a page the user might not be on when Apply failed.
   const continueButton = screen.getByRole("button", { name: "Continue" });
   expect(continueButton).toBeDisabled();
   fireEvent.change(screen.getByLabelText("Model ID"), {
@@ -307,15 +272,14 @@ it("requires a model ID before creating the row and names it after that ID", asy
   });
   expect(continueButton).not.toBeDisabled();
   fireEvent.click(continueButton);
-  const editor = screen.getByRole("region", { name: "Model settings" });
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+  const editor = await screen.findByRole("region", { name: "Model settings" });
   expect(
     within(editor).getByRole("heading", { name: "custom/model-id" }),
   ).toBeTruthy();
   expect(within(editor).queryByRole("button", { name: "Save model" })).toBeNull();
-  expect(mocks.save).not.toHaveBeenCalled();
-  const added = mocks.settings.draft.services.llm.profiles.flatMap(p => p.models).find(m => m.model === "custom/model-id");
+  const added = mocks.settings.catalog.services.llm.profiles.flatMap(p => p.models).find(m => m.model === "custom/model-id");
   expect(added).toMatchObject({ model: "custom/model-id", name: "custom/model-id", provider_ref: expect.objectContaining({ profile_id: "legacy" }) });
-  expect(live.services.llm.profiles.flatMap(p => p.models).some(m => m.model === "custom/model-id")).toBe(false);
 });
 
 it("prefills the add panel with the provider's default model", () => {
@@ -358,7 +322,7 @@ it("opens exactly the model named by profile and model query parameters", () => 
   expect(within(editor).getByLabelText("Model ID")).toHaveValue("model-two");
 });
 
-it("marks a blank model ID in the editor and blocks making it the default", () => {
+it("rejects a blank model ID on inline Apply without saving", async () => {
   window.history.replaceState(
     null,
     "",
@@ -369,30 +333,11 @@ it("marks a blank model ID in the editor and blocks making it the default", () =
   fireEvent.change(within(editor).getByLabelText("Model ID"), {
     target: { value: "" },
   });
+  fireEvent.click(within(editor).getByRole("button", { name: "Apply" }));
   expect(within(editor).getByRole("alert").textContent).toBe(
     "Model ID is required.",
   );
-  expect(
-    within(editor).getByRole("button", { name: "Set as default" }),
-  ).toBeDisabled();
-});
-it("provider settings contain connections only and direct links to each model page", () => {
-  window.history.replaceState(
-    null,
-    "",
-    "/settings/connections?provider=llm%3Alegacy",
-  );
-  render(<Harness page="providers" />);
-  const editor = screen.getByRole("region", { name: "Provider settings" });
-  expect(within(editor).getByLabelText("API key")).toBeTruthy();
-  expect(screen.queryByLabelText("Model ID")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Add model" })).toBeNull();
-  expect(
-    within(editor).getByRole("link", { name: "Language models" }),
-  ).toHaveAttribute("href", expect.stringContaining("/settings/llm?provider="));
-  expect(
-    within(editor).getByRole("button", { name: "Remove provider" }),
-  ).toBeDisabled();
+  expect(mocks.save).not.toHaveBeenCalled();
 });
 it("search is a flat engine configuration without a fake context or model ID", () => {
   render(<Harness page="search" />);
@@ -424,7 +369,8 @@ it("offers unverified embedding providers after opting into custom integration",
     target: { value: "text-embedding-3-small" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  const profile = mocks.settings.draft.services.embedding.profiles.at(-1)!;
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(1));
+  const profile = mocks.settings.catalog.services.embedding.profiles.at(-1)!;
   // `custom` is the OpenAI-compatible binding, whose embedding endpoint the
   // backend derives from the connection URL.
   expect(profile.models[0].provider_ref).toMatchObject({
@@ -470,6 +416,38 @@ it("reconciles a single model save without overwriting sibling or later typing",
     reconcileRegistrySave(current, submitted, saved, edit).services.llm
       .profiles[0].models[0].name,
   ).toBe("Typed during save");
+});
+it("adopts a profile created by a newly added model so the row appears immediately", () => {
+  const submitted = structuredClone(live);
+  const current = structuredClone(live);
+  const saved = structuredClone(live);
+  const profile = {
+    id: "added-profile",
+    name: "Added provider",
+    binding: "custom",
+    provider_ref: { connection_id: "added-connection" },
+    models: [
+      {
+        id: "added-model",
+        name: "Added model",
+        model: "added-model",
+        provider_ref: { connection_id: "added-connection" },
+      },
+    ],
+  } as unknown as (typeof saved)["services"]["llm"]["profiles"][number];
+  saved.services.llm.profiles.push(profile);
+
+  const next = reconcileRegistrySave(current, submitted, saved, {
+    kind: "model",
+    service: "llm",
+    profile_id: profile.id,
+    model: profile.models[0],
+  });
+
+  expect(next.services.llm.profiles.at(-1)).toEqual(profile);
+  expect(current.services.llm.profiles).toHaveLength(
+    submitted.services.llm.profiles.length,
+  );
 });
 it("discards an in-flight discovery after switching provider credentials", async () => {
   let finish!: (v: unknown) => void;
@@ -528,7 +506,7 @@ it("sends the search proxy and explains JSON rejection from a Docker loopback ad
   fireEvent.click(screen.getByRole("button", { name: "Test provider" }));
   await waitFor(() => expect(screen.getByRole("status").textContent).toContain("search.formats"));
   expect(screen.getByRole("status").textContent).toContain("HTTP 403");
-  expect(screen.getByRole("status").textContent).toContain("DeepTutor container");
+  expect(screen.getByRole("status").textContent).toContain("Gradus container");
   expect(JSON.parse(mocks.fetch.mock.calls[0][1].body).proxy).toBe("http://proxy:3128");
 });
 
@@ -540,21 +518,22 @@ it("shows an empty search result as a reachable API with an engine warning", () 
   />);
   expect(screen.getByRole("status").textContent).toContain("Provider connected");
   expect(screen.getByRole("status").textContent).toContain("enabled engines");
-  expect(screen.getByRole("status").textContent).not.toContain("DeepTutor container");
+  expect(screen.getByRole("status").textContent).not.toContain("Gradus container");
 });
 
-it.each([
-  ["voice", ["tts", "stt"], ["imagegen", "videogen"], "Text-to-Speech", "Speech-to-Text"],
-  ["multimodal", ["imagegen", "videogen"], ["tts", "stt"], "Image Generation", "Video Generation"],
-] as const)("%s only lists and creates its own model types", (page, included, excluded, first, second) => {
-  for (const service of ["tts", "stt", "imagegen", "videogen"] as const) {
+it("only lists and creates voice model types", () => {
+  const included = ["tts", "stt"] as const;
+  const excluded = [] as const;
+  const first = "Text-to-Speech";
+  const second = "Speech-to-Text";
+  for (const service of included) {
     live.services[service].profiles = [{
       ...structuredClone(live.services.llm.profiles[0]),
       id: service,
       models: [{ id: service, model: `${service}-model`, name: `${service}-model` }],
     }];
   }
-  render(<Harness page={page} />);
+  render(<Harness page="voice" />);
   for (const service of included) expect(screen.getAllByText(`${service}-model`).length).toBeGreaterThan(0);
   for (const service of excluded) expect(screen.queryByText(`${service}-model`)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add model" }));
@@ -572,52 +551,6 @@ it("does not reinterpret old broad multimodal discovery as generation support", 
   />);
   expect(screen.queryByText("Detected")).toBeNull();
   expect(screen.getByText("Voice")).toBeTruthy();
-  expect(screen.getByText("Multimodal generation")).toBeTruthy();
-});
-it("adds a provider over plain HTTP, where crypto.randomUUID does not exist", () => {
-  // `crypto.randomUUID` is secure-context-only, so a deployment reached over
-  // plain HTTP (a LAN box, a VPS without TLS) has none. Minting the connection
-  // id used to throw inside the click handler, before anything was staged, so
-  // "Continue" did nothing at all and left nothing on screen to explain why.
-  const webCrypto = globalThis.crypto as {
-    randomUUID?: typeof globalThis.crypto.randomUUID;
-  };
-  const original = webCrypto?.randomUUID;
-  if (webCrypto) webCrypto.randomUUID = undefined;
-  try {
-    render(<Harness page="providers" />);
-    fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
-    fireEvent.click(screen.getByRole("radio", { name: "Custom" }));
-    fireEvent.change(screen.getByLabelText("settings.providerServices.name"), { target: { value: "My gateway" } });
-    fireEvent.change(screen.getByLabelText("Provider URL"), { target: { value: "http://gateway.test/v1" } });
-    fireEvent.change(screen.getByLabelText("settings.providerServices.protocol"), { target: { value: "anthropic" } });
-    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    const staged = (mocks.settings.draft.connections ?? []).at(-1)!;
-    expect(staged).toMatchObject({ provider: "custom", api_key: "", name: "My gateway", base_url: "http://gateway.test/v1", api_format: "anthropic" });
-    expect(staged.id).toMatch(/^conn-[0-9a-f-]{36}$/);
-    expect(
-      screen.getByRole("region", { name: "Provider settings" }),
-    ).toBeTruthy();
-  } finally {
-    if (webCrypto) webCrypto.randomUUID = original;
-  }
-});
-
-it("enabling speech on a provider makes it selectable and keeps the chosen service adapter", () => {
-  window.history.replaceState(null, "", "/settings/connections?provider=llm%3Alegacy");
-  const view = render(<Harness page="providers" />);
-  fireEvent.click(screen.getByRole("checkbox", { name: /Text-to-Speech/ }));
-  expect(mocks.settings.draft.services.llm.profiles[0].service_overrides?.tts).toEqual({ enabled: true, binding: "custom" });
-  view.rerender(<Harness page="voice" />);
-  fireEvent.click(screen.getByRole("button", { name: "Add model" }));
-  const select = screen.getByLabelText("Configured provider");
-  expect(within(select).getByRole("option", { name: "My account" })).toBeTruthy();
-  fireEvent.change(select, { target: { value: "llm:legacy" } });
-  fireEvent.change(screen.getByLabelText("Model ID"), {
-    target: { value: "speech-1" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-  expect(mocks.settings.draft.services.tts.profiles.at(-1)?.provider_ref).toMatchObject({ service: "llm", profile_id: "legacy", binding: "custom" });
 });
 
 it("keeps explicit disabled services out of new model choices even in custom mode", () => {
@@ -668,13 +601,12 @@ it("failed reprobes replace stale discovery instead of retaining a green capabil
 });
 
 
-it("preserves the add draft when the catalog gains another model", () => {
+it("preserves typed add model input when the catalog gains another model", () => {
   window.history.replaceState(null, "", "/settings/llm?add=1&service=llm&provider=llm%3Alegacy");
-  render(<Harness page="llm" />);
+  const view = render(<Harness page="llm" />);
   fireEvent.change(screen.getByLabelText("Model ID"), { target: { value: "custom-unsaved" } });
-  act(() => mocks.settings.mutateCatalog((next) => {
-    next.services.llm.profiles[0].models.push({ id: "arrived", name: "Arrived", model: "arrived" });
-  }));
+  live.services.llm.profiles[0].models.push({ id: "arrived", name: "Arrived", model: "arrived" });
+  view.rerender(<Harness page="llm" />);
   expect((screen.getByLabelText("Model ID") as HTMLInputElement).value).toBe("custom-unsaved");
   expect(new URLSearchParams(window.location.search).get("model")).toBe("custom-unsaved");
 });

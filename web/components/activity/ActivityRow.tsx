@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   useCallback,
@@ -132,7 +133,7 @@ export function ActivityRow({
                 {title}
               </span>
               <span
-                className={`min-w-0 truncate font-normal text-[var(--muted-foreground)]/50 ${
+                className={`min-w-0 truncate font-normal text-[var(--muted-foreground)] ${
                   detailMono ? "font-mono text-[12.5px]" : ""
                 }`}
               >
@@ -162,7 +163,7 @@ export function ActivityRow({
         {expandable ? (
           <ChevronDown
             size={13}
-            className={`mt-1 shrink-0 text-[var(--muted-foreground)]/40 opacity-0 transition-[transform,opacity] duration-150 group-hover/row:opacity-100 ${
+            className={`mt-1 shrink-0 text-[var(--muted-foreground)] opacity-0 transition-[transform,opacity] duration-150 group-hover/row:opacity-100 ${
               open ? "" : "-rotate-90"
             }`}
           />

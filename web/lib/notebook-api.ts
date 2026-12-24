@@ -1,196 +1,5 @@
+// Modified by the Gradus project, 2026.
 import { apiFetch, apiUrl } from "@/lib/api";
-
-// ── Notebooks (file-backed under data/user/workspace/notebook) ──
-//
-// Favorites live at /notebooks in the product and under /api/notebooks in the
-// transport. They collect saved output from chat, research
-// and Co-Writer (written by SaveToNotebookModal, read back by
-// NotebookRecordPicker). They are a different feature from the Question
-// Bank at /space/questions further down this file, which only tracks quiz
-// entries — the two share the "notebook" word in their API paths for
-// historical reasons, nothing else.
-
-export type NotebookRecordType =
-  | "solve"
-  | "question"
-  | "research"
-  | "chat"
-  | "co_writer"
-  | "reading"
-  | "tutorbot"
-  | "video_learning";
-
-export interface NotebookSummary {
-  id: string;
-  name: string;
-  description?: string;
-  color?: string;
-  icon?: string;
-  record_count?: number;
-  created_at?: number;
-  updated_at?: number;
-  /** Set when the file is on disk but could not be parsed. */
-  unreadable?: boolean;
-}
-
-export interface NotebookRecordItem {
-  id: string;
-  type: NotebookRecordType | string;
-  title: string;
-  summary?: string;
-  user_query: string;
-  output: string;
-  metadata?: Record<string, unknown>;
-  created_at?: number;
-  kb_name?: string | null;
-}
-
-export interface NotebookDetail extends NotebookSummary {
-  records: NotebookRecordItem[];
-}
-
-export async function listNotebooks(): Promise<NotebookSummary[]> {
-  const response = await apiFetch(apiUrl("/api/notebooks"), {
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-  const data = (await response.json()) as { notebooks: NotebookSummary[] };
-  return data.notebooks ?? [];
-}
-
-export async function getNotebook(notebookId: string): Promise<NotebookDetail> {
-  const response = await apiFetch(apiUrl(`/api/notebooks/${notebookId}`), {
-    cache: "no-store",
-  });
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-  return (await response.json()) as NotebookDetail;
-}
-
-export async function createNotebook(payload: {
-  name: string;
-  description?: string;
-  color?: string;
-  icon?: string;
-}): Promise<NotebookSummary> {
-  const response = await apiFetch(apiUrl("/api/notebooks"), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      name: payload.name,
-      description: payload.description ?? "",
-      color: payload.color ?? "#6366F1",
-      icon: payload.icon ?? "book",
-    }),
-  });
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-  const data = (await response.json()) as { notebook: NotebookSummary };
-  return data.notebook;
-}
-
-export async function updateNotebook(
-  notebookId: string,
-  payload: {
-    name?: string;
-    description?: string;
-    color?: string;
-    icon?: string;
-  },
-): Promise<NotebookSummary> {
-  const response = await apiFetch(apiUrl(`/api/notebooks/${notebookId}`), {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-  const data = (await response.json()) as { notebook: NotebookSummary };
-  return data.notebook;
-}
-
-export async function deleteNotebook(notebookId: string): Promise<void> {
-  const response = await apiFetch(apiUrl(`/api/notebooks/${notebookId}`), {
-    method: "DELETE",
-  });
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-}
-
-export async function deleteNotebookRecord(
-  notebookId: string,
-  recordId: string,
-): Promise<void> {
-  const response = await apiFetch(
-    apiUrl(`/api/notebooks/${notebookId}/records/${recordId}`),
-    {
-      method: "DELETE",
-    },
-  );
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-}
-
-/**
- * Edit one record in place.
- *
- * Send only the fields being changed: the backend distinguishes an omitted
- * field from an explicit `null`, so spreading a whole record in here would
- * rewrite values the user never touched.
- */
-export async function updateNotebookRecord(
-  notebookId: string,
-  recordId: string,
-  changes: {
-    title?: string;
-    summary?: string;
-    user_query?: string;
-    output?: string;
-    metadata?: Record<string, unknown>;
-    kb_name?: string | null;
-  },
-): Promise<NotebookRecordItem> {
-  const response = await apiFetch(
-    apiUrl(`/api/notebooks/${notebookId}/records/${recordId}`),
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(changes),
-    },
-  );
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-  const data = (await response.json()) as { record: NotebookRecordItem };
-  return data.record;
-}
-
-/** Move a record to another notebook, or copy it there under a new id. */
-export async function relocateNotebookRecord(
-  notebookId: string,
-  recordId: string,
-  targetNotebookId: string,
-  mode: "move" | "copy",
-): Promise<NotebookRecordItem> {
-  const response = await apiFetch(
-    apiUrl(`/api/notebooks/${notebookId}/records/${recordId}/actions/${mode}`),
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target_notebook_id: targetNotebookId }),
-    },
-  );
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-  const data = (await response.json()) as { record: NotebookRecordItem };
-  return data.record;
-}
-
-/** Fetch a whole notebook rendered as one Markdown document. */
-export async function exportNotebookMarkdown(
-  notebookId: string,
-): Promise<string> {
-  const response = await apiFetch(
-    apiUrl(`/api/notebooks/${notebookId}/export`),
-    {
-      cache: "no-store",
-    },
-  );
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-  return await response.text();
-}
 
 // ── Question notebook (quiz entries + categories) ─────────────────
 
@@ -261,7 +70,6 @@ export interface NotebookCategory {
 export type AssessmentSource =
   | "deep_question"
   | "mastery_path"
-  | "immersive_reading"
   | "book"
   | "partner_chat"
   | "import";
@@ -507,7 +315,6 @@ export async function deleteNotebookEntry(entryId: number): Promise<void> {
   );
   await expectJson<{ deleted: boolean }>(response);
 }
-
 // ── Entry ↔ Category ────────────────────────────────────────────
 
 export async function addEntryToCategory(
@@ -647,21 +454,4 @@ export async function deleteCategory(categoryId: number): Promise<void> {
     },
   );
   await expectJson<{ deleted: boolean }>(response);
-}
-
-/** Resolve a favorite after it has moved to another collection. */
-export async function locateFavoriteRecord(
-  recordId: string,
-  collectionId: string,
-): Promise<string | null> {
-  const response = await apiFetch(
-    apiUrl(
-      `/api/notebooks/records/${encodeURIComponent(recordId)}/location?notebook_id=${encodeURIComponent(collectionId)}`,
-    ),
-    { cache: "no-store" },
-  );
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Request failed: ${response.status}`);
-  const data = (await response.json()) as { notebook_id: string };
-  return data.notebook_id;
 }

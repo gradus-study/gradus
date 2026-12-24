@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -145,7 +146,7 @@ export function ReviewHome() {
                 type="button"
                 onClick={() => void start()}
                 disabled={starting || !summary?.due}
-                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-medium text-primary-foreground transition hover:opacity-90 disabled:opacity-40"
+                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-primary px-6 text-sm font-medium text-primary-foreground transition hover:bg-[var(--primary-hover)] disabled:opacity-40"
               >
                 {starting ? (
                   <Loader2 size={16} className="animate-spin" />

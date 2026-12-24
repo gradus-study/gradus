@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import net from "node:net";
@@ -10,7 +11,7 @@ const BUILD_MANIFEST_PATH = path.join(NEXT_OUTPUT_DIR, "build-manifest.json");
 const NEXT_BIN = path.join(WEB_ROOT, "node_modules", "next", "dist", "bin", "next");
 
 // Preview redesign baseline (2026-10-26, raw production JS): chat 1072KB,
-// notebook home 450KB, reading 1342KB, mastery 1063KB. These measurements
+// notebook home 450KB, mastery 1063KB. These measurements
 // are identical on preview before the Edge TTS change; retain ~2–4% headroom.
 const ROUTE_TARGETS = [
   { route: "/chat", requestPath: "/chat", budgetKb: 1_100 },
@@ -19,16 +20,11 @@ const ROUTE_TARGETS = [
   { route: "/knowledge-bases", requestPath: "/knowledge-bases", budgetKb: 550 },
   { route: "/co-writer", requestPath: "/co-writer", budgetKb: 470 },
   { route: "/co-writer/[docId]", requestPath: "/co-writer/perf-budget", budgetKb: 515 },
-  {
-    route: "/learning/reading/[workspaceId]/sessions/[sessionId]",
-    requestPath: "/learning/reading/perf-budget/sessions/perf-session",
-    budgetKb: 1_370,
-  },
-  {
-    route: "/learning/mastery/[pathId]/sessions/[sessionId]",
-    requestPath: "/learning/mastery/perf-budget/sessions/perf-session",
-    budgetKb: 1_090,
-  },
+  // Learning conversations have no route of their own: learning mode is
+  // the /chat page above (/chat?mode=learning loads the same chunks). The
+  // course page stays a learning route of its own, and keeps a learning-side
+  // page in the root-shell intersection.
+  { route: "/learning/mastery/[pathId]", requestPath: "/learning/mastery/perf-budget", budgetKb: 1_090 },
 ];
 
 const ROOT_SHELL_BUDGET_KB = 390;

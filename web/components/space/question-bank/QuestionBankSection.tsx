@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -67,7 +68,7 @@ export default function QuestionBankSection({
         <SpaceSectionHeader
           title={t("Question Bank")}
           description={t(
-            "Review and organize quiz questions across sessions. Bookmark items, group them into categories, and jump back to the original chat.",
+            "Review and organize quiz questions across sessions.",
           )}
           meta={
             <>
@@ -94,7 +95,7 @@ export default function QuestionBankSection({
             onClick={() =>
               onPractice(selectedIds.length ? selectedIds : bank.items.map(item => item.id))
             }
-            className="rounded-lg border border-[var(--border)] px-3 py-2 text-sm font-medium hover:bg-[var(--muted)] disabled:opacity-40"
+            className="inline-flex min-h-11 items-center rounded-lg border border-[var(--border)] px-3 text-sm font-medium hover:bg-[var(--muted)] disabled:opacity-40"
           >
             {selectedIds.length
               ? t("Practice selected ({{count}})", { count: selectedIds.length })
@@ -198,7 +199,6 @@ export default function QuestionBankSection({
                 selected={bank.selectedIds.has(entry.id)}
                 disabled={bank.pendingIds.has(entry.id)}
                 onToggleSelected={() => bank.toggleSelected(entry.id)}
-                onToggleBookmark={() => void bank.toggleBookmark(entry)}
                 onToggleResolved={() => void bank.toggleResolved(entry)}
                 onDelete={() => {
                   if (window.confirm(t("Delete this entry?"))) void bank.removeEntry(entry);

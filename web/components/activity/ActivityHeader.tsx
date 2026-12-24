@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import type { ReactNode } from "react";
 
@@ -64,7 +65,7 @@ export function ActivityHeader({
 }) {
   const breathing = settled ? "" : "dt-breathing-text";
   const textColor = settled
-    ? "text-[var(--muted-foreground)]/70"
+    ? "text-[var(--muted-foreground)]"
     : "text-[var(--muted-foreground)]";
 
   const inner = (
@@ -73,12 +74,12 @@ export function ActivityHeader({
       {lead}
       <span className={breathing}>{label}</span>
       {duration ? (
-        <span className="text-[12px] font-medium tabular-nums text-[var(--muted-foreground)]/55">
+        <span className="text-[12px] font-medium tabular-nums text-[var(--muted-foreground)]">
           · {duration}
         </span>
       ) : null}
       {summary ? (
-        <span className="text-[12px] font-medium text-[var(--muted-foreground)]/55">
+        <span className="text-[12px] font-medium text-[var(--muted-foreground)]">
           · {summary}
         </span>
       ) : null}

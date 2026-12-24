@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 import { isNavigationTargetActive } from '@/lib/navigation'
 import type { ReactNode } from 'react'
 import Link from 'next/link'
@@ -60,15 +61,18 @@ export function OverviewRow({
   label,
   icon: Icon,
   action,
+  active,
 }: {
   href: string
   label: string
   icon: LucideIcon
   action?: ReactNode
+  /** Overrides the exact-path match, for a row whose target has sub-routes. */
+  active?: boolean
 }) {
   const drawer = useSidebarDrawer()
   const pathname = usePathname()
-  const selected = pathname === href
+  const selected = active ?? pathname === href
   return (
     <div className={`dt-overview-row ${selected ? 'is-active' : ''}`}>
       <Link

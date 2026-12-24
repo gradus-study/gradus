@@ -1,3 +1,5 @@
+// Modified by the Gradus project, 2026.
+
 /** Shared catalog schema. Provider references extend legacy profiles without re-keying them. */
 export type ProviderRef = {
   connection_id?: string;
@@ -21,9 +23,7 @@ export type ServiceName =
   | "embedding"
   | "search"
   | "tts"
-  | "stt"
-  | "imagegen"
-  | "videogen";
+  | "stt";
 
 /**
  * What the user declared about a model, overriding the built-in capability
@@ -59,7 +59,7 @@ export type CatalogModel = {
   codex_supported_reasoning_levels?: string[];
   // Voice (TTS): free-form provider/model-specific voice string, e.g.
   // "alloy", "autumn", "model:voice". `response_format` is the TTS output
-  // codec (mp3/wav/...) and is reused by imagegen ("url"/"b64_json").
+  // codec (mp3/wav/...).
   // `language` is an optional STT hint.
   voice?: string;
   speed?: string;
@@ -69,14 +69,6 @@ export type CatalogModel = {
   request_timeout?: string | number;
   response_format?: string;
   language?: string;
-  // Image generation: pixel size (e.g. "1024x1024"), quality, and style.
-  size?: string;
-  quality?: string;
-  style?: string;
-  // Video generation: aspect ratio (e.g. "16:9"), duration (seconds), resolution.
-  aspect_ratio?: string;
-  duration?: string;
-  resolution?: string;
 };
 
 export type LlmContextWindowDetection = {
@@ -155,7 +147,17 @@ export type CatalogService = {
  * every entry comes from a call site that names its `TaskKind`, so this page
  * cannot offer a task DeepTutor no longer runs, or miss one it just gained.
  */
-export type TaskKindInfo = { id: string; group: string };
+export type TaskKindInfo = {
+  id: string;
+  group: string;
+  /**
+   * "main" when a kind with no override of its own runs on the main model
+   * rather than the global task model (`mastery_outline`);
+   * "legacy" when it keeps the model its call site has always used until an
+   * administrator pins it (`retrieval_query_writer`).
+   */
+  default?: "main" | "legacy";
+};
 
 /**
  * One vendor credential, typed once and mirrored into every service profile
@@ -204,8 +206,6 @@ export const CONNECTABLE_SERVICES: ServiceName[] = [
   "embedding",
   "tts",
   "stt",
-  "imagegen",
-  "videogen",
 ];
 
 export type Catalog = {
@@ -218,8 +218,6 @@ export type Catalog = {
     search: CatalogService;
     tts: CatalogService;
     stt: CatalogService;
-    imagegen: CatalogService;
-    videogen: CatalogService;
   };
 };
 
@@ -260,10 +258,8 @@ export type ProviderOption = {
   default_api_format?: string;
   base_urls?: Record<string, string>;
   // Search providers only, from the backend SEARCH_PROVIDERS spec table:
-  // which connection fields the provider consumes, whether missing ones fall
-  // back to a free provider or fail hard, and whether it is still offered.
+  // which connection fields the provider consumes and whether it is offered.
   requires_api_key?: boolean;
   requires_base_url?: boolean;
-  soft_fallback?: boolean;
   status?: "supported" | "deprecated" | "legacy";
 };

@@ -1,5 +1,6 @@
+// Modified by the Gradus project, 2026.
 // Bare shell — the page owns its own padding + scroll (a scrollable hub with a
-// max-width container), matching the other top-level consoles (memory).
+// max-width container), matching the other top-level consoles.
 export default function AgentsLayout({
   children,
 }: Readonly<{

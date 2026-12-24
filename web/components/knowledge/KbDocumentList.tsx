@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import Tooltip from "@/shared/ui/Tooltip";
@@ -25,6 +26,7 @@ import {
   moveKbFile,
   type KnowledgeBaseFile,
 } from "@/features/knowledge/api/files";
+import { OcrQueueClient } from "@/features/knowledge/api/ocrQueue";
 import { docIconFor, formatBytes } from "@/lib/doc-attachments";
 
 interface KbDocumentListProps {
@@ -35,6 +37,34 @@ interface KbDocumentListProps {
   onSelect: (file: KnowledgeBaseFile | null) => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
+  /** Hides creating folders, moving and deleting. */
+  readOnly?: boolean;
+}
+
+const RECOGNIZING = new Set(["queued", "ocr_running", "running"]);
+
+/** What to say about a file without text, by its state in the recognition queue. */
+function textlessLabel(state: string | undefined): string {
+  if (RECOGNIZING.has(state ?? "")) return "Recognising";
+  return "The AI cannot read this file";
+}
+
+/** The recognition state of each file by name; empty if that is unknown. */
+async function recognitionStates(kbName: string): Promise<Map<string, string>> {
+  try {
+    const { files = [] } = await OcrQueueClient.list(kbName);
+    const oldestFirst = [...files].sort(
+      (a, b) => (a.updated_at ?? 0) - (b.updated_at ?? 0),
+    );
+    return new Map(
+      oldestFirst.map((file) => [
+        (file.name ?? "").normalize("NFC"),
+        file.state ?? "",
+      ]),
+    );
+  } catch {
+    return new Map();
+  }
 }
 
 interface TreeNode {
@@ -112,9 +142,14 @@ export default function KbDocumentList({
   onSelect,
   collapsed,
   onToggleCollapsed,
+  readOnly = false,
 }: KbDocumentListProps) {
   const { t } = useTranslation();
   const [files, setFiles] = useState<KnowledgeBaseFile[]>([]);
+  /** Null until known; the list does not wait for it. */
+  const [recognition, setRecognition] = useState<Map<string, string> | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -150,6 +185,17 @@ export default function KbDocumentList({
   useEffect(() => {
     void load(refreshKey > 0);
   }, [load, refreshKey]);
+
+  useEffect(() => {
+    if (!files.some((entry) => entry.textless)) return;
+    let alive = true;
+    void recognitionStates(kbName).then((states) => {
+      if (alive) setRecognition(states);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [files, kbName]);
 
   const { root, folderPaths } = useMemo(() => buildTree(files), [files]);
   const fileEntries = useMemo(
@@ -277,6 +323,7 @@ export default function KbDocumentList({
           <div
             onClick={() => toggleFolder(node.path)}
             onDragOver={(e) => {
+              if (readOnly) return;
               e.preventDefault();
               e.stopPropagation();
               setDropTarget(node.path);
@@ -285,6 +332,7 @@ export default function KbDocumentList({
               setDropTarget((cur) => (cur === node.path ? null : cur))
             }
             onDrop={(e) => {
+              if (readOnly) return;
               e.preventDefault();
               e.stopPropagation();
               const src = e.dataTransfer.getData("text/plain");
@@ -320,10 +368,13 @@ export default function KbDocumentList({
     const Icon = spec.Icon;
     const active = selectedFile === node.path;
     const file = node.file!;
+    const state = [node.path, node.name]
+      .map((name) => recognition?.get(name.normalize("NFC")))
+      .find(Boolean);
     return (
       <li key={`f:${node.path}`} className="group/row relative">
         <div
-          draggable
+          draggable={!readOnly}
           onDragStart={(e) => {
             e.dataTransfer.setData("text/plain", node.path);
             e.dataTransfer.effectAllowed = "move";
@@ -356,11 +407,16 @@ export default function KbDocumentList({
                 {file.size ? formatBytes(file.size) : ""}
                 {file.modified ? ` · ${formatRelative(file.modified)}` : ""}
               </div>
+              {file.textless && recognition && (
+                <div className="text-[10px] text-[var(--muted-foreground)]">
+                  {t(textlessLabel(state))}
+                </div>
+              )}
             </div>
           </button>
           {confirmDeleteFor === node.path ? (
             <div className="flex shrink-0 items-center gap-0.5 pr-0.5">
-              <span className="px-0.5 text-[10px] font-medium text-red-600 dark:text-red-400">
+              <span className="px-0.5 text-[10px] font-medium text-destructive-surface-foreground">
                 {t("Delete?")}
               </span>
               <Tooltip label={t("Confirm delete")} side="top">
@@ -369,7 +425,7 @@ export default function KbDocumentList({
                   onClick={() => void handleDelete(node.path)}
                   disabled={busy}
                   aria-label={t("Confirm delete")}
-                  className="rounded p-1 text-red-600 transition-colors hover:bg-red-50 disabled:opacity-40 dark:text-red-400 dark:hover:bg-red-950/40"
+                  className="rounded p-1 text-destructive-surface-foreground transition-colors hover:bg-destructive/10 disabled:opacity-40"
                 >
                   <Check className="h-3.5 w-3.5" />
                 </button>
@@ -385,7 +441,7 @@ export default function KbDocumentList({
                 </button>
               </Tooltip>
             </div>
-          ) : (
+          ) : readOnly ? null : (
             <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/row:opacity-100">
               <Tooltip label={t("Move to…")} side="top">
                 <button
@@ -410,7 +466,7 @@ export default function KbDocumentList({
                     setConfirmDeleteFor(node.path);
                   }}
                   aria-label={t("Delete file")}
-                  className="rounded p-1 text-[var(--muted-foreground)] transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                  className="rounded p-1 text-[var(--muted-foreground)] transition-colors hover:bg-destructive/10 hover:text-destructive"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>
@@ -474,19 +530,21 @@ export default function KbDocumentList({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          <Tooltip label={t("New folder")} side="top">
-            <button
-              type="button"
-              onClick={() => {
-                setNewFolderOpen((v) => !v);
-                setNewFolderName("");
-              }}
-              aria-label={t("New folder")}
-              className="rounded-md p-1 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-            >
-              <FolderPlus size={13} strokeWidth={1.7} />
-            </button>
-          </Tooltip>
+          {!readOnly && (
+            <Tooltip label={t("New folder")} side="top">
+              <button
+                type="button"
+                onClick={() => {
+                  setNewFolderOpen((v) => !v);
+                  setNewFolderName("");
+                }}
+                aria-label={t("New folder")}
+                className="rounded-md p-1 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+              >
+                <FolderPlus size={13} strokeWidth={1.7} />
+              </button>
+            </Tooltip>
+          )}
           <Tooltip label={t("Refresh")} side="top">
             <button
               type="button"
@@ -526,13 +584,13 @@ export default function KbDocumentList({
             }}
             autoFocus
             placeholder={t("Folder name")}
-            className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-[12px] text-[var(--foreground)] outline-none focus:border-[var(--foreground)]/25"
+            className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-[12px] text-[var(--foreground)] outline-hidden focus:border-[var(--foreground)]/25"
           />
           <button
             type="button"
             onClick={() => void handleCreateFolder()}
             disabled={busy || !newFolderName.trim()}
-            className="shrink-0 rounded-md bg-[var(--primary)] px-2 py-1 text-[11px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-40"
+            className="shrink-0 rounded-md bg-[var(--primary)] px-2 py-1 text-[11px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-40"
           >
             {t("Add")}
           </button>
@@ -542,17 +600,19 @@ export default function KbDocumentList({
       <div
         className="flex-1 overflow-y-auto px-1.5 pb-2.5"
         onDragOver={(e) => {
+          if (readOnly) return;
           e.preventDefault();
           setDropTarget("");
         }}
         onDrop={(e) => {
+          if (readOnly) return;
           e.preventDefault();
           const src = e.dataTransfer.getData("text/plain");
           if (src) void handleMove(src, "");
         }}
       >
         {error ? (
-          <div className="rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[11px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+          <div className="rounded-md border border-destructive/30 bg-destructive-surface px-2.5 py-2 text-[11px] text-destructive-surface-foreground">
             {error}
             <button
               type="button"

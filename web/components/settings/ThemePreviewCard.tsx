@@ -1,15 +1,23 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { Check } from "lucide-react";
 
 import type { UiSettings } from "@/features/settings/store/SettingsStore";
 
-type Theme = UiSettings["theme"];
+/** An upstream palette or a browser-local light/dark skin. */
+export type ThemeTile =
+  | UiSettings["theme"]
+  | "clarity"
+  | "clarity-light"
+  | "clarity-dark"
+  | "radix"
+  | "radix-light"
+  | "radix-dark";
 
 // Explicit palette values lifted from app/globals.css — kept here as plain
 // hex/rgba so each preview tile can render its theme's colours even while
-// the actual document theme is something else. Keep in sync with globals.css
-// when colours change there.
+// the actual document theme is something else. Keep in sync with tokens.css.
 type Palette = {
   bg: string;
   fg: string;
@@ -20,11 +28,60 @@ type Palette = {
   // True for translucent themes — adds a soft gradient/backdrop to convey
   // the "frosted glass" treatment visually.
   glass?: boolean;
-  // System: light page on the left, dark page on the right.
-  split?: boolean;
+  // The selected sidebar row is filled with the accent (Clarity's selection
+  // style) instead of the card colour.
+  accentSelection?: boolean;
+  // Light page on the left, dark page on the right (System, Clarity).
+  split?: { light: Palette; dark: Palette };
 };
 
-const PALETTES: Record<Theme, Palette> = {
+// Clarity, from the [data-skin="clarity"] blocks in app/themes/tokens.css.
+const CLARITY_LIGHT: Palette = {
+  bg: "#ffffff",
+  fg: "#1d1d1f",
+  card: "#ffffff",
+  primary: "#0066cc",
+  muted: "#f5f5f7",
+  border: "#e3e3e8",
+  accentSelection: true,
+};
+const CLARITY_DARK: Palette = {
+  bg: "#1c1c1e",
+  fg: "#f5f5f7",
+  card: "#28282a",
+  primary: "#4da3ff",
+  muted: "#161617",
+  border: "#3a3a3c",
+  accentSelection: true,
+};
+
+// Radix v3 Slate / Blue; the same steps as the radix token blocks.
+const RADIX_LIGHT: Palette = {
+  bg: "#fcfcfd",
+  fg: "#1c2024",
+  card: "#f9f9fb",
+  primary: "#0d74ce",
+  muted: "#f9f9fb",
+  border: "#d9d9e0",
+};
+const RADIX_DARK: Palette = {
+  bg: "#111113",
+  fg: "#edeef0",
+  card: "#18191b",
+  primary: "#0090ff",
+  muted: "#18191b",
+  border: "#363a3f",
+};
+
+const PALETTES: Record<ThemeTile, Palette> = {
+  radix: { ...RADIX_LIGHT, split: { light: RADIX_LIGHT, dark: RADIX_DARK } },
+  "radix-light": RADIX_LIGHT,
+  "radix-dark": RADIX_DARK,
+  // Follows the OS with the light and dark variants.
+  clarity: { ...CLARITY_LIGHT, split: { light: CLARITY_LIGHT, dark: CLARITY_DARK } },
+  // Clarity's two explicit variants, used by the unified theme picker.
+  "clarity-light": CLARITY_LIGHT,
+  "clarity-dark": CLARITY_DARK,
   // Follows the OS: snow on light systems, dark on dark systems.
   system: {
     bg: "#ffffff",
@@ -33,7 +90,24 @@ const PALETTES: Record<Theme, Palette> = {
     primary: "#2563eb",
     muted: "#f2f2f2",
     border: "#e5e5e5",
-    split: true,
+    split: {
+      light: {
+        bg: "#ffffff",
+        fg: "#0d0d0d",
+        card: "#ffffff",
+        primary: "#2563eb",
+        muted: "#f2f2f2",
+        border: "#e5e5e5",
+      },
+      dark: {
+        bg: "#1a1918",
+        fg: "#e8e4de",
+        card: "#242220",
+        primary: "#d4734b",
+        muted: "#2a2725",
+        border: "#3a3634",
+      },
+    },
   },
   // theme id "light" applies no class → :root Cream palette (warm parchment,
   // the default; renamed from generic "Light" to honestly signal its warmth)
@@ -79,7 +153,7 @@ const PALETTES: Record<Theme, Palette> = {
 // text lines and an accent button. Pure SVG so it stays crisp at any
 // device pixel ratio without leaking real interactive controls.
 function PreviewShapes({ palette }: { palette: Palette }) {
-  const { bg, fg, card, primary, muted, border, glass } = palette;
+  const { bg, fg, card, primary, muted, border, glass, accentSelection } = palette;
   return (
     <>
       {/* Outer frame */}
@@ -115,17 +189,17 @@ function PreviewShapes({ palette }: { palette: Palette }) {
         fill={fg}
         opacity="0.45"
       />
-      <rect x="6" y="26" width="32" height="10" rx="3" fill={card} />
+      <rect x="6" y="26" width="32" height="10" rx="3" fill={accentSelection ? primary : card} />
       <rect
         x="10"
         y="30"
         width="20"
         height="2.5"
         rx="1.25"
-        fill={fg}
+        fill={accentSelection ? bg : fg}
         opacity="0.9"
       />
-      <circle cx="40" cy="31" r="1.5" fill={primary} />
+      {!accentSelection && <circle cx="40" cy="31" r="1.5" fill={primary} />}
       <rect
         x="8"
         y="44"
@@ -212,7 +286,7 @@ function PreviewShapes({ palette }: { palette: Palette }) {
   );
 }
 
-function MiniPreview({ palette }: { palette: Palette }) {
+function MiniPreview({ id, palette }: { id: ThemeTile; palette: Palette }) {
   if (!palette.split) {
     return (
       <svg viewBox="0 0 160 96" className="block h-full w-full" aria-hidden>
@@ -224,18 +298,18 @@ function MiniPreview({ palette }: { palette: Palette }) {
   return (
     <svg viewBox="0 0 160 96" className="block h-full w-full" aria-hidden>
       <defs>
-        <clipPath id="theme-system-left">
+        <clipPath id={`theme-${id}-left`}>
           <rect x="0" y="0" width="80" height="96" />
         </clipPath>
-        <clipPath id="theme-system-right">
+        <clipPath id={`theme-${id}-right`}>
           <rect x="80" y="0" width="80" height="96" />
         </clipPath>
       </defs>
-      <g clipPath="url(#theme-system-left)">
-        <PreviewShapes palette={PALETTES.snow} />
+      <g clipPath={`url(#theme-${id}-left)`}>
+        <PreviewShapes palette={palette.split.light} />
       </g>
-      <g clipPath="url(#theme-system-right)">
-        <PreviewShapes palette={PALETTES.dark} />
+      <g clipPath={`url(#theme-${id}-right)`}>
+        <PreviewShapes palette={palette.split.dark} />
       </g>
     </svg>
   );
@@ -247,10 +321,10 @@ export function ThemePreviewCard({
   selected,
   onSelect,
 }: {
-  theme: Theme;
+  theme: ThemeTile;
   label: string;
   selected: boolean;
-  onSelect: (theme: Theme) => void;
+  onSelect: (theme: ThemeTile) => void;
 }) {
   const palette = PALETTES[theme];
   return (
@@ -258,7 +332,7 @@ export function ThemePreviewCard({
       type="button"
       onClick={() => onSelect(theme)}
       aria-pressed={selected}
-      className={`group relative flex flex-col items-stretch gap-2 rounded-xl border p-1.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
+      className={`group relative flex flex-col items-stretch gap-2 rounded-xl border p-1.5 text-left transition-all focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] ${
         selected
           ? "border-[var(--foreground)] bg-[var(--card)] shadow-sm"
           : "border-[var(--border)]/60 bg-transparent hover:border-[var(--border)] hover:bg-[var(--muted)]/25"
@@ -271,7 +345,7 @@ export function ThemePreviewCard({
           boxShadow: `inset 0 0 0 1px ${palette.border}`,
         }}
       >
-        <MiniPreview palette={palette} />
+        <MiniPreview id={theme} palette={palette} />
         {selected && (
           <div className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[var(--foreground)] text-[var(--background)]">
             <Check className="h-2.5 w-2.5" strokeWidth={3} />

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import Tooltip from "@/shared/ui/Tooltip";
 import { useEffect, useRef, useState } from "react";
@@ -181,7 +182,7 @@ export function WorkspacePill({
               selectable.map((row) => (
                 <Tooltip
                   key={row.workspace_id}
-                  label={row.status === "ready" ? row.path : row.error}
+                  label={row.status === "ready" ? row.path : t(row.error)}
                   side="right"
                 >
                   <button

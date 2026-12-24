@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useSetupSync } from "@/hooks/useSetupSync";
@@ -73,5 +74,25 @@ describe("setup preference synchronization during a streamed turn", () => {
     await finish(second.resolve, "zh");
     await finish(first.resolve, "en");
     expect(localStorage.getItem("deeptutor-language")).toBe("zh");
+  });
+
+  it("does not read the account theme back over the local one", async () => {
+    localStorage.clear();
+    localStorage.setItem("deeptutor-theme", "glass");
+    const pending = deferredResponse();
+    api.fetch.mockReset().mockReturnValue(pending.promise);
+    renderHook(() => useSetupSync(messages()));
+    await act(async () => {
+      pending.resolve(
+        new Response(
+          JSON.stringify({
+            language: "en",
+            response_language: "en",
+            theme: "dark",
+          }),
+        ),
+      );
+    });
+    expect(localStorage.getItem("deeptutor-theme")).toBe("glass");
   });
 });

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -11,7 +12,7 @@ import {
   type SidebarNavLayout,
 } from "../lib/sidebar-layout";
 
-const DEFAULTS = ["/chat", "/partners", "/agents", "/learning/books", "/space"];
+const DEFAULTS = ["/chat", "/calendar", "/agents", "/learning/books", "/space"];
 
 test("an unsaved layout uses the shipped collapsed defaults", () => {
   const resolved = resolveNavLayout(DEFAULTS, null, ["/agents"]);
@@ -23,13 +24,13 @@ test("an unsaved layout uses the shipped collapsed defaults", () => {
 
 test("a saved order wins over the shipped one", () => {
   const resolved = resolveNavLayout(DEFAULTS, {
-    order: ["/space", "/chat", "/partners", "/agents", "/learning/books"],
+    order: ["/space", "/chat", "/calendar", "/agents", "/learning/books"],
     collapsed: [],
   });
   assert.deepEqual(resolved.visible, [
     "/space",
     "/chat",
-    "/partners",
+    "/calendar",
     "/agents",
     "/learning/books",
   ]);
@@ -37,20 +38,20 @@ test("a saved order wins over the shipped one", () => {
 });
 
 test("a feature shipped later lands next to the neighbour it follows", () => {
-  // The arrangement was saved before /reading existed and moved /space to the
-  // top; /reading must arrive after /book (its default predecessor), not at
+  // The arrangement predates /new-surface and moved /space to the top;
+  // /new-surface must arrive after /learning/books, not at
   // the bottom of whatever the user happened to arrange.
-  const defaults = ["/chat", "/partners", "/learning/books", "/learning/reading", "/space"];
+  const defaults = ["/chat", "/calendar", "/learning/books", "/new-surface", "/space"];
   const resolved = resolveNavLayout(defaults, {
-    order: ["/space", "/chat", "/partners", "/learning/books"],
+    order: ["/space", "/chat", "/calendar", "/learning/books"],
     collapsed: [],
   });
   assert.deepEqual(resolved.visible, [
     "/space",
     "/chat",
-    "/partners",
+    "/calendar",
     "/learning/books",
-    "/learning/reading",
+    "/new-surface",
   ]);
 });
 
@@ -64,13 +65,13 @@ test("a first feature shipped later lands at the top", () => {
 
 test("features that no longer exist and duplicates are dropped", () => {
   const resolved = resolveNavLayout(DEFAULTS, {
-    order: ["/gone", "/space", "/space", "/chat"],
-    collapsed: ["/gone", "/learning/books"],
+    order: ["/solver", "/gone", "/space", "/space", "/chat"],
+    collapsed: ["/solver", "/gone", "/learning/books"],
   });
   assert.deepEqual(resolved.visible, [
     "/space",
     "/chat",
-    "/partners",
+    "/calendar",
     "/agents",
   ]);
   assert.deepEqual(resolved.collapsed, ["/learning/books"]);
@@ -83,19 +84,19 @@ test("the resolved order feeds the next edit even before a first drag", () => {
   const folded = setNavCollapsed({ order, collapsed }, "/learning/books", true);
   assert.deepEqual(resolveNavLayout(DEFAULTS, folded).visible, [
     "/chat",
-    "/partners",
+    "/calendar",
     "/agents",
     "/space",
   ]);
   const dragged = reorderNavSection(
     folded,
     resolveNavLayout(DEFAULTS, folded).visible,
-    ["/space", "/chat", "/partners", "/agents"],
+    ["/space", "/chat", "/calendar", "/agents"],
   );
   assert.deepEqual(resolveNavLayout(DEFAULTS, dragged).visible, [
     "/space",
     "/chat",
-    "/partners",
+    "/calendar",
     "/agents",
   ]);
 });
@@ -105,7 +106,7 @@ test("folding a feature keeps its slot for when it comes back", () => {
   layout = setNavCollapsed(layout, "/agents", true);
   assert.deepEqual(resolveNavLayout(DEFAULTS, layout).visible, [
     "/chat",
-    "/partners",
+    "/calendar",
     "/learning/books",
     "/space",
   ]);
@@ -123,11 +124,11 @@ test("dragging the visible list leaves folded features pinned", () => {
   const { visible } = resolveNavLayout(DEFAULTS, layout);
   const next = reorderNavSection(layout, visible, moveItem(visible, 3, 0));
   const after = resolveNavLayout(DEFAULTS, next);
-  assert.deepEqual(after.visible, ["/space", "/chat", "/partners", "/learning/books"]);
+  assert.deepEqual(after.visible, ["/space", "/chat", "/calendar", "/learning/books"]);
   // Unfolding still returns /agents to the third slot it has always held.
   assert.deepEqual(
     resolveNavLayout(DEFAULTS, setNavCollapsed(next, "/agents", false)).visible,
-    ["/space", "/chat", "/agents", "/partners", "/learning/books"],
+    ["/space", "/chat", "/agents", "/calendar", "/learning/books"],
   );
 });
 

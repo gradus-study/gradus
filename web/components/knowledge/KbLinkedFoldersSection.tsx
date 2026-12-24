@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import Tooltip from "@/shared/ui/Tooltip";
@@ -176,7 +177,7 @@ export default function KbLinkedFoldersSection({
           <>
             <p
               role="alert"
-              className="text-center text-[12px] text-red-600 dark:text-red-400"
+              className="text-center text-[12px] text-destructive-surface-foreground"
             >
               {loadError}
             </p>
@@ -184,7 +185,7 @@ export default function KbLinkedFoldersSection({
               type="button"
               onClick={retry}
               disabled={loading}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-2.5 py-1 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
             >
               <RefreshCw className="h-3 w-3" />
               {t("Retry")}
@@ -225,7 +226,7 @@ export default function KbLinkedFoldersSection({
             type="button"
             onClick={() => setLinkOpen(true)}
             disabled={readOnly || activeSync}
-            className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-2 text-[12px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-2 text-[12px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-45"
             aria-label={t("Link folder")}
           >
             <FolderSync className="h-3.5 w-3.5" />
@@ -235,7 +236,7 @@ export default function KbLinkedFoldersSection({
       </div>
 
       {readOnly && (
-        <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11.5px] text-amber-700 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-300">
+        <div className="rounded-md border border-warning/30 bg-warning-surface px-3 py-2 text-[11.5px] text-warning-foreground">
           {t("This knowledge base is read-only. Linked folders can be viewed but not changed.")}
         </div>
       )}
@@ -243,7 +244,7 @@ export default function KbLinkedFoldersSection({
       {error && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-red-200 bg-red-50/60 p-2.5 text-[11.5px] text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-300"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/30 bg-destructive-surface p-2.5 text-[11.5px] text-destructive-surface-foreground"
         >
           <span className="min-w-0 flex-1 break-words">{error}</span>
           {loadError && (
@@ -251,7 +252,7 @@ export default function KbLinkedFoldersSection({
               type="button"
               onClick={retry}
               disabled={loading}
-              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-red-300 px-2.5 py-1 text-[12px] font-medium transition-colors hover:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-800 dark:hover:bg-red-950/50"
+              className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-md border border-destructive/40 px-2.5 py-1 text-[12px] font-medium transition-colors hover:bg-destructive/10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw className="h-3 w-3" />
               {t("Retry")}
@@ -275,7 +276,7 @@ export default function KbLinkedFoldersSection({
             type="button"
             onClick={() => setLinkOpen(true)}
             disabled={readOnly || activeSync}
-            className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="mt-3 inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-45"
           >
             <FolderSync className="h-3.5 w-3.5" />
             {t("Link folder")}
@@ -340,6 +341,9 @@ function LinkedFolderCard({
   const addedAt = formatKnowledgeTimestamp(folder.added_at);
   const lastSync = formatKnowledgeTimestamp(folder.last_sync ?? undefined);
   const actionDisabled = readOnly || busy || unlinking;
+  // A shared-library reader gets the folder name, or nothing at all: the host
+  // path is admin-only. The row still has to render and stay actionable.
+  const folderLabel = folder.path || t("Linked folder");
 
   return (
     <div className="rounded-lg border border-[var(--border)] bg-[var(--background)] p-3">
@@ -348,10 +352,10 @@ function LinkedFolderCard({
           <div className="flex min-w-0 items-start gap-2">
             <FolderSync className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--muted-foreground)]" />
             <code
-              title={folder.path}
+              title={folderLabel}
               className="min-w-0 break-all text-[12.5px] font-medium text-[var(--foreground)]"
             >
-              {folder.path}
+              {folderLabel}
             </code>
           </div>
           <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--muted-foreground)]">
@@ -377,7 +381,7 @@ function LinkedFolderCard({
               type="button"
               onClick={onSync}
               disabled={actionDisabled}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 text-[11.5px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-45"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-2 text-[11.5px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {syncing ? (
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -392,8 +396,8 @@ function LinkedFolderCard({
               type="button"
               onClick={onUnlink}
               disabled={actionDisabled}
-              aria-label={t("Unlink {{path}}", { path: folder.path })}
-              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-md border border-transparent px-2 py-2 text-[var(--muted-foreground)] transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-45 dark:hover:bg-red-950/30"
+              aria-label={t("Unlink {{path}}", { path: folderLabel })}
+              className="inline-flex min-h-9 min-w-9 items-center justify-center rounded-md border border-transparent px-2 py-2 text-[var(--muted-foreground)] transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-45"
             >
               {unlinking ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -409,7 +413,7 @@ function LinkedFolderCard({
         <div
           role="status"
           aria-live="polite"
-          className="mt-3 flex items-start gap-2 rounded-md border border-emerald-200 bg-emerald-50/70 px-2.5 py-2 text-[11.5px] text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/20 dark:text-emerald-300"
+          className="mt-3 flex items-start gap-2 rounded-md border border-success/30 bg-success-surface px-2.5 py-2 text-[11.5px] text-success-foreground"
         >
           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 break-words">
@@ -474,7 +478,7 @@ function SyncProgress({
       {task.error && (
         <div
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[12px] text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300"
+          className="rounded-lg border border-destructive/30 bg-destructive-surface px-3 py-2 text-[12px] text-destructive-surface-foreground"
         >
           <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed">
             {task.error}

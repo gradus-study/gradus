@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { useState } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
@@ -8,12 +9,12 @@ import { initI18n } from '@/i18n/init'
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
   useRouter: () => ({}),
-  usePathname: () => '/learning/books',
+  usePathname: () => '/learning/mastery',
 }))
 initI18n('en')
 const source = (workspace: string, label: string): SourceCandidate => ({
-  key: `${workspace}:book:1`,
-  kind: 'book',
+  key: `${workspace}:chat:1`,
+  kind: 'chat',
   sourceId: '1',
   label,
   detail: '',
@@ -22,13 +23,9 @@ const source = (workspace: string, label: string): SourceCandidate => ({
   content_workspace_name: workspace || 'Default workspace',
 })
 const library: SourceLibrary = {
-  books: [source('', 'Original book'), source('Research', 'Research book')],
-  notebooks: [],
   knowledgeBases: [],
-  chats: [],
+  chats: [source('', 'Original conversation'), source('Research', 'Research conversation')],
   questionSets: [],
-  drafts: [],
-  partners: [],
   failures: [],
 }
 function Picker() {
@@ -45,16 +42,17 @@ function Picker() {
   )
 }
 it('preserves chosen sources while searching', () => {
-  window.history.replaceState({}, '', '/learning/books?dt_workspace=destination')
+  window.history.replaceState({}, '', '/learning/mastery?dt_workspace=destination')
   render(<Picker />)
   expect(screen.queryByLabelText('Filter by workspace')).toBeNull()
-  fireEvent.click(screen.getByRole('tab', { name: /Books/ }))
-  fireEvent.click(screen.getByRole('button', { name: /Original book/ }))
-  fireEvent.click(screen.getByRole('button', { name: /Research book/ }))
+  expect(screen.queryByRole('tab', { name: /Favorites/ })).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: /Conversations/ }))
+  fireEvent.click(screen.getByRole('button', { name: /Original conversation/ }))
+  fireEvent.click(screen.getByRole('button', { name: /Research conversation/ }))
   expect(screen.getByText('2 selected')).toBeInTheDocument()
   fireEvent.change(screen.getByLabelText('Search materials'), { target: { value: 'Original' } })
-  expect(screen.queryByRole('button', { name: /Research book/ })).not.toBeInTheDocument()
-  expect(screen.getByRole('button', { name: /Original book/ })).toHaveAttribute(
+  expect(screen.queryByRole('button', { name: /Research conversation/ })).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Original conversation/ })).toHaveAttribute(
     'aria-pressed',
     'true'
   )

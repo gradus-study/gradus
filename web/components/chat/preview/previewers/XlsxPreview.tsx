@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from "react";
 import { AlertCircle, Loader2 } from "lucide-react";
@@ -117,7 +118,7 @@ export default function XlsxPreview({ url }: { url: string }) {
           <tbody>
             {sheet.rows.map((cells, r) => (
               <tr key={r}>
-                <td className="sticky left-0 z-10 border border-[var(--border)]/50 bg-[var(--muted)]/55 px-2 py-1 text-right text-[10px] tabular-nums text-[var(--muted-foreground)]/70">
+                <td className="sticky left-0 z-10 border border-[var(--border)]/50 bg-[var(--muted)]/55 px-2 py-1 text-right text-[10px] tabular-nums text-[var(--muted-foreground)]">
                   {r + 1}
                 </td>
                 {cells.map((cell, c) => (
@@ -138,7 +139,7 @@ export default function XlsxPreview({ url }: { url: string }) {
           </tbody>
         </table>
         {sheet.truncated ? (
-          <p className="px-3 py-2 text-[11px] text-[var(--muted-foreground)]/70">
+          <p className="px-3 py-2 text-[11px] text-[var(--muted-foreground)]">
             {t("Large sheet — preview truncated. Download for the full file.")}
           </p>
         ) : null}

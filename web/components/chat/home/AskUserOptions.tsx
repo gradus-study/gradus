@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { ChevronDown, ChevronLeft, ChevronRight, Pencil } from "lucide-react";
@@ -1398,7 +1399,7 @@ const InteractiveAskUserCard = memo(function InteractiveAskUserCard({
                 setActiveIdx((idx) => Math.min(totalQuestions - 1, idx + 1))
               }
               disabled={locked}
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <span>{t("Next question")}</span>
               <ChevronRight size={14} strokeWidth={2} />
@@ -1408,7 +1409,7 @@ const InteractiveAskUserCard = memo(function InteractiveAskUserCard({
               type="button"
               onClick={handleSubmit}
               disabled={locked}
-              className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {totalQuestions > 1 ? t("Submit answers") : t("Submit")}
             </button>
@@ -1542,7 +1543,7 @@ const QuestionBody = memo(function QuestionBody({
                 placeholder={question.placeholder ?? t("Type your reply…")}
                 rows={2}
                 disabled={locked}
-                className="min-h-[1.5rem] w-full resize-y bg-transparent pt-0.5 text-[14px] leading-snug text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]/80 disabled:opacity-60"
+                className="min-h-[1.5rem] w-full resize-y bg-transparent pt-0.5 text-[14px] leading-snug text-[var(--foreground)] outline-hidden placeholder:text-[var(--muted-foreground)] disabled:opacity-60"
               />
             </div>
           ) : (
@@ -1627,7 +1628,7 @@ const ResolvedAskUserCard = memo(function ResolvedAskUserCard({
         >
           <ChevronDown
             size={12}
-            className={`shrink-0 text-[var(--muted-foreground)]/50 transition-transform ${
+            className={`shrink-0 text-[var(--muted-foreground)] transition-transform ${
               collapsed ? "-rotate-90" : ""
             }`}
           />
@@ -1635,7 +1636,7 @@ const ResolvedAskUserCard = memo(function ResolvedAskUserCard({
             {t("Your answers")}
           </span>
           {collapsed && (
-            <span className="text-[11px] text-[var(--muted-foreground)]/45">
+            <span className="text-[11px] text-[var(--muted-foreground)]">
               · {answeredCount}/{payload.questions.length} {t("answered")}
             </span>
           )}
@@ -1654,7 +1655,7 @@ const ResolvedAskUserCard = memo(function ResolvedAskUserCard({
                   {value ? (
                     <InlineMarkdown content={value} />
                   ) : (
-                    <span className="font-normal italic text-[var(--muted-foreground)]/70">
+                    <span className="font-normal italic text-[var(--muted-foreground)]">
                       {t("(skipped)")}
                     </span>
                   )}

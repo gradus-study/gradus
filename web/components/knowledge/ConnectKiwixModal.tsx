@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -25,7 +26,7 @@ export default function ConnectKiwixModal({ onClose, onConnect }: Props) {
   const [busy, setBusy] = useState<"probe" | "connect" | null>(null);
   const [error, setError] = useState("");
 
-  const inputClass = "mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
+  const inputClass = "mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] text-[var(--foreground)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]";
   const fieldChanged = () => { setVerifiedTitle(""); setError(""); };
   const browse = async () => {
     setBrowsing(true);
@@ -77,7 +78,7 @@ export default function ConnectKiwixModal({ onClose, onConnect }: Props) {
       </div>
     }>
       <div className="space-y-4 p-4">
-        <p className="text-[12px] text-[var(--muted-foreground)]">{t("Each knowledge base connects one searchable ZIM on one kiwix-serve instance. Connect other archives or servers separately. DeepTutor reads matching articles on demand.")}</p>
+        <p className="text-[12px] text-[var(--muted-foreground)]">{t("Each knowledge base connects one searchable ZIM on one kiwix-serve instance. Connect other archives or servers separately. Gradus reads matching articles on demand.")}</p>
         <label className="block text-[12px] font-medium">{t("Knowledge base name")}
           <input value={name} onChange={(event) => { setName(event.target.value); setError(""); }} className={inputClass} placeholder={t("my-archive")} data-autofocus />
         </label>
@@ -108,9 +109,9 @@ export default function ConnectKiwixModal({ onClose, onConnect }: Props) {
           <button type="button" onClick={() => void probe()} disabled={!!busy || !serverUrl.trim() || !zimName.trim()} className="rounded-lg border border-[var(--border)] px-3 py-2 text-[12px] font-medium disabled:opacity-50">
             {busy === "probe" && <Loader2 className="mr-1 inline h-3.5 w-3.5 animate-spin" />}{t("Check connection")}
           </button>
-          {verifiedTitle && <span className="min-w-0 truncate text-[12px] text-emerald-600">{t("Ready")}: {verifiedTitle}</span>}
+          {verifiedTitle && <span className="min-w-0 truncate text-[12px] text-success-foreground">{t("Ready")}: {verifiedTitle}</span>}
         </div>
-        {error && <p role="alert" className="text-[12px] text-red-600">{error}</p>}
+        {error && <p role="alert" className="text-[12px] text-destructive-surface-foreground">{error}</p>}
       </div>
     </Modal>
   );

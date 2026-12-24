@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { sourceModuleInventory } from "./fixtures/modules";
 import { expect, test } from "@playwright/test";
 
@@ -5,14 +6,22 @@ const BASE_URL = process.env.WEB_BASE_URL || "http://127.0.0.1:3300";
 
 const surfaces = [
   ["Chat", "/chat"],
-  ["Reading", "/learning/reading"],
   ["Mastery", "/learning/mastery"],
   ["Settings", "/settings"],
   ["Knowledge", "/knowledge-bases"],
-  ["Co-Writer", "/co-writer"],
+  ["Notebook", "/co-writer"],
 ] as const;
 
-const themes = ["snow", "light", "dark", "glass"] as const;
+// Upstream palettes under the deeptutor skin, plus Clarity light and dark
+// (its own browser-local key; the account theme does not drive it).
+const themes = [
+  "snow",
+  "light",
+  "dark",
+  "glass",
+  "clarity-light",
+  "clarity-dark",
+] as const;
 const languages = ["en", "zh"] as const;
 const viewports = [
   ["mobile", { width: 390, height: 844 }],
@@ -34,7 +43,16 @@ for (const theme of themes) {
         });
         await context.addInitScript(
           ({ selectedTheme, selectedLanguage }) => {
-            localStorage.setItem("deeptutor-theme", selectedTheme);
+            if (selectedTheme.startsWith("clarity-")) {
+              localStorage.setItem("deeptutor-skin", "clarity");
+              localStorage.setItem(
+                "deeptutor-clarity-appearance",
+                selectedTheme.slice("clarity-".length),
+              );
+            } else {
+              localStorage.setItem("deeptutor-theme", selectedTheme);
+              localStorage.setItem("deeptutor-skin", "deeptutor");
+            }
             localStorage.setItem("deeptutor-language", selectedLanguage);
           },
           { selectedTheme: theme, selectedLanguage: language },
@@ -58,6 +76,17 @@ for (const theme of themes) {
             if (theme === "glass") {
               expect(rootClasses).toContain("dark");
               expect(rootClasses).toContain("theme-glass");
+            }
+            if (theme === "clarity-dark") {
+              expect(await page.locator("html").getAttribute("data-skin")).toBe("clarity");
+              expect(rootClasses).toMatch(/\bdark\b/);
+              expect(rootClasses || "").not.toMatch(/\btheme-snow\b|\btheme-glass\b/);
+            }
+            if (theme === "clarity-light") {
+              expect(await page.locator("html").getAttribute("data-skin")).toBe("clarity");
+              expect(rootClasses || "").not.toMatch(
+                /\bdark\b|\btheme-snow\b|\btheme-glass\b/,
+              );
             }
             if (theme === "light") {
               expect(rootClasses || "").not.toMatch(

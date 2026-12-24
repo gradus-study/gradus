@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
@@ -161,7 +162,7 @@ test('persisted workspace presentation metadata survives session hydration', () 
       origin: 'workspace',
       workspace_id: 'ws_test',
       workspace_item_id: 'wsi_image',
-      relative_path: 'outputs/chat/s/t/media/imagegen/lesson.png',
+      relative_path: 'outputs/chat/s/t/media/lesson.png',
       sha256: 'abc123',
       title: 'Lesson image',
       caption: 'A generated illustration',
@@ -181,7 +182,7 @@ test('persisted workspace presentation metadata survives session hydration', () 
     origin: 'workspace',
     workspace_id: 'ws_test',
     workspace_item_id: 'wsi_image',
-    relative_path: 'outputs/chat/s/t/media/imagegen/lesson.png',
+    relative_path: 'outputs/chat/s/t/media/lesson.png',
     sha256: 'abc123',
     title: 'Lesson image',
     caption: 'A generated illustration',

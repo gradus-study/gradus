@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
@@ -8,16 +9,10 @@ import { useTranslation } from "react-i18next";
 import { Mermaid } from "@/components/Mermaid";
 import { prepareIframeHtml } from "@/lib/iframe-html";
 import {
-  isManimResult,
   type VisualizeCanvasResult,
   type VisualizeResult,
 } from "@/lib/visualize-types";
 import "./svg-theme.css";
-
-const MathAnimatorViewer = dynamic(
-  () => import("@/components/math-animator/MathAnimatorViewer"),
-  { ssr: false },
-);
 
 const Geogebra = dynamic(() => import("@/components/Geogebra"), {
   ssr: false,
@@ -176,7 +171,7 @@ function HtmlRenderer({ html }: { html: string }) {
       <button
         type="button"
         onClick={handleOpenInNewTab}
-        className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--background)]/90 px-2 py-1 text-[10px] font-medium text-[var(--muted-foreground)] backdrop-blur transition-colors hover:text-[var(--foreground)]"
+        className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--background)]/90 px-2 py-1 text-[10px] font-medium text-[var(--muted-foreground)] backdrop-blur-sm transition-colors hover:text-[var(--foreground)]"
       >
         <ExternalLink size={10} strokeWidth={1.8} />
         {t("Open in new tab")}
@@ -515,10 +510,7 @@ export default function VisualizationViewer({
 }) {
   const { t } = useTranslation();
 
-  // All hooks must run unconditionally before any early return — React
-  // requires a stable hook order across renders. The text-path body below
-  // is the only consumer of these states; the manim path returns earlier
-  // and ignores them.
+  // All hooks must run unconditionally before the renderer body.
   const [showCode, setShowCode] = useState(false);
   const [copied, setCopied] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
@@ -537,11 +529,6 @@ export default function VisualizationViewer({
     };
   }, [fullscreen]);
 
-  if (isManimResult(result)) {
-    return <MathAnimatorViewer result={result.manim} />;
-  }
-
-  // TypeScript narrows ``result`` to the text-only variant from here on.
   // HTML iframe already provides its own "Open in new tab" affordance; the
   // sandboxed iframe also doesn't behave well inside a re-rendered modal.
   const supportsFullscreen =
@@ -573,7 +560,7 @@ export default function VisualizationViewer({
           <button
             type="button"
             onClick={() => setFullscreen(true)}
-            className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--background)]/90 px-2 py-1 text-[10px] font-medium text-[var(--muted-foreground)] backdrop-blur transition-colors hover:text-[var(--foreground)]"
+            className="absolute right-2 top-2 z-10 inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--background)]/90 px-2 py-1 text-[10px] font-medium text-[var(--muted-foreground)] backdrop-blur-sm transition-colors hover:text-[var(--foreground)]"
           >
             <Maximize2 size={10} strokeWidth={1.8} />
             {t("Fullscreen")}
@@ -606,7 +593,7 @@ export default function VisualizationViewer({
           {copied ? t("Copied") : t("Copy code")}
         </button>
 
-        <span className="ml-auto text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]/50">
+        <span className="ml-auto text-[10px] uppercase tracking-wider text-[var(--muted-foreground)]">
           {visualizationLabel(result)}
         </span>
       </div>
@@ -640,7 +627,7 @@ export default function VisualizationViewer({
         supportsFullscreen &&
         createPortal(
           <div
-            className="fixed inset-0 z-[120] flex flex-col bg-black/85 p-4 backdrop-blur-sm"
+            className="fixed inset-0 z-[120] flex flex-col bg-black/85 p-4 backdrop-blur-xs"
             onClick={() => setFullscreen(false)}
           >
             <div className="mb-2 flex shrink-0 items-center justify-between text-white">

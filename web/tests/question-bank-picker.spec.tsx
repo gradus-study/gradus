@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
@@ -11,8 +12,8 @@ vi.mock("@/components/common/PickerShell", () => ({
 vi.mock("@/lib/notebook-api", () => ({
   listCategories: vi.fn(async () => []),
   listQuestionBankMaterials: vi.fn(async () => [
-    { source: "immersive_reading", material_id: "A", material_title: "Material A", entry_count: 2, unresolved_count: 0 },
-    { source: "immersive_reading", material_id: "B", material_title: "Material B", entry_count: 1, unresolved_count: 0 },
+    { source: "mastery_path", material_id: "A", material_title: "Material A", entry_count: 2, unresolved_count: 0 },
+    { source: "mastery_path", material_id: "B", material_title: "Material B", entry_count: 1, unresolved_count: 0 },
   ]),
   listNotebookEntries: vi.fn(),
 }));
@@ -20,7 +21,7 @@ initI18n("en");
 const entry = (id: number, material = "A"): NotebookEntry => ({
   id, session_id: "", session_title: "", turn_id: "", question_id: String(id), question: `Question ${id}`,
   question_type: "choice", options: {}, correct_answer: "", explanation: "", difficulty: "easy",
-  user_answer: "", source: "immersive_reading", material_id: material, material_title: `Material ${material}`,
+  user_answer: "", source: "mastery_path", material_id: material, material_title: `Material ${material}`,
   section_id: "", section_title: "", score_trend: "new", is_correct: false, resolved: false,
   bookmarked: false, followup_session_id: "", created_at: 1, updated_at: 1,
 });

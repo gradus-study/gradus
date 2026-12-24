@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,7 +14,6 @@ import { config as proxyConfig } from "../proxy";
 import {
   CODEX_CALLBACK_API_PATH,
   CODEX_CALLBACK_PATH,
-  HANDOFF_PATH,
   classifyToken,
   isAuthExempt,
   isBackendPath,
@@ -36,7 +36,7 @@ test("isBackendPath matches /api and /ws paths only", () => {
   assert.equal(isBackendPath("/apidocs"), false); // no trailing slash → not backend
   assert.equal(isBackendPath("/logo.png"), false);
   assert.equal(isWebSocketPath("/ws"), true);
-  assert.equal(isWebSocketPath("/ws/books"), true);
+  assert.equal(isWebSocketPath("/ws/mastery-paths"), true);
   assert.equal(isWebSocketPath("/ws-extra"), false);
 });
 
@@ -46,6 +46,10 @@ test("large knowledge uploads bypass the buffering proxy", () => {
 
   assert.equal(matches("http://localhost/api/knowledge-bases"), false);
   assert.equal(matches("http://localhost/api/knowledge-bases/list"), true);
+  // One file goes through its streaming route; asking about it or removing it does not.
+  assert.equal(matches("http://localhost/files/uploads?filename=a.pdf"), false);
+  assert.equal(matches("http://localhost/files/uploads/u1/content"), true);
+  assert.equal(matches("http://localhost/files/attachments/s1/u1/a.pdf"), true);
   assert.equal(
     matches("http://localhost/api/knowledge-bases/my%20kb/upload"),
     false,
@@ -63,7 +67,7 @@ test("backend proxy allows long-running agent requests", () => {
   };
   assert.ok(
     (nextConfig.experimental?.proxyTimeout ?? 0) >= 30 * 60 * 1000,
-    "proxyTimeout must accommodate long PageIndex and Co-Writer turns",
+    "proxyTimeout must accommodate long knowledge indexing and notebook requests",
   );
 });
 
@@ -88,7 +92,7 @@ test("proxy rewrites the exact callback before backend routing and auth gating",
   const source = readFileSync(path.resolve(process.cwd(), "proxy.ts"), "utf8");
   const callbackBranch = source.indexOf("if (isCodexCallbackPath(pathname))");
   const backendBranch = source.indexOf("if (isBackendPath(pathname))");
-  const authGate = source.indexOf("if (!AUTH_ENABLED");
+  const authGate = source.indexOf("if (isAuthExempt(pathname))");
 
   assert.notEqual(callbackBranch, -1);
   assert.notEqual(backendBranch, -1);
@@ -101,32 +105,26 @@ test("proxy rewrites the exact callback before backend routing and auth gating",
   );
 });
 
+test("proxy login gate cannot be disabled by a deployment toggle", () => {
+  const source = readFileSync(path.resolve(process.cwd(), "proxy.ts"), "utf8");
+  assert.doesNotMatch(source, /AUTH_ENABLED|authEnabled/);
+  assert.match(source, /classifyToken\(token, Date\.now\(\)\) !== "valid"/);
+});
+
 test("isAuthExempt allows public static assets through the auth gate (issue #599)", () => {
   // The Next image optimizer re-fetches these over a cookie-less loopback; if
   // the gate blocked them the sidebar logo/banner would render broken.
-  assert.equal(isAuthExempt("/logo.png"), true);
-  assert.equal(isAuthExempt("/banner.png"), true);
-  assert.equal(isAuthExempt("/logo_black.png"), true);
-  assert.equal(isAuthExempt("/brand/color-logo.png"), true);
-  assert.equal(isAuthExempt("/brand/color-word.png"), true);
-  assert.equal(isAuthExempt("/brand/black-logo.png"), true);
-  assert.equal(isAuthExempt("/brand/favicon-32x32.png"), true);
-  assert.equal(isAuthExempt("/apple-touch-icon.png"), true);
+  assert.equal(isAuthExempt("/brand/icon.svg"), true);
+  assert.equal(isAuthExempt("/brand/icon-32.png"), true);
+  assert.equal(isAuthExempt("/brand/apple-touch-icon.png"), true);
   assert.equal(isAuthExempt("/provider-icons/openai.svg"), true);
   assert.equal(isAuthExempt("/pdfjs/wasm/openjpeg.wasm"), true);
 });
 
 test("isAuthExempt allows auth pages and Next internals", () => {
   assert.equal(isAuthExempt("/login"), true);
-  assert.equal(isAuthExempt("/register"), true);
   assert.equal(isAuthExempt("/_next/data/build/chat.json"), true);
   assert.equal(isAuthExempt("/favicon-32x32.png"), true);
-});
-
-test("public handoff page is exempt without exposing protected route prefixes", () => {
-  assert.equal(isAuthExempt(HANDOFF_PATH), true);
-  assert.equal(isAuthExempt("/handoff/extra"), false);
-  assert.equal(isAuthExempt("/handoff-lookalike"), false);
 });
 
 test("backend forwarding replaces client identity headers with frontend host", () => {

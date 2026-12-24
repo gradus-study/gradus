@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -60,30 +61,18 @@ test("QuizViewer enables math for the question and every generated review field"
   }
 });
 
-test("saved and book quiz options use the math-capable Markdown renderer", () => {
-  const sources = [
-    readFileSync(
-      path.join(
-        process.cwd(),
-        "app/(workspace)/learning/books/components/blocks/QuizBlock.tsx",
-      ),
-      "utf8",
-    ),
-    readFileSync(
-      path.join(
-        process.cwd(),
-        "components/space/question-bank/QuestionCard.tsx",
-      ),
-      "utf8",
-    ),
-  ];
-
-  for (const source of sources) {
-    const marker = source.includes("content={label}")
-      ? "content={label}"
-      : "content={practiceMarkdown(text)}";
-    const tag = markdownTagContaining(source, marker);
-    assert.doesNotMatch(tag, /enableMath=\{false\}/);
-    if (marker === "content={label}") assert.match(tag, /\benableMath\b/);
-  }
+test("saved quiz options use the math-capable Markdown renderer", () => {
+  const source = readFileSync(
+    path.join(process.cwd(), "components/space/question-bank/QuestionCard.tsx"),
+    "utf8",
+  );
+  const tag = markdownTagContaining(source, "content={practiceMarkdown(text)}");
+  assert.match(tag, /variant="compact"/);
+  assert.doesNotMatch(tag, /enableMath=\{false\}/);
+  const renderer = readFileSync(
+    path.join(process.cwd(), "components/common/MarkdownRenderer.tsx"),
+    "utf8",
+  );
+  assert.match(renderer, /enableMath \?\? hasMarkdownMath\(content\)/);
+  assert.match(renderer, /enableMath=\{resolvedEnableMath\}/);
 });

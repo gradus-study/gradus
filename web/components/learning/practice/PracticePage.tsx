@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -8,7 +9,9 @@ import { QuestionBankSection } from "@/components/space/question-bank";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import { practiceRoute, questionBankRoute } from "@/lib/learning-routes";
 import { getPracticeQueue, getPracticeSummary, type PracticeSummary } from "@/lib/practice-api";
+import { PRACTICE_COUNT_DEFAULT, PRACTICE_COUNT_MAX, readPracticeCount, savePracticeCount } from "@/lib/practice-count";
 import { LearningErrorState, LearningShell } from "../LearningShell";
+import { PracticeCountDialog } from "./PracticeCountDialog";
 import { ReviewHome } from "./ReviewHome";
 import { PracticeImport } from "./PracticeImport";
 import { PracticeSession } from "./PracticeSession";
@@ -38,6 +41,8 @@ function PracticeCollectionPage({ mode, initialImport }: { mode: "practice" | "l
     return Number.isSafeInteger(id) && id > 0 ? [id] : null;
   });
   const [starting, setStarting] = useState(false);
+  const [pendingIds, setPendingIds] = useState<number[] | null>(null);
+  const [freeCount, setFreeCount] = useState(PRACTICE_COUNT_DEFAULT);
   const pending = useRef(false);
   const summarySequence = useRef(0);
   const refresh = useCallback(async () => {
@@ -242,11 +247,27 @@ function PracticeCollectionPage({ mode, initialImport }: { mode: "practice" | "l
               onChanged={refresh}
               mistakesOnly={tab === "mistakes"}
               onPractice={ids => {
-                setSession(ids);
+                setFreeCount(readPracticeCount("free"));
+                setPendingIds(ids);
                 setNotice("");
               }}
             />
           </div>
+          <PracticeCountDialog
+            key={pendingIds ? "open" : "closed"}
+            open={!!pendingIds}
+            title={t("Practice")}
+            initialCount={freeCount}
+            max={pendingIds ? Math.min(PRACTICE_COUNT_MAX, pendingIds.length) : PRACTICE_COUNT_MAX}
+            available={pendingIds?.length}
+            onClose={() => setPendingIds(null)}
+            onStart={count => {
+              const ids = pendingIds ?? [];
+              savePracticeCount("free", count);
+              setPendingIds(null);
+              setSession(ids.slice(0, count));
+            }}
+          />
         </>
       )}
     </PracticePageShell>

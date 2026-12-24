@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { FeaturePage, PageHeader, pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
@@ -51,7 +52,7 @@ function EngineStatusBadge({ status }: { status: ProviderConnectionStatus }) {
   const { t } = useTranslation();
   if (status === "ready") {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300">
+      <span className="inline-flex items-center gap-1 rounded-full bg-success-surface px-1.5 py-0.5 text-[10px] font-medium text-success-foreground">
         <Check className="h-3 w-3" />
         {t("Ready")}
       </span>
@@ -59,14 +60,14 @@ function EngineStatusBadge({ status }: { status: ProviderConnectionStatus }) {
   }
   if (status === "needs_key") {
     return (
-      <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-950/30 dark:text-amber-300">
+      <span className="inline-flex items-center rounded-full bg-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
         {t("Needs key")}
       </span>
     );
   }
   if (status === "needs_setup") {
     return (
-      <span className="inline-flex items-center rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:bg-sky-950/30 dark:text-sky-300">
+      <span className="inline-flex items-center rounded-full bg-info-surface px-1.5 py-0.5 text-[10px] font-medium text-info-foreground">
         {t("Needs setup")}
       </span>
     );
@@ -83,13 +84,13 @@ function StatusDot({ kb }: { kb: KnowledgeBase }) {
   const needsReindex = kbNeedsReindex(kb);
   const isLive = kbHasLiveProgress(kb);
   const tone = needsReindex
-    ? "bg-amber-500"
+    ? "bg-warning"
     : status === "error"
-      ? "bg-red-500"
+      ? "bg-destructive"
       : isLive
-        ? "bg-sky-500 animate-pulse"
+        ? "bg-info animate-pulse"
         : status === "ready"
-          ? "bg-emerald-500"
+          ? "bg-success"
           : "bg-[var(--muted-foreground)]";
   return <span className={`inline-block h-2 w-2 rounded-full ${tone}`} />;
 }
@@ -177,7 +178,7 @@ export default function KnowledgeHome({
         key={provider.id}
         type="button"
         onClick={() => onOpenEngine(provider.id)}
-        className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-[var(--border)] p-3.5 text-left transition-colors hover:border-[var(--ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+        className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-[var(--border)] p-3.5 text-left transition-colors hover:border-[var(--ring)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -211,7 +212,7 @@ export default function KnowledgeHome({
       key={source.id}
       type="button"
       onClick={() => onOpenSource(source.id)}
-      className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-[var(--border)] p-3.5 text-left transition-colors hover:border-[var(--ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+      className="group flex min-w-0 flex-col gap-2 rounded-2xl border border-[var(--border)] p-3.5 text-left transition-colors hover:border-[var(--ring)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
     >
       <div className="flex min-w-0 items-center gap-2.5">
         <KnowledgeEngineIcon engine={source.id} size={26} />
@@ -280,7 +281,7 @@ export default function KnowledgeHome({
                 aria-selected={active}
                 aria-controls={`${item.id}-panel`}
                 onClick={() => onSectionChange(item.id)}
-                className={`relative min-w-0 px-4 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)] ${
+                className={`relative min-w-0 px-4 py-2.5 text-left transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ring)] ${
                   active
                     ? "text-[var(--primary)]"
                     : "text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
@@ -326,7 +327,7 @@ export default function KnowledgeHome({
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
                     placeholder={t("Search knowledge bases…")}
-                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] py-1.5 pl-8 pr-3 text-[12px] text-[var(--foreground)] outline-none transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--foreground)]/25"
+                    className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] py-1.5 pl-8 pr-3 text-[12px] text-[var(--foreground)] outline-hidden transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--foreground)]/25"
                   />
                 </div>
               )}
@@ -346,7 +347,7 @@ export default function KnowledgeHome({
                 <button
                   type="button"
                   onClick={onCreate}
-                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)]"
                 >
                   <Plus size={14} />
                   {t("New knowledge base")}
@@ -360,9 +361,11 @@ export default function KnowledgeHome({
               <div className={pageGridClass(2)}>
                 {filteredKbs.map((kb) => {
                   const docs = kbDocCount(kb);
+                  // React identity follows the qualified id, never a display
+                  // name that a translation or rename can repeat.
                   return (
                     <button
-                      key={knowledgeBaseRef(kb)}
+                      key={kb.id ?? knowledgeBaseRef(kb)}
                       type="button"
                       onClick={() => onOpenKb(knowledgeBaseRef(kb))}
                       className="group flex flex-col gap-2 rounded-2xl border border-[var(--border)] p-4 text-left transition-colors hover:border-[var(--ring)]"
@@ -383,7 +386,7 @@ export default function KnowledgeHome({
                             </span>
                             {kb.is_default && (
                               <Star
-                                className="h-3 w-3 shrink-0 text-amber-500"
+                                className="h-3 w-3 shrink-0 text-warning"
                                 fill="currentColor"
                               />
                             )}

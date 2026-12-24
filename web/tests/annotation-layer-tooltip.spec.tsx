@@ -1,8 +1,9 @@
+// Modified by the Gradus project, 2026.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 
-import { AnnotationLayer } from "@/components/reading/AnnotationLayer";
-import type { AnnotationItem } from "@/lib/reading-api";
+import { AnnotationLayer } from "@/features/ui-layout/tm/reader/AnnotationLayer";
+import type { PdfAnnotationItem as AnnotationItem } from "@/features/ui-layout/tm/reader/pdf-types";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (value: string) => value }),
@@ -17,10 +18,7 @@ it("keeps a highlight's hit area while exposing its note through the shared tool
     quote: "A selected passage",
     note: "Review this step",
     rects: [[0.1, 0.2, 0.4, 0.3]],
-    source_anchor: "",
     author: "user",
-    created_at: 1,
-    updated_at: 1,
   };
   const onAnnotationClick = vi.fn();
   render(

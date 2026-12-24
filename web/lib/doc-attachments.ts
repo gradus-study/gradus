@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Helpers for drag-and-drop document attachments in the chat composer.
  *
@@ -23,8 +24,8 @@ import {
   SquareTerminal,
 } from "lucide-react";
 
-/** Binary Office formats — handled by dedicated parsers server-side. */
-export const OFFICE_EXTS = [".pdf", ".docx", ".xlsx", ".pptx"] as const;
+/** Binary Office and e-book formats — handled by dedicated parsers server-side. */
+export const OFFICE_EXTS = [".pdf", ".docx", ".xlsx", ".pptx", ".epub"] as const;
 
 /**
  * Text-like formats — decoded server-side with multi-encoding fallback.
@@ -160,6 +161,7 @@ export const SUPPORTED_DOC_EXTS = [...OFFICE_EXTS, ...TEXT_LIKE_EXTS] as const;
 export const SUPPORTED_DOC_MIMES = new Set<string>([
   // Office
   "application/pdf",
+  "application/epub+zip",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
@@ -195,13 +197,12 @@ export const SUPPORTED_DOC_MIMES = new Set<string>([
 ]);
 
 /**
- * Built-in attachment caps. These are compile-time fallbacks only — the
- * effective limits come from the backend policy (see
+ * Built-in cap for one file of a format the library does not take. It is a
+ * compile-time fallback only — the effective limit comes from the backend policy (see
  * `lib/attachment-limits.ts` / the /settings#attachments page) and must match
  * the backend defaults in `deeptutor/services/config/runtime_settings.py`.
  */
-export const DEFAULT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
-export const DEFAULT_MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+export const DEFAULT_MAX_ATTACHMENT_BYTES = 80 * 1024 * 1024;
 
 /**
  * `accept` attribute for the chat composer's file picker. Mirrors the formats

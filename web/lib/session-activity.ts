@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Session activity — folding a conversation's messages into what it touched.
  *
@@ -51,10 +52,8 @@ export interface SpaceReferenceSummary {
   bookIds: string[];
   bookPages: Map<string, string[]>;
   notebookRecordCount: number;
-  notebookIds: string[];
   questionEntryIds: number[];
   personas: string[];
-  memoryKinds: Array<"summary" | "profile">;
 }
 
 export interface SessionActivity {
@@ -81,11 +80,9 @@ export function buildSessionActivity(
   const bookIds = new Set<string>();
   const bookPages = new Map<string, string[]>();
   let bookPageCount = 0;
-  const notebookIds = new Set<string>();
   let notebookRecordCount = 0;
   const questionEntryIds = new Set<number>();
   const personas = new Set<string>();
-  const memoryKinds = new Set<"summary" | "profile">();
   const attachments: AttachmentWithOrigin[] = [];
   const artifacts: AttachmentWithOrigin[] = [];
 
@@ -120,13 +117,8 @@ export function buildSessionActivity(
         const existing = bookPages.get(b.book_id) ?? [];
         bookPages.set(b.book_id, [...existing, ...(b.page_ids ?? [])]);
       });
-      snap.notebookReferences?.forEach((n) => {
-        notebookIds.add(n.notebook_id);
-        notebookRecordCount += n.record_ids?.length ?? 0;
-      });
       snap.questionNotebookReferences?.forEach((q) => questionEntryIds.add(q));
       if (snap.persona) personas.add(snap.persona);
-      snap.memoryReferences?.forEach((k) => memoryKinds.add(k));
     }
   });
 
@@ -140,10 +132,8 @@ export function buildSessionActivity(
     bookIds: Array.from(bookIds),
     bookPages,
     notebookRecordCount,
-    notebookIds: Array.from(notebookIds),
     questionEntryIds: Array.from(questionEntryIds),
     personas: Array.from(personas),
-    memoryKinds: Array.from(memoryKinds),
   };
 
   const isEmpty =
@@ -153,10 +143,8 @@ export function buildSessionActivity(
     artifacts.length === 0 &&
     space.historySessionIds.length === 0 &&
     space.bookIds.length === 0 &&
-    space.notebookIds.length === 0 &&
     space.questionEntryIds.length === 0 &&
-    space.personas.length === 0 &&
-    space.memoryKinds.length === 0;
+    space.personas.length === 0;
 
   return {
     tools,

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useEffect, useState } from "react";
@@ -60,7 +61,7 @@ export default function LinkFolderModal({
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="rounded-md px-3 py-2 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-50"
+            className="rounded-md px-3 py-2 text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:opacity-50"
           >
             {t("Cancel")}
           </button>
@@ -68,7 +69,7 @@ export default function LinkFolderModal({
             type="submit"
             form="linked-folder-form"
             disabled={submitting}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-2 text-[12px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-2 text-[12px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting && (
               <span
@@ -113,21 +114,21 @@ export default function LinkFolderModal({
             placeholder={t("e.g. /Users/name/Documents or ~/notes")}
             aria-invalid={Boolean(error)}
             aria-describedby={`linked-folder-help${error ? " linked-folder-error" : ""}`}
-            className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12px] text-[var(--foreground)] outline-none transition-colors placeholder:font-sans placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)] focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
+            className="w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12px] text-[var(--foreground)] outline-hidden transition-colors placeholder:font-sans placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)] focus-visible:ring-2 focus-visible:ring-[var(--ring)]"
           />
           <p
             id="linked-folder-help"
             className="mt-1.5 text-[11px] leading-relaxed text-[var(--muted-foreground)]"
           >
             {t(
-              "Use a folder path on the machine running DeepTutor. Linking records the source; files are not imported until you click Sync now.",
+              "Use a folder path on the machine running Gradus. Linking records the source; files are not imported until you click Sync now.",
             )}
           </p>
           {error && (
             <p
               id="linked-folder-error"
               role="alert"
-              className="mt-2 rounded-md border border-red-200 bg-red-50/70 px-2.5 py-2 text-[11.5px] text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-300"
+              className="mt-2 rounded-md border border-destructive/30 bg-destructive-surface px-2.5 py-2 text-[11.5px] text-destructive-surface-foreground"
             >
               {error}
             </p>

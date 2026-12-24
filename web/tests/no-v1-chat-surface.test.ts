@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -70,11 +71,11 @@ test("the frontend has no retired transport, URL, or compatibility surface", () 
   }
 });
 
-test("all chat entry points share the validated v2 runtime", () => {
+test("all chat entry points share the validated v8 runtime", () => {
   const adapter = fs.readFileSync(
     path.resolve(process.cwd(), "features/chat/transport/UnifiedTurnClient.ts"),
     "utf8",
   );
   assert.match(adapter, /TurnRuntimeClient/);
-  assert.match(adapter, /protocol_version: "2\.0"/);
+  assert.match(adapter, /protocol_version: "8\.0"/);
 });

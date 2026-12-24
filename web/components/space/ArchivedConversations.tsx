@@ -1,26 +1,15 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import Tooltip from "@/shared/ui/Tooltip";
-import {
-  ArchiveRestore,
-  BookText,
-  Loader2,
-  MessagesSquare,
-  Route,
-  Trash2,
-} from "lucide-react";
+import { MessagesSquare, Route } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { formatRelativeTime } from "@/lib/relative-time";
+import { ArchivedConversationRow } from "@/components/space/ArchiveRows";
 import {
   archiveCount,
   type ArchiveBuckets,
   type ArchivedConversation,
 } from "@/lib/session-archive";
-import {
-  displaySessionTitle,
-  isPlaceholderSessionTitle,
-} from "@/lib/session-title";
 
 interface ArchivedConversationsProps {
   buckets: ArchiveBuckets;
@@ -34,15 +23,7 @@ interface ArchivedConversationsProps {
 }
 
 /**
- * The archive, by the surface each conversation was held in.
- *
- * Archiving is offered on every conversation row in the product, and reading
- * the flag back used to be this page's filter and nothing else — so an
- * archived study or reading conversation came back as one more line in a flat
- * list, stripped of the one thing that would let you recognise it: the topic
- * or the collection it belonged to. Three partitions and that container's name
- * on every row is the difference between a list you can scan and a pile.
- *
+ * The archive, partitioned by the surface each conversation was held in.
  */
 export default function ArchivedConversations({
   buckets,
@@ -53,8 +34,7 @@ export default function ArchivedConversations({
   onOpen,
   onRestore,
 }: ArchivedConversationsProps) {
-  const { t, i18n } = useTranslation();
-  const placeholder = t("New chat");
+  const { t } = useTranslation();
 
   if (archiveCount(buckets) === 0) {
     return (
@@ -66,66 +46,17 @@ export default function ArchivedConversations({
 
   const renderRow = (row: ArchivedConversation) => {
     const { session } = row;
-    const busy = restoringId === session.session_id;
     return (
-      <div
+      <ArchivedConversationRow
         key={session.session_id}
-        className="flex items-center justify-between gap-4 border-t border-[var(--border)]/50 py-2.5 first:border-t-0"
-      >
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={() => onOpen(session.session_id)}
-          className="min-w-0 flex-1 px-1 text-left"
-
-        >
-          <div
-            className={`truncate text-[13px] font-medium text-[var(--foreground)] ${
-              isPlaceholderSessionTitle(session.title) ? "italic" : ""
-            }`}
-          >
-            {displaySessionTitle(session.title, placeholder)}
-          </div>
-          <p className="mt-0.5 truncate text-[11.5px] text-[var(--muted-foreground)]">
-            {[
-              row.container,
-              formatRelativeTime(session.updated_at, i18n.language),
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </p>
-        </button>
-        {onDelete && (
-          <Tooltip label={t("Delete permanently")} side="top">
-            <button
-              type="button"
-              onClick={() => onDelete(session.session_id)}
-              disabled={disabled || busy || deletingId === session.session_id}
-              aria-label={t("Delete permanently")}
-              className="shrink-0 rounded-lg p-2 text-[var(--muted-foreground)] hover:bg-red-500/10 hover:text-red-600 disabled:opacity-50"
-            >
-              {deletingId === session.session_id ? (
-                <Loader2 size={15} className="animate-spin" />
-              ) : (
-                <Trash2 size={15} />
-              )}
-            </button>
-          </Tooltip>
-        )}
-        <button
-          type="button"
-          onClick={() => onRestore(session.session_id)}
-          disabled={disabled || busy}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--foreground)] transition-colors hover:bg-[var(--muted)] disabled:opacity-50"
-        >
-          {busy ? (
-            <Loader2 size={13} className="animate-spin" />
-          ) : (
-            <ArchiveRestore size={13} strokeWidth={1.8} />
-          )}
-          {t("Unarchive")}
-        </button>
-      </div>
+        row={row}
+        restoring={restoringId === session.session_id}
+        deleting={deletingId === session.session_id}
+        disabled={disabled}
+        onOpen={onOpen}
+        onRestore={onRestore}
+        onDelete={onDelete}
+      />
     );
   };
 
@@ -162,12 +93,6 @@ export default function ArchivedConversations({
         buckets.chat,
       )}
       {renderPartition("mastery", Route, t("Mastery Path"), buckets.mastery)}
-      {renderPartition(
-        "reading",
-        BookText,
-        t("Immersive Reading"),
-        buckets.reading,
-      )}
     </div>
   );
 }

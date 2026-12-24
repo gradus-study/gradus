@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -14,7 +15,6 @@ test("the unresolved view combines wrong answers with review state", () => {
   assert.deepEqual(filter, {
     category_id: undefined,
     uncategorized: undefined,
-    bookmarked: undefined,
     is_correct: false,
     source: "mastery_path",
     material_id: "path-1",

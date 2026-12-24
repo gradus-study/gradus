@@ -1,9 +1,9 @@
+// Modified by the Gradus project, 2026.
 import { CalendarDays } from 'lucide-react'
 import { Columns3, LayoutGrid, MessageCircle, PenLine, Plus, type LucideIcon } from 'lucide-react'
 import {
   HomeShelfIcon,
   LearningShelfIcon,
-  PartnersShelfIcon,
   PersonalizationShelfIcon,
   ResourcesShelfIcon,
 } from './ShelfIcons'
@@ -15,7 +15,6 @@ import {
 } from '@/components/space/dashboard-groups'
 import { LEARNING_SURFACES } from '@/components/learning/surfaces'
 import { categoryForPath } from '@/lib/navigation'
-import { navVisibleUnderPolicy } from './nav-entries'
 
 export interface PageEntry {
   href: string
@@ -26,7 +25,7 @@ export interface PageEntry {
 }
 
 export interface PageSection {
-  id: 'home' | 'learning' | 'resources' | 'partners' | 'personalization'
+  id: 'home' | 'learning' | 'resources' | 'personalization'
   label: string
   icon: LucideIcon
   /** Everything in it travels with the account rather than the workspace. */
@@ -39,22 +38,18 @@ export interface PageSection {
  * capability gates the shelves apply — so the page bar and the sidebar can
  * never disagree about where a page lives or what sits beside it.
  *
- * The first three shelves hold the workspace's content; partners and
+ * The first three shelves hold the workspace's content;
  * personalization are the account's and look the same in every workspace.
  */
 export function pageSections({
   t,
   zh,
-  allowedSurfaces,
   isAvailable,
 }: {
   t: (key: string) => string
   zh: boolean
-  allowedSurfaces: readonly string[] | null
   isAvailable: ((name: string) => boolean) | null
 }): PageSection[] {
-  const surfaceAllowed = (kind: string) =>
-    !allowedSurfaces || allowedSurfaces.includes(kind === 'mastery' || kind === 'practice' ? 'chat' : kind)
   const shelf = (groups: DashboardGroup[]) =>
     visibleGroups(groups, isAvailable).flatMap(group =>
       group.items.map(item => ({ href: item.href, label: zh ? item.title.zh : item.title.en, icon: item.icon }))
@@ -68,8 +63,8 @@ export function pageSections({
         { href: '/chat', label: t('Chat'), icon: MessageCircle },
         { href: '/calendar', label: t('Calendar'), icon: CalendarDays, account: true },
         { href: '/kanban', label: t('Task Board'), icon: Columns3 },
-        { href: '/co-writer', label: t('Co-Writer'), icon: PenLine },
-      ].filter(page => navVisibleUnderPolicy(page.href, allowedSurfaces)),
+        { href: '/co-writer', label: t('Notebook workspace'), icon: PenLine },
+      ],
     },
     {
       id: 'learning',
@@ -78,7 +73,7 @@ export function pageSections({
       pages: [
         { href: '/learning/new', label: t('navigation.createLearning'), icon: Plus },
         { href: '/learning', label: t('navigation.allLearning'), icon: LayoutGrid },
-        ...LEARNING_SURFACES.filter(surface => surfaceAllowed(surface.kind)).map(surface => ({
+        ...LEARNING_SURFACES.map(surface => ({
           href: surface.href,
           label: t(surface.title),
           icon: surface.icon,
@@ -92,20 +87,13 @@ export function pageSections({
       pages: [{ href: '/space', label: t('navigation.allResources'), icon: ResourcesShelfIcon }, ...shelf(DASHBOARD_GROUPS)],
     },
     {
-      id: 'partners',
-      label: t('navigation.partners'),
-      icon: PartnersShelfIcon,
-      account: true,
-      pages: [{ href: '/partners', label: t('Partners'), icon: MessageCircle }],
-    },
-    {
       id: 'personalization',
       label: t('navigation.personalization'),
       icon: PersonalizationShelfIcon,
       account: true,
       pages: [
         { href: '/personalization', label: t('navigation.allPersonalization'), icon: PersonalizationShelfIcon },
-        ...shelf(PERSONALIZATION_GROUPS).filter(page => page.href !== '/agents' || navVisibleUnderPolicy(page.href, allowedSurfaces)),
+        ...shelf(PERSONALIZATION_GROUPS),
       ],
     },
   ]
@@ -122,14 +110,12 @@ export function pageSections({
  */
 const OWN_HEADER = [
   /^\/co-writer\/[^/]+/,
-  /^\/learning\/reading\/(?!folders\/|materials$)[^/]+/,
-  /^\/learning\/watching\//,
 ]
 
 /**
  * The section and page a pathname belongs to: the feature page itself, or
- * the feature page a detail view (a conversation, a book, a path, a folder,
- * a partner) lives under.
+ * the feature page a detail view (a conversation, a book, a path or a folder)
+ * lives under.
  */
 export function locatePage(pathname: string, sections: PageSection[]) {
   for (const section of sections) {
@@ -152,7 +138,7 @@ function ownerOf(pathname: string, sections: PageSection[], workspaceOnly = fals
   return owner
 }
 
-const EVERY_PAGE = pageSections({ t: key => key, zh: false, allowedSurfaces: null, isAvailable: () => true })
+const EVERY_PAGE = pageSections({ t: key => key, zh: false, isAvailable: () => true })
 
 /**
  * Where a workspace switch lands: the same page, or the index page the
@@ -160,7 +146,7 @@ const EVERY_PAGE = pageSections({ t: key => key, zh: false, allowedSurfaces: nul
  */
 export function switchDestination(pathname: string): string {
   // The account's own pages are the same on both sides of a switch.
-  if (['partners', 'personalization'].includes(categoryForPath(pathname))) return pathname
+  if (['personalization'].includes(categoryForPath(pathname))) return pathname
   if (EVERY_PAGE.some(section => section.pages.some(page => page.href === pathname))) return pathname
   const owner = ownerOf(pathname, EVERY_PAGE, true)
   if (owner) return owner.page.href

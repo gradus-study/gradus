@@ -1,0 +1,1040 @@
+/* MIT-licensed project file (not derived from DeepTutor sources). */
+/* The Gradus shell (tm layout): sidebar, account menu and top bar.
+   Semantic tokens only (app/themes/tokens.css); no colour values here.
+   Grouping is by space first, then fill: the sidebar is the grouped grey
+   (--secondary), hover is --muted, the open page is --accent. */
+
+@reference "../../../app/globals.css";
+
+.tm-sidebar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 272px;
+  height: 100dvh;
+  flex-shrink: 0;
+  background: var(--secondary);
+  color: var(--foreground);
+  border-right: 1px solid var(--border);
+  font-size: var(--font-size-sm);
+}
+@media (max-width: 767.98px) {
+  .tm-sidebar { width: min(300px, 86vw); border-right: 0; }
+}
+
+/* Collapsed on a wide screen: a 52px rail of the shell's places. It stays a
+   flow sibling of the page, so the content simply starts beside it. */
+.tm-rail {
+  position: relative; display: flex; flex-direction: column; align-items: center;
+  width: 52px; height: 100dvh; flex-shrink: 0; padding: 6px 0;
+  background: var(--secondary); color: var(--foreground); border-right: 1px solid var(--border);
+}
+.tm-rail-top { display: flex; flex-direction: column; align-items: center; gap: 2px; padding-bottom: 6px; }
+.tm-rail-nav {
+  display: flex; flex: 1; min-height: 0; flex-direction: column; align-items: center; gap: 2px;
+  padding-bottom: 6px; overflow-y: auto; overscroll-behavior: contain;
+}
+.tm-rail-slot { display: flex; }
+.tm-rail-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 40px; height: 40px; border-radius: var(--radius-md); color: var(--foreground);
+}
+.tm-rail-button > svg { color: var(--muted-foreground); }
+.tm-rail-button:hover { background: var(--muted); }
+.tm-rail-button[aria-current="page"] { background: var(--accent); }
+.tm-rail-button[aria-current="page"] > svg { color: var(--foreground); }
+.tm-rail-foot { display: flex; flex-shrink: 0; justify-content: center; padding-top: 6px; border-top: 1px solid var(--border); }
+.tm-rail .tm-account-trigger { width: 40px; justify-content: center; gap: 0; padding: 6px; }
+.tm-rail .tm-account-name { display: none; }
+.tm-rail .tm-account .tm-account-menu { width: theme("spacing.56"); }
+.tm-rail :is(a, button):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+.tm-sidebar-head {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 52px; flex-shrink: 0; padding: 0 8px 0 16px;
+}
+.tm-wordmark {
+  display: inline-flex; align-items: center; gap: 0.3em;
+  color: var(--foreground);
+}
+
+.tm-icon-button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; flex-shrink: 0;
+  border-radius: var(--radius-md); color: var(--muted-foreground);
+}
+.tm-icon-button:hover { background: var(--muted); color: var(--foreground); }
+
+.tm-nav { display: flex; flex-direction: column; gap: 2px; padding: 4px 8px 12px; flex-shrink: 0; }
+.tm-nav-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 10px;
+  border-radius: var(--radius-md); color: var(--foreground); text-align: left;
+}
+.tm-nav-item > svg { flex-shrink: 0; color: var(--muted-foreground); }
+.tm-nav-item:hover { background: var(--muted); }
+.tm-nav-item[aria-current="page"] { background: var(--accent); font-weight: 600; }
+.tm-nav-item[aria-current="page"] > svg { color: var(--foreground); }
+
+.tm-sidebar-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 12px; }
+
+.tm-section + .tm-section { margin-top: 16px; }
+.tm-section-title {
+  padding: 6px 10px 4px; font-size: var(--font-size-xs); font-weight: 600; color: var(--muted-foreground);
+}
+.tm-bucket-title {
+  padding: 8px 10px 2px; font-size: var(--font-size-xs); font-weight: 400; color: var(--muted-foreground);
+}
+.tm-rows { display: flex; flex-direction: column; gap: 1px; }
+
+.tm-row { position: relative; display: flex; align-items: center; min-height: 32px; border-radius: var(--radius-md); }
+.tm-row:hover, .tm-row[data-menu-open] { background: var(--muted); }
+.tm-row[data-active] { background: var(--accent); }
+.tm-row-main { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; height: 32px; padding: 0 4px 0 10px; border-radius: var(--radius-md); color: var(--foreground); }
+.tm-row[data-active] .tm-row-main { font-weight: 600; }
+.tm-row-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.tm-row-live { display: inline-flex; flex-shrink: 0; color: var(--muted-foreground); }
+.tm-row-more {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 28px; height: 28px; margin-right: 2px; border-radius: var(--radius-base); color: var(--muted-foreground);
+}
+.tm-row-more:hover, .tm-row-more[aria-expanded="true"] { background: var(--accent); color: var(--foreground); }
+/* With a pointer the row's options appear under it or when anything in the
+   row has focus; touch shows them always. */
+@media (hover: hover) {
+  .tm-row:not(:hover):not(:focus-within):not([data-active]):not([data-menu-open]) .tm-row-more:not(:focus-visible) { opacity: 0; }
+}
+.tm-row-input {
+  flex: 1; min-width: 0; height: 30px; margin: 1px 2px; padding: 0 8px;
+  border: 1px solid var(--input); border-radius: var(--radius-base);
+  background: var(--background); color: var(--foreground); font-size: inherit;
+}
+.tm-row .tm-row-menu { position: fixed; width: 188px; z-index: 80; }
+
+.tm-course-toggle {
+  display: flex; align-items: center; gap: 6px; width: 100%; min-height: 32px; padding: 0 10px 0 6px;
+  border-radius: var(--radius-md); color: var(--foreground); font-weight: 500;
+}
+.tm-course-toggle:hover { background: var(--muted); }
+.tm-course-toggle > svg { flex-shrink: 0; color: var(--muted-foreground); }
+/* A course folder's row: the toggle, and its "⋯" like a conversation's. */
+.tm-course-row .tm-course-toggle { flex: 1; min-width: 0; width: auto; }
+.tm-course-row .tm-course-toggle:hover { background: transparent; }
+.tm-course { border-radius: var(--radius-md); }
+.tm-course:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.tm-row[role="treeitem"]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.tm-course-row:has([data-menu-open]) { background: var(--muted); }
+.tm-sidebar .tm-row.tm-course-row:has([data-menu-open]) .tm-course-menu-root .tm-row-more { opacity: 1; }
+.tm-course-state { flex-shrink: 0; font-size: var(--font-size-xs); font-weight: 400; color: var(--muted-foreground); }
+.tm-course-rows { padding-left: 14px; }
+
+.tm-note { padding: 6px 10px; font-size: var(--font-size-xs); line-height: 1.6; color: var(--muted-foreground); }
+.tm-link-button { color: var(--primary); font-size: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.tm-more { display: block; margin: 4px 10px 0; font-size: var(--font-size-xs); }
+
+.tm-skeleton { display: flex; flex-direction: column; gap: 10px; padding: 12px 10px; }
+.tm-skeleton > span { display: block; height: 12px; border-radius: var(--radius-sm); background: var(--muted); }
+.tm-skeleton > span:nth-child(2n) { width: 70%; }
+@media (prefers-reduced-motion: no-preference) {
+  .tm-skeleton > span { animation: tm-pulse 1.4s ease-in-out infinite; }
+}
+@keyframes tm-pulse { 50% { opacity: .55; } }
+
+.tm-sidebar-foot { flex-shrink: 0; padding: 8px; border-top: 1px solid var(--border); }
+.tm-account { position: relative; }
+.tm-account-row { display: flex; align-items: center; gap: 2px; }
+.tm-account-trigger {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 6px 8px;
+  border-radius: var(--radius-md); color: var(--foreground); text-align: left;
+}
+.tm-account-row .tm-account-trigger { flex: 1; min-width: 0; }
+.tm-account-trigger:hover, .tm-account-trigger[aria-expanded="true"] { background: var(--muted); }
+.tm-account-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.tm-account-glyph {
+  display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px;
+  border-radius: 999px; background: var(--accent); color: var(--foreground);
+}
+.tm-account .tm-account-menu { top: auto; bottom: calc(100% + 6px); left: 0; width: 100%; transform-origin: bottom left; }
+.tm-menu-account { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Focus is always visible on the shell's controls. */
+:is(.tm-sidebar, .tm-topbar) :is(a, button, input):focus-visible {
+  outline: 2px solid var(--ring); outline-offset: -2px;
+}
+.tm-row-menu .dt-menu-item:focus-visible,
+.tm-account-menu .dt-menu-item:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+
+/* ---- Chat page ----------------------------------- */
+
+/* Sizes below come from the scales: tokens (font size, radius, shadow) and
+   the Tailwind theme (spacing, border and outline widths). Breakpoints match
+   the shell's (767.98px) and the composer's container width. */
+
+/* The empty page: the wordmark, the same text in every language. */
+.tm-chat-wordmark { margin: 0; line-height: theme("lineHeight.tight"); }
+.tm-chat-wordmark .tm-wordmark { font-size: var(--font-size-4xl); }
+
+/* The text box's edge is a control boundary (WCAG 1.4.11): the input token,
+   not a faint ink wash; the placeholder is solid secondary text. */
+:root[data-ui-layout="tm"] .dt-composer-surface {
+  box-shadow: 0 0 0 theme("borderWidth.DEFAULT") var(--input), var(--shadow-sm);
+}
+:root[data-ui-layout="tm"] .dt-composer-surface:focus-within {
+  box-shadow: 0 0 0 theme("borderWidth.DEFAULT") var(--ring), var(--shadow-md);
+}
+:root[data-ui-layout="tm"] .dt-composer-surface textarea::placeholder { color: var(--muted-foreground); }
+
+.tm-composer-menu { position: relative; display: inline-flex; }
+.tm-composer-icon {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: theme("spacing.8"); height: theme("spacing.8");
+  border-radius: theme("borderRadius.full"); color: var(--foreground);
+}
+.tm-composer-mode, .tm-composer-persona {
+  display: inline-flex; align-items: center; flex-shrink: 0; gap: theme("spacing.1");
+  height: theme("spacing.8"); padding: 0 theme("spacing[2.5]");
+  border-radius: theme("borderRadius.full"); font-size: var(--font-size-sm); color: var(--foreground); white-space: nowrap;
+}
+.tm-composer-mode > svg, .tm-composer-persona > svg { color: var(--muted-foreground); }
+/* A started conversation's mode: the same chip, without the menu's affordances. */
+.tm-composer-mode.is-static { cursor: default; }
+.tm-composer-icon:hover, .tm-composer-mode:not(.is-static):hover, .tm-composer-mode[aria-expanded="true"],
+.tm-composer-persona:hover, .tm-composer-persona[aria-expanded="true"] { background: var(--muted); }
+.tm-mode-text { display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; white-space: normal; }
+
+/* The persona chip: avatar and name; on a narrow box the avatar alone
+   (named for assistive tech). Greyed when the mode cannot take a persona. */
+.tm-composer-persona { gap: theme("spacing[1.5]"); padding: 0 theme("spacing.2") 0 theme("spacing.1"); max-width: theme("spacing.40"); }
+.tm-composer-persona-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tm-composer-persona.is-unavailable { color: var(--muted-foreground); }
+.tm-composer-persona.is-unavailable .tm-persona-avatar { background: var(--muted); color: var(--muted-foreground); }
+@container chat-composer (max-width: 519.98px) {
+  .tm-composer-persona-name { display: none; }
+  .tm-composer-persona { padding: 0 theme("spacing.1"); }
+}
+.tm-persona-avatar {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: theme("spacing.6"); height: theme("spacing.6"); border-radius: theme("borderRadius.full");
+  background: var(--accent); color: var(--foreground); font-size: var(--font-size-xs); font-weight: 650;
+}
+.dt-popover.tm-composer-popover.tm-persona-menu:not(.is-sheet) { width: theme("spacing.72"); }
+.tm-persona-item { align-items: flex-start; }
+.tm-persona-text { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.tm-persona-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-persona-description { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-xs); color: var(--muted-foreground); }
+.tm-persona-note { margin: 0; padding: theme("spacing.1") theme("spacing.4") 0; font-size: var(--font-size-xs); color: var(--muted-foreground); }
+.dt-popover.tm-composer-popover.tm-reason { min-width: 0; width: theme("spacing.64"); padding: theme("spacing.3"); }
+.tm-reason-title { margin: 0 0 theme("spacing.1"); font-weight: 600; }
+.tm-reason-text { margin: 0; line-height: theme("lineHeight.relaxed"); color: var(--foreground); }
+
+/* The web search switch inside ＋ (a menu checkbox shown as a switch). */
+.tm-switch {
+  position: relative; flex-shrink: 0; width: theme("spacing.8"); height: theme("spacing.5");
+  border-radius: theme("borderRadius.full"); background: var(--input);
+}
+.tm-switch::after {
+  content: ""; position: absolute; top: theme("spacing[0.5]"); left: theme("spacing[0.5]");
+  width: theme("spacing.4"); height: theme("spacing.4"); border-radius: theme("borderRadius.full");
+  background: var(--background); transition: transform 150ms;
+}
+.tm-switch[data-on] { background: var(--primary); }
+.tm-switch[data-on]::after { transform: translateX(theme("spacing.3")); }
+@media (prefers-reduced-motion: reduce) { .tm-switch::after { transition: none; } }
+.tm-composer-model { padding: 0 theme("spacing[1.5]"); font-size: var(--font-size-sm); color: var(--muted-foreground); white-space: nowrap; }
+/* Doubled class: these override the shared .dt-popover placement whatever
+   order the stylesheets load in. */
+.dt-popover.tm-composer-popover {
+  top: auto; bottom: calc(100% + theme("spacing[1.5]")); left: 0; z-index: 70;
+  min-width: theme("spacing.52"); max-width: calc(100vw - theme("spacing.8"));
+  max-height: min(theme("spacing.96"), 60vh); overflow-y: auto; box-shadow: var(--shadow-lg); transform-origin: bottom left;
+}
+/* On a phone the composer's menus are bottom sheets (docs/design-guidelines.md). */
+.dt-popover.tm-composer-popover.is-sheet {
+  position: fixed; inset: auto 0 0 0; z-index: 91; width: 100%; min-width: 0; max-width: none; max-height: 70dvh;
+  padding: theme("spacing.2") theme("spacing.2") calc(theme("spacing.2") + env(safe-area-inset-bottom));
+  border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; transform-origin: bottom center;
+}
+.tm-composer-popover.is-sheet .dt-menu-item { min-height: theme("spacing.11"); font-size: var(--font-size-base); }
+.tm-sheet-scrim { position: fixed; inset: 0; z-index: 90; background: var(--overlay); }
+:is(.tm-composer-icon, .tm-composer-mode, .tm-composer-persona, .tm-course-chip, .tm-icon-button):focus-visible,
+:is(.tm-composer-popover, .tm-course-menu) .dt-menu-item:focus-visible {
+  outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.1");
+}
+:is(.tm-composer-icon, .tm-composer-mode, .tm-composer-persona, .tm-course-chip):disabled { cursor: not-allowed; color: var(--muted-foreground); }
+.tm-menu-count { flex-shrink: 0; font-size: var(--font-size-xs); color: var(--muted-foreground); }
+.dt-menu-item[aria-disabled="true"] { cursor: progress; }
+
+/* The course chip, beside the conversation's title. */
+.tm-course-chip-root { position: relative; display: inline-flex; flex-shrink: 0; min-width: 0; }
+/* Child selector: outranks the page-actions row's own button sizing. */
+.tm-course-chip-root > .tm-course-chip {
+  display: inline-flex; align-items: center; gap: theme("spacing.1");
+  max-width: theme("spacing.52"); height: theme("spacing.7"); min-height: 0; padding: 0 theme("spacing.2") 0 theme("spacing[2.5]");
+  border: theme("borderWidth.DEFAULT") solid var(--input); border-radius: theme("borderRadius.full");
+  font-size: var(--font-size-sm); font-weight: 400; line-height: theme("lineHeight.tight"); color: var(--foreground);
+}
+.tm-course-chip[data-empty] { color: var(--muted-foreground); }
+.tm-course-chip > svg { flex-shrink: 0; color: var(--muted-foreground); }
+.tm-course-chip:hover, .tm-course-chip[aria-expanded="true"] { background: var(--muted); }
+.tm-course-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-course-chip-state { flex-shrink: 0; font-size: var(--font-size-xs); color: var(--muted-foreground); }
+@media (max-width: 767.98px) {
+  .tm-course-chip-root > .tm-course-chip { max-width: theme("spacing.32"); }
+}
+.dt-popover.tm-course-menu {
+  position: fixed; z-index: 80; max-height: min(theme("spacing.96"), 60vh); overflow-y: auto; box-shadow: var(--shadow-lg);
+}
+.tm-menu-status {
+  display: flex; align-items: center; gap: theme("spacing.2"); padding: theme("spacing[1.5]") theme("spacing.2");
+  font-size: var(--font-size-xs); color: var(--muted-foreground);
+}
+.tm-menu-error { margin: theme("spacing.1") theme("spacing.2"); font-size: var(--font-size-xs); line-height: theme("lineHeight.normal"); color: var(--destructive); }
+
+/* One chat page for both modes: the header row (on a phone; on a wide screen
+   its slots go up into the top bar) and the empty page's spacers. */
+.tm-chat-head {
+  display: flex; flex-shrink: 0; align-items: center; gap: theme("spacing.3");
+  width: 100%; max-width: theme("maxWidth.5xl"); margin: 0 auto; padding: theme("spacing.3") theme("spacing.6") 0;
+}
+.tm-chat-head:not(:has(*)) { display: none; }
+.tm-chat-head-instance { display: flex; flex: 1; min-width: 0; align-items: center; gap: theme("spacing.2"); }
+.tm-chat-head-actions { display: flex; flex-shrink: 0; align-items: center; gap: theme("spacing[0.5]"); }
+/* Set like the normal-mode title crumb, so both modes read the same. */
+.tm-chat-title {
+  min-width: 0; margin: 0 theme("spacing.2"); padding: 0 theme("spacing.2");
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-sm); font-weight: 450;
+}
+@media (max-width: 767.98px) {
+  .tm-chat-head { padding: theme("spacing.3") theme("spacing.4") 0; }
+  /* In place on a phone, spaced like /chat's in-place title. */
+  .tm-chat-head .tm-chat-title { margin-right: 0; }
+}
+.tm-chat-title-input {
+  min-width: 0; max-width: theme("spacing.80"); height: theme("spacing.8"); margin-right: theme("spacing.2"); padding: 0 theme("spacing.2");
+  border: theme("borderWidth.DEFAULT") solid var(--input); border-radius: var(--radius-md);
+  background: var(--background); color: var(--foreground); font-size: var(--font-size-sm); font-weight: 500;
+}
+.tm-chat-title-input:focus-visible { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.1"); }
+.tm-chat-empty-top {
+  display: flex; flex: 1 1 0; min-height: 0; align-items: flex-end; justify-content: center; padding: 0 theme("spacing.6") theme("spacing.14");
+}
+.tm-chat-empty-bottom { flex: 1.4 1 0; }
+
+/* Learning mode's section of the side panel: outline with progress, and the conversation type. */
+.tm-learning-panel { display: flex; flex-direction: column; gap: theme("spacing.3"); }
+.tm-learning-panel-head { display: flex; align-items: center; gap: theme("spacing.2"); padding: 0 theme("spacing[1.5]"); }
+.tm-learning-panel-title { flex: 1; margin: 0; font-size: var(--font-size-xs); font-weight: 500; color: var(--muted-foreground); }
+.tm-learning-modes { align-self: flex-start; }
+.tm-learning-modes > button:disabled { cursor: not-allowed; }
+.tm-learning-outline { padding: 0 theme("spacing[1.5]"); }
+.tm-learning-panel-empty { margin: 0; padding: theme("spacing.3") theme("spacing[3.5]"); border-radius: var(--radius-lg); background: var(--secondary); color: var(--muted-foreground); font-size: var(--font-size-sm); }
+
+/* Learning mode's lines above the transcript: what a conversation type
+   is not, and the way from a finished outline into studying it. */
+.tm-learning-note { margin: 0; padding: theme("spacing[2.5]") theme("spacing[3.5]"); border-radius: var(--radius-lg); background: var(--secondary); color: var(--muted-foreground); font-size: var(--font-size-xs); line-height: 1.6; }
+.tm-learning-ready { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: theme("spacing.3"); padding: theme("spacing.3") theme("spacing.4"); border-radius: var(--radius-lg); background: var(--secondary); }
+.tm-learning-ready-title { margin: 0; font-size: var(--font-size-sm); font-weight: 500; color: var(--foreground); }
+.tm-learning-ready-body { margin: theme("spacing[0.5]") 0 0; font-size: var(--font-size-xs); line-height: 1.6; color: var(--muted-foreground); }
+.tm-learning-ready-action {
+  display: inline-flex; flex-shrink: 0; align-items: center; gap: theme("spacing[1.5]"); height: theme("spacing.9"); padding: 0 theme("spacing[3.5]");
+  border-radius: var(--radius-md); background: var(--primary); color: var(--primary-foreground); font-size: var(--font-size-sm); font-weight: 500;
+}
+.tm-learning-ready-action:hover { opacity: 0.9; }
+.tm-learning-ready-action:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+/* The ＋ menu's reference panels: one structure, a fixed size (nothing they
+   show resizes them); a bottom sheet on a phone. */
+.tm-ref {
+  position: fixed; z-index: 75; display: flex; flex-direction: column; overflow: hidden;
+  background: var(--popover); color: var(--popover-foreground); border-radius: var(--radius-xl); box-shadow: var(--shadow-lg);
+}
+.tm-ref.is-sheet {
+  inset: auto 0 0 0; z-index: 91; width: 100%; height: 82dvh;
+  border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; padding-bottom: env(safe-area-inset-bottom);
+}
+.tm-ref-head { display: flex; align-items: center; gap: theme("spacing.2"); padding: theme("spacing.3") theme("spacing.3") theme("spacing.2") theme("spacing.4"); }
+.tm-ref-title { flex: 1; margin: 0; font-size: var(--font-size-base); font-weight: 600; }
+.tm-ref-search {
+  display: flex; align-items: center; gap: theme("spacing.2"); height: theme("spacing.9"); margin: 0 theme("spacing.3") theme("spacing.2");
+  padding: 0 theme("spacing[2.5]"); border: theme("borderWidth.DEFAULT") solid var(--input); border-radius: var(--radius-md); color: var(--muted-foreground);
+}
+.tm-ref-search:focus-within { border-color: var(--ring); }
+.tm-ref-search input { flex: 1; min-width: 0; background: transparent; color: var(--foreground); font-size: var(--font-size-sm); outline: none; }
+.tm-ref-search input::placeholder { color: var(--muted-foreground); }
+.tm-ref-filters { display: flex; align-items: center; gap: theme("spacing.2"); padding: 0 theme("spacing.3") theme("spacing.2"); }
+.tm-ref-select {
+  min-width: 0; max-width: 50%; height: theme("spacing.8"); margin-left: auto; padding: 0 theme("spacing.2");
+  border: theme("borderWidth.DEFAULT") solid var(--input); border-radius: var(--radius-md);
+  background: var(--popover); color: var(--foreground); font-size: var(--font-size-sm);
+}
+.tm-segmented { display: inline-flex; flex-shrink: 0; padding: theme("spacing[0.5]"); border-radius: var(--radius-md); background: var(--secondary); }
+.tm-segmented > button {
+  height: theme("spacing.7"); padding: 0 theme("spacing.3"); border-radius: var(--radius-base);
+  font-size: var(--font-size-sm); color: var(--muted-foreground);
+}
+.tm-segmented > button[aria-checked="true"] { background: var(--popover); color: var(--foreground); font-weight: 600; box-shadow: var(--shadow-md); }
+.tm-segmented > button:focus-visible { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.1"); }
+.tm-ref-list {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: theme("spacing.1") theme("spacing[1.5]"); border-top: theme("borderWidth.DEFAULT") solid var(--border);
+}
+.tm-ref-empty { display: flex; height: 100%; align-items: center; justify-content: center; gap: theme("spacing.2"); color: var(--muted-foreground); }
+.tm-ref-group {
+  position: sticky; top: calc(-1 * theme("spacing.1")); z-index: 1; margin: 0; padding: theme("spacing[2.5]") theme("spacing[2.5]") theme("spacing.1");
+  background: var(--popover); font-size: var(--font-size-xs); font-weight: 600; color: var(--muted-foreground);
+}
+.tm-ref-row { display: flex; align-items: flex-start; gap: theme("spacing[2.5]"); padding: theme("spacing[2.5]"); border-radius: var(--radius-md); cursor: pointer; }
+.tm-ref-row:hover { background: var(--accent); }
+.tm-ref-row input { flex-shrink: 0; width: theme("spacing.4"); height: theme("spacing.4"); margin-top: theme("spacing[0.5]"); accent-color: var(--primary); }
+.tm-ref-row input:focus-visible { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.2"); }
+.tm-ref-row-text { display: flex; flex: 1; min-width: 0; flex-direction: column; }
+.tm-ref-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-ref-row-title.is-clamped { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; line-height: theme("lineHeight.normal"); }
+.tm-ref-row-detail { margin-top: theme("spacing[0.5]"); font-size: var(--font-size-xs); color: var(--muted-foreground); }
+.tm-ref-tag {
+  margin-left: theme("spacing[1.5]"); padding: 0 theme("spacing[1.5]"); border-radius: var(--radius-sm);
+  background: var(--muted); color: var(--foreground); font-size: var(--font-size-xs);
+}
+.tm-ref-tag.is-wrong { background: var(--warning-surface); color: var(--warning-foreground); }
+.tm-ref-foot { display: flex; align-items: center; gap: theme("spacing[2.5]"); padding: theme("spacing[2.5]") theme("spacing.3"); border-top: theme("borderWidth.DEFAULT") solid var(--border); }
+.tm-ref-reuse { display: inline-flex; align-items: center; gap: theme("spacing.2"); font-size: var(--font-size-sm); cursor: pointer; }
+.tm-ref-reuse input { width: theme("spacing.4"); height: theme("spacing.4"); accent-color: var(--primary); }
+.tm-ref-apply {
+  margin-left: auto; height: theme("spacing.9"); padding: 0 theme("spacing.4"); border-radius: var(--radius-md);
+  background: var(--primary); color: var(--primary-foreground); font-weight: 600;
+}
+.tm-ref-apply[aria-disabled="true"] { background: var(--muted); color: var(--muted-foreground); cursor: not-allowed; }
+.tm-ref-apply:focus-visible { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.2"); }
+.tm-ref .tm-icon-button:focus-visible { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.1"); }
+
+/* The top bar (wide screens): the page's own; the rail carries its way back. */
+.tm-topbar { gap: 4px; }
+/* Pages hand up "/ title" for a bar that starts with a feature crumb; this
+   one does not, so the leading separator goes. */
+.tm-topbar .dt-page-bar-instance > .dt-crumb-sep:first-child,
+.tm-topbar .dt-page-bar-instance > :first-child > .dt-crumb-sep:first-child { display: none; }
+
+/* A reply's actions: shown while the reply is hovered or focused,
+   or while one of their popovers is open; always on touch screens. They keep
+   their room when hidden, so nothing moves as they appear. */
+.dt-msg-actions { opacity: 0; transition: opacity 150ms; }
+[data-chat-message-role="assistant"]:hover .dt-msg-actions,
+.dt-msg-actions:focus-within,
+.dt-msg-actions:has([aria-expanded="true"]) { opacity: 1; }
+@media (hover: none) { .dt-msg-actions, :root[data-ui-layout="tm"] .dt-msg-reveal { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .dt-msg-actions { transition: none; } }
+.dt-msg-actions button:focus-visible { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.1"); }
+
+/* Save to notebook / export: hung from their button, a sheet on a phone. */
+.dt-popover.tm-reply-popover {
+  position: fixed; z-index: 80; width: theme("spacing.64"); max-height: min(theme("spacing.96"), 60vh); overflow-y: auto;
+  box-shadow: var(--shadow-lg);
+}
+.dt-popover.tm-reply-popover.is-sheet {
+  inset: auto 0 0 0; z-index: 91; width: 100%; max-height: 70dvh;
+  padding: theme("spacing.2") theme("spacing.2") calc(theme("spacing.2") + env(safe-area-inset-bottom));
+  border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; transform-origin: bottom center;
+}
+.tm-reply-popover.is-sheet .dt-menu-item { min-height: theme("spacing.11"); font-size: var(--font-size-base); }
+.tm-reply-popover .dt-menu-item:focus-visible { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: -2px; }
+.tm-reply-new { display: flex; gap: theme("spacing[1.5]"); padding: theme("spacing.1"); }
+.tm-reply-input {
+  flex: 1; min-width: 0; height: theme("spacing.8"); padding: 0 theme("spacing.2");
+  border: theme("borderWidth.DEFAULT") solid var(--input); border-radius: var(--radius-md);
+  background: var(--background); color: var(--foreground); font-size: var(--font-size-sm);
+}
+.tm-reply-input::placeholder { color: var(--muted-foreground); }
+.tm-reply-input:focus-visible { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.1"); }
+.tm-reply-create {
+  display: inline-flex; flex-shrink: 0; align-items: center; gap: theme("spacing.1"); height: theme("spacing.8"); padding: 0 theme("spacing.3");
+  border-radius: var(--radius-md); background: var(--primary); color: var(--primary-foreground); font-size: var(--font-size-sm); font-weight: 600;
+}
+.tm-reply-create[aria-disabled="true"] { background: var(--muted); color: var(--muted-foreground); cursor: not-allowed; }
+.tm-reply-create:focus-visible { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.1"); }
+
+/* One right panel: flush with the window's right edge, set off by
+   a line. From 1200px it sits beside the conversation and pushes it; below
+   that it lies over the dimmed conversation; on a phone it fills the screen. */
+:root[data-ui-layout="tm"] { --viewer-inset: 0px; }
+:root[data-ui-layout="tm"] .dt-viewer-panel { border-radius: 0; }
+@media (min-width: 768px) {
+  :root[data-ui-layout="tm"] .dt-viewer-panel {
+    top: 0; right: 0; bottom: 0; border: 0; border-left: theme("borderWidth.DEFAULT") solid var(--border); box-shadow: var(--shadow-lg);
+  }
+  /* The close button already returns to the conversation. */
+  :root[data-ui-layout="tm"] .dt-viewer-back { display: none; }
+}
+@media (min-width: 1200px) {
+  :root[data-ui-layout="tm"] .dt-viewer-panel { box-shadow: none; }
+  /* The squeeze's fallback is the panel's own (440), so the first frame
+     before --viewer-width is written already lines up with it. */
+  :root[data-ui-layout="tm"] .chat-preview-shell[data-preview-open="false"][data-viewer-open="true"] {
+    padding-right: min(var(--viewer-width, 440px), 92vw);
+  }
+}
+@media (min-width: 1024px) and (max-width: 1199.98px) {
+  :root[data-ui-layout="tm"] .chat-preview-shell[data-viewer-open="true"] { padding-right: 0; }
+}
+/* Covers the sidebar as well as the conversation, as v17's mask does at these
+   widths. It fades with the panel's slide (same duration and curve). */
+.tm-panel-scrim { display: none; }
+@media (min-width: 768px) and (max-width: 1199.98px) {
+  .tm-panel-scrim {
+    display: block; position: fixed; inset: 0; z-index: 29; background: var(--overlay);
+    opacity: 0; visibility: hidden; pointer-events: none;
+    transition: opacity var(--viewer-dur) var(--viewer-ease), visibility 0s linear var(--viewer-dur);
+  }
+  .tm-panel-scrim[data-open="true"] {
+    opacity: 1; visibility: visible; pointer-events: auto;
+    transition: opacity var(--viewer-dur) var(--viewer-ease), visibility 0s;
+  }
+}
+
+.tm-notebooks-input { width: 100%; height: theme("spacing.10"); }
+
+/* "My learning" and a course's page. One scroller per page; the
+   header row is the chat page's (its slots go up into the top bar on a wide
+   screen). Text is 2 sizes (sm, xs) plus the course name; 2 weights. */
+.tm-page-scroll { height: 100%; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; background: var(--background); color: var(--foreground); }
+.tm-page { width: 100%; max-width: 920px; margin: 0 auto; padding: 8px 24px 64px; font-size: var(--font-size-sm); }
+@media (max-width: 767.98px) {
+  .tm-page { padding: 4px 16px 96px; }
+}
+.tm-page-action {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
+  border-radius: var(--radius-md); color: var(--foreground); font-size: var(--font-size-sm); font-weight: 500;
+}
+.tm-page-action:hover { background: var(--muted); }
+.tm-page-action > svg { color: var(--muted-foreground); }
+/* In place (phones), the title and the way back line up with the page. */
+.tm-page-head .tm-chat-title { margin-left: 0; padding-left: 0; }
+.tm-page-head .tm-backlink { margin-left: -6px; }
+.tm-backlink {
+  display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 10px 0 6px;
+  border-radius: var(--radius-md); color: var(--muted-foreground); font-size: var(--font-size-sm);
+}
+.tm-backlink:hover { background: var(--muted); color: var(--foreground); }
+:is(.tm-page, .tm-page-head, .tm-topbar) :is(a, button, [tabindex]):focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+.tm-lsec { margin: 24px 0 8px; font-size: var(--font-size-sm); font-weight: 600; color: var(--foreground); }
+.tm-page > .tm-lsec:first-child { margin-top: 8px; }
+.tm-empty-tip { margin: 0; padding: 12px 8px; font-size: var(--font-size-sm); color: var(--muted-foreground); }
+.tm-learning-skeleton { padding: 16px 0; }
+.tm-learning-skeleton > span { height: 40px; }
+
+.tm-today-card {
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 16px 18px;
+  border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); box-shadow: var(--shadow-sm);
+}
+.tm-today-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-base); font-weight: 600; }
+.tm-today-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
+.tm-today-action { align-self: flex-start; margin-top: auto; }
+.tm-today-sub + .tm-today-action { margin-top: 12px; }
+
+.tm-lrows { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--border); }
+.tm-lrow {
+  position: relative; display: grid; align-items: center; gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 150px minmax(0, 1.2fr) 28px;
+  min-height: 48px; padding: 6px 8px; border-bottom: 1px solid var(--border);
+}
+.tm-lrow:hover { background: var(--muted); }
+/* The name is the row's link; it stretches over the row, under the badge. */
+.tm-lrow-name { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--foreground); }
+.tm-lrow-name::after { content: ""; position: absolute; inset: 0; }
+.tm-lrow-name:focus-visible { outline: none; }
+.tm-lrow:has(.tm-lrow-name:focus-visible) { outline: 2px solid var(--ring); outline-offset: -2px; }
+.tm-lrow-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+[data-idle] .tm-lrow-title { font-weight: 400; color: var(--muted-foreground); }
+.tm-disc {
+  flex-shrink: 0; padding: 0 7px; border-radius: var(--radius-sm); background: var(--muted);
+  font-size: var(--font-size-xs); font-weight: 400; line-height: 20px; color: var(--muted-foreground); letter-spacing: 0;
+}
+.tm-lrow-progress { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tm-progress { display: block; flex: 1; height: 4px; border-radius: 999px; background: var(--muted); overflow: hidden; }
+.tm-progress > i { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
+.tm-lrow-pct { min-width: 34px; text-align: right; font-size: var(--font-size-xs); font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+.tm-lrow-meta { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: var(--font-size-xs); color: var(--muted-foreground); }
+.tm-lrow-current { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-lrow-when { flex-shrink: 0; white-space: nowrap; }
+.tm-lrow-due { display: flex; justify-content: flex-end; }
+.tm-badge {
+  position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center;
+  min-width: 24px; height: 24px; padding: 0 7px; border-radius: 999px;
+  background: var(--info-surface); color: var(--info); font-size: var(--font-size-xs); font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.tm-badge:hover { filter: brightness(0.95); }
+/* Phones: three lines on one grid — name (and the reviews due), progress
+   across the row with its percent, then where and when. */
+@media (max-width: 639.98px) {
+  .tm-lrow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "name due" "progress progress" "meta meta";
+    gap: 6px 10px; padding: 10px 8px;
+  }
+  .tm-lrow-name { grid-area: name; }
+  .tm-lrow-due { grid-area: due; }
+  .tm-lrow-due:empty { display: none; }
+  .tm-lrow:has(.tm-lrow-due:empty) .tm-lrow-name { grid-column: 1 / -1; }
+  .tm-lrow-progress { grid-area: progress; }
+  .tm-lrow-meta { grid-area: meta; }
+}
+.tm-idle-toggle {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 32px; margin-top: 14px; padding: 0 10px 0 4px;
+  border-radius: var(--radius-md); font-size: var(--font-size-sm); font-weight: 500; color: var(--muted-foreground);
+}
+.tm-idle-toggle:hover { background: var(--muted); color: var(--foreground); }
+.tm-idle-toggle + .tm-lrows { margin-top: 6px; }
+
+/* A course's page. */
+.tm-course-head { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; margin: 8px 0 18px; }
+.tm-course-head-text { flex: 1 1 260px; min-width: 0; }
+.tm-course-name { display: flex; align-items: center; gap: 10px; min-width: 0; margin: 0; font-size: var(--font-size-2xl); font-weight: 600; line-height: 1.3; }
+.tm-course-name-text { min-width: 0; overflow-wrap: anywhere; }
+.tm-course-name .tm-disc { line-height: 22px; }
+.tm-course-meta { margin: 6px 0 0; color: var(--muted-foreground); }
+.tm-course-progress { display: flex; align-items: center; gap: 8px; max-width: 280px; margin-top: 12px; }
+.tm-course-progress .tm-progress { height: 6px; }
+.tm-course-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+
+.tm-panelbox { margin-bottom: 18px; padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); }
+.tm-panelbox-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; font-size: var(--font-size-sm); font-weight: 600; }
+.tm-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; font-size: var(--font-size-xs); font-weight: 400; color: var(--muted-foreground); }
+/* One column now that a section opens its knowledge points underneath. */
+.tm-outline { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.tm-outline > li { min-width: 0; border-bottom: 1px solid var(--border); }
+.tm-outline-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 7px 0; text-align: left; color: inherit; }
+.tm-outline-head:hover .tm-outline-name { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.tm-outline-chevron { flex-shrink: 0; color: var(--muted-foreground); transition: transform var(--motion-fast, 150ms) ease; }
+.tm-outline-chevron.is-open { transform: rotate(90deg); }
+.tm-outline-name { flex: 1; min-width: 0; }
+.tm-outline > li[data-current] .tm-outline-name { font-weight: 600; }
+.tm-outline-mastered { flex-shrink: 0; font-size: var(--font-size-xs); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.tm-current-badge { flex-shrink: 0; padding: 0 6px; border-radius: var(--radius-sm); background: var(--info-surface); color: var(--info); font-size: var(--font-size-xs); font-weight: 600; line-height: 18px; }
+.tm-mdots { display: inline-flex; flex-shrink: 0; gap: 3px; }
+.tm-mdots > i { width: 8px; height: 8px; border-radius: 999px; background: var(--muted); box-shadow: inset 0 0 0 1px var(--border); }
+.tm-mdots > i[data-on] { background: var(--primary); box-shadow: none; }
+
+/* A section's knowledge points: mastery, one name line, and an optional ⓘ hint. */
+.tm-outline-kps { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; padding: 0 0 0 26px; list-style: none; }
+.tm-kp { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tm-kp-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-kp:not([data-mastered]) .tm-kp-name { color: var(--muted-foreground); }
+.tm-kp-info { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 22px; height: 22px; border-radius: var(--radius-sm); color: var(--muted-foreground); }
+.tm-kp-info:hover { background: var(--accent); color: var(--foreground); }
+@media (max-width: 639.98px) {
+  .tm-outline-kps { padding-left: 0; }
+}
+
+.tm-tabs { display: flex; gap: 4px; margin-bottom: 12px; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.tm-tab {
+  height: 38px; margin-bottom: -1px; padding: 0 12px; border-bottom: 2px solid transparent;
+  white-space: nowrap; color: var(--muted-foreground);
+}
+.tm-tab:hover { color: var(--foreground); }
+.tm-tab[aria-selected="true"] { border-color: var(--foreground); color: var(--foreground); font-weight: 600; }
+.tm-tab-count { font-weight: 400; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+[role="tabpanel"]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-md); }
+.tm-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.tm-list-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 8px; border-radius: var(--radius-md); color: var(--foreground); }
+a.tm-list-row:hover { background: var(--muted); }
+.tm-list-row > svg { flex-shrink: 0; color: var(--muted-foreground); }
+.tm-list-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tm-list-meta { flex-shrink: 0; font-size: var(--font-size-xs); color: var(--muted-foreground); }
+.tm-practice-head { display: flex; align-items: center; gap: 10px; min-height: 36px; margin-bottom: 6px; }
+
+.tm-course-menu-root { display: inline-flex; }
+.dt-popover.tm-course-options { position: fixed; z-index: 80; width: 188px; }
+
+/* ---- New course dialog -------------------------------------- */
+
+/* The course section's heading row: the title, and the "+" that creates the
+   first course even when there is none yet. */
+.tm-section-head { display: flex; align-items: center; justify-content: space-between; padding-right: theme("spacing.1"); }
+.tm-section-head .tm-section-title { flex: 1; min-width: 0; }
+.tm-section-add { width: theme("spacing.6"); height: theme("spacing.6"); }
+
+.tm-dialog-overlay {
+  position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center;
+  padding: theme("spacing.6"); background: var(--overlay);
+}
+.tm-dialog {
+  display: flex; flex-direction: column; width: 100%; max-width: theme("maxWidth.lg"); max-height: 88dvh;
+  overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-xl);
+  background: var(--card); color: var(--foreground); box-shadow: var(--shadow-raised); font-size: var(--font-size-sm);
+}
+.tm-dialog-head {
+  display: flex; align-items: center; justify-content: space-between; flex-shrink: 0;
+  padding: theme("spacing.3") theme("spacing.4") theme("spacing.3") theme("spacing.5"); border-bottom: 1px solid var(--border);
+}
+.tm-dialog-title { margin: 0; font-size: var(--font-size-base); font-weight: 600; }
+.tm-dialog-body {
+  display: flex; flex-direction: column; gap: theme("spacing.4"); flex: 1; min-height: 0;
+  overflow-y: auto; padding: theme("spacing.4") theme("spacing.5");
+}
+.tm-dialog-foot {
+  display: flex; align-items: center; justify-content: flex-end; gap: theme("spacing.2"); flex-shrink: 0;
+  padding: theme("spacing.3") theme("spacing.5"); border-top: 1px solid var(--border);
+}
+
+.tm-field { margin: 0; padding: 0; border: 0; min-width: 0; }
+.tm-field-label { display: block; margin-bottom: theme("spacing[1.5]"); padding: 0; font-size: var(--font-size-xs); color: var(--muted-foreground); }
+.tm-input {
+  width: 100%; height: theme("spacing.9"); padding: 0 theme("spacing[2.5]");
+  border: 1px solid var(--input); border-radius: var(--radius-md);
+  background: var(--background); color: var(--foreground); font-size: inherit;
+}
+.tm-input::placeholder { color: var(--muted-foreground); }
+.tm-input:focus-visible { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.1"); }
+.tm-input:disabled { opacity: 0.5; }
+textarea.tm-input.tm-dialog-goal { height: auto; padding: theme("spacing.2") theme("spacing[2.5]"); line-height: theme("lineHeight.relaxed"); resize: none; }
+
+/* The discipline chips: native radios, so the keyboard works as it does
+   everywhere; the checked chip carries the one accent colour. */
+.tm-chips { display: flex; flex-wrap: wrap; gap: theme("spacing.2"); }
+.tm-chip {
+  position: relative; display: inline-flex; align-items: center; height: theme("spacing.8");
+  padding: 0 theme("spacing.3"); border: 1px solid var(--border); border-radius: theme("borderRadius.full");
+  color: var(--foreground); cursor: pointer;
+}
+.tm-chip:hover { background: var(--muted); }
+.tm-chip > input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.tm-chip:has(> input:checked) { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.tm-chip:has(> input:focus-visible) { outline: theme("outlineWidth.2") solid var(--ring); outline-offset: theme("outlineOffset.1"); }
+.tm-chip:has(> input:disabled) { cursor: not-allowed; opacity: 0.5; }
+
+.tm-dialog-duplicate { display: inline-block; margin-top: theme("spacing[1.5]"); font-size: var(--font-size-xs); text-align: left; }
+.tm-dialog-error {
+  display: flex; align-items: flex-start; gap: theme("spacing.2"); margin: 0;
+  padding: theme("spacing[2.5]") theme("spacing.3"); border-radius: var(--radius-md);
+  background: var(--destructive-surface); color: var(--destructive-surface-foreground);
+  font-size: var(--font-size-xs); line-height: theme("lineHeight.relaxed");
+}
+.tm-dialog-error > svg { flex-shrink: 0; margin-top: theme("spacing[0.5]"); }
+
+/* Phones: the same dialog rises from the bottom, full width (HIG layout). */
+@media (max-width: 639.98px) {
+  .tm-dialog-overlay { align-items: flex-end; padding: 0; }
+  .tm-dialog {
+    max-width: none; max-height: 94dvh; border-bottom: 0;
+    border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+/* Reader: the sans controls only. The paper column's font stacks and
+   book typography (serif titles included) live in app/themes/reader.css, the
+   theme/font layer the serif contract exempts; ReaderScreen loads it. */
+.tm-reader-icon-button,
+.tm-reader-tool-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.tm-reader-icon-button:hover,
+.tm-reader-tool-button:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.tm-reader-icon-button[aria-disabled="true"] { opacity: 0.35; }
+.tm-reader-tool-button[aria-expanded="true"],
+.tm-reader-tool-button[aria-pressed="true"] { background: var(--muted); color: var(--foreground); }
+.tm-reader-icon-button:focus-visible,
+.tm-reader-tool-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/* Phones: the reader's view toggles are primary touch targets. 44px is the
+   smallest target that stays reliable under a thumb, including the toggle
+   that flips between reflowed text and the original page image. */
+@media (max-width: 767.98px), (pointer: coarse) {
+  .tm-reader-icon-button,
+  .tm-reader-tool-button {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* The reader has one header row. It floats over the reading
+   column, so hiding it never reflows the page under the learner's eyes. */
+.tm-reader-header {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  /* Above the contents drawer (40): the drawer's own top padding keeps its
+     first chapter clear of the header, and the header stays usable. */
+  z-index: 50;
+  /* Three zones: the left and right columns get equal shares, so the pager
+     and zoom stay centred no matter how wide the title or actions are.
+     minmax(0, …) lets the title truncate instead of pushing the centre. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 8px;
+  height: var(--reader-header-height, 44px);
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  transition: transform 160ms ease, opacity 160ms ease;
+  will-change: transform;
+}
+.tm-reader-header-zone {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+.tm-reader-header-left {
+  /* Fill the equal side column. A max-content start alignment would let a
+     long title size the zone past its column and paint over the pager. */
+  justify-self: stretch;
+  gap: 2px;
+  /* The title may never borrow room from the pager or the right-hand
+     actions. Its block is the flexible tail of this zone, and anything that
+     still does not fit is clipped here instead of drawn over a control. */
+  min-width: 0;
+  overflow: hidden;
+}
+.tm-reader-header-center {
+  justify-self: center;
+  gap: 4px;
+}
+.tm-reader-header-right {
+  justify-self: stretch;
+  justify-content: flex-end;
+  gap: 2px;
+}
+.tm-reader-title-block {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  flex: 1 1 auto;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1.2;
+}
+.tm-reader-title-block > h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Equal side columns only work while each side is wider
+   than its controls. Below that the zones become a flex row: the title takes
+   the remainder, the pager and the actions keep their natural width, and the
+   left zone clips its own overflow so the title can never cover them. */
+.tm-reader-header[data-layout="zones"][data-reader-fit="tight"] {
+  display: flex;
+}
+.tm-reader-header[data-layout="zones"][data-reader-fit="tight"]
+  .tm-reader-header-left {
+  flex: 1 1 auto;
+}
+.tm-reader-header[data-layout="zones"][data-reader-fit="tight"]
+  .tm-reader-header-center,
+.tm-reader-header[data-layout="zones"][data-reader-fit="tight"]
+  .tm-reader-header-right {
+  flex: 0 0 auto;
+}
+
+/* The side panel is much narrower than the full-page reader.
+   Tighter gaps and 24px controls (the app's target floor) keep the centred
+   pager/zoom group, the fit control and every action from colliding while the
+   book title truncates in its share. Only the desktop panel uses this; the
+   phone keeps its full-size touch targets. */
+.tm-reader-header[data-compact="true"][data-layout="zones"] {
+  column-gap: 2px;
+  padding-inline: 4px;
+}
+.tm-reader-header[data-compact="true"][data-layout="zones"] .tm-reader-header-left,
+.tm-reader-header[data-compact="true"][data-layout="zones"] .tm-reader-header-right {
+  gap: 0;
+}
+.tm-reader-header[data-compact="true"][data-layout="zones"] .tm-reader-header-center {
+  gap: 2px;
+}
+.tm-reader-header[data-compact="true"][data-layout="zones"] .tm-reader-header-button {
+  width: 24px;
+  height: 24px;
+}
+.tm-reader-header[data-compact="true"][data-layout="zones"] .tm-reader-font-step {
+  min-width: 24px;
+  padding: 0;
+}
+.tm-reader-header[data-compact="true"][data-layout="zones"] [data-reader-page-label],
+.tm-reader-header[data-compact="true"][data-layout="zones"] .tm-reader-zoom-value {
+  min-width: 26px;
+}
+
+/* Phones keep the original single flex row: title, pager and zoom sit next to
+   each other, and the contents button follows the close button on the left. */
+.tm-reader-header[data-layout="mobile"] {
+  display: flex;
+  gap: 4px;
+}
+.tm-reader-header[data-layout="mobile"] .tm-reader-header-left {
+  flex: 1 1 auto;
+}
+.tm-reader-header[data-layout="mobile"] .tm-reader-header-center,
+.tm-reader-header[data-layout="mobile"] .tm-reader-header-right {
+  flex: 0 0 auto;
+}
+.tm-reader-header[data-hidden="true"] {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+.tm-reader-header-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  color: var(--muted-foreground);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.tm-reader-header-button:hover {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.tm-reader-header-button[aria-expanded="true"],
+.tm-reader-header-button[aria-pressed="true"] {
+  background: var(--muted);
+  color: var(--foreground);
+}
+.tm-reader-header-button[aria-disabled="true"] {
+  cursor: default;
+  opacity: 0.35;
+}
+.tm-reader-header-button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+/* The reader is a compact surface: 36px keeps the one row inside a 390px
+   phone while still clearing the 24px target floor. */
+@media (max-width: 767.98px) {
+  .tm-reader-header-button {
+    width: 36px;
+    height: 36px;
+  }
+  .tm-reader-header {
+    padding: 0 6px;
+  }
+}
+
+.tm-reader-menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 208px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow-lg);
+}
+.tm-reader-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: var(--radius-md);
+  color: var(--foreground);
+  font-size: 13px;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+.tm-reader-menu-item > svg {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.tm-reader-menu-item:hover,
+.tm-reader-menu-item:focus-visible {
+  background: var(--muted);
+}
+.tm-reader-menu-item:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+.tm-reader-menu-item:disabled:hover {
+  background: transparent;
+}
+.tm-reader-menu-item:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.tm-reader-content {
+  padding-top: calc(var(--reader-header-height, 44px) + 2rem);
+}
+@media (min-width: 1024px) {
+  .tm-reader-content {
+    padding-top: calc(var(--reader-header-height, 44px) + 3rem);
+  }
+}
+
+/* The original PDF takes over from the page-image column. Land it on
+   the same 48 rem width, the same header inset and no extra side gutter, so
+   the handoff changes the renderer rather than moving the page. */
+.dt-reader-scroll.tm-reader-pdf-surface {
+  padding-left: 0;
+  padding-right: 0;
+  padding-top: calc(var(--reader-header-height, 44px) + 2rem);
+}
+@media (min-width: 1024px) {
+  .dt-reader-scroll.tm-reader-pdf-surface {
+    padding-top: calc(var(--reader-header-height, 44px) + 3rem);
+  }
+}
+
+/* A zoomed original page must not overflow a centred column.
+   The column used to keep its fit width while the page image grew past it, so
+   the auto margins kept centring the column and the overflow went right only:
+   at scrollLeft 0 the reader showed a wide blank gutter on the left and a page
+   edge pinned to the right. The zoom now widens the column itself, so the
+   overflowing box is the column; an auto inline margin resolves to zero once
+   the box is wider than the scrollport (CSS 2.1 §10.3.3), which puts the page
+   at the scroll origin and keeps both ends of the horizontal scroll flush. */
+.tm-reader-content[data-reader-zoom] {
+  width: calc(min(100%, 48rem) * var(--reader-page-zoom, 1));
+  max-width: none;
+}
+
+/* A full-screen desktop reader has room for its header, so
+   the header becomes a normal row of the reading column instead of covering
+   it. The side panel and phones keep the overlay above unchanged. */
+.tm-reader[data-header-mode="flow"] .tm-reader-header {
+  position: relative;
+  inset: auto;
+  flex: none;
+}
+.tm-reader[data-header-mode="flow"] .tm-reader-content {
+  padding-top: 2rem;
+}
+@media (min-width: 1024px) {
+  .tm-reader[data-header-mode="flow"] .tm-reader-content {
+    padding-top: 3rem;
+  }
+}
+
+/* Hiding is an instant state change, never a slide, for reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .tm-reader-header {
+    transition: none;
+  }
+}
+
+/* The phone reader owns the screen: AppShell's Gradus bar steps aside. The
+   attribute lives on <main>, which survives the route change. */
+@media (max-width: 767.98px) {
+  main[data-reader-fullscreen="true"] [data-phone-bar] {
+    display: none;
+  }
+}

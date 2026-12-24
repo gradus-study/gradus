@@ -1,118 +1,32 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { FeaturePage, PageHeader } from '@/components/layout/FeaturePage'
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createElement } from "react";
-import { ArrowLeft, ImageUp, KeyRound, Lock, LogOut, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, Camera, Loader2, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { fetchAuthStatus, logout } from "@/lib/auth";
-import {
-  changeOwnPassword,
-  getProfile,
-  removeAvatarImage,
-  setAvatarMarker,
-  uploadAvatarImage,
-  type ProfileInfo,
-} from "@/lib/profile-api";
-import {
-  AVATAR_COLOR_NAMES,
-  AVATAR_COLORS,
-  AVATAR_ICON_NAMES,
-  AVATAR_ICONS,
-  fallbackAvatarFor,
-  UserAvatar,
-} from "@/components/UserAvatar";
-import { parseAvatarMarker } from "@/lib/avatar";
+
+import { FeaturePage, PageHeader } from "@/components/layout/FeaturePage";
+import { UserAvatar } from "@/components/UserAvatar";
+import { OutlineButton, OutlineLink } from "@/components/settings/OutlineButton";
+import { SettingRow } from "@/components/settings/shared";
+import { AvatarDialog } from "@/features/profile/components/AvatarDialog";
+import { PasswordDialog } from "@/features/profile/components/PasswordDialog";
+import { DisplayNameInline } from "@/features/profile/components/DisplayNameInline";
+import { fetchAuthStatus, patchAuthStatusCache } from "@/lib/auth";
+import { getProfile, type ProfileInfo } from "@/lib/profile-api";
 import { formatDate, type Language } from "@/lib/datetime";
-import { accountRoleLabelKey } from "@/lib/account-role";
-
-const AVATAR_OUTPUT_SIZE = 256;
-// Decoding a huge photo just to throw away most pixels wastes memory; the
-// server enforces its own 1 MB cap on the (much smaller) cropped result.
-const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
-
-/** Center-crop to a square and downscale; canvas re-encode also strips EXIF. */
-async function cropToSquareBlob(file: File): Promise<Blob> {
-  let source: CanvasImageSource;
-  let width: number;
-  let height: number;
-  try {
-    const bitmap = await createImageBitmap(file, {
-      imageOrientation: "from-image",
-    });
-    source = bitmap;
-    width = bitmap.width;
-    height = bitmap.height;
-  } catch {
-    // Older Safari: fall back to decoding via an <img> element.
-    const url = URL.createObjectURL(file);
-    try {
-      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const el = new Image();
-        el.onload = () => resolve(el);
-        el.onerror = () => reject(new Error("Could not decode image"));
-        el.src = url;
-      });
-      source = image;
-      width = image.naturalWidth;
-      height = image.naturalHeight;
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
-  if (!width || !height) throw new Error("Could not decode image");
-
-  const side = Math.min(width, height);
-  const canvas = document.createElement("canvas");
-  canvas.width = AVATAR_OUTPUT_SIZE;
-  canvas.height = AVATAR_OUTPUT_SIZE;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Could not decode image");
-  ctx.drawImage(
-    source,
-    (width - side) / 2,
-    (height - side) / 2,
-    side,
-    side,
-    0,
-    0,
-    AVATAR_OUTPUT_SIZE,
-    AVATAR_OUTPUT_SIZE,
-  );
-  // Release the decoder/GPU memory now instead of waiting for GC.
-  if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
-    source.close();
-  }
-
-  const toBlob = (type: string, quality?: number) =>
-    new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, type, quality),
-    );
-  // WebP keeps avatars tiny; browsers without a WebP encoder return null.
-  const blob =
-    (await toBlob("image/webp", 0.85)) ?? (await toBlob("image/png"));
-  if (!blob) throw new Error("Could not encode image");
-  return blob;
-}
 
 export default function ProfilePage() {
   const router = useRouter();
   const { t, i18n } = useTranslation();
   const [profile, setProfile] = useState<ProfileInfo | null>(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Password form lives beside the avatar card; kept separate from `busy` so
-  // a slow avatar upload never blocks a password change and vice versa.
-  const [currentPassword, setCurrentPassword] = useState("");
-  const [newPassword, setNewPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");
-  const [passwordBusy, setPasswordBusy] = useState(false);
-  const [passwordNotice, setPasswordNotice] = useState<string | null>(null);
-  const [passwordError, setPasswordError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [avatarOpen, setAvatarOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -141,106 +55,25 @@ export default function ProfilePage() {
     };
   }, [router, t]);
 
-  const applyMarker = useCallback(async (marker: string) => {
-    setBusy(true);
-    setError(null);
-    try {
-      const saved = await setAvatarMarker(marker);
-      setProfile((prev) => (prev ? { ...prev, avatar: saved } : prev));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const handleAvatarChange = useCallback((marker: string) => {
+    setProfile((previous) => (previous ? { ...previous, avatar: marker } : previous));
+    // Refresh the cached auth status so the sidebar avatar updates too.
+    patchAuthStatusCache({ avatar: marker });
+    setNotice(t("Saved"));
+  }, [t]);
 
-  const handleUpload = useCallback(
-    async (file: File) => {
-      setBusy(true);
-      setError(null);
-      try {
-        if (file.size > MAX_SOURCE_BYTES) {
-          throw new Error(t("Image is too large"));
-        }
-        const blob = await cropToSquareBlob(file);
-        const marker = await uploadAvatarImage(blob);
-        setProfile((prev) => (prev ? { ...prev, avatar: marker } : prev));
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setBusy(false);
-        if (fileInputRef.current) fileInputRef.current.value = "";
-      }
-    },
-    [t],
-  );
+  const handleDisplayNameSaved = useCallback((value: string | null) => {
+    setProfile((previous) => (previous ? { ...previous, display_name: value } : previous));
+    patchAuthStatusCache({ display_name: value });
+    setNotice(t("Saved"));
+  }, [t]);
 
-  const handleRemoveImage = useCallback(async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      await removeAvatarImage();
-      setProfile((prev) => (prev ? { ...prev, avatar: "" } : prev));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const handlePasswordSuccess = useCallback(() => {
+    setProfile((previous) => (previous ? { ...previous, must_change_password: false } : previous));
+    setPasswordOpen(false);
+    setNotice(t("Password updated"));
+  }, [t]);
 
-  const handleSignOut = useCallback(async () => {
-    await logout();
-    router.replace("/login");
-  }, [router]);
-
-  const handleChangePassword = useCallback(async () => {
-    setPasswordNotice(null);
-    setPasswordError(null);
-    if (newPassword.length < 8) {
-      setPasswordError(t("Password must be at least 8 characters"));
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordError(t("Passwords do not match"));
-      return;
-    }
-    setPasswordBusy(true);
-    try {
-      await changeOwnPassword(currentPassword, newPassword);
-      setCurrentPassword("");
-      setNewPassword("");
-      setConfirmPassword("");
-      setPasswordNotice(t("Password updated"));
-      setProfile((previous) => previous ? { ...previous, must_change_password: false } : previous);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      // Map the two server messages we translate; anything else is a surprise
-      // and should surface verbatim rather than be swallowed.
-      if (message === "Current password is incorrect") {
-        setPasswordError(t("Current password is incorrect"));
-      } else {
-        setPasswordError(message || t("Failed to change password"));
-      }
-    } finally {
-      setPasswordBusy(false);
-    }
-  }, [confirmPassword, currentPassword, newPassword, t]);
-
-  const descriptor = parseAvatarMarker(profile?.avatar);
-  const hasImage = descriptor.kind === "image";
-  const fallback = fallbackAvatarFor(profile?.username ?? "");
-  const selectedIcon =
-    descriptor.kind === "icon"
-      ? descriptor.icon
-      : hasImage
-        ? null
-        : fallback.icon;
-  const selectedColor =
-    descriptor.kind === "icon"
-      ? descriptor.color
-      : hasImage
-        ? null
-        : fallback.color;
   const isAdmin = profile?.role === "admin";
   const lang: Language = i18n.language?.startsWith("zh") ? "zh" : "en";
   const joinedDate = profile?.created_at ? new Date(profile.created_at) : null;
@@ -251,278 +84,144 @@ export default function ProfilePage() {
 
   return (
     <FeaturePage>
-        {/* Header */}
-        <div>
-          <Link
-            href="/"
-            className="mb-4 inline-flex items-center gap-1.5 text-sm text-[var(--muted-foreground)] hover:text-[var(--foreground)] transition-colors"
-          >
-            <ArrowLeft size={16} />
-            {t("Back")}
-          </Link>
-          <PageHeader title={t("My profile")} description={t("View your account and personalize your avatar")} />
-        </div>
+      <div className="max-w-[860px]">
+        <Link
+          href="/"
+          className="mb-4 inline-flex items-center gap-1.5 rounded-md text-sm text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+        >
+          <ArrowLeft size={16} aria-hidden />
+          {t("Back")}
+        </Link>
+        <PageHeader title={t("My profile")} />
 
         {error && (
-          <div className="mb-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
+          <p role="alert" className="mb-4 text-sm text-[var(--destructive)]">
             {error}
-          </div>
+          </p>
+        )}
+        {notice && (
+          <p role="status" className="mb-4 text-sm text-[var(--success)]">
+            {notice}
+          </p>
         )}
 
         {loading ? (
-          <div className="flex items-center justify-center rounded-2xl border border-[var(--border)] bg-[var(--card)] py-16 text-sm text-[var(--muted-foreground)] shadow-sm">
-            {t("Loading…")}
+          <div
+            role="status"
+            className="flex items-center gap-2 py-8 text-sm text-[var(--muted-foreground)]"
+          >
+            <Loader2 size={16} className="animate-spin" aria-hidden />
+            {t("Loading...")}
           </div>
-        ) : !profile ? null : (
+        ) : profile ? (
           <>
-            {/* Account card */}
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-sm">
-              <div className="flex items-center gap-5">
+            {/* Header: the avatar itself is the change-avatar action, with a
+                camera affordance on hover/focus; the display name is edited
+                inline, with the login username beneath it. */}
+            <div className="flex items-center gap-5 pb-6 pt-4">
+              <button
+                type="button"
+                aria-label={t("Change avatar")}
+                onClick={() => setAvatarOpen(true)}
+                className="group relative shrink-0 rounded-full focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+              >
                 <UserAvatar
                   username={profile.username}
+                  displayName={profile.display_name}
                   userId={profile.id}
                   avatar={profile.avatar}
                   role={profile.role}
                   size={72}
+                  suppressTitle
                 />
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2.5">
-                    <span className="truncate text-lg font-semibold text-[var(--foreground)]">
-                      {profile.username}
+                <span
+                  aria-hidden
+                  className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--card)] text-[var(--muted-foreground)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100"
+                >
+                  <Camera size={12} strokeWidth={1.8} />
+                </span>
+              </button>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <DisplayNameInline
+                    displayName={profile.display_name}
+                    username={profile.username}
+                    onSaved={handleDisplayNameSaved}
+                  />
+                  {isAdmin && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--warning)]">
+                      <ShieldCheck size={11} strokeWidth={2} aria-hidden />
+                      {t("Administrator")}
                     </span>
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        isAdmin
-                          ? "bg-amber-500/15 text-amber-600 dark:text-amber-400"
-                          : "bg-[var(--muted)]/70 text-[var(--muted-foreground)]"
-                      }`}
-                    >
-                      {isAdmin && <ShieldCheck size={11} strokeWidth={2} />}
-                      {isAdmin ? t("Administrator") : t(accountRoleLabelKey(profile.role))}
-                    </span>
-                  </div>
-                  {joined && (
-                    <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-                      {t("Joined")}: {joined}
-                    </p>
                   )}
                 </div>
+                <p className="mt-1 text-sm text-[var(--muted-foreground)]">
+                  {profile.username}
+                </p>
               </div>
-              <Link
-                href="/session-handoff"
-                className="mt-5 inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] px-3 py-1.5 text-sm text-[var(--foreground)] transition-colors hover:bg-[var(--background)]/60"
-              >
-                <KeyRound size={14} />
-                {t("Public device sign-in")}
-              </Link>
             </div>
 
-            {/* Avatar card */}
-            <div className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-sm">
-              <h2 className="text-sm font-semibold text-[var(--foreground)]">
-                {t("Avatar")}
-              </h2>
-              <p className="mt-0.5 text-sm text-[var(--muted-foreground)]">
-                {t("Upload a picture or pick an icon")}
-              </p>
-
-              <div className="mt-4 flex flex-wrap items-center gap-2.5">
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp"
-                  className="hidden"
-                  onChange={(event) => {
-                    const file = event.target.files?.[0];
-                    if (file) void handleUpload(file);
-                  }}
-                />
-                <button
-                  onClick={() => fileInputRef.current?.click()}
-                  disabled={busy}
-                  className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm
-                             border border-[var(--border)] text-[var(--foreground)]
-                             hover:bg-[var(--background)]/60 disabled:opacity-50 transition-colors"
-                >
-                  <ImageUp size={14} />
-                  {t("Upload image")}
-                </button>
-                {hasImage && (
-                  <button
-                    onClick={() => void handleRemoveImage()}
-                    disabled={busy}
-                    className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm
-                               border border-[var(--border)] text-[var(--muted-foreground)]
-                               hover:text-red-500 disabled:opacity-50 transition-colors"
-                  >
-                    <Trash2 size={14} />
-                    {t("Remove photo")}
-                  </button>
+            {profile.must_change_password && profile.can_change_password && (
+              <p className="pb-4 text-sm text-[var(--warning)]">
+                {t(
+                  "You are still using the password an administrator gave you. Please set your own below.",
                 )}
-              </div>
-
-              {/* Icon grid */}
-              <div className="mt-5">
-                <p className="mb-2 text-xs font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
-                  {t("Or pick an icon")}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {AVATAR_ICON_NAMES.map((name) => {
-                    const active = !hasImage && name === selectedIcon;
-                    const color = selectedColor ?? fallback.color;
-                    return (
-                      <button
-                        key={name}
-                        onClick={() =>
-                          void applyMarker(`icon:${name}:${color}`)
-                        }
-                        disabled={busy}
-                        aria-label={name}
-                        aria-pressed={active}
-                        className={`flex h-10 w-10 items-center justify-center rounded-full text-white transition-all disabled:opacity-50 ${
-                          active
-                            ? "ring-2 ring-[var(--foreground)] ring-offset-2 ring-offset-[var(--card)]"
-                            : "opacity-75 hover:opacity-100"
-                        }`}
-                        style={{ backgroundColor: AVATAR_COLORS[color] }}
-                      >
-                        {createElement(AVATAR_ICONS[name], {
-                          size: 18,
-                          strokeWidth: 1.8,
-                        })}
-                      </button>
-                    );
-                  })}
-                </div>
-                <p className="mb-2 mt-4 text-xs font-medium uppercase tracking-wider text-[var(--muted-foreground)]">
-                  {t("Color")}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {AVATAR_COLOR_NAMES.map((name) => {
-                    const active = !hasImage && name === selectedColor;
-                    const icon = selectedIcon ?? fallback.icon;
-                    return (
-                      <button
-                        key={name}
-                        onClick={() => void applyMarker(`icon:${icon}:${name}`)}
-                        disabled={busy}
-                        aria-label={name}
-                        aria-pressed={active}
-                        className={`h-7 w-7 rounded-full transition-all disabled:opacity-50 ${
-                          active
-                            ? "ring-2 ring-[var(--foreground)] ring-offset-2 ring-offset-[var(--card)]"
-                            : "opacity-75 hover:opacity-100"
-                        }`}
-                        style={{ backgroundColor: AVATAR_COLORS[name] }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {profile.can_change_password && profile.must_change_password && (
-              <div className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-400">
-                {t("You are still using the password an administrator gave you. Please set your own below.")}
-              </div>
+              </p>
             )}
 
-            {/* Password card */}
-            {profile.can_change_password && <div className="mt-4 rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-sm">
-              <h2 className="text-sm font-semibold text-[var(--foreground)]">
-                {t("Password")}
-              </h2>
-              <p className="mt-0.5 text-sm text-[var(--muted-foreground)]">
-                {t("Change your password")}
-              </p>
-
-              {passwordError && (
-                <div className="mt-4 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-600 dark:text-red-400">
-                  {passwordError}
-                </div>
+            <div className="border-t border-[color-mix(in_srgb,var(--border)_60%,transparent)]">
+              {profile.can_change_password && (
+                <SettingRow
+                  title={t("Password")}
+                  control={
+                    <div className="flex items-center gap-3">
+                      <span
+                        aria-hidden
+                        className="text-sm tracking-widest text-[var(--muted-foreground)]"
+                      >
+                        ••••••••
+                      </span>
+                      <OutlineButton
+                        size="md"
+                        aria-label={t("Change password")}
+                        onClick={() => {
+                          setNotice(null);
+                          setPasswordOpen(true);
+                        }}
+                      >
+                        {t("settings.profile.changeAction")}
+                      </OutlineButton>
+                    </div>
+                  }
+                />
               )}
-              {passwordNotice && (
-                <div className="mt-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-sm text-emerald-600 dark:text-emerald-400">
-                  {passwordNotice}
-                </div>
+              {joined && (
+                <SettingRow
+                  title={t("Joined")}
+                  control={
+                    <span className="text-sm text-[var(--muted-foreground)]">
+                      {joined}
+                    </span>
+                  }
+                />
               )}
-
-              <div className="mt-4 grid gap-3 sm:max-w-md">
-                <label className="block text-xs text-[var(--muted-foreground)]">
-                  {t("Current password")}
-                  <input
-                    type="password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    disabled={passwordBusy}
-                    autoComplete="current-password"
-                    className="mt-1 w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-sm text-[var(--foreground)] outline-none focus:border-[var(--ring)]"
-                  />
-                </label>
-                <label className="block text-xs text-[var(--muted-foreground)]">
-                  {t("New password")}
-                  <input
-                    type="password"
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    disabled={passwordBusy}
-                    autoComplete="new-password"
-                    className="mt-1 w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-sm text-[var(--foreground)] outline-none focus:border-[var(--ring)]"
-                  />
-                </label>
-                <label className="block text-xs text-[var(--muted-foreground)]">
-                  {t("Confirm new password")}
-                  <input
-                    type="password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    disabled={passwordBusy}
-                    autoComplete="new-password"
-                    className="mt-1 w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-sm text-[var(--foreground)] outline-none focus:border-[var(--ring)]"
-                  />
-                </label>
-                <div>
-                  <button
-                    onClick={() => void handleChangePassword()}
-                    disabled={
-                      passwordBusy ||
-                      !currentPassword ||
-                      !newPassword ||
-                      !confirmPassword
-                    }
-                    className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm
-                               border border-[var(--border)] text-[var(--foreground)]
-                               hover:bg-[var(--background)]/60 disabled:opacity-50 transition-colors"
-                  >
-                    <Lock size={14} />
-                    {t("Update password")}
-                  </button>
-                </div>
-              </div>
-            </div>}
-
-            {/* Sign out card */}
-            <div className="mt-4 flex items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--card)] p-6 shadow-sm">
-              <div>
-                <h2 className="text-sm font-semibold text-[var(--foreground)]">
-                  {t("Sign out")}
-                </h2>
-                <p className="mt-0.5 text-sm text-[var(--muted-foreground)]">
-                  {t("End your session on this device")}
-                </p>
-              </div>
-              <button
-                onClick={() => void handleSignOut()}
-                className="flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm
-                           border border-red-500/40 text-red-600 dark:text-red-400
-                           hover:bg-red-500/10 transition-colors"
-              >
-                <LogOut size={14} />
-                {t("Sign out")}
-              </button>
             </div>
+
+            <AvatarDialog
+              open={avatarOpen}
+              onClose={() => setAvatarOpen(false)}
+              avatar={profile.avatar}
+              username={profile.username}
+              onAvatarChange={handleAvatarChange}
+            />
+            <PasswordDialog
+              open={passwordOpen}
+              onClose={() => setPasswordOpen(false)}
+              onSuccess={handlePasswordSuccess}
+            />
           </>
-        )}
+        ) : null}
+      </div>
     </FeaturePage>
   );
 }

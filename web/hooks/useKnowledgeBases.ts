@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
@@ -46,9 +47,9 @@ import { useKnowledgeHistory } from "@/hooks/useKnowledgeHistory";
 
 const DEFAULT_PROVIDER_FALLBACK: RagProviderSummary[] = [
   {
-    id: "llamaindex",
-    name: "LlamaIndex",
-    description: "Pure vector retrieval, fastest processing speed.",
+    id: "cheap_first",
+    name: "cheap_first",
+    description: "",
   },
 ];
 
@@ -197,7 +198,6 @@ export function useKnowledgeBases() {
       provider: string;
       files: File[];
       storageWorkspaceId?: string;
-      pageindexMode?: "flash" | "standard";
       searchMode?: string;
       embeddingModel?: EmbeddingModelSelection;
     }): Promise<KnowledgeTaskResponse> => {

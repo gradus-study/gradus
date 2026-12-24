@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -42,4 +43,27 @@ test("non-latin usernames are searchable", () => {
 test("no match yields an empty list, not an error", () => {
   assert.deepEqual(filterUsersByQuery(USERS, "zzz"), []);
   assert.deepEqual(filterUsersByQuery([], "alice"), []);
+});
+
+test("the display name is searchable alongside the username", () => {
+  const withDisplay = [
+    { id: "u1", username: "learner", display_name: "李雷" },
+    { id: "u2", username: "bob", display_name: null },
+    { id: "u3", username: "carol", display_name: "  Ada L.  " },
+  ];
+  assert.deepEqual(
+    filterUsersByQuery(withDisplay, "李雷").map((u) => u.username),
+    ["learner"],
+  );
+  assert.deepEqual(
+    filterUsersByQuery(withDisplay, "ada").map((u) => u.username),
+    ["carol"],
+  );
+  // The username still matches when a display name is set.
+  assert.deepEqual(
+    filterUsersByQuery(withDisplay, "learn").map((u) => u.username),
+    ["learner"],
+  );
+  // A null display name never matches a non-empty query on its own.
+  assert.deepEqual(filterUsersByQuery(withDisplay, "null"), []);
 });

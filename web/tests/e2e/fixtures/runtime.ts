@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 
 import type { APIRequestContext, Page } from "@playwright/test";
@@ -189,6 +190,6 @@ export async function sendPrompt(page: Page, prompt: string): Promise<void> {
 export function assistantActivity(page: Page) {
   return page.locator('[aria-live="polite"]').filter({
     hasText:
-      /DeepTutor (?:Exploring|Reasoning|Planning|Quizzing|Reflecting|responded)|Tool Calling/i,
+      /Gradus (?:Exploring|Reasoning|Planning|Quizzing|Reflecting|responded)|Tool Calling/i,
   });
 }

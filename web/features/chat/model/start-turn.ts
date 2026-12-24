@@ -1,14 +1,10 @@
+// Modified by the Gradus project, 2026.
 import type {
   BookReference,
   LLMSelection,
   MasteryCardAnswer,
   MasteryCardSkip,
-  MemoryReferences,
-  NotebookReference,
-  OutgoingAttachment,
-  ReadingReference,
-  ReadingViewport,
-  TimedMediaViewport,
+  StartTurnCommand,
 } from "@/contracts/generated/turn-protocol";
 
 export interface StartTurnInput {
@@ -20,18 +16,12 @@ export interface StartTurnInput {
   tools?: string[] | null;
   knowledgeBases?: string[];
   language?: string | null;
-  /** Omit to preserve the session's selector; null explicitly clears it. */
-  replyLanguageOverride?: string | null;
   capabilityConfig?: Record<string, unknown>;
   allowedCapabilityConfigKeys?: readonly string[];
-  attachments?: OutgoingAttachment[];
-  notebookReferences?: NotebookReference[];
+  attachments?: StartTurnCommand["attachments"];
   historyReferences?: string[];
-  partnerGroupReferences?: Array<Record<string, unknown>>;
   questionNotebookReferences?: number[];
   bookReferences?: BookReference[];
-  readingReferences?: ReadingReference[];
-  memoryReferences?: MemoryReferences;
   skills?: string[];
   mcp?: string[];
   persona?: string | null;
@@ -39,8 +29,6 @@ export interface StartTurnInput {
   workspaceMode?: string | null;
   masteryPathId?: string | null;
   masterySessionMode?: string | null;
-  noteDocumentId?: string | null;
-  noteGeneration?: { block_id: string; kind?: string } | null;
   /** Create mode: the artifact kind this turn authors towards, or null when
    *  off. Sent on every turn, unlike most fields here which are omitted to
    *  preserve the session's value. */
@@ -48,13 +36,13 @@ export interface StartTurnInput {
   masteryPathLeaseManaged?: boolean;
   masteryAnswer?: MasteryCardAnswer | null;
   masterySkip?: MasteryCardSkip | null;
-  readingMaterialId?: string | null;
-  readingMaterialRevision?: number | null;
-  readingWorkspaceId?: string | null;
-  readingViewport?: ReadingViewport | null;
-  timedMediaId?: string | null;
-  timedMediaViewport?: TimedMediaViewport | null;
   parentMessageId?: number | null;
+  /** The saved user message this turn replaces. Only an edit or a retry sets
+   *  it: it discards the turns after that message. */
+  editedMessageId?: number;
+  /** With an edit: the newest saved message this page holds among those the
+   *  edit discards. The server refuses the edit when there are newer ones. */
+  newestSeenMessageId?: number;
   persistUserMessage?: boolean;
   regenerate?: boolean;
   regeneratedFromMessageId?: number | null;
@@ -62,9 +50,7 @@ export interface StartTurnInput {
   followupQuestionContext?: Record<string, unknown> | null;
   selectionTutorContext?: Record<string, unknown> | null;
   subagentConsultBudget?: number | null;
-  consultPartnerId?: string | null;
-  partnerDiscussionGroupId?: string | null;
-  /** Hand the turn to a partner or a connected agent: `partner:<id>` / `subagent:<name>`. */
+  /** Hand the turn to a connected agent: `subagent:<name>`. */
   answerBy?: string | null;
   autoRoute?: boolean | null;
   /** Run `capability` for this turn only; the session keeps its own mode. */
@@ -73,11 +59,9 @@ export interface StartTurnInput {
 
 export interface LegacySendMessageArguments {
   content: string;
-  attachments?: OutgoingAttachment[];
+  attachments?: StartTurnCommand["attachments"];
   config?: Record<string, unknown>;
-  notebookReferences?: NotebookReference[];
   historyReferences?: string[];
   questionNotebookReferences?: number[];
   persona?: string;
-  memoryReferences?: MemoryReferences;
 }

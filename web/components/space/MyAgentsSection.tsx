@@ -1,9 +1,11 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { beginOpeningChatSession } from "@/lib/chat-opening";
 import {
   Bot,
   Loader2,
@@ -178,6 +180,7 @@ export default function MyAgentsSection() {
   const handleSelect = useCallback(
     (sessionId: string) => {
       setActiveSessionId(sessionId);
+      beginOpeningChatSession(sessionId);
       router.push(`/chat/${sessionId}`);
     },
     [router, setActiveSessionId],
@@ -342,7 +345,7 @@ export default function MyAgentsSection() {
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder={t("Search conversations...")}
-                  className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--foreground)] outline-none placeholder:text-[var(--muted-foreground)]/55"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-[var(--foreground)] outline-hidden placeholder:text-[var(--muted-foreground)]"
                 />
               </label>
             </div>
@@ -469,7 +472,7 @@ function AgentCard({
           {SOURCE_LABEL[agent.source]} · {scopeSummary(agent.scope, t)} ·{" "}
           {t("{{count}} conversations", { count })}
         </div>
-        <div className="mt-0.5 truncate text-[10.5px] text-[var(--muted-foreground)]/80">
+        <div className="mt-0.5 truncate text-[10.5px] text-[var(--muted-foreground)]">
           {agent.lastSyncAt
             ? t("Synced {{time}}", {
                 time: formatRelativeTime(agent.lastSyncAt / 1000, lang),
@@ -576,7 +579,7 @@ function RenameInput({
         if (e.key === "Enter") onCommit(draft);
         else if (e.key === "Escape") onCancel();
       }}
-      className="w-full rounded-md border border-[var(--primary)]/50 bg-[var(--background)] px-1.5 py-0.5 text-[13.5px] font-semibold text-[var(--foreground)] outline-none ring-2 ring-[var(--primary)]/15"
+      className="w-full rounded-md border border-[var(--primary)]/50 bg-[var(--background)] px-1.5 py-0.5 text-[13.5px] font-semibold text-[var(--foreground)] outline-hidden ring-2 ring-[var(--primary)]/15"
     />
   );
 }
@@ -674,12 +677,12 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
         <Bot size={20} strokeWidth={1.6} />
       </span>
       <div className="space-y-1.5">
-        <h2 className="font-serif text-[16px] font-semibold tracking-tight text-[var(--foreground)]">
+        <h2 className="font-sans text-[16px] font-semibold tracking-tight text-[var(--foreground)]">
           {t("No agents yet")}
         </h2>
         <p className="mx-auto max-w-sm text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">
           {t(
-            "Import a ChatGPT data export or add a Claude Code or Codex folder, then open any conversation to continue it in DeepTutor.",
+            "Import a ChatGPT data export or add a Claude Code or Codex folder, then open any conversation to continue it in Gradus.",
           )}
         </p>
       </div>

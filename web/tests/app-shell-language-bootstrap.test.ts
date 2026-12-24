@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -48,11 +49,11 @@ test("a stored choice is reported for every supported language", () => {
   });
   withLocalStorage({ [LANGUAGE_STORAGE_KEY]: "fr" }, () => {
     assert.equal(hasStoredLanguage(), true);
-    assert.equal(readStoredLanguage(), "fr");
+    assert.equal(readStoredLanguage(), "en");
   });
   withLocalStorage({ [LANGUAGE_STORAGE_KEY]: "uk" }, () => {
     assert.equal(hasStoredLanguage(), true);
-    assert.equal(readStoredLanguage(), "uk");
+    assert.equal(readStoredLanguage(), "en");
   });
 });
 

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import Tooltip from "@/shared/ui/Tooltip";
@@ -27,6 +28,7 @@ export default function KbGitHubSourcesSection({
   const [showForm, setShowForm] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [kept, setKept] = useState<string[]>([]);
 
   // Inline form state
   const [repoInput, setRepoInput] = useState("");
@@ -88,8 +90,10 @@ export default function KbGitHubSourcesSection({
   const handleSync = async () => {
     setSyncing(true);
     setError(null);
+    setKept([]);
     try {
       const results: GitHubSyncResult[] = await syncGitHubSources(kbName);
+      setKept(results.flatMap((r) => r.files_kept ?? []));
       // Briefly surface per-source results
       const failed = results.filter((r) => !r.ok);
       if (failed.length > 0) {
@@ -125,7 +129,7 @@ export default function KbGitHubSourcesSection({
           </div>
           <p className="mt-0.5 text-[11.5px] text-[var(--muted-foreground)]">
             {t(
-              "Track a GitHub repo's Markdown docs. DeepTutor auto-syncs daily; you can also trigger a sync manually.",
+              "Track a GitHub repo's Markdown docs. Gradus auto-syncs daily; you can also trigger a sync manually.",
             )}
           </p>
         </div>
@@ -146,7 +150,7 @@ export default function KbGitHubSourcesSection({
           <button
             type="button"
             onClick={() => setShowForm((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
+            className="inline-flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)]"
           >
             <Plus className="h-3 w-3" />
             {t("Add source")}
@@ -156,9 +160,15 @@ export default function KbGitHubSourcesSection({
 
       {/* Error banner */}
       {error && (
-        <div className="rounded-md border border-red-200 bg-red-50/60 p-2.5 text-[11.5px] text-red-700 dark:border-red-900/60 dark:bg-red-950/20 dark:text-red-300">
+        <div className="rounded-md border border-destructive/30 bg-destructive-surface p-2.5 text-[11.5px] text-destructive-surface-foreground">
           {error}
         </div>
+      )}
+
+      {kept.length > 0 && (
+        <p className="text-[11.5px] text-[var(--muted-foreground)]">
+          {t("Not synced, added by someone else:")} {kept.join(", ")}
+        </p>
       )}
 
       {/* Add form */}
@@ -170,8 +180,8 @@ export default function KbGitHubSourcesSection({
                 type="text"
                 value={repoInput}
                 onChange={(e) => setRepoInput(e.target.value)}
-                placeholder={t("e.g. HKUDS/DeepTutor")}
-                className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12.5px] text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
+                placeholder={t("e.g. owner/repo")}
+                className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12.5px] text-[var(--foreground)] outline-hidden focus:border-[var(--primary)]"
               />
             </FormField>
             <FormField label={t("Branch")}>
@@ -180,7 +190,7 @@ export default function KbGitHubSourcesSection({
                 value={branchInput}
                 onChange={(e) => setBranchInput(e.target.value)}
                 placeholder={t("main")}
-                className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12.5px] text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
+                className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12.5px] text-[var(--foreground)] outline-hidden focus:border-[var(--primary)]"
               />
             </FormField>
             <FormField
@@ -192,7 +202,7 @@ export default function KbGitHubSourcesSection({
                 value={pathInput}
                 onChange={(e) => setPathInput(e.target.value)}
                 placeholder={t("docs/")}
-                className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12.5px] text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
+                className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12.5px] text-[var(--foreground)] outline-hidden focus:border-[var(--primary)]"
               />
             </FormField>
             <FormField label={t("Glob pattern")}>
@@ -201,7 +211,7 @@ export default function KbGitHubSourcesSection({
                 value={globInput}
                 onChange={(e) => setGlobInput(e.target.value)}
                 placeholder={t("*.md")}
-                className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12.5px] text-[var(--foreground)] outline-none focus:border-[var(--primary)]"
+                className="w-full rounded-md border border-[var(--border)] bg-[var(--card)] px-2.5 py-1.5 text-[12.5px] text-[var(--foreground)] outline-hidden focus:border-[var(--primary)]"
               />
             </FormField>
           </div>
@@ -210,7 +220,7 @@ export default function KbGitHubSourcesSection({
               type="button"
               onClick={() => void handleAdd()}
               disabled={submitting || !repoInput.trim()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-50"
             >
               {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
               {t("Add")}
@@ -260,9 +270,9 @@ function SourceCard({
 
   const statusColor =
     source.last_sync_status === "success"
-      ? "text-emerald-600 dark:text-emerald-400"
+      ? "text-success-foreground"
       : source.last_sync_status === "error"
-        ? "text-red-600 dark:text-red-400"
+        ? "text-destructive-surface-foreground"
         : "text-[var(--muted-foreground)]";
 
   const lastSync = formatKnowledgeTimestamp(source.last_synced_at);
@@ -301,7 +311,7 @@ function SourceCard({
           )}
         </div>
         {source.last_sync_error && (
-          <p className="mt-1 text-[11px] text-red-600 dark:text-red-400">
+          <p className="mt-1 text-[11px] text-destructive-surface-foreground">
             {source.last_sync_error}
           </p>
         )}
@@ -311,7 +321,7 @@ function SourceCard({
           type="button"
           onClick={onRemove}
           aria-label={t("Remove source")}
-          className="shrink-0 rounded-md p-1.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-red-600"
+          className="shrink-0 rounded-md p-1.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-destructive"
         >
           <Trash2 className="h-3.5 w-3.5" />
         </button>

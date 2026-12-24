@@ -1,8 +1,9 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { scrollToSettingsElement } from "@/features/settings/navigation/settings-scroll";
 import Tooltip from "@/shared/ui/Tooltip";
-import { stageRegistryAction, type RegistryEdit } from "@/lib/provider-registry";
+import type { RegistryEdit } from "@/lib/provider-registry";
 import { useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
@@ -12,9 +13,16 @@ import ProviderIcon from "@/components/common/ProviderIcon";
 import {
   useSettings,
   type CatalogModel,
-  type CatalogProfile,
   type ServiceName,
 } from "@/features/settings/store/SettingsStore";
+import {
+  FieldSaveStatus,
+  ImmediateSelect,
+  InlineTextConfirmField,
+  type FieldSaveFeedbackState,
+  useFieldSaveFeedback,
+  useNumberValidator,
+} from "./InlineSettingField";
 import {
   defaultModelFor,
   flattenModels,
@@ -33,6 +41,7 @@ import { VoiceModelFields } from "./VoiceModelFields";
 import { VoicePreviewPanel } from "./VoicePreviewPanel";
 import { ServicePreviewPanel } from "./ServicePreviewPanel";
 import { ModelTestPanel } from "./ModelTestPanel";
+import { SearchUsagePanel } from "./SearchUsagePanel";
 import EmbeddingModelUsage from "./EmbeddingModelUsage";
 import {
   EditableRegistryName,
@@ -52,13 +61,13 @@ import {
 } from "./WorkspaceShell";
 
 import { randomUuid } from "@/lib/random-uuid";
-type ModelPage = "llm" | "embedding" | "search" | "voice" | "multimodal";
+import { createSerialQueue } from "@/lib/serial-queue";
+type ModelPage = "llm" | "embedding" | "search" | "voice";
 const PAGE_SERVICES: Record<ModelPage, ServiceName[]> = {
   llm: ["llm", "task"],
   embedding: ["embedding"],
   search: ["search"],
   voice: ["tts", "stt"],
-  multimodal: ["imagegen", "videogen"],
 };
 export function ModelsWorkspace({
   page,
@@ -70,16 +79,15 @@ export function ModelsWorkspace({
   const { t, i18n } = useTranslation();
   const uiLanguage = i18n?.resolvedLanguage ?? i18n?.language ?? "en";
   const {
-    draft,
+    catalog,
     providers,
     connectionTargets,
     catalogEditable,
-    mutateCatalog,
-    focusModel,
-    clearFocusModel,
+    saveRegistryWithStatus,
   } = useSettings();
+  const createFeedback = useFieldSaveFeedback();
   const services = PAGE_SERVICES[page];
-  const rows = flattenModels(draft, services);
+  const rows = flattenModels(catalog, services);
   const editorRef = useRef<HTMLDivElement>(null);
   const restoredPage = useRef<string | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -149,22 +157,7 @@ export function ModelsWorkspace({
     }
     // Resolve old profile links after the settings payload arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, draft, providers, connectionTargets]);
-  // Apply refused a blank model and named it here, so the owning page opens
-  // that row even when the URL stays on the same route.
-  useEffect(() => {
-    if (!focusModel) return;
-    const match = rows.find(
-      (r) =>
-        r.profile.id === focusModel.profileId &&
-        r.model?.id === focusModel.modelId,
-    );
-    if (!match) return;
-    setSelected(match.key);
-    setAdding(false);
-    clearFocusModel();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focusModel, rows.length, clearFocusModel]);
+  }, [page, catalog, providers, connectionTargets]);
   // Below xl the detail pane sits under the rail, so anything that changes what
   // it shows has to bring it into view.
   const revealDetail = () => {
@@ -188,8 +181,7 @@ export function ModelsWorkspace({
     revealDetail();
   };
   const selectedRow = rows.find((r) => r.key === selected);
-  // Providers and models can be created together in the same draft.
-  const sources = providerRegistry(draft);
+  const sources = providerRegistry(catalog);
   const declared = (source: ProviderSource, service: ServiceName) =>
     providerServiceSupport(source, service, connectionTargets, providers).enabled;
   // Keep compatible custom connections available behind an explicit choice.
@@ -274,7 +266,7 @@ export function ModelsWorkspace({
           },
     );
   };
-  const create = () => {
+  const create = async () => {
     const source = selectable.find((p) => p.id === newProvider);
     if (!source) return;
     const modelValue = newService === "search" ? "" : newModelId.trim();
@@ -288,41 +280,44 @@ export function ModelsWorkspace({
       providers,
     );
     const target = providers[newService]?.find((p) => p.value === ref.binding);
-    mutateCatalog((next) => {
-      const profile: CatalogProfile = {
-        id: profileId,
-        name: source.name,
-        binding: ref.binding,
-        provider: newService === "search" ? ref.binding : undefined,
-        provider_ref: ref,
-        api_key: "",
-        base_url: "",
-        api_version: "",
-        models:
-          newService === "search"
-            ? []
-            : [
-                {
-                  id: modelId,
-                  model: modelValue,
-                  name: modelValue,
-                  provider_ref: ref,
-                  ...(newService === "tts"
-                    ? {
-                        voice: "",
-                        response_format:
-                          voiceModelOptions(
-                            target?.voice_options,
-                            modelValue,
-                          )?.formats[0] || "mp3",
-                      }
-                    : {}),
-                },
-              ],
-      };
-      if (newService === "search") profile.display_name = source.name;
-      next.services[newService].profiles.push(profile);
+    const edit: RegistryEdit =
+      newService === "search"
+        ? {
+            kind: "model",
+            service: "search",
+            profile_id: profileId,
+            config: {
+              provider_ref: ref,
+              display_name: source.name,
+              max_results: 5,
+            },
+          }
+        : {
+            kind: "model",
+            service: newService,
+            profile_id: profileId,
+            model: {
+              id: modelId,
+              model: modelValue,
+              name: modelValue,
+              provider_ref: ref,
+              ...(newService === "tts"
+                ? {
+                    voice: "",
+                    response_format:
+                      voiceModelOptions(
+                        target?.voice_options,
+                        modelValue,
+                      )?.formats[0] || "mp3",
+                  }
+                : {}),
+            },
+          };
+    const ok = await createFeedback.runSave(async () => {
+      const res = await saveRegistryWithStatus(edit);
+      if (!res.ok) throw new Error(res.message ?? t("Save failed"));
     });
+    if (!ok) return;
     setSelected(
       newService === "search"
         ? `${newService}:${profileId}`
@@ -349,7 +344,7 @@ export function ModelsWorkspace({
   const filtered = rows.filter(
     (row) =>
       (filter === "all" || row.service === filter) &&
-      `${row.model?.name || row.profile.display_name || row.profile.name} ${row.model?.model || ""} ${modelProvider(draft, row.service, row.profile, row.model)?.name || ""}`
+      `${row.model?.name || row.profile.display_name || row.profile.name} ${row.model?.model || ""} ${modelProvider(catalog, row.service, row.profile, row.model)?.name || ""}`
         .toLowerCase()
         .includes(query.toLowerCase()),
   );
@@ -358,6 +353,7 @@ export function ModelsWorkspace({
   );
   return (
     <div className="space-y-5">
+      {page === "search" && <SearchUsagePanel />}
       {!sources.length && (
         <div className="rounded-xl border border-[var(--border)] p-5 text-sm">
           <p>{t("Add a provider before adding models.")}</p>
@@ -392,7 +388,7 @@ export function ModelsWorkspace({
               placeholder: t(page === "search" ? "settings.serviceConfig.findSearch" : "Search by model or provider"),
             }}
             filter={
-              page === "voice" || page === "multimodal" ? (
+              page === "voice" ? (
                 <select
                   aria-label={t("Filter model type")}
                   className={`${selectClass} py-1.5 text-[13px]`}
@@ -418,12 +414,12 @@ export function ModelsWorkspace({
           >
             {filtered.map((row) => {
               const provider = modelProvider(
-                draft,
+                catalog,
                 row.service,
                 row.profile,
                 row.model,
               );
-              const bucket = draft.services[row.service];
+              const bucket = catalog.services[row.service];
               const isDefault =
                 bucket.active_profile_id === row.profile.id &&
                 (!row.model || bucket.active_model_id === row.model.id) &&
@@ -474,7 +470,7 @@ export function ModelsWorkspace({
                       </>
                     )}
                   </span>
-                  {(page === "voice" || page === "multimodal" || row.service === "task") && (
+                  {(page === "voice" || row.service === "task") && (
                     <span className="mt-1.5 ml-[23px] inline-flex rounded-md bg-[color-mix(in_srgb,var(--muted)_70%,transparent)] px-1.5 py-0.5 text-[11px] text-[var(--muted-foreground)]">
                       {t(SERVICE_TITLES[row.service])}
                     </span>
@@ -510,7 +506,9 @@ export function ModelsWorkspace({
                 modelOptions={addModelOptions}
                 sources={selectable}
                 declared={(source) => declared(source, newService)}
-                onCreate={create}
+                onCreate={() => void create()}
+                creating={createFeedback.feedback.status === "saving"}
+                createFeedback={createFeedback.feedback}
                 onCancel={cancelAdd}
               />
             ) : selectedRow ? (
@@ -589,6 +587,8 @@ function AddModelPanel({
   sources,
   declared,
   onCreate,
+  creating,
+  createFeedback,
   onCancel,
 }: {
   page: ModelPage;
@@ -602,6 +602,8 @@ function AddModelPanel({
   sources: ProviderSource[];
   declared: (source: ProviderSource) => boolean;
   onCreate: () => void;
+  creating: boolean;
+  createFeedback: FieldSaveFeedbackState;
   onCancel: () => void;
 }) {
   const { t } = useTranslation();
@@ -622,7 +624,7 @@ function AddModelPanel({
         </Link>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        {(page === "voice" || page === "multimodal") && (
+        {page === "voice" && (
           <label className="space-y-1.5 text-[13px] font-medium">
             <span className="block">{t("Model type")}</span>
             <select
@@ -676,12 +678,13 @@ function AddModelPanel({
         </div>
       )}
       <p className="mt-3 text-[13px] leading-relaxed text-[var(--muted-foreground)]">
-        {t(service === "search" ? "settings.serviceConfig.search" : service === "videogen" ? "settings.serviceConfig.video" : "settings.serviceConfig.providers")}
+        {t(service === "search" ? "settings.serviceConfig.search" : "settings.serviceConfig.providers")}
       </p>
       <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-[color-mix(in_srgb,var(--border)_70%,transparent)] pt-4">
         <button
           type="button"
           disabled={
+            creating ||
             !provider ||
             !visible.some(source => source.id === provider) ||
             (service !== "search" && !modelId.trim())
@@ -694,6 +697,7 @@ function AddModelPanel({
         <button type="button" onClick={onCancel} className={registryButton}>
           {t("Cancel")}
         </button>
+        <FieldSaveStatus feedback={createFeedback} />
       </div>
     </section>
   );
@@ -713,20 +717,62 @@ function ModelEditor({
 }) {
   const { t, i18n } = useTranslation();
   const uiLanguage = i18n?.resolvedLanguage ?? i18n?.language ?? "en";
+  const providerSelectId = useId();
   const [custom, setCustom] = useState(false);
   const {
-    draft,
+    catalog,
     providers,
     connectionTargets,
-    mutateCatalog,
-    applying,
+    saveRegistryWithStatus,
+    getLatestCatalog,
   } = useSettings();
-  const stageRegistry = async (edit: RegistryEdit) => {
-    mutateCatalog((next) => stageRegistryAction(next, edit));
-    return true;
+  const [fieldFeedback, setFieldFeedback] = useState<
+    Record<string, FieldSaveFeedbackState>
+  >({});
+  const validateMaxResults = useNumberValidator({
+    min: 1,
+    max: 10,
+    integer: true,
+  });
+
+  const commitRegistryEdit = async (edit: RegistryEdit) => {
+    const res = await saveRegistryWithStatus(edit);
+    if (!res.ok) throw new Error(res.message ?? t("Save failed"));
   };
+
+  const runImmediate = async (key: string, task: () => Promise<void>) => {
+    setFieldFeedback((curr) => ({
+      ...curr,
+      [key]: { status: "saving", message: null },
+    }));
+    try {
+      await task();
+      setFieldFeedback((curr) => ({
+        ...curr,
+        [key]: { status: "idle", message: null },
+      }));
+    } catch (err) {
+      setFieldFeedback((curr) => ({
+        ...curr,
+        [key]: {
+          status: "error",
+          message: err instanceof Error ? err.message : t("Save failed"),
+        },
+      }));
+    }
+  };
+
   const { service, profile, model } = row;
-  const provider = modelProvider(draft, service, profile, model);
+  const modelRef = useRef<CatalogModel | undefined>(model);
+  const inFlightRef = useRef(0);
+  const queueRef = useRef<ReturnType<typeof createSerialQueue> | null>(null);
+  if (!queueRef.current) queueRef.current = createSerialQueue();
+  useEffect(() => {
+    if (inFlightRef.current === 0) {
+      modelRef.current = model;
+    }
+  }, [model]);
+  const provider = modelProvider(catalog, service, profile, model);
   const visible = sources.filter(source => declared(source) || source.id === provider?.id || (service !== "search" && custom && source.source.service_overrides?.[service === "task" ? "llm" : service]?.enabled !== false));
   const speechProvider = (provider?.source.service_overrides?.[service]?.enabled && provider.source.service_overrides[service]?.binding) || model?.provider_ref?.binding || profile.provider_ref?.binding || provider?.provider || profile.binding || "custom";
   const speechOptions = providers[service]?.find(p => p.value === speechProvider)?.voice_options;
@@ -741,10 +787,8 @@ function ModelEditor({
   const managed = Boolean(
     model?.managed_by || profile.read_only || profile.managed_by,
   );
-  // A blank ID cannot reach the provider; say so at the field instead of
-  // letting Apply fail from another page with no visible culprit.
   const modelIdMissing = Boolean(model && !managed && !model.model.trim());
-  const saved = draft.services[service].profiles.find(
+  const saved = catalog.services[service].profiles.find(
     (p) => p.id === profile.id,
   );
   const savedModel =
@@ -753,62 +797,102 @@ function ModelEditor({
       : saved?.models.some((m) => m.id === model?.id);
   const active =
     savedModel &&
-    draft.services[service].active_profile_id === profile.id &&
-    (!model || draft.services[service].active_model_id === model.id);
-  const task = draft.services.task;
+    catalog.services[service].active_profile_id === profile.id &&
+    (!model || catalog.services[service].active_model_id === model.id);
+  const task = catalog.services.task;
   const assignedToTask = Boolean(model && [task, ...Object.values(task.overrides ?? {})].some((choice) =>
     (service === "llm" && choice.mode === "reference" && choice.selection?.profile_id === profile.id && choice.selection?.model_id === model.id) ||
     (service === "task" && choice.mode === "profiles" && choice.active_profile_id === profile.id && choice.active_model_id === model.id)
   ));
-  const update = (field: keyof CatalogModel, value: unknown) =>
-    mutateCatalog((next) => {
-      const target = next.services[service].profiles
-        .find((p) => p.id === profile.id)
-        ?.models.find((m) => m.id === model?.id);
-      if (!target) return;
-      if (field === "model" && (!target.name || target.name === target.model))
-        target.name = String(value);
-      if (field === "model" && (service === "tts" || service === "stt")) {
-        const before = voiceModelOptions(speechOptions, target.model);
-        const after = voiceModelOptions(speechOptions, String(value));
-        if (after && after !== speechOptions?.fallback) {
-          if (before?.formats.includes(target.response_format ?? "") && !after.formats.includes(target.response_format ?? ""))
-            target.response_format = after.formats[0] ?? "";
-          if (before?.languages.some(l => l.id === target.language) && !after.languages.some(l => l.id === target.language))
-            target.language = "";
-          if (!after.instructions) delete target.instructions;
-          if (!after.speed) delete target.speed;
+
+  const commitModelField = async (
+    field: keyof CatalogModel,
+    valueOrUpdater: unknown,
+  ) => {
+    if (!modelRef.current) return;
+    inFlightRef.current += 1;
+    try {
+      await queueRef.current!(async () => {
+        const latest = modelRef.current;
+        if (!latest) return;
+        const value =
+          typeof valueOrUpdater === "function"
+            ? (valueOrUpdater as (current: CatalogModel) => unknown)(latest)
+            : valueOrUpdater;
+        const nextModel: CatalogModel = { ...latest };
+        if (
+          field === "model" &&
+          (!nextModel.name || nextModel.name === nextModel.model)
+        ) {
+          nextModel.name = String(value);
         }
-      }
-      Object.assign(target, { [field]: value });
-      if (field === "name" && managed) target.user_name = String(value);
-      if (field === "context_window") {
-        target.context_window_source = value ? "manual" : "default";
-        delete target.context_window_tokens;
-        delete target.context_window_detected_at;
-      }
+        if (field === "model" && (service === "tts" || service === "stt")) {
+          const before = voiceModelOptions(speechOptions, nextModel.model);
+          const after = voiceModelOptions(speechOptions, String(value));
+          if (after && after !== speechOptions?.fallback) {
+            if (
+              before?.formats.includes(nextModel.response_format ?? "") &&
+              !after.formats.includes(nextModel.response_format ?? "")
+            )
+              nextModel.response_format = after.formats[0] ?? "";
+            if (
+              before?.languages.some((l) => l.id === nextModel.language) &&
+              !after.languages.some((l) => l.id === nextModel.language)
+            )
+              nextModel.language = "";
+            if (!after.instructions) delete nextModel.instructions;
+            if (!after.speed) delete nextModel.speed;
+          }
+        }
+        Object.assign(nextModel, { [field]: value });
+        if (field === "name" && managed) nextModel.user_name = String(value);
+        if (field === "context_window") {
+          nextModel.context_window_source = value ? "manual" : "default";
+          delete nextModel.context_window_tokens;
+          delete nextModel.context_window_detected_at;
+        }
+        await commitRegistryEdit({
+          kind: "model",
+          service,
+          profile_id: profile.id,
+          model: nextModel,
+        });
+        const latestCatalog = getLatestCatalog?.();
+        const savedModel = latestCatalog?.services[service].profiles
+          .find((p) => p.id === profile.id)
+          ?.models.find((m) => m.id === nextModel.id);
+        modelRef.current = savedModel ?? nextModel;
+      });
+    } finally {
+      inFlightRef.current -= 1;
+    }
+  };
+
+  const commitSearchField = async (patch: Record<string, unknown>) => {
+    await commitRegistryEdit({
+      kind: "model",
+      service: "search",
+      profile_id: profile.id,
+      config: patch,
     });
-  const updateSearch = (field: string, value: unknown) =>
-    mutateCatalog((next) => {
-      const target = next.services.search.profiles.find(
-        (p) => p.id === profile.id,
-      );
-      if (target) Object.assign(target, { [field]: value });
-    });
-  const chooseProvider = (id: string) => {
+  };
+
+  const chooseProvider = async (id: string) => {
     const source = sources.find((p) => p.id === id);
     if (!source) return;
     const ref = providerAdapter(source, service, connectionTargets, providers);
-    if (model) update("provider_ref", ref);
-    else updateSearch("provider_ref", ref);
+    if (model) await commitModelField("provider_ref", ref);
+    else await commitSearchField({ provider_ref: ref });
     setListed(null);
   };
   const list = (listed && listed.provider === provider?.id
       ? listed.models : provider?.source.discovery?.models || [])
       .filter(item => !item.services?.length || item.services.includes(service === "task" ? "llm" : service));
   const remove = async () => {
-    await stageRegistry({ kind: "model", service, profile_id: profile.id, model_id: model?.id, delete: true });
-    onRemoved();
+    await runImmediate("remove", async () => {
+      await commitRegistryEdit({ kind: "model", service, profile_id: profile.id, model_id: model?.id, delete: true });
+      onRemoved();
+    });
   };
 
   return (
@@ -836,8 +920,10 @@ function ModelEditor({
         <EditableRegistryName
           name={name}
           label={t(service === "search" ? "settings.serviceConfig.renameSearch" : "Rename model")}
-          onChange={(value) =>
-            model ? update("name", value) : updateSearch("display_name", value)
+          onCommit={(value) =>
+            model
+              ? commitModelField("name", value)
+              : commitSearchField({ display_name: value })
           }
         />
         <div className="mt-2 flex items-center gap-2 text-[13px] text-[var(--muted-foreground)]">
@@ -856,14 +942,18 @@ function ModelEditor({
         {service === "embedding" && model && <EmbeddingModelUsage key={JSON.stringify([profile.id, model.id])} profileId={profile.id} modelId={model.id} />}
         <div className="grid gap-x-5 gap-y-4 lg:grid-cols-2">
           <div className="space-y-2">
-            <label className="block space-y-1.5 text-[13px] font-medium">
-              <span className="block">{t("Configured provider")}</span>
-              <select
+            <div className="space-y-1.5 text-[13px] font-medium">
+              <label htmlFor={providerSelectId} className="block">
+                {t("Configured provider")}
+              </label>
+              <ImmediateSelect
+                id={providerSelectId}
                 aria-label={t("Configured provider")}
                 className={selectClass}
                 disabled={managed}
+                fallbackError={t("Save failed")}
                 value={provider?.id || ""}
-                onChange={(e) => chooseProvider(e.target.value)}
+                onCommit={chooseProvider}
               >
                 <option value="" disabled>
                   {t("Choose a provider")}
@@ -872,8 +962,8 @@ function ModelEditor({
                   <option value={provider.id}>{formatConfiguredProviderName(provider.provider, provider.name, uiLanguage)}</option>
                 )}
                 <ProviderOptions sources={visible} declared={declared} />
-              </select>
-            </label>
+              </ImmediateSelect>
+            </div>
             {service !== "search" && sources.some(source => !declared(source) && source.id !== provider?.id) && <label className="flex items-center gap-2 text-[13px]">
               <input type="checkbox" checked={custom} disabled={managed} onChange={e => setCustom(e.target.checked)} />
               {t("settings.serviceConfig.custom")}
@@ -885,7 +975,7 @@ function ModelEditor({
                 {t(
                   service === "search"
                     ? "settings.serviceConfig.unsupportedSearch"
-                    : service === "videogen" ? "settings.serviceConfig.video" : "settings.serviceConfig.providers",
+                    : "settings.serviceConfig.providers",
                 )}
               </p>
             )}
@@ -903,10 +993,9 @@ function ModelEditor({
                 value={model.model}
                 options={[...new Set([...(speechOptions?.models.map(m => m.id) ?? []), ...list.map((item) => item.id)])]}
                 disabled={managed}
-                onChange={(value) => update("model", value)}
+                onCommit={(value) => commitModelField("model", value)}
                 placeholder={t("Choose a listed model or enter a model ID")}
                 required={!managed}
-                invalid={modelIdMissing}
               />
               <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
                 {t(
@@ -917,17 +1006,24 @@ function ModelEditor({
           )}
           {service === "search" && (
             <div className="space-y-2">
-              <RegistryField
-                label={t("Maximum results")}
-                type="number"
-                value={String(profile.max_results ?? 5)}
-                onChange={(value) =>
-                  updateSearch(
-                    "max_results",
-                    Math.max(1, Math.min(10, Number(value) || 5)),
-                  )
-                }
-              />
+              <div className="space-y-1.5">
+                <label className="block text-[13px] font-medium">
+                  {t("Maximum results")}
+                </label>
+                <InlineTextConfirmField
+                  ariaLabel={t("Maximum results")}
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={String(profile.max_results ?? 5)}
+                  validate={validateMaxResults}
+                  onCommit={(value) =>
+                    commitSearchField({
+                      max_results: Number.parseInt(value.trim(), 10),
+                    })
+                  }
+                />
+              </div>
               <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
                 {t(
                   "Search APIs use an engine configuration rather than a model ID or context window.",
@@ -956,45 +1052,54 @@ function ModelEditor({
           />
           </details>
         )}
-        {service === "tts" && model && <VoiceDiscoveryField profileId={profile.id} modelId={model.id} value={model.voice || ""} update={value => update("voice", value)} disabled={managed} />}
+        {service === "tts" && model && <VoiceDiscoveryField profileId={profile.id} modelId={model.id} value={model.voice || ""} update={value => commitModelField("voice", value)} disabled={managed} />}
         {model && (service === "tts" || service === "stt") ? (
           <VoiceModelFields service={service} provider={speechProvider} model={model}
-            options={speechOptions} preset={speechPreset} update={update} disabled={managed} />
-        ) : model && <ModelParameters service={service} model={model} update={update} managed={managed} />}
-        {service === "tts" && model ? <VoicePreviewPanel profileId={profile.id} modelId={model.id} maxChars={Math.min(500, speechPreset?.max_input_chars ?? 500)} /> : (service === "search" || service === "stt" || service === "imagegen" || service === "videogen") ? <ServicePreviewPanel service={service} profile={profile} model={model} /> : <ModelTestPanel service={service} profile={profile} model={model} />}
-        {(service === "search" || service === "imagegen" || service === "videogen") && <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
+            options={speechOptions} preset={speechPreset} commitField={commitModelField} disabled={managed} />
+        ) : model && <ModelParameters service={service} model={model} commitField={commitModelField} managed={managed} />}
+        {service === "tts" && model ? <VoicePreviewPanel profileId={profile.id} modelId={model.id} maxChars={Math.min(500, speechPreset?.max_input_chars ?? 500)} /> : (service === "search" || service === "stt") ? <ServicePreviewPanel service={service} profile={profile} model={model} /> : <ModelTestPanel service={service} profile={profile} model={model} />}
+        {service === "search" && <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
           {t("settings.serviceConfig.tools")} {" "}
           <Link href="/settings/tools" className="underline underline-offset-4">{t("settings.serviceConfig.openTools")}</Link>
         </p>}
-        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-4">
-
-          <button
-            type="button"
-            disabled={applying || !savedModel || Boolean(active) || modelIdMissing}
-            onClick={() =>
-              void stageRegistry({
-                kind: "default",
-                service,
-                profile_id: profile.id,
-                model_id: model?.id,
-              })
-            }
-            className={registryButton}
-          >
-            {active && <Check size={13} />}{" "}
-            {t(active ? (service === "search" ? "settings.serviceConfig.defaultSearch" : "Default model") : "Set as default")}
-          </button>
-          <Tooltip label={assignedToTask ? t("Choose another background task model before removing this model.") : t(service === "search" ? "settings.serviceConfig.removeSearch" : "Remove model")} side="top">
+        <div className="space-y-2 border-t border-[var(--border)] pt-4">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              aria-label={t(service === "search" ? "settings.serviceConfig.removeSearch" : "Remove model")}
-              disabled={applying || managed || assignedToTask}
-              onClick={() => void remove()}
-              className={`${registryDanger} ml-auto`}
+              disabled={fieldFeedback.default?.status === "saving" || !savedModel || Boolean(active) || modelIdMissing}
+              onClick={() =>
+                void runImmediate("default", () =>
+                  commitRegistryEdit({
+                    kind: "default",
+                    service,
+                    profile_id: profile.id,
+                    model_id: model?.id,
+                  }),
+                )
+              }
+              className={registryButton}
             >
-              <Trash2 size={14} />
+              {active && <Check size={13} />}{" "}
+              {t(active ? (service === "search" ? "settings.serviceConfig.defaultSearch" : "Default model") : "Set as default")}
             </button>
-          </Tooltip>
+            <Tooltip label={assignedToTask ? t("Choose another background task model before removing this model.") : t(service === "search" ? "settings.serviceConfig.removeSearch" : "Remove model")} side="top">
+              <button
+                type="button"
+                aria-label={t(service === "search" ? "settings.serviceConfig.removeSearch" : "Remove model")}
+                disabled={fieldFeedback.remove?.status === "saving" || managed || assignedToTask}
+                onClick={() => void remove()}
+                className={`${registryDanger} ml-auto`}
+              >
+                <Trash2 size={14} />
+              </button>
+            </Tooltip>
+          </div>
+          {fieldFeedback.default && (
+            <FieldSaveStatus feedback={fieldFeedback.default} />
+          )}
+          {fieldFeedback.remove && (
+            <FieldSaveStatus feedback={fieldFeedback.remove} />
+          )}
         </div>
       </div>
     </section>
@@ -1004,16 +1109,44 @@ function ModelEditor({
 function ModelParameters({
   service,
   model,
-  update,
+  commitField,
   managed,
 }: {
   service: ServiceName;
   model: CatalogModel;
-  update: (field: keyof CatalogModel, value: unknown) => void;
+  commitField: (field: keyof CatalogModel, value: unknown) => Promise<void>;
   managed: boolean;
 }) {
   const { t } = useTranslation();
   const contextId = useId();
+  const capabilitiesId = useId();
+  const sendDimensionsId = useId();
+  const [paramFeedback, setParamFeedback] = useState<
+    Record<string, FieldSaveFeedbackState>
+  >({});
+
+  const runParam = async (key: string, field: keyof CatalogModel, value: unknown) => {
+    setParamFeedback((curr) => ({
+      ...curr,
+      [key]: { status: "saving", message: null },
+    }));
+    try {
+      await commitField(field, value);
+      setParamFeedback((curr) => ({
+        ...curr,
+        [key]: { status: "idle", message: null },
+      }));
+    } catch (err) {
+      setParamFeedback((curr) => ({
+        ...curr,
+        [key]: {
+          status: "error",
+          message: err instanceof Error ? err.message : t("Save failed"),
+        },
+      }));
+    }
+  };
+
   const language = service === "llm" || service === "task";
   const fields: [keyof CatalogModel, string][] =
     service === "embedding"
@@ -1028,20 +1161,7 @@ function ModelParameters({
           ]
         : service === "stt"
           ? [["language", "Language"]]
-          : service === "imagegen"
-            ? [
-                ["size", "Image size"],
-                ["quality", "Quality"],
-                ["style", "Style"],
-                ["response_format", "Response format"],
-              ]
-            : service === "videogen"
-              ? [
-                  ["aspect_ratio", "Aspect ratio"],
-                  ["duration", "Duration (seconds)"],
-                  ["resolution", "Resolution"],
-                ]
-              : [];
+          : [];
   return (
     <div className="space-y-4">
       {language && (
@@ -1050,10 +1170,6 @@ function ModelParameters({
               stacking into one more column of full-width inputs. */}
           <div className="grid gap-x-5 gap-y-4 lg:grid-cols-2">
             <div className="space-y-2">
-              {/* The heading *is* this field's label. It used to sit above a
-                  second one that said the same thing, which read as a repeat
-                  and — the visible part — pushed this input a whole label row
-                  below the select beside it, so the pair never lined up. */}
               <div className="space-y-1.5">
                 <div className="flex min-h-5 flex-wrap items-center justify-between gap-2">
                   <label htmlFor={contextId} className="text-[13px] font-medium">
@@ -1061,7 +1177,7 @@ function ModelParameters({
                   </label>
                   <button
                     type="button"
-                    onClick={() => update("context_window", "")}
+                    onClick={() => void runParam("context_reset", "context_window", "")}
                     disabled={
                       managed ||
                       !(model.context_window || model.context_window_tokens)
@@ -1071,7 +1187,7 @@ function ModelParameters({
                     {t("Use default")}
                   </button>
                 </div>
-                <input
+                <InlineTextConfirmField
                   id={contextId}
                   type="number"
                   className={inputClass}
@@ -1080,9 +1196,12 @@ function ModelParameters({
                     String(model.context_window_tokens || "")
                   }
                   disabled={managed}
-                  onChange={(e) => update("context_window", e.target.value)}
+                  onCommit={(val) => commitField("context_window", val)}
                   placeholder={t("Default")}
                 />
+                {paramFeedback.context_reset && (
+                  <FieldSaveStatus feedback={paramFeedback.context_reset} />
+                )}
               </div>
               <p className="text-[13px] leading-relaxed text-[var(--muted-foreground)]">
                 {t(
@@ -1094,11 +1213,12 @@ function ModelParameters({
               <p className="flex min-h-5 items-center text-[13px] font-medium">
                 {t("Reasoning effort")}
               </p>
-              <select
+              <ImmediateSelect
                 aria-label={t("Reasoning effort")}
                 className={selectClass}
+                fallbackError={t("Save failed")}
                 value={model.reasoning_effort || ""}
-                onChange={(e) => update("reasoning_effort", e.target.value)}
+                onCommit={(next) => commitField("reasoning_effort", next)}
               >
                 <option value="">{t("Default")}</option>
                 {[
@@ -1119,7 +1239,7 @@ function ModelParameters({
                     {v}
                   </option>
                 ))}
-              </select>
+              </ImmediateSelect>
             </div>
           </div>
           <details className={`p-3.5 ${subPanelClass}`}>
@@ -1128,39 +1248,46 @@ function ModelParameters({
             </summary>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               {(["tools", "vision", "json_output", "reasoning"] as const).map(
-                (key) => (
-                  <label key={key} className="space-y-1.5 text-[13px]">
-                    <span className="block">
-                      {t(
-                        {
-                          tools: "Tool calling",
-                          vision: "Vision",
-                          json_output: "JSON output",
-                          reasoning: "Reasoning",
-                        }[key],
-                      )}
-                    </span>
-                    <select
-                      className={selectClass}
-                      disabled={managed}
-                      value={
-                        model.capabilities?.[key] === undefined
-                          ? "auto"
-                          : String(model.capabilities[key])
-                      }
-                      onChange={(e) => {
-                        const capabilities = { ...model.capabilities };
-                        if (e.target.value === "auto") delete capabilities[key];
-                        else capabilities[key] = e.target.value === "true";
-                        update("capabilities", capabilities);
-                      }}
-                    >
-                      <option value="auto">{t("Auto")}</option>
-                      <option value="true">{t("Supported")}</option>
-                      <option value="false">{t("Not supported")}</option>
-                    </select>
-                  </label>
-                ),
+                (key) => {
+                  const capId = `${capabilitiesId}-${key}`;
+                  return (
+                    <div key={key} className="space-y-1.5 text-[13px]">
+                      <label htmlFor={capId} className="block">
+                        {t(
+                          {
+                            tools: "Tool calling",
+                            vision: "Vision",
+                            json_output: "JSON output",
+                            reasoning: "Reasoning",
+                          }[key],
+                        )}
+                      </label>
+                      <ImmediateSelect
+                        id={capId}
+                        className={selectClass}
+                        disabled={managed}
+                        fallbackError={t("Save failed")}
+                        value={
+                          model.capabilities?.[key] == null
+                            ? "auto"
+                            : String(model.capabilities[key])
+                        }
+                        onCommit={(value) =>
+                          commitField("capabilities", (latest: CatalogModel) => {
+                            const capabilities = { ...latest.capabilities };
+                            if (value === "auto") delete capabilities[key];
+                            else capabilities[key] = value === "true";
+                            return capabilities;
+                          })
+                        }
+                      >
+                        <option value="auto">{t("Auto")}</option>
+                        <option value="true">{t("Supported")}</option>
+                        <option value="false">{t("Not supported")}</option>
+                      </ImmediateSelect>
+                    </div>
+                  );
+                },
               )}
             </div>
           </details>
@@ -1173,34 +1300,38 @@ function ModelParameters({
               key={field}
               label={t(label)}
               value={String(model[field] ?? "")}
-              onChange={(v) => update(field, v)}
+              onCommit={(v) => commitField(field, v)}
               placeholder={t("Default")}
             />
           ))}
         </div>
       )}
       {service === "embedding" && (
-        <label className="block space-y-1.5 text-[13px] font-medium">
-          <span className="block">{t("Send dimensions in embedding requests")}</span>
-          <select
+        <div className="space-y-1.5 text-[13px] font-medium">
+          <label htmlFor={sendDimensionsId} className="block">
+            {t("Send dimensions in embedding requests")}
+          </label>
+          <ImmediateSelect
+            id={sendDimensionsId}
             className={selectClass}
+            fallbackError={t("Save failed")}
             value={
               typeof model.send_dimensions === "boolean"
                 ? String(model.send_dimensions)
                 : "auto"
             }
-            onChange={(e) =>
-              update(
+            onCommit={(next) =>
+              commitField(
                 "send_dimensions",
-                e.target.value === "auto" ? null : e.target.value === "true",
+                next === "auto" ? null : next === "true",
               )
             }
           >
             <option value="auto">{t("Auto")}</option>
             <option value="true">{t("Enabled")}</option>
             <option value="false">{t("Disabled")}</option>
-          </select>
-        </label>
+          </ImmediateSelect>
+        </div>
       )}
       {managed && (
         <p className="text-[13px] text-[var(--muted-foreground)]">

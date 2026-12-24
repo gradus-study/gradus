@@ -1,4 +1,5 @@
-/** Shared presentation helpers for the Mastery Path dashboard. */
+// Modified by the Gradus project, 2026.
+/** Shared presentation helpers for the Course dashboard. */
 
 /** The `t` from `useTranslation()`, narrowed to what these helpers need. */
 export type Translate = (key: string) => string;

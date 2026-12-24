@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -33,7 +34,7 @@ function row(
 test("readiness summary always contains all five states", () => {
   const summary = summarizeReadinessRows([
     row("catalog.llm", "catalog", "enabled_verified"),
-    row("tool.imagegen", "tools", "misconfigured"),
+    row("tool.search", "tools", "misconfigured"),
   ]);
 
   assert.deepEqual(summary, {
@@ -67,11 +68,11 @@ test("an optional capability nobody set up is not a problem", () => {
   // The whole point of the panel: a fresh install ships with no video model
   // and its tool still on, and that must not read as something to fix.
   assert.equal(
-    readinessRowSeverity(row("catalog.videogen", "catalog", "not_selected")),
+    readinessRowSeverity(row("catalog.stt", "catalog", "not_selected")),
     null,
   );
   assert.equal(
-    readinessRowSeverity(row("tool.videogen", "tools", "unavailable")),
+    readinessRowSeverity(row("tool.rag", "tools", "unavailable")),
     null,
   );
 
@@ -116,12 +117,10 @@ test("rows link to the page that owns them", () => {
   assert.equal(readinessRowHref("catalog.task"), "/settings/task-models");
   assert.equal(readinessRowHref("catalog.llm"), "/settings/llm");
   assert.equal(readinessRowHref("parser.mineru"), "/settings/knowledge");
-  assert.equal(readinessRowHref("tool.videogen"), "/settings/tools");
-  assert.equal(readinessRowHref("video.invidious"), "/settings/video-learning");
+  assert.equal(readinessRowHref("tool.rag"), "/settings/tools");
   assert.equal(
     readinessRowHref("runtime.coordination.redis"),
     "/settings/network",
   );
   assert.equal(readinessRowHref("knowledge.0"), "/knowledge-bases");
-  assert.equal(readinessRowHref("visualizer.manim_video"), null);
 });

@@ -1,15 +1,9 @@
+// Modified by the Gradus project, 2026.
 /** UI locales that have a selectable bundle. The bundles may fall back to English per key. */
 export const APP_LANGUAGES = [
   { code: "en", labelKey: "language.english" },
   { code: "zh", labelKey: "language.chinese" },
-  { code: "fr", labelKey: "language.french" },
-  { code: "de", labelKey: "language.german" },
-  { code: "uk", labelKey: "language.ukrainian" },
-  { code: "pl", labelKey: "language.polish" },
-  { code: "pt", labelKey: "language.portuguese" },
-  { code: "vi", labelKey: "language.vietnamese" },
   { code: "ja", labelKey: "language.japanese" },
-  { code: "tr", labelKey: "language.turkish" },
 ] as const;
 
 export type AppLanguage = (typeof APP_LANGUAGES)[number]["code"];
@@ -27,14 +21,7 @@ export function normalizeLanguage(value: unknown): AppLanguage {
   const code = value.trim().toLowerCase().replaceAll("_", "-");
   const base = code.split("-", 1)[0];
   if (base === "zh" || base === "cn" || code === "chinese") return "zh";
-  if (base === "fr" || code === "french") return "fr";
-  if (base === "de" || code === "german" || code === "deutsch") return "de";
-  if (base === "uk" || base === "ua" || code === "ukrainian") return "uk";
-  if (base === "pl" || code === "polish" || code === "polski") return "pl";
-  if (base === "pt" || code === "portuguese" || code === "português") return "pt";
-  if (base === "vi" || code === "vietnamese" || code === "tiếng việt") return "vi";
   if (base === "ja" || base === "jp" || code === "japanese") return "ja";
-  if (base === "tr" || code === "turkish" || code === "türkçe") return "tr";
   return "en";
 }
 
@@ -57,3 +44,46 @@ export type ResponseLanguage =
   | "ms"
   | "vi"
   | "tr";
+
+export interface LanguagePreference {
+  language: AppLanguage;
+  responseLanguage: ResponseLanguage;
+}
+
+/** The shipped language matching one BCP-47 tag, or `null` if unsupported.
+ *
+ * `zh-*` collapses to `zh`; every other tag matches by its primary language
+ * subtag against the same `APP_LANGUAGES` table the picker renders.
+ */
+export function supportedLanguageForLocale(
+  locale: string | null | undefined,
+): AppLanguage | null {
+  if (typeof locale !== "string" || !locale.trim()) return null;
+  const base = locale.trim().toLowerCase().replaceAll("_", "-").split("-")[0];
+  const code = base === "cn" ? "zh" : base;
+  return SUPPORTED_CODES.has(code) ? (code as AppLanguage) : null;
+}
+
+/** Map one browser/system locale to the UI + model-output language pair. */
+export function preferredLanguagesForLocale(
+  locale: string | null | undefined,
+): LanguagePreference | null {
+  const language = supportedLanguageForLocale(locale);
+  return language ? { language, responseLanguage: language } : null;
+}
+
+/** Resolve `navigator.languages` in preference order, defaulting to English. */
+export function preferredLanguagesFromLocales(
+  locales: readonly string[] | null | undefined,
+): LanguagePreference {
+  for (const locale of locales ?? []) {
+    const preferred = preferredLanguagesForLocale(locale);
+    if (preferred) return preferred;
+  }
+  return {
+    // No shipped locale at all (older engine, empty list, SSR, or a browser
+    // set to an unsupported language): keep the product default.
+    language: "en",
+    responseLanguage: "en",
+  };
+}

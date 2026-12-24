@@ -1,11 +1,16 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-const EDITOR = path.resolve(
+const ADVANCED = path.resolve(
   process.cwd(),
-  "components/settings/ServiceConfigEditor.tsx",
+  "features/settings/admin/ProviderAdvancedFields.tsx",
+);
+const PROVIDERS = path.resolve(
+  process.cwd(),
+  "components/settings/admin/AdminProvidersWorkspace.tsx",
 );
 const CONTEXT = path.resolve(
   process.cwd(),
@@ -15,24 +20,21 @@ const MAIN = path.resolve(
   process.cwd(),
   "components/settings/SettingsMain.tsx",
 );
-const TOOLBAR = path.resolve(
-  process.cwd(),
-  "components/settings/SettingsToolbar.tsx",
-);
 const EN = path.resolve(process.cwd(), "locales/en/app.json");
 const ZH = path.resolve(process.cwd(), "locales/zh/app.json");
 
 test("LLM-shaped profiles expose API formats supplied by provider metadata", () => {
-  const editor = readFileSync(EDITOR, "utf8");
+  const advanced = readFileSync(ADVANCED, "utf8");
+  const providers = readFileSync(PROVIDERS, "utf8");
   const context = readFileSync(CONTEXT, "utf8");
 
   assert.match(context, /api_formats\?: string\[\]/);
-  assert.match(editor, /providerOption\?\.api_formats/);
-  assert.match(editor, /updateProfileField\(service, "api_format"/);
-  assert.match(editor, /t\("API format"\)/);
-  assert.match(editor, /openai_chat: "OpenAI Chat Completions"/);
-  assert.match(editor, /openai_responses: "OpenAI Responses"/);
-  assert.match(editor, /anthropic: "Anthropic Messages"/);
+  assert.match(providers, /apiFormats=\{choice\?\.api_formats\}/);
+  assert.match(providers, /api_format: apiFormat/);
+  assert.match(advanced, /t\("Interface protocol"\)/);
+  assert.match(advanced, /openai_chat: "OpenAI Chat Completions"/);
+  assert.match(advanced, /openai_responses: "OpenAI Responses"/);
+  assert.match(advanced, /anthropic: "Anthropic Messages"/);
 });
 
 test("API format settings copy stays in sync across locales", () => {
@@ -57,19 +59,14 @@ test("API format settings copy stays in sync across locales", () => {
 });
 
 test("wire API settings remain usable on narrow viewports", () => {
-  const editor = readFileSync(EDITOR, "utf8");
+  const advanced = readFileSync(ADVANCED, "utf8");
   const main = readFileSync(MAIN, "utf8");
-  const toolbar = readFileSync(TOOLBAR, "utf8");
   const pageLayout = readFileSync(
     path.resolve(process.cwd(), "components/layout/FeaturePage.tsx"),
     "utf8",
   );
 
-  // The 1.6 settings UI uses provider cards and an inline editor instead of the old
-  // sticky profile list. Profile fields stay one-column until the `sm`
-  // breakpoint, and the shell keeps compact horizontal padding on phones.
-  assert.match(editor, /grid gap-4 sm:grid-cols-2/);
+  assert.match(advanced, /max-w-full/);
   assert.match(main, /<PageContainer/);
-  assert.match(pageLayout, /min-w-0[^\"]*px-6 md:px-9/);
-  assert.match(toolbar, /flex flex-wrap/);
+  assert.match(pageLayout, /min-w-0[^"]*px-6 md:px-9/);
 });

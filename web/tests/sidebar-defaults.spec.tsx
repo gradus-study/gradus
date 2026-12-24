@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { beforeEach, expect, it } from "vitest";
 import {
   readNavLayout,
@@ -21,7 +22,6 @@ it("new profiles see five primary entries and two folded features", () => {
   );
   expect(resolved.visible).toEqual([
     "/chat",
-    "/partners",
     "/learning",
     "/space",
     "/calendar",

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Naming a tool call that came from an external provider.
  *
@@ -12,7 +13,7 @@
  * guessing wrong renames the tool in front of the reader.
  */
 
-/** Which external provider a tool belongs to. `source` is `"mcp"` or `"cli"`. */
+/** Which external provider a tool belongs to. This build supports `"mcp"`. */
 export type ToolProvider = { source: string; id: string };
 
 /**
@@ -26,18 +27,6 @@ export function mcpToolLabel(toolName: string, serverId: string): string {
   if (!serverId) return toolName;
   const prefix = `mcp_${serverId}_`;
   return toolName.startsWith(prefix) ? toolName.slice(prefix.length) : toolName;
-}
-
-/**
- * A CLI app invocation's arguments, as one display line.
- *
- * They arrive as an array precisely because no shell parses them, so this joins
- * for reading only — nothing downstream splits it again. An argument containing
- * a space is therefore shown as-is: this is a label, not a command to copy.
- */
-export function cliArgvLabel(args: unknown): string {
-  if (Array.isArray(args)) return args.map((item) => String(item)).join(" ");
-  return typeof args === "string" ? args.trim() : "";
 }
 
 /**
@@ -60,7 +49,7 @@ export function formatProgressLabel(message: string, max = 64): string {
 }
 
 /** Which glyph family a provider row uses. Resolved to a component by the view. */
-export type ProviderGlyph = "link" | "command";
+export type ProviderGlyph = "link";
 
 /** How one activity row reads: leading glyph, action verb, trailing detail. */
 export type ProviderRow = {
@@ -74,20 +63,18 @@ export type ProviderRow = {
 };
 
 /**
- * How to label a tool call that came from an MCP server or a CLI app, or `null`
- * when it is neither.
+ * How to label a tool call from an MCP server, or `null` for other providers.
  *
  * Returned as data — a glyph *name*, not a component — so the whole decision is
  * testable without rendering, while the hand-drawn marks stay in the view.
  *
- * Both cases put the thing the reader recognises in the verb (the service, the
- * app) and the specific action in the trailing detail. Without this the row
- * falls through to title-casing a generated name: `mcp_wolfram_WolframAlpha`
+ * Put the service in the verb and the specific action in the trailing detail.
+ * Without this the row falls through to title-casing a generated name: `mcp_wolfram_WolframAlpha`
  * becomes "Mcp Wolfram Wolframalpha", which names neither.
  */
 export function describeProviderTool(
   toolName: string,
-  args: Record<string, unknown> | undefined,
+  _args: Record<string, unknown> | undefined,
   provider: ToolProvider | null | undefined,
   t: (key: string, opts?: Record<string, unknown>) => string,
 ): ProviderRow | null {
@@ -97,17 +84,6 @@ export function describeProviderTool(
       glyph: "link",
       verb: t("Using {{service}}", { service: provider.id || toolName }),
       chip: mcpToolLabel(toolName, provider.id) || null,
-      mono: true,
-    };
-  }
-  if (provider.source === "cli") {
-    return {
-      glyph: "command",
-      verb: t("Running {{app}}", { app: provider.id || toolName }),
-      // The arguments *are* the command. They arrive as an array precisely
-      // because no shell parses them, so this is a label and nothing splits it
-      // again.
-      chip: clipLabel(cliArgvLabel(args?.args), 48) || null,
       mono: true,
     };
   }

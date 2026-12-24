@@ -1,110 +1,85 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
-import {
-  AlertCircle,
-  ArrowLeft,
-  ArrowRight,
-  Check,
-  Loader2,
-  Sparkles,
-  X,
-} from "lucide-react";
+import { AlertCircle, Loader2, Sparkles, X } from "lucide-react";
 
 import { useModalDialog } from "@/hooks/useModalDialog";
+import { type MasteryTopic } from "@/lib/learning-api";
+import { type Course } from "@/lib/course-api";
+import Tooltip from "@/shared/ui/Tooltip";
+import { DisciplineFields } from "@/components/chat/home/CourseCreateForm";
 import {
-  hydrateTopicSource,
-  toggleSourceSelection,
-  useTopicSourceLibrary,
-} from "@/hooks/useTopicSourceLibrary";
-import {
-  createMasteryTopic,
-  type CreateTopicInput,
-  type MasteryTopic,
-  type TopicSourceInput,
-} from "@/lib/learning-api";
+  COURSE_NAME_LIMIT,
+  useCourseCreation,
+} from "./useCourseCreation";
 
-import type { Translate } from "./format";
-import { GoalStep, SourcesStep } from "./TopicWizardSteps";
+export { provisionalCourseName } from "./useCourseCreation";
 
 /**
- * Creating a mastery goal: state the goal, choose the materials, done.
+ * Creating a course: name it (or not), pick its discipline, say what you want
+ * to learn, and start planning.
  *
- * The outline used to be the third step here — generated up front and edited
- * in a form before the learner had said a word to the tutor. That put the most
- * consequential decision of the whole course behind a static editor, at the
- * one moment the learner knows least about what the material actually holds.
- * Now creation stops at the materials, and the goal's first session designs
- * the outline in conversation, where "make this one harder" and "I already
- * know that chapter" are things you can simply say.
+ * There is no materials step and no outline editor here any more. The planning
+ * conversation that opens next recommends the textbooks and libraries and
+ * drafts the learning path; the learner adjusts both on the draft card or by
+ * talking, and confirms there. The outline form editor removed earlier
+ * (see the previous header of this file) comes back on that draft card, not
+ * in this dialog.
  *
- * So this dialog no longer names the goal either: a name is derived from the
- * goal server-side and stays renameable. Two boxes, not four.
+ * "Track as a course" is the switch the merged folder/course dialog will carry.
+ * Plain folders do not exist yet, so without an `onCreateFolder`
+ * handler the switch stays on.
  */
 export function CreateTopicWizard({
   onClose,
   onCreated,
+  onOpenCourse,
+  onCreateFolder,
   returnFocusRef,
 }: {
   onClose: () => void;
   onCreated: (topic: MasteryTopic) => void;
+  /** The chosen name is already a course: open it instead. */
+  onOpenCourse: (course: Course) => void;
+  /** Creates a plain folder when the switch is off; absent = courses only. */
+  onCreateFolder?: (name: string) => void;
   returnFocusRef: RefObject<HTMLElement | null>;
 }) {
   const { t } = useTranslation();
-  const [step, setStep] = useState(1);
-  const [goal, setGoal] = useState("");
-  const [emoji, setEmoji] = useState("🧭");
+  const [asCourse, setAsCourse] = useState(true);
   const {
-    library,
-    loading: libraryLoading,
-    candidates,
-    childLists,
-    loadChildren,
-  } = useTopicSourceLibrary(t as Translate);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+    name,
+    setName,
+    discipline,
+    setDiscipline,
+    disciplineSub,
+    setDisciplineSub,
+    goal,
+    setGoal,
+    busy,
+    error,
+    existingCourse,
+    ready: courseReady,
+    submit,
+  } = useCourseCreation({ onCreated });
   const dialogRef = useModalDialog(onClose, busy, returnFocusRef);
-
-  const toggleSource = (key: string) => {
-    setSelected((previous) => toggleSourceSelection(previous, key, candidates));
-  };
+  const folderAvailable = Boolean(onCreateFolder);
+  const ready = asCourse
+    ? courseReady
+    : Boolean(name.trim() && folderAvailable);
 
   const create = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      const chosen = candidates.filter((candidate) =>
-        selected.has(candidate.key),
-      );
-      const hydrated = await Promise.all(chosen.map(hydrateTopicSource));
-      const sources: TopicSourceInput[] = [
-        {
-          kind: "goal",
-          label: t("Learning goal"),
-          excerpt: goal.trim(),
-        },
-        ...hydrated,
-      ];
-      const payload: CreateTopicInput = {
-        goal: goal.trim(),
-        emoji,
-        sources,
-        // No outline yet: the first session designs it with the tutor.
-        modules: [],
-      };
-      onCreated(await createMasteryTopic(payload));
-    } catch (reason) {
-      setError(
-        reason instanceof Error
-          ? reason.message
-          : t("Creation failed. Please retry."),
-      );
-    } finally {
-      setBusy(false);
+    if (!asCourse) {
+      if (onCreateFolder && name.trim()) onCreateFolder(name.trim());
+      return;
     }
+    await submit();
   };
+
+  const fieldClass =
+    "mt-1 w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 text-[13px] outline-hidden focus:border-[var(--ring)]";
 
   return (
     <div
@@ -119,21 +94,15 @@ export function CreateTopicWizard({
         aria-modal="true"
         aria-labelledby="create-topic-title"
         tabIndex={-1}
-        className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-[26px] border border-[var(--border)] bg-[var(--card)] shadow-2xl outline-none sm:max-h-[88dvh] sm:rounded-xl"
+        className="flex max-h-[94dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[26px] border border-[var(--border)] bg-[var(--card)] shadow-2xl outline-hidden sm:max-h-[88dvh] sm:rounded-xl"
       >
-        <header className="flex items-start justify-between border-b border-[var(--border)] px-5 py-4 sm:px-7 sm:py-5">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-medium text-[var(--primary)]">
-              <Sparkles className="h-3.5 w-3.5" />
-              {t("New mastery goal")}
-            </div>
-            <h2
-              id="create-topic-title"
-              className="mt-1 text-xl font-semibold tracking-tight text-[var(--foreground)]"
-            >
-              {step === 1 ? t("What do you want to master?") : t("Choose materials")}
-            </h2>
-          </div>
+        <header className="flex items-start justify-between border-b border-[var(--border)] px-5 py-4 sm:px-6">
+          <h2
+            id="create-topic-title"
+            className="text-lg font-semibold tracking-tight text-[var(--foreground)]"
+          >
+            {asCourse ? t("New course") : t("New folder")}
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -145,103 +114,130 @@ export function CreateTopicWizard({
           </button>
         </header>
 
-        <div className="border-b border-[var(--border)] px-5 py-3 sm:px-7">
-          <ol
-            className="grid grid-cols-2 gap-2"
-            aria-label={t("Creation steps")}
-          >
-            {[t("Goal"), t("Materials")].map((label, index) => {
-              const number = index + 1;
-              const active = number === step;
-              const done = number < step;
-              return (
-                <li key={label} className="flex items-center gap-2">
-                  <span
-                    className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-semibold ${
-                      active || done
-                        ? "bg-[var(--primary)] text-[var(--primary-foreground)]"
-                        : "bg-[var(--muted)] text-[var(--muted-foreground)]"
-                    }`}
-                  >
-                    {done ? <Check className="h-3 w-3" /> : number}
-                  </span>
-                  <span
-                    className={`hidden text-xs sm:inline ${
-                      active
-                        ? "font-medium text-[var(--foreground)]"
-                        : "text-[var(--muted-foreground)]"
-                    }`}
-                  >
-                    {label}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        </div>
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-5 sm:px-6">
+          <label className="block">
+            <span className="text-[11px] text-[var(--muted-foreground)]">
+              {asCourse ? t("Course name (optional)") : t("Name")}
+            </span>
+            <input
+              value={name}
+              maxLength={COURSE_NAME_LIMIT}
+              onChange={(event) => setName(event.target.value)}
+              placeholder={t("e.g. Linear algebra")}
+              className={`${fieldClass} h-9`}
+              data-modal-initial-focus
+            />
+          </label>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-7">
-          {step === 1 && (
-            <GoalStep
-              goal={goal}
-              emoji={emoji}
-              onGoal={setGoal}
-              onEmoji={setEmoji}
-            />
-          )}
-          {step === 2 && (
-            <SourcesStep
-              library={library}
-              loading={libraryLoading}
-              selected={selected}
-              onToggle={toggleSource}
-              childLists={childLists}
-              onExpand={loadChildren}
-            />
-          )}
+          <div className="flex items-start justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-[13px] font-medium text-[var(--foreground)]">
+                {t("Track as a course")}
+              </p>
+              <p className="mt-0.5 text-[11.5px] leading-5 text-[var(--muted-foreground)]">
+                {t("A course gets a learning path, tracks mastery and schedules review.")}
+              </p>
+            </div>
+            <Tooltip
+              label={t("Plain folders are not available yet.")}
+              suppressed={folderAvailable}
+            >
+              <button
+                type="button"
+                role="switch"
+                aria-checked={asCourse}
+                aria-label={t("Track as a course")}
+                disabled={busy || (!folderAvailable && asCourse)}
+                onClick={() => setAsCourse((value) => !value)}
+                className={`relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition disabled:cursor-not-allowed ${
+                  asCourse ? "bg-[var(--primary)]" : "bg-[var(--muted)]"
+                }`}
+              >
+                <span
+                  className={`absolute top-0.5 h-4 w-4 rounded-full bg-[var(--background)] shadow transition ${
+                    asCourse ? "left-[18px]" : "left-0.5"
+                  }`}
+                />
+              </button>
+            </Tooltip>
+          </div>
+
+          {asCourse ? (
+            <>
+              <div className="flex flex-col gap-3 sm:flex-row">
+                <DisciplineFields
+                  discipline={discipline}
+                  disciplineSub={disciplineSub}
+                  disabled={busy}
+                  creationOnly
+                  onDiscipline={(value) => {
+                    setDiscipline(value);
+                    setDisciplineSub("");
+                  }}
+                  onDisciplineSub={setDisciplineSub}
+                />
+              </div>
+              <label className="block">
+                <span className="text-[11px] text-[var(--muted-foreground)]">
+                  {t("Learning goal")}
+                </span>
+                <textarea
+                  value={goal}
+                  rows={3}
+                  maxLength={2000}
+                  onChange={(event) => setGoal(event.target.value)}
+                  placeholder={t(
+                    "e.g. The final exam, with a focus on time-domain analysis and stability",
+                  )}
+                  className={`${fieldClass} resize-none py-2 leading-5`}
+                />
+              </label>
+            </>
+          ) : null}
+
           {error && (
-            <div className="mt-5 flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/[0.06] p-3 text-xs leading-5 text-red-700 dark:text-red-300">
+            <div className="flex items-start gap-2 rounded-xl border border-red-500/20 bg-red-500/[0.06] p-3 text-xs leading-5 text-red-700 dark:text-red-300">
               <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              {error}
+              <span className="min-w-0 flex-1">{error}</span>
+              {existingCourse ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenCourse(existingCourse)}
+                  className="shrink-0 font-medium underline"
+                >
+                  {t("Open “{{name}}”", { name: existingCourse.canonical_name })}
+                </button>
+              ) : null}
             </div>
           )}
         </div>
 
-        <footer className="flex items-center justify-between border-t border-[var(--border)] px-5 py-4 sm:px-7">
+        <footer className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-4 sm:px-6">
           <button
             type="button"
-            onClick={() => setStep(1)}
-            disabled={step === 1 || busy}
-            className="inline-flex h-10 items-center gap-2 rounded-xl px-3 text-sm text-[var(--muted-foreground)] hover:bg-[var(--accent)] disabled:invisible"
+            onClick={onClose}
+            disabled={busy}
+            className="inline-flex h-10 items-center rounded-xl px-3 text-sm text-[var(--muted-foreground)] hover:bg-[var(--accent)] disabled:opacity-40"
           >
-            <ArrowLeft className="h-4 w-4" />
-            {t("Back")}
+            {t("Cancel")}
           </button>
-          {step === 1 ? (
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              disabled={!goal.trim()}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-medium text-[var(--primary-foreground)] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {t("Choose sources")}
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void create()}
-              disabled={busy}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-medium text-[var(--primary-foreground)] disabled:opacity-50"
-            >
-              {busy ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4" />
-              )}
-              {busy ? t("Creating…") : t("Design the outline with the tutor")}
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => void create()}
+            disabled={busy || !ready}
+            className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--primary)] px-4 text-sm font-medium text-[var(--primary-foreground)] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {busy ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : asCourse ? (
+              <Sparkles className="h-4 w-4" />
+            ) : null}
+            {busy
+              ? t("Creating…")
+              : asCourse
+                ? t("Start planning the course")
+                : t("Create")}
+          </button>
         </footer>
       </div>
     </div>

@@ -1,6 +1,142 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+/* Modified by the Gradus project, 2026. */
+@import "tailwindcss" source(none);
+@config "../tailwind.config.js";
+
+@theme {
+  --default-ring-width: 3px;
+  --default-ring-color: rgb(59 130 246 / 0.5);
+  --default-mono-font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+@custom-variant hover (&:hover);
+
+@layer base {
+  *,
+  ::before,
+  ::after,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: #e5e7eb;
+    --tw-rotate: 0deg;
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: #9ca3af;
+    opacity: 1;
+  }
+
+  button,
+  [role="button"] {
+    cursor: pointer;
+  }
+
+  :disabled {
+    cursor: default;
+  }
+
+  dialog {
+    margin: auto;
+    padding: 0;
+  }
+
+  button,
+  select {
+    text-transform: none;
+  }
+
+  [type="search"] {
+    -webkit-appearance: textfield;
+    outline-offset: -2px;
+  }
+
+  [hidden]:where(:not([hidden="until-found"])) {
+    display: none;
+  }
+
+  /* Tailwind 3 left these to the browser. Tailwind 4's preflight zeroes padding
+     on every element and clears the fill and radius of form fields, which
+     shifts table columns and shows fields without a bg-* class as see-through. */
+  option,
+  mfrac,
+  mtd {
+    padding: revert;
+  }
+
+  /* Not revert: the 1px comes from the table's cellpadding presentational hint,
+     which revert discards along with the author styles. */
+  td,
+  th {
+    padding: 1px;
+  }
+
+  input,
+  select,
+  textarea {
+    background-color: revert;
+    border-radius: revert;
+  }
+
+  input:where([type="button"], [type="reset"], [type="submit"]) {
+    background-color: transparent;
+  }
+
+  optgroup {
+    font-weight: inherit;
+  }
+
+  /* Tailwind 4 trims date and time fields, which makes them 2px shorter. */
+  ::-webkit-date-and-time-value,
+  ::-webkit-datetime-edit,
+  ::-webkit-datetime-edit-fields-wrapper,
+  ::-webkit-datetime-edit-year-field,
+  ::-webkit-datetime-edit-month-field,
+  ::-webkit-datetime-edit-day-field,
+  ::-webkit-datetime-edit-hour-field,
+  ::-webkit-datetime-edit-minute-field,
+  ::-webkit-datetime-edit-second-field,
+  ::-webkit-datetime-edit-millisecond-field,
+  ::-webkit-datetime-edit-meridiem-field {
+    display: revert;
+    min-height: revert;
+    padding: revert;
+    text-align: revert;
+  }
+
+  ::-webkit-calendar-picker-indicator {
+    line-height: revert;
+  }
+
+  ::file-selector-button {
+    margin: revert;
+    padding: revert;
+    border: revert;
+    border-radius: revert;
+    background-color: revert;
+    color: revert;
+  }
+}
+
+/* Skip to main content: the shell's first focusable element, visually hidden
+   until it takes focus (WCAG 2.4.1, 2.4.7). One link for every layout. */
+.dt-skip-link {
+  position: fixed;
+  z-index: 100;
+  top: 8px;
+  left: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md, 6px);
+  background: var(--background);
+  color: var(--foreground);
+  font-size: 13px;
+  box-shadow: var(--shadow-md, 0 4px 12px rgb(0 0 0 / 0.12));
+  transform: translateY(-200%);
+}
+.dt-skip-link:focus-visible {
+  transform: none;
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 
 /* Feature-page standards. Queries measure usable content after the sidebar
    and gutters, so the same cards behave consistently in both route groups. */
@@ -77,170 +213,8 @@
 }
 
 @layer base {
-  /* ────────────────────────────────────────────────────────────────────────
-     Theme palettes — four families:
-       • Default (.theme-snow) → pure-white neutral greys, blue accent
-       • Cream (:root) and Dark (.dark) → warm family, terracotta accent
-       • Glass (.theme-glass) → translucent purple on near-black
-     Tokens that every theme must publish:
-       --background, --foreground, --card / --popover (+ their -foreground),
-       --primary (+ -foreground), --secondary, --muted (+ -foreground),
-       --accent (+ -foreground), --destructive (+ -foreground),
-       --border, --input, --ring,
-       --overlay   → scrim color for modal backdrops / picker shells
-                     (replaces hardcoded bg-black/40 in components)
-   ──────────────────────────────────────────────────────────────────────── */
-
-  /* Cream — near-white warm canvas. Reads as off-white at first glance;
-     the warm tint only surfaces on filled blocks (selected nav, panels)
-     and against the terracotta primary. Inspired by Claude's chrome:
-     keep bg essentially white, save the visible warmth for accents. */
-  :root {
-    color-scheme: light;
-    --background: #fdfcf9;
-    --foreground: #1c1816;
-    --card: #ffffff;
-    --card-foreground: #1c1816;
-    --popover: #ffffff;
-    --popover-foreground: #1c1816;
-    --primary: #b0501e;
-    --primary-foreground: #ffffff;
-    --secondary: #f5f2ea;
-    --secondary-foreground: #1c1816;
-    --muted: #f1ede2;
-    --muted-foreground: #6d645a;
-    --accent: #ece7d8;
-    --accent-foreground: #1c1816;
-    --destructive: #c53a2c;
-    --destructive-foreground: #ffffff;
-    --border: #e6decc;
-    --input: #e6decc;
-    --ring: #b0501e;
-    --overlay: rgba(28, 24, 22, 0.42);
-    --success: #237a4b;
-    --success-foreground: #14532d;
-    --success-surface: #ecf8f0;
-    --warning: #a15c00;
-    --warning-foreground: #713f12;
-    --warning-surface: #fff7df;
-    --info: #2563eb;
-    --info-foreground: #1e3a8a;
-    --info-surface: #eff6ff;
-    --surface-raised: #ffffff;
-    --shadow-raised: 0 16px 40px rgba(69, 49, 31, 0.12);
-  }
-
-  /* Dark — warm near-black, same terracotta family as Cream. */
-  .dark {
-    color-scheme: dark;
-    --background: #1a1918;
-    --foreground: #e8e4de;
-    --card: #242220;
-    --card-foreground: #e8e4de;
-    --popover: #242220;
-    --popover-foreground: #e8e4de;
-    --primary: #d4734b;
-    --primary-foreground: #1a1918;
-    --secondary: #2a2725;
-    --secondary-foreground: #e8e4de;
-    --muted: #2a2725;
-    --muted-foreground: #9b9590;
-    --accent: #302d2a;
-    --accent-foreground: #e8e4de;
-    --destructive: #d44a3c;
-    --destructive-foreground: #ffffff;
-    --border: #3a3634;
-    --input: #3a3634;
-    --ring: #d4734b;
-    --overlay: rgba(0, 0, 0, 0.6);
-    --success: #5fd08a;
-    --success-foreground: #bbf7d0;
-    --success-surface: #173424;
-    --warning: #f2b84b;
-    --warning-foreground: #fde68a;
-    --warning-surface: #3a2c16;
-    --info: #7ba7ff;
-    --info-foreground: #bfdbfe;
-    --info-surface: #172641;
-    --surface-raised: #2a2826;
-    --shadow-raised: 0 16px 44px rgba(0, 0, 0, 0.32);
-  }
-
-  /* Default — pure-white neutral canvas (theme id "snow" kept for stored
-     preferences). No tint anywhere: flat #fff bg, plain grey surfaces and
-     borders. The only chroma is the blue primary on interactive accents,
-     in the spirit of Codex/ChatGPT chrome. */
-  .theme-snow {
-    color-scheme: light;
-    --background: #ffffff;
-    --foreground: #0d0d0d;
-    --card: #ffffff;
-    --card-foreground: #0d0d0d;
-    --popover: #ffffff;
-    --popover-foreground: #0d0d0d;
-    --primary: #2563eb;
-    --primary-foreground: #ffffff;
-    --secondary: #f7f7f7;
-    --secondary-foreground: #0d0d0d;
-    --muted: #f2f2f2;
-    --muted-foreground: #6e6e6e;
-    --accent: #ececec;
-    --accent-foreground: #0d0d0d;
-    --destructive: #d92d20;
-    --destructive-foreground: #ffffff;
-    --border: #e5e5e5;
-    --input: #e5e5e5;
-    --ring: #2563eb;
-    --overlay: rgba(0, 0, 0, 0.4);
-    --success: #16794b;
-    --success-foreground: #14532d;
-    --success-surface: #ecfdf3;
-    --warning: #a15c00;
-    --warning-foreground: #713f12;
-    --warning-surface: #fffaeb;
-    --info: #2563eb;
-    --info-foreground: #1e3a8a;
-    --info-surface: #eff6ff;
-    --surface-raised: #ffffff;
-    --shadow-raised: 0 16px 40px rgba(13, 13, 13, 0.12);
-  }
-
-  /* Glass — translucent purple panels on near-black. Slightly brighter
-     primary so the accent reads against the radial gradient. */
-  .theme-glass {
-    color-scheme: dark;
-    --background: #0e0d1a;
-    --foreground: #ffffff;
-    --card: rgba(255, 255, 255, 0.06);
-    --card-foreground: #ffffff;
-    --popover: rgba(24, 22, 36, 0.92);
-    --popover-foreground: #ffffff;
-    --primary: #a855f7;
-    --primary-foreground: #ffffff;
-    --secondary: rgba(255, 255, 255, 0.04);
-    --secondary-foreground: #eeeeee;
-    --muted: rgba(255, 255, 255, 0.06);
-    --muted-foreground: #b5b5c7;
-    --accent: rgba(255, 255, 255, 0.12);
-    --accent-foreground: #ffffff;
-    --destructive: #f07178;
-    --destructive-foreground: #ffffff;
-    --border: rgba(255, 255, 255, 0.12);
-    --input: rgba(255, 255, 255, 0.06);
-    --ring: #a855f7;
-    --overlay: rgba(0, 0, 0, 0.55);
-    --success: #68dfa0;
-    --success-foreground: #bbf7d0;
-    --success-surface: rgba(34, 197, 94, 0.14);
-    --warning: #f7c65a;
-    --warning-foreground: #fde68a;
-    --warning-surface: rgba(245, 158, 11, 0.16);
-    --info: #9ab7ff;
-    --info-foreground: #dbeafe;
-    --info-surface: rgba(59, 130, 246, 0.16);
-    --surface-raised: rgba(35, 32, 51, 0.96);
-    --shadow-raised: 0 18px 48px rgba(0, 0, 0, 0.42);
-  }
+  /* Theme palettes (Cream :root, .dark, .theme-snow, .theme-glass) and the
+     scale tokens live in app/themes/tokens.css, imported by app/layout.tsx. */
 
   .theme-glass body {
     background: radial-gradient(circle at 50% 50%, #1a1a2e 0%, #0d0d1a 100%);
@@ -248,8 +222,9 @@
   }
 
   .theme-glass .surface-card {
+    /* No -webkit- twin: the build adds it, and given both it keeps only the twin,
+       which Firefox ignores. */
     backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
     border: 1px solid rgba(255, 255, 255, 0.1);
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
   }
@@ -257,7 +232,6 @@
   @media (min-width: 768px) {
     .theme-glass .surface-card {
       backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
     }
   }
 
@@ -273,7 +247,7 @@
     transform: translateY(-1px);
   }
 
-  /* Collection folder tints (Immersive Reading). These are user-picked
+  /* Collection folder tints (Reading). These are user-picked
      category colours rather than theme accents, so they sit outside the
      palettes: one set for light canvases, a softer one for dark ones. */
   :root {
@@ -439,8 +413,10 @@
 }
 
 /* ─── Prose: base ─── */
+/* No font-family here: chat replies inherit the sans UI font, and the reader's
+   text view passes its own serif/sans choice down to rendered book markdown. */
 .prose {
-  @apply font-serif text-[16px];
+  @apply text-[16px];
 }
 
 .prose pre {
@@ -463,6 +439,23 @@
   @apply px-1.5 py-0.5 rounded text-sm font-mono;
   background: var(--muted);
   color: var(--foreground);
+}
+
+/* A student's bubble keeps the rhythm of the plain-text bubble it
+   replaced. A blank line in the source is one empty line between blocks, and
+   headings stay at body size and line height. */
+.chat-user-markdown .md-renderer > * {
+  margin-block: 0;
+}
+
+.chat-user-markdown .md-renderer > * + * {
+  margin-top: 1lh;
+}
+
+.chat-user-markdown .md-renderer :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: inherit;
 }
 
 .md-renderer .md-code-block {
@@ -507,14 +500,8 @@
 }
 
 /* ─── Headings ─── */
-.prose h1,
-.prose h2,
-.prose h3,
-.prose h4,
-.prose h5,
-.prose h6 {
-  @apply font-sans;
-}
+/* Headings inherit the font like body text: sans in the UI, and the reader's
+   serif/sans choice for book markdown, matching plain-text book headings. */
 
 .prose h1 {
   @apply text-2xl font-bold tracking-tight mt-8 mb-4;
@@ -611,7 +598,7 @@
 /* ─── Links ─── */
 .prose a {
   @apply underline underline-offset-2;
-  color: var(--primary);
+  color: var(--link, var(--primary));
 }
 
 /* ─── Lists ─── */
@@ -649,7 +636,8 @@
 
 /* ─── Blockquote ─── */
 .prose blockquote {
-  @apply border-l-[3px] pl-4 italic my-4;
+  /* Set apart by the rule and colour only: no italic, Chinese has none (clreq). */
+  @apply border-l-[3px] pl-4 my-4;
   border-color: var(--muted-foreground);
   color: var(--muted-foreground);
 }
@@ -765,16 +753,6 @@
   to {
     opacity: 1;
     transform: translateY(0);
-  }
-}
-
-/* Keep transform free for Reading toolbar hover and press motion. */
-@keyframes dt-reading-button-enter {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
   }
 }
 
@@ -938,10 +916,47 @@
   animation: turn-flash 1.3s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
 }
 
+/* ─── Long transcripts: row containment ───
+   Once a conversation is a study session rather than a few turns, offscreen
+   rows no longer need layout or paint. `auto` keeps each row's real measured
+   height after its first render; the estimate covers rows not seen yet. The
+   live end deliberately omits this class (ChatMessageList marks it "live"):
+   the auto-scroll pin and the streaming delta both read that row. */
+.dt-chat-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 180px;
+}
+
+/* A citation marker with no destination still has somewhere to go: its own
+   entry in the reference list. `CitationAnchor` scrolls there and flashes the
+   entry so the eye can find it after the jump. */
+@keyframes citation-entry-emphasis {
+  0%,
+  25% {
+    background: color-mix(in srgb, var(--primary) 16%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
+  }
+  100% {
+    background: transparent;
+    box-shadow: 0 0 0 1px transparent;
+  }
+}
+
+.citation-entry-emphasis {
+  border-radius: 6px;
+  animation: citation-entry-emphasis 1.6s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .turn-flash {
     animation-duration: 0.01ms;
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 30%, transparent);
+  }
+  /* No pulse, but the entry still has to stand out while it is marked. */
+  .citation-entry-emphasis {
+    animation: none;
+    background: color-mix(in srgb, var(--primary) 16%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
   }
 }
 
@@ -1089,7 +1104,6 @@ body[data-picker-open] .dt-breathing-text {
     );
   }
 }
-
 /* ----- Session viewer panel ----------------------------------------------
    A full-screen sheet on phones; from md up an inset, rounded sheet that
    floats a hair off the window edge. Closed, it parks just past the right
@@ -1255,7 +1269,7 @@ a[href^="#dt-locator-"] {
   border-radius: 5px;
   background: color-mix(in srgb, var(--primary) 12%, transparent);
   padding: 0 4px;
-  font-family: var(--font-geist-mono, ui-monospace), monospace;
+  font-family: var(--font-mono);
   font-size: 0.78em;
   font-weight: 500;
   line-height: 1.5;
@@ -1268,23 +1282,6 @@ a[href^="#dt-locator-"] {
 }
 a[href^="#dt-locator-"]:hover {
   background: color-mix(in srgb, var(--primary) 22%, transparent);
-}
-
-/* Slimmer scrollbars inside the reader so the document, not the chrome,
-   holds the eye.
-
-   Deliberately NO `scroll-behavior: smooth` here. It would turn every
-   `scrollTop` assignment into an animation, and programmatic smooth scrolling
-   is silently a no-op in some embedded browsers — which would make citation
-   jumps do nothing at all. A jump should also be instant on its merits: easing
-   through 400 pages to reach a citation is slow and disorienting. The motion in
-   this feature belongs to the pane sliding in and to the highlight pulse. */
-.reading-v2[data-reading-workspace][data-learning="true"] {
-  position: fixed;
-  inset: 0;
-  z-index: 60;
-  width: 100%;
-  height: 100dvh;
 }
 
 .dt-reader-scroll {
@@ -1306,47 +1303,6 @@ a[href^="#dt-locator-"]:hover {
 }
 .dt-reader-scroll::-webkit-scrollbar-track {
   background: transparent;
-}
-
-/* Recogito Text Annotator's required overlay styles, scoped to the Reader.
-   The package's global stylesheet also changes html/body overscroll and every
-   selection in the app, so importing it would leak reader behaviour into chat.
-   Source: @recogito/text-annotator 4.2.5 (BSD-3-Clause). */
-.dt-reader-scroll .r6o-annotatable {
-  position: relative;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.dt-reader-scroll .r6o-annotatable.no-focus-outline {
-  outline: none;
-}
-
-.dt-reader-scroll .r6o-annotatable .r6o-span-highlight-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-  pointer-events: none;
-  user-select: none;
-  mix-blend-mode: multiply;
-}
-
-.dt-reader-scroll .r6o-annotatable .r6o-span-highlight-layer.hidden {
-  display: none;
-}
-
-.dt-reader-scroll .r6o-annotatable .r6o-span-highlight-layer .r6o-annotation {
-  position: absolute;
-  display: block;
-  box-sizing: content-box;
-  border-style: solid;
-  border-width: 0;
-}
-
-.dt-reader-scroll .r6o-annotatable .hovered * {
-  cursor: pointer;
 }
 
 /* ─── Reduced motion ──────────────────────────────────────────────────────
@@ -1547,4 +1503,246 @@ a[href^="#dt-locator-"]:hover {
 .learning-text .learning-text-excluded {
   font-size: 16px;
   line-height: 1.5;
+}
+
+/* GB/T 7713.1 captions: figure caption below the image, table caption above the table.
+   Source line is one size smaller. Colours come from tokens, so dark mode follows. */
+.md-renderer figure.md-figure,
+.md-renderer figure.md-table-figure {
+  margin: 1rem 0;
+  text-align: center;
+}
+.md-renderer figure.md-figure .md-figure-image {
+  margin: 0;
+}
+.md-renderer figure.md-figure img {
+  margin-inline: auto;
+  max-width: 100%;
+  height: auto;
+}
+.md-renderer figure .md-figcaption {
+  text-align: center;
+  font-size: 0.9em;
+  line-height: 1.5;
+}
+.md-renderer figure.md-figure .md-figcaption {
+  margin-top: 0.5rem;
+}
+.md-renderer figure.md-table-figure .md-figcaption {
+  margin-bottom: 0.5rem;
+}
+.md-renderer figure .md-figure-title {
+  display: block;
+  font-weight: 500;
+  color: var(--foreground);
+}
+.md-renderer figure .md-figure-source {
+  display: block;
+  font-size: 0.85em;
+  color: var(--muted-foreground);
+}
+/* The scroll wrapper of a captioned table shrinks to the table and centres; wide tables still scroll. */
+.md-renderer figure.md-table-figure > div {
+  width: fit-content;
+  max-width: 100%;
+  margin-inline: auto;
+  text-align: start;
+}
+
+/* Explicit presentation tables keep only the top, header and bottom rules. */
+.presentation-renderer .presentation-table table {
+  border-block: 2px solid var(--foreground);
+}
+.presentation-renderer .presentation-table th {
+  border-bottom: 1px solid var(--foreground);
+}
+
+/* Presentation cross-references. Citation numbers and equation references are
+   accent text without the prose underline; the underline returns on hover.
+   Reference entries are plain text; only a trailing icon navigates. */
+.presentation-renderer a.presentation-xref,
+.presentation-renderer a.presentation-eqref,
+.presentation-renderer a.presentation-source-link {
+  color: var(--link, var(--primary));
+  text-decoration: none;
+}
+.presentation-renderer a.presentation-xref:hover,
+.presentation-renderer a.presentation-eqref:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.presentation-renderer a.presentation-xref:focus-visible,
+.presentation-renderer a.presentation-eqref:focus-visible,
+.presentation-renderer a.presentation-source-link:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.presentation-renderer a.presentation-xref {
+  border-radius: 2px;
+}
+/* A light tint marks "(1)" as a pointer to an equation, not a number in the sentence. */
+.presentation-renderer a.presentation-eqref {
+  padding: 0 0.25em;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  white-space: nowrap;
+  box-decoration-break: clone;
+}
+/* The equation an equation reference is hovered or focused on, and the formula
+   just copied: one highlight for "this formula". */
+.presentation-renderer .presentation-equation,
+:is(.md-renderer, .tm-reader-prose) [data-formula-block] {
+  border-radius: 6px;
+  /* Fading out: slower than in, so the highlight settles rather than blinks. */
+  transition:
+    background-color 700ms ease-out,
+    box-shadow 700ms ease-out;
+}
+.presentation-renderer .presentation-equation[data-referenced],
+:is(.md-renderer, .tm-reader-prose) [data-formula-block][data-formula-selected],
+.formula-copy-highlight {
+  background: color-mix(in srgb, var(--primary) 10%, transparent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.presentation-renderer .presentation-equation[data-referenced],
+:is(.md-renderer, .tm-reader-prose) [data-formula-block][data-formula-selected] {
+  transition:
+    background-color 220ms ease-out,
+    box-shadow 220ms ease-out;
+}
+/* An inline formula's copied highlight is measured, not styled on the formula:
+   an inline box is only as tall as its line, so a matrix or fraction would
+   stick out, and anything that grows the box would move the text around it.
+   The fixed boxes sit just under tooltips and never take the pointer. */
+.formula-copy-highlight {
+  position: fixed;
+  z-index: 999;
+  pointer-events: none;
+  border-radius: 6px;
+  animation: formula-highlight-in 220ms ease-out;
+  transition: opacity 700ms ease-out;
+}
+.formula-copy-highlight[data-leaving] {
+  opacity: 0;
+}
+@keyframes formula-highlight-in {
+  from {
+    opacity: 0;
+  }
+}
+.presentation-renderer .presentation-references {
+  margin-top: 2rem;
+}
+.presentation-renderer .presentation-ref {
+  display: grid;
+  grid-template-columns: 2.5em minmax(0, 1fr);
+  margin: 0.375rem 0;
+  font-size: 0.9em;
+  line-height: 1.6;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+  scroll-margin-top: 5rem;
+}
+.presentation-renderer .presentation-ref-number {
+  padding-inline-end: 0.5em;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+.presentation-renderer a.presentation-source-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-block: -6px;
+  margin-inline-start: 0.125rem;
+  vertical-align: middle;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+.presentation-renderer a.presentation-source-link:hover,
+.presentation-renderer a.presentation-source-link:focus-visible {
+  color: var(--link, var(--primary));
+  background: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .presentation-renderer .presentation-equation,
+  :is(.md-renderer, .tm-reader-prose) [data-formula-block],
+  .presentation-renderer .presentation-equation[data-referenced],
+  :is(.md-renderer, .tm-reader-prose) [data-formula-block][data-formula-selected],
+  .formula-copy-highlight {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* A display formula scrolls inside its block. The block takes over
+   KaTeX's 1em margin, which still collapses with the paragraphs around it; the
+   small padding keeps descenders clear of the scrollbar. The block takes
+   keyboard focus so Enter or Space copies it. A click copies any formula, and
+   the pointer cursor is the only hover cue; a formula inside a link follows
+   the link. */
+.formula-block > .katex-display {
+  margin: 0;
+  padding-block: 0.25em;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+:is(.md-renderer, .tm-reader-prose) [data-formula-block]:focus {
+  outline: none;
+}
+:is(.md-renderer, .tm-reader-prose) [data-formula-block]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.md-renderer.prose .katex,
+.md-renderer.prose [data-formula-block] {
+  cursor: pointer;
+}
+.md-renderer.prose a .katex {
+  cursor: inherit;
+}
+
+/* On phones keep the shell fixed out of flow at all times so opening or
+   closing the keyboard never toggles layout modes, and size it to --app-vvh
+   without translating by visualViewport.offsetTop. */
+@media (max-width: 767px) {
+  html,
+  body {
+    overscroll-behavior: none;
+  }
+  [data-app-shell] {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    height: var(--app-vvh, 100dvh);
+  }
+}
+html[data-keyboard="open"],
+html[data-keyboard="open"] body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+html[data-keyboard="open"] [data-app-shell] {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: var(--app-vvh, 100dvh);
+  /* A zero transform, as in the build verified on an iPhone (iOS 27): it puts
+     the shell on its own compositing layer and makes it the containing block
+     of its fixed descendants while the keyboard is up. Without it the page
+     drifted down after the keyboard opened. */
+  transform: translate3d(0, 0, 0);
+}
+/* The new-conversation composer sits a little above the middle of the page.
+   With a keyboard open it goes down to the keyboard's edge, like the main chat
+   apps; the wordmark keeps the room above it. */
+html[data-keyboard="open"] [data-composer-spacer] {
+  flex-grow: 0 !important;
+  transition: none !important;
 }

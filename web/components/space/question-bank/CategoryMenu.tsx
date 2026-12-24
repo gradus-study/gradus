@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -186,7 +187,7 @@ export default function CategoryMenu({
                   void handleCreate();
               }}
               placeholder={t("New tag…")}
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-[12px] text-[var(--foreground)] outline-none transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)]/50"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-[12px] text-[var(--foreground)] outline-hidden transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)]/50"
             />
             <Tooltip label={t("Create and add")}>
               <button

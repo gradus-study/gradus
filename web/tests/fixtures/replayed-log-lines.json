@@ -1,0 +1,660 @@
+{
+  "short": [
+    {
+      "type": "progress",
+      "content": "Retrieving",
+      "metadata": {
+        "call_id": "c1",
+        "trace_kind": "status"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 1,
+      "timestamp": 1.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 2,
+      "timestamp": 2.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 3,
+      "timestamp": 3.0
+    },
+    {
+      "type": "progress",
+      "content": "Retrieving",
+      "metadata": {
+        "call_id": "c1",
+        "trace_kind": "status"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 4,
+      "timestamp": 4.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 5,
+      "timestamp": 5.0
+    },
+    {
+      "type": "done",
+      "content": "",
+      "metadata": {
+        "status": "failed"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 6,
+      "timestamp": 6.0
+    }
+  ],
+  "long": [
+    {
+      "type": "progress",
+      "content": "Retrieving",
+      "metadata": {
+        "call_id": "c1",
+        "trace_kind": "status"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 1,
+      "timestamp": 1.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 2,
+      "timestamp": 2.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 3,
+      "timestamp": 3.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 4,
+      "timestamp": 4.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 5,
+      "timestamp": 5.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 6,
+      "timestamp": 6.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 7,
+      "timestamp": 7.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 8,
+      "timestamp": 8.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 9,
+      "timestamp": 9.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 10,
+      "timestamp": 10.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 11,
+      "timestamp": 11.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 12,
+      "timestamp": 12.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 13,
+      "timestamp": 13.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 14,
+      "timestamp": 14.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 15,
+      "timestamp": 15.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 16,
+      "timestamp": 16.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 17,
+      "timestamp": 17.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 18,
+      "timestamp": 18.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 19,
+      "timestamp": 19.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 20,
+      "timestamp": 20.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 21,
+      "timestamp": 21.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 22,
+      "timestamp": 22.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 23,
+      "timestamp": 23.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 24,
+      "timestamp": 24.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 25,
+      "timestamp": 25.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 26,
+      "timestamp": 26.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 27,
+      "timestamp": 27.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 28,
+      "timestamp": 28.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 29,
+      "timestamp": 29.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 30,
+      "timestamp": 30.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 31,
+      "timestamp": 31.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 32,
+      "timestamp": 32.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 33,
+      "timestamp": 33.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 34,
+      "timestamp": 34.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 35,
+      "timestamp": 35.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 36,
+      "timestamp": 36.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 37,
+      "timestamp": 37.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 38,
+      "timestamp": 38.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 39,
+      "timestamp": 39.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 40,
+      "timestamp": 40.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 41,
+      "timestamp": 41.0
+    },
+    {
+      "type": "progress",
+      "content": "Retrieving",
+      "metadata": {
+        "call_id": "c1",
+        "trace_kind": "status"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 42,
+      "timestamp": 42.0
+    },
+    {
+      "type": "progress",
+      "content": "",
+      "metadata": {
+        "trace_layer": "raw"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 43,
+      "timestamp": 43.0
+    },
+    {
+      "type": "done",
+      "content": "",
+      "metadata": {
+        "status": "failed"
+      },
+      "source": "chat",
+      "stage": "exploring",
+      "session_id": "session-1",
+      "turn_id": "turn-1",
+      "seq": 44,
+      "timestamp": 44.0
+    }
+  ]
+}

@@ -1,20 +1,25 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   createContext,
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   Suspense,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
 import { PageChromeProvider } from "./PageChrome";
 import { useTranslation } from "react-i18next";
 import { useDevice } from "@/hooks/useDevice";
+import { useKeyboardViewport } from "@/hooks/useKeyboardViewport";
+import { useTapToFocus } from "@/hooks/useTapToFocus";
+import { Wordmark } from "./Wordmark";
 import type { ReactNode } from "react";
 
 /* Lets the sidebar dismiss the drawer after a nav click without every layout
@@ -55,7 +60,13 @@ interface AppShellProps {
 export default function AppShell({ sidebar, pageBar, children, homeHref = "/" }: AppShellProps) {
   const { t } = useTranslation();
   const pathname = usePathname();
+  // The full-screen reader owns the phone screen: its own one-row header
+  // carries the close control, so the shell's Gradus bar steps aside. The
+  // desktop sidebar keeps its panel tabs.
+  const readerOwnsPhoneScreen = pathname.startsWith("/learning/reader/");
   const { isMobile } = useDevice();
+  useKeyboardViewport(isMobile);
+  useTapToFocus(isMobile);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const close = useCallback(() => setDrawerOpen(false), []);
@@ -69,25 +80,78 @@ export default function AppShell({ sidebar, pageBar, children, homeHref = "/" }:
     setDrawerOpen(false);
   }
 
+  // Keyboard users land inside the drawer when it opens and back on the
+  // toggle when it closes, instead of on whatever was behind it. While it is
+  // open the page behind is inert and Tab cycles within the drawer.
+  const drawerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!drawerOpen) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setDrawerOpen(false);
+      if (event.key === "Escape") {
+        setDrawerOpen(false);
+        return;
+      }
+      if (event.key !== "Tab" || !drawerRef.current) return;
+      const focusable = [
+        ...drawerRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ];
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const inside = drawerRef.current.contains(document.activeElement);
+      if (event.shiftKey && (document.activeElement === first || !inside)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !inside)) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [drawerOpen]);
 
+  const toggleRef = useRef<HTMLButtonElement>(null);
+
+  const skipToMain = (event: ReactMouseEvent<HTMLAnchorElement>) => {
+    event.preventDefault();
+    document.getElementById("dt-main")?.focus();
+  };
+
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (drawerOpen) {
+      drawerRef.current
+        ?.querySelector<HTMLElement>("button:not([disabled]), a[href], input")
+        ?.focus();
+    } else if (
+      wasOpen.current &&
+      (document.activeElement === document.body || drawerRef.current?.contains(document.activeElement))
+    ) {
+      toggleRef.current?.focus();
+    }
+    wasOpen.current = drawerOpen;
+  }, [drawerOpen]);
+
   return (
     <SidebarDrawerContext.Provider value={{ close }}>
       {/* dvh, not vh: iOS Safari's 100vh includes the retracted address bar, so
-          a vh-sized shell pushes the composer under it. */}
-      <div className="flex h-dvh overflow-hidden">
+          a vh-sized shell pushes the composer under it. On phones (< 768px)
+          CSS keeps `[data-app-shell]` fixed out of flow at all times, and while
+          a keyboard is open `useKeyboardViewport` sets `data-keyboard="open"`
+          with `--app-vvh` synchronously and pins window scroll to 0 without
+          translating the shell. */}
+      <div data-app-shell="" className="flex h-dvh overflow-hidden">
+        <a href="#dt-main" className="dt-skip-link" onClick={skipToMain}>
+          {t("shell.skipToContent")}
+        </a>
         {drawerOpen ? (
           <div
             onClick={close}
             aria-hidden
-            className="fixed inset-0 z-40 bg-black/40 md:hidden"
+            className="fixed inset-0 z-40 bg-[var(--overlay)] md:hidden"
           />
         ) : null}
 
@@ -96,6 +160,8 @@ export default function AppShell({ sidebar, pageBar, children, homeHref = "/" }:
             Tab walks the user into a sidebar they cannot see. This is the
             half `max-md:` cannot express, hence useDevice(). */}
         <div
+          ref={drawerRef}
+          data-app-sidebar
           inert={isMobile && !drawerOpen ? true : undefined}
           className={`max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:shadow-xl max-md:transition-transform max-md:duration-200 max-md:ease-out ${
             drawerOpen ? "max-md:translate-x-0" : "max-md:-translate-x-full"
@@ -104,32 +170,29 @@ export default function AppShell({ sidebar, pageBar, children, homeHref = "/" }:
           {sidebar}
         </div>
 
-        <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--background)]">
-          <div className="flex h-11 shrink-0 items-center gap-1 border-b border-[var(--border)] px-2 md:hidden">
+        <main
+          id="dt-main"
+          tabIndex={-1}
+          inert={isMobile && drawerOpen ? true : undefined}
+          data-reader-fullscreen={readerOwnsPhoneScreen ? "true" : undefined}
+          className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--background)]"
+        >
+          <div
+            data-phone-bar=""
+            className="flex h-11 shrink-0 items-center gap-1 border-b border-[var(--border)] px-2 md:hidden"
+          >
             <button
+              ref={toggleRef}
               type="button"
               onClick={() => setDrawerOpen(true)}
               aria-label={t("Open navigation")}
               aria-expanded={drawerOpen}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)]/55 hover:text-[var(--foreground)]"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
               <Menu size={18} strokeWidth={1.7} />
             </button>
-            <Link href={homeHref} className="flex items-center gap-1.5">
-              <Image
-                src="/brand/color-logo.png"
-                alt="DeepTutor"
-                width={20}
-                height={20}
-                className="h-5 w-5"
-              />
-              <Image
-                src="/brand/color-word.png"
-                alt="DeepTutor"
-                width={1200}
-                height={310}
-                className="h-[18px] w-auto"
-              />
+            <Link href={homeHref} className="flex items-center rounded-md px-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--ring)]">
+              <Wordmark />
             </Link>
           </div>
 

@@ -1,0 +1,115 @@
+// MIT-licensed project file (not derived from DeepTutor sources).
+import React from "react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, expect, it, vi } from "vitest";
+import KbSettingsSection from "@/components/knowledge/KbSettingsSection";
+import {
+  getKbStudentVisibility,
+  setKbStudentVisibility,
+} from "@/features/knowledge/api/client";
+import type { KnowledgeBase } from "@/lib/knowledge-helpers";
+
+const fixtures = vi.hoisted(() => ({
+  auth: {
+    statusAvailable: true,
+    enabled: true,
+    isAdmin: true,
+    authenticated: true,
+    userId: "admin",
+    loading: false,
+  },
+  getVisibility: vi.fn(),
+  setVisibility: vi.fn(),
+  listWorkspaces: vi.fn(),
+  t: (key: string) => key,
+}));
+
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: fixtures.t }) }));
+vi.mock("@/hooks/useAuthStatus", () => ({ useAuthStatus: () => fixtures.auth }));
+vi.mock("@/features/knowledge/api/client", () => ({
+  getKbStudentVisibility: fixtures.getVisibility,
+  setKbStudentVisibility: fixtures.setVisibility,
+}));
+vi.mock("@/lib/workspaces-api", () => ({
+  listWorkspaces: fixtures.listWorkspaces,
+  previewKnowledgeMove: vi.fn(),
+}));
+
+const sharedKb = {
+  name: "shared-x",
+  source: "admin",
+  read_only: false,
+  metadata: {},
+} as unknown as KnowledgeBase;
+
+function renderSection(kb: KnowledgeBase = sharedKb) {
+  return render(
+    <KbSettingsSection
+      kb={kb}
+      onSetDefault={vi.fn().mockResolvedValue(undefined)}
+      onDelete={vi.fn().mockResolvedValue(undefined)}
+    />,
+  );
+}
+
+beforeEach(() => {
+  fixtures.auth.isAdmin = true;
+  fixtures.getVisibility.mockReset().mockResolvedValue(true);
+  fixtures.setVisibility.mockReset().mockImplementation(async (_name, value) => value);
+  fixtures.listWorkspaces.mockReset().mockResolvedValue([]);
+});
+
+it("shows the switch on a shared library for an admin and saves immediately", async () => {
+  renderSection();
+  const toggle = await screen.findByRole("switch", { name: "Visible to students" });
+  await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+  expect(fixtures.getVisibility).toHaveBeenCalledWith("shared-x");
+
+  fireEvent.click(toggle);
+  await waitFor(() =>
+    expect(fixtures.setVisibility).toHaveBeenCalledWith("shared-x", false),
+  );
+  await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+});
+
+it("loads a stored off state and turns it back on", async () => {
+  fixtures.getVisibility.mockResolvedValue(false);
+  renderSection();
+  const toggle = await screen.findByRole("switch", { name: "Visible to students" });
+  await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "false"));
+
+  fireEvent.click(toggle);
+  await waitFor(() =>
+    expect(fixtures.setVisibility).toHaveBeenCalledWith("shared-x", true),
+  );
+  await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", "true"));
+});
+
+it("hides the switch from non-admin accounts", async () => {
+  fixtures.auth.isAdmin = false;
+  renderSection();
+  await screen.findByText("Danger zone");
+  expect(screen.queryByRole("switch", { name: "Visible to students" })).toBeNull();
+  expect(fixtures.getVisibility).not.toHaveBeenCalled();
+});
+
+it("hides the switch on a student's own library", async () => {
+  renderSection({ ...sharedKb, source: "user" } as KnowledgeBase);
+  await screen.findByText("Danger zone");
+  expect(screen.queryByRole("switch", { name: "Visible to students" })).toBeNull();
+});
+
+it("hides the switch on connected/pointer and subagent libraries", async () => {
+  // These kinds are never default-shared (DefaultSharedLibraries excludes them),
+  // so the flag would have no effect and the switch must not appear.
+  for (const type of ["subagent", "obsidian", "linked", "kiwix", "marginnote4"]) {
+    const { unmount } = renderSection({
+      ...sharedKb,
+      metadata: { type },
+    } as KnowledgeBase);
+    await screen.findByText("Danger zone");
+    expect(screen.queryByRole("switch", { name: "Visible to students" })).toBeNull();
+    unmount();
+  }
+  expect(fixtures.getVisibility).not.toHaveBeenCalled();
+});

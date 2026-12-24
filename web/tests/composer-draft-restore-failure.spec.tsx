@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { StrictMode, useRef } from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -6,13 +7,14 @@ import { MessageSquare } from "lucide-react";
 import ChatComposer from "@/components/chat/home/ChatComposer";
 import type { CapabilityDef } from "@/features/capabilities/presentation";
 import type { WorkspaceDraft } from "@/lib/workspace-drafts";
+import { composerText, replaceComposerText } from "./helpers/composer-editor";
 
 const drafts = vi.hoisted(() => ({
   read: vi.fn<() => Promise<unknown>>(),
   save: vi.fn<(draft: WorkspaceDraft) => Promise<void>>(),
 }));
 const draftLocation = vi.hoisted(() => ({
-  current: { workspaceId: "ws_test", pathname: "/chat" },
+  current: { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" },
 }));
 
 vi.mock("@/lib/workspace-drafts", () => ({
@@ -39,7 +41,7 @@ const activeCap: CapabilityDef = {
 beforeEach(() => {
   drafts.read.mockReset();
   drafts.save.mockReset();
-  draftLocation.current = { workspaceId: "ws_test", pathname: "/chat" };
+  draftLocation.current = { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" };
 });
 
 function Harness({ onSend = () => {} }: { onSend?: (content: string) => void }) {
@@ -70,17 +72,13 @@ function Harness({ onSend = () => {} }: { onSend?: (content: string) => void }) 
       llmSelection={null}
       llmOptionsLoading={false}
       llmOptionsError={false}
-      selectedNotebookRecords={[]}
-      selectedBookReferences={[]}
+
       selectedHistorySessions={[]}
       selectedAgentSessions={[]}
       selectedQuestionEntries={[]}
-      notebookReferenceGroups={[]}
       selectedPersona={null}
-      selectedMemoryFiles={[]}
       selectedKnowledgeBases={[]}
       isStreaming={false}
-      isVisualizeMode={false}
       capabilityNeedsConfig={false}
       capabilityConfigConfirmed={false}
       onRequestConfigConfirm={() => {}}
@@ -89,21 +87,17 @@ function Harness({ onSend = () => {} }: { onSend?: (content: string) => void }) 
       onSetSpaceMenuOpen={() => {}}
       onToggleKB={() => {}}
       onSelectLLM={() => {}}
-      onSelectNotebookPicker={() => {}}
-      onSelectBookPicker={() => {}}
+
       onSelectHistoryPicker={() => {}}
       onSelectAgentsPicker={() => {}}
       onSelectQuestionBankPicker={() => {}}
       onSelectPersonaPicker={() => {}}
-      onSelectMemoryPicker={() => {}}
       onClearPersona={() => {}}
-      onToggleMemoryFile={() => {}}
       onSend={onSend}
       onRemoveAttachment={() => {}}
       onRemoveHistory={() => {}}
       onRemoveAgent={() => {}}
-      onRemoveBookReference={() => {}}
-      onRemoveNotebook={() => {}}
+
       onRemoveQuestion={() => {}}
       onDragEnter={() => {}}
       onDragLeave={() => {}}
@@ -111,6 +105,7 @@ function Harness({ onSend = () => {} }: { onSend?: (content: string) => void }) 
       onDrop={() => {}}
       onPaste={() => {}}
       onAddFiles={() => {}}
+      onRestoreAttachments={() => {}}
       onSelectCapability={() => {}}
       onCancelStreaming={() => {}}
     />
@@ -127,6 +122,20 @@ function switchWorkspace(): Promise<void>[] {
     );
   });
   return pending;
+}
+
+/**
+ * Type into the input the composer is showing right now.
+ *
+ * `ComposerInput` renders a plain textarea until the lazily imported editor
+ * chunk resolves, then replaces it. A node captured before an `await` can be
+ * detached by the time the next keystroke is dispatched, and an event on a
+ * detached node never reaches React — the text would vanish silently. Looking
+ * the input up at dispatch time keeps the sequence identical to a real one,
+ * whichever surface happens to be mounted.
+ */
+function typeIntoComposer(value: string): void {
+  replaceComposerText(screen.getByRole("textbox"), value);
 }
 
 it("keeps the workspace switch usable when restore failed and nothing new was typed", async () => {
@@ -148,9 +157,7 @@ it("saves newly typed text merged with the stored draft when switching after a f
   render(<Harness />);
   await act(async () => {});
 
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "typed after failure" },
-  });
+  replaceComposerText(screen.getByRole("textbox"), "typed after failure");
   const pending = switchWorkspace();
 
   await expect(Promise.all(pending)).resolves.toBeDefined();
@@ -158,7 +165,7 @@ it("saves newly typed text merged with the stored draft when switching after a f
   expect(drafts.save).toHaveBeenCalledWith({
     text: "stored draft\ntyped after failure",
     attachments: [],
-  }, "ws_test", "/chat");
+  }, { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" });
 });
 
 it("keeps typed text on a retried switch after the first merge save failed", async () => {
@@ -171,9 +178,7 @@ it("keeps typed text on a retried switch after the first merge save failed", asy
   render(<Harness />);
   await act(async () => {});
 
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "typed after failure" },
-  });
+  replaceComposerText(screen.getByRole("textbox"), "typed after failure");
   let pending = switchWorkspace();
   await expect(Promise.all(pending)).rejects.toBeDefined();
 
@@ -183,7 +188,7 @@ it("keeps typed text on a retried switch after the first merge save failed", asy
   expect(drafts.save).toHaveBeenLastCalledWith({
     text: "typed after failure",
     attachments: [],
-  }, "ws_test", "/chat");
+  }, { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" });
 });
 
 it("keeps typed text when the stored draft has attachments but no text", async () => {
@@ -197,9 +202,7 @@ it("keeps typed text when the stored draft has attachments but no text", async (
   render(<Harness />);
   await act(async () => {});
 
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "typed after failure" },
-  });
+  replaceComposerText(screen.getByRole("textbox"), "typed after failure");
   const pending = switchWorkspace();
 
   await expect(Promise.all(pending)).resolves.toBeDefined();
@@ -207,7 +210,7 @@ it("keeps typed text when the stored draft has attachments but no text", async (
   expect(drafts.save).toHaveBeenCalledWith({
     text: "typed after failure",
     attachments: storedAttachments,
-  }, "ws_test", "/chat");
+  }, { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" });
 });
 
 it("rejects the switch when a re-read of the stored draft still fails after new input", async () => {
@@ -216,9 +219,7 @@ it("rejects the switch when a re-read of the stored draft still fails after new 
   render(<Harness />);
   await act(async () => {});
 
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "typed after failure" },
-  });
+  replaceComposerText(screen.getByRole("textbox"), "typed after failure");
   const pending = switchWorkspace();
 
   await expect(Promise.all(pending)).rejects.toBeDefined();
@@ -233,7 +234,7 @@ it("does not clear the stored draft when the user sends text after a failed rest
   await act(async () => {});
 
   const input = screen.getByRole("textbox");
-  fireEvent.change(input, { target: { value: "typed after failed restore" } });
+  replaceComposerText(input, "typed after failed restore");
   fireEvent.keyDown(input, { key: "Enter" });
 
   expect(onSend).toHaveBeenCalledWith("typed after failed restore");
@@ -245,16 +246,14 @@ it("still saves the composer content on workspace switch after a successful rest
   drafts.save.mockResolvedValue(undefined);
   render(<Harness />);
 
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "saved on switch" },
-  });
+  replaceComposerText(screen.getByRole("textbox"), "saved on switch");
   const pending = switchWorkspace();
 
   await expect(Promise.all(pending)).resolves.toBeDefined();
   expect(drafts.save).toHaveBeenCalledWith({
     text: "saved on switch",
     attachments: [],
-  }, "ws_test", "/chat");
+  }, { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" });
 });
 
 it("autosaves typed text after a short pause", async () => {
@@ -265,9 +264,7 @@ it("autosaves typed text after a short pause", async () => {
     render(<Harness />);
     await act(async () => {});
 
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "half-written question" },
-    });
+    replaceComposerText(screen.getByRole("textbox"), "half-written question");
     await act(async () => {
       vi.advanceTimersByTime(500);
     });
@@ -275,7 +272,7 @@ it("autosaves typed text after a short pause", async () => {
     expect(drafts.save).toHaveBeenCalledWith({
       text: "half-written question",
       attachments: [],
-    }, "ws_test", "/chat");
+    }, { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" });
   } finally {
     vi.useRealTimers();
   }
@@ -287,16 +284,14 @@ it("flushes a pending draft when the composer unmounts", async () => {
   const { unmount } = render(<Harness />);
   await act(async () => {});
 
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "not sent yet" },
-  });
+  replaceComposerText(screen.getByRole("textbox"), "not sent yet");
   unmount();
   await act(async () => {});
 
   expect(drafts.save).toHaveBeenCalledWith({
     text: "not sent yet",
     attachments: [],
-  }, "ws_test", "/chat");
+  }, { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" });
 });
 
 it("does not overwrite a stored draft when an empty composer unmounts", async () => {
@@ -312,23 +307,21 @@ it("does not overwrite a stored draft when an empty composer unmounts", async ()
 });
 
 it("saves under the route where the text was typed", async () => {
-  draftLocation.current = { workspaceId: "ws_test", pathname: "/chat/one" };
+  draftLocation.current = { workspaceId: "ws_test", pathname: "/chat/one", account: "user:u1" };
   drafts.read.mockResolvedValue(undefined);
   drafts.save.mockResolvedValue(undefined);
   const { unmount } = render(<Harness />);
   await act(async () => {});
 
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "route-bound draft" },
-  });
-  draftLocation.current = { workspaceId: "ws_test", pathname: "/settings" };
+  replaceComposerText(screen.getByRole("textbox"), "route-bound draft");
+  draftLocation.current = { workspaceId: "ws_test", pathname: "/settings", account: "user:u1" };
   unmount();
   await act(async () => {});
 
   expect(drafts.save).toHaveBeenCalledWith({
     text: "route-bound draft",
     attachments: [],
-  }, "ws_test", "/chat/one");
+  }, { workspaceId: "ws_test", pathname: "/chat/one", account: "user:u1" });
 });
 
 it("merges text typed before the stored draft finishes loading", async () => {
@@ -339,16 +332,14 @@ it("merges text typed before the stored draft finishes loading", async () => {
   drafts.save.mockResolvedValue(undefined);
   render(<Harness />);
 
-  fireEvent.change(screen.getByRole("textbox"), {
-    target: { value: "typed early" },
-  });
+  replaceComposerText(screen.getByRole("textbox"), "typed early");
   expect(drafts.save).not.toHaveBeenCalled();
 
   await act(async () => {
     resolveRead({ text: "stored draft", attachments: [] });
   });
 
-  expect(screen.getByRole("textbox")).toHaveValue("stored draft\ntyped early");
+  expect(composerText(screen.getByRole("textbox"))).toBe("stored draft\ntyped early");
 });
 
 it("does not duplicate the stored draft when autosave and a workspace switch both merge", async () => {
@@ -361,16 +352,14 @@ it("does not duplicate the stored draft when autosave and a workspace switch bot
     render(<Harness />);
     await act(async () => {});
 
-    fireEvent.change(screen.getByRole("textbox"), {
-      target: { value: "typed after failure" },
-    });
+    replaceComposerText(screen.getByRole("textbox"), "typed after failure");
     await act(async () => {
       vi.advanceTimersByTime(500);
     });
     expect(drafts.save).toHaveBeenLastCalledWith({
       text: "stored draft\ntyped after failure",
       attachments: [],
-    }, "ws_test", "/chat");
+    }, { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" });
 
     const pending = switchWorkspace();
     await expect(Promise.all(pending)).resolves.toBeDefined();
@@ -378,14 +367,14 @@ it("does not duplicate the stored draft when autosave and a workspace switch bot
     expect(drafts.save).toHaveBeenLastCalledWith({
       text: "stored draft\ntyped after failure",
       attachments: [],
-    }, "ws_test", "/chat");
+    }, { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" });
   } finally {
     vi.useRealTimers();
   }
 });
 
 it("clears the sent draft under the route it was typed on", async () => {
-  draftLocation.current = { workspaceId: "ws_test", pathname: "/chat/one" };
+  draftLocation.current = { workspaceId: "ws_test", pathname: "/chat/one", account: "user:u1" };
   drafts.read.mockResolvedValue(undefined);
   drafts.save.mockResolvedValue(undefined);
   const onSend = vi.fn();
@@ -393,7 +382,7 @@ it("clears the sent draft under the route it was typed on", async () => {
   await act(async () => {});
 
   const input = screen.getByRole("textbox");
-  fireEvent.change(input, { target: { value: "send me" } });
+  replaceComposerText(input, "send me");
   fireEvent.keyDown(input, { key: "Enter" });
 
   await act(async () => {});
@@ -401,7 +390,7 @@ it("clears the sent draft under the route it was typed on", async () => {
   expect(drafts.save).toHaveBeenCalledWith({
     text: "",
     attachments: [],
-  }, "ws_test", "/chat/one");
+  }, { workspaceId: "ws_test", pathname: "/chat/one", account: "user:u1" });
 });
 
 // Independent review regressions: these should pass before merge.
@@ -410,17 +399,17 @@ it("review: preserves typing when navigation precedes draft read", async () => {
   drafts.read.mockReturnValue(new Promise(resolve => { resolveRead = resolve; }));
   drafts.save.mockResolvedValue(undefined);
   const { unmount } = render(<Harness />);
-  fireEvent.change(screen.getByRole("textbox"), { target: { value: "new input" } });
+  replaceComposerText(screen.getByRole("textbox"), "new input");
   unmount();
   await act(async () => { resolveRead({text:"stored", attachments:[]}); });
-  expect(drafts.save).toHaveBeenCalledWith({text:"stored\nnew input", attachments:[]}, "ws_test", "/chat");
+  expect(drafts.save).toHaveBeenCalledWith({text:"stored\nnew input", attachments:[]}, { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" });
 });
 it("review: restores the draft under StrictMode", async () => {
   drafts.read.mockResolvedValue({text:"stored", attachments:[]});
   drafts.save.mockResolvedValue(undefined);
   render(<StrictMode><Harness /></StrictMode>);
   await act(async () => {});
-  expect(screen.getByRole("textbox")).toHaveValue("stored");
+  expect(composerText(screen.getByRole("textbox"))).toBe("stored");
 });
 
 
@@ -432,14 +421,13 @@ it("serializes send cleanup after an in-flight autosave", async () => {
     drafts.save.mockImplementationOnce(() => new Promise<void>(resolve => { finishSave = resolve; })).mockResolvedValue(undefined);
     render(<Harness />);
     await act(async () => {});
-    const input = screen.getByRole("textbox");
-    fireEvent.change(input, { target: { value: "send me" } });
+    typeIntoComposer("send me");
     await act(async () => { vi.advanceTimersByTime(500); });
     expect(drafts.save).toHaveBeenCalledTimes(1);
-    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
     expect(drafts.save).toHaveBeenCalledTimes(1);
     await act(async () => { finishSave(); });
-    expect(drafts.save).toHaveBeenLastCalledWith({text: "", attachments: []}, "ws_test", "/chat");
+    expect(drafts.save).toHaveBeenLastCalledWith({text: "", attachments: []}, { workspaceId: "ws_test", pathname: "/chat", account: "user:u1" });
   } finally { vi.useRealTimers(); }
 });
 
@@ -454,11 +442,10 @@ it("serializes workspace-switch persistence after autosave", async () => {
     })).mockImplementation(async (draft) => {stored = draft.text;});
     const { unmount } = render(<Harness />);
     await act(async () => {});
-    const input = screen.getByRole("textbox");
-    fireEvent.change(input, { target: { value: "old text" } });
+    typeIntoComposer("old text");
     await act(async () => { vi.advanceTimersByTime(500); });
     expect(drafts.save).toHaveBeenCalledTimes(1);
-    fireEvent.change(input, { target: { value: "new text" } });
+    typeIntoComposer("new text");
     const pending = switchWorkspace();
     await act(async () => { await Promise.resolve(); });
     // Both writes must run in order; an older autosave may not replace the switch's latest draft.
@@ -476,7 +463,7 @@ it("does not resurrect the source after a workspace draft transfer", async () =>
     drafts.save.mockImplementation(async (draft) => {stored = draft.text;});
     const { unmount } = render(<Harness />);
     await act(async () => {});
-    fireEvent.change(screen.getByRole("textbox"), {target: {value: "move this"}});
+    replaceComposerText(screen.getByRole("textbox"), "move this");
     await act(async () => {await Promise.all(switchWorkspace());});
     expect(stored).toBe("move this");
     // useWorkspaceBinding's beforeNavigate transfers the saved source and then deletes it.
@@ -498,11 +485,10 @@ it("keeps input typed while a workspace-switch save is pending", async () => {
     })).mockImplementation(async (draft) => {stored = draft.text;});
     const { unmount } = render(<Harness />);
     await act(async () => {});
-    const input = screen.getByRole("textbox");
-    fireEvent.change(input, { target: { value: "before switch" } });
+    typeIntoComposer("before switch");
     const pending = switchWorkspace();
     await act(async () => {});
-    fireEvent.change(input, { target: { value: "typed during save" } });
+    typeIntoComposer("typed during save");
     await act(async () => {finishSave(); await Promise.all(pending);});
     unmount();
     await act(async () => {});

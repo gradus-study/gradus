@@ -1,4 +1,5 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+// Modified by the Gradus project, 2026.
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { MasterySourcePresentation } from "@/components/chat/home/MasterySourcePresentation";
@@ -8,13 +9,14 @@ vi.mock("@/lib/api", () => ({ apiFetch, apiUrl: (url: string) => url }));
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 const preview = "/api/knowledge-bases/course/source-page?document=lecture.pdf&page=7&digest=abc";
-function event(sources: unknown[]): StreamEvent {
-  return { type: "sources", source: "chat", stage: "responding", content: "",
+function event(sources: unknown[], source = "chat"): StreamEvent {
+  return { type: "sources", source, stage: "responding", content: "",
     timestamp: 1, metadata: { sources } };
 }
 
 beforeEach(() => {
-  apiFetch.mockReset().mockResolvedValue({ ok: true, headers: new Headers(),
+  apiFetch.mockReset().mockResolvedValue({ ok: true,
+    headers: new Headers({ "content-type": "image/webp" }),
     arrayBuffer: async () => new ArrayBuffer(4) });
   vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:source-page");
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
@@ -26,11 +28,59 @@ describe("Explicit Mastery source presentation", () => {
     const { rerender, unmount } = render(<MasterySourcePresentation events={[sources, sources]} />);
     expect(await screen.findByRole("img", { name: "Lecture page 7" })).toHaveAttribute("src", "blob:source-page");
     expect(apiFetch).toHaveBeenCalledWith(preview, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+    expect(blob).toBeInstanceOf(Blob);
+    expect(blob.type).toBe("image/webp");
     rerender(<MasterySourcePresentation events={[sources]} />);
     expect(apiFetch).toHaveBeenCalledTimes(1);
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:source-page");
   });
+
+  it("labels the source-page blob with the response content type, not a fixed PNG", async () => {
+    apiFetch.mockResolvedValue({ ok: true,
+      headers: new Headers({ "content-type": "image/png; charset=binary" }),
+      arrayBuffer: async () => new ArrayBuffer(4) });
+    render(<MasterySourcePresentation events={[event([
+      { title: "Legacy page", preview_url: preview, presentation: "teaching" },
+    ])]} />);
+
+    await screen.findByRole("img", { name: "Legacy page" });
+    const blob = vi.mocked(URL.createObjectURL).mock.calls[0][0] as Blob;
+    expect(blob.type).toBe("image/png");
+  });
+
+  it("opens a source page in the reader image viewer", async () => {
+    render(<MasterySourcePresentation events={[event([
+      { title: "Lecture page 7", preview_url: preview, presentation: "teaching" },
+    ])]} />);
+
+    await screen.findByRole("img", { name: "Lecture page 7" });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "View full-size image: Lecture page 7",
+      }),
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Image viewer" });
+    expect(within(dialog).getByRole("img", { name: "Lecture page 7" })).toHaveAttribute(
+      "src",
+      "blob:source-page",
+    );
+  });
+
+  it.each(["tm_mastery", "mastery_path"])(
+    "renders teaching pages from the %s event source",
+    async source => {
+      render(<MasterySourcePresentation events={[event([
+        { title: `${source} page`, preview_url: preview, presentation: "teaching" },
+      ], source)]} />);
+      expect(await screen.findByRole("img", { name: `${source} page` })).toHaveAttribute(
+        "src",
+        "blob:source-page",
+      );
+    },
+  );
 
   it("skips pages already drawn at their tool call", async () => {
     const other = "/api/knowledge-bases/course/source-page?document=lecture.pdf&page=8&digest=abc";

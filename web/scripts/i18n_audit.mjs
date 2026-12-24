@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import fs from "node:fs";
 import path from "node:path";
 import ts from "typescript";
@@ -91,13 +92,7 @@ function translationKeys(file, content) {
   return keys;
 }
 
-const REQUIRED_LOCALES = ["en", "zh", "fr", "de", "uk", "vi", "tr"];
-// French and Ukrainian are deliberately partial. i18next falls back to the
-// English resource per key; these floors make a coverage regression visible.
-const MIN_USED_COVERAGE = new Map([
-  ["fr", 0.65],
-  ["uk", 0.75],
-]);
+const REQUIRED_LOCALES = ["en", "zh", "ja"];
 
 function hasTranslation(entries, pluralForms, key) {
   if (Object.hasOwn(entries, key)) return true;
@@ -132,9 +127,6 @@ function reportUntranslatedKeys() {
     return;
   }
   const locales = new Set(REQUIRED_LOCALES);
-  for (const ent of fs.readdirSync(localeDir, { withFileTypes: true })) {
-    if (ent.isDirectory() && !ent.name.startsWith(".")) locales.add(ent.name);
-  }
 
   const known = new Map();
   for (const locale of locales) {
@@ -162,37 +154,17 @@ function reportUntranslatedKeys() {
     }
   }
 
-  const englishKeys = new Set(Object.keys(english));
   for (const [locale, entries] of known) {
     const pluralForms = new Intl.PluralRules(locale).resolvedOptions().pluralCategories;
     const missing = [...usedKeys].filter((key) => !hasTranslation(entries, pluralForms, key));
     const translated = usedKeys.size - missing.length;
     const usedCoverage = usedKeys.size ? translated / usedKeys.size : 1;
-    const catalogTranslated = [...englishKeys].filter((key) => Object.hasOwn(entries, key)).length;
-    const catalogCoverage =
-      englishKeys.size
-        ? catalogTranslated / englishKeys.size
-        : 1;
     const formatPercent = (ratio) => `${(ratio * 100).toFixed(1)}%`;
-    const floor = MIN_USED_COVERAGE.get(locale);
 
-    if (floor === undefined) {
-      console.log(`[i18n:audit] ${locale}: ${translated}/${usedKeys.size} used keys (${formatPercent(usedCoverage)}), strict`);
-      if (missing.length) {
-        console.error(`[i18n:audit] ${locale}: ${missing.length} t() literals lack a locale entry`);
-        process.exitCode = 1;
-      }
-    } else {
-      console.log(
-        `[i18n:audit] ${locale}: ${translated}/${usedKeys.size} used keys (${formatPercent(usedCoverage)}); ` +
-          `${catalogTranslated}/${englishKeys.size} English catalog keys (${formatPercent(catalogCoverage)}); ` +
-          `${missing.length} used keys fall back to English ` +
-          `(minimum ${formatPercent(floor)} used coverage)`,
-      );
-      if (usedCoverage < floor) {
-        console.error(`[i18n:audit] ${locale}: used-key coverage below ${formatPercent(floor)}`);
-        process.exitCode = 1;
-      }
+    console.log(`[i18n:audit] ${locale}: ${translated}/${usedKeys.size} used keys (${formatPercent(usedCoverage)}), strict`);
+    if (missing.length) {
+      console.error(`[i18n:audit] ${locale}: ${missing.length} t() literals lack a locale entry`);
+      process.exitCode = 1;
     }
 
     if (process.argv.includes("--show-missing") && missing.length) {

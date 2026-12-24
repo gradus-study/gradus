@@ -1,4 +1,5 @@
-import { Activity, Archive, BarChart3, Bot, Settings2 } from 'lucide-react'
+// Modified by the Gradus project, 2026.
+import { Activity, Archive, BarChart3, Bot, Library, Settings2 } from 'lucide-react'
 import {
   SETTINGS_CATEGORIES,
   isSettingsCategoryVisible,
@@ -9,27 +10,6 @@ import {
 } from './settings-nav'
 import type { LucideIcon } from 'lucide-react'
 import type { SettingsAccess } from './settings-access'
-
-export const SETTINGS_PAGE_GROUPS: { label: Lang; keys: string[] }[] = [
-  { label: { en: 'Personal', zh: '个人' }, keys: ['general', 'workspace', 'data-migration', 'appearance', 'usage'] },
-  {
-    label: { en: 'Models & services', zh: '模型与服务' },
-    keys: ['connections', 'llm', 'task-models', 'embedding', 'search', 'voice', 'multimodal'],
-  },
-  {
-    label: { en: 'Learning & conversation', zh: '学习与对话' },
-    keys: ['starters', 'attachments', 'video-learning', 'learner-profile', 'progress', 'guardian', 'memory'],
-  },
-  {
-    label: { en: 'Features & integrations', zh: '功能与集成' },
-    keys: ['tools', 'capabilities', 'agent-claude-code', 'knowledge'],
-  },
-  {
-    label: { en: 'System', zh: '系统' },
-    keys: ['network', 'status', 'about'],
-  },
-  { label: { en: 'Archived', zh: '已归档' }, keys: ['archive'] },
-]
 
 /**
  * Pages laid out as master–detail (a list rail beside an editor). They need the
@@ -61,11 +41,11 @@ export function settingsPageFamily(key: string): string[] {
 
 const extraPages: SettingsLeaf[] = [
   {
-    key: 'progress',
-    label: { en: 'Learning progress', zh: '学习进度' },
-    blurb: { en: 'Reading progress and recent learning actions', zh: '阅读进度与近期学习操作' },
-    icon: BarChart3,
-    href: '/settings/progress',
+    key: 'document-parsing',
+    label: { en: 'Document Parsing', zh: '文档解析' },
+    blurb: { en: 'Document parsing engine', zh: '文档解析引擎' },
+    icon: Library,
+    href: '/settings/document-parsing',
     tile: '',
   },
   {
@@ -132,8 +112,7 @@ export function visibleSettingsPages(access: SettingsAccess): SettingsLeaf[] {
 
 export function settingsPageLabel(key: string, fallback: Lang): Lang {
   if (key === 'llm') return { en: 'Language models', zh: '语言模型' }
-  if (key === 'agent-claude-code') return { en: 'Partners & agents', zh: '伙伴与智能体' }
-  if (key === 'starters') return { en: 'Conversation', zh: '对话' }
+  if (key === 'agent-claude-code') return { en: 'Connected agents', zh: '连接的智能体' }
   if (key === 'connections') return { en: 'Providers', zh: '提供方' }
   if (key === 'knowledge') return { en: 'Knowledge & documents', zh: '知识与文档' }
   return fallback
@@ -144,9 +123,9 @@ export function settingsPageLabel(key: string, fallback: Lang): Lang {
  *
  * The counterpart to ``settingsPageLabel``: where a row stands for a whole
  * family it is titled for the family, so it cannot also wear one member's
- * brand mark. "Partners & agents" carried Claude Code's orange glyph — the one
+ * brand mark. "Connected agents" carried Claude Code's orange glyph — the one
  * saturated mark in a column of neutral line icons, and wrong about the page,
- * which configures every partner. Search results address the leaf itself and
+ * which configures every connected agent. Search results address the leaf itself and
  * keep the vendor glyph, matching the label they show.
  */
 export function settingsPageIcon(key: string, fallback: LucideIcon): LucideIcon {

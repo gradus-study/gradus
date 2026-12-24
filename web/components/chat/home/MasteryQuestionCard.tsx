@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 /**
@@ -119,7 +120,7 @@ interface MasteryQuestionCardProps {
 /** The same native controls, with submission owned by their group instead. */
 interface GroupInput {
   locked: boolean;
-  onChange: (questionId: string, answer: string, sourceAvailable: boolean) => void;
+  onChange: (questionId: string, answer: string) => void;
 }
 
 const SingleMasteryQuestionCard = memo(function SingleMasteryQuestionCard({
@@ -129,7 +130,6 @@ const SingleMasteryQuestionCard = memo(function SingleMasteryQuestionCard({
   const { t } = useTranslation();
   const [picked, setPicked] = useState<string>(() => grade?.final === false ? grade.learnerAnswer : "");
   const [skipping, setSkipping] = useState(false);
-  const [sourceUnavailable, setSourceUnavailable] = useState(false);
   const [freeText, setFreeText] = useState(() => grade?.final === false ? grade.learnerAnswer : "");
   const [freeSelected, setFreeSelected] = useState(false);
   const acknowledgementKey = grade ? grade.receiptKey ?? JSON.stringify(grade) : undefined;
@@ -148,11 +148,14 @@ const SingleMasteryQuestionCard = memo(function SingleMasteryQuestionCard({
   const settled = (answered && grade?.final !== false) || skipped === true;
   const ungraded = grade?.result === "ungraded";
   const locked = settled || sending || skipping || groupInput?.locked === true;
+  // A retry opens with the last graded answer, which a reload brings back too.
+  const gradedAnswer = grade?.final === false ? grade.learnerAnswer.trim() : "";
+  const unsentAnswer = !settled && answer !== "" && answer !== gradedAnswer;
 
   const onGroupChange = groupInput?.onChange;
   useEffect(() => {
-    onGroupChange?.(question.questionId, answer, !sourceUnavailable);
-  }, [onGroupChange, question.questionId, answer, sourceUnavailable]);
+    onGroupChange?.(question.questionId, answer);
+  }, [onGroupChange, question.questionId, answer]);
 
   const handleSkip = useCallback(() => {
     if (locked || !onSkip) return;
@@ -164,12 +167,12 @@ const SingleMasteryQuestionCard = memo(function SingleMasteryQuestionCard({
   }, [locked, onSkip, question.questionId]);
 
   const handleSubmit = useCallback(() => {
-    if (locked || !answer || sourceUnavailable) return;
+    if (locked || !answer) return;
     void submit({
       text: answer,
       answers: [{ questionId: question.questionId, text: answer }],
     });
-  }, [answer, locked, sourceUnavailable, submit, question.questionId]);
+  }, [answer, locked, submit, question.questionId]);
 
   // Which answer to treat as the learner's, preferring what the graded record
   // committed over what this browser happens to remember.
@@ -207,28 +210,19 @@ const SingleMasteryQuestionCard = memo(function SingleMasteryQuestionCard({
   };
 
   return (
-    <div className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}>
+    <div
+      className={"my-4 border-l-2 pl-4 transition-colors sm:pl-5 " + rule}
+      data-keep-page={unsentAnswer || undefined}
+    >
       {meta.length > 0 ? (
         <div className="text-[11px] leading-5 text-[var(--muted-foreground)]">
           {meta.join(" · ")}
         </div>
       ) : null}
 
-      <div className="mt-0.5 font-serif text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
+      <div className="mt-0.5 font-sans text-[15.5px] font-semibold leading-relaxed tracking-[-0.01em] text-[var(--foreground)]">
         <LearningText size={15.5}><InlineMarkdown content={question.prompt} /></LearningText>
       </div>
-      {question.visual && <div className="mt-3 space-y-2 text-xs text-[var(--muted-foreground)]">
-        <p>{grade?.independent === false || question.visual.hintsUsed || question.visual.answerCues !== "none" ? t("Guided visual practice — this does not demonstrate independent mastery.") : t("Visual practice with the original source.")}</p>
-        {sourceUnavailable && <p role="alert">{t("The source image is unavailable. Open the source or ask your tutor to inspect its current version.")}</p>}
-        {question.visual.keyStatus !== "verified" && <p>{t("The reference key is uncertain. This practice will remain ungraded.")}</p>}
-        {question.visual.pixelsInspected === false && <p>{t("Current model input has no verified source pixels. Retrieve the image again with a vision-capable model before grading.")}</p>}
-        {question.visual.sources.map((source, index) => <figure key={`${source.imageUrl}-${index}`}>
-          {/* Authenticated source endpoints need the browser's own cookies. */}
-          <a href={source.imageUrl} target="_blank" rel="noreferrer"><img src={source.imageUrl} alt={t("Original source evidence")} onError={() => setSourceUnavailable(true)} className="max-h-80 max-w-full object-contain" /></a>
-          <figcaption><a className="underline" href={source.url} target="_blank" rel="noreferrer">{source.sourcePath}{source.page ? ` · ${t("Page")} ${source.page}` : ""}</a></figcaption>
-        </figure>)}
-      </div>}
-
       {hasChoices ? (
         <div className="mt-2.5 flex flex-col gap-0.5">
           {question.options.map((option, idx) => (
@@ -258,7 +252,7 @@ const SingleMasteryQuestionCard = memo(function SingleMasteryQuestionCard({
               placeholder={t("Write your answer…")}
               rows={hasChoices ? 2 : 3}
               disabled={locked}
-              className="w-full resize-y rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-2 text-[13.5px] leading-relaxed text-[var(--foreground)] outline-none transition-colors placeholder:text-[color-mix(in_srgb,var(--muted-foreground)_75%,transparent)] focus:border-[color-mix(in_srgb,var(--foreground)_35%,transparent)] disabled:opacity-60"
+              className="w-full resize-y rounded-lg border border-[var(--border)] bg-transparent px-2.5 py-2 text-[13.5px] leading-relaxed text-[var(--foreground)] outline-hidden transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[color-mix(in_srgb,var(--foreground)_35%,transparent)] disabled:opacity-60"
             />
           ) : (
             <button
@@ -343,8 +337,8 @@ const SingleMasteryQuestionCard = memo(function SingleMasteryQuestionCard({
             <button
               type="button"
               onClick={handleSubmit}
-              disabled={locked || !answer || sourceUnavailable}
-              className="rounded-md bg-[var(--primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              disabled={locked || !answer}
+              className="rounded-md bg-[var(--primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-foreground)] transition-colors hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {t("Submit")}
             </button>
@@ -367,7 +361,7 @@ function GroupedMasteryQuestionCard({
   question, grade, answered, skipped, onSubmit, onSkip, onChallenge, rejectionKey,
 }: MasteryQuestionCardProps) {
   const { t } = useTranslation();
-  const [answers, setAnswers] = useState<Record<string, { text: string; available: boolean }>>({});
+  const [answers, setAnswers] = useState<Record<string, string>>({});
   const [skipping, setSkipping] = useState(false);
   const [skipFailed, setSkipFailed] = useState(false);
   const questions = question.questions ?? [];
@@ -376,17 +370,17 @@ function GroupedMasteryQuestionCard({
   const settled = ((answered || Boolean(grade)) && grade?.complete !== false && grade?.final !== false) || skipped === true;
   const locked = settled || sending || skipping;
   const remaining = questions.filter((part) => !grade?.results?.some((result) => result.questionId === part.questionId && result.final !== false));
-  const drafted = remaining.filter((part) => Boolean(answers[part.questionId]?.text));
-  const ready = questions.length >= 2 && drafted.length > 0 && drafted.every((part) => answers[part.questionId]?.available);
+  const drafted = remaining.filter((part) => Boolean(answers[part.questionId]));
+  const ready = questions.length >= 2 && drafted.length > 0;
 
-  const updateAnswer = useCallback((questionId: string, text: string, available: boolean) => {
-    setAnswers((current) => current[questionId]?.text === text && current[questionId]?.available === available
-      ? current : { ...current, [questionId]: { text, available } });
+  const updateAnswer = useCallback((questionId: string, text: string) => {
+    setAnswers((current) => current[questionId] === text
+      ? current : { ...current, [questionId]: text });
   }, []);
 
   const handleSubmit = () => {
     if (locked || !ready) return;
-    const parts = drafted.map((part) => ({ questionId: part.questionId, text: answers[part.questionId].text }));
+    const parts = drafted.map((part) => ({ questionId: part.questionId, text: answers[part.questionId] }));
     void submit({ text: parts.map((part) => `${questions.findIndex((question) => question.questionId === part.questionId) + 1}. ${part.text}`).join("\n"), answers: parts });
   };
 
@@ -406,7 +400,7 @@ function GroupedMasteryQuestionCard({
   };
 
   return <section className="my-4" aria-label={question.prompt}>
-    {question.prompt && <div className="font-serif font-semibold"><LearningText size={16}><InlineMarkdown content={question.prompt} /></LearningText></div>}
+    {question.prompt && <div className="font-sans font-semibold"><LearningText size={16}><InlineMarkdown content={question.prompt} /></LearningText></div>}
     {questions.map((part) => {
       const partGrade = grade?.results?.find((result) => result.questionId === part.questionId) ?? null;
       return <SingleMasteryQuestionCard key={part.questionId} question={part} grade={partGrade}

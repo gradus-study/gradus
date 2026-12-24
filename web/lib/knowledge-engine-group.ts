@@ -1,10 +1,10 @@
+// Modified by the Gradus project, 2026.
 export type KnowledgeEngineGroup = "local" | "server" | "cloud";
 
-const CLOUD_ENGINE_IDS = new Set(["pageindex", "ima"]);
+const CLOUD_ENGINE_IDS = new Set(["ima"]);
 const SERVER_ENGINE_IDS = new Set(["lightrag-server"]);
 const LOCAL_ENGINE_IDS = new Set([
-  "llamaindex",
-  "pageindex-oss",
+  "cheap_first",
   "graphrag",
   "lightrag",
 ]);

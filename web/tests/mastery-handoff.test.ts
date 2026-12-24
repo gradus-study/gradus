@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -109,24 +110,21 @@ test("one card per destination, but two destinations both survive", () => {
   );
 });
 
-test("routes: open resumes a session, new lands on the draft route", () => {
-  assert.equal(
-    masteryHandoffHref({ ...OPEN, kind: "open" } as never),
-    "/learning/mastery/stats_101/sessions/sess_7",
-  );
+test("routes: open resumes a session, new opens learning mode on the path", () => {
+  assert.equal(masteryHandoffHref({ ...OPEN, kind: "open" } as never), "/chat/sess_7");
   assert.equal(
     masteryHandoffHref({ ...OPEN, kind: "new", session_id: "" } as never),
-    "/learning/mastery/stats_101/sessions",
+    "/chat?mode=learning&path=stats_101",
   );
 });
 
 test("ids that reached us through a model are percent-encoded", () => {
   assert.equal(
-    masteryHandoffHref({
-      ...OPEN,
-      path_id: "a/b",
-      session_id: "c d",
-    } as never),
-    "/learning/mastery/a%2Fb/sessions/c%20d",
+    masteryHandoffHref({ ...OPEN, path_id: "a/b", session_id: "c d" } as never),
+    "/chat/c%20d",
+  );
+  assert.equal(
+    masteryHandoffHref({ ...OPEN, kind: "new", path_id: "a/b&x=1", session_id: "" } as never),
+    "/chat?mode=learning&path=a%2Fb%26x%3D1",
   );
 });

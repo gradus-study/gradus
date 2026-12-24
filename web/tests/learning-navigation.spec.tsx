@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { LearningNavigation } from '@/components/sidebar/LearningNavigation'
@@ -9,7 +10,7 @@ vi.mock('@/components/layout/AppShell', () => ({ useSidebarDrawer: () => null })
 const mastery = vi.hoisted(() => ({ topics: [] as unknown[] }))
 vi.mock('@/hooks/useLearningIndex', () => ({ useLearningIndex: () => ({
   loading: false, failed: [], retry: vi.fn(), sources: {
-    books: [], mastery: mastery.topics, reading: [], watching: [], practice: [
+    mastery: mastery.topics, practice: [
       { id: 1, question: 'Older material, recently studied', created_at: 100, updated_at: 900, content_workspace_id: 'physics' },
       { id: 2, question: 'Newly created material', created_at: 800, updated_at: 800, content_workspace_id: '' },
     ],
@@ -18,6 +19,15 @@ vi.mock('@/hooks/useLearningIndex', () => ({ useLearningIndex: () => ({
 beforeEach(() => {
   localStorage.clear()
   mastery.topics = []
+})
+
+it('leads with a new learning conversation row that opens the chat page in learning mode', () => {
+  render(<LearningNavigation />)
+  const link = screen.getByRole('link', { name: 'New learning conversation' })
+  expect(link).toHaveAttribute('href', '/chat?mode=learning')
+  const links = screen.getAllByRole('link')
+  expect(links[0]).toBe(link)
+  expect(links[1]).toHaveAttribute('href', '/learning/new')
 })
 
 it('sorts by creation independently of activity and retains the preference', () => {

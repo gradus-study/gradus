@@ -1,15 +1,8 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { Fragment, memo, useEffect, useRef, useState } from "react";
-import {
-  BookMarked,
-  BookOpen,
-  Bot,
-  ChevronRight,
-  Database,
-  Paperclip,
-  UserRound,
-} from "lucide-react";
+import { Bot, ChevronRight, Database, Paperclip, UserRound } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SPACE_ITEMS } from "@/lib/space-items";
 import { setPickerOrigin } from "@/lib/picker-origin";
@@ -19,24 +12,16 @@ type SelectableSpaceKey =
   | "knowledge"
   | "chat_history"
   | "my_agents"
-  | "books"
-  | "reading"
-  | "notebooks"
   | "question_bank"
-  | "persona"
-  | "memory";
+  | "persona";
 
 export interface ChatSpaceSelectionCounts {
   attachments: number;
   knowledge: number;
   chatHistory: number;
   myAgents: number;
-  books: number;
-  reading: number;
-  notebooks: number;
   questionBank: number;
   persona: number;
-  memory: number;
 }
 
 interface ChatSpaceMenuProps {
@@ -54,8 +39,6 @@ interface ChatSpaceMenuProps {
   personaAvailable?: boolean;
   /** Hide the My Agents entry (e.g. the quiz follow-up surface). */
   agentsAvailable?: boolean;
-  /** Show imported Reading materials on surfaces that wire its picker. */
-  readingAvailable?: boolean;
   onSelectItem: (key: SelectableSpaceKey) => void;
 }
 
@@ -64,12 +47,8 @@ const ITEM_ORDER: SelectableSpaceKey[] = [
   "knowledge",
   "chat_history",
   "my_agents",
-  "books",
-  "reading",
-  "notebooks",
   "question_bank",
   "persona",
-  "memory",
 ];
 
 function countFor(
@@ -85,18 +64,10 @@ function countFor(
       return counts.chatHistory;
     case "my_agents":
       return counts.myAgents;
-    case "books":
-      return counts.books;
-    case "reading":
-      return counts.reading;
-    case "notebooks":
-      return counts.notebooks;
     case "question_bank":
       return counts.questionBank;
     case "persona":
       return counts.persona;
-    case "memory":
-      return counts.memory;
     default:
       return 0;
   }
@@ -109,7 +80,6 @@ export default memo(function ChatSpaceMenu({
   knowledgeAvailable = true,
   personaAvailable = true,
   agentsAvailable = true,
-  readingAvailable = false,
   onSelectItem,
 }: ChatSpaceMenuProps) {
   const { t } = useTranslation();
@@ -122,7 +92,6 @@ export default memo(function ChatSpaceMenu({
     if (key === "knowledge") return knowledgeAvailable;
     if (key === "persona") return personaAvailable;
     if (key === "my_agents") return agentsAvailable;
-    if (key === "reading") return readingAvailable;
     return true;
   })
     .map((key) => {
@@ -150,22 +119,6 @@ export default memo(function ChatSpaceMenu({
           label: variant === "resources" ? "Agent conversations" : "My Agents",
           description: "Reference imported Claude Code / Codex conversations.",
           icon: Bot,
-        };
-      }
-      if (key === "books") {
-        return {
-          key,
-          label: "Books",
-          description: "Reference generated book chapters in chat.",
-          icon: BookOpen,
-        };
-      }
-      if (key === "reading") {
-        return {
-          key,
-          label: "Reading",
-          description: "Reference imported reading sections in chat.",
-          icon: BookMarked,
         };
       }
       if (key === "persona") {
@@ -318,7 +271,7 @@ export default memo(function ChatSpaceMenu({
                   <ChevronRight
                     size={14}
                     strokeWidth={1.8}
-                    className="shrink-0 text-[var(--muted-foreground)]/55"
+                    className="shrink-0 text-[var(--muted-foreground)]"
                   />
                 )}
               </button>

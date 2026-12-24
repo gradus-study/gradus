@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 export const IMA_PROVIDER = "ima";
 
 export type ImaConnectionMode = "automatic" | "manual";
@@ -40,6 +41,23 @@ interface ProviderChoice {
 export const createProviders = <T extends ProviderChoice>(
   providers: T[],
 ): T[] => providers.filter((provider) => provider.id !== IMA_PROVIDER);
+
+export const NEW_KB_DEFAULT_PROVIDER = "cheap_first";
+
+/** Engine preselected when the create dialog opens: the requested source if it is
+ * a create choice, else cheap_first, else the first create choice. */
+export const defaultCreateProvider = (
+  providers: ProviderChoice[],
+  requested?: string,
+): string => {
+  const choices = createProviders(providers);
+  return (
+    choices.find((item) => item.id === requested)?.id ??
+    choices.find((item) => item.id === NEW_KB_DEFAULT_PROVIDER)?.id ??
+    choices[0]?.id ??
+    NEW_KB_DEFAULT_PROVIDER
+  );
+};
 
 export const linkSourceEnabled = (provider: ProviderChoice): boolean =>
   provider.id === IMA_PROVIDER || Boolean(provider.linkable);

@@ -1,4 +1,7 @@
 "use client";
+// Modified by the Gradus project, 2026.
+
+import { mathSpanMatcher } from "./math-spans";
 
 const INVISIBLE_CONTROL_REGEX =
   /[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g;
@@ -143,8 +146,7 @@ const INLINE_CODE_SPAN_REGEX = /`[^`\n]*`/g;
 // The inline form mirrors remark-math's "tight" rule — no space just inside the
 // delimiters — so prose currency like "$5 and $10" is not swallowed, while real
 // inline math ($x = [1, 5, 9]$) is protected from citation linkification.
-const MATH_SPAN_REGEX =
-  /\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\n])*?(?<!\s)\$/g;
+const MATH_SPAN_REGEX = mathSpanMatcher({ tight: true, slashDelimiters: true });
 // ``**Label: **value`` — a label whose closing marker has whitespace just
 // inside it, which CommonMark does not read as strong emphasis, so the raw
 // asterisks stay on screen. Deliberately narrow: the capture must start at a
@@ -403,7 +405,21 @@ const EXISTING_RESEARCH_CITATION_LINK_REGEX = new RegExp(
   "gi",
 );
 const REFERENCE_LIST_START_REGEX =
-  /^##\s+(References|参考文献|参考资料)|<details\b[^>]*\bid=["']references["'][^>]*>/im;
+  /^##\s+(References|参考文献|参考资料)|^#{2,4}[ \t]+参考与引用[ \t]*$|<details\b[^>]*\bid=["']references["'][^>]*>/im;
+
+// Numeric marker with an optional locator, `[2]`, `[1, 2]`,
+// `[2, §2.3]`, `[2, p.45]`, `[3, pp.12–14]`, `[2, Ch.3]`, `[1, Thm 3.4]`.
+// The locator set is closed; any other free text is not a citation marker.
+const CITATION_LOCATOR = String.raw`(?:§\s?\d+(?:[.\-–]\d+)*|pp?\.\s?\d+(?:\s?[-–]\s?\d+)?|Ch\.\s?\d+|(?:Thm\.?|Theorem)\s?\d+(?:\.\d+)*|[图表式]\s?\d+(?:[.\-–]\d+)*|第\d+[章节])`;
+const CITATION_LOCATOR_ONLY_REGEX = new RegExp(`^${CITATION_LOCATOR}$`);
+// Not preceded by `[`, `!` (image) or `]` (reference-style link `[text][1]`).
+const NUMERIC_MARKER_REGEX = new RegExp(
+  String.raw`(?<![\[!\]])\[(\d+(?:\s*,\s*\d+)*(?:\s*,\s*${CITATION_LOCATOR})?)\]`,
+  "g",
+);
+const NUMERIC_ONLY_GROUP_REGEX = /^\d+(?:\s*,\s*\d+)*$/;
+const REFERENCE_ENTRY_LINE_REGEX = /^[ \t]*(?:[-*][ \t]+)?\[(\d+)\](?:[ \t]|$)/gm;
+const REFERENCE_ENTRY_STRONG_REGEX = /<strong>\s*\[(\d+)\]\s*<\/strong>/g;
 const REFERENCE_LIST_DATA_ID_REGEX =
   /data-citation-id=["'](CIT-\d+-\d+|PLAN-\d+)["']/gi;
 const RESEARCH_CITATION_ID_TEXT_REGEX = /\b(CIT-\d+-\d+|PLAN-\d+)\b/gi;
@@ -437,8 +453,107 @@ function unwrapBacktickedCitations(content: string): string {
     ),
     // Only strip the backticks when the bracket is a citation group; a
     // backticked number array (`[1, 5, 9, 5, 3, 2, 7]`) stays code.
+    // A purely numeric `[1]` inside backticks stays code; only
+    // prefixed / research ids (`web-1`, `CIT-1-01`) are unwrapped.
     (match, inner: string, refs: string) =>
-      isLikelyCitationList(refs) ? inner : match,
+      !NUMERIC_ONLY_GROUP_REGEX.test(refs) && isLikelyCitationList(refs)
+        ? inner
+        : match,
+  );
+}
+
+/** Numbers that have an entry (`[N] ` line or `<strong>[N]</strong>`) in the reference section. */
+function collectReferenceEntryNumbers(tail: string): Set<string> {
+  const numbers = new Set<string>();
+  for (const m of tail.matchAll(REFERENCE_ENTRY_LINE_REGEX)) numbers.add(m[1]);
+  for (const m of tail.matchAll(REFERENCE_ENTRY_STRONG_REGEX)) numbers.add(m[1]);
+  return numbers;
+}
+
+/**
+ * Split a citation chip label (`1, 2` or `2, §2.3`) into reference ids and an
+ * optional trailing locator, so the renderers can show the locator as plain
+ * text instead of a second clickable part.
+ */
+export function splitCitationLabel(label: string): {
+  ids: string[];
+  locator: string;
+} {
+  const parts = String(label || "")
+    .split(/\s*,\s*/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const isId = (p: string) =>
+    /^(?:(?:web|rag|code|src)-\d+|\d+|CIT-\d+-\d+|PLAN-\d+)$/i.test(p);
+  if (parts.length > 1 && !isId(parts[parts.length - 1])) {
+    return { ids: parts.slice(0, -1), locator: parts[parts.length - 1] };
+  }
+  return { ids: parts, locator: "" };
+}
+
+/**
+ * Is the text inside `(...)` after a numeric label the target of an ordinary
+ * Markdown link? Path, file, URI, `<...>` and `"title"` forms are links;
+ * a locator-like `p.3` / `pp.3-4` / `§2.3` and plain words are citation text.
+ */
+function isMarkdownLinkTarget(target: string): boolean {
+  const t = target.trim();
+  if (!t) return true;
+  // `<...>` autolink targets; an earlier step may already have wrapped them in
+  // backticks, which are masked as INLINE_CODE placeholders at this point.
+  if (t.startsWith("<") || t.startsWith("\u0000INLINE_CODE")) return true;
+  if (/^\S+\s+["']/.test(t)) return true;
+  if (/\s/.test(t)) return false;
+  if (CITATION_LOCATOR_ONLY_REGEX.test(t)) return false;
+  return /[./:#]/.test(t);
+}
+
+/**
+ * Link numeric markers (with optional locator) against a reference section.
+ * A group links only when every number has an entry; otherwise it stays plain.
+ */
+function linkifyNumericMarkers(
+  body: string,
+  entries: Set<string>,
+  citationNumbers: Map<string, number>,
+): string {
+  return body.replace(
+    NUMERIC_MARKER_REGEX,
+    (match: string, inner: string, offset: number, whole: string) => {
+      const parts = inner.split(/\s*,\s*/);
+      const numbers = parts.filter((p) => /^\d+$/.test(p));
+      const hasLocator = numbers.length !== parts.length;
+      if (!hasLocator && !isLikelyCitationList(inner)) return match;
+      if (!numbers.every((n) => entries.has(n))) return match;
+
+      const end = offset + match.length;
+      const next = whole.charAt(end);
+      // `[N]: url` is a reference definition when it starts a line, possibly
+      // indented or inside a blockquote.
+      if (next === ":") {
+        const lineStart = whole.lastIndexOf("\n", offset - 1) + 1;
+        if (/^[ \t]*(?:>[ \t]*)*$/.test(whole.slice(lineStart, offset))) {
+          return match;
+        }
+      }
+      // `[N](target)` is an ordinary Markdown link when the target looks like
+      // one; `[N](第三节)` is a citation. The lookahead is bounded.
+      if (next === "(") {
+        const head = whole.slice(end + 1, end + 201).split("\n", 1)[0];
+        const close = head.indexOf(")");
+        if (close < 0 || isMarkdownLinkTarget(head.slice(0, close))) {
+          return match;
+        }
+      }
+      // `**[1]` opens bold; `**术语**[2]` follows a closing `**`.
+      if (offset >= 2 && whole.slice(offset - 2, offset) === "**") {
+        const prev = offset >= 3 ? whole.charAt(offset - 3) : "";
+        if (!prev || /[\s(（\[*]/.test(prev)) return match;
+      }
+      return hasLocator
+        ? `[${inner}](#references "citation")`
+        : formatCitationLinks(inner, citationNumbers);
+    },
   );
 }
 
@@ -458,23 +573,29 @@ function linkifyCitations(content: string): string {
     (_match, id: string) => formatCitationLinks(id.trim(), citationNumbers),
   );
 
+  // With a numbered reference list, numeric markers (locators,
+  // bold-adjacent, before `:`/`(`) link only when an entry exists. Without
+  // any parsed entry the legacy behaviour below is kept unchanged.
+  const entries =
+    refSectionIdx >= 0
+      ? collectReferenceEntryNumbers(tail)
+      : new Set<string>();
+  const entryGate = entries.size > 0;
+  if (entryGate) {
+    linked = linkifyNumericMarkers(linked, entries, citationNumbers);
+  }
+
   // Convert bare [web-1] / [rag-1] / [1] / [1, 3] references to a single citation
   // link — but only when the bracket is a citation group, not a number array.
   linked = linked.replace(INLINE_CITATION_REGEX, (match, refs: string) => {
+    if (entryGate && NUMERIC_ONLY_GROUP_REGEX.test(refs)) return match;
     return isLikelyCitationList(refs)
       ? formatCitationLinks(refs, citationNumbers)
       : match;
   });
 
-  // Handle escaped bare citations like \[web-1\] or \[1\] that linkifyCitations missed
-  linked = linked.replace(
-    new RegExp(String.raw`\\\[(${MULTI_CIT})\\\](?!\s*\()`, "g"),
-    (match, refs: string) => {
-      return isLikelyCitationList(refs)
-        ? formatCitationLinks(refs, citationNumbers)
-        : match;
-    },
-  );
+  // `\[1\]` needs no branch here: `\[...\]` is display math, masked by
+  // MATH_SPAN_REGEX before linkification.
 
   // Remove stray space before trailing punctuation after citations
   linked = linked.replace(
@@ -554,7 +675,7 @@ function formatCitationLinks(
 
 function maskProtectedSpans(
   content: string,
-  regex: RegExp,
+  regex: RegExp | typeof MATH_SPAN_REGEX,
   label: string,
 ): { masked: string; restore: (value: string) => string } {
   const protectedSpans: string[] = [];
@@ -964,12 +1085,51 @@ export function normalizeAtxHeadings(content: string): string {
     .join("\n");
 }
 
+const HTML_COMMENT_REGEX = /<!--[\s\S]*?(?:-->|$)/g;
+const UNCLOSED_FENCED_CODE_REGEX = /```[\s\S]*$/;
+
+/**
+ * Hide `<!-- ... -->` comments from display (a comment still being streamed,
+ * with no closing `-->` yet, is hidden to the end). Comments inside fenced
+ * code blocks (closed or still open) and inline code spans are kept. Display
+ * only: callers never write the result back to stored history. With
+ * `preserveLines` each comment is replaced by its newlines, so source line
+ * numbers stay valid.
+ */
+export function stripHtmlCommentsForDisplay(
+  content: string,
+  preserveLines = false,
+): string {
+  if (!content || !content.includes("<!--")) return content;
+  const fenced = maskProtectedSpans(
+    content,
+    FENCED_CODE_BLOCK_REGEX,
+    "COMMENT_FENCED_CODE",
+  );
+  const open = maskProtectedSpans(
+    fenced.masked,
+    UNCLOSED_FENCED_CODE_REGEX,
+    "COMMENT_OPEN_FENCE",
+  );
+  const inline = maskProtectedSpans(
+    open.masked,
+    INLINE_CODE_SPAN_REGEX,
+    "COMMENT_INLINE_CODE",
+  );
+  const stripped = inline.masked.replace(HTML_COMMENT_REGEX, (comment) =>
+    preserveLines ? comment.replace(/[^\n]/g, "") : "",
+  );
+  return fenced.restore(open.restore(inline.restore(stripped)));
+}
+
 export function normalizeMarkdownForDisplay(content: string): string {
   if (!content) return "";
 
   const normalized = stripInvisibleCharacters(
     normalizeAtxHeadings(
-      decodeEscapedUnicodeRuns(String(content).replace(/\r\n/g, "\n")),
+      decodeEscapedUnicodeRuns(
+        stripHtmlCommentsForDisplay(String(content).replace(/\r\n/g, "\n")),
+      ),
     ),
   )
     .replace(EMPTY_DETAILS_REGEX, "")

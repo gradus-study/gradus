@@ -1,9 +1,10 @@
+// Modified by the Gradus project, 2026.
 import type { ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 export const INPUT_CLS =
-  "h-[30px] rounded-lg border border-[var(--border)]/30 bg-[var(--background)]/50 px-2.5 text-[12px] text-[var(--foreground)] outline-none transition-colors hover:border-[var(--border)]/50 focus:border-[var(--primary)]/35 placeholder:text-[var(--muted-foreground)]/40";
+  "h-[30px] rounded-lg border border-[var(--border)]/30 bg-[var(--background)]/50 px-2.5 text-[12px] text-[var(--foreground)] outline-hidden transition-colors hover:border-[var(--border)]/50 focus:border-[var(--primary)]/35 placeholder:text-[var(--muted-foreground)]";
 
 export function Field({
   label,
@@ -16,7 +17,7 @@ export function Field({
 }) {
   return (
     <label className={`flex min-w-0 flex-col ${width || ""}`}>
-      <span className="mb-0.5 text-[10px] font-medium text-[var(--muted-foreground)]/60">
+      <span className="mb-0.5 text-[10px] font-medium text-[var(--muted-foreground)]">
         {label}
       </span>
       {children}
@@ -26,7 +27,7 @@ export function Field({
 
 /**
  * Shared header used by every capability-specific config panel
- * (Quiz / Math Animator / Visualize / Deep Research).
+ * (Quiz / Deep Research).
  *
  * The body is hidden when `collapsed` is true; a one-line summary is shown
  * next to the chevron so the user can verify the current settings without
@@ -55,13 +56,13 @@ export function CollapsibleConfigSection({
       >
         <ChevronDown
           size={10}
-          className={`shrink-0 text-[var(--muted-foreground)]/40 transition-transform ${collapsed ? "-rotate-90" : ""}`}
+          className={`shrink-0 text-[var(--muted-foreground)] transition-transform ${collapsed ? "-rotate-90" : ""}`}
         />
-        <span className="text-[10px] font-medium text-[var(--muted-foreground)]/55">
+        <span className="text-[10px] font-medium text-[var(--muted-foreground)]">
           {t("Settings")}
         </span>
         {collapsed && summary && (
-          <span className="min-w-0 truncate text-[10px] text-[var(--muted-foreground)]/30">
+          <span className="min-w-0 truncate text-[10px] text-[var(--muted-foreground)]">
             — {summary}
           </span>
         )}

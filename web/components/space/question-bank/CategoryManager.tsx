@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useCallback, useState } from "react";
@@ -74,7 +75,7 @@ export default function CategoryManager({
                     if (event.key === "Enter") void commitRename();
                     if (event.key === "Escape") setRenaming(null);
                   }}
-                  className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-[12.5px] text-[var(--foreground)] outline-none focus:border-[var(--primary)]/50"
+                  className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1 text-[12.5px] text-[var(--foreground)] outline-hidden focus:border-[var(--primary)]/50"
                 />
                 <Tooltip label={t("Save")}>
                   <button
@@ -165,7 +166,7 @@ export default function CategoryManager({
             });
           }}
           placeholder={t("New tag name...")}
-          className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-[12px] text-[var(--foreground)] outline-none transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)]/50"
+          className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-1.5 text-[12px] text-[var(--foreground)] outline-hidden transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)]/50"
         />
         <button
           type="button"

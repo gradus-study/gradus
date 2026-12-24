@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -117,7 +118,7 @@ test("settings-context: persistUiSettingsPatch sends only the changed code-block
   });
 });
 
-test("settings-context: persistUiSettingsPatch can save theme without sending code-block fields", async () => {
+test("settings-context: persistUiSettingsPatch drops theme, which is browser-local", async () => {
   const persist = (settingsContext as any).persistUiSettingsPatch;
 
   assert.equal(typeof persist, "function");
@@ -134,9 +135,7 @@ test("settings-context: persistUiSettingsPatch can save theme without sending co
     },
   );
 
-  assert.deepEqual(JSON.parse(String(capturedInit?.body)), {
-    theme: "dark",
-  });
+  assert.deepEqual(JSON.parse(String(capturedInit?.body)), {});
 });
 
 test("settings-context: syncLoadedCodeBlockSettingsToAppShell handles string boolean representations from backend", () => {
@@ -241,8 +240,8 @@ test("settings-context: routes code-block state through the AppShell single sour
     /syncLoadedCodeBlockSettingsToAppShell\(\s*payload\.ui,?\s*\)/,
     "loadSettings should push backend-loaded code-block values into the AppShell source.",
   );
-  // User edits stay in the global draft until Apply publishes to AppShell.
-  assert.match(source, /stageUi\(\{ code_block_show_line_numbers \}\)/);
-  assert.match(source, /stageUi\(\{ code_block_wrap_long_lines \}\)/);
-  assert.match(source, /syncLoadedCodeBlockSettingsToAppShell\(ui\)/);
+  // User edits persist directly to browser storage and server UI settings.
+  assert.match(source, /writeStoredCodeBlockShowLineNumbers\(next\)/);
+  assert.match(source, /writeStoredCodeBlockWrapLongLines\(next\)/);
+  assert.match(source, /persistUiSettingsPatch/);
 });

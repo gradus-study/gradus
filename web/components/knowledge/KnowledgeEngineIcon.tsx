@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { Database } from "lucide-react";
 
 /**
@@ -8,9 +9,6 @@ import { Database } from "lucide-react";
  * organization avatar for both its embedded and server variants.
  */
 const KNOWLEDGE_ICONS: Record<string, string> = {
-  llamaindex: "/knowledge-engine-icons/llamaindex.png",
-  pageindex: "/knowledge-engine-icons/pageindex.png",
-  "pageindex-oss": "/knowledge-engine-icons/pageindex.png",
   graphrag: "/knowledge-engine-icons/graphrag.png",
   lightrag: "/knowledge-engine-icons/lightrag.jpg",
   "lightrag-server": "/knowledge-engine-icons/lightrag.jpg",
@@ -25,7 +23,7 @@ export function knowledgeSourceIconId(input: {
 }): string {
   if (input.type === "obsidian") return "obsidian";
   if (input.type === "marginnote4") return "marginnote4";
-  return input.provider || "llamaindex";
+  return input.provider || "cheap_first";
 }
 
 export default function KnowledgeEngineIcon({

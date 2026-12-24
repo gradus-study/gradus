@@ -1,7 +1,9 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { ImmediateSelect } from '@/components/settings/InlineSettingField'
 import { nativeSelectClass, selectOptionClass } from '@/components/settings/shared'
 import { listLLMOptions, type LLMOption } from '@/lib/llm-options'
 
@@ -14,7 +16,7 @@ export function ImageDescriptionModelSetting({
 }: {
   value: Selection | null
   disabled: boolean
-  onChange: (selection: Selection | null) => void
+  onChange: (selection: Selection | null) => Promise<void> | void
 }) {
   const { t } = useTranslation()
   const [models, setModels] = useState<LLMOption[]>([])
@@ -44,14 +46,14 @@ export function ImageDescriptionModelSetting({
       <label htmlFor="image-description-model" className="mb-2 block text-[13px] font-medium">
         {t('Image description model')}
       </label>
-      <select
+      <ImmediateSelect
         id="image-description-model"
         className={nativeSelectClass}
         disabled={disabled}
         value={selected}
-        onChange={event => {
-          const model = models.find(item => key(item) === event.target.value)
-          onChange(model ? { profile_id: model.profile_id, model_id: model.model_id } : null)
+        onCommit={next => {
+          const model = models.find(item => key(item) === next)
+          return onChange(model ? { profile_id: model.profile_id, model_id: model.model_id } : null)
         }}
       >
         <option value="" className={selectOptionClass}>
@@ -67,7 +69,7 @@ export function ImageDescriptionModelSetting({
             {model.profile_name} / {model.model_name}
           </option>
         ))}
-      </select>
+      </ImmediateSelect>
       <p className="mt-2 text-xs text-[var(--muted-foreground)]">
         {t(
           'Select a vision model for image descriptions in documents.'

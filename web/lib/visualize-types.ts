@@ -1,5 +1,4 @@
-import type { MathAnimatorResult } from "@/lib/math-animator-types";
-import { extractMathAnimatorResult } from "@/lib/math-animator-types";
+// Modified by the Gradus project, 2026.
 
 export type VisualizeTextRenderType =
   | "svg"
@@ -7,63 +6,7 @@ export type VisualizeTextRenderType =
   | "mermaid"
   | "mindmap"
   | "html";
-export type VisualizeManimRenderType = "manim_video" | "manim_image";
 export type VisualizeRenderType = string;
-export type VisualizeRenderMode = "auto" | (string & {});
-
-export interface VisualizeFormConfig {
-  render_mode: VisualizeRenderMode;
-  quality: "low" | "medium" | "high";
-  style_hint: string;
-}
-
-export const DEFAULT_VISUALIZE_CONFIG: VisualizeFormConfig = {
-  render_mode: "auto",
-  quality: "medium",
-  style_hint: "",
-};
-
-export function buildVisualizeWSConfig(
-  cfg: VisualizeFormConfig,
-): Record<string, unknown> {
-  return {
-    render_mode: cfg.render_mode,
-    quality: cfg.quality,
-    style_hint: cfg.style_hint.trim(),
-  };
-}
-
-const VISUALIZE_RENDER_LABELS: Record<string, string> = {
-  auto: "Auto",
-  chartjs: "Chart.js",
-  svg: "SVG",
-  mermaid: "Mermaid",
-  mindmap: "Mind map",
-  html: "HTML",
-  geogebra: "GeoGebra",
-  manim_video: "Animation",
-  manim_image: "Storyboard",
-};
-
-export function isManimRenderType(
-  renderType: string,
-): renderType is VisualizeManimRenderType {
-  return renderType === "manim_video" || renderType === "manim_image";
-}
-
-export function summarizeVisualizeConfig(
-  cfg: VisualizeFormConfig,
-  translate?: (key: string) => string,
-): string {
-  const label = VISUALIZE_RENDER_LABELS[cfg.render_mode] ?? cfg.render_mode;
-  const text = translate ? translate(label) : label;
-  if (isManimRenderType(cfg.render_mode)) {
-    const qLabel = cfg.quality.charAt(0).toUpperCase() + cfg.quality.slice(1);
-    const q = translate ? translate(qLabel) : qLabel;
-    return `${text} · ${q}`;
-  }
-  return text;
-}
 
 export interface VisualizerRendererRef {
   id: string;
@@ -112,18 +55,7 @@ export interface VisualizeCanvasResult {
   };
 }
 
-export interface VisualizeManimResult {
-  render_type: VisualizeManimRenderType;
-  manim: MathAnimatorResult;
-}
-
-export type VisualizeResult = VisualizeCanvasResult | VisualizeManimResult;
-
-export function isManimResult(
-  result: VisualizeResult,
-): result is VisualizeManimResult {
-  return isManimRenderType(result.render_type) && "manim" in result;
-}
+export type VisualizeResult = VisualizeCanvasResult
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object"
@@ -146,12 +78,6 @@ export function extractVisualizeResult(
   if (!resultMetadata) return null;
   const renderType = String(resultMetadata.render_type ?? "").trim();
   if (!renderType) return null;
-
-  if (isManimRenderType(renderType)) {
-    const manim = extractMathAnimatorResult(resultMetadata);
-    if (!manim) return null;
-    return { render_type: renderType, manim };
-  }
 
   const rendererRaw = record(resultMetadata.renderer);
   const payloadRaw = record(resultMetadata.payload);

@@ -1,0 +1,675 @@
+/* Modified by the Gradus project, 2026. */
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Derived from DeepTutor: web/app/globals.css. */
+/*
+ * Semantic theme tokens.
+ *
+ * Two orthogonal axes select the values:
+ *   - colour palette: the class on <html> (:root = Cream, .dark, .theme-snow,
+ *     .theme-glass), written by ThemeScript / lib/theme.ts from "deeptutor-theme";
+ *   - skin: the data-skin attribute on <html> (lib/theme-skins.ts), written from
+ *     the browser-local "deeptutor-skin": "clarity" (default), "radix" or "deeptutor".
+ *     The deeptutor skin uses the four palettes and the scale tokens below as
+ *     they are. Clarity overrides colours and scale under
+ *     [data-skin="clarity"]; Radix is a sibling skin with the same scale.
+ *     Both have a light and a dark variant only, and
+ *     lib/theme.ts never puts .theme-snow / .theme-glass on <html> under them.
+ *
+ * The palette and scale values equal what the app rendered before the token layer
+ * existed; tailwind.config.js references these variables with the same value as
+ * fallback. The palette blocks are moved verbatim from globals.css. The font
+ * families (--font-sans, --font-serif) replaced the next/font/google faces.
+ */
+
+/* ────────────────────────────────────────────────────────────────────────
+   Theme palettes — four families:
+     • Default (.theme-snow) → pure-white neutral greys, blue accent
+     • Cream (:root) and Dark (.dark) → warm family, terracotta accent
+     • Glass (.theme-glass) → translucent purple on near-black
+   Tokens that every theme must publish:
+     --background, --foreground, --card / --popover (+ their -foreground),
+     --primary (+ -foreground, -hover), --secondary, --muted (+ -foreground),
+     --accent (+ -foreground), --destructive (+ -foreground),
+     --border, --input, --ring,
+     --overlay   → scrim color for modal backdrops / picker shells
+                   (replaces hardcoded bg-black/40 in components)
+     --destructive-surface (+ -foreground) → tinted error banners / chips
+     --chart-1…16 → categorical data series (context-budget breakdown)
+ ──────────────────────────────────────────────────────────────────────── */
+
+/* Cream — near-white warm canvas. Reads as off-white at first glance;
+   the warm tint only surfaces on filled blocks (selected nav, panels)
+   and against the terracotta primary. Inspired by Claude's chrome:
+   keep bg essentially white, save the visible warmth for accents. */
+:root {
+  color-scheme: light;
+  --background: #fdfcf9;
+  --foreground: #1c1816;
+  --card: #ffffff;
+  --card-foreground: #1c1816;
+  --popover: #ffffff;
+  --popover-foreground: #1c1816;
+  --primary: #b0501e;
+  --primary-hover: #b45309; /* existing warm chart step */
+  --primary-foreground: #ffffff;
+  --secondary: #f5f2ea;
+  --secondary-foreground: #1c1816;
+  --muted: #f1ede2;
+  --muted-foreground: #6d645a;
+  --accent: #ece7d8;
+  --accent-foreground: #1c1816;
+  --destructive: #c53a2c;
+  --destructive-foreground: #ffffff;
+  --destructive-surface: #fbeae7;
+  --destructive-surface-foreground: #8a2015;
+  --border: #e6decc;
+  --input: #e6decc;
+  --ring: #b0501e;
+  --overlay: rgba(28, 24, 22, 0.42);
+  /* The image viewer always paints its controls on black, so its stage
+     needs a light hairline that stays legible in every palette. */
+  --viewer-stage-border: rgb(255 255 255 / 0.28);
+  --success: #237a4b;
+  --success-foreground: #14532d;
+  --success-surface: #ecf8f0;
+  --warning: #a15c00;
+  --warning-foreground: #713f12;
+  --warning-surface: #fff7df;
+  --info: #2563eb;
+  --info-foreground: #1e3a8a;
+  --info-surface: #eff6ff;
+  --chart-1: #4f46e5;
+  --chart-2: #0369a1;
+  --chart-3: #0f766e;
+  --chart-4: #047857;
+  --chart-5: #b45309;
+  --chart-6: #c2410c;
+  --chart-7: #a21caf;
+  --chart-8: #be185d;
+  --chart-9: #6d28d9;
+  --chart-10: #1d4ed8;
+  --chart-11: #0e7490;
+  --chart-12: #15803d;
+  --chart-13: #4d7c0f;
+  --chart-14: #a16207;
+  --chart-15: #9333ea;
+  --chart-16: #475569;
+  --surface-raised: #ffffff;
+  --shadow-raised: 0 16px 40px rgba(69, 49, 31, 0.12);
+}
+
+/* Dark — warm near-black, same terracotta family as Cream. */
+.dark {
+  color-scheme: dark;
+  --background: #1a1918;
+  --foreground: #e8e4de;
+  --card: #242220;
+  --card-foreground: #e8e4de;
+  --popover: #242220;
+  --popover-foreground: #e8e4de;
+  --primary: #d4734b;
+  --primary-hover: #fdba74; /* existing warm chart step */
+  --primary-foreground: #1a1918;
+  --secondary: #2a2725;
+  --secondary-foreground: #e8e4de;
+  --muted: #2a2725;
+  --muted-foreground: #9b9590;
+  --accent: #302d2a;
+  --accent-foreground: #e8e4de;
+  --destructive: #d44a3c;
+  --destructive-foreground: #ffffff;
+  --destructive-surface: #3a1f1c;
+  --destructive-surface-foreground: #ffb4ad;
+  --border: #3a3634;
+  --input: #3a3634;
+  --ring: #d4734b;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --success: #5fd08a;
+  --success-foreground: #bbf7d0;
+  --success-surface: #173424;
+  --warning: #f2b84b;
+  --warning-foreground: #fde68a;
+  --warning-surface: #3a2c16;
+  --info: #7ba7ff;
+  --info-foreground: #bfdbfe;
+  --info-surface: #172641;
+  --chart-1: #a5b4fc;
+  --chart-2: #7dd3fc;
+  --chart-3: #5eead4;
+  --chart-4: #6ee7b7;
+  --chart-5: #fcd34d;
+  --chart-6: #fdba74;
+  --chart-7: #f0abfc;
+  --chart-8: #f9a8d4;
+  --chart-9: #c4b5fd;
+  --chart-10: #60a5fa;
+  --chart-11: #22d3ee;
+  --chart-12: #4ade80;
+  --chart-13: #bef264;
+  --chart-14: #fef08a;
+  --chart-15: #c084fc;
+  --chart-16: #cbd5e1;
+  --surface-raised: #2a2826;
+  --shadow-raised: 0 16px 44px rgba(0, 0, 0, 0.32);
+}
+
+/* Default — pure-white neutral canvas (theme id "snow" kept for stored
+   preferences). No tint anywhere: flat #fff bg, plain grey surfaces and
+   borders. The only chroma is the blue primary on interactive accents,
+   in the spirit of Codex/ChatGPT chrome. */
+.theme-snow {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #0d0d0d;
+  --card: #ffffff;
+  --card-foreground: #0d0d0d;
+  --popover: #ffffff;
+  --popover-foreground: #0d0d0d;
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8; /* existing blue chart step */
+  --primary-foreground: #ffffff;
+  --secondary: #f7f7f7;
+  --secondary-foreground: #0d0d0d;
+  --muted: #f2f2f2;
+  --muted-foreground: #6e6e6e;
+  --accent: #ececec;
+  --accent-foreground: #0d0d0d;
+  --destructive: #d92d20;
+  --destructive-foreground: #ffffff;
+  --destructive-surface: #fef3f2;
+  --destructive-surface-foreground: #a01d14;
+  --border: #e5e5e5;
+  --input: #e5e5e5;
+  --ring: #2563eb;
+  --overlay: rgba(0, 0, 0, 0.4);
+  --success: #16794b;
+  --success-foreground: #14532d;
+  --success-surface: #ecfdf3;
+  --warning: #a15c00;
+  --warning-foreground: #713f12;
+  --warning-surface: #fffaeb;
+  --info: #2563eb;
+  --info-foreground: #1e3a8a;
+  --info-surface: #eff6ff;
+  --chart-1: #4f46e5;
+  --chart-2: #0369a1;
+  --chart-3: #0f766e;
+  --chart-4: #047857;
+  --chart-5: #b45309;
+  --chart-6: #c2410c;
+  --chart-7: #a21caf;
+  --chart-8: #be185d;
+  --chart-9: #6d28d9;
+  --chart-10: #1d4ed8;
+  --chart-11: #0e7490;
+  --chart-12: #15803d;
+  --chart-13: #4d7c0f;
+  --chart-14: #a16207;
+  --chart-15: #9333ea;
+  --chart-16: #475569;
+  --surface-raised: #ffffff;
+  --shadow-raised: 0 16px 40px rgba(13, 13, 13, 0.12);
+}
+
+/* Glass — translucent purple panels on near-black. Slightly brighter
+   primary so the accent reads against the radial gradient. */
+.theme-glass {
+  color-scheme: dark;
+  --background: #0e0d1a;
+  --foreground: #ffffff;
+  --card: rgba(255, 255, 255, 0.06);
+  --card-foreground: #ffffff;
+  --popover: rgba(24, 22, 36, 0.92);
+  --popover-foreground: #ffffff;
+  --primary: #a855f7;
+  --primary-hover: #7e22ce; /* purple-700, a darker step of the purple-500 primary */
+  --primary-foreground: #ffffff;
+  --secondary: rgba(255, 255, 255, 0.04);
+  --secondary-foreground: #eeeeee;
+  --muted: rgba(255, 255, 255, 0.06);
+  --muted-foreground: #b5b5c7;
+  --accent: rgba(255, 255, 255, 0.12);
+  --accent-foreground: #ffffff;
+  --destructive: #f07178;
+  --destructive-foreground: #ffffff;
+  --destructive-surface: rgba(240, 113, 120, 0.14);
+  --destructive-surface-foreground: #ffb4b8;
+  --border: rgba(255, 255, 255, 0.12);
+  --input: rgba(255, 255, 255, 0.12);
+  --ring: #a855f7;
+  --overlay: rgba(0, 0, 0, 0.55);
+  --success: #68dfa0;
+  --success-foreground: #bbf7d0;
+  --success-surface: rgba(34, 197, 94, 0.14);
+  --warning: #f7c65a;
+  --warning-foreground: #fde68a;
+  --warning-surface: rgba(245, 158, 11, 0.16);
+  --info: #9ab7ff;
+  --info-foreground: #dbeafe;
+  --info-surface: rgba(59, 130, 246, 0.16);
+  --chart-1: #a5b4fc;
+  --chart-2: #7dd3fc;
+  --chart-3: #5eead4;
+  --chart-4: #6ee7b7;
+  --chart-5: #fcd34d;
+  --chart-6: #fdba74;
+  --chart-7: #f0abfc;
+  --chart-8: #f9a8d4;
+  --chart-9: #c4b5fd;
+  --chart-10: #60a5fa;
+  --chart-11: #22d3ee;
+  --chart-12: #4ade80;
+  --chart-13: #bef264;
+  --chart-14: #fef08a;
+  --chart-15: #c084fc;
+  --chart-16: #cbd5e1;
+  --surface-raised: rgba(35, 32, 51, 0.96);
+  --shadow-raised: 0 18px 48px rgba(0, 0, 0, 0.42);
+}
+
+
+/* Scale tokens (skin-level, shared by every palette). The values are Tailwind's
+   defaults, so the utilities keep rendering exactly as before. */
+:root,
+[data-skin="deeptutor"] {
+  --radius-sm: 0.125rem;
+  --radius-md: 0.375rem;
+  --radius-lg: 0.5rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.5rem;
+  --radius-base: 0.25rem;
+
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --shadow-base: 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1);
+  --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);
+  --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);
+  --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);
+  --shadow-2xl: 0 25px 50px -12px rgb(0 0 0 / 0.25);
+  --shadow-inner: inset 0 2px 4px 0 rgb(0 0 0 / 0.05);
+
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.25rem;
+  --font-size-2xl: 1.5rem;
+  --font-size-3xl: 1.875rem;
+  --font-size-4xl: 2.25rem;
+  --font-size-5xl: 3rem;
+  --font-size-6xl: 3.75rem;
+  --font-size-7xl: 4.5rem;
+  --font-size-8xl: 6rem;
+  --font-size-9xl: 8rem;
+  --line-height-xs: 1rem;
+  --line-height-sm: 1.25rem;
+  --line-height-base: 1.5rem;
+  --line-height-lg: 1.75rem;
+  --line-height-xl: 1.75rem;
+  --line-height-2xl: 2rem;
+  --line-height-3xl: 2.25rem;
+  --line-height-4xl: 2.5rem;
+  --line-height-5xl: 1;
+  --line-height-6xl: 1;
+  --line-height-7xl: 1;
+  --line-height-8xl: 1;
+  --line-height-9xl: 1;
+
+  /* Monospace for code surfaces. globals.css used to read the never-defined
+     --font-geist-mono, so the effective stack was "ui-monospace, monospace";
+     this is that string. Tailwind's font-mono utility keeps its own stack. */
+  --font-mono: ui-monospace, monospace;
+
+  /* Font families. Every web font is self-hosted (Fontsource packages, SIL OFL),
+     so no request leaves the app's origin. The sans faces are imported in
+     app/layout.tsx; the serif faces only in the reader (TextUnitView.tsx).
+     - Inter comes first so Latin letters and digits render the same everywhere.
+     - Chinese: PingFang SC where the OS has it (never shipped by us), else the
+       self-hosted Noto Sans SC, split by unicode-range so only the slices a
+       page needs are downloaded; then common system CJK faces.
+     - Chinese punctuation: in a Chinese UI (:lang(zh) below) a punctuation-only
+       face (“ ” ‘ ’ … —; PingFang via local(), else the Noto slice) goes before
+       Inter so quotes, ellipses and dashes stay full-width. The first entry is
+       --font-lead-*, which defaults to the Latin face itself.
+     - Serif: Source Serif 4 + Noto Serif SC (also sliced), for reader body
+       text only; pages outside the reader never download a serif file. */
+  --font-sans: var(--font-lead-sans, "Inter Variable"), "Inter Variable", "PingFang SC",
+    "Noto Sans SC Variable", "Microsoft YaHei", "Noto Sans CJK SC", "Source Han Sans SC", sans-serif;
+  --font-serif: var(--font-lead-serif, "Source Serif 4 Variable"), "Source Serif 4 Variable",
+    "Noto Serif SC Variable", "Noto Serif CJK SC", "Source Han Serif SC", SimSun, Georgia, serif;
+}
+
+/* Chinese UI: full-width punctuation ahead of the Latin face (see above). Set on
+   <html> only, where --font-sans/--font-serif are computed. */
+:root:lang(zh) {
+  --font-lead-sans: "Gradus CJK Punctuation";
+  --font-lead-serif: "Gradus CJK Punctuation Serif";
+}
+
+/* ────────────────────────────────────────────────────────────────────────
+   Clarity — the default skin. HIG-like neutrals and one accent.
+     • Surfaces: --background/--card/--popover are the base (white / near-black);
+       --secondary and --muted are the grouped grey; --accent is the neutral
+       hover and selected-row fill. Grouping is by fill, not by shadow.
+     • Labels: --foreground (primary), --muted-foreground (secondary, ≥4.5:1 on
+       every surface above, so it can carry text).
+     • One accent: --primary (= --ring) is blue, for primary actions, links and
+       the current selection only. --info is indigo so blue keeps one meaning.
+     • Functional colours (--success, --warning, --destructive) are for small
+       areas; each pair is ≥4.5:1 as text and ≥3:1 as an icon.
+     • --border is a separator (decorative); --input is the boundary of a form
+       control and meets 3:1 against the page and every grouped fill it can
+       sit on (card, secondary, muted, accent).
+     • All colours are opaque: no translucency on reading surfaces (§7.4).
+   The v12 misses are fixed here: secondary text #86868b → #67676c, accent
+   #0071e3 → #0066cc (5.11:1 on #f5f5f7), success #248a3d → #1d7a34.
+   Checked by tests/acceptance/theme_tokens/contrast.test.ts with no exceptions.
+ ──────────────────────────────────────────────────────────────────────── */
+:root[data-skin="clarity"] {
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #1d1d1f;
+  --card: #ffffff;
+  --card-foreground: #1d1d1f;
+  --popover: #ffffff;
+  --popover-foreground: #1d1d1f;
+  --primary: #0066cc;
+  --primary-hover: #1d4ed8; /* existing blue chart step */
+  --primary-foreground: #ffffff;
+  --secondary: #f5f5f7;
+  --secondary-foreground: #1d1d1f;
+  --muted: #f0f0f2;
+  --muted-foreground: #67676c;
+  --accent: #e8e8ed;
+  --accent-foreground: #1d1d1f;
+  --destructive: #d70015;
+  --destructive-foreground: #ffffff;
+  --destructive-surface: #fdf0ef;
+  --destructive-surface-foreground: #b0000f;
+  --border: #e3e3e8;
+  --input: #7c7c80;
+  --ring: #0066cc;
+  --overlay: rgba(0, 0, 0, 0.32);
+  --success: #1d7a34;
+  --success-foreground: #175c28;
+  --success-surface: #eaf6ec;
+  --warning: #a35200;
+  --warning-foreground: #6b3a00;
+  --warning-surface: #fff4e5;
+  --info: #5b4fcf;
+  --info-foreground: #3f3497;
+  --info-surface: #efedfc;
+  --chart-1: #4f46e5;
+  --chart-2: #0369a1;
+  --chart-3: #0f766e;
+  --chart-4: #047857;
+  --chart-5: #b45309;
+  --chart-6: #c2410c;
+  --chart-7: #a21caf;
+  --chart-8: #be185d;
+  --chart-9: #6d28d9;
+  --chart-10: #1d4ed8;
+  --chart-11: #0e7490;
+  --chart-12: #15803d;
+  --chart-13: #4d7c0f;
+  --chart-14: #a16207;
+  --chart-15: #9333ea;
+  --chart-16: #475569;
+  --surface-raised: #ffffff;
+  --shadow-raised: 0 0 0 0.5px rgb(0 0 0 / 0.08), 0 8px 28px rgb(0 0 0 / 0.12);
+
+  /* Scale: a short radius ladder and flat surfaces. sm/base are a hairline
+     lift for controls; md and up are for floating layers only (menus,
+     popovers, dialogs). Font sizes and families are shared with every skin. */
+  --radius-sm: 0.25rem;
+  --radius-base: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.25rem;
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.04);
+  --shadow-base: 0 1px 3px rgb(0 0 0 / 0.06);
+  --shadow-md: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 4px 12px rgb(0 0 0 / 0.08);
+  --shadow-lg: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 8px 24px rgb(0 0 0 / 0.1);
+  --shadow-xl: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 12px 32px rgb(0 0 0 / 0.12);
+  --shadow-2xl: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 24px 56px rgb(0 0 0 / 0.16);
+  --shadow-inner: none;
+}
+
+/* Clarity dark: near-black page; the sidebar and grouped fills (--secondary)
+   sit darker, cards and floating layers lighter, as in HIG. A blue light
+   enough to read as text on the page cannot carry white text at 4.5:1, so
+   filled primary and destructive buttons use near-black text. */
+:root[data-skin="clarity"].dark {
+  color-scheme: dark;
+  --background: #1c1c1e;
+  --foreground: #f5f5f7;
+  --card: #28282a;
+  --card-foreground: #f5f5f7;
+  --popover: #2c2c2e;
+  --popover-foreground: #f5f5f7;
+  --primary: #4da3ff;
+  --primary-hover: #60a5fa; /* existing blue chart step */
+  --primary-foreground: #000000;
+  --secondary: #161617;
+  --secondary-foreground: #f5f5f7;
+  --muted: #2c2c2e;
+  --muted-foreground: #aeaeb2;
+  --accent: #363638;
+  --accent-foreground: #f5f5f7;
+  --destructive: #ff6961;
+  --destructive-foreground: #000000;
+  --destructive-surface: #3a1d1e;
+  --destructive-surface-foreground: #ffb4ae;
+  --border: #3a3a3c;
+  --input: #8a8a8e;
+  --ring: #4da3ff;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --success: #30d158;
+  --success-foreground: #a7f3bf;
+  --success-surface: #12321c;
+  --warning: #ffb340;
+  --warning-foreground: #ffd8a0;
+  --warning-surface: #3a2a10;
+  --info: #9d97ff;
+  --info-foreground: #d4d1ff;
+  --info-surface: #221f45;
+  --chart-1: #a5b4fc;
+  --chart-2: #7dd3fc;
+  --chart-3: #5eead4;
+  --chart-4: #6ee7b7;
+  --chart-5: #fcd34d;
+  --chart-6: #fdba74;
+  --chart-7: #f0abfc;
+  --chart-8: #f9a8d4;
+  --chart-9: #c4b5fd;
+  --chart-10: #60a5fa;
+  --chart-11: #22d3ee;
+  --chart-12: #4ade80;
+  --chart-13: #bef264;
+  --chart-14: #fef08a;
+  --chart-15: #c084fc;
+  --chart-16: #cbd5e1;
+  --surface-raised: #2c2c2e;
+  --shadow-raised: 0 0 0 1px rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.5);
+
+  --shadow-sm: none;
+  --shadow-base: none;
+  --shadow-md: 0 0 0 1px rgb(255 255 255 / 0.06), 0 4px 12px rgb(0 0 0 / 0.4);
+  --shadow-lg: 0 0 0 1px rgb(255 255 255 / 0.06), 0 8px 24px rgb(0 0 0 / 0.45);
+  --shadow-xl: 0 0 0 1px rgb(255 255 255 / 0.06), 0 12px 32px rgb(0 0 0 / 0.5);
+  --shadow-2xl: 0 0 0 1px rgb(255 255 255 / 0.06), 0 24px 56px rgb(0 0 0 / 0.55);
+}
+
+/* The modern layout tints its neutral ink warm (features/ui-layout/modern/
+   modern.css); Clarity keeps it neutral. Its dark rule already uses white. */
+:root[data-skin="clarity"]:is([data-ui-layout="modern"], [data-ui-layout="tm"]):not(.dark) {
+  --dt-ink: 29 29 31;
+}
+
+/* Radix Slate + Blue — @radix-ui/colors 3.0.0.
+   Source: ui_design/palettes/index.html, Radix block (slate*.css, blue*.css,
+   green*.css, amber*.css, red*.css), including its AA step substitutions.
+   Step roles: 1–2 backgrounds, 3–5 component fills, 6–8 borders,
+   9–10 solids, 11–12 text. Light blue-12 (#113264, --info) comes from the
+   official blue.css scale; every other colour occurs in that local block.
+
+   One --primary serves text and solids: light blue-11 with white text and
+   dark blue-9 with slate-1 text, as in the approved palette comparison.
+   Hover uses light blue-12 and dark blue-11 to retain AA label contrast.
+   --link retains blue-11 in both modes.
+   The reference's blue-4/5 fills do not give slate-9 input boundaries 3:1
+   (light 2.77/2.51, dark 2.48/2.06). Controls can sit on --accent, so use
+   slate-2 for secondary/muted/accent, as a subtle background, and retain
+   blue-4 for --info-surface. Its small text uses light blue-12 / dark blue-11
+   (--info) or slate-12 (--info-foreground), all at least 4.5:1.
+   Missing status fills use slate-1, the background role, with their cited
+   step-11 ink (warning: light amber-12). Destructive fill uses slate-2.
+   Charts cycle the five cited text-role steps (blue/green/amber/red/slate,
+   steps 11–12); the reference provides no 16-category Radix palette.
+   Raised surfaces use slate-2; shadows use an opaque slate-6 hairline,
+   avoiding colours or alpha values absent from the reference.
+   Radius values follow Clarity's scale; flat shadows preserve grouping. */
+:root[data-skin="radix"] {
+  color-scheme: light;
+  --background: #fcfcfd; /* slate-1 */
+  --foreground: #1c2024; /* slate-12 */
+  --card: #f9f9fb; /* slate-2 */
+  --card-foreground: #1c2024;
+  --popover: #f9f9fb;
+  --popover-foreground: #1c2024;
+  --primary: #0d74ce; /* blue-11: documented AA solid / link substitution */
+  --primary-hover: #113264; /* blue-12 */
+  --primary-foreground: #ffffff;
+  --link: #0d74ce; /* blue-11 */
+  --secondary: #f9f9fb; /* slate-2: subtle background role */
+  --secondary-foreground: #1c2024;
+  --muted: #f9f9fb;
+  --muted-foreground: #60646c; /* slate-11 */
+  --accent: #f9f9fb;
+  --accent-foreground: #1c2024;
+  --destructive: #ce2c31; /* red-11 */
+  --destructive-foreground: #ffffff;
+  --destructive-surface: #f9f9fb;
+  --destructive-surface-foreground: #ce2c31;
+  --border: #d9d9e0; /* slate-6 */
+  --input: #8b8d98; /* slate-9: documented AA boundary substitution */
+  --ring: #0090ff; /* blue-9: documented AA focus substitution */
+  --overlay: #1c2024; /* slate-12: opaque scrim, no new alpha colour */
+  --success: #218358; /* green-11 */
+  --success-foreground: #218358;
+  --success-surface: #fcfcfd; /* slate-1: missing status background role */
+  --warning: #4f3422; /* amber-12: documented AA text substitution */
+  --warning-foreground: #4f3422;
+  --warning-surface: #fcfcfd;
+  --info: #113264; /* blue-12: AA small text on blue-4 */
+  --info-foreground: #1c2024; /* slate-12 on blue-4 */
+  --info-surface: #d5efff; /* blue-4: reference highlight fill */
+  --chart-1: #0d74ce; /* blue-11 */
+  --chart-2: #218358; /* green-11 */
+  --chart-3: #4f3422; /* amber-12 */
+  --chart-4: #ce2c31; /* red-11 */
+  --chart-5: #60646c; /* slate-11 */
+  --chart-6: #0d74ce;
+  --chart-7: #218358;
+  --chart-8: #4f3422;
+  --chart-9: #ce2c31;
+  --chart-10: #60646c;
+  --chart-11: #0d74ce;
+  --chart-12: #218358;
+  --chart-13: #4f3422;
+  --chart-14: #ce2c31;
+  --chart-15: #60646c;
+  --chart-16: #0d74ce;
+  --surface-raised: #f9f9fb; /* slate-2 */
+  --shadow-raised: 0 0 0 1px #d9d9e0; /* slate-6 border role */
+  --radius-sm: 0.25rem;
+  --radius-base: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.25rem;
+  --shadow-sm: none;
+  --shadow-base: none;
+  --shadow-md: 0 0 0 1px #d9d9e0;
+  --shadow-lg: 0 0 0 1px #d9d9e0;
+  --shadow-xl: 0 0 0 1px #d9d9e0;
+  --shadow-2xl: 0 0 0 1px #d9d9e0;
+  --shadow-inner: none;
+}
+
+:root[data-skin="radix"].dark {
+  color-scheme: dark;
+  --background: #111113; /* slate-1 */
+  --foreground: #edeef0; /* slate-12 */
+  --card: #18191b; /* slate-2 */
+  --card-foreground: #edeef0;
+  --popover: #18191b;
+  --popover-foreground: #edeef0;
+  --primary: #0090ff; /* blue-9 */
+  --primary-hover: #70b8ff; /* blue-11 */
+  --primary-foreground: #111113; /* slate-1: documented dark solid text */
+  --link: #70b8ff; /* blue-11 */
+  --secondary: #18191b; /* slate-2: subtle background role */
+  --secondary-foreground: #edeef0;
+  --muted: #18191b;
+  --muted-foreground: #b0b4ba; /* slate-11 */
+  --accent: #18191b;
+  --accent-foreground: #edeef0;
+  --destructive: #ff9592; /* red-11 */
+  --destructive-foreground: #111113; /* slate-1 for AA solid text */
+  --destructive-surface: #18191b;
+  --destructive-surface-foreground: #ff9592;
+  --border: #363a3f; /* slate-6 */
+  --input: #696e77; /* slate-9: documented AA boundary substitution */
+  --ring: #2870bd; /* blue-8, reference dark focus */
+  --overlay: #111113; /* slate-1: opaque scrim */
+  --success: #3dd68c; /* green-11 */
+  --success-foreground: #3dd68c;
+  --success-surface: #111113;
+  --warning: #ffca16; /* amber-11 */
+  --warning-foreground: #ffca16;
+  --warning-surface: #111113;
+  --info: #70b8ff; /* blue-11 */
+  --info-foreground: #edeef0; /* slate-12 on blue-4 */
+  --info-surface: #003362; /* blue-4 */
+  --chart-1: #70b8ff; /* blue-11 */
+  --chart-2: #3dd68c; /* green-11 */
+  --chart-3: #ffca16; /* amber-11 */
+  --chart-4: #ff9592; /* red-11 */
+  --chart-5: #b0b4ba; /* slate-11 */
+  --chart-6: #70b8ff;
+  --chart-7: #3dd68c;
+  --chart-8: #ffca16;
+  --chart-9: #ff9592;
+  --chart-10: #b0b4ba;
+  --chart-11: #70b8ff;
+  --chart-12: #3dd68c;
+  --chart-13: #ffca16;
+  --chart-14: #ff9592;
+  --chart-15: #b0b4ba;
+  --chart-16: #70b8ff;
+  --surface-raised: #18191b;
+  --shadow-raised: 0 0 0 1px #363a3f;
+  --radius-sm: 0.25rem;
+  --radius-base: 0.375rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.625rem;
+  --radius-xl: 0.75rem;
+  --radius-2xl: 1rem;
+  --radius-3xl: 1.25rem;
+  --shadow-sm: none;
+  --shadow-base: none;
+  --shadow-md: 0 0 0 1px #363a3f;
+  --shadow-lg: 0 0 0 1px #363a3f;
+  --shadow-xl: 0 0 0 1px #363a3f;
+  --shadow-2xl: 0 0 0 1px #363a3f;
+  --shadow-inner: none;
+}
+
+:root[data-skin="radix"]:is([data-ui-layout="modern"], [data-ui-layout="tm"]):not(.dark) {
+  --dt-ink: 28 32 36; /* slate-12 channels for the layout's ink token */
+}

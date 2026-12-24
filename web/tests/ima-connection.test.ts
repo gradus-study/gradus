@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -7,6 +8,7 @@ import type { RagProviderSummary } from "../features/knowledge/model/types";
 import {
   canConnectIma,
   createProviders,
+  defaultCreateProvider,
   emptyImaLookupState,
   linkSourceEnabled,
   mergeImaKnowledgeBases,
@@ -16,13 +18,13 @@ import {
 test("IMA belongs only to link-existing provider choices", () => {
   const providers = [
     { id: "ima", name: "IMA", description: "remote" },
-    { id: "llamaindex", name: "LlamaIndex", description: "local" },
-    { id: "pageindex", name: "PageIndex", description: "cloud" },
+    { id: "cheap_first", name: "cheap_first", description: "local" },
+    { id: "graphrag", name: "GraphRAG", description: "local" },
   ] as RagProviderSummary[];
 
   assert.deepEqual(
     createProviders(providers).map((provider) => provider.id),
-    ["llamaindex", "pageindex"],
+    ["cheap_first", "graphrag"],
   );
   assert.equal(linkSourceEnabled(providers[0]), true);
   assert.equal(linkSourceEnabled({ ...providers[2], linkable: false }), false);
@@ -154,4 +156,31 @@ test("manual IMA connection accepts only the current verified credential tuple",
     }),
     false,
   );
+});
+
+test("create dialog preselects cheap_first, before other local engines", () => {
+  const some = (...ids: string[]) =>
+    ids.map((id) => ({ id, name: id, description: "" })) as RagProviderSummary[];
+
+  assert.equal(
+    defaultCreateProvider(some("graphrag", "cheap_first", "lightrag")),
+    "cheap_first",
+  );
+  assert.equal(
+    defaultCreateProvider(some("lightrag", "graphrag")),
+    "lightrag",
+  );
+  assert.equal(
+    defaultCreateProvider(some("graphrag", "cheap_first"), "future-provider"),
+    "cheap_first",
+  );
+  assert.equal(
+    defaultCreateProvider(some("graphrag", "cheap_first", "ima"), "ima"),
+    "cheap_first",
+  );
+  assert.equal(
+    defaultCreateProvider(some("graphrag", "lightrag"), "lightrag"),
+    "lightrag",
+  );
+  assert.equal(defaultCreateProvider([]), "cheap_first");
 });

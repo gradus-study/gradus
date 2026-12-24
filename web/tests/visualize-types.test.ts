@@ -1,7 +1,8 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { extractVisualizeResult, isManimResult } from "@/lib/visualize-types";
+import { extractVisualizeResult } from "@/lib/visualize-types";
 
 test("extracts a versioned plugin canvas envelope", () => {
   const result = extractVisualizeResult({
@@ -21,8 +22,6 @@ test("extracts a versioned plugin canvas envelope", () => {
   });
 
   assert.ok(result);
-  assert.equal(isManimResult(result), false);
-  if (isManimResult(result)) return;
   assert.equal(result.renderer.native_renderer, "geogebra");
   assert.deepEqual(result.payload.data, {
     app_name: "geometry",
@@ -36,8 +35,8 @@ test("keeps legacy SVG results renderable", () => {
     render_type: "svg",
     code: { language: "svg", content: "<svg viewBox='0 0 10 10'></svg>" },
   });
-  assert.ok(result && !isManimResult(result));
-  if (!result || isManimResult(result)) return;
+  assert.ok(result);
+  if (!result) return;
   assert.equal(result.renderer.native_renderer, "svg");
   assert.equal(result.payload.data, "<svg viewBox='0 0 10 10'></svg>");
 });
@@ -48,8 +47,8 @@ test("keeps legacy mindmap results renderable with Mermaid", () => {
     code: { language: "mermaid", content: "mindmap\n  Root\n    Child" },
   });
 
-  assert.ok(result && !isManimResult(result));
-  if (!result || isManimResult(result)) return;
+  assert.ok(result);
+  if (!result) return;
   assert.equal(result.renderer.id, "mindmap");
   assert.equal(result.renderer.native_renderer, "mermaid");
   assert.equal(result.code.language, "mermaid");

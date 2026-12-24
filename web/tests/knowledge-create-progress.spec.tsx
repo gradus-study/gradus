@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useKnowledgeBases } from "@/hooks/useKnowledgeBases";
@@ -66,7 +67,7 @@ it("completes empty creation without opening a progress socket or task stream", 
   await act(async () => {
     await result.current.createKb({
       name: "empty",
-      provider: "llamaindex",
+      provider: "cheap_first",
       files: [],
     });
   });
@@ -85,7 +86,7 @@ it("tracks creation when the server accepts an indexing task", async () => {
   await act(async () => {
     await result.current.createKb({
       name: "papers",
-      provider: "llamaindex",
+      provider: "cheap_first",
       files: [new File(["hello"], "text.txt")],
     });
   });

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * QuizFollowupTabBody — chat-page-like surface that lives inside a
@@ -255,14 +256,10 @@ export default function QuizFollowupTabBody({
               <p className="px-1 text-[12px] leading-[1.6] text-[var(--muted-foreground)]">
                 {!responder
                   ? t("Ask why an answer was marked, for another explanation, or for a similar question to try.")
-                  : !sideChat?.parentSessionId && responder.kind !== "partner" && responder.kind !== "subagent"
-                    ? responder.kind === "partner_group"
-                      ? t("Dito brings {{name}} into the discussion here, beside the conversation.", { name: responderName })
-                      : t("A conversation with Dito beside the main one. Nothing asked here is added to it.")
+                  : !sideChat?.parentSessionId && responder.kind === "dito"
+                    ? t("A conversation with Dito beside the main one. Nothing asked here is added to it.")
                   : responder.kind === "dito"
                     ? t("Dito has read the whole conversation. Nothing asked here is added to it.")
-                    : responder.kind === "partner_group"
-                      ? t("Dito has read the whole conversation and brings {{name}} into the discussion. Nothing asked here is added to it.", { name: responderName })
                       : t("{{name}} answers here, in its own session, from what you send — quote a passage to ask about it. Nothing asked here is added to the conversation.", { name: responderName })}
               </p>
             ) : (

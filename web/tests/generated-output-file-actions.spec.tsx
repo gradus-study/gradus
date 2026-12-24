@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import React from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -49,7 +50,7 @@ it('offers actions only for generated chat exec outputs', () => {
   expect(
     supportsGeneratedOutputActions({
       ...attachment,
-      relative_path: 'outputs/math_animator/session/turn/artifacts/movie.mp4',
+      relative_path: 'outputs/external/session/movie.mp4',
     })
   ).toBe(false)
 })

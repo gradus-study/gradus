@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { PAGE_TITLE_CLASS } from '@/components/layout/FeaturePage'
 import { Check, Pencil, X } from "lucide-react";
@@ -95,7 +96,7 @@ export function PathTitle({
             type="button"
             onClick={() => setEditing(true)}
             aria-label={t("Rename")}
-            className="shrink-0 cursor-pointer rounded-lg p-1.5 text-[var(--muted-foreground)]/60 transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
+            className="shrink-0 cursor-pointer rounded-lg p-1.5 text-[var(--muted-foreground)] transition-colors hover:bg-[var(--accent)] hover:text-[var(--foreground)]"
           >
             <Pencil className="h-4 w-4" />
           </button>
@@ -122,7 +123,7 @@ export function PathTitle({
         maxLength={200}
         aria-label={t("Topic name")}
         placeholder={t("What is this path called?")}
-        className={`min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-1 outline-none focus:border-[var(--primary)] disabled:opacity-60 ${TITLE_TYPE}`}
+        className={`min-w-0 flex-1 rounded-xl border border-[var(--border)] bg-[var(--background)] px-3 py-1 outline-hidden focus:border-[var(--primary)] disabled:opacity-60 ${TITLE_TYPE}`}
       />
       {/* mousedown, not click: blur fires first and would commit-then-cancel. */}
       <Tooltip label={t("Save")}>

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useTranslation } from "react-i18next";
 import {
@@ -57,7 +58,7 @@ export default function BankToolbar({
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
           placeholder={t("Search questions and answers…")}
-          className="w-full rounded-lg border border-[var(--border)] bg-[var(--card)] py-1.5 pl-8 pr-8 text-[12.5px] text-[var(--foreground)] outline-none transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)]/50"
+          className="w-full rounded-lg border border-[var(--border)] bg-[var(--card)] py-1.5 pl-8 pr-8 text-[12.5px] text-[var(--foreground)] outline-hidden transition-colors placeholder:text-[var(--muted-foreground)] focus:border-[var(--primary)]/50"
         />
         {refreshing ? (
           <Loader2 className="absolute right-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 animate-spin text-[var(--muted-foreground)]" />
@@ -100,12 +101,12 @@ export default function BankToolbar({
           })
         }
         aria-label={t("Source")}
-        className="h-[34px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[12px] text-[var(--foreground)] outline-none"
+        className="h-[34px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[12px] text-[var(--foreground)] outline-hidden"
       >
         <option value="">{t("All Sources")}</option>
+        {/* Historical generated entries remain searchable; this does not enable generation. */}
         <option value="deep_question">{t("Deep Question")}</option>
         <option value="mastery_path">{t("Mastery Path")}</option>
-        <option value="immersive_reading">{t("Immersive Reading")}</option>
         <option value="book">{t("Book")}</option>
         <option value="partner_chat">{t("Partner Chat")}</option>
         <option value="import">{t("Imported")}</option>
@@ -118,7 +119,7 @@ export default function BankToolbar({
         }
         aria-label={t("Material")}
         disabled={materials.length === 0}
-        className="h-[34px] max-w-[180px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[12px] text-[var(--foreground)] outline-none disabled:opacity-50"
+        className="h-[34px] max-w-[180px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[12px] text-[var(--foreground)] outline-hidden disabled:opacity-50"
       >
         <option value="">{t("All Materials")}</option>
         {materials
@@ -142,7 +143,7 @@ export default function BankToolbar({
           })
         }
         aria-label={t("Score Trend")}
-        className="h-[34px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[12px] text-[var(--foreground)] outline-none"
+        className="h-[34px] rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[12px] text-[var(--foreground)] outline-hidden"
       >
         <option value="">{t("All Trends")}</option>
         <option value="new">{t("First Attempt")}</option>

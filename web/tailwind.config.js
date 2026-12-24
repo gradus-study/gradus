@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /** @type {import('tailwindcss').Config} */
 /**
  * Theme colours live in CSS variables that hold whole colour values (`#f1ede2`,
@@ -14,6 +15,29 @@
  */
 const alpha = name => `color-mix(in srgb, var(${name}) calc(<alpha-value> * 100%), transparent)`
 
+const sizes = {
+  xs: ['0.75rem', '1rem'],
+  sm: ['0.875rem', '1.25rem'],
+  base: ['1rem', '1.5rem'],
+  lg: ['1.125rem', '1.75rem'],
+  xl: ['1.25rem', '1.75rem'],
+  '2xl': ['1.5rem', '2rem'],
+  '3xl': ['1.875rem', '2.25rem'],
+  '4xl': ['2.25rem', '2.5rem'],
+  '5xl': ['3rem', '1'],
+  '6xl': ['3.75rem', '1'],
+  '7xl': ['4.5rem', '1'],
+  '8xl': ['6rem', '1'],
+  '9xl': ['8rem', '1'],
+}
+// [var(--font-size-x, default), { lineHeight: var(--line-height-x, default) }]
+const fontSizes = Object.fromEntries(
+  Object.entries(sizes).map(([key, [size, line]]) => [
+    key,
+    [`var(--font-size-${key}, ${size})`, { lineHeight: `var(--line-height-${key}, ${line})` }],
+  ]),
+)
+
 module.exports = {
   darkMode: 'class',
   content: [
@@ -22,38 +46,38 @@ module.exports = {
     './features/**/*.{js,ts,jsx,tsx,mdx}',
     './shared/**/*.{js,ts,jsx,tsx,mdx}',
     './app/**/*.{js,ts,jsx,tsx,mdx}',
-    './lib/reading-age-presentation.ts',
   ],
   theme: {
     extend: {
       fontFamily: {
-        // Geist and Lora are Latin-only. Without an explicit CJK face after
-        // them, Chinese fell through to the browser's generic `serif`/`sans`,
-        // which differs per machine and per OS — a serif heading rendered its
-        // Latin in Lora and its Chinese in whatever the browser happened to
-        // pick. Naming the CJK faces makes both scripts deterministic and
-        // pairs a Latin serif with a proper 宋体 rather than a stray fallback.
-        sans: [
-          'var(--font-sans)',
-          'PingFang SC',
-          'Hiragino Sans GB',
-          'Microsoft YaHei',
-          'Noto Sans SC',
-          'system-ui',
-          'sans-serif',
-        ],
-        serif: [
-          'var(--font-serif)',
-          'Songti SC',
-          'STSong',
-          'Noto Serif SC',
-          'Source Han Serif SC',
-          'SimSun',
-          'Georgia',
-          'serif',
-        ],
+        // The stacks (Latin face first, then CJK) live in app/themes/tokens.css.
+        sans: ['var(--font-sans, sans-serif)'],
+        serif: ['var(--font-serif, serif)'],
+        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', '"Liberation Mono"', '"Courier New"', 'monospace'],
       },
+      // Scale tokens live in app/themes/tokens.css. Each reference carries the
+      // Tailwind default as fallback, so a missing variable renders as before.
+      borderRadius: {
+        sm: 'var(--radius-sm, 0.125rem)',
+        DEFAULT: 'var(--radius-base, 0.25rem)',
+        md: 'var(--radius-md, 0.375rem)',
+        lg: 'var(--radius-lg, 0.5rem)',
+        xl: 'var(--radius-xl, 0.75rem)',
+        '2xl': 'var(--radius-2xl, 1rem)',
+        '3xl': 'var(--radius-3xl, 1.5rem)',
+      },
+      boxShadow: {
+        sm: 'var(--shadow-sm, 0 1px 2px 0 rgb(0 0 0 / 0.05))',
+        DEFAULT: 'var(--shadow-base, 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1))',
+        md: 'var(--shadow-md, 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1))',
+        lg: 'var(--shadow-lg, 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1))',
+        xl: 'var(--shadow-xl, 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1))',
+        '2xl': 'var(--shadow-2xl, 0 25px 50px -12px rgb(0 0 0 / 0.25))',
+        inner: 'var(--shadow-inner, inset 0 2px 4px 0 rgb(0 0 0 / 0.05))',
+      },
+      fontSize: fontSizes,
       colors: {
+        ...require('./tailwind.v3-colors.json'),
         border: alpha('--border'),
         input: alpha('--input'),
         ring: alpha('--ring'),
@@ -70,6 +94,8 @@ module.exports = {
         destructive: {
           DEFAULT: alpha('--destructive'),
           foreground: alpha('--destructive-foreground'),
+          surface: alpha('--destructive-surface'),
+          'surface-foreground': alpha('--destructive-surface-foreground'),
         },
         muted: {
           DEFAULT: alpha('--muted'),

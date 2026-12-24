@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
@@ -136,7 +137,7 @@ export function LearningBoard({
                         <button
                           type="button"
                           onClick={() => onStartTutoring(card.name)}
-                          className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 text-xs font-medium text-[var(--primary-foreground)] transition hover:opacity-90"
+                          className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--primary)] px-3 text-xs font-medium text-[var(--primary-foreground)] transition hover:bg-[var(--primary-hover)]"
                         >
                           <MessageSquare className="h-3.5 w-3.5" />
                           {t("Start tutoring")}

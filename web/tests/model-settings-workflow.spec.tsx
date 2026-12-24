@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
@@ -56,8 +57,6 @@ function fixture(): Catalog {
         "search",
         "tts",
         "stt",
-        "imagegen",
-        "videogen",
       ].map((service) => [
         service,
         {
@@ -178,18 +177,24 @@ describe("provider/model settings", () => {
     expect(catalog.connections).toHaveLength(1);
   });
 
-  it("tests the inactive model on screen and applies metadata to that model only", () => {
-    const draft = fixture();
-    const profile = draft.services.llm.profiles[1];
+  it("tests the inactive model on screen and applies metadata to that model only", async () => {
+    const catalog = fixture();
+    const profile = catalog.services.llm.profiles[1];
     const model = profile.models[0];
     const run = vi.fn();
+    const saveRegistryWithStatus = vi.fn(async (edit: any) => {
+      if (edit.kind === "model") {
+        Object.assign(model, edit.model);
+      }
+      return { ok: true };
+    });
     const key = modelTestKey("llm", profile.id, model.id);
     mocks.settings = {
-      draft,
+      catalog,
       modelTests: {},
       testRunning: null,
       runDetailedTest: run,
-      mutateCatalog: (edit: any) => edit(draft),
+      saveRegistryWithStatus,
     };
     const view = render(
       <ModelTestPanel service="llm" profile={profile} model={model} />,
@@ -201,7 +206,7 @@ describe("provider/model settings", () => {
     });
     mocks.settings.modelTests[key] = {
       state: "success",
-      fingerprint: modelTestFingerprint(draft, "llm", profile.id, model.id),
+      fingerprint: modelTestFingerprint(catalog, "llm", profile.id, model.id),
       message: "OK",
       logs: "response OK",
       context: { value: 128000, source: "metadata" },
@@ -209,14 +214,25 @@ describe("provider/model settings", () => {
     view.rerender(
       <ModelTestPanel service="llm" profile={profile} model={model} />,
     );
-    fireEvent.click(
-      screen.getByRole("button", { name: "Use detected value" }),
-    );
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Use detected value" }),
+      );
+    });
+    expect(saveRegistryWithStatus).toHaveBeenCalledWith({
+      kind: "model",
+      service: "llm",
+      profile_id: "two",
+      model: expect.objectContaining({
+        id: "two-model",
+        context_window: "128000",
+      }),
+    });
     expect(model.context_window).toBe("128000");
-    expect(draft.services.llm.profiles[0].models[0].context_window).toBe(
+    expect(catalog.services.llm.profiles[0].models[0].context_window).toBe(
       "65536",
     );
-    expect(draft.services.llm.active_profile_id).toBe("one");
+    expect(catalog.services.llm.active_profile_id).toBe("one");
     profile.base_url = "https://changed.invalid/v1";
     view.rerender(
       <ModelTestPanel service="llm" profile={profile} model={model} />,

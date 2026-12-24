@@ -1,16 +1,17 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
-import { pageGridClass } from '@/components/layout/FeaturePage'
+import { pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
 import Link from 'next/link'
-import { useState } from 'react'
-import { BookOpen, Route } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { MessageCirclePlus, Route } from 'lucide-react';
 import { useTranslation } from 'react-i18next'
 import { useLearningIndex } from '@/hooks/useLearningIndex'
 import { LearningCreateMenu } from './LearningCreateMenu'
 import { scopedUrl } from '@/lib/workspace-scope'
-import { bookRoute } from '@/lib/learning-routes'
+import { learningChatRoute } from '@/lib/learning-routes'
 import {
-  masterySessionRoute,
+  learningConversationRoute,
   masteryOpeningMessage,
   MASTERY_OPENING_SCOPE,
 } from '@/lib/mastery-mode'
@@ -30,7 +31,8 @@ import { LearningCard } from './LearningCard'
 import { LearningWays } from './LearningWays'
 import { LEARNING_SURFACES, learningSurface } from './surfaces'
 
-export function LearningDashboard() {
+/** `after`: a layout's own section below the learning records (Gradus: notebooks). */
+export function LearningDashboard({ after }: { after?: ReactNode } = {}) {
   const { t } = useTranslation()
   const { sources, failed, loading, retry } = useLearningIndex()
   const [kind, setKind] = useState<LearningKind | 'all'>('all')
@@ -40,19 +42,28 @@ export function LearningDashboard() {
   const selectedSurface = LEARNING_SURFACES.find(surface => surface.kind === kind)
   const todos = learningTodos(sources)
   const all = allLearningActivity(sources)
-  const recent = all.filter(item => (kind === 'all' || item.kind === kind || (kind === 'reading' && item.kind === 'watching')) && item.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
+  const recent = all.filter(item => (kind === 'all' || item.kind === kind) && item.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()))
   return (
     <LearningShell
       back={false}
       title={t('navigation.learning')}
       subtitle={t('navigation.learningDescription')}
-      action={<LearningCreateMenu />}
+      action={
+        <div className="flex items-center gap-2">
+          {/* A tutoring conversation that starts without a course; its first turn finds one. */}
+          <Link href={learningChatRoute()} prefetch={false} className={pageActionClass('secondary')}>
+            <MessageCirclePlus size={15} />
+            {t('New learning conversation')}
+          </Link>
+          <LearningCreateMenu />
+        </div>
+      }
     >
       <div className="mb-6 flex flex-wrap items-center gap-2">
         <div className="flex flex-wrap gap-1" role="group" aria-label={t('navigation.learningFilter')}>
           {[{ kind: 'all', title: 'navigation.allLearning' }, ...LEARNING_SURFACES].map(surface => <button key={surface.kind} type="button" aria-pressed={kind === surface.kind} onClick={() => { setKind(surface.kind as LearningKind | 'all'); setLimit(24) }} className={`rounded-full px-3 py-1.5 text-xs transition-colors ${kind === surface.kind ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60'}`}>{t(surface.title)}</button>)}
         </div>
-        <input aria-label={t('navigation.searchLearning')} placeholder={t('navigation.searchLearning')} value={query} onChange={event => { setQuery(event.target.value); setLimit(24) }} className="ml-auto h-9 rounded-lg border border-border bg-transparent px-3 text-xs outline-none focus:border-ring" />
+        <input aria-label={t('navigation.searchLearning')} placeholder={t('navigation.searchLearning')} value={query} onChange={event => { setQuery(event.target.value); setLimit(24) }} className="ml-auto h-9 rounded-lg border border-border bg-transparent px-3 text-xs outline-hidden focus:border-ring" />
       </div>
       {selectedSurface && <Link href={scopedUrl(selectedSurface.href)} prefetch={false} className="mb-5 inline-flex items-center gap-2 text-sm text-muted-foreground transition-colors hover:text-foreground">{t('Open')} {t(selectedSurface.title)} <span aria-hidden>↗</span></Link>}
       {failed.length > 0 && (
@@ -69,7 +80,7 @@ export function LearningDashboard() {
         <LearningSkeleton count={4} />
       ) : (
         <>
-          {(todos.reviews.length > 0 || todos.books.length > 0) && (
+          {(todos.reviews.length > 0) && (
             <section aria-labelledby="learning-todos" className="mb-9">
               <h2 id="learning-todos" className="mb-3 text-[13.5px] font-semibold">
                 {t('What needs your attention')}
@@ -78,7 +89,7 @@ export function LearningDashboard() {
                 {todos.reviews.map(topic => (
                   <LearningCard
                     key={`${topic.content_workspace_id}:${topic.path_id}`}
-                    href={scopedUrl(masterySessionRoute(topic.path_id, 'review', topic.content_workspace_id || ''), topic.content_workspace_id || '')}
+                    href={scopedUrl(learningConversationRoute(topic.path_id, 'review', topic.content_workspace_id || ''), topic.content_workspace_id || '')}
                     title={topic.name || topic.metadata.goal}
                     icon={<Route size={19} />}
                     subtitle={t('{{count}} reviews due', {
@@ -94,22 +105,6 @@ export function LearningDashboard() {
                         }),
                         MASTERY_OPENING_SCOPE
                       )
-                    }
-                  />
-                ))}
-                {todos.books.map(book => (
-                  <LearningCard
-                    key={`${book.content_workspace_id}:${book.id}`}
-                    href={scopedUrl(bookRoute(book.id, null, ""), book.content_workspace_id || "")}
-                    title={book.title}
-                    icon={<BookOpen size={19} />}
-                    subtitle={
-                      <>
-                        {book.status === 'paused' ? t('Paused') : t('Compiling')}
-                        {book.status === 'paused' && book.metadata.pause_reason
-                          ? ` · ${book.metadata.pause_reason}`
-                          : ''}
-                      </>
                     }
                   />
                 ))}
@@ -144,11 +139,12 @@ export function LearningDashboard() {
           {!recent.length && failed.length === 0 && (
             <LearningEmptyState
               title={t(all.length ? 'navigation.noResults' : 'Your next learning journey starts here')}
-              description={t('Choose a book, a topic, a collection or a video to begin.')}
+              description={t('Explore a topic, or open a collection.')}
             />
           )}
         </>
       )}
+      {after}
     </LearningShell>
   )
 }

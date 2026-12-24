@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /** Provider presentation only. IDs, protocols and saved account names stay intact.
  * Asset provenance is recorded in public/provider-icons/sources.json. */
 export type ProviderIconSpec = { file: string; mono?: boolean; darkFile?: string };
@@ -22,7 +23,6 @@ export const PROVIDER_ICONS: Readonly<Record<string, ProviderIconSpec>> = {
   dashscope: { file: "bailian-color.svg" },
   deepseek: { file: "deepseek-color.svg" },
   doubao: { file: "doubao.png" },
-  duckduckgo: { file: "duckduckgo.svg" },
   edge: { file: "microsoft-color.svg" },
   you: { file: "youcom.ico" },
   edenai: { file: "edenai.png", darkFile: "edenai-dark.png" },
@@ -54,6 +54,7 @@ export const PROVIDER_ICONS: Readonly<Record<string, ProviderIconSpec>> = {
   ovms: { file: "openvino.ico" },
   perplexity: { file: "perplexity-color.svg" },
   qianfan: { file: "baiducloud-color.svg" },
+  qwen: { file: "qwen-color.svg" },
   requesty: { file: "requesty.png" },
   runcrate: { file: "runcrate.png" },
   searxng: { file: "searxng.svg" },

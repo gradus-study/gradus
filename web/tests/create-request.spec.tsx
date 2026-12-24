@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { useCreateRequest } from '@/components/learning/create-request'
@@ -5,7 +6,7 @@ import { useCreateRequest } from '@/components/learning/create-request'
 const mocks = vi.hoisted(() => ({ replace: vi.fn(), query: '' }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: mocks.replace }),
-  usePathname: () => '/learning/books',
+  usePathname: () => '/learning/mastery',
   useSearchParams: () => new URLSearchParams(mocks.query),
 }))
 function Creation({ open }: { open: () => void }) {
@@ -22,5 +23,5 @@ it('opens creation after client navigation even before window.location reflects 
   mocks.query = 'create=1&dt_workspace=other'
   view.rerender(<Creation open={open} />)
   await waitFor(() => expect(open).toHaveBeenCalledOnce())
-  expect(mocks.replace).toHaveBeenCalledWith('/learning/books?dt_workspace=other', { scroll: false })
+  expect(mocks.replace).toHaveBeenCalledWith('/learning/mastery?dt_workspace=other', { scroll: false })
 })

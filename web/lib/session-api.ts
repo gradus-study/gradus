@@ -1,3 +1,5 @@
+// Modified by the Gradus project, 2026.
+import { AttachmentsRefusedError, isAttachmentRefusal } from "@/features/chat/model/attachments";
 import { clearFailedSubmission } from "@/lib/failed-submissions";
 import { scopedUrl } from "@/lib/workspace-scope";
 import { notifySessionsChanged } from "@/lib/session-events";
@@ -91,28 +93,22 @@ export interface MessageTracePage {
 export interface SessionPreferences {
   workspace_id?: string | null;
   capability?: string;
-  timed_media_id?: string;
   /** Stable learning surface, independent of the action used for a turn. */
-  workspace_mode?:
-    "immersive_reading" | "mastery_path" | "immersive_watching" | "";
+  workspace_mode?: "mastery_path" | "";
   tools?: string[];
   knowledge_bases?: string[];
   language?: string;
-  /** Null/absent follows the account default; a code fixes this conversation. */
-  reply_language_override?: string | null;
   llm_selection?: LLMSelection | null;
   /** Persistent mastery state associated with this conversation. */
   mastery_path_id?: string;
   /** "outline" | "study" | "review" — what this mastery conversation is for. */
   mastery_session_mode?: string;
-  /** Note page a notebook companion conversation is held beside. */
-  note_document_id?: string;
   /** Create mode: the artifact kind ("skill" | "persona") every turn of this
    *  conversation authors towards; "" / absent when not in create mode. */
   create_target?: string;
   /** Session-level persona preference; "" / absent = Default (no persona). */
   persona?: string;
-  /** Who the conversation is handed to — `partner:<id>` / `subagent:<name>`;
+  /** Who the conversation is handed to — `subagent:<name>`;
    *  "" / absent when DeepTutor answers. Rewritten with every turn. */
   answer_by?: string;
   /** What this conversation narrowed its skill / MCP reach to. Absent or empty
@@ -126,10 +122,7 @@ export interface SessionPreferences {
   /** The conversation a side chat was opened beside. */
   parent_session_id?: string;
   /** ``selection_tutor`` marks a side chat (the name predates side chats). */
-  session_kind?: "chat" | "selection_tutor" | "immersive_reading";
-  /** The partner group a side chat convenes; a partner or an agent answering
-   *  one is ``answer_by``. Written by the backend on each turn. */
-  side_chat_group_id?: string;
+  session_kind?: "chat" | "selection_tutor";
   /** ``selection`` tutored one passage; ``conversation`` is about the whole
    *  parent conversation. Written by the backend on each side-chat turn. */
   tutor_scope?: "selection" | "conversation";
@@ -142,10 +135,6 @@ export interface SessionPreferences {
   /** Internal: the legacy-thread backfill has already run for this row, so a
    *  detached thread is not attached again. */
   tutor_source_backfill_attempted?: boolean;
-  /** Owning Immersive Reading workspace, present only for reading sessions. */
-  reading_workspace_id?: string;
-  /** Material active when the reading conversation was created. */
-  reading_material_id?: string;
   /** The book page whose tutor chat this is, written with the book's own record. */
   book_id?: string;
   book_page_id?: string;
@@ -346,45 +335,32 @@ export type SubmissionReplacementReceipt = {
   turn: { id: string; status: string };
 };
 
+/** Another page changed the conversation, so the server kept the request out.
+ *  The message says so in the learner's language. */
+export class ConversationChangedError extends Error {}
+
 export async function replaceSubmission(
   originalSubmissionId: string, request: Record<string, unknown>,
 ): Promise<SubmissionReplacementReceipt> {
   const { type: _type, protocol_version: _version, ...payload } = request;
-  return expectJson<SubmissionReplacementReceipt>(await apiFetch(apiUrl("/api/sessions/submission-replacement"), {
+  const response = await apiFetch(apiUrl("/api/sessions/submission-replacement"), {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ original_submission_id: originalSubmissionId, request: payload }),
-  }));
-}
-
-/** Opening an old Watching conversation is the explicit migration boundary. */
-export async function migrateWatchingSession(sessionId: string): Promise<SessionDetail> {
-  return expectJson<SessionDetail>(await apiFetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/migrate-watching`), { method: "POST" }));
-}
-
-/**
- * One line the user is likely to type next, for the home composer's
- * placeholder — "" when there is nothing worth offering (no exchange yet,
- * a timeout, a model that didn't come back with something usable).
- */
-export async function fetchSessionAskHint(
-  sessionId: string,
-  init?: RequestInit,
-): Promise<string> {
-  try {
-    const response = await apiFetch(
-      apiUrl(`/api/sessions/${sessionId}/ask-hint`),
-      {
-        cache: "no-store",
-        ...init,
-      },
-    );
-    const result = await expectJson<{ hint?: string }>(response);
-    return typeof result.hint === "string" ? result.hint : "";
-  } catch {
-    // A missing hint is not a failure the composer should ever surface.
-    return "";
+  });
+  if (response.status === 409) {
+    const body = (await response.json().catch(() => null)) as
+      { detail?: { code?: string; message?: string; attachments?: unknown } } | null;
+    if (body?.detail?.code === "conversation_changed") {
+      throw new ConversationChangedError(body.detail.message);
+    }
+    if (isAttachmentRefusal(body?.detail?.code)) {
+      throw new AttachmentsRefusedError(body?.detail?.attachments);
+    }
   }
+  return expectJson<SubmissionReplacementReceipt>(response);
 }
+
+
 
 export async function updateSessionTitle(
   sessionId: string,
@@ -397,24 +373,6 @@ export async function updateSessionTitle(
     body: JSON.stringify({ title }),
   });
   const data = await expectJson<{ session: SessionDetail }>(response);
-  invalidateClientCache("sessions:");
-  return data.session;
-}
-
-export async function updateSessionReplyLanguage(
-  sessionId: string,
-  language: string | null,
-  workspaceId?: string,
-): Promise<{ preferences?: SessionPreferences }> {
-  const response = await apiFetch(
-    apiUrl(scopedUrl(`/api/sessions/${sessionId}/reply-language`, workspaceId)),
-    {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ language }),
-    },
-  );
-  const data = await expectJson<{ session: { preferences?: SessionPreferences } }>(response);
   invalidateClientCache("sessions:");
   return data.session;
 }

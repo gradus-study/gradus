@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { apiFetch, apiUrl } from "@/lib/api";
 
 export type CodexReasoningModel = {
@@ -149,7 +150,7 @@ export async function requestCodex<T>(
     } catch {
       throw new CodexOAuthApiError(
         "invalid_response",
-        "DeepTutor returned an invalid Codex OAuth response.",
+        "Gradus returned an invalid Codex OAuth response.",
       );
     }
   }

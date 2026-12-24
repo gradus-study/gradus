@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import {
@@ -6,6 +7,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { apiFetch, apiUrl } from "@/lib/api";
@@ -29,14 +31,16 @@ import {
   DEFAULT_CODE_BLOCK_WRAP_LONG_LINES,
   LANGUAGE_EVENT,
   LANGUAGE_STORAGE_KEY,
+  RESPONSE_LANGUAGE_EVENT,
+  RESPONSE_LANGUAGE_STORAGE_KEY,
   hasStoredLanguage,
-  hasStoredResponseLanguage,
   SIDEBAR_COLLAPSED_EVENT,
   SIDEBAR_COLLAPSED_STORAGE_KEY,
   normalizeCodeBlockShowLineNumbers,
   normalizeCodeBlockTheme,
   normalizeCodeBlockWrapLongLines,
   normalizeLanguage,
+  readBrowserLanguagePreference,
   resolveResponseLanguage,
   readStoredActiveSessionId,
   readStoredCodeBlockShowLineNumbers,
@@ -52,6 +56,7 @@ import {
   writeStoredLanguage,
   writeStoredSidebarCollapsed,
   type AppLanguage,
+  type LanguageWriteSource,
 } from "@/context/app-shell-storage";
 import { fetchAuthStatus } from "@/lib/auth";
 import {
@@ -77,6 +82,8 @@ interface AppShellContextValue {
   setActiveSessionId: (sessionId: string | null) => void;
   sidebarCollapsed: boolean;
   setSidebarCollapsed: (collapsed: boolean) => void;
+  sidebarAutoCollapsed: boolean;
+  setSidebarAutoCollapsed: (collapsed: boolean) => void;
   codeBlockTheme: string;
   setCodeBlockTheme: (theme: string) => void;
   codeBlockShowLineNumbers: boolean;
@@ -85,7 +92,7 @@ interface AppShellContextValue {
   setCodeBlockWrapLongLines: (wrap: boolean) => void;
 }
 
-const AppShellContext = createContext<AppShellContextValue | null>(null);
+export const AppShellContext = createContext<AppShellContextValue | null>(null);
 
 export function AppShellProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(() => {
@@ -99,6 +106,10 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
   );
   // Always start expanded to match SSR; hydrate from localStorage after mount
   const [sidebarCollapsed, setSidebarCollapsedState] = useState<boolean>(false);
+  // A transient collapse used by a screen that wants the rail out of the way
+  // (the full-page reader) without rewriting the learner's saved preference.
+  const [sidebarAutoCollapsed, setSidebarAutoCollapsedState] =
+    useState<boolean>(false);
   // Code block settings - start with defaults, hydrate from localStorage after mount
   const [codeBlockTheme, setCodeBlockThemeState] = useState<string>(
     DEFAULT_CODE_BLOCK_THEME,
@@ -111,6 +122,9 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
   const [learningDisplay, setLearningDisplay] = useState(
     DEFAULT_LEARNING_DISPLAY,
   );
+  // Incremented on user/external language preference writes so a slow startup
+  // /api/settings/ui response cannot clobber edits made after the 1.5s gate.
+  const languageWriteVersionRef = useRef(0);
 
   useEffect(() => {
     let generation = 0;
@@ -187,59 +201,75 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // The saved languages live in the backend's ui settings, but only the
-    // settings route ever read them, so every other page started in English
-    // until the user changed it again in this browser. Adopt them once, and
-    // only when this browser has made no choice of its own — a local selection
-    // is the more specific signal and must win.
-    //
-    // One fetch carries both fields: the interface locale and the
-    // reader-facing output language are stored together and are gated by the
-    // same "has this browser chosen yet?" question, so splitting them into two
-    // bootstraps would only give them a chance to disagree.
-    const controller = new AbortController();
-    let cancelled = false;
-    let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
-    void (async () => {
-      // Both keys are checked, not just the interface one. They were split
-      // after the interface language shipped, so a browser from before the
-      // split has `deeptutor-language` and no `deeptutor-response-language` —
-      // and returning here on the first alone locked it out of ever adopting
-      // the account's model output language.
-      const hadLanguageAtStart = hasStoredLanguage();
-      if (hadLanguageAtStart && !cancelled) {
+    // Languages are account preferences, not a browser-wide default. The
+    // pre-session read also reports whether the account has ever chosen one:
+    //   * anonymous pages follow navigator.languages and write nothing, so a
+    //     login visit cannot pre-empt the account bootstrap;
+    //   * an authenticated account with no choice gets navigator.languages
+    //     persisted through the normal settings API once;
+    //   * a configured account is authoritative, so another account's stale
+    //     browser cache can never override it.
+    let alive = true;
+    let generation = 0;
+    let activeController: AbortController | null = null;
+
+    // On first mount the cache most likely belongs to this same browser and
+    // account, so paint it immediately. After a principal change it belongs to
+    // whoever was logged in before; the browser's own language is the better
+    // placeholder until the new account's preference arrives.
+    const hydrate = (useCache: boolean) => {
+      if (useCache && hasStoredLanguage()) {
         setLanguageState(readStoredLanguage());
-      }
-      if (hadLanguageAtStart && hasStoredResponseLanguage()) {
-        if (!cancelled) {
-          setLanguageReady(true);
-        }
         return;
       }
-      fallbackTimer = setTimeout(() => {
-        controller.abort();
-        if (!cancelled) setLanguageReady(true);
-      }, 1_500);
+      setLanguageState(readBrowserLanguagePreference().language);
+    };
+
+    const run = async (useCache: boolean) => {
+      const request = ++generation;
+      const writeVersion = languageWriteVersionRef.current;
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      hydrate(useCache);
+
+      let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
       try {
+        fallbackTimer = setTimeout(() => {
+          // Do not abort the in-flight request: only unblock rendering, then
+          // let the late server response reconcile cache and UI when it lands.
+          if (alive && request === generation) setLanguageReady(true);
+        }, 1_500);
         const response = await apiFetch(apiUrl("/api/settings/ui"), {
           signal: controller.signal,
           skipAuthRedirect: true,
         });
         if (!response.ok) return;
         const payload = (await response.json()) as {
+          authenticated?: unknown;
+          language_configured?: unknown;
           language?: unknown;
           response_language?: unknown;
         };
-        if (!isAppLanguage(payload.language)) return;
-        // Only what this browser is actually missing: a stored interface
-        // language is this user's own choice and the server must not overwrite
-        // it just because the response key was absent.
-        const hadLanguage = hasStoredLanguage();
-        if (!hadLanguage) writeStoredLanguage(payload.language);
-        if (!hasStoredResponseLanguage()) {
-          // A backend that predates the split sends no response_language;
-          // resolveResponseLanguage inherits the interface locale, matching
-          // what the server does for a legacy interface.json.
+        if (
+          !alive ||
+          request !== generation ||
+          writeVersion !== languageWriteVersionRef.current
+        ) {
+          return;
+        }
+
+        // Older backends have no metadata; preserve their adoption behaviour.
+        const authenticated = payload.authenticated !== false;
+        if (!authenticated) {
+          setLanguageState(readBrowserLanguagePreference().language);
+          return;
+        }
+
+        const configured = payload.language_configured !== false;
+        if (configured) {
+          if (!isAppLanguage(payload.language)) return;
+          writeStoredLanguage(payload.language, { source: "hydrate" });
           writeStoredResponseLanguage(
             resolveResponseLanguage(
               typeof payload.response_language === "string"
@@ -247,20 +277,49 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
                 : null,
               payload.language,
             ),
+            { source: "hydrate" },
           );
+          setLanguageState(payload.language);
+          return;
         }
-        if (!cancelled && !hadLanguage) setLanguageState(payload.language);
+
+        const browser = readBrowserLanguagePreference();
+        writeStoredLanguage(browser.language, { source: "hydrate" });
+        writeStoredResponseLanguage(browser.responseLanguage, {
+          source: "hydrate",
+        });
+        setLanguageState(browser.language);
+        void apiFetch(apiUrl("/api/settings/ui"), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            language: browser.language,
+            response_language: browser.responseLanguage,
+          }),
+          skipAuthRedirect: true,
+        }).catch(() => {
+          // Next load sees the account is still unconfigured and retries.
+        });
       } catch {
-        // Offline or unauthenticated: keep the local default.
+        // Offline: the browser/cache value already applied above is the best
+        // available answer.
       } finally {
         if (fallbackTimer) clearTimeout(fallbackTimer);
-        if (!cancelled) setLanguageReady(true);
+        if (alive && request === generation) setLanguageReady(true);
       }
-    })();
+    };
+
+    void run(true);
+    const onPrincipalChanged = () => void run(false);
+    window.addEventListener(RECOVERY_PRINCIPAL_CHANGED, onPrincipalChanged);
     return () => {
-      cancelled = true;
-      if (fallbackTimer) clearTimeout(fallbackTimer);
-      controller.abort();
+      alive = false;
+      generation += 1;
+      activeController?.abort();
+      window.removeEventListener(
+        RECOVERY_PRINCIPAL_CHANGED,
+        onPrincipalChanged,
+      );
     };
   }, []);
 
@@ -281,7 +340,11 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
 
     const onStorage = (event: StorageEvent) => {
       if (event.key === LANGUAGE_STORAGE_KEY) {
+        languageWriteVersionRef.current += 1;
         setLanguageState(normalizeLanguage(event.newValue));
+      }
+      if (event.key === RESPONSE_LANGUAGE_STORAGE_KEY) {
+        languageWriteVersionRef.current += 1;
       }
       if (event.key === ACTIVE_SESSION_STORAGE_KEY) {
         setActiveSessionIdState(event.newValue);
@@ -305,8 +368,25 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
     };
 
     const onLanguage = (event: Event) => {
-      const detail = (event as CustomEvent<{ language?: AppLanguage }>).detail;
+      const detail = (
+        event as CustomEvent<{
+          language?: AppLanguage;
+          source?: LanguageWriteSource;
+        }>
+      ).detail;
+      if (detail?.source !== "hydrate") {
+        languageWriteVersionRef.current += 1;
+      }
       setLanguageState(normalizeLanguage(detail?.language));
+    };
+
+    const onResponseLanguage = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ source?: LanguageWriteSource }>
+      ).detail;
+      if (detail?.source !== "hydrate") {
+        languageWriteVersionRef.current += 1;
+      }
     };
 
     const onActiveSession = (event: Event) => {
@@ -344,6 +424,7 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
 
     window.addEventListener("storage", onStorage);
     window.addEventListener(LANGUAGE_EVENT, onLanguage);
+    window.addEventListener(RESPONSE_LANGUAGE_EVENT, onResponseLanguage);
     window.addEventListener(ACTIVE_SESSION_EVENT, onActiveSession);
     window.addEventListener(SIDEBAR_COLLAPSED_EVENT, onSidebarCollapsed);
     window.addEventListener(CODE_BLOCK_SETTINGS_EVENT, onCodeBlockSettings);
@@ -351,6 +432,7 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
     return () => {
       window.removeEventListener("storage", onStorage);
       window.removeEventListener(LANGUAGE_EVENT, onLanguage);
+      window.removeEventListener(RESPONSE_LANGUAGE_EVENT, onResponseLanguage);
       window.removeEventListener(ACTIVE_SESSION_EVENT, onActiveSession);
       window.removeEventListener(SIDEBAR_COLLAPSED_EVENT, onSidebarCollapsed);
       window.removeEventListener(
@@ -366,6 +448,7 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setLanguage = useCallback((nextLanguage: AppLanguage) => {
+    languageWriteVersionRef.current += 1;
     writeStoredLanguage(nextLanguage);
     setLanguageState(nextLanguage);
     setLanguageReady(true);
@@ -377,8 +460,15 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setSidebarCollapsed = useCallback((collapsed: boolean) => {
+    // The learner taking the rail into their own hands ends the transient
+    // override; otherwise a manual expand during reading would do nothing.
+    setSidebarAutoCollapsedState(false);
     writeStoredSidebarCollapsed(collapsed);
     setSidebarCollapsedState(collapsed);
+  }, []);
+
+  const setSidebarAutoCollapsed = useCallback((collapsed: boolean) => {
+    setSidebarAutoCollapsedState(collapsed);
   }, []);
 
   const setCodeBlockTheme = useCallback((nextTheme: string) => {
@@ -406,8 +496,10 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
       setLanguage,
       activeSessionId,
       setActiveSessionId,
-      sidebarCollapsed,
+      sidebarCollapsed: sidebarCollapsed || sidebarAutoCollapsed,
       setSidebarCollapsed,
+      sidebarAutoCollapsed,
+      setSidebarAutoCollapsed,
       codeBlockTheme,
       setCodeBlockTheme,
       codeBlockShowLineNumbers,
@@ -427,8 +519,10 @@ export function AppShellProvider({ children }: { children: React.ReactNode }) {
       setCodeBlockTheme,
       setCodeBlockWrapLongLines,
       setLanguage,
+      setSidebarAutoCollapsed,
       setSidebarCollapsed,
       setTheme,
+      sidebarAutoCollapsed,
       sidebarCollapsed,
       theme,
     ],

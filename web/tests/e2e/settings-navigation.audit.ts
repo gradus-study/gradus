@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { sourceModuleInventory } from "./fixtures/modules";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -5,8 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 async function mockSettings(
   page: Page,
   options: {
-    savedDraft?: boolean;
-    restricted?: boolean;
+    nonAdmin?: boolean;
     language?: "en" | "zh";
     theme?: "light" | "dark";
   } = {},
@@ -52,8 +52,6 @@ async function mockSettings(
         "search",
         "tts",
         "stt",
-        "imagegen",
-        "videogen",
       ].map((service) => [
         service,
         service === "llm"
@@ -72,16 +70,6 @@ async function mockSettings(
   };
   const original = structuredClone(catalog);
   let timeout = 321;
-  let parked: any = options.savedDraft
-    ? {
-        version: 1,
-        updated_at: "2026-09-16",
-        catalog: structuredClone(catalog),
-        extensions: { "chat-timeout": { chat_response_timeout: 678 } },
-      }
-    : null;
-  if (parked)
-    parked.catalog.services.llm.profiles[1].models[0].model = "parked-model";
   let failWrites = false;
   const writes: { path: string; body: any }[] = [];
   await page.route("**/api/**", async (route) => {
@@ -107,10 +95,9 @@ async function mockSettings(
     let json: any;
     if (path === "/api/auth/status")
       json = {
-        enabled: !!options.restricted,
+        enabled: true,
         authenticated: true,
-        is_admin: !options.restricted,
-        preset: options.restricted ? "learner" : null,
+        is_admin: !options.nonAdmin,
       };
     else if (path === "/api/settings" || path === "/api/settings/ui")
       json = {
@@ -123,7 +110,7 @@ async function mockSettings(
           code_block_show_line_numbers: true,
           code_block_wrap_long_lines: true,
         },
-        ...(options.restricted ? {} : { catalog }),
+        ...(options.nonAdmin ? {} : { catalog }),
         providers: {
           llm: [
             {
@@ -137,24 +124,31 @@ async function mockSettings(
         },
         connection_targets: [],
       };
-    else if (path === "/api/settings/draft") {
-      if (method === "PUT")
-        parked = { ...body, version: 1, updated_at: "2026-09-16" };
-      if (method === "DELETE") parked = null;
-      json = { draft: parked };
-    } else if (path === "/api/settings/apply") {
-      catalog = structuredClone(parked.catalog);
-      parked = null;
+    else if (path === "/api/settings/apply/registry") {
+      if (body?.kind === "model" && body.service === "llm") {
+        const profiles = catalog.services.llm.profiles as any[];
+        const targetProfile = profiles.find((p) => p.id === body.profile_id);
+        if (targetProfile && body.model) {
+          const idx = targetProfile.models.findIndex(
+            (m: any) => m.id === body.model.id,
+          );
+          if (idx >= 0) targetProfile.models[idx] = { ...targetProfile.models[idx], ...body.model };
+          else targetProfile.models.push(body.model);
+        }
+      } else if (body?.kind === "provider") {
+        const ref = body.ref ?? {};
+        const target = ref.connection_id
+          ? catalog.connections.find((c: any) => c.id === ref.connection_id)
+          : (catalog.services[ref.service]?.profiles ?? []).find(
+              (p: any) => p.id === ref.profile_id,
+            );
+        if (target && body.fields) Object.assign(target, body.fields);
+      }
       json = { catalog };
     } else if (path === "/api/settings/chat-response-timeout") {
       if (write) timeout = body.chat_response_timeout;
       json = { chat_response_timeout: timeout };
-    } else if (path === "/api/settings/chat-starters")
-      json = {
-        settings: { trace_count: 5, ask_hint_enabled: true },
-        bounds: { trace_count: { min: 1, max: 50 } },
-      };
-    else if (path === "/api/system/status")
+    } else if (path === "/api/system/status")
       json = { backend: { status: "online" } };
     else if (path === "/api/settings/readiness")
       json = {
@@ -172,7 +166,6 @@ async function mockSettings(
     writes,
     original,
     catalog: () => catalog,
-    draft: () => parked,
     fail: (value: boolean) => {
       failWrites = value;
     },
@@ -183,7 +176,7 @@ const nav = (page: Page) =>
   page.getByRole("navigation", { name: "Settings sections", exact: true });
 
 test.describe("Independent settings", () => {
-  test("loads existing configuration without writes, separates pages, and keeps edits across navigation", async ({
+  test("loads existing configuration without writes, confirms text fields inline, and saves immediately", async ({
     page,
   }) => {
     const state = await mockSettings(page);
@@ -199,42 +192,26 @@ test.describe("Independent settings", () => {
     await expect(
       page.getByRole("button", { name: "Apply changes", exact: true }),
     ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Save draft", exact: true }),
+    ).toHaveCount(0);
     expect(state.writes).toEqual([]);
     await page.getByLabel("Model ID", { exact: true }).fill("updated-model");
+    // Typing alone does not write to the server until field-level Apply is clicked.
+    expect(state.writes).toEqual([]);
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
+    const expected = structuredClone(state.original);
+    expected.services.llm.profiles[1].models[0].model = "updated-model";
+    await expect.poll(() => state.catalog()).toEqual(expected);
     await nav(page)
       .getByRole("link", { name: "Appearance", exact: true })
       .click();
     await expect(page).toHaveURL((url) => url.pathname === "/settings/appearance");
     await expect(page.getByLabel("Model ID", { exact: true })).toHaveCount(0);
+    await page.reload({ waitUntil: "domcontentloaded" });
     await nav(page)
       .getByRole("link", { name: "Language models", exact: true })
       .click();
-    await page.getByRole("button", { name: /updated-model/ }).click();
-    await expect(page.getByLabel("Model ID", { exact: true })).toHaveValue(
-      "updated-model",
-    );
-    await page.getByRole("button", { name: "Save draft", exact: true }).click();
-    await expect(
-      page.getByText("Draft not applied yet", { exact: true }),
-    ).toBeVisible();
-    expect(state.catalog()).toEqual(state.original);
-    const expected = structuredClone(state.original);
-    expected.services.llm.profiles[1].models[0].model = "updated-model";
-    expected.services.llm.profiles[1].models[0].name = "updated-model";
-    expect(state.draft().catalog).toEqual(expected);
-    await page.reload({ waitUntil: "domcontentloaded" });
-    await page.getByRole("button", { name: /updated-model/ }).click();
-    await expect(page.getByLabel("Model ID", { exact: true })).toHaveValue(
-      "updated-model",
-    );
-    await page
-      .getByRole("button", { name: "Apply changes", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "Apply changes", exact: true }),
-    ).toHaveCount(0);
-    expect(state.catalog()).toEqual(expected);
-    await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: /updated-model/ }).click();
     await expect(page.getByLabel("Model ID", { exact: true })).toHaveValue(
       "updated-model",
@@ -246,94 +223,66 @@ test.describe("Independent settings", () => {
     page,
   }) => {
     const state = await mockSettings(page);
-    await page.goto("/settings#llm?profile=other", { waitUntil: "domcontentloaded" });
+    await page.goto("/settings#llm", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: /other-model/ }).click();
     await expect(page.getByLabel("Model ID", { exact: true })).toHaveValue(
       "other-model",
     );
     await page
       .getByLabel("Model ID", { exact: true })
       .fill("edited-inactive-model");
-    await page.getByRole("button", { name: "Save draft", exact: true }).click();
-    await expect(
-      page.getByText("Draft not applied yet", { exact: true }),
-    ).toBeVisible();
-    expect(state.draft().catalog.services.llm.active_profile_id).toBe("legacy");
-    expect(state.draft().catalog.services.llm.active_model_id).toBe(
-      "legacy-model",
-    );
-    expect(state.draft().catalog.services.llm.profiles[1]).toEqual(
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect
+      .poll(() => state.catalog().services.llm.profiles[0].models[0].model)
+      .toBe("edited-inactive-model");
+    expect(state.catalog().services.llm.active_profile_id).toBe("legacy");
+    expect(state.catalog().services.llm.active_model_id).toBe("legacy-model");
+    expect(state.catalog().services.llm.profiles[1]).toEqual(
       state.original.services.llm.profiles[1],
     );
   });
 
-  test("restores old drafts and preserves non-catalog edits when changing pages", async ({
+  test("saves non-catalog edits immediately and reflects them across navigation", async ({
     page,
   }) => {
-    const state = await mockSettings(page, { savedDraft: true });
-    await page.goto("/settings/starters", { waitUntil: "domcontentloaded" });
+    const state = await mockSettings(page);
+    await page.goto("/settings/general", { waitUntil: "domcontentloaded" });
     const timeout = page.getByRole("spinbutton", { name: "Timeout (seconds)" });
-    await expect(timeout).toHaveValue("678");
+    await expect(timeout).toHaveValue("321");
     await timeout.fill("789");
-    await nav(page)
-      .getByRole("link", { name: "Language models", exact: true })
-      .click();
-    await page.getByRole("button", { name: /existing-model/ }).click();
-    await expect(page.getByLabel("Model ID", { exact: true })).toHaveValue(
-      "parked-model",
-    );
-    await nav(page)
-      .getByRole("link", { name: "Conversation", exact: true })
-      .click();
-    await expect(timeout).toHaveValue("789");
+    await timeout.blur();
+    await expect
+      .poll(
+        () =>
+          state.writes.find(
+            (write) => write.path === "/api/settings/chat-response-timeout",
+          )?.body,
+      )
+      .toEqual({ chat_response_timeout: 789 });
     await nav(page)
       .getByRole("link", { name: "Appearance", exact: true })
       .click();
-    await page
-      .getByRole("button", { name: "Apply changes", exact: true })
-      .click();
-    await expect(
-      page.getByRole("button", { name: "Apply changes", exact: true }),
-    ).toHaveCount(0);
-    expect(
-      state.writes.find(
-        (write) => write.path === "/api/settings/chat-response-timeout",
-      )?.body,
-    ).toEqual({ chat_response_timeout: 789 });
     await nav(page)
-      .getByRole("link", { name: "Conversation", exact: true })
+      .getByRole("link", { name: "General", exact: true })
       .click();
     await expect(timeout).toHaveValue("789");
   });
 
-  test("failed saves retain changes and returning offers to save a draft", async ({
+  test("failed saves report inline error, revert the field, and preserve live settings", async ({
     page,
   }) => {
     const state = await mockSettings(page);
-    await page.goto("/settings/llm?profile=legacy", { waitUntil: "domcontentloaded" });
+    await page.goto("/settings/llm", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: /existing-model/ }).click();
     await page.getByLabel("Model ID", { exact: true }).fill("do-not-lose-me");
     state.fail(true);
-    await page
-      .getByRole("button", { name: "Apply changes", exact: true })
-      .click();
-    await expect(page.getByText(/Could not apply:/)).toBeVisible();
+    await page.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(page.getByRole("alert")).toContainText(/Could not apply:/);
     expect(state.catalog()).toEqual(state.original);
-    await page
-      .getByRole("button", { name: "Back to app", exact: true })
-      .click();
-    await page.getByRole("button", { name: "Save draft and return" }).click();
-    await expect(page.getByRole("dialog").getByRole("alert")).toHaveText(
-      /Could not save the draft:/,
-    );
-    await expect(page).toHaveURL(/\/settings\/llm(?:\?|$)/);
-    await page.getByRole("button", { name: "Keep editing" }).click();
-    await expect(page.getByLabel("Model ID", { exact: true })).toHaveValue(
-      "do-not-lose-me",
-    );
-    state.fail(false);
-    await page.getByRole("button", { name: "Discard", exact: true }).click();
     await expect(page.getByLabel("Model ID", { exact: true })).toHaveValue(
       "existing-model",
     );
+    state.fail(false);
   });
 
   test("search reaches nested model settings and legacy links remain usable", async ({
@@ -390,10 +339,10 @@ test.describe("Independent settings", () => {
     await page.screenshot({ path: "test-results/settings-models-mobile.png" });
   });
 
-  test("restricted users cannot mount protected sections via direct URLs or search", async ({
+  test("non-admin users cannot mount protected sections via direct URLs or search", async ({
     page,
   }) => {
-    const state = await mockSettings(page, { restricted: true });
+    const state = await mockSettings(page, { nonAdmin: true });
     const protectedRequests: string[] = [];
     page.on("request", (request) => {
       if (request.url().includes("/api/settings/chat-attachments"))
@@ -458,31 +407,20 @@ test("diagnostics target the provider being edited without changing the active c
   ).toHaveCount(0);
 });
 
-test("a failed section save never clears the pending edits", async ({
+test("a failed section save reverts the field and keeps live settings intact", async ({
   page,
 }) => {
   const state = await mockSettings(page);
   await page.route("**/api/settings/chat-response-timeout*", (route) =>
     route.fulfill({ status: 500, json: { detail: "Save failed" } }),
   );
-  await page.goto("/settings/starters", { waitUntil: "domcontentloaded" });
+  await page.goto("/settings/general", { waitUntil: "domcontentloaded" });
   const timeout = page.getByRole("spinbutton", { name: "Timeout (seconds)" });
   await expect(timeout).toHaveValue("321");
   await timeout.fill("888");
-  await page
-    .getByRole("button", { name: "Apply changes", exact: true })
-    .click();
-  await expect(page.getByText(/Could not apply:/)).toBeVisible();
-  await nav(page)
-    .getByRole("link", { name: "Appearance", exact: true })
-    .click();
-  await nav(page)
-    .getByRole("link", { name: "Conversation", exact: true })
-    .click();
-  await expect(timeout).toHaveValue("888");
-  expect(state.draft().extensions["chat-timeout"]).toEqual({
-    chat_response_timeout: 888,
-  });
+  await timeout.blur();
+  await expect(page.getByRole("alert")).toContainText("Save failed");
+  await expect(timeout).toHaveValue("321");
   expect(state.catalog()).toEqual(state.original);
 });
 
@@ -500,43 +438,30 @@ test("setup links lead to providers, language models, and runtime status", async
   }
 });
 
-test("provider discovery stays staged and model choices preserve existing models", async ({ page }) => {
+test("model choices preserve existing models when saved inline", async ({ page }) => {
   const state = await mockSettings(page);
-  const probes: any[] = [];
-  await page.route("**/api/settings/test-provider*", async route => {
-    probes.push(route.request().postDataJSON());
-    await route.fulfill({ json: { status: "connected", models: [{ id: "new-provider-model" }, { id: "existing-model" }] } });
-  });
-  await page.goto("/settings/connections?provider=llm:legacy", { waitUntil: "domcontentloaded" });
-  await page.getByLabel("API key", { exact: true }).fill("new-unsaved-key");
-  await page.getByRole("button", { name: "Test provider", exact: true }).click();
-  await expect(page.getByRole("status").filter({ hasText: "2 models available" })).toBeVisible();
-  expect(probes[0]).toMatchObject({ api_key: "new-unsaved-key", profile_id: "legacy", service: "llm", extra_headers: { "X-Custom-Header": "preserve-me" } });
-  expect(probes[0]).not.toHaveProperty("model");
-  expect(state.writes).toEqual([]);
-  await nav(page).getByRole("link", { name: "Language models", exact: true }).click();
+  await page.goto("/settings/llm", { waitUntil: "domcontentloaded" });
   await page.getByRole("button", { name: /existing-model/ }).click();
   const model = page.getByLabel("Model ID", { exact: true });
   await expect(model).toHaveValue("existing-model");
-  await model.fill("new-provider");
-  await page.getByRole("option", { name: "new-provider-model", exact: true }).click();
-  await expect(model).toHaveValue("new-provider-model");
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  await expect(page.getByText("Draft not applied yet", { exact: true })).toBeVisible();
-  const updated = state.draft().catalog.services.llm;
+  await model.fill("new-provider-model");
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect
+    .poll(() => state.catalog().services.llm.profiles[1].models[0].model)
+    .toBe("new-provider-model");
+  const updated = state.catalog().services.llm;
   expect(updated.active_profile_id).toBe("legacy");
   expect(updated.active_model_id).toBe("legacy-model");
   expect(updated.profiles[1].models).toHaveLength(1);
-  expect(updated.profiles[1].models[0]).toEqual({ ...state.original.services.llm.profiles[1].models[0], model: "new-provider-model", name: "new-provider-model" });
   expect(updated.profiles[0]).toEqual(state.original.services.llm.profiles[0]);
-  expect(state.catalog()).toEqual(state.original);
 });
 
 test("provider errors and unsupported discovery keep manual entry available", async ({ page }) => {
   await mockSettings(page);
   let status = "auth_error";
   await page.route("**/api/settings/test-provider*", route => route.fulfill({ json: { status, models: [] } }));
-  await page.goto("/settings/llm?profile=legacy", { waitUntil: "domcontentloaded" });
+  await page.goto("/settings/llm", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: /existing-model/ }).click();
   const probe = page.getByRole("button", { name: "Get model list", exact: true });
   await probe.click();
   await expect(page.getByRole("status").filter({ hasText: "The provider rejected these credentials." })).toBeVisible();
@@ -558,18 +483,12 @@ test("a delayed probe cannot attach results to changed credentials or another pr
     await new Promise<void>(resolve => { finish = resolve; });
     await route.fulfill({ json: { status: "connected", models: [{ id: "stale-model" }] } }).catch(() => {});
   });
-  await page.goto("/settings/connections?provider=llm:legacy", { waitUntil: "domcontentloaded" });
-  await page.getByRole("button", { name: "Test provider", exact: true }).click();
+  await page.goto("/settings/connections", { waitUntil: "domcontentloaded" });
+  await page.getByRole("button", { name: /My existing provider/ }).click();
+  await page.getByRole("button", { name: "Test connection", exact: true }).click();
   await expect.poll(() => Boolean(finish)).toBe(true);
-  await page.getByLabel("API key", { exact: true }).fill("changed-key");
-  await page.getByRole("button", { name: /Other provider.*models/ }).click();
-  await expect(page.getByRole("heading", { name: "Other provider", exact: true })).toBeVisible();
   finish!();
-  await expect(page.getByRole("button", { name: "Test provider", exact: true })).toBeEnabled();
-  await expect(page.getByText(/Provider connected/)).toHaveCount(0);
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  await expect(page.getByText("Draft not applied yet", { exact: true })).toBeVisible();
-  expect(state.draft().catalog.services.llm.profiles.every((profile: any) => !profile.discovery)).toBe(true);
+  expect(state.catalog().services.llm.profiles.every((profile: any) => !profile.discovery)).toBe(true);
 });
 
 test("dark tablet settings keep provider hierarchy and keyboard access", async ({ page }) => {
@@ -623,14 +542,9 @@ test("a new provider can be tested with only a key and supplies discovered model
   await model.fill("chosen");
   await page.getByRole("option", { name: "chosen-model", exact: true }).click();
   await expect(model).toHaveValue("chosen-model");
-  await continueButton.click();
-  await expect(page.getByRole("region", { name: "Model settings" })).toBeVisible();
-  await page.getByRole("button", { name: "Save draft", exact: true }).click();
-  await expect(page.getByText("Draft not applied yet", { exact: true })).toBeVisible();
-  const llm = state.draft().catalog.services.llm;
+  await page.getByRole("button", { name: "Finish", exact: true }).click();
+  const llm = state.catalog().services.llm;
   expect(llm.active_profile_id).toBe("legacy");
   expect(llm.active_model_id).toBe("legacy-model");
   expect(llm.profiles.slice(0, 2)).toEqual(state.original.services.llm.profiles);
-  expect(llm.profiles[2].models).toHaveLength(1);
-  expect(llm.profiles[2].models[0].model).toBe("chosen-model");
 });

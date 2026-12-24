@@ -1,40 +1,29 @@
+// Modified by the Gradus project, 2026.
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  bookRoute,
+  chatSessionRoute,
+  learningChatRequest,
+  learningChatRoute,
   masteryTopicRoute,
-  masterySessionsRoute,
-  masterySessionRoute,
-  readingCollectionRoute,
-  readingSessionRoute,
-  readingSessionIdFromPath,
-  watchingRoute,
 } from '../lib/learning-routes'
 
 test('learning route builders encode resource identities once', () => {
   const id = '中文 /?#%'
   const encoded = encodeURIComponent(id)
-  assert.equal(bookRoute(id, id), `/learning/books/${encoded}/pages/${encoded}`)
   assert.equal(masteryTopicRoute(id), `/learning/mastery/${encoded}`)
-  assert.equal(masterySessionRoute(id, id), `/learning/mastery/${encoded}/sessions/${encoded}`)
-  assert.equal(readingCollectionRoute(id), `/learning/reading/${encoded}`)
-  assert.equal(readingSessionIdFromPath(readingSessionRoute(id, id)), id)
-  assert.equal(watchingRoute(id), `/learning/watching/${encoded}`)
-  assert.equal(
-    masterySessionsRoute(id, new URLSearchParams({ mode: "outline" })),
-    `/learning/mastery/${encoded}/sessions?mode=outline`
-  )
+  assert.equal(chatSessionRoute(id), `/chat/${encoded}`)
 })
 
-test('malformed and unrelated URLs never bind a reading session', () => {
-  for (const path of [
-    '/learning/reading/a/sessions/%ZZ',
-    '/learning/reading/a/sessions/x/extra',
-    '/learning/reading//sessions/x',
-    '/learning/reading/a',
-    '/learning/reading/materials',
-    '/learning/watching/x',
-  ]) {
-    assert.equal(readingSessionIdFromPath(path), null, path)
-  }
+test('a new learning conversation is the chat page in learning mode', () => {
+  assert.equal(learningChatRoute(), '/chat?mode=learning')
+  const route = learningChatRoute({ pathId: '中文 /?#%', kind: 'outline' })
+  const url = new URL(route, 'http://x')
+  assert.equal(url.pathname, '/chat')
+  assert.deepEqual(learningChatRequest(url.searchParams), { pathId: '中文 /?#%', kind: 'outline' })
+  // Study is the default type and is not spelled out.
+  assert.equal(learningChatRoute({ pathId: 'p', kind: 'study' }), '/chat?mode=learning&path=p')
+  assert.equal(learningChatRequest(new URLSearchParams('')), null)
+  assert.equal(learningChatRequest(new URLSearchParams('mode=other&path=p')), null)
+  assert.deepEqual(learningChatRequest(new URLSearchParams('mode=learning')), { pathId: null, kind: 'study' })
 })

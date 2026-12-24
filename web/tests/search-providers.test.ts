@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
@@ -17,7 +18,6 @@ const option = (
   base_url: "",
   requires_api_key: false,
   requires_base_url: false,
-  soft_fallback: true,
   status: "supported",
   ...extra,
 });
@@ -28,14 +28,11 @@ const OPTIONS: Record<string, ProviderOption> = {
   tavily: option("tavily", "Tavily", { requires_api_key: true }),
   jina: option("jina", "Jina", { requires_api_key: true }),
   searxng: option("searxng", "SearXNG", { requires_base_url: true }),
-  duckduckgo: option("duckduckgo", "DuckDuckGo"),
   perplexity: option("perplexity", "Perplexity", {
     requires_api_key: true,
-    soft_fallback: false,
   }),
   serper: option("serper", "Serper", {
     requires_api_key: true,
-    soft_fallback: false,
   }),
   exa: option("exa", "exa", { status: "deprecated" }),
   baidu: option("baidu", "baidu", { status: "deprecated" }),
@@ -63,7 +60,7 @@ test("searxng shows only a required Base URL", () => {
 });
 
 test("zero-config providers show no connection fields", () => {
-  for (const provider of ["duckduckgo", "none"]) {
+  for (const provider of ["none"]) {
     assert.deepEqual(
       searchProviderFields(provider, OPTIONS[provider]),
       { apiKey: false, baseUrl: false, baseUrlRequired: false },

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -163,6 +164,138 @@ test("an unfinished formula is left alone while streaming", () => {
 });
 
 // ---------------------------------------------------------------------------
+// table-cell pipes and tested Unicode differences
+// ---------------------------------------------------------------------------
+
+test("a bare pipe inside table-cell math becomes a LaTeX delimiter", () => {
+  assert.equal(
+    normalizeMathMarkup("| $|x|$ | y |"),
+    "| $\\lvert x \\rvert$ | y |",
+  );
+  assert.equal(
+    normalizeMathMarkup("| $|a|+|b|$ | y |"),
+    "| $\\lvert a \\rvert+\\lvert b \\rvert$ | y |",
+  );
+});
+
+test("paired table-math delimiters do not absorb following letters", () => {
+  assert.equal(
+    normalizeMathMarkup("| $|x|y$ | z |"),
+    "| $\\lvert x \\rvert y$ | z |",
+  );
+  assert.equal(
+    normalizeMathMarkup("| $|a|b|$ | z |"),
+    "| $\\vert a \\vert b \\vert$ | z |",
+  );
+});
+
+test("unpaired table-math pipes use relation delimiters", () => {
+  assert.equal(
+    normalizeMathMarkup("| $a|b|c$ | y |"),
+    "| $a \\vert b \\vert c$ | y |",
+  );
+  assert.equal(
+    normalizeMathMarkup("| $a|b$ | y |"),
+    "| $a \\vert b$ | y |",
+  );
+});
+
+test("table-math pipes inside text groups use renderable text-mode delimiters", () => {
+  assert.equal(
+    normalizeMathMarkup("| $\\text{a|b}$ | y |"),
+    "| $\\text{a}\\vert \\text{b}$ | y |",
+  );
+});
+
+test("table math leaves escaped pipes and cell separators intact", () => {
+  for (const input of [
+    "| $\\|x\\|$ | y |",
+    "| $a$ | $b$ |",
+    "| 公式 | 说明 |\n| --- | --- |\n| $a$ | $b$ |",
+  ]) {
+    assert.equal(normalizeMathMarkup(input), input);
+  }
+});
+
+test("the tested unsupported full-width comma is normalized only in math", () => {
+  assert.equal(normalizeMathMarkup("$x，y$"), "$x,y$");
+  assert.equal(
+    normalizeMathMarkup("$a，b$ 和 $c，d$"),
+    "$a,b$ 和 $c,d$",
+  );
+  assert.equal(normalizeMathMarkup("$1，2$"), "$1,2$");
+  assert.equal(
+    normalizeMathMarkup("$\\text{甲，乙}$"),
+    "$\\text{甲，乙}$",
+  );
+  assert.equal(normalizeMathMarkup("今天，明天"), "今天，明天");
+  assert.equal(
+    normalizeMathMarkup("```tex\n$x，y$\n```"),
+    "```tex\n$x，y$\n```",
+  );
+});
+
+test("full-width commas do not turn prices into formulas", () => {
+  const cases = [
+    ["价格 $5，$10", "价格 \\$5，$10"],
+    ["$5，$10", "\\$5，$10"],
+    ["价格$5，$10，共计", "价格\\$5，$10，共计"],
+    ["$5，$x$", "\\$5，$x$"],
+    ["总价 $5，$x$", "总价 \\$5，$x$"],
+    ["$x，$10", "\\$x，$10"],
+  ] as const;
+
+  for (const [input, expected] of cases) {
+    assert.equal(normalizeMathMarkup(input), expected);
+    assert.equal(hasInlineMathCandidate(input), false, input);
+    assert.equal(
+      hasInlineMathCandidate(expected.replace(/\\\$/g, "$")),
+      false,
+      input,
+    );
+  }
+});
+
+test("Unicode symbols KaTeX already renders stay byte-for-byte unchanged", () => {
+  for (const input of [
+    "$a＝b$",
+    "$a＋b$",
+    "$a−b$",
+    "$a×b$",
+    "$a÷b$",
+    "$a≤b$",
+    "$a≥b$",
+    "$a≠b$",
+    "$a≈b$",
+    "$a→∞$",
+    "$a→b$",
+    "$a⇒b$",
+    "$a∈A$",
+    "$｜x｜$",
+    "$（a+b）$",
+  ]) {
+    assert.equal(normalizeMathMarkup(input), input);
+  }
+});
+
+test("formulas glued to full-width prose render without delimiter padding", () => {
+  for (const input of ["结果——$x$", "a＝$x$"]) {
+    assert.equal(normalizeMathMarkup(input), input);
+  }
+});
+
+test("backticked formulas unwrap; a full-width comma normalises inside the confirmed formula", () => {
+  assert.equal(
+    normalizeMathMarkup("公式 `$a＝b$` 如上。"),
+    "公式 $a＝b$ 如上。",
+  );
+  assert.equal(
+    normalizeMathMarkup("公式 `$x，y$` 如上。"),
+    "公式 $x,y$ 如上。",
+  );
+});
+
+// ---------------------------------------------------------------------------
 // invariants
 // ---------------------------------------------------------------------------
 
@@ -173,6 +306,23 @@ test("normalisation is idempotent", () => {
     "由此可得 \\(x+y\\) 成立。",
     "\\begin{aligned}\na &= b\n\\end{aligned}",
     "反演律 `\\bar{A}` 如上。",
+    "| $|x|$ | y |",
+    "| $|x|y$ | z |",
+    "| $|a|b|$ | z |",
+    "| $a|b|c$ | y |",
+    "| $\\text{a|b}$ | y |",
+    "$x，y$",
+    "$a，b$ 和 $c，d$",
+    "$1，2$",
+    "$\\text{甲，乙}$",
+    "价格 $5，$10",
+    "$5，$10",
+    "价格$5，$10，共计",
+    "$5，$x$",
+    "总价 $5，$x$",
+    "$x，$10",
+    "公式 `$a＝b$` 如上。",
+    "公式 `$x，y$` 如上。",
   ]) {
     const once = normalizeMathMarkup(input);
     assert.equal(normalizeMathMarkup(once), once, input);

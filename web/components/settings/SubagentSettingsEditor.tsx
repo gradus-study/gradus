@@ -1,11 +1,16 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { useSettings } from "@/features/settings/store/SettingsStore";
-import { useStagedSettings } from "@/features/settings/store/useStagedSettings";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import {
+  FieldSaveStatus,
+  InlineTextConfirmField,
+  type FieldSaveFeedbackState,
+  useNumberValidator,
+} from "@/components/settings/InlineSettingField";
 import {
   SettingRow,
   SettingSection,
@@ -19,9 +24,11 @@ import {
   getBackendOptions,
   getSubagentSettings,
   syncBackendOptions,
+  updateSubagentSettings,
   type SubagentBackendConfig,
   type SubagentBackendOptions,
 } from "@/lib/subagents-api";
+import { createSerialQueue } from "@/lib/serial-queue";
 
 type Lang = { zh: string; en: string };
 
@@ -327,15 +334,27 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
   const tr = useCallback((l: Lang) => (zh ? l.zh : l.en), [zh]);
 
   const [options, setOptions] = useState<SubagentBackendOptions | null>(null);
-  const [liveConfig, setLiveConfig] = useState<SubagentBackendConfig>({
+  const [config, setConfig] = useState<SubagentBackendConfig>({
     ...defaultsForKind(kind),
   });
-  const [config, setConfig] = useStagedSettings(`subagent:${kind}`, liveConfig, setLiveConfig);
   const [customModel, setCustomModel] = useState(false);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
-  const { applying: busy, draftRevision } = useSettings();
   const [error, setError] = useState<string | null>(null);
+  const [fieldFeedback, setFieldFeedback] = useState<
+    Record<string, FieldSaveFeedbackState>
+  >({});
+  const serverConfigRef = useRef<SubagentBackendConfig>({
+    ...defaultsForKind(kind),
+  });
+  const pendingOpsRef = useRef<
+    Partial<Record<keyof SubagentBackendConfig, number>>
+  >({});
+  const opCounterRef = useRef(0);
+  const enqueueRef = useRef<ReturnType<typeof createSerialQueue> | null>(null);
+  if (!enqueueRef.current) enqueueRef.current = createSerialQueue();
+
+  const validateTimeout = useNumberValidator({ min: 1, max: 86400, integer: true });
 
   const Glyph = agentGlyph(kind);
 
@@ -354,7 +373,9 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
       ]);
       setOptions(opts);
       const stored = settings.backends?.[kind] ?? {};
-      setLiveConfig({ ...defaultsForKind(kind), ...stored });
+      const loaded = { ...defaultsForKind(kind), ...stored };
+      serverConfigRef.current = loaded;
+      setConfig(loaded);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -364,7 +385,7 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
 
   useEffect(() => {
     void load();
-  }, [load, draftRevision]);
+  }, [load]);
 
   const sync = useCallback(async () => {
     setSyncing(true);
@@ -379,9 +400,93 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
     }
   }, [kind]);
 
-  const save = useCallback(async (patch: Partial<SubagentBackendConfig>) => {
-    setConfig((prev) => ({ ...prev, ...patch }));
-  }, [setConfig]);
+  const applyServerConfig = useCallback((savedConfig: SubagentBackendConfig) => {
+    setConfig((curr) => {
+      const merged = { ...savedConfig };
+      for (const key of Object.keys(pendingOpsRef.current) as Array<
+        keyof SubagentBackendConfig
+      >) {
+        if (pendingOpsRef.current[key] !== undefined) {
+          (merged as Record<string, unknown>)[key] = curr[key];
+        }
+      }
+      return merged;
+    });
+  }, []);
+
+  const commitPatch = useCallback(
+    async (patch: Partial<SubagentBackendConfig>) => {
+      await enqueueRef.current!(async () => {
+        const saved = await updateSubagentSettings({
+          backends: { [kind]: patch },
+        });
+        const stored = saved.backends?.[kind] ?? {};
+        const nextServer = {
+          ...defaultsForKind(kind),
+          ...serverConfigRef.current,
+          ...stored,
+        };
+        serverConfigRef.current = nextServer;
+        applyServerConfig(nextServer);
+      });
+    },
+    [applyServerConfig, kind],
+  );
+
+  const saveImmediateField = useCallback(
+    async (fieldKey: string, patch: Partial<SubagentBackendConfig>) => {
+      const opId = ++opCounterRef.current;
+      const keys = Object.keys(patch) as Array<keyof SubagentBackendConfig>;
+      for (const key of keys) {
+        pendingOpsRef.current[key] = opId;
+      }
+      setConfig((curr) => ({ ...curr, ...patch }));
+      setFieldFeedback((curr) => ({
+        ...curr,
+        [fieldKey]: { status: "saving", message: null },
+      }));
+      try {
+        await commitPatch(patch);
+        for (const key of keys) {
+          if (pendingOpsRef.current[key] === opId) {
+            delete pendingOpsRef.current[key];
+          }
+        }
+        applyServerConfig(serverConfigRef.current);
+        setFieldFeedback((curr) => ({
+          ...curr,
+          [fieldKey]: { status: "idle", message: null },
+        }));
+      } catch (err) {
+        for (const key of keys) {
+          if (pendingOpsRef.current[key] === opId) {
+            delete pendingOpsRef.current[key];
+          }
+        }
+        const confirmed = serverConfigRef.current;
+        setConfig((curr) => {
+          const reverted = { ...curr };
+          for (const key of keys) {
+            if (
+              pendingOpsRef.current[key] === undefined &&
+              curr[key] === patch[key]
+            ) {
+              (reverted as Record<string, unknown>)[key] = confirmed[key];
+            }
+          }
+          return reverted;
+        });
+        setFieldFeedback((curr) => ({
+          ...curr,
+          [fieldKey]: {
+            status: "error",
+            message: err instanceof Error ? err.message : String(err),
+          },
+        }));
+      }
+    },
+    [applyServerConfig, commitPatch],
+  );
 
   const features = KIND_FEATURES[kind] ?? FALLBACK_FEATURES;
   const isRemote = kind === "hermes_remote";
@@ -422,9 +527,9 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
       ) {
         patch.effort = "";
       }
-      void save(patch);
+      void saveImmediateField("model", patch);
     },
-    [options, config.effort, save],
+    [options, config.effort, saveImmediateField],
   );
 
   const displayName = options?.display_name ?? DISPLAY_NAMES[kind] ?? kind;
@@ -436,12 +541,12 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
         description={
           isRemote
             ? tr({
-                zh: "配置 DeepTutor 通过 HTTP 调用的远程 Hermes 网关、模型与运行参数。",
-                en: "Configure the remote Hermes gateway, model, and run parameters DeepTutor uses over HTTP.",
+                zh: "配置 Gradus 通过 HTTP 调用的远程 Hermes 网关、模型与运行参数。",
+                en: "Configure the remote Hermes gateway, model, and run parameters Gradus uses over HTTP.",
               })
             : tr({
-                zh: `DeepTutor 通过 consult_subagent 调用本机 ${displayName} 时使用的模型、推理强度与运行参数。设置后即覆盖 CLI 的默认值；留空表示沿用 CLI 默认。`,
-                en: `Model, reasoning effort, and run parameters DeepTutor drives the local ${displayName} with when consulting it. These override the CLI defaults; leave blank to keep the CLI's own default.`,
+                zh: `Gradus 通过 consult_subagent 调用本机 ${displayName} 时使用的模型、推理强度与运行参数。设置后即覆盖 CLI 的默认值；留空表示沿用 CLI 默认。`,
+                en: `Model, reasoning effort, and run parameters Gradus drives the local ${displayName} with when consulting it. These override the CLI defaults; leave blank to keep the CLI's own default.`,
               })
         }
       />
@@ -577,28 +682,29 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
               <SettingRow
                 title={tr({ zh: "网关 URL", en: "Gateway URL" })}
                 control={
-                  <input
+                  <InlineTextConfirmField
+                    ariaLabel={tr({ zh: "网关 URL", en: "Gateway URL" })}
                     className={`${inputClass} w-[260px]`}
-                    disabled={busy}
                     value={config.base_url ?? ""}
                     placeholder={tr({
                       zh: "例如：http://hermes-uni:8642",
                       en: "e.g. http://hermes-uni:8642",
                     })}
-                    onChange={(e) => setConfig((p) => ({ ...p, base_url: e.target.value }))}
-                    onBlur={(e) => void save({ base_url: e.target.value.trim() })}
+                    onCommit={(val) => commitPatch({ base_url: val.trim() })}
                   />
                 }
               />
               <SettingRow
                 title={tr({ zh: "密钥环境变量", en: "API key environment variable" })}
                 control={
-                  <input
+                  <InlineTextConfirmField
+                    ariaLabel={tr({
+                      zh: "密钥环境变量",
+                      en: "API key environment variable",
+                    })}
                     className={`${inputClass} w-[260px]`}
-                    disabled={busy}
                     value={config.api_key_env ?? "DEEPTUTOR_HERMES_REMOTE_API_KEY"}
-                    onChange={(e) => setConfig((p) => ({ ...p, api_key_env: e.target.value }))}
-                    onBlur={(e) => void save({ api_key_env: e.target.value.trim() })}
+                    onCommit={(val) => commitPatch({ api_key_env: val.trim() })}
                   />
                 }
               />
@@ -609,33 +715,32 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   en: "Informational deployment label; it never stores a key.",
                 })}
                 control={
-                  <input
+                  <InlineTextConfirmField
+                    ariaLabel={tr({ zh: "配置 profile", en: "Profile label" })}
                     className={`${inputClass} w-[260px]`}
-                    disabled={busy}
                     value={config.profile ?? ""}
-                    onChange={(e) => setConfig((p) => ({ ...p, profile: e.target.value }))}
-                    onBlur={(e) => void save({ profile: e.target.value.trim() })}
+                    onCommit={(val) => commitPatch({ profile: val.trim() })}
                   />
                 }
               />
               <SettingRow
                 title={tr({ zh: "空闲超时（秒）", en: "Idle timeout (seconds)" })}
                 control={
-                  <input
+                  <InlineTextConfirmField
+                    ariaLabel={tr({
+                      zh: "空闲超时（秒）",
+                      en: "Idle timeout (seconds)",
+                    })}
                     className={`${inputClass} w-[260px]`}
-                    disabled={busy}
                     type="number"
                     min={1}
                     max={86400}
-                    value={config.idle_timeout_seconds ?? 600}
-                    onChange={(e) =>
-                      setConfig((p) => ({
-                        ...p,
-                        idle_timeout_seconds: Number.parseInt(e.target.value, 10),
-                      }))
-                    }
-                    onBlur={(e) =>
-                      void save({ idle_timeout_seconds: Number.parseInt(e.target.value, 10) })
+                    value={String(config.idle_timeout_seconds ?? 600)}
+                    validate={validateTimeout}
+                    onCommit={(val) =>
+                      commitPatch({
+                        idle_timeout_seconds: Number.parseInt(val.trim(), 10),
+                      })
                     }
                   />
                 }
@@ -646,22 +751,28 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
           <SettingSection
             title={tr({ zh: "模型", en: "Model" })}
             description={tr({
-              zh: "DeepTutor 调用该智能体时使用的模型与推理强度。",
-              en: "The model and reasoning effort DeepTutor consults this agent with.",
+              zh: "Gradus 调用该智能体时使用的模型与推理强度。",
+              en: "The model and reasoning effort Gradus consults this agent with.",
             })}
           >
             <SettingRow
               title={tr({ zh: "启用", en: "Enabled" })}
               description={tr({
-                zh: "关闭后，DeepTutor 不会在对话中调用该智能体。",
-                en: "When off, DeepTutor won't consult this agent in chat.",
+                zh: "关闭后，Gradus 不会在对话中调用该智能体。",
+                en: "When off, Gradus won't consult this agent in chat.",
               })}
               control={
-                <Toggle
-                  checked={config.enabled !== false}
-                  disabled={busy}
-                  onChange={(v) => void save({ enabled: v })}
-                />
+                <div className="flex flex-col items-end gap-1">
+                  <Toggle
+                    checked={config.enabled !== false}
+                    onChange={(v) =>
+                      void saveImmediateField("enabled", { enabled: v })
+                    }
+                  />
+                  {fieldFeedback.enabled && (
+                    <FieldSaveStatus feedback={fieldFeedback.enabled} />
+                  )}
+                </div>
               }
             />
             <SettingRow
@@ -671,7 +782,6 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   <select
                     aria-label={tr({ zh: "模型", en: "Model" })}
                     className={selectClass}
-                    disabled={busy}
                     value={showCustomModel ? CUSTOM : (config.model ?? "")}
                     onChange={(e) => onModelSelect(e.target.value)}
                   >
@@ -691,22 +801,20 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                       </option>
                     )}
                   </select>
+                  {fieldFeedback.model && (
+                    <FieldSaveStatus feedback={fieldFeedback.model} />
+                  )}
                   {showCustomModel && (
-                    <input
-                      aria-label={tr({ zh: "自定义模型", en: "Custom model" })}
+                    <InlineTextConfirmField
+                      ariaLabel={tr({ zh: "自定义模型", en: "Custom model" })}
                       className={inputClass}
-                      disabled={busy}
+                      wrapperClassName="w-full"
                       placeholder={tr({
                         zh: "输入模型名",
                         en: "Enter a model name",
                       })}
                       value={config.model ?? ""}
-                      onChange={(e) =>
-                        setConfig((p) => ({ ...p, model: e.target.value }))
-                      }
-                      onBlur={(e) =>
-                        void save({ model: e.target.value.trim() })
-                      }
+                      onCommit={(val) => commitPatch({ model: val.trim() })}
                     />
                   )}
                 </div>
@@ -717,43 +825,46 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                 title={tr({ zh: "推理强度", en: "Reasoning effort" })}
                 control={
                   isGrok ? (
-                    <input
-                      aria-label={tr({
+                    <InlineTextConfirmField
+                      ariaLabel={tr({
                         zh: "推理强度",
                         en: "Reasoning effort",
                       })}
                       className={`${inputClass} w-[260px]`}
-                      disabled={busy}
                       placeholder={tr({
                         zh: "留空使用 CLI 默认值",
                         en: "Blank uses CLI default",
                       })}
                       value={config.effort ?? ""}
-                      onChange={(e) =>
-                        setConfig((p) => ({ ...p, effort: e.target.value }))
-                      }
-                      onBlur={(e) =>
-                        void save({ effort: e.target.value.trim() })
-                      }
+                      onCommit={(val) => commitPatch({ effort: val.trim() })}
                     />
                   ) : (
-                    <select
-                      className={`${selectClass} w-[260px]`}
-                      disabled={busy || effortChoices.length === 0}
-                      value={config.effort ?? ""}
-                      onChange={(e) => void save({ effort: e.target.value })}
-                    >
-                      <option value="">
-                        {isRemote
-                          ? tr({ zh: "网关默认", en: "Gateway default" })
-                          : tr({ zh: "CLI 默认", en: "CLI default" })}
-                      </option>
-                      {effortChoices.map((eff) => (
-                        <option key={eff} value={eff}>
-                          {eff}
+                    <div className="flex flex-col items-end gap-1">
+                      <select
+                        className={`${selectClass} w-[260px]`}
+                        disabled={effortChoices.length === 0}
+                        value={config.effort ?? ""}
+                        onChange={(e) =>
+                          void saveImmediateField("effort", {
+                            effort: e.target.value,
+                          })
+                        }
+                      >
+                        <option value="">
+                          {isRemote
+                            ? tr({ zh: "网关默认", en: "Gateway default" })
+                            : tr({ zh: "CLI 默认", en: "CLI default" })}
                         </option>
-                      ))}
-                    </select>
+                        {effortChoices.map((eff) => (
+                          <option key={eff} value={eff}>
+                            {eff}
+                          </option>
+                        ))}
+                      </select>
+                      {fieldFeedback.effort && (
+                        <FieldSaveStatus feedback={fieldFeedback.effort} />
+                      )}
+                    </div>
                   )
                 }
               />
@@ -766,24 +877,21 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
               description={`${tr(
                 SYSTEM_PROMPT_HINT[kind] ?? SYSTEM_PROMPT_HINT.claude_code,
               )} ${tr({
-                zh: "留空则使用 DeepTutor 的默认委派提示。",
-                en: "Blank uses DeepTutor's default delegate instruction.",
+                zh: "留空则使用 Gradus 的默认委派提示。",
+                en: "Blank uses Gradus's default delegate instruction.",
               })}`}
             >
               <div className="py-4">
-                <textarea
-                  aria-label={tr({ zh: "系统提示", en: "System prompt" })}
+                <InlineTextConfirmField
+                  multiline
+                  ariaLabel={tr({ zh: "系统提示", en: "System prompt" })}
                   className={`${inputClass} min-h-[96px] resize-y leading-relaxed`}
-                  disabled={busy}
                   placeholder={tr({
                     zh: "（留空使用默认委派提示）",
                     en: "(blank uses the default delegate instruction)",
                   })}
                   value={config.system_prompt ?? ""}
-                  onChange={(e) =>
-                    setConfig((p) => ({ ...p, system_prompt: e.target.value }))
-                  }
-                  onBlur={(e) => void save({ system_prompt: e.target.value })}
+                  onCommit={(val) => commitPatch({ system_prompt: val })}
                 />
               </div>
             </SettingSection>
@@ -792,8 +900,8 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
           <SettingSection
             title={tr({ zh: "运行参数", en: "Run parameters" })}
             description={tr({
-              zh: "DeepTutor 无人值守地驱动该智能体——默认值确保它不会卡在等待确认上。",
-              en: "DeepTutor drives the agent unattended — the defaults ensure it never stalls waiting for an approval prompt.",
+              zh: "Gradus 无人值守地驱动该智能体——默认值确保它不会卡在等待确认上。",
+              en: "Gradus drives the agent unattended — the defaults ensure it never stalls waiting for an approval prompt.",
             })}
           >
             {features.permissionMode && (
@@ -811,24 +919,32 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                       })
                 }
                 control={
-                  <select
-                    aria-label={tr({ zh: "权限模式", en: "Permission mode" })}
-                    className={`${selectClass} w-[260px]`}
-                    disabled={busy}
-                    value={
-                      config.permission_mode ??
-                      defaultsForKind(kind).permission_mode
-                    }
-                    onChange={(e) =>
-                      void save({ permission_mode: e.target.value })
-                    }
-                  >
-                    {permissionModes.map((o) => (
-                      <option key={o.value} value={o.value}>
-                        {tr(o.label)}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex flex-col items-end gap-1">
+                    <select
+                      aria-label={tr({ zh: "权限模式", en: "Permission mode" })}
+                      className={`${selectClass} w-[260px]`}
+                      value={
+                        config.permission_mode ??
+                        defaultsForKind(kind).permission_mode
+                      }
+                      onChange={(e) =>
+                        void saveImmediateField("permission_mode", {
+                          permission_mode: e.target.value,
+                        })
+                      }
+                    >
+                      {permissionModes.map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {tr(o.label)}
+                        </option>
+                      ))}
+                    </select>
+                    {fieldFeedback.permission_mode && (
+                      <FieldSaveStatus
+                        feedback={fieldFeedback.permission_mode}
+                      />
+                    )}
+                  </div>
                 }
               />
             )}
@@ -841,11 +957,19 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   en: "Approve the agent's permission asks automatically. When off they are rejected — an unattended run can't confirm interactively.",
                 })}
                 control={
-                  <Toggle
-                    checked={config.auto_approve !== false}
-                    disabled={busy}
-                    onChange={(v) => void save({ auto_approve: v })}
-                  />
+                  <div className="flex flex-col items-end gap-1">
+                    <Toggle
+                      checked={config.auto_approve !== false}
+                      onChange={(v) =>
+                        void saveImmediateField("auto_approve", {
+                          auto_approve: v,
+                        })
+                      }
+                    />
+                    {fieldFeedback.auto_approve && (
+                      <FieldSaveStatus feedback={fieldFeedback.auto_approve} />
+                    )}
+                  </div>
                 }
               />
             )}
@@ -858,11 +982,17 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                   en: "Stream the model's thinking (--thinking).",
                 })}
                 control={
-                  <Toggle
-                    checked={config.thinking !== false}
-                    disabled={busy}
-                    onChange={(v) => void save({ thinking: v })}
-                  />
+                  <div className="flex flex-col items-end gap-1">
+                    <Toggle
+                      checked={config.thinking !== false}
+                      onChange={(v) =>
+                        void saveImmediateField("thinking", { thinking: v })
+                      }
+                    />
+                    {fieldFeedback.thinking && (
+                      <FieldSaveStatus feedback={fieldFeedback.thinking} />
+                    )}
+                  </div>
                 }
               />
             )}
@@ -872,18 +1002,26 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                 <SettingRow
                   title={tr({ zh: "沙箱", en: "Sandbox" })}
                   control={
-                    <select
-                      className={`${selectClass} w-[260px]`}
-                      disabled={busy}
-                      value={config.sandbox ?? DEFAULTS.sandbox}
-                      onChange={(e) => void save({ sandbox: e.target.value })}
-                    >
-                      {SANDBOXES.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {tr(o.label)}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex flex-col items-end gap-1">
+                      <select
+                        className={`${selectClass} w-[260px]`}
+                        value={config.sandbox ?? DEFAULTS.sandbox}
+                        onChange={(e) =>
+                          void saveImmediateField("sandbox", {
+                            sandbox: e.target.value,
+                          })
+                        }
+                      >
+                        {SANDBOXES.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {tr(o.label)}
+                          </option>
+                        ))}
+                      </select>
+                      {fieldFeedback.sandbox && (
+                        <FieldSaveStatus feedback={fieldFeedback.sandbox} />
+                      )}
+                    </div>
                   }
                 />
                 <SettingRow
@@ -893,18 +1031,26 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                     en: "Anything but never may stall an unattended run.",
                   })}
                   control={
-                    <select
-                      className={`${selectClass} w-[260px]`}
-                      disabled={busy}
-                      value={config.approval ?? DEFAULTS.approval}
-                      onChange={(e) => void save({ approval: e.target.value })}
-                    >
-                      {APPROVALS.map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {tr(o.label)}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex flex-col items-end gap-1">
+                      <select
+                        className={`${selectClass} w-[260px]`}
+                        value={config.approval ?? DEFAULTS.approval}
+                        onChange={(e) =>
+                          void saveImmediateField("approval", {
+                            approval: e.target.value,
+                          })
+                        }
+                      >
+                        {APPROVALS.map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {tr(o.label)}
+                          </option>
+                        ))}
+                      </select>
+                      {fieldFeedback.approval && (
+                        <FieldSaveStatus feedback={fieldFeedback.approval} />
+                      )}
+                    </div>
                   }
                 />
                 <SettingRow
@@ -914,11 +1060,21 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                     en: "Let the model's shell commands reach the network (workspace-write is offline by default). The built-in web search is unaffected.",
                   })}
                   control={
-                    <Toggle
-                      checked={Boolean(config.network_access)}
-                      disabled={busy}
-                      onChange={(v) => void save({ network_access: v })}
-                    />
+                    <div className="flex flex-col items-end gap-1">
+                      <Toggle
+                        checked={Boolean(config.network_access)}
+                        onChange={(v) =>
+                          void saveImmediateField("network_access", {
+                            network_access: v,
+                          })
+                        }
+                      />
+                      {fieldFeedback.network_access && (
+                        <FieldSaveStatus
+                          feedback={fieldFeedback.network_access}
+                        />
+                      )}
+                    </div>
                   }
                 />
                 <SettingRow
@@ -928,11 +1084,17 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
                     en: "Don't persist the session under ~/.codex/sessions.",
                   })}
                   control={
-                    <Toggle
-                      checked={Boolean(config.ephemeral)}
-                      disabled={busy}
-                      onChange={(v) => void save({ ephemeral: v })}
-                    />
+                    <div className="flex flex-col items-end gap-1">
+                      <Toggle
+                        checked={Boolean(config.ephemeral)}
+                        onChange={(v) =>
+                          void saveImmediateField("ephemeral", { ephemeral: v })
+                        }
+                      />
+                      {fieldFeedback.ephemeral && (
+                        <FieldSaveStatus feedback={fieldFeedback.ephemeral} />
+                      )}
+                    </div>
                   }
                 />
               </>
@@ -942,15 +1104,23 @@ export function SubagentSettingsEditor({ kind }: { kind: string }) {
               <SettingRow
                 title={tr({ zh: "转发图片", en: "Forward images" })}
                 description={tr({
-                  zh: "允许 DeepTutor 把本轮对话中的图片附件转发给该智能体。",
-                  en: "Let DeepTutor forward image attachments from the chat turn to this agent.",
+                  zh: "允许 Gradus 把本轮对话中的图片附件转发给该智能体。",
+                  en: "Let Gradus forward image attachments from the chat turn to this agent.",
                 })}
                 control={
-                  <Toggle
-                    checked={Boolean(config.forward_images)}
-                    disabled={busy}
-                    onChange={(v) => void save({ forward_images: v })}
-                  />
+                  <div className="flex flex-col items-end gap-1">
+                    <Toggle
+                      checked={Boolean(config.forward_images)}
+                      onChange={(v) =>
+                        void saveImmediateField("forward_images", {
+                          forward_images: v,
+                        })
+                      }
+                    />
+                    {fieldFeedback.forward_images && (
+                      <FieldSaveStatus feedback={fieldFeedback.forward_images} />
+                    )}
+                  </div>
                 }
               />
             )}

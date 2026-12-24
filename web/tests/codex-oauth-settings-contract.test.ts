@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -9,9 +10,17 @@ import {
   isBoundManagedCodexProfile,
 } from "../components/settings/codex-profile";
 
-const EDITOR = path.resolve(
+const ADD_DIALOG = path.resolve(
   process.cwd(),
-  "components/settings/ServiceConfigEditor.tsx",
+  "components/settings/admin/AddProviderDialog.tsx",
+);
+const ADMIN_MODELS = path.resolve(
+  process.cwd(),
+  "components/settings/admin/AdminModelsWorkspace.tsx",
+);
+const MODELS = path.resolve(
+  process.cwd(),
+  "components/settings/ModelsWorkspace.tsx",
 );
 const CARD = path.resolve(
   process.cwd(),
@@ -26,28 +35,26 @@ const EN = path.resolve(process.cwd(), "locales/en/app.json");
 const ZH = path.resolve(process.cwd(), "locales/zh/app.json");
 
 test("Codex OAuth profile renders the OAuth card from provider metadata", () => {
-  const source = readFileSync(EDITOR, "utf8");
+  const source = readFileSync(ADD_DIALOG, "utf8");
 
-  assert.match(source, /isCodexOAuthProfile\(/);
+  assert.match(source, /auth_mode === "oauth"/);
   assert.match(source, /<CodexOAuthCard/);
   assert.match(readFileSync(HELPER, "utf8"), /auth_mode === "oauth"/);
 });
 
 test("the Codex profile predicates live in one place", () => {
-  const source = readFileSync(EDITOR, "utf8");
+  const models = readFileSync(MODELS, "utf8");
+  const adminModels = readFileSync(ADMIN_MODELS, "utf8");
 
-  // Duplicating the tag comparison per component is how the two copies of this
-  // check drifted before; the editor must go through the shared helper.
-  assert.equal(source.includes('=== "openai_codex_oauth"'), false);
+  assert.equal(models.includes('=== "openai_codex_oauth"'), false);
+  assert.equal(adminModels.includes('=== "openai_codex_oauth"'), false);
   assert.match(
     readFileSync(HELPER, "utf8"),
     /CODEX_MANAGED_BY = "openai_codex_oauth"/,
   );
 });
 
-test("managed Codex reasoning controls require a current account binding", () => {
-  const editor = readFileSync(EDITOR, "utf8");
-
+test("managed Codex reasoning predicates check the current account binding", () => {
   assert.equal(
     isBoundManagedCodexProfile({
       managed_by: CODEX_MANAGED_BY,
@@ -59,17 +66,15 @@ test("managed Codex reasoning controls require a current account binding", () =>
     isBoundManagedCodexProfile({ managed_by: CODEX_MANAGED_BY }),
     false,
   );
-  assert.match(editor, /isBoundManagedCodexProfile\(activeProfile\)/);
+  assert.match(readFileSync(HELPER, "utf8"), /codex_account_binding/);
 });
 
 test("managed Codex profiles expose only provider-supported reasoning effort", () => {
-  const source = readFileSync(EDITOR, "utf8");
+  const models = readFileSync(MODELS, "utf8");
+  const adminModels = readFileSync(ADMIN_MODELS, "utf8");
 
-  assert.match(source, /isManagedCodexProfile\(/);
-  assert.match(source, /disabled=\{isManagedCodex \|\| Boolean\(linkedConnection\)\}/);
-  assert.match(source, /!isCodexOAuth/);
-  assert.match(source, /activeModel\.codex_supported_reasoning_levels/);
-  assert.match(source, /!isCodexOAuth \|\| isBoundManagedCodex/);
+  assert.match(models, /codex_supported_reasoning_levels/);
+  assert.match(adminModels, /codex_supported_reasoning_levels/);
 });
 
 test("ordinary users can edit only their owner-scoped Codex reasoning overrides", () => {
@@ -83,10 +88,7 @@ test("ordinary users can edit only their owner-scoped Codex reasoning overrides"
     card,
     /reasoningEffortOptionsFromSupportedLevels\(\s*model\.supported_reasoning_levels/,
   );
-  assert.match(
-    card,
-    /useStagedSettings\("codex-reasoning"/,
-  );
+  assert.match(card, /setCodexReasoningEffort\(/);
 });
 
 test("Codex OAuth copy stays in sync across locales", () => {

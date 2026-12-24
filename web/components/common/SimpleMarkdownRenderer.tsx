@@ -1,12 +1,15 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import React, { useMemo } from "react";
+import React, { memo, useMemo, useRef } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { rehypeDirAuto } from "@/lib/rehype-dir-auto";
-import { findCitationAnchor } from "@/lib/markdown-anchors";
+import { rehypeCaptions } from "@/lib/rehype-captions";
+import { CitationAnchor } from "@/lib/markdown-anchors";
 import {
   citationAnchorIdFor,
+  splitCitationLabel,
   markdownUrlTransform,
   normalizeMarkdownForDisplay,
   safeDecodeURIComponent,
@@ -18,6 +21,7 @@ import {
   parseAttachmentHref,
   useInlineFileCardContext,
 } from "@/components/common/InlineFileCard";
+import { ChatImageView } from "@/components/chat/ChatImageGallery";
 import type { MarkdownRendererProps } from "./markdown-renderer-types";
 import {
   extractMarkdownText as extractText,
@@ -27,12 +31,22 @@ import {
   stripLeadingMarkdownHashes as stripLeadingHashes,
 } from "./markdown-renderer-core";
 
-export default function SimpleMarkdownRenderer({
+function SimpleMarkdownRenderer({
   content,
   learningTextSize,
   className = "",
   variant = "default",
+  onCitationClick,
+  citationLinkFor,
+  citationVersion,
 }: MarkdownRendererProps) {
+  // See RichMarkdownRenderer: the component map is memoised, so citation
+  // callbacks are read through refs and `citationVersion` decides when the
+  // markers are rebuilt.
+  const citationClickRef = useRef(onCitationClick);
+  citationClickRef.current = onCitationClick;
+  const citationLinkRef = useRef(citationLinkFor);
+  citationLinkRef.current = citationLinkFor;
   const normalizedContent = useMemo(
     () => normalizeMarkdownForDisplay(content),
     [content],
@@ -313,12 +327,37 @@ export default function SimpleMarkdownRenderer({
         href?.startsWith("http://") || href?.startsWith("https://");
 
       if (isCitation) {
+        const citationLinkFor = citationLinkRef.current;
         const label = extractText(children);
-        const ids = label.split(/\s*,\s*/);
+        // A trailing locator is plain text, not a link.
+        const { ids, locator } = splitCitationLabel(label);
         const scrollToRef = (event: React.MouseEvent, id?: string) => {
+          // A modified click belongs to the browser: the marker's own href is
+          // the full reader route or the web source, so ctrl/cmd/shift-click
+          // and middle click open it in a new tab. Browsers report the middle
+          // button as `auxclick`, not `click`, so the same guard runs there.
+          if (
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          ) {
+            return;
+          }
+          // Read the ref here, not when the marker painted: the click must
+          // use the resolver that is current at tap time.
+          if (citationClickRef.current?.(id ? [id] : ids, locator)) {
+            event.preventDefault();
+            return;
+          }
+          // Nothing intercepted the click but the marker names a destination
+          // of its own — a web page or the full reader route. Let the browser
+          // follow it rather than scrolling to a reference entry.
+          if (id && citationLinkRef.current?.(id)?.href) return;
           event.preventDefault();
-          const target = findCitationAnchor(href, id);
-          target?.scrollIntoView({ block: "start", behavior: "smooth" });
+          const target = CitationAnchor.find(href, id);
+          target?.scrollIntoView?.({ block: "start", behavior: "smooth" });
         };
         return (
           <span
@@ -332,12 +371,21 @@ export default function SimpleMarkdownRenderer({
               const num =
                 prefix && prefixMatch ? id.slice(prefixMatch[0].length) : id;
               const citationAnchor = citationAnchorIdFor(id);
+              const resolved = citationLinkFor?.(id) ?? null;
+              const externalTarget = resolved?.external === true;
               return (
                 <React.Fragment key={`${id}-${idx}`}>
                   {idx > 0 && ", "}
                   <a
-                    href={citationAnchor ? `#${citationAnchor}` : href}
+                    href={
+                      resolved?.href ??
+                      (citationAnchor ? `#${citationAnchor}` : href)
+                    }
+                    {...(externalTarget
+                      ? { target: "_blank", rel: "noopener noreferrer" }
+                      : {})}
                     onClick={(event) => scrollToRef(event, id)}
+                    onAuxClick={(event) => scrollToRef(event, id)}
                     className="cursor-pointer text-[var(--primary)] no-underline transition-colors hover:text-[var(--primary)]/70 hover:underline"
                   >
                     {prefix ? (
@@ -354,6 +402,7 @@ export default function SimpleMarkdownRenderer({
                 </React.Fragment>
               );
             })}
+            {locator ? `, ${locator}` : null}
             ]
           </span>
         );
@@ -392,19 +441,20 @@ export default function SimpleMarkdownRenderer({
           />
         );
       }
+      if (!src) return null;
+      const altText = typeof alt === "string" ? alt : "";
       return (
-        <img
+        <ChatImageView
           src={src}
-          alt={alt || ""}
-          loading="lazy"
-          className={className}
-          {...props}
+          alt={altText}
+          caption={altText || undefined}
+          imgProps={{ ...props, className }}
         />
       );
     },
     blockquote: ({ node, ...props }: any) => (
       <blockquote
-        className={`${gap} border-s-[3px] border-[var(--muted-foreground)] ps-4 italic text-[var(--muted-foreground)] [&>p]:mb-1`}
+        className={`${gap} border-s-[3px] border-[var(--muted-foreground)] ps-4 text-[var(--muted-foreground)] [&>p]:mb-1`}
         {...props}
       />
     ),
@@ -449,8 +499,8 @@ export default function SimpleMarkdownRenderer({
 
   const components = useMemo(
     () => (isTrace ? traceComponents : normalComponents),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- components only change with variant
-    [isTrace, variant],
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- components only change with variant or citation data
+    [isTrace, variant, citationVersion],
   );
 
   // Linkify exact generated-filename mentions in the assistant's prose into
@@ -472,8 +522,23 @@ export default function SimpleMarkdownRenderer({
   const rootClasses = isTrace
     ? "md-renderer max-w-none font-sans text-[11px] leading-[1.55] text-[var(--muted-foreground)]"
     : variant === "prose"
-      ? "md-renderer prose max-w-none font-serif"
-      : "md-renderer prose prose-sm max-w-none font-serif";
+      ? "md-renderer prose max-w-none"
+      : "md-renderer prose prose-sm max-w-none";
+
+  const rehypePlugins = useMemo(() => [rehypeCaptions, rehypeDirAuto], []);
+  const renderedMarkdown = useMemo(
+    () => (
+      <ReactMarkdown
+        remarkPlugins={remarkPlugins}
+        rehypePlugins={rehypePlugins}
+        components={components}
+        urlTransform={markdownUrlTransform}
+      >
+        {normalizedContent}
+      </ReactMarkdown>
+    ),
+    [remarkPlugins, rehypePlugins, components, normalizedContent],
+  );
 
   return (
     <div
@@ -486,14 +551,9 @@ export default function SimpleMarkdownRenderer({
           : undefined
       }
     >
-      <ReactMarkdown
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={[rehypeDirAuto]}
-        components={components}
-        urlTransform={markdownUrlTransform}
-      >
-        {normalizedContent}
-      </ReactMarkdown>
+      {renderedMarkdown}
     </div>
   );
 }
+
+export default memo(SimpleMarkdownRenderer);

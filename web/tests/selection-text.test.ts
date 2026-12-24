@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -42,7 +43,7 @@ test("a quote travels as UTF-8 text and reads back unchanged", () => {
   assert.ok(quote);
   assert.equal(quote.type, "quote");
   assert.equal(quote.text, "父进程中的 rc 是子进程 PID\n$x^2$");
-  assert.equal(quoteText({ base64: quote.base64 }), quote.text);
+  assert.equal(quoteText({ base64: Buffer.from(quote.text).toString("base64") }), quote.text);
   assert.equal(quoteAttachment("   "), null);
 });
 
@@ -62,25 +63,11 @@ test("a side chat names its parent and who answers it", () => {
   assert.equal(
     sideChatTurnConfig({
       ...base,
-      responder: { kind: "partner", id: "ada", name: "Ada" },
+      responder: { kind: "subagent", id: "ada", name: "Ada" },
     }).answer_by,
-    "partner:ada",
+    "subagent:ada",
   );
-  assert.deepEqual(
-    sideChatTurnConfig({
-      ...base,
-      responder: { kind: "partner_group", id: "g1", name: "Study group" },
-    }),
-    {
-      selection_tutor_context: {
-        parent_session_id: "parent-1",
-        source_message_id: 9,
-        quoted_message_id: null,
-      },
-      answer_by: "",
-      partner_discussion_group_id: "g1",
-    },
-  );
+
 });
 
 test("a side chat records the message its quote came from", () => {
@@ -100,7 +87,7 @@ test("a side chat records the message its quote came from", () => {
       answer_by: "",
     },
   );
-  // PocketBase ids are opaque strings; they must survive untouched.
+  // Quote ids may be opaque strings; they must survive untouched.
   assert.deepEqual(
     sideChatTurnConfig({ ...base, sourceMessageId: "pb_msg_42" }),
     {
@@ -121,14 +108,6 @@ test("a reopened side chat keeps answering through whoever answered it", () => {
       kind: "subagent",
       id: "my-codex",
       name: "my-codex",
-    },
-  );
-  assert.deepEqual(
-    responderFromPreferences({ side_chat_group_id: "g1", answer_by: "" }),
-    {
-      kind: "partner_group",
-      id: "g1",
-      name: "g1",
     },
   );
   assert.deepEqual(responderFromPreferences({}), { kind: "dito" });

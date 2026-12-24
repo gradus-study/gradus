@@ -1,11 +1,18 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import Markdown from '@/components/common/MarkdownRenderer'
 import { practiceMarkdown } from '@/lib/practice-content'
 import { randomUuid } from '@/lib/random-uuid'
 import { useEffect, useRef, useState } from 'react'
+import { usePracticeShortcuts } from '@/hooks/usePracticeShortcuts'
 import { useTranslation } from 'react-i18next'
-import { ArrowLeft, CheckCircle2, Loader2 } from 'lucide-react'
+import { ArrowLeft, Check, Minus, X, Loader2 } from 'lucide-react'
+import {
+  PRACTICE_CARD_KIND_LABEL,
+  practiceCardKind,
+  type PracticeCardKind,
+} from '@/lib/practice-question-type'
 import {
   checkPracticeAnswer,
   getPracticeQuestion,
@@ -15,6 +22,18 @@ import {
   type PracticeRef,
   type PracticeRating,
 } from '@/lib/practice-api'
+
+/** What the summary needs from one finished card. */
+export interface PracticeOutcome {
+  question: string
+  /** Null when the card never loaded, so the summary shows no type line. */
+  kind: PracticeCardKind | null
+  correct: boolean | null
+}
+
+interface PracticeResult extends PracticeOutcome {
+  key: string
+}
 
 const RATINGS: { value: PracticeRating; label: string; description: string }[] = [
   { value: 'again', label: 'Again', description: 'Practice again this round' },
@@ -44,8 +63,25 @@ export function PracticeSession({
   const [saved, setSaved] = useState(0)
   const [saving, setSaving] = useState(false)
   const [nextDue, setNextDue] = useState<number | null>(null)
+  const [results, setResults] = useState<PracticeResult[]>([])
   const dueDates = useRef(new Map<string, number>())
   const complete = index >= queue.length
+  const correctCount = results.filter(result => result.correct === true).length
+
+  // One row per question: answering a re-queued card again updates its row
+  // rather than adding a duplicate; a skip fills a gap but never overwrites
+  // an answer the learner actually checked.
+  function record(item: PracticeRef, outcome: PracticeOutcome | null, overwrite = true) {
+    const key = JSON.stringify([item.content_workspace_id, item.id])
+    setResults(current => {
+      const at = current.findIndex(result => result.key === key)
+      if (!outcome) return at >= 0 ? current : [...current, { key, question: '', kind: null, correct: null }]
+      const next = { key, ...outcome }
+      if (at < 0) return [...current, next]
+      return overwrite ? current.map((result, index) => (index === at ? next : result)) : current
+    })
+  }
+
   return (
     <section className="mx-auto max-w-3xl">
       <div className="mb-5 flex items-center justify-between gap-3">
@@ -69,31 +105,75 @@ export function PracticeSession({
         className="mb-6 h-1.5 w-full accent-primary"
       />
       {complete ? (
-        <div className="rounded-2xl border border-border bg-card px-6 py-12 text-center">
-          <CheckCircle2 className="mx-auto mb-4 text-emerald-600" size={32} />
-          <h2 className="font-serif text-2xl font-semibold">{t('Practice complete')}</h2>
-          <p className="mt-3 text-sm text-muted-foreground">
-            {t('{{count}} reviews saved. Your next review dates have been updated.', {
-              count: saved,
-            })}
-          </p>
-          {skipped > 0 && (
+        <div className="rounded-2xl border border-border bg-card px-6 py-10">
+          <div className="text-center">
+            <h2 className="font-sans text-2xl font-semibold">{t('Practice complete')}</h2>
+            <p className="mt-3 text-3xl font-semibold tabular-nums">
+              {t('{{correct}} correct out of {{total}}', {
+                correct: correctCount,
+                total: results.length,
+              })}
+            </p>
             <p className="mt-2 text-sm text-muted-foreground">
+              {t('{{count}} reviews saved. Your next review dates have been updated.', {
+                count: saved,
+              })}
+            </p>
+          </div>
+          {results.length > 0 && (
+            <ul aria-label={t('Per-question results')} className="mt-8 divide-y divide-border border-t border-border">
+              {results.map((result, position) => (
+                <li key={result.key} className="flex items-center gap-3 py-3 text-sm">
+                  <span className="w-6 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                    {position + 1}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate">{result.question || t('Question')}</span>
+                    {result.kind !== null && (
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {t(PRACTICE_CARD_KIND_LABEL[result.kind])}
+                      </span>
+                    )}
+                  </span>
+                  {result.correct === true ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-surface px-2 py-0.5 text-xs font-medium text-success">
+                      <Check size={12} aria-hidden />
+                      {t('Correct')}
+                    </span>
+                  ) : result.correct === false ? (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-destructive/10 px-2 py-0.5 text-xs font-medium text-destructive">
+                      <X size={12} aria-hidden />
+                      {t('Incorrect')}
+                    </span>
+                  ) : (
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+                      <Minus size={12} aria-hidden />
+                      {t('Not checked')}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {skipped > 0 && (
+            <p className="mt-4 text-sm text-muted-foreground">
               {t('{{count}} skipped questions remain due.', { count: skipped })}
             </p>
           )}
           {nextDue && (
-            <p className="mt-2 text-xs text-muted-foreground">
+            <p className="mt-1 text-xs text-muted-foreground">
               {t('Next review: {{date}}', { date: new Date(nextDue * 1000).toLocaleDateString() })}
             </p>
           )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="mt-6 rounded-xl bg-primary px-5 py-2.5 text-sm text-primary-foreground"
-          >
-            {backLabel ?? t('Back to practice')}
-          </button>
+          <div className="mt-8 text-center">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-11 rounded-xl bg-primary px-5 text-sm text-primary-foreground"
+            >
+              {backLabel ?? t('Back to practice')}
+            </button>
+          </div>
         </div>
       ) : (
         <PracticeTurn
@@ -101,7 +181,8 @@ export function PracticeSession({
           id={queue[index].id}
           workspaceId={queue[index].content_workspace_id}
           onBusy={setSaving}
-          onSaved={(due, rating) => {
+          onSaved={(due, rating, outcome) => {
+            record(queue[index], outcome)
             if (rating === 'again') setQueue(current => [...current, current[index]])
             else setSaved(value => value + 1)
             if (due !== null) {
@@ -113,7 +194,8 @@ export function PracticeSession({
             }
             setIndex(value => value + 1)
           }}
-          onSkip={() => {
+          onSkip={outcome => {
+            record(queue[index], outcome, false)
             setSkipped(value => value + 1)
             setIndex(value => value + 1)
           }}
@@ -132,8 +214,8 @@ function PracticeTurn({
 }: {
   id: number
   workspaceId?: string
-  onSaved: (due: number | null, rating: PracticeRating) => void
-  onSkip: () => void
+  onSaved: (due: number | null, rating: PracticeRating, outcome: PracticeOutcome) => void
+  onSkip: (outcome: PracticeOutcome | null) => void
   onBusy: (busy: boolean) => void
 }) {
   const { t } = useTranslation()
@@ -200,7 +282,11 @@ function PracticeTurn({
     }
     try {
       const result = await savePracticeReview(id, submission.current, workspaceId)
-      onSaved(result.due_at, result.rating)
+      onSaved(result.due_at, result.rating, {
+        question: entry?.question ?? '',
+        kind: practiceCardKind(entry?.question_type, entry?.options),
+        correct: selfReport ? null : correct,
+      })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       if (err instanceof PracticeRequestError && err.status === 409) setConflict(true)
@@ -220,10 +306,30 @@ function PracticeTurn({
     submission.current = null
     setReload(value => value + 1)
   }
+  function choose(key: string) {
+    if (revealed || busy) return
+    setAnswer(current =>
+      multi
+        ? (current.split(',').includes(key)
+            ? current.split(',').filter(value => value !== key)
+            : [...current.split(',').filter(Boolean), key]
+          )
+            .sort()
+            .join(',')
+        : key
+    )
+  }
   const entry = question?.entry
-  const multi =
-    entry?.question_type === 'multi_choice' || entry?.question_type === 'multiple_select'
+  const kind = practiceCardKind(entry?.question_type, entry?.options)
+  const multi = kind === 'multi'
   const choices = Object.entries(entry?.options || {})
+  const canGoNext = revealed && correct !== null && !busy && !conflict
+  usePracticeShortcuts({
+    optionCount: Math.min(choices.length, 4),
+    onChoose: choices.length > 0 ? index => choose(choices[index][0]) : undefined,
+    onCheck: revealed ? undefined : () => void reveal(),
+    onNext: canGoNext ? () => void rate(correct ? 'good' : 'again') : undefined,
+  })
   return (
     <div className="rounded-2xl border border-border bg-card p-5 sm:p-8">
       {error && (
@@ -250,6 +356,9 @@ function PracticeTurn({
               </span>
             ))}
           </div>
+          <p className="mb-2 text-xs font-medium text-muted-foreground">
+            {t(PRACTICE_CARD_KIND_LABEL[kind])}
+          </p>
           <div className="text-base leading-relaxed">
             <Markdown
               learningTextSize={16}
@@ -264,7 +373,7 @@ function PracticeTurn({
           {choices.length > 0 ? (
             <fieldset disabled={revealed || busy} className="mt-6 grid gap-2">
               <legend className="sr-only">{t('Your answer')}</legend>
-              {choices.map(([key, text]) => {
+              {choices.map(([key, text], position) => {
                 const selected = multi ? answer.split(',').includes(key) : answer === key
                 return (
                   <label
@@ -276,20 +385,17 @@ function PracticeTurn({
                       name={`practice-${id}`}
                       checked={selected}
                       value={key}
-                      onChange={() =>
-                        setAnswer(
-                          multi
-                            ? (selected
-                                ? answer.split(',').filter(value => value !== key)
-                                : [...answer.split(',').filter(Boolean), key]
-                              )
-                                .sort()
-                                .join(',')
-                            : key
-                        )
-                      }
+                      onChange={() => choose(key)}
                       className="mt-1 accent-primary"
                     />
+                    {position < 4 && (
+                      <span
+                        aria-hidden
+                        className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-md border border-border text-[11px] font-semibold tabular-nums text-muted-foreground"
+                      >
+                        {position + 1}
+                      </span>
+                    )}
                     <span className="font-semibold">{key}</span>
                     <div className="min-w-0">
                       <Markdown learningTextSize={16} content={practiceMarkdown(text)} allowHtml={false} />
@@ -297,6 +403,11 @@ function PracticeTurn({
                   </label>
                 )
               })}
+              {choices.length > 0 && choices.length <= 4 && !revealed && (
+                <p className="text-xs text-muted-foreground">
+                  {t('Press 1–4 to choose an answer, Enter to check.')}
+                </p>
+              )}
             </fieldset>
           ) : (
             <label className="mt-6 block text-sm font-medium">
@@ -308,7 +419,7 @@ function PracticeTurn({
                 maxLength={20000}
                 rows={5}
                 placeholder={t('Try recalling the answer before revealing it.')}
-                className="mt-2 block w-full resize-y rounded-xl border border-border bg-background p-3 font-normal outline-none focus:border-primary"
+                className="mt-2 block w-full resize-y rounded-xl border border-border bg-background p-3 font-normal outline-hidden focus:border-primary"
               />
             </label>
           )}
@@ -318,7 +429,7 @@ function PracticeTurn({
                 type="button"
                 disabled={busy}
                 onClick={() => void reveal()}
-                className="rounded-xl bg-primary px-4 py-2.5 text-sm text-primary-foreground disabled:opacity-50"
+                className="inline-flex min-h-11 items-center rounded-xl bg-primary px-4 text-sm text-primary-foreground disabled:opacity-50"
               >
                 {busy ? t('Checking…') : t('Check and reveal answer')}
               </button>
@@ -326,15 +437,21 @@ function PracticeTurn({
                 type="button"
                 disabled={busy || conflict}
                 onClick={() => void rate('good', true)}
-                className="rounded-xl border border-border px-4 py-2.5 text-sm hover:bg-muted"
+                className="inline-flex min-h-11 items-center rounded-xl border border-border px-4 text-sm hover:bg-muted"
               >
                 {t('I have mastered this')}
               </button>
               <button
                 type="button"
-                onClick={onSkip}
+                onClick={() =>
+                  onSkip(
+                    entry
+                      ? { question: entry.question, kind, correct: null }
+                      : null
+                  )
+                }
                 disabled={busy}
-                className="text-sm text-muted-foreground hover:underline"
+                className="inline-flex min-h-11 items-center text-sm text-muted-foreground hover:underline"
               >
                 {t('Skip for now')}
               </button>
@@ -367,23 +484,28 @@ function PracticeTurn({
                 </div>
               </div>
               {correct !== null ? (
-                <div className="flex flex-wrap items-center justify-between gap-4">
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <p className="text-xs text-muted-foreground">
+                      {correct
+                        ? t(
+                            'Mastered questions leave this round and return when your next review is due.'
+                          )
+                        : t('Practice again this round')}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busy || conflict}
+                      onClick={() => void rate(correct ? 'good' : 'again')}
+                      className="min-h-11 rounded-xl bg-primary px-5 text-sm font-medium text-primary-foreground disabled:opacity-40"
+                    >
+                      {correct ? t('Mastered · Next question') : t('Practice again')}
+                    </button>
+                  </div>
                   <p className="text-xs text-muted-foreground">
-                    {correct
-                      ? t(
-                          'Mastered questions leave this round and return when your next review is due.'
-                        )
-                      : t('Practice again this round')}
+                    {t('Press Enter for the next question.')}
                   </p>
-                  <button
-                    type="button"
-                    disabled={busy || conflict}
-                    onClick={() => void rate(correct ? 'good' : 'again')}
-                    className="rounded-xl bg-primary px-5 py-2.5 text-sm font-medium text-primary-foreground disabled:opacity-40"
-                  >
-                    {correct ? t('Mastered · Next question') : t('Practice again')}
-                  </button>
-                </div>
+                </>
               ) : (
                 <div>
                   <h3 className="text-sm font-medium">{t('How well did you remember?')}</h3>
@@ -404,7 +526,7 @@ function PracticeTurn({
                           (!!submission.current && submission.current.rating !== rating.value)
                         }
                         onClick={() => void rate(rating.value)}
-                        className="rounded-xl border border-border p-3 text-left transition hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-35"
+                        className="min-h-11 rounded-xl border border-border p-3 text-left transition hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:opacity-35"
                       >
                         <span className="block text-sm font-semibold">{t(rating.label)}</span>
                         <span className="mt-1 block text-xs text-muted-foreground">

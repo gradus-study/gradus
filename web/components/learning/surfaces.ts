@@ -1,6 +1,7 @@
-import { BookOpen, BookText, ClipboardCheck, Route, type LucideIcon } from 'lucide-react'
+// Modified by the Gradus project, 2026.
+import { ClipboardCheck, Route, type LucideIcon } from 'lucide-react';
 import type { LearningKind } from '@/lib/learning-dashboard'
-import { BOOKS_HOME, MASTERY_HOME, PRACTICE_HOME, READING_HOME } from '@/lib/learning-routes'
+import { MASTERY_HOME, PRACTICE_HOME } from '@/lib/learning-routes'
 
 export interface LearningSurface {
   kind: LearningKind | "practice"
@@ -23,24 +24,8 @@ export interface LearningSurface {
   accent: string
 }
 
-export const LEARNING_SURFACES: readonly LearningSurface[] = [
-  {
-    kind: 'books',
-    href: BOOKS_HOME,
-    title: 'Books',
-    description: 'Generate, browse and study your AI-authored books.',
-    intro:
-      'Name a subject and DeepTutor writes you a book on it — a spine of chapters first, then each page written out in full.',
-    highlights: [
-      'Edit the chapter spine before a word is written',
-      'Pages carry figures, timelines, quizzes and flash cards',
-      'Your place is kept, and the tutor reads along with you',
-    ],
-    unit: '{{count}} books',
-    icon: BookOpen,
-    accent: 'bg-amber-500/10 text-amber-600 dark:text-amber-400',
-  },
-  {
+const LEARNING_SURFACE_BY_KIND = {
+  mastery: {
     kind: 'mastery',
     href: MASTERY_HOME,
     title: 'Mastery Path',
@@ -56,14 +41,14 @@ export const LEARNING_SURFACES: readonly LearningSurface[] = [
     icon: Route,
     accent: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
   },
-  {
+  practice: {
     kind: 'practice',
     href: PRACTICE_HOME,
     title: 'Practice',
     description: 'Your question bank, mistakes and daily reviews.',
     intro: 'Bring questions from every learning activity together, import your own, and build lasting recall through daily practice.',
     highlights: [
-      'Questions from chat, books and mastery paths collect automatically',
+      'Questions from chat and mastery paths collect automatically',
       'Import your own questions from spreadsheets',
       'Mistakes return when they are due for review',
     ],
@@ -71,24 +56,9 @@ export const LEARNING_SURFACES: readonly LearningSurface[] = [
     icon: ClipboardCheck,
     accent: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
   },
-  {
-    kind: 'reading',
-    href: READING_HOME,
-    title: 'Immersive Reading',
-    description: 'Read your materials with a tutor by your side.',
-    intro:
-      'Bring in PDFs, EPUBs, web pages, video or audio and read them here. Select any passage to ask about it.',
-    highlights: [
-      'Documents, web pages, video and audio in one library',
-      'Answers name the place in the text they came from',
-      'Highlights, notes and word explanations stay beside the text',
-    ],
-    unit: '{{count}} collections',
-    icon: BookText,
-    accent: 'bg-sky-500/10 text-sky-600 dark:text-sky-400',
-  },
+} satisfies Record<LearningKind, LearningSurface>
 
-] as const
+export const LEARNING_SURFACES: readonly LearningSurface[] = Object.values(LEARNING_SURFACE_BY_KIND)
 
 export const learningSurface = (kind: LearningKind): LearningSurface =>
-  LEARNING_SURFACES.find(surface => surface.kind === (kind === "watching" ? "reading" : kind))!
+  LEARNING_SURFACE_BY_KIND[kind]

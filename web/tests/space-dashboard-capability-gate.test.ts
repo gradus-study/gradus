@@ -1,13 +1,10 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DASHBOARD_GROUPS,
   visibleGroups,
 } from "../components/space/dashboard-groups";
-
-// #963: /whisper ships its pages here but its capability comes from an
-// out-of-tree plugin, so a stock install offered a room the backend could not
-// start and answered "Unknown capability: whisper_visitor".
 
 const groups = [
   {
@@ -16,12 +13,12 @@ const groups = [
   },
   {
     label: { zh: "更多项目", en: "More Projects" },
-    items: [{ key: "w", href: "/w", requiresCapability: "whisper_visitor" }],
+    items: [{ key: "w", href: "/w", requiresCapability: "example_capability" }],
   },
 ] as unknown as typeof DASHBOARD_GROUPS;
 
 test("an installed capability shows its tile", () => {
-  const shown = visibleGroups(groups, (name) => name === "whisper_visitor");
+  const shown = visibleGroups(groups, (name) => name === "example_capability");
 
   assert.equal(shown.length, 2);
   assert.equal(shown[1].items.length, 1);
@@ -55,26 +52,19 @@ test("gated tiles stay hidden while the probe is still in flight", () => {
   assert.equal(shown.length, 1);
 });
 
-test("the real dashboard gates whisper and nothing else", () => {
-  const gated = DASHBOARD_GROUPS.flatMap((g) => g.items).filter(
-    (i) => i.requiresCapability,
-  );
-
-  assert.deepEqual(
-    gated.map((i) => i.requiresCapability),
-    ["whisper_visitor"],
-  );
+test("the real dashboard has no external capability tiles", () => {
+  assert.ok(DASHBOARD_GROUPS.flatMap((g) => g.items).every((i) => !i.requiresCapability));
 });
 
-test("the standalone Mastery Path is not duplicated in Learning Space", () => {
+test("the standalone course capability is not duplicated in Learning Space", () => {
   const dashboardItems = DASHBOARD_GROUPS.flatMap((group) => group.items);
 
   assert.ok(!dashboardItems.some((item) => item.href === "/learning/mastery"));
 });
 
-test("with whisper absent the real dashboard drops More Projects entirely", () => {
+test("the real dashboard contains no removed projects", () => {
   const shown = visibleGroups(DASHBOARD_GROUPS, () => false);
 
-  assert.ok(!shown.some((g) => g.items.some((i) => i.key === "whisper")));
+  assert.ok(!shown.some((g) => g.label.en === "More Projects"));
   assert.ok(shown.length > 0, "the ungated groups must survive");
 });

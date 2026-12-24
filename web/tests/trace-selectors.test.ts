@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { StreamEvent } from "../features/chat/model/protocol";
@@ -142,4 +143,31 @@ test("streaming mode follows the latest meaningful event", () => {
     "reflecting",
   );
   assert.equal(detectStreamingMode([], true, false), "responded");
+});
+
+test("log lines stored by older turns never reach a trace", () => {
+  const events = [
+    event("progress", "rag-1", { trace_kind: "status" }, "Retrieving"),
+    event(
+      "progress",
+      "rag-1",
+      { trace_kind: "raw_log", trace_layer: "raw" },
+      "POST http://10.20.30.40:8080/v1",
+    ),
+    event(
+      "progress",
+      "rag-2",
+      { trace_kind: "raw_log", trace_layer: "raw" },
+      "another account's line",
+    ),
+  ];
+
+  const groups = groupTraceEvents(events);
+  assert.deepEqual(
+    groups.map((group) => [
+      group.callId,
+      group.events.map((item) => item.content),
+    ]),
+    [["rag-1", ["Retrieving"]]],
+  );
 });

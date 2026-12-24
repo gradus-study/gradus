@@ -1,11 +1,12 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
   DEFAULT_MASTERY_MODE,
   MASTERY_MODES,
+  learningConversationRoute,
   masteryOpeningMessage,
-  masterySessionRoute,
   normalizeMasteryMode,
 } from "../lib/mastery-mode";
 
@@ -41,21 +42,22 @@ test("study opens with nothing, because starting is the learner's choice", () =>
 });
 
 test("a route only ever sets the mode a NEW conversation starts in", () => {
+  // The chat page in learning mode, on the path.
   assert.equal(
-    masterySessionRoute("p1", "outline"),
-    "/learning/mastery/p1/sessions?mode=outline",
+    learningConversationRoute("p1", "outline"),
+    "/chat?mode=learning&path=p1&kind=outline",
   );
   // The default needs no parameter: a bare route is a study conversation.
-  assert.equal(masterySessionRoute("p1", "study"), "/learning/mastery/p1/sessions");
+  assert.equal(learningConversationRoute("p1", "study"), "/chat?mode=learning&path=p1");
   assert.equal(
-    masterySessionRoute("p 1", "review"),
-    "/learning/mastery/p%201/sessions?mode=review",
+    learningConversationRoute("p 1", "review"),
+    "/chat?mode=learning&path=p+1&kind=review",
   );
 });
 
 test("every mode has a route and a label", () => {
   for (const mode of MASTERY_MODES) {
-    assert.ok(masterySessionRoute("p", mode).startsWith("/learning/mastery/p/sessions"));
+    assert.ok(learningConversationRoute("p", mode).startsWith("/chat?mode=learning&path=p"));
   }
 });
 

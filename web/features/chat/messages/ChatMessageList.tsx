@@ -1,22 +1,27 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import dynamic from "next/dynamic";
+import { attachmentSourceUrl, useMovedFiles } from "@/features/chat/controllers/uploads";
+import { TutorPresentationProvider } from "@/components/common/presentation/PresentationContext";
+import { flushSync } from "react-dom";
 import { UsageFooter } from "./UsageFooter";
 import { cumulativeMessageUsage, messageUsage } from "./usage-summary";
 import {
   memo,
   useCallback,
   useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import {
-  BookMarked,
   BookOpen,
   Bot,
-  Brain,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -38,11 +43,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { SelectedHistorySession } from "@/components/chat/HistorySessionPicker";
-import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import { ActivityFold, FoldCaret } from "@/components/activity";
 import { LearningText } from "@/components/common/LearningText";
 import AssistantResponse from "@/components/common/AssistantResponse";
+import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import {
   InlineFileCardProvider,
   mergeGeneratedFiles,
@@ -50,10 +54,12 @@ import {
 } from "@/components/common/InlineFileCard";
 import Tooltip from "@/shared/ui/Tooltip";
 import type {
+  DraftNotice,
   MessageAttachment,
   MessageRequestSnapshot,
 } from "@/features/chat/ChatStateAdapter";
 import { apiFetch, apiUrl } from "@/lib/api";
+import { isMasteryCapability } from "@/lib/mastery-capability";
 import { notify } from "@/lib/notifications";
 import { docIconFor } from "@/lib/doc-attachments";
 import { isQuoteAttachment, quoteText } from "@/lib/quote-attachments";
@@ -68,25 +74,29 @@ import {
   SPEECH_PLAYBACK_FAILURE_MESSAGE,
   SPEECH_TIMEOUT_MESSAGE,
 } from "@/lib/voice-settings";
-import { extractMathAnimatorResult } from "@/lib/math-animator-types";
-import { extractVideoLessonResult } from "@/lib/video-lesson-types";
 import {
   extractQuizQuestions,
   extractQuizTurnId,
   extractStreamingQuizQuestions,
 } from "@/lib/quiz-types";
 import { extractVisualizeResult } from "@/lib/visualize-types";
+import type { AnsweredBy } from "@/features/chat/model/answered-by";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
-import type { SelectedBookReference } from "@/lib/book-references";
 import type { SessionSummary } from "@/lib/session-api";
 import MessageThreadMarker from "./MessageThreadMarker";
 import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
-import { turnAnchorKey } from "@/lib/chat-outline";
-import { readingPassageHref } from "@/lib/reading-citations";
+import {
+  anchorOfTick,
+  isSyntheticUserMessage,
+  turnAnchorKey,
+} from "@/lib/chat-outline";
+import { readerPageRoute } from "@/lib/learning-routes";
+import { decodeReaderBookId } from "@/lib/reader/book-id";
+import { useReaderTabOpener } from "@/context/ReaderTabContext";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { useImeComposing } from "@/lib/use-ime-composing";
-import type { SpaceMemoryFile } from "@/lib/space-items";
+
 import {
   AskUserOptions,
   extractAskUserPayload,
@@ -104,38 +114,69 @@ import {
   type MasteryQuestion,
 } from "@/lib/mastery-question";
 import { SetupCredentialCard } from "@/components/chat/home/SetupCredentialCard";
+import { ChatImageGalleryProvider } from "@/components/chat/ChatImageGallery";
 import { extractSetupCredential } from "@/lib/setup-signals";
-import { PartnerDraftCard } from "@/components/chat/home/PartnerDraftCard";
-import { extractPartnerDraft } from "@/lib/partner-draft";
 import { CreationDraftCard } from "@/components/chat/home/CreationDraftCard";
 import { extractCreationDraft } from "@/lib/creation-draft";
 import { extractMasteryHandoffs } from "@/lib/mastery-handoff";
+import type { Proposal } from "@/lib/course-api";
+import {
+  currentProposal,
+  proposalsWithOwner,
+  type CourseProposalUpdate,
+} from "@/lib/course-binding";
 import ContextReferenceTree, {
   type ContextTreeItem,
 } from "@/components/chat/home/ContextReferenceTree";
-import {
-  AssistantActivity,
-  NestedTraceFlow,
-  TraceFlow,
-} from "@/features/chat/trace/TracePresentation";
+import { AssistantActivity, TraceFlow } from "@/features/chat/trace/TracePresentation";
 import { hasSettledFinalRound } from "@/features/chat/trace/selectors";
 import type { MessageTraceMetadata } from "@/features/chat/trace/memory";
 import { supportsSubmissionReplacement, type OrphanedFailedTurn } from "@/lib/session-api";
 import { agentGlyph } from "@/components/agents/agent-icons";
-import { useConsultationReference } from "@/hooks/useConsultationReference";
 import { useConnectedAgentKinds } from "@/hooks/useConnectedAgentKinds";
-import { usePartner } from "@/hooks/usePartnerRoster";
 import { AnswererMark } from "@/features/chat/trace/AnswererMark";
 import { answererOf, parseAnswerBy } from "@/features/chat/trace/answerer";
 import {
-  authoritativeResearchReport,
+  buildDeepResearchMerge,
   isConfirmedResearchFollowup,
   researchFollowupStatus,
 } from "@/lib/deep-research-report";
 
-const MathAnimatorViewer = dynamic(
-  () => import("@/components/math-animator/MathAnimatorViewer"),
-  { ssr: false },
+function prepareUserMarkdown(content: string): string {
+  // Raw HTML is not part of a student's Markdown input contract. Escape tags
+  // before the shared renderer's normalization can sanitize or interpret them.
+  const escapedHtml = content.replace(
+    /<\/?[A-Za-z][\w:-]*(?:\s[^<>]*?)?\/?>/g,
+    (tag) => tag.replace(/</g, "&lt;").replace(/>/g, "&gt;"),
+  );
+  // ReactMarkdown follows CommonMark soft-break rules. Preserve the old
+  // whitespace-pre-wrap behavior for student-authored single line breaks.
+  return escapedHtml.replace(/(?<!\n)\n(?!\n)/g, "  \n");
+}
+
+/**
+ * Capabilities whose last assistant turn can be safely re-run via
+ * `regenerate_last_turn` without `replay_snapshot`:
+ * - `chat`: standard agentic loop; regeneration preserves the user message row.
+ * - `tm_mastery`: passes `superseded_turn_id` to tm-service, voids AI-derived
+ *   `tm_events`, and abandons not-final practice cards while preserving
+ *   graded attempts (`supersede_keep = 1`).
+ *
+ * Excluded (unsafe or incomplete without `replay_snapshot`):
+ * - `mastery_path`: mutates mastery progress without `superseded_turn_id` supersession.
+ * - `deep_question`: retired; historical quizzes remain viewable and answerable only.
+ * - `deep_research`, `visualize`: multi-stage pipelines / render jobs that
+ *   depend on per-turn `config` (not restored by plain `regenerate_last_turn`)
+ *   or interactive outline confirmation.
+ */
+const REGENERATABLE_CAPABILITIES = new Set([
+  "chat",
+  "tm_mastery",
+]);
+// Without `ssr: false` next/dynamic adds no Suspense boundary, and loading this
+// button blanked the whole page the first time a reply was shown.
+const AddToNote = dynamic(
+  () => import("@/features/notes/components/AddToNote"), { ssr: false },
 );
 const MasteryQuestionCard = dynamic(
   () => import("@/components/chat/home/MasteryQuestionCard"), { ssr: false },
@@ -152,6 +193,10 @@ const MasteryHandoffCards = dynamic(
   () => import("@/components/chat/home/MasteryHandoffCard").then(module => module.MasteryHandoffCards),
   { ssr: false },
 );
+const CourseBindingNotices = dynamic(
+  () => import("@/components/chat/home/CourseBindingNotice").then(module => module.CourseBindingNotices),
+  { ssr: false },
+);
 const QuizViewer = dynamic(() => import("@/components/quiz/QuizViewer"), {
   ssr: false,
 });
@@ -164,17 +209,16 @@ const VisualizationViewer = dynamic(
   () => import("@/components/visualize/VisualizationViewer"),
   { ssr: false },
 );
-const VideoLessonViewer = dynamic(
-  () => import("@/components/video-lesson/VideoLessonViewer"),
-  { ssr: false },
-);
 
 
 interface ChatMessageItem {
   id?: number;
   role: "user" | "assistant" | "system";
   content: string;
+  /** A quiet draft line (learner save or abandoned planning). */
+  draftNotice?: DraftNotice;
   capability?: string;
+  answeredBy?: AnsweredBy;
   events?: StreamEvent[];
   trace?: MessageTraceMetadata;
   attachments?: MessageAttachment[];
@@ -187,23 +231,13 @@ interface ChatMessageItem {
   orphanedFailedTurn?: OrphanedFailedTurn;
 }
 
-interface NotebookReferenceGroup {
-  notebookId: string;
-  notebookName: string;
-  count: number;
-}
-
 const MODE_BADGE_LABELS: Record<string, string> = {
   chat: "Chat",
-  ask_questions: "Ask Questions",
-  deep_solve: "Deep Solve",
   deep_question: "Quiz Generation",
   deep_research: "Deep Research",
-  math_animator: "Math Animator",
-  video_lesson: "Video Lesson",
-  visualize: "Visualize",
+  visualize: "Visualization",
+  tm_mastery: "Mastery Path",
   mastery_path: "Mastery Path",
-  immersive_reading: "Immersive Reading",
 };
 
 // Returns the i18n key (and a sensible fallback) for the capability badge
@@ -212,8 +246,6 @@ const MODE_BADGE_LABELS: Record<string, string> = {
 // the same wording the bubble carries.
 //
 // A capability with no entry is title-cased rather than printed raw: an
-// unlisted mode used to surface its internal id ("immersive_reading") in the
-// conversation, which reads as a bug to everyone who sees it.
 /**
  * What a run of working-out actually contains, for the memo below.
  *
@@ -280,9 +312,8 @@ function processContentKey(
  * trace re-rendered for the answer's full length: profiled over one 35s turn,
  * 2905 renders costing 10.3s, none of which changed a pixel.
  *
- * ``events`` is deliberately left out of the comparison. It is read only to
- * verify reading-material locators, and anything that could verify one is a
- * tool call — which lands in a run of steps and moves the key on its own.
+ * ``events`` is deliberately left out of the comparison. Tool calls land in
+ * a run of steps and move the key on their own.
  */
 const ProcessBody = memo(
   function ProcessBody({
@@ -290,8 +321,6 @@ const ProcessBody = memo(
     events,
     language,
     isStreaming,
-    readingMaterialId,
-    readingMaterialRevision,
   }: {
     segments: MessageSegment[];
     events: StreamEvent[];
@@ -299,8 +328,6 @@ const ProcessBody = memo(
     settled: boolean;
     language?: string;
     isStreaming?: boolean;
-    readingMaterialId?: string;
-    readingMaterialRevision?: number;
   }) {
     return (
       <div
@@ -316,8 +343,6 @@ const ProcessBody = memo(
                 content={seg.text}
                 language={language}
                 isStreaming={isStreaming}
-                readingMaterialId={readingMaterialId}
-                readingMaterialRevision={readingMaterialRevision}
                 events={events}
               />
             </div>
@@ -344,8 +369,6 @@ const ProcessBody = memo(
     a.language === b.language &&
     a.isStreaming === b.isStreaming &&
     a.settled === b.settled &&
-    a.readingMaterialId === b.readingMaterialId &&
-    a.readingMaterialRevision === b.readingMaterialRevision &&
     processContentKey(a.segments, a.settled) ===
       processContentKey(b.segments, b.settled),
 );
@@ -383,7 +406,7 @@ function ProcessFold({
         type="button"
         onClick={() => setUserOpen(!open)}
         aria-expanded={open}
-        className="group/act flex items-center gap-2 text-left text-[12px] font-medium text-[var(--muted-foreground)]/55 transition-colors hover:text-[var(--foreground)]"
+        className="group/act flex items-center gap-2 text-left text-[12px] font-medium text-[var(--muted-foreground)] transition-colors hover:text-[var(--foreground)]"
       >
         {toolCalls > 0
           ? t("{{count}} tool calls", { count: toolCalls })
@@ -533,16 +556,8 @@ export function getModeBadgeLabel(capability?: string | null): string {
 }
 
 function imageSrcForAttachment(attachment: MessageAttachment): string | null {
-  if (attachment.url) {
-    if (
-      attachment.url.startsWith("http") ||
-      attachment.url.startsWith("blob:") ||
-      attachment.url.startsWith("data:")
-    ) {
-      return attachment.url;
-    }
-    return apiUrl(attachment.url);
-  }
+  const url = attachmentSourceUrl(attachment, { preferLocal: true });
+  if (url) return /^(?:https?|blob|data):/.test(url) ? url : apiUrl(url);
 
   const base64 = attachment.base64?.trim();
   if (!base64) return null;
@@ -750,6 +765,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     id?: number;
     content: string;
     capability?: string;
+    answeredBy?: AnsweredBy;
     events?: StreamEvent[];
     trace?: MessageTraceMetadata;
   };
@@ -814,9 +830,6 @@ export const AssistantMessage = memo(function AssistantMessage({
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
-  const readingMaterialId = researchRequestSnapshot?.readingMaterialId;
-  const readingMaterialRevision =
-    researchRequestSnapshot?.readingMaterialRevision;
   const resultEvent = useMemo(
     () => msg.events?.find((event) => event.type === "result") ?? null,
     [msg.events],
@@ -841,46 +854,24 @@ export const AssistantMessage = memo(function AssistantMessage({
 
   const quizQuestions = useMemo(() => {
     if (msg.capability !== "deep_question") return null;
-    // Once the final result event lands, it's authoritative — it carries
-    // the canonical summary.results[]. Until then, accumulate questions
-    // from the live ``quiz_question_emitted`` content events so the
-    // QuizViewer can render each card the moment it's generated.
+    // Historical quizzes may contain a final summary or only persisted streaming events.
+    // Keep both formats readable; the retired capability cannot generate new questions.
     if (resultEvent) return extractQuizQuestions(resultEvent.metadata);
     return extractStreamingQuizQuestions(msg.events ?? []);
   }, [msg.capability, msg.events, resultEvent]);
 
-  // Turn identity for the quiz card. Derived from the streamed events, not
-  // just the final result event — during generation the result hasn't landed
-  // yet, and a null turn id would let the QuizViewer fall back to
-  // session-wide notebook state from a previous quiz (issue #677).
+  // Historical turns without a final result still need their own identity so QuizViewer
+  // does not fall back to session-wide notebook state from another quiz (issue #677).
   const quizTurnId = useMemo(() => {
     if (msg.capability !== "deep_question") return null;
     return extractQuizTurnId(msg.events);
   }, [msg.capability, msg.events]);
-
-  const mathAnimatorResult = useMemo(() => {
-    if (msg.capability !== "math_animator" || !resultEvent) return null;
-    return extractMathAnimatorResult(resultEvent.metadata);
-  }, [msg.capability, resultEvent]);
 
   const visualizeResult = useMemo(() => {
     if (msg.capability !== "visualize" || !resultEvent) return null;
     return extractVisualizeResult(resultEvent.metadata);
   }, [msg.capability, resultEvent]);
 
-  const videoLessonResult = useMemo(() => {
-    // A one-turn capability or a resumed turn may still have the composer's
-    // chat label. The capability that emitted the result is authoritative.
-    // Ignore earlier intermediate results that do not carry a playable page.
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      const event = events[index];
-      if (event.type !== "result" ||
-          (event.source !== "video_lesson" && msg.capability !== "video_lesson")) continue;
-      const lesson = extractVideoLessonResult(event.metadata);
-      if (lesson) return lesson;
-    }
-    return null;
-  }, [msg.capability, events]);
 
   // Detect the ``ask_user`` terminator payload: when the assistant turn
   // ended via the ``ask_user`` tool, this is the question the user is
@@ -956,10 +947,6 @@ export const AssistantMessage = memo(function AssistantMessage({
     [msg.events],
   );
 
-  const partnerDraft = useMemo(
-    () => extractPartnerDraft(msg.events),
-    [msg.events],
-  );
 
   const creationDraft = useMemo(
     () => extractCreationDraft(msg.events),
@@ -982,13 +969,11 @@ export const AssistantMessage = memo(function AssistantMessage({
   // out in the order it was written — what DeepTutor said it was about to do,
   // the work it then did, what it found, and so on down to the closing answer.
   // Only walked when this message will actually render through the default
-  // branch (the research / quiz / animator / visualize branches have their own
+  // branch (the research / quiz / visualize branches have their own
   // layout and pin their cards elsewhere).
   const useInlineSegments =
     !outlinePreview &&
-    !mathAnimatorResult &&
     !visualizeResult &&
-    !videoLessonResult &&
     !(quizQuestions && quizQuestions.length > 0);
   const messageSegments = useMemo(
     () =>
@@ -1072,8 +1057,13 @@ export const AssistantMessage = memo(function AssistantMessage({
   // Once answered, a clarification joins the surrounding process so resumed
   // work continues under the original activity header.
   const messageBlocks = useMemo(
-    () => buildMessageBlocks(messageSegments, answerStart, msg.capability === "mastery_path"),
-    [messageSegments, answerStart, msg.capability],
+    () =>
+      buildMessageBlocks(
+        messageSegments,
+        answerStart,
+        isMasteryCapability(msg.capability) && !msg.answeredBy,
+      ),
+    [messageSegments, answerStart, msg.capability, msg.answeredBy],
   );
   // The leading run rides in the activity header, which is already pinned at
   // the top and already is a disclosure — giving it the process keeps the
@@ -1095,15 +1085,11 @@ export const AssistantMessage = memo(function AssistantMessage({
         settled={processSettled}
         language={language}
         isStreaming={isStreaming}
-        readingMaterialId={readingMaterialId}
-        readingMaterialRevision={readingMaterialRevision}
       />
     ),
     [
       language,
       isStreaming,
-      readingMaterialId,
-      readingMaterialRevision,
       events,
       processSettled,
     ],
@@ -1127,7 +1113,12 @@ export const AssistantMessage = memo(function AssistantMessage({
     Boolean(outlinePreview) && researchInProgress && Boolean(msg.content);
 
   return (
-    <>
+    <TutorPresentationProvider
+      capability={msg.capability}
+      answeredBy={msg.answeredBy}
+      turnContent={msg.content}
+    >
+    <ChatImageGalleryProvider>
       {/* Activity block pinned to the TOP: the status header
           ("DeepTutor Exploring… · 8s" → "DeepTutor responded. · 10s") with
           the exploring trace nested beneath it — expanded while DeepTutor is
@@ -1200,30 +1191,12 @@ export const AssistantMessage = memo(function AssistantMessage({
               content={msg.content}
               language={language}
               isStreaming={isStreaming}
-              readingMaterialId={readingMaterialId}
-              readingMaterialRevision={readingMaterialRevision}
               events={events}
             />
           ) : null}
         </>
-      ) : mathAnimatorResult ? (
-        <MathAnimatorViewer result={mathAnimatorResult} />
       ) : visualizeResult ? (
         <VisualizationViewer result={visualizeResult} />
-      ) : videoLessonResult ? (
-        <>
-          <VideoLessonViewer result={videoLessonResult} />
-          {msg.content ? (
-            <AssistantResponse
-              content={msg.content}
-              language={language}
-              isStreaming={isStreaming}
-              readingMaterialId={readingMaterialId}
-              readingMaterialRevision={readingMaterialRevision}
-              events={events}
-            />
-          ) : null}
-        </>
       ) : quizQuestions && quizQuestions.length > 0 ? (
         <>
           {/* The quiz preface (the "I researched X, now let me quiz you on Y"
@@ -1240,8 +1213,6 @@ export const AssistantMessage = memo(function AssistantMessage({
               content={msg.content}
               language={language}
               isStreaming={isStreaming}
-              readingMaterialId={readingMaterialId}
-              readingMaterialRevision={readingMaterialRevision}
               events={events}
             />
           ) : null}
@@ -1288,8 +1259,6 @@ export const AssistantMessage = memo(function AssistantMessage({
               content={block.segment.text}
               language={language}
               isStreaming={isStreaming}
-              readingMaterialId={readingMaterialId}
-              readingMaterialRevision={readingMaterialRevision}
               events={events}
             />
           ) : null,
@@ -1299,8 +1268,6 @@ export const AssistantMessage = memo(function AssistantMessage({
           content={body}
           language={language}
           isStreaming={isStreaming}
-          readingMaterialId={readingMaterialId}
-          readingMaterialRevision={readingMaterialRevision}
           events={events}
         />
       )}
@@ -1309,7 +1276,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           source && typeof source === "object" &&
           (source.presentation === "teaching" || source.presentation === "reveal"))) &&
         <MasterySourcePresentation events={events} placed={placedSourcePages} />}
-      {/* Non-default branches (quiz, math animator, visualize) keep the
+      {/* Non-default branches (quiz, visualize) keep the
           card below the body. The default branch inlines it via
           ``messageSegments``; the research branch renders its own card
           above the outline editor — both skip this fallback. */}
@@ -1326,10 +1293,10 @@ export const AssistantMessage = memo(function AssistantMessage({
           supplements the answer ("here's where to paste the key") rather than
           replacing it, and applies to every branch. */}
       {setupCredential ? <SetupCredentialCard data={setupCredential} /> : null}
-      {partnerDraft ? <PartnerDraftCard data={partnerDraft} /> : null}
       {creationDraft ? <CreationDraftCard data={creationDraft} /> : null}
       {masteryHandoffs.length > 0 && <MasteryHandoffCards handoffs={masteryHandoffs} />}
-    </>
+    </ChatImageGalleryProvider>
+    </TutorPresentationProvider>
   );
 });
 
@@ -1381,18 +1348,62 @@ export function CopyActionButton({
   const { t } = useTranslation();
   const [outcome, setOutcome] = useState<"idle" | "copied" | "failed">("idle");
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const copyGenRef = useRef(0);
 
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
+  const clearTimer = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
   }, []);
 
+  const resetOutcome = useCallback(() => {
+    copyGenRef.current += 1;
+    clearTimer();
+    if (mountedRef.current) {
+      setOutcome("idle");
+    }
+  }, [clearTimer]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimer();
+    };
+  }, [clearTimer]);
+
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden" || document.hidden) {
+        resetOutcome();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("blur", resetOutcome);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("blur", resetOutcome);
+    };
+  }, [resetOutcome]);
+
   const handleClick = useCallback(() => {
+    const gen = ++copyGenRef.current;
+    clearTimer();
+    if (mountedRef.current) {
+      setOutcome("idle");
+    }
     const settle = (next: "copied" | "failed") => {
+      if (!mountedRef.current || copyGenRef.current !== gen) return;
       setOutcome(next);
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => setOutcome("idle"), 1600);
+      clearTimer();
+      timerRef.current = setTimeout(() => {
+        timerRef.current = null;
+        if (mountedRef.current && copyGenRef.current === gen) {
+          setOutcome("idle");
+        }
+      }, 1600);
     };
     // `Promise.resolve().then(() => onCopy(...))` rather than
     // `Promise.resolve(onCopy(...))`: the latter runs the handler outside the
@@ -1404,7 +1415,7 @@ export function CopyActionButton({
         () => settle("copied"),
         () => settle("failed"),
       );
-  }, [content, onCopy]);
+  }, [clearTimer, content, onCopy]);
 
   const label =
     outcome === "copied"
@@ -1600,7 +1611,7 @@ export function PlayAudioButton({
   }, [cleanup]);
 
   return (
-    <div className="relative inline-flex">
+    <div className="relative inline-flex" data-keep-page={state !== "idle" || undefined}>
       <Tooltip
         label={state === "playing" ? t("Stop") : t("Play aloud")}
         side="top"
@@ -1750,19 +1761,20 @@ export const UserMessage = memo(function UserMessage({
   const [submittingEdit, setSubmittingEdit] = useState(false);
   const [editFailed, setEditFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const { isComposingRef, onCompositionStart, onCompositionEnd } =
+  const readerTab = useReaderTabOpener();
+  const { isComposingRef, onCompositionStart, onCompositionEnd, onCompositionBlur } =
     useImeComposing();
   // Connected subagents ride in knowledge_bases (same selection path) but are
   // agents, not KBs — this maps a selected name to its backend kind so the
   // reference chip can badge it with the agent's brand icon.
   const agentKinds = useConnectedAgentKinds();
-  const consultation = useConsultationReference(msg.requestSnapshot?.config);
   // ``msg.id`` can be a negative client-side sentinel for optimistic
   // (just-sent, not yet reconciled with the server) rows. We still allow
   // the Edit button to surface — ``editMessage`` in the context handles
   // the optimistic case by triggering a session reload to resolve the
   // real id before submitting the branch.
   const [replacementAvailable, setReplacementAvailable] = useState(false);
+  useMovedFiles();
   const needsReplacement = Boolean(msg.failedSubmission && onEdit);
   useEffect(() => {
     if (!needsReplacement) return;
@@ -1772,7 +1784,7 @@ export const UserMessage = memo(function UserMessage({
     });
     return () => { active = false; };
   }, [needsReplacement]);
-  if (msg.content.startsWith("[Quiz Performance]")) return null;
+  if (isSyntheticUserMessage(msg)) return null;
   const canEdit =
     Boolean(onEdit) && typeof msg.id === "number" && !editDisabled && (!msg.failedSubmission || replacementAvailable);
   const discardDraft = async () => {
@@ -1822,13 +1834,6 @@ export const UserMessage = memo(function UserMessage({
   const snap = msg.requestSnapshot;
   const handedTo = parseAnswerBy(snap?.config?.answer_by);
   const refTreeItems: ContextTreeItem[] = [
-    ...(consultation ? [{
-      key: `${consultation.kind}-${consultation.id}`,
-      icon: consultation.kind === "partner_group" ? UsersRound : UserRound,
-      kind: t(consultation.kind === "partner_group" ? "Organize partner discussion" : "Ask partner"),
-      label: consultation.name,
-      onClick: onOpenConsultation,
-    }] : []),
     ...(msg.attachments ?? []).filter((a) => !isQuoteAttachment(a)).map((a, ai): ContextTreeItem => {
       const filename = a.filename || t("Attachment");
       const spec = docIconFor(filename);
@@ -1867,24 +1872,52 @@ export const UserMessage = memo(function UserMessage({
           label: kbDisplayNames?.[name] ?? name,
         };
       }),
-    ...(snap?.bookReferences ?? []).map((ref): ContextTreeItem => ({
-      key: `book-${ref.book_id}`,
-      icon: BookOpen,
-      kind: t("Book"),
-      label: `${ref.page_ids.length} ${t("chapters")}`,
-    })),
-    ...(snap?.readingReferences ?? []).map((ref): ContextTreeItem => ({
-      key: `reading-${ref.material_id}-r${ref.revision}`,
-      icon: BookMarked,
-      kind: t("Reading"),
-      label: `${ref.locators.length} ${t("reading sections")}`,
-    })),
-    ...(snap?.notebookReferences ?? []).map((ref): ContextTreeItem => ({
-      key: `nb-${ref.notebook_id}`,
-      icon: BookOpen,
-      kind: t("Notebook"),
-      label: `${ref.record_ids.length} ${t("records")}`,
-    })),
+    ...(snap?.bookReferences ?? []).map((ref): ContextTreeItem => {
+      const firstPageId = ref.page_ids[0] ?? null;
+      // A stored book reference carries the DeepTutor catalogue id (`bk_…`),
+      // which the reader cannot decode; it addresses a document through
+      // `kb1.<kb>.<document>`. Offer the link only for an id the reader route
+      // actually accepts, and leave a plain row otherwise.
+      const readerBook = decodeReaderBookId(ref.book_id);
+      const readerPageHref =
+        readerBook && firstPageId && /^\d+$/.test(firstPageId)
+          ? readerPageRoute(ref.book_id, firstPageId)
+          : undefined;
+      return {
+        key: `book-${ref.book_id}`,
+        icon: BookOpen,
+        kind: t("Book"),
+        label: readerBook ? `${ref.page_ids.length} ${t("chapters")}` : t("Removed material"),
+        action: readerPageHref
+          ? {
+              label: t("Open in reader"),
+              href: readerPageHref,
+              // The conversation stays put: the reader opens in the shared
+              // side panel. A modified click keeps the full route, which the
+              // browser opens in its own tab.
+              onClick: (event) => {
+                if (
+                  event.button !== 0 ||
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                ) {
+                  return;
+                }
+                if (!firstPageId) return;
+                const opened = readerTab?.open({
+                  bookId: ref.book_id,
+                  pageId: firstPageId,
+                  citedPageId: firstPageId,
+                  label: readerBook?.documentKey ?? ref.book_id,
+                });
+                if (opened) event.preventDefault();
+              },
+            }
+          : undefined,
+      };
+    }),
     // Imported agent conversations are folded into the same history_references
     // payload but carry the `imported_` id prefix — split them back out so they
     // read as "My Agents" rather than "Chat History" (mirrors the composer).
@@ -1924,24 +1957,15 @@ export const UserMessage = memo(function UserMessage({
           } satisfies ContextTreeItem,
         ]
       : []),
-    ...(snap?.memoryReferences ?? []).map((file): ContextTreeItem => ({
-      key: `mem-${file}`,
-      icon: Brain,
-      kind: t("Memory"),
-      label: file === "summary" ? t("Summary") : t("Profile"),
-    })),
   ];
 
   return (
     <div key={`${msg.role}-${index}`} className="group flex justify-end">
-      {/* ``data-turn-key`` is the scroll target the turn navigator jumps
-          to; ``data-turn-bubble`` is what it flashes on arrival. Both keys
-          come from ``turnAnchorKey`` so the rail and the transcript can
-          never disagree about which bubble a tick means. */}
-      <div
-        data-turn-key={turnAnchorKey(msg, index)}
-        className="flex max-w-[75%] flex-col items-end gap-1.5"
-      >
+      {/* ``data-turn-bubble`` is the bubble the jump flashes on arrival.
+          The row itself carries ``data-turn-key`` (see the user/assistant
+          row wrappers) so a row skipped by ``content-visibility`` still has
+          a measurable layout box. */}
+      <div className="flex max-w-[75%] flex-col items-end gap-1.5">
         {handedTo ? (
           <HandedToBadge kind={handedTo.kind} id={handedTo.id} agentKind={agentKinds[handedTo.id]} />
         ) : showModeBadge ? (
@@ -1972,11 +1996,12 @@ export const UserMessage = memo(function UserMessage({
               }}
               onCompositionStart={onCompositionStart}
               onCompositionEnd={onCompositionEnd}
+              onBlur={onCompositionBlur}
               rows={Math.min(8, Math.max(2, draft.split("\n").length))}
-              className="w-full resize-none border-0 bg-transparent text-[14px] leading-relaxed text-[var(--foreground)] outline-none focus:outline-none"
+              className="w-full resize-none border-0 bg-transparent text-[14px] leading-relaxed text-[var(--foreground)] outline-hidden focus:outline-hidden"
             />
             <div className="mt-1 flex items-center justify-between gap-2">
-              <span className="text-[10.5px] text-[var(--muted-foreground)]/80">
+              <span className="text-[10.5px] text-[var(--muted-foreground)]">
                 {t("Use the arrows below to switch between branches.")}
               </span>
               <div className="flex shrink-0 items-center gap-1.5">
@@ -1992,7 +2017,7 @@ export const UserMessage = memo(function UserMessage({
                   type="button"
                   onClick={submitEdit}
                   disabled={submittingEdit || !draft.trim() || draft.trim() === msg.content}
-                  className="rounded-md bg-[var(--primary)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--primary-foreground)] hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="rounded-md bg-[var(--primary)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {t("Send")}
                 </button>
@@ -2003,22 +2028,8 @@ export const UserMessage = memo(function UserMessage({
         ) : (
           <div
             data-turn-bubble="true"
-            className="rounded-2xl bg-[var(--secondary)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--foreground)] shadow-sm"
+            className="max-w-full rounded-2xl bg-[var(--secondary)] px-4 py-2.5 text-[14px] leading-relaxed text-[var(--foreground)] shadow-sm"
           >
-            {snap?.readingSelection ? (
-              <ReadingPassageQuote
-                quote={snap.readingSelection.quote}
-                href={
-                  snap.readingMaterialId && snap.readingSelection.locator
-                    ? readingPassageHref(
-                        snap.readingMaterialId,
-                        snap.readingSelection.locator,
-                        snap.readingMaterialRevision,
-                      )
-                    : undefined
-                }
-              />
-            ) : null}
             {(msg.attachments ?? []).filter(isQuoteAttachment).map((a, qi) => (
               <div
                 key={`quote-${qi}`}
@@ -2027,7 +2038,15 @@ export const UserMessage = memo(function UserMessage({
                 {quoteText(a)}
               </div>
             ))}
-            <div dir="auto" className="whitespace-pre-wrap"><LearningText size={14}>{msg.content}</LearningText></div>
+            <div dir="auto" className="chat-user-markdown max-w-full overflow-x-auto">
+              <MarkdownRenderer
+                content={prepareUserMarkdown(msg.content)}
+                variant="prose"
+                learningTextSize={14}
+                className="text-[var(--foreground)]"
+                allowHtml={false}
+              />
+            </div>
           </div>
         )}
         {/* Recovery records are local to this browser. Keep their actions
@@ -2082,7 +2101,7 @@ export const UserMessage = memo(function UserMessage({
               />
             )}
             {(onCopy || canEdit) && (
-              <div className="flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+              <div className="dt-msg-reveal flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                 {onCopy && (
                   <CopyActionButton content={msg.content} onCopy={onCopy} />
                 )}
@@ -2104,28 +2123,10 @@ export const UserMessage = memo(function UserMessage({
 
 UserMessage.displayName = "UserMessage";
 
-/**
- * The passage a reading question was asked about, at the top of its bubble.
- *
- * A link, not a label: it is written in the reader's citation form, so the
- * reader's own capture-phase handler scrolls the document back to it.
- */
-function ReadingPassageQuote({ quote, href }: { quote: string; href?: string }) {
-  const { t } = useTranslation();
-  const className = `mb-1.5 block ${QUOTE_RULE_CLASS}`;
-  const text = <span className="line-clamp-3">{quote}</span>;
-  return href ? (
-    <a
-      href={href}
-      aria-label={`${t("Go to this passage")}: ${quote}`}
-      className={`${className} transition-colors hover:text-[var(--foreground)]`}
-    >
-      {text}
-    </a>
-  ) : (
-    <div className={className}>{text}</div>
-  );
-}
+export type ChatMessageListHandle = {
+  /** Reveal an unmounted earlier turn so `[data-turn-key]` enters the DOM. */
+  revealTurn: (key: string) => void;
+};
 
 export const ChatMessageList = memo(function ChatMessageList({
   messages,
@@ -2157,10 +2158,14 @@ export const ChatMessageList = memo(function ChatMessageList({
   onReleaseMessageTrace,
   assistantActions,
   compactActions = false,
+  revealActions = false,
   threadsByMessageId,
   onOpenThread,
   onDeleteThread,
   onDetachThread,
+  courseProposalLive,
+  courseProposalUpdates,
+  ref,
 }: {
   messages: ChatMessageItem[];
   isStreaming: boolean;
@@ -2233,18 +2238,29 @@ export const ChatMessageList = memo(function ChatMessageList({
   onReleaseMessageTrace?: (messageId: number) => void;
   /** A surface's own actions on a finished reply, after the shared ones —
    *  the note companion's "add to the page" lives here. */
-  assistantActions?: (message: ChatMessageItem) => ReactNode;
+  assistantActions?: (message: ChatMessageItem, question: ChatMessageItem | null) => ReactNode;
   /** A narrow side surface keeps only copy, regenerate and its own actions:
    *  read-aloud, delete and the usage line belong to the full chat. */
   compactActions?: boolean;
+  /** The Gradus chat: a reply's actions show while it is hovered
+   *  or focused (always on touch screens), with read-aloud and delete last. */
+  revealActions?: boolean;
   /** Little Tutor threads opened from a message, keyed by that message id
-   *  (``String(message.id)`` so SQLite and PocketBase ids group alike).
+   *  (``String(message.id)`` so numeric and string ids group alike).
    *  Omitted where the surface has no message-level thread entry point. */
   threadsByMessageId?: ReadonlyMap<string, SessionSummary[]>;
   onOpenThread?: (thread: SessionSummary) => void;
   onDeleteThread?: (thread: SessionSummary) => Promise<void>;
   /** Detach a thread from this message without deleting its conversation. */
   onDetachThread?: (thread: SessionSummary) => Promise<void>;
+  ref?: Ref<ChatMessageListHandle>;
+  /** The server's current record of each course proposal, by id:
+   *  a proposal settled since its turn streamed is no longer shown. Course
+   *  cards are drawn only once this record has been read (an object); while
+   *  it is missing the persisted stream copy would show settled cards as open. */
+  courseProposalLive?: Record<string, Partial<Proposal>> | null;
+  /** Late course-name suggestions, by proposal id. */
+  courseProposalUpdates?: Record<string, CourseProposalUpdate>;
 }) {
   const { t } = useTranslation();
   // One lookup for both bubbles; the map is memoized by the chat page, so a
@@ -2299,36 +2315,9 @@ export const ChatMessageList = memo(function ChatMessageList({
   );
 
   const deepResearchMergeMap = useMemo(() => {
-    const map = new Map<
-      number,
-      { mergedEvents: StreamEvent[]; mergedContent: string }
-    >();
-    const followupIndices = new Set<number>();
-    for (let i = 0; i < visibleMessages.length; i++) {
-      const msg = visibleMessages[i];
-      if (msg.role !== "assistant" || msg.capability !== "deep_research")
-        continue;
-      const resultEv = msg.events?.find((e) => e.type === "result");
-      const meta = resultEv?.metadata as Record<string, unknown> | undefined;
-      if (!meta?.outline_preview) continue;
-      const nextResearchAssistantIdx = visibleMessages
-        .slice(i + 1)
-        .findIndex(
-          (m) => m.role === "assistant" && m.capability === "deep_research",
-        );
-      if (nextResearchAssistantIdx === -1) continue;
-      const absoluteFollowupIdx = i + 1 + nextResearchAssistantIdx;
-      const followup = visibleMessages[absoluteFollowupIdx];
-      if (!isConfirmedResearchFollowup(followup.events)) continue;
-      const mergedEvents = [...(msg.events ?? []), ...(followup.events ?? [])];
-      const mergedContent = authoritativeResearchReport(
-        followup.events,
-        followup.content || msg.content,
-      );
-      map.set(i, { mergedEvents, mergedContent });
-      followupIndices.add(absoluteFollowupIdx);
-    }
-    return { mergedByParent: map, followupIndices };
+    // Shared with in-conversation find, so search never indexes a follow-up
+    // row this list folds away (and never misses the merged report).
+    return buildDeepResearchMerge(visibleMessages);
   }, [visibleMessages]);
 
   // One pass for the whole conversation: a question posed in one turn can be
@@ -2384,7 +2373,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     return visibleMessages
       .map((msg, index) => ({ msg, originalIndex: index }))
       .filter(({ msg, originalIndex }) => {
-        if (msg.role === "system") return false;
+        if (msg.role === "system") return Boolean(msg.draftNotice);
         // Drop deep_research followup msgs — their events were merged
         // into the parent (outline-preview) bubble.
         if (deepResearchMergeMap.followupIndices.has(originalIndex))
@@ -2417,6 +2406,23 @@ export const ChatMessageList = memo(function ChatMessageList({
       });
   }, [visibleMessages, deepResearchMergeMap]);
 
+  // Course proposals: each renders once, on the message
+  // holding its latest copy, in the state the server now records.
+  const courseProposalsByRow = useMemo(() => {
+    const byRow = new Map<number, Proposal[]>();
+    if (!courseProposalLive) return byRow;
+    for (const { proposal, messageIndex } of proposalsWithOwner(visibleMessages)) {
+      const current = currentProposal(
+        proposal,
+        courseProposalLive[proposal.proposal_id],
+        courseProposalUpdates?.[proposal.proposal_id],
+      );
+      if (current.status !== "open") continue;
+      byRow.set(messageIndex, [...(byRow.get(messageIndex) ?? []), current]);
+    }
+    return byRow;
+  }, [courseProposalLive, courseProposalUpdates, visibleMessages]);
+
   const usageByRow = useMemo(() => {
     const totals = cumulativeMessageUsage(messageRows.map(row => row.msg));
     return new Map(messageRows.map((row, index) => [row.originalIndex, totals[index]]));
@@ -2430,32 +2436,216 @@ export const ChatMessageList = memo(function ChatMessageList({
     return -1;
   }, [messageRows]);
 
+  /**
+   * The last real chat row stays fully laid out. Every earlier row may use
+   * content-visibility, but the live end must never be skipped: the
+   * auto-scroll pin measures it, and a streaming reply changes inside it.
+   */
+  const lastChatRowIndex = useMemo(() => {
+    for (let idx = messageRows.length - 1; idx >= 0; idx -= 1) {
+      if (!messageRows[idx].msg.draftNotice) return idx;
+    }
+    return -1;
+  }, [messageRows]);
+
   // Auto-play (when enabled) must fire only for a reply that JUST finished
   // generating — never when loading history. We capture the last-assistant
   // index at the moment streaming flips off; the matching speaker button
   // plays once. Switching sessions clears the marker. Uses the "adjust state
   // during render" pattern (state-vs-prop comparison, like the API-key reset
   // in ServiceConfigEditor) — both branches are conditional and bounded.
+  // Render only the tail of a long history on the first commit so opening an
+  // existing conversation paints immediately, then reveal earlier rows in small
+  // idle batches.
+  const INITIAL_TAIL_ROWS = 8;
+  const REVEAL_BATCH_SIZE = 4;
+
   const [prevStreaming, setPrevStreaming] = useState(isStreaming);
   const [prevSession, setPrevSession] = useState(sessionId);
+  const [prevRowCount, setPrevRowCount] = useState(messageRows.length);
   const [freshlyCompletedIndex, setFreshlyCompletedIndex] = useState<
     number | null
   >(null);
+  const [renderedTailCount, setRenderedTailCount] = useState(INITIAL_TAIL_ROWS);
   if (prevSession !== sessionId) {
     setPrevSession(sessionId);
     setPrevStreaming(false);
+    setPrevRowCount(messageRows.length);
     setFreshlyCompletedIndex(null);
-  } else if (prevStreaming !== isStreaming) {
-    setPrevStreaming(isStreaming);
-    if (!isStreaming && lastRenderedAssistantIndex >= 0) {
-      setFreshlyCompletedIndex(lastRenderedAssistantIndex);
+    setRenderedTailCount(INITIAL_TAIL_ROWS);
+  } else {
+    if (prevStreaming !== isStreaming) {
+      setPrevStreaming(isStreaming);
+      if (!isStreaming && lastRenderedAssistantIndex >= 0) {
+        setFreshlyCompletedIndex(lastRenderedAssistantIndex);
+      }
+    }
+    if (prevRowCount !== messageRows.length) {
+      if (messageRows.length > prevRowCount) {
+        // Keep the current top visible row mounted when rows append — both
+        // when all rows are already revealed and while batched tail reveal
+        // is still in progress.
+        setRenderedTailCount(
+          renderedTailCount >= prevRowCount
+            ? messageRows.length
+            : renderedTailCount + (messageRows.length - prevRowCount),
+        );
+      }
+      setPrevRowCount(messageRows.length);
     }
   }
 
+  useImperativeHandle(
+    ref,
+    () => ({
+      revealTurn: (key: string) => {
+        const targetKey = anchorOfTick(key);
+        const targetRowIndex = messageRows.findIndex(({ msg, originalIndex }) => {
+          if (msg.draftNotice) return false;
+          if (msg.role === "user" && isSyntheticUserMessage(msg)) return false;
+          return turnAnchorKey(msg, originalIndex) === targetKey;
+        });
+        if (targetRowIndex < 0) return;
+        const requiredTailCount = messageRows.length - targetRowIndex;
+        setRenderedTailCount((prev) => Math.max(prev, requiredTailCount));
+      },
+    }),
+    [messageRows],
+  );
+
+  const startRowIndex = Math.max(0, messageRows.length - renderedTailCount);
+  const visibleMessageRows =
+    startRowIndex === 0 ? messageRows : messageRows.slice(startRowIndex);
+
+  const listAnchorRef = useRef<HTMLSpanElement>(null);
+  const prevTailStateRef = useRef<{
+    sessionId: string | null | undefined;
+    startRowIndex: number;
+    anchorEl: HTMLElement | null;
+    anchorTop: number;
+  }>({
+    sessionId: undefined,
+    startRowIndex: 0,
+    anchorEl: null,
+    anchorTop: 0,
+  });
+
+  // Compensate scrollTop synchronously before paint whenever earlier rows are
+  // prepended above the current tail, preventing bottom-pinned or scrolled-up
+  // viewports from jumping.
+  useLayoutEffect(() => {
+    const firstRow = listAnchorRef.current?.nextElementSibling as HTMLElement | null;
+    const prev = prevTailStateRef.current;
+    if (
+      prev.sessionId === sessionId &&
+      startRowIndex < prev.startRowIndex &&
+      prev.anchorEl &&
+      prev.anchorEl.isConnected
+    ) {
+      const delta = prev.anchorEl.offsetTop - prev.anchorTop;
+      if (delta > 0) {
+        let container: HTMLElement | null = prev.anchorEl.parentElement;
+        while (container) {
+          const overflowY =
+            container.style.overflowY || window.getComputedStyle(container).overflowY;
+          if (
+            overflowY === "auto" ||
+            overflowY === "scroll" ||
+            container.classList.contains("overflow-y-auto")
+          ) {
+            container.scrollTop += delta;
+            break;
+          }
+          container = container.parentElement;
+        }
+      }
+    }
+    prevTailStateRef.current = {
+      sessionId,
+      startRowIndex,
+      anchorEl: firstRow,
+      anchorTop: firstRow ? firstRow.offsetTop : 0,
+    };
+  }, [sessionId, startRowIndex]);
+
+  useEffect(() => {
+    if (startRowIndex <= 0) return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    const revealNextBatch = () => {
+      setRenderedTailCount((prev) =>
+        Math.min(messageRows.length, prev + REVEAL_BATCH_SIZE),
+      );
+    };
+    if (typeof win.requestIdleCallback === "function") {
+      const id = win.requestIdleCallback(revealNextBatch, { timeout: 120 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const timer = window.setTimeout(revealNextBatch, 16);
+    return () => window.clearTimeout(timer);
+  }, [startRowIndex, messageRows.length]);
+
+  // Reveal all deferred rows before printing or saving as PDF so long
+  // conversations never print only the tail.
+  useEffect(() => {
+    if (startRowIndex <= 0) return;
+    const revealAll = () => {
+      setRenderedTailCount((prev) => Math.max(prev, messageRows.length));
+    };
+    const revealAllForPrint = () => {
+      flushSync(revealAll);
+    };
+    const media =
+      typeof window.matchMedia === "function"
+        ? window.matchMedia("print")
+        : null;
+    if (media?.matches) {
+      revealAll();
+      return;
+    }
+    const onMediaChange = (event: MediaQueryListEvent) => {
+      if (event.matches) revealAllForPrint();
+    };
+    window.addEventListener("beforeprint", revealAllForPrint);
+    media?.addEventListener?.("change", onMediaChange);
+    return () => {
+      window.removeEventListener("beforeprint", revealAllForPrint);
+      media?.removeEventListener?.("change", onMediaChange);
+    };
+  }, [startRowIndex, messageRows.length]);
+
   return (
     <>
-      {messageRows.map(({ msg, originalIndex, pairedUserMessage }, rowIndex) => {
+      <span ref={listAnchorRef} className="hidden" aria-hidden="true" />
+      {visibleMessageRows.map(({ msg, originalIndex, pairedUserMessage }, localIndex) => {
+        const rowIndex = startRowIndex + localIndex;
         const i = originalIndex;
+        const isLiveRow = rowIndex === lastChatRowIndex;
+        if (msg.draftNotice) {
+          // One quiet, centered line — the learner's save summary, or the notice
+          // that planning was abandoned or a version restored. Part of the conversation, not a
+          // chat bubble.
+          const line =
+            msg.draftNotice.kind === "draft_abandoned"
+              ? t("Planning abandoned. No course was created.")
+              : msg.draftNotice.kind === "draft_restored"
+                ? t("You restored v{{restoredFrom}} as v{{version}}.", {
+                    restoredFrom: msg.draftNotice.restoredFrom ?? 0,
+                    version: msg.draftNotice.version,
+                  })
+                : msg.content;
+          return (
+            <p
+              key={`draft-notice-${i}`}
+              data-draft-notice={msg.draftNotice.kind}
+              className="my-3 text-center text-[12.5px] leading-relaxed text-[var(--muted-foreground)]"
+            >
+              {line}
+            </p>
+          );
+        }
         if (msg.role === "user") {
           const sib =
             msg.id !== undefined ? siblingsByMessageId.get(msg.id) : undefined;
@@ -2470,7 +2660,13 @@ export const ChatMessageList = memo(function ChatMessageList({
           return (
             <div
               key={`${msg.role}-${i}`}
-              className="w-full"
+              className={`w-full${isLiveRow ? "" : " dt-chat-row"}`}
+              data-chat-row={isLiveRow ? "live" : "virtual"}
+              data-turn-key={
+                isSyntheticUserMessage(msg)
+                  ? undefined
+                  : turnAnchorKey(msg, i)
+              }
               data-chat-message-id={msg.id}
               data-chat-message-role={msg.role}
             >
@@ -2555,7 +2751,7 @@ export const ChatMessageList = memo(function ChatMessageList({
           isLastAssistant &&
           Boolean(pairedUserMessage) &&
           (!pairedUserMessage?.capability ||
-            pairedUserMessage?.capability === "chat") &&
+            REGENERATABLE_CAPABILITIES.has(pairedUserMessage.capability)) &&
           (showActions || terminalErrorRetryable);
         const showResend =
           !isStreaming &&
@@ -2580,11 +2776,23 @@ export const ChatMessageList = memo(function ChatMessageList({
         const showDelete = deletableTurnUserId != null;
 
         const costSummary = msgDone ? messageUsage(msg.events) : null;
+        const audioButton = showActions && !compactActions ? (
+          <PlayAudioButton
+            content={msg.content}
+            conversationKey={sessionId ?? undefined}
+            autoPlayFresh={isLastAssistant && freshlyCompletedIndex === i}
+          />
+        ) : null;
+        const deleteButton = showDelete && !compactActions ? (
+          <DeleteTurnButton onDelete={() => onDeleteTurn?.(deletableTurnUserId)} />
+        ) : null;
 
         return (
           <div
             key={`${msg.role}-${i}`}
-            className="w-full"
+            className={`w-full${isLiveRow ? "" : " dt-chat-row"}`}
+            data-chat-row={isLiveRow ? "live" : "virtual"}
+            data-turn-key={turnAnchorKey(msg, i)}
             data-chat-message-id={msg.id}
             data-chat-message-role={msg.role}
           >
@@ -2593,25 +2801,34 @@ export const ChatMessageList = memo(function ChatMessageList({
               events={msg.events}
               onOpen={onPreviewAttachment}
             >
-              <AssistantMessage
-                msg={msg}
-                isStreaming={isActiveAssistant}
-                outlineStatus={outlineStatusByIndex.get(i)}
-                sessionId={sessionId}
-                language={language}
-                onConfirmOutline={onConfirmOutline}
-                onSubmitUserReply={onSubmitUserReply}
-                onAnswerMasteryQuestion={onAnswerMasteryQuestion}
-                onSkipMasteryQuestion={onSkipMasteryQuestion}
-                onChallengeMasteryQuestion={onChallengeMasteryQuestion}
-                researchRequestSnapshot={
-                  pairedUserMessage?.requestSnapshot ?? null
-                }
-                onTraceToggle={handleTraceToggle}
-                masteryGrades={masteryGrades}
-                masterySkips={masterySkips}
-                masteryAnswerRejections={masteryAnswerRejections}
-              />
+              <div data-turn-bubble="true" className="rounded-xl">
+                <AssistantMessage
+                  msg={msg}
+                  isStreaming={isActiveAssistant}
+                  outlineStatus={outlineStatusByIndex.get(i)}
+                  sessionId={sessionId}
+                  language={language}
+                  onConfirmOutline={onConfirmOutline}
+                  onSubmitUserReply={onSubmitUserReply}
+                  onAnswerMasteryQuestion={onAnswerMasteryQuestion}
+                  onSkipMasteryQuestion={onSkipMasteryQuestion}
+                  onChallengeMasteryQuestion={onChallengeMasteryQuestion}
+                  researchRequestSnapshot={
+                    pairedUserMessage?.requestSnapshot ?? null
+                  }
+                  onTraceToggle={handleTraceToggle}
+                  masteryGrades={masteryGrades}
+                  masterySkips={masterySkips}
+                  masteryAnswerRejections={masteryAnswerRejections}
+                />
+              </div>
+              {sessionId && courseProposalsByRow.has(i) ? (
+                <CourseBindingNotices
+                  proposals={courseProposalsByRow.get(i) ?? []}
+                  sessionId={sessionId}
+                  disabled={isStreaming}
+                />
+              ) : null}
             </InlineFileCardProvider>
             <GeneratedFileCards
               attachments={msg.attachments ?? []}
@@ -2642,7 +2859,10 @@ export const ChatMessageList = memo(function ChatMessageList({
                   {showRegenerate ? (
                     <button
                       type="button"
-                      onClick={() => onRegenerateMessage()}
+                      // A question the server never stored has no answer to regenerate; it is sent again.
+                      onClick={() => (showResend && !(Number(pairedUserMessage?.id) > 0)
+                        ? onResendLastTurn?.()
+                        : onRegenerateMessage())}
                       className="shrink-0 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--destructive)] hover:bg-[var(--destructive)]/10"
                     >
                       {t("Retry")}
@@ -2661,24 +2881,25 @@ export const ChatMessageList = memo(function ChatMessageList({
               );
             })()}
             {(showActions || costSummary || showDelete) && (
-              <div className="mt-3 flex items-center">
+              <div className="mt-3 flex flex-wrap items-center">
                 {(showActions || showDelete) && (
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className={`flex min-w-0 flex-wrap items-center gap-1${revealActions ? " dt-msg-actions" : ""}`}>
                     {showActions && (
                       <CopyActionButton
                         content={msg.content}
                         onCopy={onCopyAssistantMessage}
                       />
                     )}
-                    {showActions && !compactActions && (
-                      <PlayAudioButton
-                        content={msg.content}
-                        conversationKey={sessionId ?? undefined}
-                        autoPlayFresh={
-                          isLastAssistant && freshlyCompletedIndex === i
-                        }
+                    {showActions && (
+                      <AddToNote
+                        key={`${sessionId}:${msg.id ?? i}`}
+                        title={msg.content.split("\n").find(line => line.trim())?.replace(/^#+\s*/, "").slice(0, 100) || t("Note")}
+                        markdown={msg.content}
+                        sourceUrl={sessionId ? `/chat/${encodeURIComponent(sessionId)}` : ""}
+                        sourceId={sessionId || ""}
                       />
                     )}
+                    {!revealActions && audioButton}
                     {/* One way to try a turn again. Where the surface can
                         take the turn back into its composer, Retry does that
                         and the learner edits before sending; elsewhere it
@@ -2703,12 +2924,11 @@ export const ChatMessageList = memo(function ChatMessageList({
                         onClick={() => onResendLastTurn?.()}
                       />
                     ) : null}
-                    {showDelete && !compactActions && (
-                      <DeleteTurnButton
-                        onDelete={() => onDeleteTurn?.(deletableTurnUserId)}
-                      />
-                    )}
-                    {showActions && assistantActions?.(msg)}
+                    {!revealActions && deleteButton}
+                    {showActions && assistantActions?.(msg, pairedUserMessage)}
+                    {/* Gradus: read aloud and delete close the row. */}
+                    {revealActions && audioButton}
+                    {revealActions && deleteButton}
                   </div>
                 )}
                 {costSummary && !compactActions && (
@@ -2747,13 +2967,12 @@ function HandedToBadge({
   id,
   agentKind,
 }: {
-  kind: "partner" | "subagent";
+  kind: "subagent";
   id: string;
   agentKind?: string;
 }) {
   const { t } = useTranslation();
-  const partner = usePartner(kind === "partner" ? id : null);
-  const name = partner?.name ?? id;
+  const name = id;
   return (
     <div className="flex items-center justify-end gap-1.5 pr-1 text-[11px] text-[var(--muted-foreground)]">
       <AnswererMark answerer={{ kind, id, name, agent: agentKind }} size={14} />

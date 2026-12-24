@@ -1,13 +1,19 @@
+// Modified by the Gradus project, 2026.
+
 import { apiFetch, apiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
 import { asJsonOrThrow as asJson } from "@/lib/api";
 
 const PERSONAS_CACHE_PREFIX = "personas:";
+const PERSONA_DEFAULT_CACHE_KEY = "personas:default";
 
 export type PersonaSource = "user" | "admin";
 
 export interface PersonaInfo {
+  /** Server-generated id. Never rendered in the UI. */
   name: string;
+  /** What the user typed; equals `name` for personas saved before it existed. */
+  display_name: string;
   description: string;
   source: PersonaSource;
   read_only: boolean;
@@ -18,6 +24,7 @@ export interface PersonaDetail extends PersonaInfo {
 }
 
 export interface CreatePersonaPayload {
+  /** Free-text name; the server derives the id. */
   name: string;
   description: string;
   content: string;
@@ -26,7 +33,7 @@ export interface CreatePersonaPayload {
 export interface UpdatePersonaPayload {
   description?: string;
   content?: string;
-  rename_to?: string;
+  display_name?: string;
 }
 
 function normalizeSource(raw: unknown): PersonaSource {
@@ -35,12 +42,15 @@ function normalizeSource(raw: unknown): PersonaSource {
 
 function normalizeInfo(item: {
   name?: unknown;
+  display_name?: unknown;
   description?: unknown;
   source?: unknown;
   read_only?: unknown;
 }): PersonaInfo {
+  const name = String(item?.name ?? "");
   return {
-    name: String(item?.name ?? ""),
+    name,
+    display_name: String(item?.display_name ?? "") || name,
     description: String(item?.description ?? ""),
     source: normalizeSource(item?.source),
     read_only: Boolean(item?.read_only),
@@ -86,6 +96,9 @@ export async function createPersona(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       name: payload.name,
+      // The typed name is the display name; `name` additionally pins the id
+      // when what was typed already is a valid slug (a clash is then a 409).
+      display_name: payload.name,
       description: payload.description,
       content: payload.content,
     }),
@@ -125,4 +138,32 @@ export async function deletePersona(name: string): Promise<void> {
 
 export function invalidatePersonasCache() {
   invalidateClientCache(PERSONAS_CACHE_PREFIX);
+}
+
+/** The persona a turn falls back to when the conversation names none. */
+export async function getDefaultPersona(options?: {
+  force?: boolean;
+}): Promise<string> {
+  return withClientCache<string>(
+    PERSONA_DEFAULT_CACHE_KEY,
+    async () => {
+      const response = await apiFetch(apiUrl("/api/settings/persona-default"), {
+        cache: "no-store",
+      });
+      const data = await asJson(response);
+      return String(data?.settings?.default_persona ?? "");
+    },
+    { force: options?.force },
+  );
+}
+
+export async function setDefaultPersona(name: string): Promise<string> {
+  const response = await apiFetch(apiUrl("/api/settings/persona-default"), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ default_persona: name }),
+  });
+  const data = await asJson(response);
+  invalidateClientCache(PERSONA_DEFAULT_CACHE_KEY);
+  return String(data?.settings?.default_persona ?? "");
 }

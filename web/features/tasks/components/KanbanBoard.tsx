@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 'use client'
 
 import { FeaturePage, pageGridClass } from '@/components/layout/FeaturePage'
@@ -164,7 +165,7 @@ export default function KanbanBoard() {
           <input
             disabled={!board || busy}
             aria-label={t('kanban.newTask')}
-            className="min-w-0 flex-1 bg-transparent px-3 py-2 text-[13px] outline-none placeholder:text-muted-foreground/75 focus-visible:outline-none"
+            className="min-w-0 flex-1 bg-transparent px-3 py-2 text-[13px] outline-hidden placeholder:text-muted-foreground focus-visible:outline-hidden"
             placeholder={t('kanban.placeholder')}
             maxLength={160}
             value={title}
@@ -172,7 +173,7 @@ export default function KanbanBoard() {
           />
           <button
             disabled={busy || !board || !title.trim()}
-            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-[13px] font-medium text-primary-foreground transition-colors hover:opacity-90 disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60"
+            className="flex shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-[13px] font-medium text-primary-foreground transition-colors hover:bg-[var(--primary-hover)] disabled:bg-muted disabled:text-muted-foreground disabled:opacity-60"
             type="submit"
           >
             <Plus size={15} strokeWidth={1.8} /> {t('kanban.add')}
@@ -278,14 +279,14 @@ export default function KanbanBoard() {
                         >
                           <input
                             aria-label={t('kanban.taskTitle')}
-                            className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-[13px] font-medium text-foreground focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/10"
+                            className="w-full rounded-lg border border-border bg-background px-2.5 py-2 text-[13px] font-medium text-foreground focus:border-primary/40 focus:outline-hidden focus:ring-2 focus:ring-primary/10"
                             maxLength={160}
                             value={draftTitle}
                             onChange={event => setDraftTitle(event.target.value)}
                           />
                           <textarea
                             aria-label={t('kanban.taskNote')}
-                            className="mt-2 w-full resize-y rounded-lg border border-border bg-background px-2.5 py-2 text-xs leading-5 text-foreground focus:border-primary/40 focus:outline-none focus:ring-2 focus:ring-primary/10"
+                            className="mt-2 w-full resize-y rounded-lg border border-border bg-background px-2.5 py-2 text-xs leading-5 text-foreground focus:border-primary/40 focus:outline-hidden focus:ring-2 focus:ring-primary/10"
                             placeholder={t('kanban.notePlaceholder')}
                             rows={3}
                             maxLength={2000}
@@ -349,7 +350,7 @@ export default function KanbanBoard() {
                               </p>
                             )}
                           </button>
-                          <div className="pointer-events-none absolute -right-0.5 -top-0.5 flex items-center gap-0.5 rounded-r-md bg-gradient-to-l from-popover from-80% to-transparent pl-4 opacity-0 transition-opacity duration-150 group-hover/kanban-card:pointer-events-auto group-hover/kanban-card:opacity-100 group-has-[:focus-visible]/kanban-card:pointer-events-auto group-has-[:focus-visible]/kanban-card:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                          <div className="pointer-events-none absolute -right-0.5 -top-0.5 flex items-center gap-0.5 rounded-r-md bg-linear-to-l/srgb from-popover from-80% to-transparent pl-4 opacity-0 transition-opacity duration-150 group-hover/kanban-card:pointer-events-auto group-hover/kanban-card:opacity-100 group-has-[:focus-visible]/kanban-card:pointer-events-auto group-has-[:focus-visible]/kanban-card:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
                             {!showArchived && index > 0 && (
                               <Tooltip label={t('kanban.back')}>
                                 <button
@@ -407,7 +408,7 @@ export default function KanbanBoard() {
                       aria-hidden
                       size={20}
                       strokeWidth={1.3}
-                      className="text-muted-foreground/40"
+                      className="text-muted-foreground"
                     />
                     <p className="text-[11px] text-muted-foreground">
                       {t(showArchived ? 'kanban.emptyArchive' : 'kanban.empty')}

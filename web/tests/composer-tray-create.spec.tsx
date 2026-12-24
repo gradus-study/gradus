@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { ComposerTray } from "@/components/chat/home/ComposerTray";
@@ -37,7 +38,7 @@ it("hides the Create menu when the page customization turns it off", () => {
     <ComposerTray
       placement="down"
       create={{ value: null, onChange }}
-      controls={{ skills: true, mcp: true, partners: true, preferences: true, voice: true, create: false }}
+      controls={{ skills: true, mcp: true, preferences: true, voice: true, create: false }}
     />,
   )
   expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument()

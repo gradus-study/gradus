@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 export {
   getEmbeddingUsage,
   connectLightRagServer,
@@ -8,8 +9,6 @@ export {
   getLightRagConfig,
   getLightRagModelOptions,
   getLightRagServerConfig,
-  getLlamaIndexConfig,
-  getPageIndexConfig,
   probeLightRagServer,
   setEngineActiveModel,
   testGraphRagModelCompatibility,
@@ -17,8 +16,6 @@ export {
   updateImaConfig,
   updateLightRagConfig,
   updateLightRagServerConfig,
-  updateLlamaIndexConfig,
-  updatePageIndexConfig,
   updateRagProviderMode,
 } from "./client";
 
@@ -30,11 +27,9 @@ export type {
   LightRagConfig,
   LightRagServerConfig,
   LightRagServerProbe,
-  LlamaIndexConfig,
   ModelKindOptions,
   ModelOption,
   ModelOptionsByKind,
-  PageIndexConfig,
   PreflightCheck,
   RagProviderSummary,
 } from "../model/types";

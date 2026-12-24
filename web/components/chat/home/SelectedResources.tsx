@@ -1,8 +1,9 @@
 "use client";
+// Modified by the Gradus project, 2026.
 /* eslint-disable @next/next/no-img-element -- Local attachment previews use object URLs. */
 import { useState } from "react";
 import { AnimatePresence, m as motion, useReducedMotion } from "framer-motion";
-import { Pin, X } from "lucide-react";
+import { Pin, TriangleAlert, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useResourceReuse, ResourceReuseControl } from "./ResourceReuse";
 import type { ContextTreeItem } from "./ContextReferenceTree";
@@ -11,13 +12,9 @@ import Tooltip from "@/shared/ui/Tooltip";
 
 const kinds: Record<string, ResourceKind> = {
   file: "attachments",
-  book: "books",
-  reading: "reading",
-  nb: "notebooks",
   hist: "chat_history",
   agent: "my_agents",
   q: "question_bank",
-  mem: "memory",
   kb: "knowledge",
   persona: "persona",
 };
@@ -32,7 +29,10 @@ export default function SelectedResources({
   const [expanded, setExpanded] = useState(false);
   const [editFiles, setEditFiles] = useState(false);
   if (!items.length) return null;
-  const visible = expanded ? items : items.slice(0, 4);
+  // A file on its way is never folded away.
+  const visible = expanded
+    ? items
+    : items.filter((item, index) => index < 4 || (item.upload && item.upload.state !== "stored"));
   return (
     <div className="px-3 pt-2.5 pb-1" aria-label={t("Selected resources")}>
       <div className="flex flex-wrap gap-1.5">
@@ -63,6 +63,8 @@ export default function SelectedResources({
                       alt=""
                       className="h-4 w-4 rounded object-cover"
                     />
+                  ) : item.upload?.state === "failed" ? (
+                    <TriangleAlert size={12} className="shrink-0 text-[var(--warning)]" />
                   ) : (
                     <item.icon
                       size={12}
@@ -71,6 +73,16 @@ export default function SelectedResources({
                   )}
                   <span className="truncate">{item.label}</span>
                 </button>
+                {item.upload?.state === "uploading" ? (
+                  <span
+                    role="progressbar"
+                    aria-label={`${t("Uploading")} ${item.label}`}
+                    aria-valuenow={item.upload.percent}
+                    className="shrink-0 tabular-nums text-[var(--primary)]"
+                  >
+                    {item.upload.percent}%
+                  </span>
+                ) : (
                 <Tooltip label={t(repeat ? "Every turn" : "This turn only")} side="top">
                   <span
                     role="img"
@@ -84,6 +96,7 @@ export default function SelectedResources({
                     )}
                   </span>
                 </Tooltip>
+                )}
                 {item.onRemove && (
                   <Tooltip label={`${t("Remove")} ${item.label}`} side="top">
                     <button
@@ -100,13 +113,13 @@ export default function SelectedResources({
             );
           })}
         </AnimatePresence>
-        {items.length > 4 && (
+        {(expanded || visible.length < items.length) && items.length > 4 && (
           <button
             type="button"
             onClick={() => setExpanded(!expanded)}
             className="rounded-lg px-2 text-[11px] text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
           >
-            {expanded ? t("Collapse") : `+${items.length - 4}`}
+            {expanded ? t("Collapse") : `+${items.length - visible.length}`}
           </button>
         )}
         {items.some((item) => item.key.startsWith("file-")) && (

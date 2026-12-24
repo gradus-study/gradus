@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * The study screen's outline rail.
@@ -60,7 +61,10 @@ export function StudyOutline({
   justMasteredId,
   collapsed,
   onToggleCollapsed,
+  bare = false,
 }: {
+  /** Inside a panel that has its own title, count and close (Gradus): no header row. */
+  bare?: boolean;
   topic: MasteryTopic;
   /** The waypoint the tutor is on — highlighted, never a link. */
   currentPointId: string;
@@ -99,12 +103,13 @@ export function StudyOutline({
 
   return (
     <nav aria-label={t("Outline")} className="pb-10">
+      {bare ? null : (
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted-foreground)]/70">
+        <span className="text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--muted-foreground)]">
           {t("Outline")}
         </span>
         <div className="flex items-center gap-2">
-          <span className="text-[10.5px] tabular-nums text-[var(--muted-foreground)]/55">
+          <span className="text-[10.5px] tabular-nums text-[var(--muted-foreground)]">
             {mastered}/{total}
           </span>
           <Tooltip label={t("Hide outline")}>
@@ -112,19 +117,20 @@ export function StudyOutline({
               type="button"
               onClick={onToggleCollapsed}
               aria-label={t("Hide outline")}
-              className="flex h-5 w-5 items-center justify-center rounded text-[var(--muted-foreground)]/50 transition-colors hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
+              className="flex h-5 w-5 items-center justify-center rounded text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)]/60 hover:text-[var(--foreground)]"
             >
               <ChevronsLeft className="h-3.5 w-3.5" />
             </button>
           </Tooltip>
         </div>
       </div>
+      )}
 
-      <div className="mt-5 space-y-6">
+      <div className={bare ? "space-y-6" : "mt-5 space-y-6"}>
         {topic.map.modules.map((module, index) => (
           <section key={module.id}>
             <div className="flex items-baseline gap-2">
-              <span className="w-[18px] shrink-0 text-[10.5px] font-medium tabular-nums text-[var(--muted-foreground)]/45">
+              <span className="w-[18px] shrink-0 text-[10.5px] font-medium tabular-nums text-[var(--muted-foreground)]">
                 {String(index + 1).padStart(2, "0")}
               </span>
               <h2 className="min-w-0 text-[12.5px] font-semibold leading-5 text-[var(--foreground)]">
@@ -167,7 +173,7 @@ export function StudyOutline({
                             : current
                               ? "font-medium text-[var(--foreground)]"
                               : point.status === "mastered"
-                                ? "text-[var(--muted-foreground)]/75"
+                                ? "text-[var(--muted-foreground)]"
                                 : "text-[var(--muted-foreground)]"
                         }`}
                       >

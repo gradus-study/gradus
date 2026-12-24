@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 /**
@@ -177,7 +178,7 @@ export default function MessageThreadMarker({
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-label={t("Tutor threads on this message")}
-        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)]/45 hover:text-[var(--foreground)] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--ring)]"
+        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)]/45 hover:text-[var(--foreground)] focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-[var(--ring)]"
       >
         <MessagesSquare size={11} strokeWidth={1.8} aria-hidden="true" />
         {t("Little Tutor ×{{count}}", { count: threads.length })}
@@ -273,7 +274,7 @@ function ThreadRow({
         type="button"
         onClick={onOpen}
         aria-label={`${t("Open tutor thread")}: ${title}`}
-        className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--ring)]"
+        className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left focus-visible:outline-hidden focus-visible:ring-1 focus-visible:ring-[var(--ring)]"
       >
         <span className="truncate text-[12.5px] font-medium text-[var(--foreground)]">
           {title}
@@ -319,7 +320,7 @@ function ThreadRow({
               disabled={detaching || deleteDisabled}
               onClick={onDetach}
               aria-label={t("Detach from this message")}
-              className="mr-0.5 mt-1.5 flex h-6 w-6 items-center justify-center rounded-md text-[var(--muted-foreground)] opacity-0 transition-opacity hover:bg-[var(--muted)]/50 hover:text-[var(--foreground)] focus-visible:opacity-100 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-30 group-hover/thread:opacity-100"
+              className="mr-0.5 mt-1.5 flex h-6 w-6 items-center justify-center rounded-md text-[var(--muted-foreground)] opacity-0 transition-opacity hover:bg-[var(--muted)]/50 hover:text-[var(--foreground)] focus-visible:opacity-100 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-30 group-hover/thread:opacity-100"
             >
               <Unlink size={12} strokeWidth={1.7} />
             </button>
@@ -329,7 +330,7 @@ function ThreadRow({
             disabled={deleteDisabled}
             onClick={onAskDelete}
             aria-label={t("Delete tutor thread")}
-            className="mr-1 mt-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--muted-foreground)] opacity-0 transition-opacity hover:bg-[var(--muted)]/50 hover:text-[var(--destructive)] focus-visible:opacity-100 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-30 group-hover/thread:opacity-100"
+            className="mr-1 mt-1.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--muted-foreground)] opacity-0 transition-opacity hover:bg-[var(--muted)]/50 hover:text-[var(--destructive)] focus-visible:opacity-100 focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-30 group-hover/thread:opacity-100"
           >
             <Trash2 size={12} strokeWidth={1.7} />
           </button>

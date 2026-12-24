@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { modelProvider } from "./provider-registry";
 import { randomUuid } from "./random-uuid";
 import type {
@@ -13,8 +14,6 @@ export const MODEL_SERVICES: ServiceName[] = [
   "embedding",
   "tts",
   "stt",
-  "imagegen",
-  "videogen",
 ];
 export const MODEL_SERVICE_LABELS: Record<ServiceName, string> = {
   llm: "Chat model",
@@ -23,8 +22,6 @@ export const MODEL_SERVICE_LABELS: Record<ServiceName, string> = {
   search: "Search",
   tts: "Text-to-Speech",
   stt: "Speech-to-Text",
-  imagegen: "Image Generation",
-  videogen: "Video Generation",
 };
 
 export type ProviderGroup = {
@@ -244,8 +241,6 @@ export const MODEL_SERVICE_PAGES: Record<
   search: { path: "/settings/search", labelKey: "Search" },
   tts: { path: "/settings/voice", labelKey: "Voice" },
   stt: { path: "/settings/voice", labelKey: "Voice" },
-  imagegen: { path: "/settings/multimodal", labelKey: "Multimodal generation" },
-  videogen: { path: "/settings/multimodal", labelKey: "Multimodal generation" },
 };
 
 export type IncompleteModel = {

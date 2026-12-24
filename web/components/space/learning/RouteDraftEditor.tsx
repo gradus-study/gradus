@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 import { ArrowDown, ArrowUp, Plus, Trash2, X } from "lucide-react";
@@ -124,7 +125,7 @@ export function RouteDraftEditor({
             }
             maxLength={500}
             rows={compact ? 2 : 3}
-            className="mt-2 w-full resize-none rounded-lg border border-[var(--input)] bg-[var(--background)] px-3 py-2.5 text-sm leading-5 outline-none focus:border-[var(--ring)] focus:ring-2 focus:ring-[var(--ring)]/15"
+            className="mt-2 w-full resize-none rounded-lg border border-[var(--input)] bg-[var(--background)] px-3 py-2.5 text-sm leading-5 outline-hidden focus:border-[var(--ring)] focus:ring-2 focus:ring-[var(--ring)]/15"
           />
         </label>
       )}
@@ -161,7 +162,7 @@ export function RouteDraftEditor({
                     })
                   }
                   maxLength={200}
-                  className="h-9 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-sm font-semibold outline-none hover:border-[var(--border)] focus:border-[var(--ring)] aria-[invalid=true]:border-red-500/50"
+                  className="h-9 min-w-0 flex-1 rounded-lg border border-transparent bg-transparent px-2 text-sm font-semibold outline-hidden hover:border-[var(--border)] focus:border-[var(--ring)] aria-[invalid=true]:border-red-500/50"
                 />
                 <OrderButtons
                   index={moduleIndex}
@@ -227,7 +228,7 @@ export function RouteDraftEditor({
                           });
                         }}
                         maxLength={200}
-                        className="h-8 min-w-[12rem] flex-1 rounded-lg border border-transparent bg-transparent px-2 text-xs outline-none hover:border-[var(--border)] focus:border-[var(--ring)] aria-[invalid=true]:border-red-500/50"
+                        className="h-8 min-w-[12rem] flex-1 rounded-lg border border-transparent bg-transparent px-2 text-xs outline-hidden hover:border-[var(--border)] focus:border-[var(--ring)] aria-[invalid=true]:border-red-500/50"
                       />
                       <select
                         aria-label={t("Type for “{{name}}”", {
@@ -245,7 +246,7 @@ export function RouteDraftEditor({
                             knowledge_points: knowledgePoints,
                           });
                         }}
-                        className="h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[11px] text-[var(--muted-foreground)] outline-none"
+                        className="h-8 rounded-lg border border-[var(--border)] bg-[var(--card)] px-2 text-[11px] text-[var(--muted-foreground)] outline-hidden"
                       >
                         <option value="concept">{t("Concept")}</option>
                         <option value="memory">{t("Memory")}</option>

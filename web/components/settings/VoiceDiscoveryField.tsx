@@ -1,12 +1,14 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { Loader2, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSettings } from '@/features/settings/store/SettingsStore'
 import { apiFetch, apiUrl } from '@/lib/api'
 import { modelTestFingerprint } from '@/lib/model-settings'
 import type { VoiceChoice } from '@/lib/model-catalog-types'
+import { FieldSaveStatus, InlineTextConfirmField, useImmediateSelect } from './InlineSettingField'
 import { inputClass, selectClass } from './shared'
 import { registryButton } from './RegistryControls'
 
@@ -26,12 +28,12 @@ export function VoiceDiscoveryField({
   profileId: string
   modelId: string
   value: string
-  update: (value: string) => void
+  update: (value: string) => Promise<void> | void
   disabled: boolean
 }) {
-  const { draft } = useSettings()
+  const { catalog } = useSettings()
   // Changing a voice must not itself start another account lookup.
-  const snapshot = structuredClone(draft)
+  const snapshot = structuredClone(catalog)
   const model = snapshot.services.tts.profiles
     .find(p => p.id === profileId)
     ?.models.find(m => m.id === modelId)
@@ -70,14 +72,15 @@ function VoiceLookup({
   profileId: string
   modelId: string
   value: string
-  update: (value: string) => void
+  update: (value: string) => Promise<void> | void
   disabled: boolean
 }) {
   const { t } = useTranslation()
-  const { draft } = useSettings()
-  const catalog = useRef(draft)
+  const voiceSelectId = useId()
+  const { catalog: liveCatalog } = useSettings()
+  const catalog = useRef(liveCatalog)
   const hasModel = Boolean(
-    draft.services.tts.profiles
+    liveCatalog.services.tts.profiles
       .find(p => p.id === profileId)
       ?.models.find(m => m.id === modelId)
       ?.model.trim()
@@ -132,6 +135,10 @@ function VoiceLookup({
     }
   }, [profileId, modelId, attempt, hasModel])
   const listed = result?.voices.some(v => v.id === value)
+  const voiceSelect = useImmediateSelect({
+    value: listed ? value : '',
+    onCommit: next => update(next),
+  })
   return (
     <section
       className="space-y-3 rounded-xl border border-[var(--border)] p-4"
@@ -167,14 +174,20 @@ function VoiceLookup({
         )}
       </p>
       {Boolean(result?.voices.length) && (
-        <label className="block space-y-1.5 text-xs font-medium">
-          <span>{t('settings.voiceDiscovery.choose')}</span>
+        <div className="space-y-1.5 text-xs font-medium">
+          <label htmlFor={voiceSelectId} className="block">
+            {t('settings.voiceDiscovery.choose')}
+          </label>
           <select
+            id={voiceSelectId}
             className={selectClass}
             disabled={disabled}
-            value={listed ? value : ''}
+            aria-invalid={voiceSelect.feedback.status === 'error' || undefined}
+            value={voiceSelect.value}
             onChange={e => {
-              if (e.target.value) update(e.target.value)
+              if (e.target.value) {
+                voiceSelect.onChange(e.target.value)
+              }
             }}
           >
             <option value="">{t('settings.voiceDiscovery.choose')}</option>
@@ -184,7 +197,8 @@ function VoiceLookup({
               </option>
             ))}
           </select>
-        </label>
+          <FieldSaveStatus feedback={voiceSelect.feedback} />
+        </div>
       )}
       {value && !listed && (
         <p className="break-all text-xs text-[var(--muted-foreground)]">
@@ -200,15 +214,18 @@ function VoiceLookup({
         {t('settings.voiceDiscovery.manual')}
       </button>
       {manual && (
-        <label className="block space-y-1.5 text-xs font-medium">
+        <div className="block space-y-1.5 text-xs font-medium">
           <span>{t('Voice ID')}</span>
-          <input
+          <InlineTextConfirmField
+            ariaLabel={t('Voice ID')}
             className={inputClass}
             value={value}
             disabled={disabled}
-            onChange={e => update(e.target.value)}
+            onCommit={async next => {
+              await update(next)
+            }}
           />
-        </label>
+        </div>
       )}
     </section>
   )

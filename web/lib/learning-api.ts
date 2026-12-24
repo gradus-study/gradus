@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import type { LearningOrigin } from "@/lib/learning-library";
 import { apiUrl, apiFetch } from "./api";
 
@@ -5,12 +6,20 @@ export interface ModuleInit {
   id: string;
   name: string;
   order: number;
+  /** One sentence on what the module delivers; omitted means empty (added by the Gradus project, 2026). */
+  objective?: string;
   pass_threshold?: number;
   knowledge_points: {
     id: string;
     client_ref?: string;
     name: string;
     type: string;
+    /** Optional “what the learner can do” sentence; sent back on save for when the server stores it. */
+    can_do?: string;
+    /** Outline structure fields the server writes (mastery snapshot v2); an edit that omits them keeps the stored ones. */
+    kind?: string;
+    weight?: string;
+    mode?: string;
     module_id: string;
     prerequisite_ids?: string[];
     prerequisite_refs?: string[];
@@ -23,7 +32,6 @@ export interface LearningKnowledgePoint {
   id: string;
   name: string;
   type: string;
-  required_visual_tasks?: string[];
 }
 
 export interface LearningModule {
@@ -71,6 +79,12 @@ export interface MapKnowledgePoint {
   id: string;
   name: string;
   type: string;
+  /**
+   * One sentence on what the learner can do once this point is met, e.g.
+   * “write x_s(t)=x(t)·Σδ(t−nT) and explain why the spectrum repeats”.
+   * The API does not send it yet; readers show the name alone.
+   */
+  can_do?: string;
   prerequisite_ids: string[];
   topic_source_ids: string[];
   status: ObjectiveStatus;
@@ -78,6 +92,9 @@ export interface MapKnowledgePoint {
   mastery_source: "system" | "learner" | "";
   override_note: string;
   deferred?: boolean;
+  /** A teaching record exists (live or imported); display only, the status is unchanged. */
+  taught?: boolean;
+  teaching_state?: "untaught" | "in_progress" | "taught" | "taught_qa" | "migration_pending";
 }
 
 export interface MapModule {
@@ -270,7 +287,6 @@ export interface LearningEvidence {
   response_time: number | null;
   session_id: string;
   turn_id: string;
-  visual_context?: { task?: string; sources?: { image_url: string; url: string; source_path: string }[]; hints_used?: number };
 }
 
 export interface ObjectiveErrorRecord {
@@ -288,12 +304,10 @@ export interface ObjectiveReport {
   type: string;
   module_name: string;
   status: ObjectiveStatus;
-  gate: "quantitative" | "qualitative";
+  gate: "quantitative";
   mastered: boolean;
   assessed_mastered: boolean;
   explained?: { summary: string; timestamp: number };
-  required_visual_tasks?: string[];
-  demonstrated_visual_tasks?: string[];
   mastery_source: "system" | "learner" | "";
   override_note: string;
   mastery: number;
@@ -391,26 +405,6 @@ export async function importFromBook(
     },
   );
   if (!res.ok) throw new Error(`Failed to import from book: ${res.status}`);
-  return res.json();
-}
-
-export async function generateModulesFromNotebook(
-  bookId: string,
-  notebookId: string,
-  records: { id: string; type: string; title: string; output: string }[],
-): Promise<{ modules: ModuleInit[] }> {
-  const res = await apiFetch(
-    apiUrl(
-      `/api/mastery-paths/progress/${encodeURIComponent(bookId)}/generate-from-notebook`,
-    ),
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ notebook_id: notebookId, records }),
-    },
-  );
-  if (!res.ok)
-    throw new Error(`Failed to generate modules from notebook: ${res.status}`);
   return res.json();
 }
 
@@ -520,6 +514,8 @@ export interface MasteryTopic extends LearningOrigin {
   /** Null until the tutor has asked the learner about themselves. */
   learner_profile: LearnerProfile | null;
   session_count: number;
+  /** The outline must be re-planned before the tutor can use it (structure fields missing or an invalid prerequisite graph). */
+  replan_required?: boolean;
   updated_at: number;
 }
 
@@ -572,6 +568,16 @@ export interface CreateTopicInput extends Omit<GenerateTopicInput, "name"> {
   emoji?: string;
   /** Empty when the outline is to be designed in the goal's first session. */
   modules: ModuleInit[];
+  /**
+   * The new course this topic is created for. The topic becomes the
+   * course's path; the backend refuses an existing name with 409
+   * `course_exists` before any path is written.
+   */
+  course?: {
+    discipline: string;
+    discipline_sub?: string;
+    canonical_name: string;
+  };
 }
 
 /** Mirrors deeptutor/learning/models.py LearnerProfile. */
@@ -657,21 +663,6 @@ export async function fetchMasteryTopicIndex(
     "load topic index",
   );
   return Array.isArray(result.topics) ? result.topics : [];
-}
-
-/** One question the learner could ask here — "" when there is none to offer. */
-export async function fetchMasteryAskHint(
-  pathId: string,
-  sessionId: string,
-  init?: RequestInit,
-): Promise<string> {
-  const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
-  const result = await masteryJson<{ hint?: string }>(
-    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/ask-hint${query}`,
-    init,
-    "load ask hint",
-  );
-  return typeof result.hint === "string" ? result.hint : "";
 }
 
 export function fetchMasteryTopic(

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * QuizFollowupContext — owns the per-question follow-up chat state
@@ -42,6 +43,17 @@ import {
 } from "@/features/chat/model/protocol";
 import { UnifiedTurnClient } from "@/features/chat/transport/UnifiedTurnClient";
 import type { QuizQuestion } from "@/lib/quiz-types";
+import { uploadFile } from "@/features/chat/api/file-uploads";
+import {
+  isAttachmentRefusal,
+  type MessageAttachment,
+  refusedAttachmentIds,
+  wireAttachments,
+} from "@/features/chat/model/attachments";
+import { refusedFilesMessage } from "@/features/chat/controllers/pending-attachments";
+import { releaseSentFiles } from "@/features/chat/controllers/uploads";
+import { apiFetch, apiUrl } from "@/lib/api";
+import { inlineFile } from "@/lib/inline-files";
 import { isQuoteAttachment, quoteText } from "@/lib/quote-attachments";
 import type { SideChatContext } from "@/lib/side-chat";
 
@@ -68,6 +80,8 @@ export interface FollowupThreadState {
   activeTurnId: string | null;
   messages: FollowupMessage[];
   error: string | null;
+  /** A message that could not be sent, for the composer to take back. */
+  returned?: { content: string; attachments: MessageAttachment[] } | null;
   /** The skills and connectors this thread narrows itself to. */
   resourceSelection: { skills: string[]; mcp: string[] };
 }
@@ -86,6 +100,28 @@ export function createEmptyThreadState(): FollowupThreadState {
   };
 }
 
+interface AnswerImage {
+  id: string;
+  base64: string | null;
+  url: string | null;
+  filename: string;
+  mime: string;
+  previewUrl?: string | null;
+}
+
+/** The answer belongs to the quiz's conversation, so the thread needs a copy of its own. */
+async function uploadAnswerImage(image: AnswerImage): Promise<MessageAttachment> {
+  const { base64, url, filename, mime } = image;
+  let file = base64 ? inlineFile({ filename, mimeType: mime, base64 }) : null;
+  if (!file && url) {
+    const response = await apiFetch(apiUrl(url));
+    if (response.ok) file = new File([await response.blob()], filename, { type: mime });
+  }
+  if (!file) throw new Error(`Answer image ${filename} is not available`);
+  const { upload_id: id } = await uploadFile(file);
+  return { type: "image", filename, mime_type: mime, id, upload: true };
+}
+
 /** Snapshot of the question + answer + judgment that a follow-up tab pins. */
 export interface QuizFollowupTabContext {
   /** Stable key for the question — same key used by ``threads``. */
@@ -96,14 +132,7 @@ export interface QuizFollowupTabContext {
   /** True / false / null (open-ended). */
   isCorrect: boolean | null;
   /** Image attachments associated with the answer (multi-image supported). */
-  answerImages: Array<{
-    id: string;
-    base64: string | null;
-    url: string | null;
-    filename: string;
-    mime: string;
-    previewUrl?: string | null;
-  }>;
+  answerImages: AnswerImage[];
   /** Latest AI judgment text (empty when never run). */
   aiJudgment: string;
   /** Parent quiz session id — passed through to the followup_question_context. */
@@ -131,20 +160,15 @@ export interface SendMessageInput {
   questionKey: string;
   content: string;
   /** Files / images / docs the user is attaching to this turn. */
-  attachments: Array<{
-    type: string;
-    base64?: string;
-    url?: string;
-    filename?: string;
-    mime_type?: string;
-  }>;
+  attachments: MessageAttachment[];
+  /** Pictures of the learner's answer, uploaded with this message. */
+  answerImages?: AnswerImage[];
   config?: Record<string, unknown>;
   language?: string;
   /** Selected knowledge bases (names) for this turn. */
   knowledgeBases?: string[];
   /** Notebook/books/history/question references — same shape the
    *  main ChatPage builds for ``sendMessage``. */
-  notebookReferences?: { notebook_id: string; record_ids: string[] }[];
   historyReferences?: string[];
   bookReferences?: { book_id: string; page_ids: string[] }[];
   questionNotebookReferences?: number[];
@@ -307,6 +331,32 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
     [t, updateThread],
   );
 
+  /** The message in flight per thread, and the files each thread already has. */
+  const pendingRef = useRef(new Map<string, { input: SendMessageInput; fileIds: string[] }>());
+  const threadFilesRef = useRef(new Map<string, Set<string>>());
+
+  /** Nothing was sent: take the bubble off again and give the message back to the composer. */
+  const returnMessage = useCallback(
+    (key: string, error: string, keep: (item: MessageAttachment) => boolean = () => true) => {
+      const input = pendingRef.current.get(key)?.input;
+      pendingRef.current.delete(key);
+      if (!input) return;
+      updateThread(key, (prev) => ({
+        ...prev,
+        isStreaming: false,
+        currentStage: "",
+        activeTurnId: null,
+        error,
+        messages: prev.messages.slice(
+          0,
+          prev.messages.findLastIndex((message) => message.role === "user"),
+        ),
+        returned: { content: input.content, attachments: input.attachments.filter(keep) },
+      }));
+    },
+    [updateThread],
+  );
+
   const handleThreadEvent = useCallback(
     (key: string, event: StreamEvent) => {
       if (event.type === "session") {
@@ -317,6 +367,14 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         const nextSessionId = metadata.session_id || event.session_id || "";
         const nextTurnId = metadata.turn_id || event.turn_id || null;
         if (!nextSessionId) return;
+        const message = pendingRef.current.get(key);
+        if (message && nextTurnId) {
+          pendingRef.current.delete(key);
+          const inThread = threadFilesRef.current.get(key) ?? new Set();
+          message.fileIds.forEach((id) => inThread.add(id));
+          threadFilesRef.current.set(key, inThread);
+          releaseSentFiles(nextSessionId, message.input.attachments);
+        }
         updateThread(key, (prev) => ({
           ...prev,
           sessionId: nextSessionId,
@@ -348,6 +406,22 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         const runner = runnersRef.current.get(key);
         runner?.client.disconnect();
         runnersRef.current.delete(key);
+        return;
+      }
+
+      const { reason, attachments: refusedItems } = (event.metadata ?? {}) as {
+        reason?: string;
+        attachments?: unknown;
+      };
+      if (event.type === "error" && isAttachmentRefusal(reason)) {
+        const refused = refusedAttachmentIds(refusedItems);
+        const files = pendingRef.current.get(key)?.input.attachments ?? [];
+        const isRefused = (item: MessageAttachment) => Boolean(item.id && refused.has(item.id));
+        returnMessage(
+          key,
+          refusedFilesMessage(files.filter(isRefused).map((item) => item.filename ?? ""), t),
+          (item) => !isRefused(item),
+        );
         return;
       }
 
@@ -400,7 +474,7 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         return next;
       });
     },
-    [persistFollowupSessionId, updateThread],
+    [persistFollowupSessionId, returnMessage, t, updateThread],
   );
 
   const ensureRunner = useCallback(
@@ -472,11 +546,12 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
   );
 
   const sendMessage = useCallback(
-    (input: SendMessageInput) => {
+    async (input: SendMessageInput) => {
       const current =
         threadsRef.current[input.questionKey] ?? createEmptyThreadState();
       const content = input.content.trim();
-      if (!content && input.attachments.length === 0) return;
+      const answerImages = input.answerImages ?? [];
+      if (!content && !input.attachments.length && !answerImages.length) return;
       if (current.isStreaming) return;
 
       updateThread(input.questionKey, (prev) => ({
@@ -495,12 +570,29 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         ],
       }));
 
+      const message = { input, fileIds: [] as string[] };
+      pendingRef.current.set(input.questionKey, message);
+      let files = input.attachments;
+      if (answerImages.length) {
+        try {
+          files = [...(await Promise.all(answerImages.map(uploadAnswerImage))), ...files];
+        } catch {
+          if (pendingRef.current.get(input.questionKey) !== message) return;
+          returnMessage(
+            input.questionKey,
+            t("The pictures of your answer could not be uploaded. Check your connection and send again."),
+          );
+          return;
+        }
+        // Stopped or replaced meanwhile.
+        if (pendingRef.current.get(input.questionKey) !== message) return;
+      }
+      message.fileIds = files.flatMap((item) => (item.upload && item.id ? [item.id] : []));
+
       const {
         followup_question_context: followupQuestionContext,
         selection_tutor_context: selectionTutorContext,
         subagent_consult_budget: subagentConsultBudget,
-        consult_partner_id: consultPartnerId,
-        partner_discussion_group_id: partnerDiscussionGroupId,
         answer_by: answerBy,
         auto_route: autoRoute,
         ...capabilityConfig
@@ -517,7 +609,10 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         skills: input.skills ?? [],
         mcp: input.mcp ?? [],
         session_id: current.sessionId,
-        attachments: input.attachments,
+        attachments: wireAttachments(
+          files,
+          threadFilesRef.current.get(input.questionKey) ?? new Set(),
+        ),
         language: input.language,
         ...(Object.keys(capabilityConfig).length
           ? { config: capabilityConfig }
@@ -539,15 +634,12 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
               >,
             }
           : {}),
-        ...(typeof consultPartnerId === "string" && consultPartnerId ? { consult_partner_id: consultPartnerId } : {}),
-        ...(typeof partnerDiscussionGroupId === "string" && partnerDiscussionGroupId ? { partner_discussion_group_id: partnerDiscussionGroupId } : {}),
         // Always restated, like the main chat: "" hands the thread back to Dito.
         ...(typeof answerBy === "string" ? { answer_by: answerBy } : {}),
         ...(typeof subagentConsultBudget === "number"
           ? { subagent_consult_budget: subagentConsultBudget }
           : {}),
         ...(typeof autoRoute === "boolean" ? { auto_route: autoRoute } : {}),
-        notebook_references: input.notebookReferences,
         history_references: input.historyReferences,
         book_references: input.bookReferences,
         question_notebook_references: input.questionNotebookReferences,
@@ -560,7 +652,7 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         llm_selection: input.llmSelection ?? null,
       });
     },
-    [sendThroughRunner, updateThread],
+    [returnMessage, sendThroughRunner, t, updateThread],
   );
 
   const submitAskUserReply = useCallback(
@@ -629,6 +721,11 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         runnersRef.current.delete(key);
       }
       if (!current?.isStreaming) return;
+      // Still uploading: nothing has been sent, so the message goes back as it was.
+      if (!turnId && !runner) {
+        returnMessage(key, "");
+        return;
+      }
       updateThread(key, (prev) => ({
         ...prev,
         isStreaming: false,
@@ -636,7 +733,7 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         activeTurnId: null,
       }));
     },
-    [updateThread],
+    [returnMessage, updateThread],
   );
 
   const openFollowupTab = useCallback((context: QuizFollowupTabContext) => {

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import Tooltip from "@/shared/ui/Tooltip";
 import dynamic from "next/dynamic";
@@ -290,7 +291,7 @@ export default function KbFilePreview({
                   <Check
                     size={13}
                     strokeWidth={1.7}
-                    className="text-emerald-500"
+                    className="text-success"
                   />
                 ) : (
                   <Copy size={13} strokeWidth={1.7} />

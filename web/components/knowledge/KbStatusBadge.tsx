@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useTranslation } from "react-i18next";
 import { AlertTriangle, CheckCircle2, Clock3 } from "lucide-react";
@@ -29,12 +30,12 @@ export default function KbStatusBadge({
 
   const tone =
     needsReindex || embeddingUnavailable
-      ? "bg-amber-100 text-amber-700 dark:bg-amber-950/30 dark:text-amber-300"
+      ? "bg-warning-surface text-warning-foreground"
       : isError
-        ? "bg-red-100 text-red-700 dark:bg-red-950/30 dark:text-red-300"
+        ? "bg-destructive-surface text-destructive-surface-foreground"
         : isLive
-          ? "bg-sky-100 text-sky-700 dark:bg-sky-950/30 dark:text-sky-300"
-          : "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300";
+          ? "bg-info-surface text-info-foreground"
+          : "bg-success-surface text-success-foreground";
 
   const Icon = isLive ? Clock3 : isReady ? CheckCircle2 : AlertTriangle;
 

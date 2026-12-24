@@ -1,17 +1,12 @@
 "use client";
-
-import { readingCollectionRoute } from "@/lib/learning-routes";
+// Modified by the Gradus project, 2026.
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { useRouter } from "next/navigation";
-import { BookOpenText, Check, Copy, Download, Loader2, X } from "lucide-react";
+import { Check, Copy, Download, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { docIconFor, formatBytes } from "@/lib/doc-attachments";
 import { apiUrl } from "@/lib/api";
-import { apiFetch } from "@/lib/api";
-import { uploadMaterial } from "@/lib/reading-api";
-import { createReadingWorkspace } from "@/lib/reading-workspace-api";
 import Tooltip from "@/shared/ui/Tooltip";
 import {
   type FilePreviewSource,
@@ -67,7 +62,6 @@ export default function FilePreviewDrawer({
   onClose,
 }: FilePreviewDrawerProps) {
   const { t } = useTranslation();
-  const router = useRouter();
 
   // Latch the most recently shown source so the body keeps rendering during
   // the slide-out transition.
@@ -119,10 +113,23 @@ export default function FilePreviewDrawer({
   // render where the parent's `previewSource` flipped — same instant the
   // chat's padding-right transition starts.
   const visible = open;
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const wasVisibleRef = useRef(false);
 
-  // Focus the close button on open so keyboard users can immediately ESC.
+  // Focus the close button on open so keyboard users can immediately ESC, and
+  // give focus back to whatever opened the drawer when it closes.
   useEffect(() => {
-    if (visible) closeBtnRef.current?.focus();
+    if (visible && !wasVisibleRef.current) {
+      openerRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      closeBtnRef.current?.focus();
+    } else if (!visible && wasVisibleRef.current) {
+      const opener = openerRef.current;
+      openerRef.current = null;
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+    }
+    wasVisibleRef.current = visible;
   }, [visible]);
 
   // ESC closes (only while visible — listening on document is fine since the
@@ -146,8 +153,6 @@ export default function FilePreviewDrawer({
   const previewKind = renderedSource ? previewKindFor(renderedSource) : null;
 
   const [copied, setCopied] = useState(false);
-  const [openingInReader, setOpeningInReader] = useState(false);
-  const [readerError, setReaderError] = useState("");
   const handleCopy = useCallback(async () => {
     if (!downloadUrl) return;
     try {
@@ -160,46 +165,6 @@ export default function FilePreviewDrawer({
     }
   }, [downloadUrl]);
 
-  const canOpenInReading = renderedSource
-    ? /\.(pdf|epub|ppt|pptx|doc|docx|txt|md|markdown|html?|mp3|wav|m4a|aac|ogg|mp4|mov|m4v|webm|mkv)$/i.test(
-        renderedSource.filename,
-      )
-    : false;
-
-  const handleOpenInReading = useCallback(async () => {
-    if (!renderedSource || !previewUrl || openingInReader) return;
-    setOpeningInReader(true);
-    setReaderError("");
-    try {
-      const response =
-        previewUrl.startsWith("data:") || previewUrl.startsWith("blob:")
-          ? await fetch(previewUrl)
-          : await apiFetch(previewUrl, { cache: "no-store" });
-      if (!response.ok)
-        throw new Error(t("The attachment could not be downloaded."));
-      const blob = await response.blob();
-      const file = new File([blob], renderedSource.filename, {
-        type: renderedSource.mimeType || blob.type,
-      });
-      const material = await uploadMaterial(file);
-      const workspace = await createReadingWorkspace({
-        title:
-          material.title || renderedSource.filename.replace(/\.[^.]+$/, ""),
-        material_ids: [material.material_id],
-      });
-      onClose();
-      router.push(readingCollectionRoute(workspace.workspace_id));
-    } catch (caught) {
-      setReaderError(
-        caught instanceof Error
-          ? caught.message
-          : t("The attachment could not be opened in Immersive Reading."),
-      );
-    } finally {
-      setOpeningInReader(false);
-    }
-  }, [onClose, openingInReader, previewUrl, renderedSource, router, t]);
-
   const filename = renderedSource?.filename || t("Attachment");
   const spec = docIconFor(filename);
   const HeaderIcon = spec.Icon;
@@ -209,8 +174,10 @@ export default function FilePreviewDrawer({
 
   return (
     <div
+      ref={surfaceRef}
       role="dialog"
       aria-hidden={!visible}
+      inert={!visible ? true : undefined}
       aria-label={t("File preview: {{name}}", { name: filename })}
       // Full-screen sheet below the drawer breakpoint, matching
       // SessionViewerPanel — a 92vw overlay on a phone is an awkward
@@ -245,25 +212,6 @@ export default function FilePreviewDrawer({
                 {sizeLabel ? `${spec.label} · ${sizeLabel}` : spec.label}
               </div>
             </div>
-
-            {canOpenInReading && downloadUrl && (
-              <Tooltip label={t("Open in Immersive Reading")} side="bottom">
-                <button
-                  type="button"
-                  onClick={() => void handleOpenInReading()}
-                  disabled={openingInReader}
-                  aria-label={t("Open in Immersive Reading")}
-                  className="mr-1 inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--primary)]/10 px-2.5 text-[10px] font-semibold text-[var(--primary)] transition hover:bg-[var(--primary)]/15 disabled:opacity-50"
-                >
-                  {openingInReader ? (
-                    <Loader2 size={12} className="animate-spin" />
-                  ) : (
-                    <BookOpenText size={12} />
-                  )}
-                  <span className="hidden sm:inline">{t("Open in Reading")}</span>
-                </button>
-              </Tooltip>
-            )}
 
             {downloadUrl && (
               <Tooltip label={t("Download")} side="bottom">
@@ -309,12 +257,6 @@ export default function FilePreviewDrawer({
               </button>
             </Tooltip>
           </div>
-
-          {readerError && (
-            <div className="border-b border-[var(--destructive)]/20 bg-[var(--destructive)]/[0.06] px-4 py-2 text-[10.5px] text-[var(--destructive)]">
-              {readerError}
-            </div>
-          )}
 
           {/* Body — mounted only after the slide-in animation is done so its
               (potentially expensive) markdown / syntax-highlight render can't

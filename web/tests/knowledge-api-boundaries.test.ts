@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -36,10 +37,10 @@ test("knowledge resources expose narrow public entry points", () => {
   const apiRoot = path.join(root, "features/knowledge/api");
   const expected = {
     "catalog.ts": ["listKnowledgeBases", "createKnowledgeBase"],
-    "engines.ts": ["getEnginePreflight", "updateLlamaIndexConfig"],
+    "engines.ts": ["getEnginePreflight", "updateGraphRagConfig"],
     "files.ts": ["listKnowledgeBaseFiles", "knowledgeBaseFilePath"],
     "folders.ts": ["listLinkedFolders", "syncLinkedFolder"],
-    "sources.ts": ["listGitHubSources", "syncWebSources"],
+    "sources.ts": ["listGitHubSources", "syncGitHubSources"],
   };
 
   for (const [filename, exports] of Object.entries(expected)) {
@@ -52,7 +53,6 @@ test("knowledge resources expose narrow public entry points", () => {
 test("engine forms have stable feature-owned module boundaries", () => {
   const formsRoot = path.join(root, "features/knowledge/components/engines");
   for (const name of [
-    "LlamaIndexForm",
     "GraphRagForm",
     "LightRagForm",
     "ImaForm",

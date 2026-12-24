@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { LEARNING_HUB } from "@/lib/learning-routes";
 /**
  * Model capability a feature depends on. As of the multi-user release, the only
@@ -21,7 +22,6 @@ export const ROUTE_CAPABILITIES: ReadonlyArray<{
   capability: Capability;
 }> = [
   { prefix: "/chat", capability: "llm" },
-  { prefix: "/partners", capability: "llm" },
   { prefix: "/co-writer", capability: "llm" },
   { prefix: LEARNING_HUB, capability: "llm" },
 ];
@@ -29,7 +29,7 @@ export const ROUTE_CAPABILITIES: ReadonlyArray<{
 /**
  * Returns the capability required for a pathname, or null if none is needed.
  * Matches on a path-segment boundary (exact, or prefix followed by "/") so a
- * sibling route like "/booket" can never be swallowed by the BOOKS_HOME prefix.
+ * sibling route like "/chatroom" can never be swallowed by the "/chat" prefix.
  */
 export function capabilityForPath(pathname: string): Capability | null {
   const match = ROUTE_CAPABILITIES.find(
@@ -39,9 +39,10 @@ export function capabilityForPath(pathname: string): Capability | null {
 }
 
 /**
- * Human-facing phrase for a capability, used in the "ask your admin" copy.
- * Kept as plain English keys so react-i18next can translate them later.
+ * The "ask your admin" copy for each capability, as one whole sentence (an
+ * i18n key). A phrase spliced into a shared sentence left that phrase
+ * untranslated in every language and mixed the two on screen.
  */
-export const CAPABILITY_LABEL: Record<Capability, string> = {
-  llm: "an LLM model",
+export const CAPABILITY_LOCKED_MESSAGE: Record<Capability, string> = {
+  llm: "No chat model is assigned to your account yet. Ask your administrator for access.",
 };

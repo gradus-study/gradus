@@ -1,5 +1,4 @@
-import ChatWorkspace from "@/features/chat/components/ChatWorkspace";
-
+// Modified by the Gradus project, 2026.
 export default function ChatPage() {
-  return <ChatWorkspace />;
+  return null;
 }

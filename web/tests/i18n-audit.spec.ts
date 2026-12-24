@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ function runAudit(
   source: string,
   en: Record<string, string>,
   zh = en,
-  partial: { fr?: Record<string, string>; uk?: Record<string, string> } = {},
+  partial: { ja?: Record<string, string> } = {},
 ) {
   const root = mkdtempSync(path.join(tmpdir(), "deeptutor-i18n-"));
   try {
@@ -28,10 +29,7 @@ function runAudit(
       })),
       en,
       zh,
-      fr: partial.fr ?? en,
-      de: en,
-      uk: partial.uk ?? en,
-      tr: en,
+      ...(partial.ja ? { ja: partial.ja } : {}),
     })) {
       mkdirSync(path.join(root, "locales", locale), { recursive: true });
       writeFileSync(path.join(root, "locales", locale, "app.json"), JSON.stringify(entries));
@@ -60,43 +58,27 @@ it("decodes escaped and multiline keys and ignores comments and string contents"
 it("accepts complete locale-specific plural forms and rejects incomplete ones", () => {
   const source = 't("Items", { count: 2 });';
   const en = { Items_one: "One item", Items_other: "{{count}} items" };
-  const partial = { fr: { Items: "Articles" }, uk: { Items: "Елементи" } };
+  const partial = { ja: { Items: "項目" } };
   expect(runAudit(source, en, { Items_other: "{{count}} 项" }, partial).status).toBe(0);
   expect(runAudit(source, { Items_one: "One item" }, { Items_other: "{{count}} 项" }, partial).status).toBe(1);
 });
 
-it("reports partial locale coverage and accepts documented English fallback", () => {
+it("requires Japanese entries for every used key", () => {
   const source = 't("One"); t("Two"); t("Three"); t("Four");';
   const en = { One: "One", Two: "Two", Three: "Three", Four: "Four" };
   const result = runAudit(source, en, en, {
-    fr: { One: "Un", Two: "Deux", Three: "Trois" },
-    uk: { One: "Один", Two: "Два", Three: "Три" },
-  });
-  expect(result.status, result.stderr + result.stdout).toBe(0);
-  expect(result.stdout).toContain("fr: 3/4 used keys (75.0%)");
-  expect(result.stdout).toContain("uk: 3/4 used keys (75.0%)");
-  expect(result.stdout).toContain("fall back to English");
-});
-
-it("fails when partial coverage falls below its floor", () => {
-  const source = 't("One"); t("Two"); t("Three"); t("Four");';
-  const en = { One: "One", Two: "Two", Three: "Three", Four: "Four" };
-  const result = runAudit(source, en, en, {
-    fr: { One: "Un", Two: "Deux" },
-    uk: { One: "Один", Two: "Два", Three: "Три" },
+    ja: { One: "一", Two: "二", Three: "三" },
   });
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain("fr: used-key coverage below 65.0%");
+  expect(result.stderr).toContain("ja: 1 t() literals lack a locale entry");
 });
 
-it("fails on translated placeholder drift in French and Ukrainian", () => {
+it("fails on translated placeholder drift in Japanese", () => {
   const source = 't("Hello {{name}}");';
   const en = { "Hello {{name}}": "Hello {{name}}" };
   const result = runAudit(source, en, en, {
-    fr: { "Hello {{name}}": "Bonjour {{person}}" },
-    uk: { "Hello {{name}}": "Вітаю, {{person}}" },
+    ja: { "Hello {{name}}": "こんにちは {{person}}" },
   });
   expect(result.status).toBe(1);
-  expect(result.stderr).toContain("fr: 1 interpolation placeholder mismatches");
-  expect(result.stderr).toContain("uk: 1 interpolation placeholder mismatches");
+  expect(result.stderr).toContain("ja: 1 interpolation placeholder mismatches");
 });

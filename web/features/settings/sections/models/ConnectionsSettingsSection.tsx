@@ -1,21 +1,8 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { useTranslation } from "react-i18next";
-
-import { ProvidersWorkspace } from "@/components/settings/ProvidersWorkspace";
-import { SettingsPageHeader } from "@/components/settings/shared";
+import { AdminProvidersWorkspace } from "@/components/settings/admin/AdminProvidersWorkspace";
 
 export default function ConnectionsSettingsPage() {
-  const { t } = useTranslation();
-  return (
-    <div>
-      <SettingsPageHeader
-        title={t("Providers")}
-        description={t(
-          "Manage provider names, URLs, and credentials. Configure models on their own pages.",
-        )}
-      />
-      <ProvidersWorkspace />
-    </div>
-  );
+  return <AdminProvidersWorkspace />;
 }

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import {
   useCallback,
@@ -36,6 +37,7 @@ import type {
 } from "./model";
 import {
   getCallProvider,
+  currentTeachingStage,
   getLatestToolProgress,
   getToolProvider,
   getTraceCallKind,
@@ -267,18 +269,6 @@ function describeToolCall(
         chip: clip(str(a.title), 40) || null,
         mono: false,
       };
-    case "read_memory":
-      return {
-        verb: t("Recalling memory"),
-        chip: null,
-        mono: false,
-      };
-    case "write_memory":
-      return {
-        verb: t("Saving memory"),
-        chip: null,
-        mono: false,
-      };
     case "reason":
       return {
         verb: t("Reasoning"),
@@ -297,25 +287,11 @@ function describeToolCall(
         chip: null,
         mono: false,
       };
-    case "invoke_other":
-      return {
-        verb: t("Proposing a Partner follow-up"),
-        chip: str(a.target_partner_id)
-          ? `@${str(a.target_partner_id).replace(/^@/, "")}`
-          : null,
-        mono: false,
-      };
     case "github":
       return {
         verb: t("Querying GitHub"),
         chip: str(a.target) || null,
         mono: true,
-      };
-    case "geogebra_analysis":
-      return {
-        verb: t("Analyzing figure"),
-        chip: null,
-        mono: false,
       };
     case "visualize":
       return {
@@ -323,8 +299,6 @@ function describeToolCall(
         chip: null,
         mono: false,
       };
-    case "math_animator":
-      return { verb: t("Animating"), chip: null, mono: false };
     default:
       return {
         verb: titleCase(toolName),
@@ -557,11 +531,7 @@ function renderNiceToolArgs(
 const PROVIDER_LABELS: Record<string, string> = {
   lightrag: "LightRAG",
   raganything: "RAGAnything",
-  pageindex: "PageIndex",
-  llamaindex: "LlamaIndex",
   graphrag: "GraphRAG",
-  duckduckgo: "DuckDuckGo",
-  ddg: "DuckDuckGo",
   openai: "OpenAI",
   aliyun_iqs: "Aliyun IQS",
   iqs: "IQS",
@@ -726,7 +696,7 @@ function TraceSection({
   if (!children) return null;
   return (
     <div className="space-y-0.5">
-      <div className="not-italic text-[10px] font-semibold tracking-[0.04em] text-[var(--muted-foreground)]/70">
+      <div className="not-italic text-[10px] font-semibold tracking-[0.04em] text-[var(--muted-foreground)]">
         {title}
       </div>
       {children}
@@ -762,12 +732,6 @@ function TraceRowBody({
   const toolEvents = callEvents.filter(
     (event) => event.type === "tool_call" || event.type === "tool_result",
   );
-  const summaryProgressEvents = progressEvents.filter(
-    (event) => String(getTraceMeta(event).trace_layer || "summary") !== "raw",
-  );
-  const rawProgressEvents = progressEvents.filter(
-    (event) => String(getTraceMeta(event).trace_layer || "") === "raw",
-  );
   const errorEvents = callEvents.filter(
     (event) => event.type === "error" && event.content.trim().length > 0,
   );
@@ -790,7 +754,7 @@ function TraceRowBody({
   // A connected subagent's native run streams in as ``subagent_event`` progress
   // lines, but those are shown in the side viewer's per-agent tab — keep the
   // inline trace compact (the question + the agent's final reply).
-  const plainSummaryEvents = summaryProgressEvents.filter(
+  const plainSummaryEvents = progressEvents.filter(
     (event) => getTraceMeta(event).trace_kind !== "subagent_event",
   );
   const inlineSources = callEvents.flatMap(
@@ -838,25 +802,6 @@ function TraceRowBody({
               ))}
             </div>
           )}
-
-          {(role === "retrieve" || kind === "math_render_output") &&
-            rawProgressEvents.length > 0 && (
-              <div className="space-y-0.5">
-                <div className="not-italic text-[11px] font-medium uppercase tracking-[0.08em] text-[var(--muted-foreground)]">
-                  {t("Raw logs")}
-                </div>
-                <div className="max-h-[200px] overflow-y-auto rounded-md border border-[var(--border)] bg-[#292524] px-3 py-2 font-mono text-[10px] leading-[1.55] text-[#D6D3D1] shadow-inner">
-                  {rawProgressEvents.map((event, idx) => (
-                    <div
-                      key={`${callId}-raw-${idx}`}
-                      className="whitespace-pre-wrap break-words"
-                    >
-                      {event.content}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
 
           {toolEvents.length > 0 && (
             <div className="space-y-1">
@@ -925,12 +870,6 @@ function hasExpandableContent(
   const toolEvents = callEvents.filter(
     (event) => event.type === "tool_call" || event.type === "tool_result",
   );
-  const summaryProgressEvents = progressEvents.filter(
-    (event) => String(getTraceMeta(event).trace_layer || "summary") !== "raw",
-  );
-  const rawProgressEvents = progressEvents.filter(
-    (event) => String(getTraceMeta(event).trace_layer || "") === "raw",
-  );
   const errorEvents = callEvents.filter(
     (event) => event.type === "error" && event.content.trim().length > 0,
   );
@@ -949,8 +888,7 @@ function hasExpandableContent(
 
   return (
     toolEvents.length > 0 ||
-    summaryProgressEvents.length > 0 ||
-    rawProgressEvents.length > 0 ||
+    progressEvents.length > 0 ||
     errorEvents.length > 0 ||
     Boolean(genericBodyText) ||
     inlineSources.length > 0 ||
@@ -1054,8 +992,7 @@ function TraceRowItem({
     isToolRow && toolName
       ? describeToolCall(toolName, toolArgs, t, provider)
       : null;
-  // What the provider last said about its own progress. Only MCP servers and
-  // CLI apps publish these, and only while the call is open.
+  // Show the provider's latest progress only while the call is open.
   const liveStatus = active ? getLatestToolProgress(callEvents) : "";
 
   let headline: string;
@@ -1082,9 +1019,7 @@ function TraceRowItem({
         callEvents.map((e) => getTraceMeta(e).subagent_name).find(Boolean) ||
           "",
       );
-      const kind = callEvents.map((event) => getTraceMeta(event).subagent_kind).find(Boolean);
-      const action = kind === "partner_group" ? t("Organize partner discussion")
-        : kind === "partner" ? t("Ask partner") : t("Ask subagent");
+      const action = t("Ask subagent");
       headline = agentName ? `${action} ${agentName}` : action;
     }
   } else if (isRetrieve) {
@@ -1472,6 +1407,24 @@ function getExploreContextStatusLabel(
   return null;
 }
 
+function getTeachingStageStatusLabel(
+  events: StreamEvent[],
+  t: (key: string, opts?: Record<string, unknown>) => string,
+  isStreaming: boolean,
+) {
+  if (!isStreaming) return null;
+  const stage = currentTeachingStage(events);
+  const labels = {
+    progress_review: "trace.stage.recalling",
+    planning: "trace.stage.planning",
+    retrieval: "trace.stage.searching",
+    writing: "trace.stage.writing",
+    review: "trace.stage.checking",
+    output: "trace.stage.finishing",
+  } as const;
+  return stage ? t(labels[stage]) : null;
+}
+
 function getReasoningProgressStatusLabel(
   events: StreamEvent[],
   t: (key: string, opts?: Record<string, unknown>) => string,
@@ -1562,7 +1515,7 @@ export function StreamingStatus({
     Boolean(isStreaming),
   );
 
-  const name = agentName?.trim() || "DeepTutor";
+  const name = agentName?.trim() || "Gradus";
   let modeLabel = t("{{name}} Reasoning…", { name });
   if (mode === "tool_using") modeLabel = t("Tool Calling…");
   else if (mode === "planning") modeLabel = t("{{name}} Planning…", { name });
@@ -1576,12 +1529,13 @@ export function StreamingStatus({
   else if (mode === "quizzing") modeLabel = t("{{name}} Quizzing…", { name });
   else if (mode === "reflecting")
     modeLabel = t("{{name}} Reflecting…", { name });
-  else if (mode === "responded") modeLabel = t("DeepTutor responded.");
+  else if (mode === "responded") modeLabel = t("Gradus responded.");
 
   const label =
     getExploreContextStatusLabel(events, t, Boolean(isStreaming)) ??
     getDeepResearchStatusLabel(events, t, Boolean(isStreaming)) ??
     getReasoningProgressStatusLabel(events, t, Boolean(isStreaming)) ??
+    getTeachingStageStatusLabel(events, t, Boolean(isStreaming)) ??
     modeLabel;
 
   // Single turn-level clock. Ticks every second while the turn is in

@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { memo } from "react";
 import { useTranslation } from "react-i18next";
@@ -61,7 +62,7 @@ function NumberSlider({
 }) {
   return (
     <div className="flex items-center gap-2">
-      <span className="shrink-0 text-[10px] text-[var(--muted-foreground)]/60">
+      <span className="shrink-0 text-[10px] text-[var(--muted-foreground)]">
         {label}
       </span>
       <input

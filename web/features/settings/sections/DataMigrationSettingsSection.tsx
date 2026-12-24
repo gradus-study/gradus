@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -34,15 +35,13 @@ type Operation = {
   recovery_path?: string
 }
 const endpoint = '/api/settings/workspace/data'
-const labels: Record<string, [string, string]> = {
+// Exported so the feature-label tests can pin the displayed names without
+// driving the whole migration screen.
+export const labels: Record<string, [string, string]> = {
   chat: ['Conversations', '对话'],
-  book: ['Books', '书籍'],
-  learning: ['Mastery Path', '掌握路径'],
-  reading: ['Immersive Reading', '沉浸式阅读'],
-  timed_media: ['Immersive Watching', '沉浸式观看'],
+  learning: ['Course', '课程'],
   notebook: ['Notebooks', '笔记本'],
-  'co-writer': ['Writing', '协作写作'],
-  learning_journal: ['Learning journal', '学习日志'],
+  'co-writer': ['Notebook', '笔记本'],
   files: ['File library', '文件库'],
   knowledge_bases: ['Knowledge bases', '知识库'],
   parse_cache: ['Document cache', '文档解析缓存'],

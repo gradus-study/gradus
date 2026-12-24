@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 export type {
   ResearchStageCard,
   ResearchStageId,
@@ -6,7 +7,9 @@ export type {
   TraceItem,
   TraceMetadata,
 } from "./model";
+export type { TeachingStage } from "./selectors";
 export {
+  currentTeachingStage,
   detectStreamingMode,
   getLatestToolProgress,
   getToolProvider,

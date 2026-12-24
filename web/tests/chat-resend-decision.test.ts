@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -37,7 +38,7 @@ test("an earlier completed turn does not discard an unsaved failed attempt", () 
   );
 });
 
-test("PocketBase string ids are already persisted, so old rows are not mistaken for this turn", () => {
+test("String ids are already persisted, so old rows are not mistaken for this turn", () => {
   const lastUser = { id: -3, parentMessageId: "assistant_old", requestSnapshot: { content: "retry me" } };
   assert.deepEqual(
     decideFailedTurnReplay(

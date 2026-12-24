@@ -1,6 +1,7 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
-import { masterySessionRoute, masterySessionsRoute } from "@/lib/learning-routes";
+import { chatSessionRoute, learningChatRoute } from "@/lib/learning-routes";
 
 import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
@@ -31,8 +32,8 @@ export function SessionCamp({
   const openStudy = (sessionId?: string) =>
     router.push(
       sessionId
-        ? masterySessionRoute(pathId, sessionId)
-        : masterySessionsRoute(pathId),
+        ? chatSessionRoute(sessionId)
+        : learningChatRoute({ pathId }),
     );
 
   return (
@@ -125,7 +126,7 @@ export function SessionCamp({
                         : `${session.message_count} ${t("messages")} · ${formatRelative(session.updated_at, zh)}`}
                     </span>
                     {session.last_message && (
-                      <span className="mt-1 block truncate text-[11px] text-[var(--muted-foreground)]/75">
+                      <span className="mt-1 block truncate text-[11px] text-[var(--muted-foreground)]">
                         {session.last_message}
                       </span>
                     )}

@@ -1,9 +1,10 @@
+// Modified by the Gradus project, 2026.
 /**
  * Where a single piece of work stands.
  *
  * Lives in `shared/` rather than beside the activity components because the
- * pure logic that *computes* these states (`lib/book-activity.ts`, and
- * whatever follows it) must not import from `components/` — so the four
+ * pure logic that computes these states must not import from
+ * `components/` — so the four
  * states are the contract between the two layers, and there is exactly one
  * copy of it.
  */

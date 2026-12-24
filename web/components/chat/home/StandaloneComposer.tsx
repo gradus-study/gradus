@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 /**
  * StandaloneComposer — the main chat composer, wired up for a surface that
@@ -26,7 +27,10 @@ import { MessageSquare } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useCapabilityLabel } from "@/features/ui-layout/tokens";
 
-import ChatComposer from "@/components/chat/home/ChatComposer";
+import ChatComposer, { type PrefillInput } from "@/components/chat/home/ChatComposer";
+import type { ComposeTabState } from "@/components/chat/home/ComposeTabContext";
+import type { GradusComposerOptions } from "@/features/ui-layout/tm/composer/ComposerControls";
+import { useUiLayout } from "@/hooks/useUiLayout";
 import type { ContextBudget } from "@/components/chat/home/ContextBudgetChip";
 import type { ResourceSelection } from "@/features/chat/ChatStateAdapter";
 import type { CapabilityDef } from "@/features/capabilities/presentation";
@@ -35,40 +39,23 @@ import type { SelectedHistorySession } from "@/components/chat/HistorySessionPic
 import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
 import { useAttachmentLimits } from "@/lib/attachment-limits";
 import {
-  selectedBooksToPayload,
-  type BookReferencePayload,
-  type SelectedBookReference,
-} from "@/lib/book-references";
-import {
-  extractBase64FromDataUrl,
-  readFileAsDataUrl,
-} from "@/lib/file-attachments";
-import {
-  fileToPendingAttachment,
-  selectAttachmentFiles,
-  toOutgoingAttachment,
+  ATTACHMENT_ERROR_MS,
+  discardPending,
+  fromMessageAttachment,
+  hasAttachableFile,
+  keptForNextMessage,
   type PendingAttachment,
+  toOutgoingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
-import { isQuoteAttachment } from "@/lib/quote-attachments";
+import type { MessageAttachment } from "@/features/chat/model/attachments";
+import { useAttachmentIntake } from "@/features/chat/controllers/useAttachmentIntake";
 import {
   listKnowledgeBases,
   type KnowledgeBaseSummary,
 } from "@/features/knowledge/api/catalog";
 import { listLLMOptions, type LLMOption } from "@/lib/llm-options";
-import type { SelectedRecord } from "@/lib/notebook-selection-types";
-import type { SpaceMemoryFile } from "@/lib/space-items";
 import { getSubagentSettings } from "@/lib/subagents-api";
 import type { LLMSelection } from "@/features/chat/model/protocol";
-import {
-  DEFAULT_QUIZ_CONFIG,
-  buildQuizWSConfig,
-  type DeepQuestionFormConfig,
-} from "@/lib/quiz-types";
-import {
-  DEFAULT_VISUALIZE_CONFIG,
-  buildVisualizeWSConfig,
-  type VisualizeFormConfig,
-} from "@/lib/visualize-types";
 import {
   buildResearchWSConfig,
   createEmptyResearchConfig,
@@ -77,10 +64,6 @@ import {
 } from "@/lib/research-types";
 import { workspaceActionNeedsConfiguration } from "@/lib/workspace-mode";
 
-const NotebookRecordPicker = dynamic(
-  () => import("@/components/notebook/NotebookRecordPicker"),
-  { ssr: false },
-);
 const HistorySessionPicker = dynamic(
   () => import("@/components/chat/HistorySessionPicker"),
   { ssr: false },
@@ -89,26 +72,20 @@ const QuestionBankPicker = dynamic(
   () => import("@/components/chat/QuestionBankPicker"),
   { ssr: false },
 );
+// Gradus layout: the ＋ menu's reference panels (see ChatWorkspace).
+const HistoryReferencePanel = dynamic(
+  () => import("@/features/ui-layout/tm/reference/ReferencePanels").then((module) => module.HistoryReferencePanel),
+  { ssr: false },
+);
+const QuestionBankReferencePanel = dynamic(
+  () => import("@/features/ui-layout/tm/reference/ReferencePanels").then((module) => module.QuestionBankReferencePanel),
+  { ssr: false },
+);
 const PersonaPicker = dynamic(() => import("@/components/chat/PersonaPicker"), {
   ssr: false,
 });
-const MemoryPicker = dynamic(() => import("@/components/chat/MemoryPicker"), {
-  ssr: false,
-});
-const BookReferencePicker = dynamic(
-  () => import("@/components/chat/BookReferencePicker"),
-  { ssr: false },
-);
 const CapabilityConfigCard = dynamic(
   () => import("@/components/chat/home/CapabilityConfigCard"),
-  { ssr: false },
-);
-const QuizConfigPanel = dynamic(
-  () => import("@/components/quiz/QuizConfigPanel"),
-  { ssr: false },
-);
-const VisualizeConfigPanel = dynamic(
-  () => import("@/components/visualize/VisualizeConfigPanel"),
   { ssr: false },
 );
 const ResearchConfigPanel = dynamic(
@@ -116,23 +93,15 @@ const ResearchConfigPanel = dynamic(
   { ssr: false },
 );
 
-/** Everything the user attached to this send, already in wire shape. */
+/** Everything the user attached to this send; files are uploaded by then. */
 export interface StandaloneComposerSubmission {
   content: string;
-  /** Configuration for Quiz, Visualize, or Research. */
+  /** Configuration for Quiz or Research. */
   config?: Record<string, unknown>;
-  attachments: Array<{
-    type: string;
-    filename?: string;
-    base64?: string;
-    mime_type?: string;
-  }>;
+  attachments: MessageAttachment[];
   knowledgeBases: string[];
-  notebookReferences: Array<{ notebook_id: string; record_ids: string[] }>;
   historyReferences: string[];
-  bookReferences: BookReferencePayload[];
   questionNotebookReferences: number[];
-  memoryReferences: SpaceMemoryFile[];
   persona: string | null;
   llmSelection: LLMSelection | null;
   /**
@@ -163,8 +132,6 @@ interface StandaloneComposerProps {
   /** The live turn is paused on an ask_user card and needs an answer. */
   awaitingUserReply?: boolean;
   inputPlaceholder?: string;
-  /** A line Tab accepts while the composer is empty. See ComposerInput. */
-  inputPlaceholderCompletion?: string;
   /** Context shown inside the box above the text. See ChatComposer. */
   inputHeader?: React.ReactNode;
   /**
@@ -209,7 +176,10 @@ interface StandaloneComposerProps {
   /** Hide the My Agents reference entry. */
   agentsAvailable?: boolean;
   /** Receives a function that drops text into the textarea (ask_user chips). */
-  prefillInputRef?: React.MutableRefObject<((text: string) => void) | null>;
+  prefillInputRef?: React.MutableRefObject<PrefillInput | null>;
+  /** A message that could not be sent, to be put back; accepted once it is. */
+  returnedMessage?: { content: string; attachments: MessageAttachment[] } | null;
+  onReturnedMessageAccepted?: () => void;
   /** Attachments handed in from outside (a quoted selection), added once per
    *  ``id`` — the composer then owns them like any it picked itself. */
   seedAttachments?: { id: number; attachments: PendingAttachment[] } | null;
@@ -224,10 +194,18 @@ interface StandaloneComposerProps {
   /** A surface's own control at the far end of the tray (who answers). */
   trayEnd?: React.ReactNode;
   /**
-   * Offer the partner controls (ask a partner, convene a group, consult an
-   * agent). Off where who answers is already the surface's own choice.
+   * Offer connected-agent consultation. Off where who answers is already the surface's own choice.
    */
-  partnerControls?: boolean;
+  agentControls?: boolean;
+  /** The Gradus composer's mode and switches; see ``ChatComposer``. */
+  gradus?: GradusComposerOptions;
+  /** The panel's Compose tab, for a composer that lives inside the panel. */
+  composeTab?: ComposeTabState;
+  composeOwner?: string;
+  composeTabHost?: HTMLElement | null;
+  onOpenComposeTab?: () => void;
+  onCloseComposeTab?: () => void;
+  onCloseComposePanel?: () => void;
 }
 
 function StandaloneComposerImpl({
@@ -237,7 +215,6 @@ function StandaloneComposerImpl({
   hasMessages,
   awaitingUserReply = false,
   inputPlaceholder,
-  inputPlaceholderCompletion,
   inputHeader,
   capabilities,
   activeCapValue,
@@ -253,17 +230,28 @@ function StandaloneComposerImpl({
   resourceSelection,
   onResourceSelectionChange,
   agentsAvailable = false,
-  prefillInputRef,
+  prefillInputRef: outerPrefillInputRef,
+  returnedMessage = null,
+  onReturnedMessageAccepted,
   seedAttachments = null,
   contextBudget = null,
   docked = false,
   trayEnd,
-  partnerControls = true,
+  agentControls = true,
+  gradus,
+  composeTab,
+  composeOwner,
+  composeTabHost = null,
+  onOpenComposeTab,
+  onCloseComposeTab,
+  onCloseComposePanel,
 }: StandaloneComposerProps) {
   const { t } = useTranslation();
+  const isLearningMode = gradus?.mode === "learning";
 
   // ── Composer DOM refs ─────────────────────────────────────────
   const composerRef = useRef<HTMLDivElement>(null);
+  const gradusPanels = useUiLayout() === "tm" && Boolean(gradus);
   const capMenuRef = useRef<HTMLDivElement>(null);
   const capBtnRef = useRef<HTMLButtonElement>(null);
   const spaceMenuRef = useRef<HTMLDivElement>(null);
@@ -290,13 +278,6 @@ function StandaloneComposerImpl({
   const [capMenuOpen, setCapMenuOpen] = useState(false);
   const resourceReuse = useResourceReusePolicy("standalone");
   const [spaceMenuOpen, setSpaceMenuOpen] = useState(false);
-  const [quizConfig, setQuizConfig] = useState<DeepQuestionFormConfig>({
-    ...DEFAULT_QUIZ_CONFIG,
-  });
-  const [quizPdf, setQuizPdf] = useState<File | null>(null);
-  const [visualizeConfig, setVisualizeConfig] = useState<VisualizeFormConfig>({
-    ...DEFAULT_VISUALIZE_CONFIG,
-  });
   const [researchConfig, setResearchConfig] = useState<DeepResearchFormConfig>(
     createEmptyResearchConfig(),
   );
@@ -305,12 +286,7 @@ function StandaloneComposerImpl({
 
   const [ownKnowledgeBases, setOwnKnowledgeBases] = useState<string[]>([]);
   const selectedKnowledgeBases = controlledKnowledgeBases ?? ownKnowledgeBases;
-  const [selectedBookReferences, setSelectedBookReferences] = useState<
-    SelectedBookReference[]
-  >([]);
-  const [selectedNotebookRecords, setSelectedNotebookRecords] = useState<
-    SelectedRecord[]
-  >([]);
+  const effectiveKnowledgeBases = isLearningMode ? [] : selectedKnowledgeBases;
   const [selectedHistorySessions, setSelectedHistorySessions] = useState<
     SelectedHistorySession[]
   >([]);
@@ -318,17 +294,11 @@ function StandaloneComposerImpl({
     SelectedQuestionEntry[]
   >([]);
   const [selectedPersona, setSelectedPersona] = useState<string | null>(null);
-  const [selectedMemoryFiles, setSelectedMemoryFiles] = useState<
-    SpaceMemoryFile[]
-  >([]);
 
   // ── Picker dialog visibility ──────────────────────────────────
-  const [showNotebookPicker, setShowNotebookPicker] = useState(false);
-  const [showBookPicker, setShowBookPicker] = useState(false);
   const [showHistoryPicker, setShowHistoryPicker] = useState(false);
   const [showQuestionBankPicker, setShowQuestionBankPicker] = useState(false);
   const [showPersonaPicker, setShowPersonaPicker] = useState(false);
-  const [showMemoryPicker, setShowMemoryPicker] = useState(false);
   // Chrome for the toolbar's persona chip. Local even when the value itself is
   // the caller's: whether a dropdown is open is nobody else's business.
   const [personaSelectorOpen, setPersonaSelectorOpen] = useState(false);
@@ -381,6 +351,7 @@ function StandaloneComposerImpl({
     () => knowledgeBases.filter((kb) => kb.metadata?.type !== "subagent"),
     [knowledgeBases],
   );
+  const effectiveKbOptions = isLearningMode ? [] : kbOptions;
   const agentOptions = useMemo(
     () =>
       knowledgeBases
@@ -479,48 +450,39 @@ function StandaloneComposerImpl({
     attachmentErrorTimer.current = setTimeout(() => {
       setAttachmentError(null);
       attachmentErrorTimer.current = null;
-    }, 4000);
+    }, ATTACHMENT_ERROR_MS);
   }, []);
 
-  const fileToAttachment = fileToPendingAttachment;
-
-  const filterAndReportFiles = useCallback(
-    (files: File[]): File[] => {
-      const { accepted, rejected } = selectAttachmentFiles(
-        files,
-        attachments.reduce((total, item) => total + (item.size ?? 0), 0),
-        attachmentLimits,
-      );
-      if (rejected.length) {
-        const first = rejected[0];
-        let msg: string;
-        if (first.reason === "too_large") {
-          msg = t("File too large: {{name}}", { name: first.name });
-        } else if (first.reason === "quota") {
-          msg = t("Too many files, skipped some");
-        } else {
-          msg = t("Unsupported file type: {{name}}", { name: first.name });
-        }
-        showAttachmentError(msg);
-      }
-      return accepted;
-    },
-    [attachments, attachmentLimits, showAttachmentError, t],
-  );
-
-  const handleAddFiles = useCallback(
-    async (files: File[]) => {
-      const accepted = filterAndReportFiles(files);
-      if (!accepted.length) return;
-      const next = await Promise.all(accepted.map(fileToAttachment));
-      setAttachments((prev) => [...prev, ...next]);
-    },
-    [fileToAttachment, filterAndReportFiles],
-  );
+  const {
+    preparing: preparingAttachments,
+    addFiles: handleAddFiles,
+    restore: handleRestoreAttachments,
+  } = useAttachmentIntake({
+    attachments,
+    setAttachments,
+    limits: attachmentLimits,
+    showError: showAttachmentError,
+    t,
+  });
 
   const removeAttachment = useCallback((index: number) => {
-    setAttachments((prev) => prev.filter((_, i) => i !== index));
-  }, []);
+    const removed = attachments[index];
+    if (!removed) return;
+    discardPending(removed);
+    setAttachments((prev) => prev.filter((item) => item !== removed));
+  }, [attachments]);
+
+  const ownPrefillInputRef = useRef<PrefillInput | null>(null);
+  const prefillInputRef = outerPrefillInputRef ?? ownPrefillInputRef;
+  useEffect(() => {
+    if (!returnedMessage || !prefillInputRef.current) return;
+    onReturnedMessageAccepted?.();
+    prefillInputRef.current(returnedMessage.content, { keep: true });
+    const back = returnedMessage.attachments
+      .map(fromMessageAttachment)
+      .filter((item) => item !== null);
+    setAttachments((prev) => [...back, ...prev]);
+  }, [onReturnedMessageAccepted, prefillInputRef, returnedMessage]);
 
   const handlePaste = useCallback(
     async (event: React.ClipboardEvent) => {
@@ -529,13 +491,10 @@ function StandaloneComposerImpl({
         .filter((item) => item.kind === "file")
         .map((item) => item.getAsFile())
         .filter((f): f is File => f !== null);
-      const accepted = filterAndReportFiles(files);
-      if (!accepted.length) return;
-      event.preventDefault();
-      const next = await Promise.all(accepted.map(fileToAttachment));
-      setAttachments((prev) => [...prev, ...next]);
+      if (hasAttachableFile(files)) event.preventDefault();
+      await handleAddFiles(files);
     },
-    [fileToAttachment, filterAndReportFiles],
+    [handleAddFiles],
   );
 
   // ── Drag-and-drop on the composer surface ─────────────────────
@@ -570,31 +529,15 @@ function StandaloneComposerImpl({
   );
 
   // ── Picker handlers ───────────────────────────────────────────
-  // PageIndex-OSS bases are mutually exclusive — the engine answers from one
-  // index at a time, so picking a second silently dropped the first.
   const handleToggleKB = useCallback(
     (name: string) => {
-      const providerOf = (kbName: string) => {
-        const kb = knowledgeBases.find((item) => knowledgeBaseRef(item) === kbName);
-        return (
-          (kb?.metadata?.rag_provider as string | undefined) ||
-          (kb?.statistics?.rag_provider as string | undefined) ||
-          ""
-        );
-      };
       if (selectedKnowledgeBases.includes(name)) {
         applyKnowledgeBases(selectedKnowledgeBases.filter((kb) => kb !== name));
         return;
       }
-      const kept =
-        providerOf(name) === "pageindex-oss"
-          ? selectedKnowledgeBases.filter(
-              (kb) => providerOf(kb) !== "pageindex-oss",
-            )
-          : selectedKnowledgeBases;
-      applyKnowledgeBases([...kept, name]);
+      applyKnowledgeBases([...selectedKnowledgeBases, name]);
     },
-    [applyKnowledgeBases, knowledgeBases, selectedKnowledgeBases],
+    [applyKnowledgeBases, selectedKnowledgeBases],
   );
 
   // The selected agent lives *in* `selectedKnowledgeBases` — one list reaches
@@ -618,21 +561,11 @@ function StandaloneComposerImpl({
     },
     [agentNameSet, applyKnowledgeBases, selectedKnowledgeBases],
   );
-  const handleSelectPartnerGroup = useCallback((id: string | null) => {
-    setSelectedPartnerGroup(id);
-    if (id) { setSelectedPartner(null); handleSelectAgent(null); }
-  }, [handleSelectAgent]);
-  const handleSelectPartner = useCallback((id: string | null) => {
-    setSelectedPartner(id);
-    if (id) { setSelectedPartnerGroup(null); handleSelectAgent(null); }
-  }, [handleSelectAgent]);
 
   // Seeded from the configured default; the chip's stepper overrides it for
   // the next turn. Null until the setting loads, which is also what "no agent
   // selected" looks like — neither case has a budget to send.
   const [subagentBudget, setSubagentBudget] = useState<number | null>(null);
-  const [selectedPartner, setSelectedPartner] = useState<string | null>(null);
-  const [selectedPartnerGroup, setSelectedPartnerGroup] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -647,24 +580,9 @@ function StandaloneComposerImpl({
   }, []);
 
   const handleClearPersona = useCallback(() => setSelectedPersona(null), []);
-  const handleToggleMemoryFile = useCallback((file: SpaceMemoryFile) => {
-    setSelectedMemoryFiles((prev) =>
-      prev.includes(file) ? prev.filter((f) => f !== file) : [...prev, file],
-    );
-  }, []);
   const handleRemoveHistory = useCallback((sessionId: string) => {
     setSelectedHistorySessions((prev) =>
       prev.filter((s) => s.sessionId !== sessionId),
-    );
-  }, []);
-  const handleRemoveBookReference = useCallback((bookId: string) => {
-    setSelectedBookReferences((prev) =>
-      prev.filter((b) => b.bookId !== bookId),
-    );
-  }, []);
-  const handleRemoveNotebook = useCallback((notebookId: string) => {
-    setSelectedNotebookRecords((prev) =>
-      prev.filter((r) => r.notebookId !== notebookId),
     );
   }, []);
   const handleRemoveQuestion = useCallback((entryId: number) => {
@@ -672,33 +590,7 @@ function StandaloneComposerImpl({
   }, []);
 
   // ── References payloads ───────────────────────────────────────
-  const notebookReferencesPayload = useMemo(() => {
-    const grouped = new Map<string, string[]>();
-    selectedNotebookRecords.forEach((record) => {
-      const current = grouped.get(record.notebookId) || [];
-      current.push(record.id);
-      grouped.set(record.notebookId, current);
-    });
-    return Array.from(grouped.entries()).map(([notebook_id, record_ids]) => ({
-      notebook_id,
-      record_ids,
-    }));
-  }, [selectedNotebookRecords]);
 
-  const notebookReferenceGroups = useMemo(
-    () =>
-      notebookReferencesPayload.map((ref) => {
-        const sample = selectedNotebookRecords.find(
-          (r) => r.notebookId === ref.notebook_id,
-        );
-        return {
-          notebookId: ref.notebook_id,
-          notebookName: sample?.notebookName ?? ref.notebook_id,
-          count: ref.record_ids.length,
-        };
-      }),
-    [notebookReferencesPayload, selectedNotebookRecords],
-  );
 
   const capabilityLabel = useCapabilityLabel();
   const resolvedCapabilities = useMemo(() => {
@@ -713,8 +605,6 @@ function StandaloneComposerImpl({
     resolvedCapabilities.find(
       (capability) => capability.value === activeCapValue,
     ) ?? resolvedCapabilities[0];
-  const isQuizMode = activeCap.value === "deep_question";
-  const isVisualizeMode = activeCap.value === "visualize";
   const isResearchMode = activeCap.value === "deep_research";
   const capabilityNeedsConfig = workspaceActionNeedsConfiguration(
     activeCap.value,
@@ -723,11 +613,6 @@ function StandaloneComposerImpl({
     () => validateResearchConfig(researchConfig),
     [researchConfig],
   );
-  const quizValidationErrors =
-    quizConfig.mode === "mimic" && !quizPdf
-      ? [t("Upload a PDF to mimic its question style.")]
-      : [];
-
   const selectCapability = useCallback(
     (value: string) => {
       setCapabilityConfigConfirmed(false);
@@ -742,71 +627,43 @@ function StandaloneComposerImpl({
       if (isStreaming && !awaitingUserReply) return;
       const hasReferences =
         attachments.length > 0 ||
-        selectedBookReferences.length > 0 ||
-        selectedNotebookRecords.length > 0 ||
         selectedHistorySessions.length > 0 ||
         selectedQuestionEntries.length > 0 ||
-        !!selectedPersona ||
-        selectedMemoryFiles.length > 0;
+        !!selectedPersona;
       if (!content.trim() && !hasReferences) return;
 
       let config: Record<string, unknown> | undefined;
-      let outgoingAttachments = attachments.map(toOutgoingAttachment);
-      if (isQuizMode) {
-        config = buildQuizWSConfig(quizConfig);
-        if (quizConfig.mode === "mimic" && quizPdf) {
-          const raw = await readFileAsDataUrl(quizPdf);
-          outgoingAttachments = [
-            ...outgoingAttachments,
-            {
-              type: "pdf",
-              filename: quizPdf.name,
-              base64: extractBase64FromDataUrl(raw),
-              mime_type: "application/pdf",
-            },
-          ];
-        }
-      } else if (isVisualizeMode) {
-        config = buildVisualizeWSConfig(visualizeConfig);
-      } else if (isResearchMode) {
+      const outgoingAttachments = attachments.map(toOutgoingAttachment);
+      if (isResearchMode) {
         if (!researchValidation.valid) return;
         config = buildResearchWSConfig(researchConfig);
       }
 
-      if (selectedPartner) config = { ...(config ?? {}), consult_partner_id: selectedPartner };
-      if (selectedPartnerGroup) config = { ...(config ?? {}), partner_discussion_group_id: selectedPartnerGroup };
       config = { ...(config ?? {}), _resource_reuse: resourceReuse.policy,
-        _persistent_knowledge_bases: retainedKnowledgeBases(selectedKnowledgeBases, agentNameSet, resourceReuse.policy) };
+        _persistent_knowledge_bases: retainedKnowledgeBases(effectiveKnowledgeBases, agentNameSet, resourceReuse.policy) };
       onSubmit({
         content,
         config,
         attachments: outgoingAttachments,
-        knowledgeBases: selectedKnowledgeBases,
-        notebookReferences: notebookReferencesPayload,
+        knowledgeBases: effectiveKnowledgeBases,
         historyReferences: selectedHistorySessions.map((s) => s.sessionId),
-        bookReferences: selectedBooksToPayload(selectedBookReferences),
         questionNotebookReferences: selectedQuestionEntries.map((e) => e.id),
-        memoryReferences: [...selectedMemoryFiles],
         persona: selectedPersona,
         llmSelection,
         subagentBudget: selectedAgent ? subagentBudget : null,
       });
+      // An answer to the tutor's question is words only; the rest is for the next message.
+      if (awaitingUserReply) return;
 
       // One-shot references are consumed by the send; the knowledge-base
       // scope is sticky and deliberately survives it.
-      if (!resourceReuse.policy.partner) setSelectedPartner(null);
-      if (!resourceReuse.policy.partner_group) setSelectedPartnerGroup(null);
-      // A quote belongs to the message it was sent with, whatever the policy.
       setAttachments((prev) =>
-        resourceReuse.policy.attachments ? prev.filter((a) => !isQuoteAttachment(a)) : [],
+        resourceReuse.policy.attachments ? keptForNextMessage(prev) : [],
       );
-      if (!resourceReuse.policy.books) setSelectedBookReferences([]);
-      if (!resourceReuse.policy.notebooks) setSelectedNotebookRecords([]);
       if (!resourceReuse.policy.chat_history) setSelectedHistorySessions([]);
       if (!resourceReuse.policy.question_bank) setSelectedQuestionEntries([]);
       if (!resourceReuse.policy.persona) setSelectedPersona(null);
-      applyKnowledgeBases(retainedKnowledgeBases(selectedKnowledgeBases, agentNameSet, resourceReuse.policy));
-      if (!resourceReuse.policy.memory) setSelectedMemoryFiles([]);
+      applyKnowledgeBases(retainedKnowledgeBases(effectiveKnowledgeBases, agentNameSet, resourceReuse.policy));
       if (onResourceSelectionChange) {
         const current = resourceSelection ?? { skills: [], mcp: [] };
         onResourceSelectionChange({
@@ -820,70 +677,22 @@ function StandaloneComposerImpl({
       attachments,
       awaitingUserReply,
       isStreaming,
-      isQuizMode,
       isResearchMode,
-      isVisualizeMode,
       llmSelection,
-      notebookReferencesPayload,
       onSubmit,
-      quizConfig,
-      quizPdf,
       researchConfig,
       researchValidation.valid,
       selectedAgent,
-      selectedBookReferences,
       selectedHistorySessions,
-      selectedKnowledgeBases,
-      selectedMemoryFiles,
-      selectedNotebookRecords,
+      effectiveKnowledgeBases,
       selectedPersona,
       selectedQuestionEntries,
       subagentBudget,
-      selectedPartnerGroup,
-      selectedPartner,
-      visualizeConfig,
     ],
   );
 
   const capabilityConfigSection = capabilityNeedsConfig ? (
     <div className="mx-auto mb-2 w-full max-w-[720px] px-3">
-      {isQuizMode ? (
-        <CapabilityConfigCard
-          capability="deep_question"
-          confirmed={capabilityConfigConfirmed}
-          canConfirm={quizValidationErrors.length === 0}
-          validationErrors={quizValidationErrors}
-          onConfirm={() => setCapabilityConfigConfirmed(true)}
-        >
-          <QuizConfigPanel
-            value={quizConfig}
-            onChange={(next) => {
-              setQuizConfig(next);
-              setCapabilityConfigConfirmed(false);
-            }}
-            uploadedPdf={quizPdf}
-            onUploadPdf={(file) => {
-              setQuizPdf(file);
-              setCapabilityConfigConfirmed(false);
-            }}
-          />
-        </CapabilityConfigCard>
-      ) : isVisualizeMode ? (
-        <CapabilityConfigCard
-          capability="visualize"
-          confirmed={capabilityConfigConfirmed}
-          canConfirm
-          onConfirm={() => setCapabilityConfigConfirmed(true)}
-        >
-          <VisualizeConfigPanel
-            value={visualizeConfig}
-            onChange={(next) => {
-              setVisualizeConfig(next);
-              setCapabilityConfigConfirmed(false);
-            }}
-          />
-        </CapabilityConfigCard>
-      ) : (
         <CapabilityConfigCard
           capability="deep_research"
           confirmed={capabilityConfigConfirmed}
@@ -900,7 +709,6 @@ function StandaloneComposerImpl({
             }}
           />
         </CapabilityConfigCard>
-      )}
     </div>
   ) : null;
 
@@ -918,18 +726,21 @@ function StandaloneComposerImpl({
         capMenuOpen={capMenuOpen}
         spaceMenuOpen={spaceMenuOpen}
         hasMessages={hasMessages}
+        composeTab={composeTab}
+        composeOwner={composeOwner}
+        composeTabHost={composeTabHost}
+        onOpenComposeTab={onOpenComposeTab}
+        onCloseComposeTab={onCloseComposeTab}
+        onCloseComposePanel={onCloseComposePanel}
         contextBudget={contextBudget ?? null}
         attachments={attachments}
+        preparingAttachments={preparingAttachments}
         attachmentError={attachmentError}
         activeCap={activeCap}
-        knowledgeBases={kbOptions}
+        knowledgeBases={effectiveKbOptions}
         connectedAgents={agentOptions}
-        selectedAgent={selectedPartnerGroup || selectedPartner ? null : selectedAgent}
-        onSelectAgent={partnerControls ? (name) => { if (name) { setSelectedPartnerGroup(null); setSelectedPartner(null); } handleSelectAgent(name); } : undefined}
-        selectedPartnerGroup={selectedPartnerGroup}
-        onSelectPartnerGroup={partnerControls ? handleSelectPartnerGroup : undefined}
-        selectedPartner={selectedPartner}
-        onSelectPartner={partnerControls ? handleSelectPartner : undefined}
+        selectedAgent={selectedAgent}
+        onSelectAgent={agentControls ? handleSelectAgent : undefined}
         subagentBudget={subagentBudget}
         onSubagentBudgetChange={setSubagentBudget}
         personaSelection={personaSelection}
@@ -944,18 +755,13 @@ function StandaloneComposerImpl({
         llmSelection={llmSelection}
         llmOptionsLoading={llmOptionsLoading}
         llmOptionsError={llmOptionsError}
-        selectedBookReferences={selectedBookReferences}
-        selectedNotebookRecords={selectedNotebookRecords}
         selectedHistorySessions={selectedHistorySessions}
         selectedAgentSessions={[]}
         selectedQuestionEntries={selectedQuestionEntries}
-        notebookReferenceGroups={notebookReferenceGroups}
         selectedPersona={selectedPersona}
-        selectedMemoryFiles={selectedMemoryFiles}
-        selectedKnowledgeBases={selectedKbOnly}
+        selectedKnowledgeBases={isLearningMode ? [] : selectedKbOnly}
         isStreaming={isStreaming}
         awaitingUserReply={awaitingUserReply}
-        isVisualizeMode={isVisualizeMode}
         capabilityNeedsConfig={capabilityNeedsConfig}
         capabilityConfigConfirmed={capabilityConfigConfirmed}
         onRequestConfigConfirm={() => setCapabilityConfigConfirmed(false)}
@@ -964,22 +770,16 @@ function StandaloneComposerImpl({
         onSetSpaceMenuOpen={setSpaceMenuOpen}
         onToggleKB={handleToggleKB}
         onSelectLLM={applyLLMSelection}
-        onSelectNotebookPicker={() => setShowNotebookPicker(true)}
-        onSelectBookPicker={() => setShowBookPicker(true)}
         onSelectHistoryPicker={() => setShowHistoryPicker(true)}
         agentsAvailable={agentsAvailable}
         onSelectAgentsPicker={() => {}}
         onSelectQuestionBankPicker={() => setShowQuestionBankPicker(true)}
         onSelectPersonaPicker={() => setShowPersonaPicker(true)}
-        onSelectMemoryPicker={() => setShowMemoryPicker(true)}
         onClearPersona={handleClearPersona}
-        onToggleMemoryFile={handleToggleMemoryFile}
         onSend={handleSend}
         onRemoveAttachment={removeAttachment}
         onRemoveHistory={handleRemoveHistory}
         onRemoveAgent={() => {}}
-        onRemoveBookReference={handleRemoveBookReference}
-        onRemoveNotebook={handleRemoveNotebook}
         onRemoveQuestion={handleRemoveQuestion}
         onDragEnter={handleDragEnter}
         onDragLeave={handleDragLeave}
@@ -987,64 +787,63 @@ function StandaloneComposerImpl({
         onDrop={handleDrop}
         onPaste={handlePaste}
         onAddFiles={handleAddFiles}
+        onRestoreAttachments={handleRestoreAttachments}
         onSelectCapability={selectCapability}
         showCapabilityChip={showCapabilityChip}
         docked={docked}
         trayEnd={trayEnd}
+        gradus={gradus}
         onCancelStreaming={onCancelStreaming}
         prefillInputRef={prefillInputRef}
         focusInputRef={focusInputRef}
         inputPlaceholder={inputPlaceholder}
-        inputPlaceholderCompletion={inputPlaceholderCompletion}
         inputHeader={inputHeader}
       />
 
-      <NotebookRecordPicker
-        open={showNotebookPicker}
-        onClose={() => {
-          setShowNotebookPicker(false);
-          setSpaceMenuOpen(true);
-        }}
-        onApply={(records: SelectedRecord[]) => {
-          setSelectedNotebookRecords(records);
-          setShowNotebookPicker(false);
-        }}
-      />
-      <BookReferencePicker
-        open={showBookPicker}
-        initialReferences={selectedBookReferences}
-        onClose={() => {
-          setShowBookPicker(false);
-          setSpaceMenuOpen(true);
-        }}
-        onApply={(refs: SelectedBookReference[]) => {
-          setSelectedBookReferences(refs);
-          setShowBookPicker(false);
-        }}
-      />
-      <HistorySessionPicker
-        open={showHistoryPicker}
-        onClose={() => {
-          setShowHistoryPicker(false);
-          setSpaceMenuOpen(true);
-        }}
-        onApply={(sessions: SelectedHistorySession[]) => {
-          setSelectedHistorySessions(sessions);
-          setShowHistoryPicker(false);
-        }}
-      />
-      <QuestionBankPicker
-        open={showQuestionBankPicker}
-        initialSelected={selectedQuestionEntries}
-        onClose={() => {
-          setShowQuestionBankPicker(false);
-          setSpaceMenuOpen(true);
-        }}
-        onApply={(entries: SelectedQuestionEntry[]) => {
-          setSelectedQuestionEntries(entries);
-          setShowQuestionBankPicker(false);
-        }}
-      />
+      {gradusPanels ? (
+        <>
+          <HistoryReferencePanel
+            open={showHistoryPicker}
+            onClose={() => setShowHistoryPicker(false)}
+            onApply={(sessions: SelectedHistorySession[]) => setSelectedHistorySessions(sessions)}
+            anchorRef={composerRef}
+          />
+          <QuestionBankReferencePanel
+            open={showQuestionBankPicker}
+            initialSelected={selectedQuestionEntries}
+            onClose={() => setShowQuestionBankPicker(false)}
+            onApply={(entries: SelectedQuestionEntry[]) => setSelectedQuestionEntries(entries)}
+            anchorRef={composerRef}
+          />
+        </>
+      ) : null}
+      {gradusPanels ? null : (
+        <>
+          <HistorySessionPicker
+            open={showHistoryPicker}
+            onClose={() => {
+              setShowHistoryPicker(false);
+              setSpaceMenuOpen(true);
+            }}
+            onApply={(sessions: SelectedHistorySession[]) => {
+              setSelectedHistorySessions(sessions);
+              setShowHistoryPicker(false);
+            }}
+          />
+          <QuestionBankPicker
+            open={showQuestionBankPicker}
+            initialSelected={selectedQuestionEntries}
+            onClose={() => {
+              setShowQuestionBankPicker(false);
+              setSpaceMenuOpen(true);
+            }}
+            onApply={(entries: SelectedQuestionEntry[]) => {
+              setSelectedQuestionEntries(entries);
+              setShowQuestionBankPicker(false);
+            }}
+          />
+        </>
+      )}
       <PersonaPicker
         open={showPersonaPicker}
         initialPersona={selectedPersona}
@@ -1055,18 +854,6 @@ function StandaloneComposerImpl({
         onApply={(persona: string | null) => {
           setSelectedPersona(persona);
           setShowPersonaPicker(false);
-        }}
-      />
-      <MemoryPicker
-        open={showMemoryPicker}
-        initialFiles={selectedMemoryFiles}
-        onClose={() => {
-          setShowMemoryPicker(false);
-          setSpaceMenuOpen(true);
-        }}
-        onApply={(files: SpaceMemoryFile[]) => {
-          setSelectedMemoryFiles(files);
-          setShowMemoryPicker(false);
         }}
       />
     </ResourceReuseContext.Provider>

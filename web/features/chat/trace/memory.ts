@@ -1,9 +1,16 @@
+// Modified by the Gradus project, 2026.
+
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { shouldAppendEventContent } from "@/lib/stream";
+import tracePreviewContract from "@/contracts/schema/trace-preview.json";
 
-export const MAX_PREVIEW_EVENTS = 200;
-export const MAX_PREVIEW_BYTES = 128 * 1024;
-export const MAX_LEGACY_PAYLOAD_CHARS = 16 * 1024;
+// Bounds and the source-field whitelist come from the backend-owned contract,
+// so the Python preview and this reducer cannot drift. Regenerate it with
+// `python scripts/export_frontend_contracts.py` after changing
+// `deeptutor/services/session/event_preview.py`.
+export const MAX_PREVIEW_EVENTS = tracePreviewContract.max_events;
+export const MAX_PREVIEW_BYTES = tracePreviewContract.max_bytes;
+export const MAX_LEGACY_PAYLOAD_CHARS = tracePreviewContract.max_legacy_payload_chars;
 
 const TERMINAL_TYPES = new Set(["done", "error", "cancelled"]);
 const utf8Encoder = new TextEncoder();
@@ -14,7 +21,163 @@ const SEMANTIC_TYPES = new Set([
   "result",
   "tool_call",
   "tool_result",
+  // A turn's citation markers resolve from the rows on its `sources`
+  // events. They are not working-out, but a preview that drops them leaves a
+  // reopened answer on `#references` until the full trace is fetched, so they
+  // survive as one merged row set below.
+  "sources",
 ]);
+
+/** Citation rows have their own budget inside the preview. */
+const MAX_PREVIEW_SOURCE_ROWS = tracePreviewContract.max_source_rows;
+const MAX_PREVIEW_SOURCE_BYTES = tracePreviewContract.max_source_bytes;
+/**
+ * A URL or document locator is never cut: half a URL is not a link and half a
+ * document key names the wrong book. A row over this limit is dropped instead,
+ * leaving its marker on the `#references` fallback.
+ */
+const MAX_PREVIEW_SOURCE_LOCATOR_CHARS = tracePreviewContract.max_source_locator_chars;
+/** A previewed row keeps only a short label; the full trace has the rest. */
+const MAX_PREVIEW_SOURCE_TITLE_CHARS = tracePreviewContract.max_source_title_chars;
+
+/**
+ * The fields the citation resolver reads (`web/lib/reader/citation-targets.ts`):
+ * row number, kind, web address, book name and document key, page, and title.
+ * Passage text, scores and retrieval diagnostics stay in the full trace.
+ */
+const PREVIEW_SOURCE_FIELDS = new Set<string>(tracePreviewContract.source_fields);
+const PREVIEW_SOURCE_DOCUMENT_KEY_FIELDS: readonly string[] =
+  tracePreviewContract.source_document_key_fields;
+const PREVIEW_SOURCE_TITLE_FIELDS = new Set<string>(tracePreviewContract.source_title_fields);
+
+/** Text of a source field, trimmed; empty for anything else. */
+function sourceText(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** The book a retrieval row belongs to, however the pipeline named it. */
+function sourceDocumentKey(row: Record<string, unknown>): string {
+  return (
+    sourceText(row.document_key) ||
+    sourceText(row.documentKey) ||
+    sourceText(row.source) ||
+    sourceText(row.source_path) ||
+    sourceText(row.file_name)
+  );
+}
+
+function sourcePageNumber(value: unknown): number | null {
+  if (typeof value === "boolean") return null;
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isSafeInteger(number) && number >= 1 ? number : null;
+}
+
+function sourceIndexPageNumber(value: unknown): number | null {
+  if (typeof value === "boolean") return null;
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isSafeInteger(number) && number >= 0 ? number + 1 : null;
+}
+
+/**
+ * The identity a source row keeps across `sources` events.
+ *
+ * A legacy or TypeScript-native turn emits unnumbered rows in more than one
+ * event — the KB seed first, then each tool's rows — and a later aggregate
+ * can re-list an earlier row. The preview must collapse that repeat into the
+ * first position, because a marker is a position in the list the answer was
+ * written against; counting it again would pull every later marker up one.
+ *
+ * A chunk id names the passage within its document and survives a re-read
+ * whose score or content changed. Without one, the sorted block ids name a
+ * `tm_fts` chunk, and the opening of the passage separates chunks that share
+ * a page. Web rows fall back to their URL; only a row with none of those uses
+ * a projection of its stable fields. Two rows inside one event are not
+ * deduplicated: that event listed them twice.
+ */
+function sourceIdentity(row: unknown): string | null {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+  const source = row as Record<string, unknown>;
+  const kbName = sourceText(source.kb_name);
+  const documentKey = sourceDocumentKey(source);
+  const scope = `${kbName}:${documentKey}`;
+  const chunkId = sourceText(source.chunk_id) || sourceText(source.chunkId);
+  if (chunkId) return `chunk:${scope}:${chunkId}`;
+  const page =
+    sourcePageNumber(source.page ?? source.page_number) ??
+    sourceIndexPageNumber(source.page_index);
+  if (kbName && documentKey && page) {
+    const rawBlocks = source.block_ids;
+    const blockIds = Array.isArray(rawBlocks)
+      ? rawBlocks
+          .map((block) => String(block).trim())
+          .filter(Boolean)
+          .sort()
+      : [];
+    if (blockIds.length > 0) {
+      return `blocks:${scope}:${page}:${blockIds.join("\u0000")}`;
+    }
+    // `tm_fts` rows carry `snippet` rather than `content`; either is the
+    // passage whose opening separates chunks that share a page.
+    const passage =
+      sourceText(source.content) ||
+      sourceText(source.text) ||
+      sourceText(source.snippet);
+    return `page:${scope}:${page}:${passage.slice(0, 80)}`;
+  }
+  const url = sourceText(source.url);
+  if (url) return `url:${url}`;
+  try {
+    // Retrieval re-runs change the score, rank, alignment and timestamps of
+    // the same source, so only fields that name it take part.
+    const stableFields = [
+      "type",
+      "kind",
+      "source_type",
+      "kb_name",
+      "document_key",
+      "documentKey",
+      "source",
+      "source_path",
+      "file_name",
+      "title",
+      "label",
+      "name",
+      "book",
+      "book_name",
+      "page",
+      "page_number",
+      "page_index",
+      "page_label",
+      "section",
+      "locator_kind",
+      "block_ids",
+      "chunk_id",
+      "chunkId",
+      "source_digest",
+      "asset_id",
+      "visual_asset_id",
+      "url",
+      "href",
+      "doi",
+      "arxiv_id",
+      "authors",
+      "year",
+      "published",
+      "content",
+      "text",
+      "snippet",
+      "query",
+      "presentation",
+    ];
+    const stable: Record<string, unknown> = {};
+    for (const field of [...stableFields].sort()) {
+      if (field in source) stable[field] = source[field];
+    }
+    return `row:${JSON.stringify(stable)}`;
+  } catch {
+    return null;
+  }
+}
 
 function metadata(event: StreamEvent): Record<string, unknown> {
   return (event.metadata ?? {}) as Record<string, unknown>;
@@ -101,57 +264,273 @@ export function compactTracePreview(
   maxEvents = MAX_PREVIEW_EVENTS,
   maxBytes = MAX_PREVIEW_BYTES,
 ): { events: StreamEvent[]; truncated: boolean } {
-  const semantic = events.filter(isSemantic);
-  let criticalIndices = semantic.reduce<number[]>((indices, event, index) => {
-    if (isCritical(event)) indices.push(index);
-    return indices;
-  }, []);
-  if (criticalIndices.length > maxEvents) {
-    criticalIndices = criticalIndices.slice(-maxEvents);
-  }
-  const selectedIndices = new Set(criticalIndices);
-  for (let index = semantic.length - 1; index >= 0; index -= 1) {
-    if (selectedIndices.size >= maxEvents) break;
-    selectedIndices.add(index);
-  }
-  const selected = semantic.filter((_, index) => selectedIndices.has(index));
-  const result: StreamEvent[] = [];
-  let usedBytes = 0;
-  for (const source of selected) {
-    const event = boundLegacyPayload(source);
-    let size = utf8Encoder.encode(JSON.stringify(event)).length;
-    if (result.length > 0 && usedBytes + size > maxBytes) continue;
-    if (result.length === 0 && size > maxBytes) {
-      const bounded = {
-        type: event.type,
-        source: "",
-        stage: "",
-        metadata: {},
-        turn_id: event.turn_id,
-        session_id: event.session_id,
-        seq: event.seq,
-        timestamp: event.timestamp,
-        content: "...[truncated]",
-        _truncated: true,
-      };
-      size = utf8Encoder.encode(JSON.stringify(bounded)).length;
-      result.push(bounded as StreamEvent);
-      usedBytes += size;
+  // Source rows are merged into one event below: a turn can emit several
+  // `sources` events, and a reopened answer resolves its markers from their
+  // rows. Separate preview entries could lose one to the event or byte
+  // budget, silently renumbering the rest.
+  const semantic: StreamEvent[] = [];
+  let semanticEventCount = 0;
+  let citationEvent: StreamEvent | null = null;
+  const citationEventsRows: unknown[][] = [];
+  for (const event of events) {
+    if (!isSemantic(event)) continue;
+    semanticEventCount += 1;
+    if (event.type === "sources") {
+      citationEvent ??= event;
+      const rows = event.metadata?.sources;
+      if (Array.isArray(rows)) citationEventsRows.push(rows);
       continue;
     }
-    result.push(event);
-    usedBytes += size;
+    semantic.push(event);
   }
+  const sourceNumber = (row: unknown): number | null => {
+    if (!row || typeof row !== "object") return null;
+    const value = (row as Record<string, unknown>).n;
+    if (value === null || value === undefined || value === "") return null;
+    // `Number(true)` is 1. A boolean is not a citation number, and Python
+    // rejects it, so accepting it here would renumber every row after it.
+    const number =
+      typeof value === "number"
+        ? value
+        : typeof value === "string"
+          ? Number(value)
+          : Number.NaN;
+    return Number.isSafeInteger(number) && number >= 1 ? number : null;
+  };
+  const boundedSourceRow = (
+    row: Record<string, unknown>,
+  ): Record<string, unknown> | null => {
+    const hasDocumentKey = PREVIEW_SOURCE_DOCUMENT_KEY_FIELDS.some((field) => {
+      const value = row[field];
+      return typeof value === "string" && value.trim().length > 0;
+    });
+    const bounded: Record<string, unknown> = {};
+    for (const field of PREVIEW_SOURCE_FIELDS) {
+      if (!(field in row)) continue;
+      const value = row[field];
+      if (
+        PREVIEW_SOURCE_TITLE_FIELDS.has(field) ||
+        (field === "file_name" && hasDocumentKey)
+      ) {
+        bounded[field] =
+          typeof value === "string"
+            ? value.slice(0, MAX_PREVIEW_SOURCE_TITLE_CHARS)
+            : value;
+        continue;
+      }
+      if (
+        typeof value === "string" &&
+        value.length > MAX_PREVIEW_SOURCE_LOCATOR_CHARS
+      ) {
+        return null;
+      }
+      bounded[field] = value;
+    }
+    return Object.keys(bounded).length ? bounded : null;
+  };
+
+  const seenNumbers = new Set<number>();
+  const numberedRows: Array<[number, Record<string, unknown>]> = [];
+  const unnumberedRaw: unknown[] = [];
+  const seenUnnumbered = new Set<string>();
+  let sourcesTruncated = false;
+  for (const rows of citationEventsRows) {
+    const repeated: string[] = [];
+    for (const row of rows) {
+      if (!row || typeof row !== "object" || Array.isArray(row)) {
+        unnumberedRaw.push(row);
+        continue;
+      }
+      const record = row as Record<string, unknown>;
+      const number = sourceNumber(record);
+      if (number === null) {
+        // A legacy or TS-native turn's rows are numbered by position over
+        // every event, seed first. A later aggregate that re-lists a row
+        // keeps the first position; counting it again would pull every later
+        // marker up one.
+        const identity = sourceIdentity(record);
+        if (identity !== null && seenUnnumbered.has(identity)) continue;
+        unnumberedRaw.push(record);
+        if (identity !== null) repeated.push(identity);
+        continue;
+      }
+      // A later event that aggregates earlier rows repeats their numbers;
+      // the first copy is the one the backend numbered.
+      if (seenNumbers.has(number)) continue;
+      const bounded = boundedSourceRow(record);
+      if (!bounded) {
+        sourcesTruncated = true;
+        continue;
+      }
+      // Only a kept row owns its number: an over-long locator drops the row,
+      // so a later copy of the same `n` has to get its chance.
+      seenNumbers.add(number);
+      numberedRows.push([number, bounded]);
+    }
+    // Scope repeats to earlier events: two rows in one event are two
+    // positions in that event's own list.
+    for (const identity of repeated) seenUnnumbered.add(identity);
+  }
+  // A legacy marker names a position in the unnumbered list, so dropping one
+  // row in the middle would slide every later marker onto the wrong book page.
+  // The group is all-or-nothing: if a row has to go, none of them stay and the
+  // markers fall back to `#references` instead.
+  const unnumberedRows: unknown[] = [];
+  let legacyDropped = false;
+  for (const row of unnumberedRaw) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      unnumberedRows.push(row);
+      continue;
+    }
+    const bounded = boundedSourceRow(row as Record<string, unknown>);
+    if (!bounded) {
+      legacyDropped = true;
+      break;
+    }
+    unnumberedRows.push(bounded);
+  }
+  if (legacyDropped) {
+    sourcesTruncated = true;
+    unnumberedRows.length = 0;
+  }
+  numberedRows.sort((left, right) => left[0] - right[0]);
+  let orderedSourceRows: unknown[] = [
+    ...numberedRows.map(([, row]) => row),
+    ...unnumberedRows,
+  ];
+  if (orderedSourceRows.length > MAX_PREVIEW_SOURCE_ROWS) {
+    // A partial legacy group would answer markers with the wrong rows, so the
+    // cap keeps the numbered rows and drops the group whole.
+    orderedSourceRows = orderedSourceRows
+      .slice(0, numberedRows.length)
+      .slice(0, MAX_PREVIEW_SOURCE_ROWS);
+    sourcesTruncated = true;
+  }
+
+  // The merged sources event is an ordinary preview event: it spends one of
+  // `maxEvents`. Reserve that slot before filling the rest, or the preview
+  // ends up one event over budget.
+  const hasSourceRows =
+    citationEvent !== null && orderedSourceRows.length > 0 && maxEvents > 0;
+  const buildOrdinary = (reserveSourceSlot: boolean) => {
+    const ordinaryBudget = Math.max(
+      0,
+      maxEvents - (reserveSourceSlot ? 1 : 0),
+    );
+    let criticalIndices = semantic.reduce<number[]>((indices, event, index) => {
+      if (isCritical(event)) indices.push(index);
+      return indices;
+    }, []);
+    if (criticalIndices.length > ordinaryBudget) {
+      criticalIndices = criticalIndices.slice(-ordinaryBudget);
+    }
+    const selectedIndices = new Set(criticalIndices);
+    for (let index = semantic.length - 1; index >= 0; index -= 1) {
+      if (selectedIndices.size >= ordinaryBudget) break;
+      selectedIndices.add(index);
+    }
+    const selected = semantic.filter((_, index) => selectedIndices.has(index));
+    const result: StreamEvent[] = [];
+    let usedBytes = 0;
+    for (const source of selected) {
+      const event = boundLegacyPayload(source);
+      let size = utf8Encoder.encode(JSON.stringify(event)).length;
+      if (result.length > 0 && usedBytes + size > maxBytes) continue;
+      if (result.length === 0 && size > maxBytes) {
+        const bounded = {
+          type: event.type,
+          source: "",
+          stage: "",
+          metadata: {},
+          turn_id: event.turn_id,
+          session_id: event.session_id,
+          seq: event.seq,
+          timestamp: event.timestamp,
+          content: "...[truncated]",
+          _truncated: true,
+        };
+        size = utf8Encoder.encode(JSON.stringify(bounded)).length;
+        result.push(bounded as StreamEvent);
+        usedBytes += size;
+        continue;
+      }
+      result.push(event);
+      usedBytes += size;
+    }
+    return { result, usedBytes, selected };
+  };
+  const fitSourceRows = (
+    availableBytes: number,
+  ): { event?: StreamEvent; dropped: boolean } | null => {
+    if (!citationEvent || !hasSourceRows) return null;
+    // Sources spend the same turn budget as every other preview row. They
+    // have their own ceiling too, so citation rows alone cannot carry the
+    // preview far past its byte budget.
+    const sourceBudget = Math.min(
+      MAX_PREVIEW_SOURCE_BYTES,
+      Math.max(0, availableBytes),
+    );
+    const sourceMetadata = { ...citationEvent.metadata, sources: [] };
+    let fittedRows: unknown[] = [];
+    let dropped = false;
+    for (const row of orderedSourceRows) {
+      const candidate = {
+        ...citationEvent,
+        metadata: { ...sourceMetadata, sources: [...fittedRows, row] },
+      };
+      const size = utf8Encoder.encode(JSON.stringify(candidate)).length;
+      if (size > sourceBudget) {
+        dropped = true;
+        break;
+      }
+      fittedRows = [...fittedRows, row];
+    }
+    if (fittedRows.length === 0) return { dropped };
+    return {
+      event: {
+        ...citationEvent,
+        metadata: { ...sourceMetadata, sources: fittedRows },
+      } as StreamEvent,
+      dropped,
+    };
+  };
+  const reserveSourceSlot = hasSourceRows;
+  let ordinary = buildOrdinary(reserveSourceSlot);
+  let sourceFit = fitSourceRows(maxBytes - ordinary.usedBytes);
+  if (reserveSourceSlot && !sourceFit?.event) {
+    // No source row fit the bytes the ordinary rows left. The reserved slot
+    // would stay empty, so hand it back to an ordinary row.
+    ordinary = buildOrdinary(false);
+    sourceFit = fitSourceRows(maxBytes - ordinary.usedBytes);
+  }
+  const result = [...ordinary.result];
+  const selected = ordinary.selected;
+  let sourceAppended = false;
+  if (sourceFit?.event) {
+    result.push(sourceFit.event);
+    sourceAppended = true;
+  }
+  if (sourceFit?.dropped) sourcesTruncated = true;
   if (!result.some((event) => TERMINAL_TYPES.has(String(event.type ?? "")))) {
     const terminal = [...events]
       .reverse()
       .find((event) => TERMINAL_TYPES.has(String(event.type ?? "")));
-    if (terminal) result.push(terminal);
+    // The terminal state is worth a slot, but the preview still never
+    // exceeds its event budget.
+    if (terminal && result.length < maxEvents) result.push(terminal);
   }
   return {
     events: result,
     truncated:
-      events.length !== result.length || selected.length !== result.length,
+      // `semantic` holds every semantic event except `sources`, which are
+      // merged below. Count those too: a turn of only `sources` + `done` is
+      // complete, and reporting it truncated makes `loadMessageTrace` fetch
+      // the same trace again. This matches the Python rule.
+      events.length !== semanticEventCount ||
+      selected.length !== semantic.length ||
+      result.length - (sourceAppended ? 1 : 0) !== selected.length ||
+      (citationEvent !== null && !sourceAppended) ||
+      sourcesTruncated,
   };
 }
 

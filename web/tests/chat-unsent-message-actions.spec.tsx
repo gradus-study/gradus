@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -110,4 +111,23 @@ it("keeps retry and discard but hides draft editing on unsupported backends", as
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Discard unsent draft" })).toBeEnabled();
+});
+
+it.each([
+  { stored: false, id: -2, regenerated: 0, sentAgain: 1 },
+  { stored: true, id: 5, regenerated: 1, sentAgain: 0 },
+])("retries a failed turn whose question was stored: $stored", async ({ id, regenerated, sentAgain }) => {
+  const regenerate = vi.fn(), resend = vi.fn();
+  const requestSnapshot = { content: "q", enabledTools: [], knowledgeBases: [], language: "en" };
+  render(<ChatMessageList isStreaming={false} canResendLastTurn onResendLastTurn={resend}
+    onRegenerateMessage={regenerate} onCopyAssistantMessage={async () => undefined}
+    messages={[
+      { id, role: "user", content: "q", parentMessageId: null, requestSnapshot },
+      { id: -3, role: "assistant", content: "", parentMessageId: id, events: [{
+        type: "error", source: "", stage: "", content: "server error", timestamp: 1,
+        metadata: { turn_terminal: true, status: "failed", retryable: true },
+      }] },
+    ]} />);
+  await userEvent.setup().click(screen.getAllByRole("button", { name: "Retry" })[0]);
+  expect([regenerate.mock.calls.length, resend.mock.calls.length]).toEqual([regenerated, sentAgain]);
 });

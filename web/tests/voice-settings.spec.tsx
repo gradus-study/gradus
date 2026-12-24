@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import React, { useState } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
@@ -58,7 +59,7 @@ const options: VoiceOptions = {
 }
 function fixture(): Catalog {
   const services = Object.fromEntries(
-    ['llm', 'task', 'embedding', 'search', 'tts', 'stt', 'imagegen', 'videogen'].map(key => [
+    ['llm', 'task', 'embedding', 'search', 'tts', 'stt'].map(key => [
       key,
       { profiles: [], active_profile_id: null, active_model_id: null },
     ])
@@ -90,26 +91,34 @@ function fixture(): Catalog {
   return { version: 1, services, connections: [] }
 }
 function Harness({ workspace = false, timeout }: { workspace?: boolean; timeout?: string }) {
-  const [draft, setDraft] = useState(() => {
-    const catalog = fixture()
-    if (timeout) catalog.services.tts.profiles[0].models[1].request_timeout = timeout
-    return catalog
+  const [catalog, setCatalog] = useState(() => {
+    const initial = fixture()
+    if (timeout) initial.services.tts.profiles[0].models[1].request_timeout = timeout
+    return initial
   })
   // eslint-disable-next-line react-hooks/immutability
   mock.settings = {
-    draft,
-    catalog: fixture(),
+    catalog,
     providers: { tts: [{ value: 'volcengine_speech', voice_options: options }] },
     connectionTargets: [],
     catalogEditable: true,
     modelTests: {},
     testRunning: null,
-    mutateCatalog: (fn: (c: Catalog) => void) =>
-      setDraft(current => {
+    saveRegistryWithStatus: async (edit: any) => {
+      setCatalog(current => {
         const next = structuredClone(current)
-        fn(next)
+        if (edit.kind === 'model' && edit.service === 'tts' && edit.model) {
+          const profile = next.services.tts.profiles.find(p => p.id === edit.profile_id)
+          if (profile) {
+            const index = profile.models.findIndex(m => m.id === edit.model.id)
+            if (index >= 0) profile.models[index] = edit.model
+          }
+        }
         return next
-      }),
+      })
+      return { ok: true, message: null }
+    },
+    saveRegistry: async () => true,
   } as unknown as SettingsContextValue
   return workspace ? (
     <ModelsWorkspace page="voice" />
@@ -117,7 +126,7 @@ function Harness({ workspace = false, timeout }: { workspace?: boolean; timeout?
     <>
       <button
         onClick={() =>
-          setDraft(c => {
+          setCatalog(c => {
             const next = structuredClone(c)
             next.services.tts.profiles[0].models[1].voice = 'custom-speaker'
             return next
@@ -145,8 +154,8 @@ it('selects model families without inventing voices for unknown models', () => {
   expect(voiceModelOptions(options, 'private-model')?.voices).toEqual([])
 })
 
-it('shows speech parameters without exposing bundled voice choices', () => {
-  const update = vi.fn()
+it('shows speech parameters without exposing bundled voice choices', async () => {
+  const commitField = vi.fn().mockResolvedValue(undefined)
   render(
     <VoiceModelFields
       service="tts"
@@ -154,17 +163,21 @@ it('shows speech parameters without exposing bundled voice choices', () => {
       model={fixture().services.tts.profiles[0].models[1]}
       options={options}
       preset={options.models[0]}
-      update={update}
+      commitField={commitField}
       disabled={false}
     />
   )
   expect(screen.queryByRole('option', { name: 'Vivi 2.0' })).toBeNull()
   expect(screen.queryByRole('option', { name: 'Sisi 1.0' })).toBeNull()
   expect(screen.getByRole('spinbutton', { name: 'Speech speed' }).getAttribute('max')).toBe('2')
-  fireEvent.change(screen.getByRole('spinbutton', { name: 'Request timeout (seconds)' }), {
+  const timeoutInput = screen.getByRole('spinbutton', { name: 'Request timeout (seconds)' })
+  fireEvent.change(timeoutInput, {
     target: { value: '180' },
   })
-  expect(update).toHaveBeenCalledWith('request_timeout', '180')
+  fireEvent.blur(timeoutInput)
+  expect(commitField).not.toHaveBeenCalled()
+  fireEvent.keyDown(timeoutInput, { key: 'Enter' })
+  await waitFor(() => expect(commitField).toHaveBeenCalledWith('request_timeout', '180'))
 })
 
 it('shows the Qwen-Audio voice, regional guidance and documentation for the selected model', () => {
@@ -184,7 +197,7 @@ it('shows the Qwen-Audio voice, regional guidance and documentation for the sele
       model={{ id: 'plus', name: 'Plus', model: preset.id, voice: 'longanlingxin' }}
       options={{ ...options, models: [preset] }}
       preset={preset}
-      update={vi.fn()}
+      commitField={vi.fn().mockResolvedValue(undefined)}
       disabled={false}
     />
   )
@@ -200,10 +213,11 @@ it('switching model preserves an explicit voice without substituting a static vo
   fireEvent.change(screen.getByRole('combobox', { name: 'Model \/ resource ID' }), {
     target: { value: 'seed-tts-1.0' },
   })
-  expect(mock.settings.draft.services.tts.profiles[0].models[1].voice).toBe('vivi-v2')
+  fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+  await waitFor(() => expect(mock.settings.catalog.services.tts.profiles[0].models[1].voice).toBe('vivi-v2'))
   await waitFor(() => expect(screen.getByText('settings.voiceDiscovery.unsupported')).toBeTruthy())
   expect(screen.queryByRole('textbox', { name: 'Voice instructions' })).toBeNull()
-  expect(mock.settings.draft.services.tts.active_model_id).toBe('old')
+  expect(mock.settings.catalog.services.tts.active_model_id).toBe('old')
 })
 
 it('previews the unsaved model, exposes playback and discards the clip after edits', async () => {

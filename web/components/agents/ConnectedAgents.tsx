@@ -1,4 +1,5 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { pageActionClass, pageGridClass } from '@/components/layout/FeaturePage'
 import Tooltip from "@/shared/ui/Tooltip";
@@ -7,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import { Cpu, Loader2, Plug, Plus, Trash2, X, Bot } from "lucide-react";
 
 import { agentGlyph, agentKindLabel } from "@/components/agents/agent-icons";
+import { useAuthStatus } from "@/hooks/useAuthStatus";
 import SpaceSectionHeader from "@/components/space/SpaceSectionHeader";
 import {
   connectSubagent,
@@ -30,6 +32,9 @@ export default function ConnectedAgents() {
   const zh = i18n.language?.toLowerCase().startsWith("zh");
   const tr = useCallback((l: Lang) => (zh ? l.zh : l.en), [zh]);
 
+  const auth = useAuthStatus();
+  const canManage = auth.statusAvailable && (!auth.enabled || auth.isAdmin);
+
   const [backends, setBackends] = useState<SubagentBackendInfo[]>([]);
   const [connections, setConnections] = useState<SubagentConnection[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +45,9 @@ export default function ConnectedAgents() {
     setLoading(true);
     try {
       const [detected, conns] = await Promise.all([
-        detectSubagents().catch(() => [] as SubagentBackendInfo[]),
+        canManage
+          ? detectSubagents().catch(() => [] as SubagentBackendInfo[])
+          : [],
         listSubagentConnections().catch(() => [] as SubagentConnection[]),
       ]);
       setBackends(detected);
@@ -48,11 +55,11 @@ export default function ConnectedAgents() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [canManage]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!auth.loading) void load();
+  }, [auth.loading, load]);
 
   const available = useMemo(
     () => backends.filter((b) => b.available),
@@ -82,15 +89,18 @@ export default function ConnectedAgents() {
     [load, tr],
   );
 
+  // Others only see a connection they made earlier, so that they can remove it.
+  if (!canManage && connections.length === 0) return null;
+
   return (
     <section className="space-y-4">
       <SpaceSectionHeader
         icon={Bot}
         title={tr({ zh: "连接的智能体", en: "Connected agents" })}
-        description={tr({
+        description={canManage ? tr({
           zh: "把本机智能体或已配置的远程 Hermes 网关接进来，在对话中选中后直接向它提问——运行过程会实时展示。",
           en: "Bring in a supported local agent or a configured remote Hermes gateway. Select it in chat to consult it directly and see its run live.",
-        })}
+        }) : undefined}
         action={
           canConnect ? (
             <button
@@ -110,7 +120,7 @@ export default function ConnectedAgents() {
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           {tr({ zh: "检测可用智能体…", en: "Detecting available agents…" })}
         </div>
-      ) : !canConnect ? (
+      ) : canManage && !canConnect ? (
         <div className="rounded-xl border border-dashed border-[var(--border)] bg-[var(--card)]/40 px-4 py-5 text-[12.5px] leading-relaxed text-[var(--muted-foreground)]">
           {tr({
             zh: "未检测到可用的本机智能体或已配置的远程 Hermes 网关。安装并登录受支持的 CLI 或配置远程网关，即可连接。",
@@ -245,7 +255,7 @@ function ConnectModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-xs"
       onClick={onClose}
     >
       <div
@@ -253,7 +263,7 @@ function ConnectModal({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-serif text-[16px] font-semibold tracking-tight text-[var(--foreground)]">
+          <h2 className="font-sans text-[16px] font-semibold tracking-tight text-[var(--foreground)]">
             {tr({ zh: "连接智能体", en: "Connect an agent" })}
           </h2>
           <button
@@ -309,7 +319,7 @@ function ConnectModal({
                 zh: "例如：我的代码助手",
                 en: "e.g. My coding agent",
               })}
-              className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] text-[var(--foreground)] outline-none focus:border-[var(--ring)]"
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[13px] text-[var(--foreground)] outline-hidden focus:border-[var(--ring)]"
             />
           </div>
 
@@ -328,7 +338,7 @@ function ConnectModal({
                   zh: "例如：/Users/you/project —— 智能体将在此目录运行",
                   en: "e.g. /Users/you/project — the agent runs here",
                 })}
-                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12px] text-[var(--foreground)] outline-none focus:border-[var(--ring)]"
+                className="w-full rounded-lg border border-[var(--border)] bg-[var(--background)] px-3 py-2 font-mono text-[12px] text-[var(--foreground)] outline-hidden focus:border-[var(--ring)]"
               />
             </div>
           )}

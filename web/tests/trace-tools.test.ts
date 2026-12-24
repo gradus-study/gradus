@@ -1,8 +1,8 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  cliArgvLabel,
   clipLabel,
   describeProviderTool,
   formatProgressLabel,
@@ -38,25 +38,6 @@ test("a name that does not carry the expected prefix is left alone", () => {
 
 test("a missing server id does not produce a bogus prefix", () => {
   assert.equal(mcpToolLabel("mcp_x_y", ""), "mcp_x_y");
-});
-
-test("CLI arguments join for display and nothing re-splits them", () => {
-  assert.equal(
-    cliArgvLabel(["diagram", "render", "--out", "a.png"]),
-    "diagram render --out a.png",
-  );
-});
-
-test("an argument containing a space is shown as it is", () => {
-  // This is a label, not a command to copy: quoting it would imply a shell that
-  // is deliberately not involved.
-  assert.equal(cliArgvLabel(["export", "my file.png"]), "export my file.png");
-});
-
-test("a non-array args value degrades instead of rendering [object Object]", () => {
-  assert.equal(cliArgvLabel("scene list"), "scene list");
-  assert.equal(cliArgvLabel(undefined), "");
-  assert.equal(cliArgvLabel({ a: 1 }), "");
 });
 
 test("a short label is untouched", () => {
@@ -98,43 +79,6 @@ test("an MCP call names the service, with its tool trailing", () => {
     chip: "WolframAlpha",
     mono: true,
   });
-});
-
-test("a CLI call names the app, with its arguments trailing", () => {
-  const row = describeProviderTool(
-    "cli_blender",
-    { args: ["render", "--out", "scene.png"] },
-    { source: "cli", id: "blender" },
-    t,
-  );
-
-  assert.deepEqual(row, {
-    glyph: "command",
-    verb: "Running blender",
-    chip: "render --out scene.png",
-    mono: true,
-  });
-});
-
-test("a CLI call with no arguments still reads as a row", () => {
-  const row = describeProviderTool(
-    "cli_blender",
-    {},
-    { source: "cli", id: "blender" },
-    t,
-  );
-  assert.equal(row?.verb, "Running blender");
-  assert.equal(row?.chip, null);
-});
-
-test("a long argument list is clipped rather than pushing the row wide", () => {
-  const row = describeProviderTool(
-    "cli_blender",
-    { args: ["render", "--input", "a".repeat(80)] },
-    { source: "cli", id: "blender" },
-    t,
-  );
-  assert.ok((row?.chip ?? "").length <= 49, row?.chip ?? "(no chip)");
 });
 
 test("a built-in tool is not a provider row", () => {
