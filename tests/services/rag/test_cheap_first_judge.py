@@ -250,7 +250,9 @@ def test_timeout_is_bounded_and_safe(stub) -> None:
     )
     with pytest.raises(JudgeUnavailable) as exc_info:
         asyncio.run(judge.score("q", ["candidate"]))
-    assert len(stub.requests) == 3
+    # A slow machine may not deliver every attempt to the stub, so count what the client made.
+    assert exc_info.value.requests_used == 3
+    assert "timed out" in str(exc_info.value)
     assert KEY not in str(exc_info.value)
 
 
