@@ -177,7 +177,7 @@ def place_figures(reply: str, figures: Mapping[str, BridgeFigure], *, english: b
         if match["id"] in numbers:
             before, after = match.string[:match.start()], match.string[match.end():]
             space = " " if english and before[-1:].isalnum() else ""
-            return space + numbers[match["id"]] + (" " if english and after[:1].isalnum() else "")
+            return space + numbers[match["id"]] + (" " if after[:1].isalnum() else "")
         removed.append("unknown_mention")
         return "the figure in the book" if english else "原书的图"
 
