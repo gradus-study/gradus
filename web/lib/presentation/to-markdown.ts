@@ -22,7 +22,9 @@ function imageAlt(label: string): string {
     open += mark === '[' ? 1 : -1
     if (open < 0) break
   }
-  return open === 0 ? label : label.replace(/[[\]]/g, '\\$&')
+  if (open === 0) return label
+  // Those inside maths stay as they are: a backslash would change the formula.
+  return label.replace(/\$(?:\\.|[^$\\\n])+\$|[[\]]/g, part => (part.length > 1 ? part : `\\${part}`))
 }
 
 function labelOf(node: PresentationNode): string {

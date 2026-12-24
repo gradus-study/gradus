@@ -37,6 +37,7 @@ it('keeps the brackets of a figure caption', () => {
   expect(saved('Samples $x[n]$ and x\\[0\\]')).toBe('![Samples $x[n]$ and x[0]](/a.svg)')
   // A lone bracket would end the image text early.
   expect(saved('Density on \\[0,1)')).toBe('![Density on \\[0,1)](/a.svg)')
+  expect(saved('Sequence $x[n]$ on \\[0,1)')).toBe('![Sequence $x[n]$ on \\[0,1)](/a.svg)')
 })
 
 it('keeps the text of other directives', () => {
