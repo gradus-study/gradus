@@ -1,176 +1,45 @@
-# DeepTutor — Agent-Native Architecture
+<!-- Modified by the Gradus project, 2026. -->
 
-## Overview
+# 在这个仓库里写代码
 
-DeepTutor is an **agent-native** intelligent learning companion organized
-around a two-layer plugin model — single-shot **Tools** invoked by the
-LLM, and multi-stage **Capabilities** that take over a turn — exposed
-through three entry points: CLI, WebSocket API, and Python SDK. All three
-enter the durable turn application service before the shared turn engine
-routes a normalized context to the selected capability.
+这一页告诉你先读什么。规则在 [docs/rules/](docs/rules/README.md)，这里不重复。
 
-## Architecture
+## 先找到你要改的那一块
 
-```
-Entry Points:  CLI (Typer)  |  WebSocket /ws  |  Python SDK
-                    ↓                   ↓                   ↓
-              ┌─────────────────────────────────────────────────┐
-              │          TurnApplicationService                 │
-              │   persists, coordinates, and replays turns      │
-              └──────────────────────┬──────────────────────────┘
-                                     ↓
-              ┌─────────────────────────────────────────────────┐
-              │       TurnEngine → ChatOrchestrator              │
-              │   routes UnifiedContext → selected Capability    │
-              │   (defaults to `chat`)                           │
-              └──────────┬──────────────┬───────────────────────┘
-                         │              │
-              ┌──────────▼──┐  ┌────────▼──────────┐
-              │ ToolRegistry │  │ CapabilityRegistry │
-              │  (Level 1)   │  │   (Level 2)        │
-              └──────────────┘  └────────────────────┘
-```
+动手前读那一块的 `AGENTS.md`，再读规则里对应的一份。
 
-`TurnApplicationService` owns durable turn state and replay through the
-session store and runtime coordinator. Each execution uses a per-turn
-`StreamBus`; the orchestrator emits events, the turn runtime persists them,
-and adapters replay them to consumers. Runtime settings live in
-`data/user/settings/*.json` — project-root `.env` files are intentionally
-ignored.
+| 要改的 | 先读 | 规则 |
+|---|---|---|
+| `tutor/` | [讲解](tutor/AGENTS.md) | [explanation.md](docs/rules/explanation.md) |
+| `deeptutor/learning/`、`deeptutor/capabilities/academic/`、`deeptutor/capabilities/mastery/`、日历、练习 | [学务](deeptutor/learning/AGENTS.md) | [academic.md](docs/rules/academic.md) |
+| `deeptutor/services/rag/`、资料库、题库、文档解析和识别入库 | [证据](deeptutor/services/rag/AGENTS.md) | [evidence.md](docs/rules/evidence.md) |
+| `web/` | [用户界面](web/AGENTS.md) | [ui.md](docs/rules/ui.md) |
+| 账号、权限、对话记录 | [access](deeptutor/access/README.md) | [conversation-account.md](docs/rules/conversation-account.md) |
+| 普通模式、工具、人设、模型网关 | [架构](docs/architecture.md) | [shared-services.md](docs/rules/shared-services.md) |
 
-### Level 1 — Tools
+- 哪个文件归哪一块，以 [contexts.yml](contexts.yml) 为准。目录不等于归属：`deeptutor/learning/` 里有几个文件归证据，`deeptutor/adapters/tm_service/` 由学务和证据分着管。
+- `deeptutor/api/routers/` 按它服务的那一块处理，不因为页面调用它就归界面。
+- 程序怎么分、一轮对话怎么走、数据存在哪，见[架构](docs/architecture.md)。安装、启动和测试命令，见[本机开发](docs/development.md)。
 
-Single-function tools the LLM picks on demand. Eight user-toggleable tools
-surface in `/settings/tools`:
+## 改之前要知道的
 
-| Tool                 | Description                                   |
-| -------------------- | --------------------------------------------- |
-| `brainstorm`         | Breadth-first idea exploration with rationale |
-| `web_search`         | Web search with citations                     |
-| `paper_search`       | arXiv preprint search                         |
-| `zotero_search`      | Search a configured Zotero library            |
-| `reason`             | Dedicated deep-reasoning LLM call             |
-| `geogebra_analysis`  | Analyze math images into GeoGebra commands    |
-| `imagegen`           | Generate images                               |
-| `videogen`           | Generate videos                               |
+- `tutor/` 是单独的程序，和后端装在同一个镜像里，各跑一个容器。两边的代码不能互相导入，只经 [contracts/](contracts/CONTRACTS.md) 里的接口来往。它的命令在 `tutor/` 目录下运行。
+- 块和块之间只用对方公开的入口，`lint-imports` 会检查。`pyproject.toml` 里的 `ignore_imports` 是还没清理的旧引用，只减不加。
+- 要改接口、要用词表里没有的词，或者和规则冲突时，[停下来问维护者](docs/rules/working-together.md#分工)。
+- 改了职责、接口或用词，在同一个 PR 里改文档，见[对照表](docs/rules/working-together.md#改了代码还要改哪里)。
+- 生成的文件不手改：`contracts/` 里的 JSON、`web/contracts/schema/`、`web/contracts/generated/`、`requirements/`。改源头，再运行[对应的命令](docs/development.md#测试)。
+- 测试和例子用编的数据，不用真实对话、课本正文或密钥。
 
-`USER_TOGGLEABLE_TOOL_NAMES` in `deeptutor/tools/builtin/__init__.py` is the
-authoritative toggle list. Other built-ins are **context-gated** or
-capability-owned: `CONFIGURABLE_BUILTIN_TOOL_NAMES` declares the context-gated
-surface, while `deeptutor/agents/_shared/tool_composition.py` owns the mount
-rules (`ToolMountFlags`) and the always-available workspace tools. Examples
-include `rag`, memory and notebook tools, `read_skill`, deferred MCP/CLI tools,
-`exec`, `ask_user`, and mastery navigation. `--tool` selects from the
-user-toggleable whitelist; it does not bypass context or capability gates.
+## 注释、文档和提交
 
-### Level 2 — Capabilities
+怎么写见[代码和文档](docs/rules/code-and-docs.md)，怎么提 PR 见 [CONTRIBUTING.md](CONTRIBUTING.md)。`python scripts/checks/plain_comments.py` 拦新写进来的内部编号和改动记录；确实要留的，在同目录的 `plain_comments.toml` 里写明理由。
 
-Multi-stage pipelines that own the turn:
+## 来源和许可的写法
 
-| Capability       | Stages                                                |
-| ---------------- | ----------------------------------------------------- |
-| `chat`           | exploring → responding (single agentic loop, default) |
-| `ask_questions`  | responding (chat loop forced through `ask_user`)      |
-| `deep_solve`     | responding (chat loop + solve planning tools)         |
-| `deep_question`  | ideation → generation                                 |
-| `deep_research`  | rephrasing → decomposing → researching → reporting    |
-| `visualize`      | analyzing → generating → reviewing (SVG / Chart.js / Mermaid / HTML; or routes to Manim sub-stages via `render_type`) |
-| `math_animator`  | concept_analysis → concept_design → code_generation → code_retry → summary → render_output |
-| `mastery_path`   | responding (Guided Learning — chat loop + mastery tools, gated per topic type) |
-| `immersive_reading` | responding (document- or timestamp-grounded media reading loop) |
-| `video_lesson`   | code_generation → render_check → render_output (Remotion lesson played live in the browser, with TTS narration) |
+**改过 DeepTutor 的文件：** 开头留一行固定的声明 `Modified by the Gradus project, 2026.`，不写改了什么。把它的代码搬到别处也一样；自己写的文件不写。
 
-All capabilities converge on `emit_capability_result()` in
-`deeptutor/agents/_shared/capability_result.py` so every turn emits the same envelope
-(response payload + `cost_summary` from `UsageTracker`). Status copy and
-prompts are i18n'd via `capabilities/prompts/{en,zh}/<name>.yaml`.
+运行 `python scripts/licence_notices.py` 会补上或改正。写不了注释的文件，由它列进 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-## CLI Usage
+**抄别人的代码或组件：** 在 `THIRD_PARTY_NOTICES.md` 加一节，写项目链接、版本或提交、许可、版权人、放在哪些文件，并附许可原文。脚本生成的那一段不要手改。能不能抄，见[界面规则](docs/rules/ui.md#页面从哪来)。
 
-```bash
-# Install from the current dev source checkout
-python -m pip install -r requirements/full.txt
-python -m pip install -e . --no-deps
-
-# Alternative in 1.7.0: choose one in a separate wheel environment
-python -m pip install "deeptutor[full]"  # Full app, CLI + Web/API
-python -m pip install deeptutor         # Core CLI/SDK (chat + ask_questions)
-python -m pip install deeptutor-cli     # Compatibility alias for core
-
-# Run any capability
-deeptutor run chat "Explain Fourier transform"
-deeptutor run deep_solve "Solve x^2=4" --kb my-kb
-deeptutor run visualize "Animate sine wave" --config render_mode=manim_video
-
-# Interactive REPL
-deeptutor chat
-# (inside the REPL: /regenerate or /retry re-runs the last user message)
-
-# Partners (IM-connected companions)
-deeptutor partner list
-
-# Knowledge bases, memory, server
-deeptutor kb list
-deeptutor kb create my-kb --doc textbook.pdf
-deeptutor memory show
-deeptutor serve --port 8001       # API server only
-deeptutor start                   # backend + frontend together
-```
-
-Examples beyond core require their owning modules; use `deeptutor module list`
-to inspect installed/enabled/ready states and `deeptutor plugin list` to discover
-registered capabilities and tools. Source Web startup also needs Node.js 22 LTS
-and `npm ci --legacy-peer-deps` in `web/`. CLI-only source users can skip frontend
-setup, but still need the full Python dependencies. Follow
-[Agent Setup](docs-for-dev/AGENT_SETUP.md) for credentials and verification.
-
-## Key Files
-
-| Path                                       | Purpose                              |
-| ------------------------------------------ | ------------------------------------ |
-| `deeptutor/runtime/orchestrator.py`        | `ChatOrchestrator` — unified entry   |
-| `deeptutor/runtime/launcher.py`            | Backend + frontend lifecycle / port discovery |
-| `deeptutor/runtime/registry/`              | Tool + Capability registries         |
-| `deeptutor/runtime/bootstrap/builtin_capabilities.py` | Built-in capability class paths |
-| `deeptutor/services/config/runtime_settings.py` | JSON settings + process-env overrides |
-| `deeptutor/services/subagent/`             | Local/remote agent connectors; register each backend in `registry.py` and its model options in `models.py` (Grok CLI uses native `streaming-json`) |
-| `deeptutor/core/stream.py`, `deeptutor/runtime/stream_bus.py` | StreamEvent protocol + async fan-out |
-| `deeptutor/core/tool_protocol.py`          | `BaseTool` + `ToolDefinition`         |
-| `deeptutor/core/capability_protocol.py`    | `TurnCapability` + `CapabilityManifest` |
-| `deeptutor/core/context.py`                | `UnifiedContext` dataclass            |
-| `deeptutor/tools/builtin/__init__.py`      | All built-in tool wrappers           |
-| `deeptutor/capabilities/`                  | Built-in capability implementations  |
-| `deeptutor/app/`                           | `DeepTutorApp` SDK facade + durable application service |
-| `deeptutor_cli/main.py`                    | Typer CLI entry point                |
-| `deeptutor/api/routers/unified_ws.py`      | Unified WebSocket endpoint           |
-| `apps/desktop/`                            | Open DeepTutor desktop apps for MacOS and Windows (Electron shell + bundled core; per-target builds in `platforms/`) |
-
-## Dependency Layers
-
-The 1.7.0 layout is modular; 1.6.15 and earlier packages use the
-previous layout. Core owns the CLI, SDK and shared runtime; feature wheels must
-match its version. `deeptutor-cli` is a metadata-only compatibility alias.
-For development, use source or [local wheels](docs-for-dev/MODULES.md).
-
-Module manifests own dependency groups; generated requirements files support
-source, Docker and CI installs. `pyproject.toml` stores extra templates under
-`tool.deeptutor.optional-dependencies`; `build_metadata.py` resolves same-version
-wheel pins. Source checkouts expose all modules and install external dependencies
-through `requirements/full.txt`, followed by `pip install -e . --no-deps`.
-Use the source helper for optional extras rather than installing feature wheels
-over the checkout:
-
-```bash
-python scripts/install_extras.py partners       # Partner channel SDKs
-python scripts/install_extras.py matrix         # Matrix channel without E2EE/libolm
-python scripts/install_extras.py matrix-e2e     # Matrix with end-to-end encryption
-python scripts/install_extras.py math-animator  # Manim; also needs system LaTeX/ffmpeg
-python scripts/install_extras.py dev            # Test / lint tooling
-python scripts/install_extras.py all            # Full + Manim + dev dependencies
-```
-
-Stop DeepTutor before module changes. Source supports `module enable/disable`;
-wheel environments also support `module install/uninstall`. Upgrading a legacy
-`deeptutor-cli` installation requires uninstalling it before installing the new
-packages, preserving the same `DEEPTUTOR_HOME`; see the setup guide. Validate
-with `python -m pip check`, `deeptutor module list`, and the setup readiness checks.
+**提示词里摘录的文字：** 在同一个文件里用 HTML 注释写明作者、书名、版本、章节、许可和改动。加载时会剥掉注释，模型看不到。含 CC BY-SA 摘录的文件，整个文件按 CC BY-SA 授权。

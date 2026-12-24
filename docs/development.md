@@ -1,0 +1,113 @@
+# 本机开发
+
+写给要在自己电脑上跑起来、改代码、跑测试的人。提交和开 PR 见 [CONTRIBUTING.md](../CONTRIBUTING.md)，程序怎么分工见 [architecture.md](architecture.md)。命令默认在仓库根目录运行。
+
+## 安装
+
+需要 Python 3.12–3.15（建议 3.12，CI 和镜像用 3.15t）、Node.js 22 和 Docker。Docker 只用来跑本地登录。
+
+```bash
+python -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activate
+python -m pip install -r requirements/full.txt -r requirements/dev.txt -c deploy/prod/constraints.txt
+python -m pip install -e . --no-deps
+python -m pip install ruff==0.17.3
+(cd web && npm ci --legacy-peer-deps)
+```
+
+- 不要漏掉 `-c deploy/prod/constraints.txt`：它固定成 CI 和镜像用的版本。FastAPI 新一点，导出的接口文件就会不同，CI 不通过。
+- 可选依赖用 `python scripts/install_extras.py <名字>` 装。它装失败也不会报错退出，输出里有 `pip exited` 就再跑一次。不要把功能包的 wheel 装在源码环境上，会分不清用的是哪份代码。
+
+## 登录和启动
+
+必须登录才能用。`python scripts/dev_setup.py` 用 Docker 起一个本地 Casdoor，建好账号 `dev`，把设置写进 `.env.local`，再打印启动命令。密码是其中的 `GRADUS_DEV_PASSWORD`。换端口、清空重来见 [deploy/local](../deploy/local/README.md)。
+
+```bash
+# 终端 1：后端，端口 8001；加 DEEPTUTOR_DEV_RELOAD=1 会在改代码后自动重启
+set -a; . ./.env.local; set +a; python -m deeptutor.api.run_server
+# 终端 2：界面
+cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
+```
+
+打开 `http://localhost:3782`，不要用 `127.0.0.1`：登录后会跳回 `localhost`，换了名字就不认登录状态。
+
+- 应用不会自己读 `.env` 或 `.env.local`，每个终端都要先载入。
+- 后端默认只有本机能访问。要让同一局域网的设备访问，把 `.env.local` 里的 `BACKEND_HOST` 改成 `0.0.0.0`。
+- 数据放在 `DEEPTUTOR_HOME` 下的 `data/`，`dev_setup.py` 已设成 `.local/dev/home`。没载入 `.env.local` 就运行后端或导出脚本，会写到仓库根的 `data/`。不要指向有真实学生数据的目录。
+- 界面默认是英文，在“Settings → General”里换。下面的菜单名按中文界面写。
+- 普通模式、对话标题和课程名建议用后端自己的模型：用管理员账号在“管理员面板 → 提供方”里加一个自定义端点，再到“模型”里加模型。
+
+## 本机跑讲解要填哪些模型配置
+
+学习模式的问题由后端交给 `tutor/`。它是单独的程序，有自己的模型设置，网页里选的模型对它不起作用。有一个兼容 OpenAI 的端点就够，不需要模型网关。
+
+1. 先运行过 `dev_setup.py`。如果学习模式回答 `Unknown capability: tm_mastery`，说明装的包比代码旧，重新运行 `python -m pip install -e . --no-deps`。
+2. 在 `.env.local` 里加下面几行。前三个值自己编，互不相同，每个至少 16 个字符。
+
+   ```bash
+   TM_SERVICE_TOKEN=...
+   TM_RETRIEVAL_TOKEN=...
+   TM_RETRIEVAL_SECRET=...
+   TM_SERVICE_URL=http://127.0.0.1:8000     # 讲解的端口，用 TM_PORT 改
+   TM_RETRIEVAL_URL=http://127.0.0.1:8001   # 后端的端口
+   TM_HOST=127.0.0.1
+   TM_MODEL_REGISTRY_PATH=../.local/dev/model_registry.json
+   TM_MODEL_BASE_URL=https://your-endpoint.example/v1
+   GOMODEL_API_KEY=...                      # 上面那个端点的密钥
+   ```
+
+3. 写 `.local/dev/model_registry.json`，`model` 填模型名：
+
+   ```json
+   {"version": "local",
+    "providers": {"gomodel": {"protocol": "chat"}},
+    "models": [{"id": "local", "provider": "gomodel", "model": "your-model-name"}],
+    "default_planner": "local", "default_writer": "local"}
+   ```
+
+   - `protocol`：`chat` 用 `/chat/completions`，`responses` 用 `/responses`。
+   - 模型要支持函数工具和 `tool_choice: "required"`。不支持就在它那一项加 `"tools": false`，这时规划不会查书。
+   - 端点要接受 `minimal` 这一档思考强度，写回答时都用它。
+4. 重启后端，让它也载入这些设置。再开一个终端启动讲解：
+
+   ```bash
+   set -a; . ./.env.local; set +a; sh tutor/service/start.sh
+   ```
+
+5. 登录，把输入框切到学习模式再提问。地址、密钥或模型名填错时，页面只会说这一轮没能规划出来，原因在 `tutor/plugin/runtime/logs/tm.log` 的 `detail`。
+
+**课本要自己上传。** 在“知识库”里新建一个，选中它再点“上传”。讲解只查 `$DEEPTUTOR_HOME/data/knowledge_bases/kb_config.json` 里标了 `"purpose": "textbook"` 的知识库。现在没有页面能设，要在那个库的条目里手工加，不用重启，而且只能加给一个库。
+
+下面的都可以不设，讲解照样能跑，只是少些东西：
+
+| 没设 | 少了什么 |
+|---|---|
+| `DEEPTUTOR_KB_EMBED_URL`、`DEEPTUTOR_KB_RERANK_URL`、`DEEPTUTOR_KB_API_KEY_ENV` | 只按关键词找书，不排序，后端日志有 `kb_hybrid_degraded`。按意思找还要先用 `scripts/build_kb_dense_index.py` 建索引 |
+| `DEEPTUTOR_CHEAP_FIRST_QUERY_PROVIDER=deeptutor` | 不把问题改写成检索词，除非设了 `DEEPSEEK_API_KEY`。设了它就由后端自己的模型改写 |
+| `OPENROUTER_API_KEY`，并把 `TM_JEV_URL` 和 `DEEPTUTOR_CHEAP_FIRST_JEV_URL` 都设成 `https://openrouter.ai/api/alpha/decisions` | 不判断材料是否相关，不选课本里的图；讲解的日志有 `[judge]`，学科靠关键词猜 |
+| `EXA_API_KEY`、`TAVILY_API_KEY` | 没有网页搜索 |
+
+## 测试
+
+改动时先跑相关的测试，全量交给 CI。测试不调用真实模型。
+
+| 改了什么 | 跑什么 |
+|---|---|
+| 后端 | `python -m pytest <相关目录>`、`ruff check deeptutor/`、`lint-imports`、`python scripts/check_architecture.py`；全量是 `python -m pytest tests deeptutor/learning/tests` |
+| 后端路由 | `python scripts/build_router_index.py`，提交生成的文件 |
+| 给界面用的接口 | `python scripts/export_frontend_contracts.py`，再 `npm --prefix web run contracts:generate`，提交生成的文件 |
+| `contracts/` 里的接口 | 在主人那边改代码，再运行 `python scripts/export_contracts.py`（讲解的在 `tutor/` 下运行） |
+| 界面 | 在 `web/` 下 `npm run check:fast`；`npm run check` 另外构建并检查页面体积 |
+| 讲解 | 见 [tutor/README.md](../tutor/README.md#测试) |
+| 模块清单或依赖 | `python scripts/sync_module_requirements.py`，见 [modules](../deeptutor/modules/README.md) |
+| 文档 | `python scripts/checks/rules.py`、`python docs/site/build.py --workspace . --allow-missing` |
+| CI 怎么分片 | `python scripts/checks/shards.py backend --total 4`、`python scripts/checks/shards.py web --total 2`，只核对每个测试恰好跑一次 |
+
+- 有的测试需要 Redis 或系统程序，没有就跳过。报告结果时写明跳过了什么。
+- `tests/integration/test_prompt_cache.py` 要设 `DEEPTUTOR_CACHE_E2E=1`，会真的调用模型并花钱。
+- `packages/chat-engine/` 有自己的 `npm test`；CI 只跑它自己的测试，不跑它和 Python 之间的。
+- 测试数据用编的，不用真实对话或课本。
+
+## 排查
+
+- 后端卡住：主循环停顿超过 `GRADUS_LOOP_LAG_DUMP_SECONDS`（默认 5）秒时，日志里有调用栈。停顿超过 `GRADUS_LEASE_MAX_LOOP_STALL_SECONDS`（默认 120）秒，这个进程就不再续占正在跑的轮次。
+- 页面能打开但没有回答：先看浏览器的请求有没有到对的后端，再看后端日志，最后看讲解的日志。

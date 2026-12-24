@@ -1,0 +1,25 @@
+<svg class="" viewBox="8 8 344 424" role="group" aria-label="领域图：用户界面、讲解、学务、证据、通用的几块">
+  <path class="w" d="M150 67V117"/><path class="h" d="M150 123l-4.5 -8h9z"/>
+  <path class="w" d="M210 123V73"/><path class="h" d="M210 67l-4.5 8h9z"/>
+  <path class="w" d="M108 201V253"/><path class="h" d="M108 259l-4.5 -8h9z"/>
+  <path class="w" d="M138 259V207"/><path class="h" d="M138 201l-4.5 8h9z"/>
+  <path class="w" d="M222 201V253"/><path class="h" d="M222 259l-4.5 -8h9z"/>
+  <path class="w" d="M252 259V207"/><path class="h" d="M252 201l-4.5 8h9z"/>
+  <path class="w" d="M153 294H201"/><path class="h" d="M207 294l-8 -4.5v9z"/>
+  <path class="w" d="M40 259V73"/><path class="h" d="M40 67l-4.5 8h9z"/>
+  <path class="w" d="M320 259V73"/><path class="h" d="M320 67l-4.5 8h9z"/>
+  <text class="lab r" x="143" y="99">问题</text>
+  <text class="lab l" x="217" y="99">回答</text>
+  <text class="lab r" x="101" y="234">讲了什么</text>
+  <text class="lab l" x="145" y="234">记录</text>
+  <text class="lab r" x="215" y="234">要什么</text>
+  <text class="lab l" x="259" y="234">材料</text>
+  <text class="lab" x="180" y="285">查课本</text>
+  <text class="lab l" x="47" y="99">课程页</text>
+  <text class="lab r" x="313" y="99">知识库页</text>
+  <a href="#ui"><rect x="10" y="10" width="340" height="54" rx="8"/><text x="180" y="34">用户界面</text><text class="sub" x="180" y="54">学生看到和点的</text><text class="kind" x="19" y="27">支撑域</text></a>
+  <a href="#explain"><rect x="90" y="126" width="180" height="72" rx="8"/><text x="180" y="159">讲解</text><text class="sub" x="180" y="179">把一个内容讲懂</text><text class="kind" x="99" y="143">核心域</text></a>
+  <a href="#study"><rect x="10" y="262" width="140" height="64" rx="8"/><text x="80" y="291">学务</text><text class="sub" x="80" y="311">学到哪、课程</text><text class="kind" x="19" y="279">支撑域</text></a>
+  <a href="#evidence"><rect x="210" y="262" width="140" height="64" rx="8"/><text x="280" y="291">证据</text><text class="sub" x="280" y="311">课本和资料</text><text class="kind" x="219" y="279">支撑域</text></a>
+  <a href="#common"><rect x="10" y="372" width="340" height="58" rx="8"/><text x="180" y="398">通用的几块</text><text class="sub" x="180" y="418">账号、模型、文字识别、可视化……</text><text class="kind" x="19" y="389">通用域</text></a>
+</svg>

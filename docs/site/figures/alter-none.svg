@@ -1,0 +1,17 @@
+<svg class="fig" viewBox="0 0 344 238" role="img" aria-label="没有翻译这一层，接口直接连到讲解里面四处，接口一改，四处都要改">
+  <g class="on"><rect x="97" y="4" width="150" height="38" rx="8"/><text x="172" y="29" style="font-size:15px">证据里面</text></g>
+  <text class="lab l" x="259" y="28">改</text>
+  <path class="w" d="M172 43v9"/>
+  <g class="on"><rect x="97" y="52" width="150" height="38" rx="8"/><text x="172" y="77" style="font-size:15px">接口</text></g>
+  <text class="lab l" x="259" y="76">发新版本</text>
+  <rect class="line" x="1" y="118" width="342" height="118" rx="8"/>
+  <path class="w bad" d="M172 91L49 141"/><path class="h bad" d="M49 147l-5 -8h10z"/>
+  <g class="hit"><rect x="11" y="150" width="76" height="48" rx="8"/><text x="49" y="170" style="font-size:13px">想怎么讲</text><text class="bad" x="49" y="189">✕ 要改</text></g>
+  <path class="w bad" d="M172 91L131 141"/><path class="h bad" d="M131 147l-5 -8h10z"/>
+  <g class="hit"><rect x="93" y="150" width="76" height="48" rx="8"/><text x="131" y="170" style="font-size:13px">写回复</text><text class="bad" x="131" y="189">✕ 要改</text></g>
+  <path class="w bad" d="M172 91L213 141"/><path class="h bad" d="M213 147l-5 -8h10z"/>
+  <g class="hit"><rect x="175" y="150" width="76" height="48" rx="8"/><text x="213" y="170" style="font-size:13px">标出处</text><text class="bad" x="213" y="189">✕ 要改</text></g>
+  <path class="w bad" d="M172 91L295 141"/><path class="h bad" d="M295 147l-5 -8h10z"/>
+  <g class="hit"><rect x="257" y="150" width="76" height="48" rx="8"/><text x="295" y="170" style="font-size:13px">挑配图</text><text class="bad" x="295" y="189">✕ 要改</text></g>
+  <text class="lab" x="172" y="222">讲解里面</text>
+</svg>

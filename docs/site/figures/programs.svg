@@ -1,0 +1,24 @@
+<svg class="fig" viewBox="8 8 344 466" role="img" aria-label="浏览器连到网页，网页连到后端；后端连到讲解服务、模型网关、登录、文字识别和网页搜索；讲解服务连到模型网关">
+  <g class=""><rect class="" x="24" y="10" width="140" height="44" rx="8"/><text class="" x="94" y="38">浏览器</text></g>
+  <rect class="line" x="10" y="88" width="340" height="180" rx="8"/>
+  <text class="lab r" x="340" y="107">主程序</text>
+  <path class="w" d="M84 57V107"/><path class="h" d="M84 113l-4.5 -8h9z"/>
+  <g class=""><rect class="" x="24" y="116" width="140" height="54" rx="8"/><text class="" x="94" y="140">网页</text><text class="sub" x="94" y="160">学生看到的界面</text></g>
+  <path class="w" d="M84 173V193"/><path class="h" d="M84 199l-4.5 -8h9z"/>
+  <g class=""><rect class="" x="24" y="202" width="312" height="54" rx="8"/><text class="" x="180" y="226">后端</text><text class="sub" x="180" y="246">存数据，调度其他程序</text></g>
+  <path class="w" d="M54 259V311"/><path class="h" d="M54 317l-4.5 -8h9z"/>
+  <text class="lab r" x="47" y="294">问题</text>
+  <path class="w" d="M116 317V265"/><path class="h" d="M116 259l-4.5 8h9z"/>
+  <text class="lab l" x="123" y="294">要材料</text>
+  <g class=""><rect class="" x="10" y="320" width="160" height="62" rx="8"/><text class="" x="90" y="348">讲解服务</text><text class="sub" x="90" y="368">单独的一个程序</text></g>
+  <path class="w" d="M90 385V407"/><path class="h" d="M90 413l-4.5 -8h9z"/>
+  <g class=""><rect class="" x="10" y="416" width="160" height="54" rx="8"/><text class="" x="90" y="440">模型网关</text><text class="sub" x="90" y="460">转给各家 AI 模型</text></g>
+  <path class="w" d="M190 259V449"/>
+  <path class="w" d="M190 428H178"/><path class="h" d="M173 428l8 -4.5v9z"/>
+  <path class="w" d="M190 341H214"/><path class="h" d="M220 341l-8 -4.5v9z"/>
+  <path class="w" d="M190 395H214"/><path class="h" d="M220 395l-8 -4.5v9z"/>
+  <path class="w" d="M190 449H214"/><path class="h" d="M220 449l-8 -4.5v9z"/>
+  <g class=""><rect class="" x="223" y="320" width="127" height="42" rx="8"/><text class="" x="286.5" y="347">登录</text></g>
+  <g class=""><rect class="" x="223" y="374" width="127" height="42" rx="8"/><text class="" x="286.5" y="401">文字识别</text></g>
+  <g class=""><rect class="" x="223" y="428" width="127" height="42" rx="8"/><text class="" x="286.5" y="455">网页搜索</text></g>
+</svg>

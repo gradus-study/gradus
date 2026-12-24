@@ -1,0 +1,52 @@
+<!-- title: 系统怎么跑起来 -->
+<div class="pair top">
+<div>
+<p>系统由几个程序组成，各跑各的，互相发请求。</p>
+<p>学生只碰得到网页和登录。其余都在后面。</p>
+<p>可视化还没接进来，没画。</p>
+</div>
+{{figure:programs}}
+</div>
+
+<h2>每个程序做什么</h2>
+<table class="progs">
+<thead><tr><th>程序</th><th>做什么</th><th>数据在哪</th></tr></thead>
+<tbody>
+<tr><th scope="row">网页</th><td>学生看到和点的界面。</td><td class="soft">不存学习数据。</td></tr>
+<tr><th scope="row">后端</th><td>收发对话，管课程和资料，替讲解查课本。</td><td class="soft">对话在 <code>chat_history.db</code>，学习记录在 <code>mastery.sqlite3</code>，每个资料库各有一个 <code>tm_fts.sqlite3</code>。</td></tr>
+<tr><th scope="row">讲解服务</th><td>决定怎么讲，写出回答。</td><td class="soft">没有数据库，只有运行日志。</td></tr>
+<tr><th scope="row">模型网关</th><td>把请求转给各家 AI 模型。现成程序 GoModel。</td><td class="soft">只记用量，不记对话内容。</td></tr>
+<tr><th scope="row">登录</th><td>核对账号，管谁能用什么。现成程序 Casdoor。</td><td class="soft">账号和权限存在它自己的数据库里。</td></tr>
+<tr><th scope="row">文字识别</th><td>把扫描页转成文字，学生传资料时才用到。</td><td class="soft">结果交回后端保存。</td></tr>
+<tr><th scope="row">网页搜索</th><td>搜外面的网页。用外部服务。</td><td class="soft">我们不存。</td></tr>
+</tbody>
+</table>
+
+<h2>学生发一句话之后</h2>
+<div class="pair top">
+<ol class="steps">
+<li>网页把问题发给后端。</li>
+<li>后端带上课程和学习记录，交给讲解。</li>
+<li>讲解请模型想好怎么讲、要不要翻书。</li>
+<li>要翻书，就向后端要材料。</li>
+<li>后端查课本，交回原文和页码。</li>
+<li>讲解请模型写出回答。</li>
+<li>回答交给后端。</li>
+<li>后端存下对话，显示给学生。</li>
+<li>讲解告诉后端这轮讲了什么，后端记进学习记录。</li>
+</ol>
+{{figure:one-turn}}
+</div>
+<p class="note after">这是学习模式。普通模式不经过讲解，由后端直接请模型回答。</p>
+
+<h2>代码在哪个仓库</h2>
+<div class="pair top">
+<dl class="big">
+<dt>{{app}}</dt><dd>主仓：网页、后端和讲解。规则、词表、领域图和这个网站也在这里。网页和后端是在开源项目 DeepTutor 上改的；讲解是自己写的，在 <code>tutor/</code>。</dd>
+<dt>{{ocr}}</dt><dd>文字识别。</dd>
+<dt>{{viz}}</dt><dd>可视化。</dd>
+<dt>{{private}}</dt><dd>讨论、研究依据和内部材料。一直私有，没有程序。</dd>
+</dl>
+{{figure:repositories}}
+</div>
+<p class="note after">为什么这样分，见<a href="../rules/repositories.html">仓库、分支和许可</a>。</p>

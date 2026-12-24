@@ -1,0 +1,105 @@
+<!-- title: 本地开发 -->
+<p>现在能在自己电脑上改代码、跑测试，也能登录、看页面。<b>还不能</b>对话。</p>
+<table class="judge">
+<thead><tr><th>哪部分</th><th>跑测试和检查</th><th>启动起来用</th></tr></thead>
+<tbody>
+<tr><th scope="row">讲解（<code>{{tutor}}</code>）</th><td data-l="测试">能</td><td data-l="启动">能，但没有密钥就答不了话</td></tr>
+<tr><th scope="row">网页后端（<code>{{app}}</code>）</th><td data-l="测试">能</td><td data-l="启动">能，用本地账号登录</td></tr>
+<tr><th scope="row">网页前端（<code>{{app}}/web</code>）</th><td data-l="测试">能</td><td data-l="启动">能，用本地账号登录</td></tr>
+</tbody>
+</table>
+
+<h2>改一次代码，走这几步</h2>
+<ol class="flow">
+<li><b>拉分支</b><span>从 main 开始</span></li>
+<li><b>改代码</b><span>只改一块</span></li>
+<li><b>跑测试</b><span>命令在下面</span></li>
+<li><b>开草稿 PR</b><span>请人来审</span></li>
+<li><b>转正式</b><span>CI 自动跑</span></li>
+<li><b>合入 main</b><span>审过了就合</span></li>
+</ol>
+<p class="note after">草稿 PR 不跑 CI，转成正式才跑。CI 就是把下面这些测试和检查自动跑一遍。</p>
+
+<h2>先装好</h2>
+<ul>
+<li>Git，和能访问仓库的 GitHub 账号</li>
+<li>Python 3.12</li>
+<li>Node.js 22（只改讲解就不用装）</li>
+<li>Docker 或 Podman，要带 compose 命令（要在本地登录才装）</li>
+</ul>
+<p>命令在 Linux 上试过。macOS 应该差不多，Windows 没试过。</p>
+
+<h2>改讲解</h2>
+<p>最容易上手：不用密钥，装好后不用联网。</p>
+<h3>下载，装环境</h3>
+<pre><code>git clone https://github.com/gradus-study/{{app}}.git
+cd {{tutor}}
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r ../requirements/tutor-dev.txt -c ../deploy/prod/constraints.txt</code></pre>
+<h3>提交前跑</h3>
+<pre><code>export PYTHONPATH=tests/stubs:$PWD
+export NO_PROXY=localhost,127.0.0.1,testserver
+python -m pytest -q -p no:cacheprovider -n 8 tests
+python scripts/export_contracts.py --check</code></pre>
+<p>测试约一分半。最后一条检查接口文件和代码对不对得上。</p>
+<p class="note">单独启动讲解服务的办法在 <code>{{tutor}}/service/README.md</code>。</p>
+
+<h2>改网页后端</h2>
+<h3>下载，装环境</h3>
+<pre><code>git clone https://github.com/gradus-study/{{app}}.git
+cd {{app}}
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements/full.txt
+pip install -e . --no-deps
+python scripts/install_extras.py dev
+pip install ruff==0.17.3</code></pre>
+<p class="note">倒数第二条装失败了也不会停。看到 <code>pip exited</code> 就再跑一次。</p>
+<h3>提交前跑</h3>
+<p>先跑和改动有关的测试，例如学务：</p>
+<pre><code>python -m pytest -q -p no:cacheprovider -n 8 deeptutor/learning/tests</code></pre>
+<p>再跑检查：</p>
+<pre><code>ruff check deeptutor/
+lint-imports
+python scripts/export_contracts.py --check
+python scripts/build_router_index.py --check</code></pre>
+<p>提交以后、开 PR 之前，再跑这两条：</p>
+<pre><code>python scripts/checks/context_scope.py
+python scripts/checks/plain_comments.py</code></pre>
+<p>第一条看是不是只改了一块，第二条看注释里有没有编号和更改记录。确实要跨块时，给 PR 打上“跨上下文”标签，第一条就会放行。</p>
+<p class="note">全部测试近两万条，交给 CI 跑就行。</p>
+
+<h2>改网页前端</h2>
+<p>代码在同一个仓库，进 <code>web</code> 目录。</p>
+<pre><code>cd web
+npm ci --legacy-peer-deps
+npm run check:fast</code></pre>
+<p>最后一条把类型、测试、代码检查、翻译都查一遍，要十分钟左右。</p>
+
+<h2>启动网页，登录</h2>
+<p>先按上面装好后端和前端。都在 <code>{{app}}</code> 目录，后端的虚拟环境要激活。</p>
+<h3>备好本地账号</h3>
+<pre><code>python scripts/dev_setup.py</code></pre>
+<p>它在本机启动登录程序 Casdoor，建一个管理员账号 <code>dev</code>。第一次要下载 Casdoor 的镜像，解开后约 180 MB。密码随机生成，在 <code>.env.local</code> 的 <code>GRADUS_DEV_PASSWORD</code> 那一行。</p>
+<h3>启动</h3>
+<p>开两个终端：</p>
+<pre><code># 终端一：后端
+source .venv/bin/activate
+set -a; . ./.env.local; set +a
+python -m deeptutor.api.run_server</code></pre>
+<pre><code># 终端二：前端
+cd web
+DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782</code></pre>
+<p>打开 <code>http://localhost:3782</code>，不要用 <code>127.0.0.1</code>，否则登录会失败。改了后端代码，要重启终端一。</p>
+<p>电脑重启以后，再跑一次 <code>dev_setup.py</code> 就行，账号和数据都还在。</p>
+<p class="note">端口被占用、想清空重来，看 <code>{{app}}/deploy/local/README.md</code>。</p>
+
+<h2>想在本地对话</h2>
+<p>要自己准备模型的地址和密钥，填哪几项见 <code>{{app}}/docs/development.md</code>。测试用的书也自己上传。</p>
+
+<h2>还没写好</h2>
+<ul>
+<li><b>一条命令跑完 CI。</b>只有可视化仓库有：<code>ci/run.sh</code>，要先按 <code>ci/README.md</code> 准备镜像。其他仓库照上面逐条跑。</li>
+</ul>
+<p>界面改动也可以先做成单独的 demo 网页，再<a href="join.html">开讨论</a>。</p>

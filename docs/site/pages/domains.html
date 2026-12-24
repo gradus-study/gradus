@@ -1,0 +1,186 @@
+<!-- title: 领域开发入门 -->
+<!--
+这些说法的出处，改之前请先核对：
+  各种关系、上游下游、PL、OHS、ACL、核心域、通用子域：
+    Eric Evans, Domain-Driven Design Reference: Definitions and Pattern Summaries, 2015, CC BY 4.0
+    https://www.domainlanguage.com/wp-content/uploads/2016/05/DDD_Reference_2015-03.pdf
+    （第 IV 章 Context Mapping、第 V 章 Distillation）
+  支撑子域：Vaughn Vernon, Implementing Domain-Driven Design, 2013, 第 2 章
+  大泥球：Brian Foote, Joseph Yoder, Big Ball of Mud, http://www.laputan.org/mud/mud.html
+例子里的字段取自 contracts/examples/dt.retrieval_search.v5/response.results.json。
+-->
+<p>领域驱动设计，说的是按业务分块写软件：一块管一件事，块和块之间只走说好的接口。这一页只讲 Gradus 用到的部分，十分钟能读完。</p>
+<p>每一块有自己的边界和自己的词，这叫限界上下文和通用语言。还不熟，先看<a href="blocks.html">看懂领域图</a>。</p>
+
+<h2>先分轻重：三类子域</h2>
+<p>力气有限，不能每一块都精雕细琢。分不清轻重，就会花两周重写登录，讲解却还是讲不懂。</p>
+<div class="three">
+<section>
+<h3>{{tier:核心}}核心域 <span class="soft">Core</span></h3>
+<p>产品好不好，全看它。自己写，慢慢磨。</p>
+<p class="soft">Gradus 只有一块：讲解。</p>
+</section>
+<section>
+<h3>{{tier:支撑}}支撑域 <span class="soft">Supporting</span></h3>
+<p>核心离不开它，市面上又没有正好合适的。自己写，够用就行。</p>
+<p class="soft">学务、证据、用户界面。</p>
+</section>
+<section>
+<h3>{{tier:通用}}通用域 <span class="soft">Generic</span></h3>
+<p>哪个产品都要有。用现成的，要能换掉。</p>
+<p class="soft">账号、计费、模型网关、文字识别等。</p>
+</section>
+</div>
+
+<h2>两块之间，默认这样连</h2>
+<p><b>一方发布接口，另一方在入口翻译成自己的说法。</b>两边不共用内部代码，也不读对方的数据库。</p>
+<p>用讲解向证据要材料这件事，走一遍。</p>
+<div class="pair top">
+<div>
+<h3>PL：接口的格式</h3>
+<p>已发布语言，Published Language。写成文件、带版本号的格式：有哪几项，每项什么意思。没有它，双方只能猜对方的数据长什么样。</p>
+<p><code>{{interface:dt.retrieval_search}}</code></p>
+<h3 class="gap">OHS：对外开的门</h3>
+<p>开放主机服务，Open-host Service。谁要用，都走这一套公开的调用办法。没有它，每来一家就得单独做一个。</p>
+<p>证据开的门是 <code>POST /internal/tm/retrieval/search</code>，代码在：</p>
+<p><code class="path">{{app}}/deeptutor/adapters/tm_service/retrieval_endpoint.py</code></p>
+<h3 class="gap">ACL：入口的翻译</h3>
+<p>防腐层，Anticorruption Layer。用的一方在自己门口写一层代码，把收到的东西换成自己的说法。没有它，对方的词会一路流进来，对方一改，处处要跟着改。</p>
+<p><code class="path">{{tutor}}/plugin/tm/services/bridge.py</code><code class="path">{{tutor}}/plugin/tm/services/source_identity.py</code></p>
+</div>
+{{figure:handover}}
+</div>
+<p class="after">门和格式归给的一方，翻译归用的一方。文档里常写成 <b>OHS/PL → ACL</b>，就是这个意思。</p>
+
+<h3 class="gap">对方改了，我要改哪里</h3>
+<div class="two">
+<section>
+{{figure:alter-inside}}
+<p class="after">证据换了找书的办法。只改证据。</p>
+</section>
+<section>
+{{figure:alter-interface}}
+<p class="after">接口的一项要改。证据发新版本，讲解只改入口。</p>
+</section>
+</div>
+
+<div class="wrong">
+<h3>反例：少了翻译这一层</h3>
+<div class="pair">
+<div>
+<p>对方的格式直接流进讲解里面，好几处都照着它写。</p>
+<p>同样改接口的一项：有翻译，只改入口一处；没有，用到的地方处处要改，漏一处就出错。</p>
+</div>
+{{figure:alter-none}}
+</div>
+</div>
+<p class="note">原书里，防腐层多用来对付难合作的一方或旧系统。我们默认都加：维护的人少，通用的几块又随时可能换，多写一层比到处改省事。</p>
+
+<h2>还有几种关系</h2>
+<p>先说两个词。给东西的一方叫上游，用东西的一方叫下游：上游一改，下游就受影响，反过来不会。</p>
+<h3 class="gap">我们用这三种</h3>
+<div class="ways">
+<section>
+{{figure:way-customer}}
+<h3>客户和供应方 <span class="soft">Customer/Supplier</span></h3>
+<p>下游说需要什么，上游排进计划里做。不这样，上游只按自己方便给，下游用不上。</p>
+<p class="soft">讲解要当前的知识点、它的前置和上一个，学务就给这几项。<code>{{interface:deeptutor.mastery_snapshot}}</code></p>
+</section>
+<section>
+{{figure:way-conform}}
+<h3>遵奉者 <span class="soft">Conformist</span></h3>
+<p>下游不翻译，完全照上游的来。省事，但上游一改就得跟，所以只用在界面。</p>
+<p class="soft">界面照讲解定的格式显示回复。原书里这是下游没得选；我们是有意的：怎么呈现也是讲解的一部分，界面不该改写。<code>{{interface:tm.stream_event}}</code></p>
+</section>
+<section>
+{{figure:way-separate}}
+<h3>各走各路 <span class="soft">Separate Ways</span></h3>
+<p>两块没什么要交换的，就不连。为了“以后也许有用”先连上，只会多一处要维护。</p>
+<p class="soft">普通 agent 做表格、PPT，不碰学生的学习记录，所以和学务没有线。<code>{{app}}/deeptutor/agents/chat/</code></p>
+</section>
+</div>
+
+<h3 class="gap">我们不用这两种</h3>
+<p>它们不算错，人多、天天碰面的团队用得上。我们人少，还有几个 agent 同时在写代码，最难的就是两边一起改。所以宁可多写一层翻译。</p>
+<div class="ways">
+<section>
+{{figure:way-kernel}}
+<h3>共享内核 <span class="soft">Shared Kernel</span></h3>
+<p>两块共用一小份代码。</p>
+<p><strong>为什么不用：</strong>一边改了，另一边也得跟着改、跟着测。漏改一处，坏的是对方，自己还看不出来。省下的只是几行重复的代码。</p>
+<p class="soft">唯一的例外：可视化内部共用“图有哪几类、结果长什么样”。它很小，由一个人维护。<code>{{viz}}/packages/viz-core/src/viz_core/render.py</code></p>
+</section>
+<section>
+{{figure:way-partner}}
+<h3>合作关系 <span class="soft">Partnership</span></h3>
+<p>两块一起计划、一起改、一起上线。</p>
+<p><strong>为什么不用：</strong>一边没做完，另一边只能等。改接口时发一个新版本，对方改好入口就行，不用两边每一步都商量。</p>
+<p class="soft">唯一的例外：换接口版本的那一次，讲解和主程序要同一批上线。<code>{{app}}/docs/deployment.md</code></p>
+</section>
+</div>
+<p class="after">觉得非共用不可，先开讨论，不要直接写。</p>
+
+<h3 class="gap">怎么选</h3>
+<ol>
+<li>两块真的要交换东西吗？不要，就不连。</li>
+<li>要，就用默认的做法：一方发布接口，另一方在入口翻译。</li>
+<li>给什么由谁定？讲解要用的，由讲解说需要什么。</li>
+</ol>
+
+<div class="wrong">
+<h3>反例：大泥球 <span class="soft">Big Ball of Mud</span></h3>
+<div class="pair">
+<div>
+<p>没有边界，词混着用，改一处不知道会坏哪里。不是选出来的，是没管住长成的。</p>
+<p class="soft">我们正在离开它。比如归证据的题库代码，还放在学务的目录里：<code>{{app}}/deeptutor/learning/exercise_index.py</code></p>
+</div>
+{{figure:way-mud}}
+</div>
+</div>
+
+<h2>怎么读领域图</h2>
+<p>点开一块，左边是它要用的，右边是它交出的，框里写着是什么。</p>
+<table class="look">
+<thead><tr><th>图上</th><th>意思</th><th>例子</th></tr></thead>
+<tbody>
+<tr><th scope="row">{{line:plain}}</th><td>已经在用</td><td class="soft">证据把材料给讲解</td></tr>
+<tr><th scope="row">{{line:undone}}</th><td>计划中，还没接上</td><td class="soft">讲解向可视化要图</td></tr>
+<tr><th scope="row">{{tangled}}</th><td>两块的代码还缠在一起，要拆开</td><td class="soft">学务和证据</td></tr>
+</tbody>
+</table>
+<p class="after">两块之间怎么连，写在图下面的“和谁来往”里：</p>
+<table class="look">
+<thead><tr><th>图下面写着</th><th>意思</th><th>例子</th></tr></thead>
+<tbody>
+<tr><th scope="row"><span class="how">在入口翻译</span></th><td>收到后，先换成自己的说法，就是上面说的 ACL</td><td class="soft">讲解收到证据的材料</td></tr>
+<tr><th scope="row"><span class="how">照着用</span></th><td>接口是什么样，就怎么用，不另外翻译</td><td class="soft">界面显示讲解的回复</td></tr>
+<tr><th scope="row"><span class="how">发通知</span></th><td>告诉对方发生了什么，怎么处理由对方定</td><td class="soft">对话删了，通知证据</td></tr>
+</tbody>
+</table>
+<p class="after">去<a href="../map.html">领域图</a>里点几块看看。</p>
+
+<h2>反例：常见的错法</h2>
+<p>都是代码里现在还有的。看到类似的，不要照着写。</p>
+<table class="judge wrongs">
+<thead><tr><th>错法</th><th>现在在哪里</th><th>改成</th></tr></thead>
+<tbody>
+<tr><th scope="row">直接读写对方的数据库</th><td data-l="现在在哪里">复习记录归学务，却存在对话记录的数据库里，还直接查对话的表<code>{{app}}/deeptutor/services/practice/storage.py</code></td><td data-l="改成">学务存自己的库。对话删没删，听对话记录的通知</td></tr>
+<tr><th scope="row">直接调用对方里面的代码</th><td data-l="现在在哪里">证据要联网，直接调用搜索的代码<code>{{app}}/deeptutor/services/rag/pipelines/cheap_first/web_fallback.py</code></td><td data-l="改成">走网页服务的接口，在证据的入口翻译</td></tr>
+<tr><th scope="row">抄一份对方的代码</th><td data-l="现在在哪里">文字识别的仓库里，有一份从主仓抄来的检查代码<code>{{ocr}}/ocr_serving/dtshim/</code></td><td data-l="改成">只按发布的接口格式检查</td></tr>
+<tr><th scope="row">把对方的词带进自己的代码</th><td data-l="现在在哪里">讲解内部的名字 <code class="word">tm_mastery</code>，在对话记录的代码里写死了很多处<code>{{app}}/deeptutor/services/session/_turn_runtime_shared.py</code></td><td data-l="改成">这个名字只出现在接口和入口，里面用自己的词</td></tr>
+<tr><th scope="row">替对方做决定</th><td data-l="现在在哪里">证据交回图表时，附带一项 <code class="word">viz_suggested</code>，建议另外画图<code>{{interface:dt.retrieval_figures}}</code></td><td data-l="改成">去掉这一项。要不要画图，讲解自己判断</td></tr>
+</tbody>
+</table>
+<p class="note after">接口文件可以放心用：<code>contracts/</code> 里的就是发布出来给人用的。别的仓库发布的，在 <code>contracts/vendor/</code> 留一份副本，会自动检查和原件一不一样，不算抄。</p>
+
+<h2>动手前，先问这几句</h2>
+<p>我要用另一块的东西：</p>
+<ol>
+<li>它归哪一块？查<a href="../map.html">领域图</a>和<a href="../glossary.html">词表</a>。</li>
+<li>那一块有没有现成的接口？看它的代码说明和 <code>contracts/</code>。</li>
+<li>没有接口：先开讨论，请那一块加。不先去读它的数据。</li>
+<li>拿到以后，在我这边叫什么？在哪个文件里翻译？</li>
+<li>查不到、出错了，我这边怎么办？</li>
+<li>它变了，需要通知我吗？</li>
+<li>我是不是在替它做决定，或者让它替我做决定？</li>
+</ol>

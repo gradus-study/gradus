@@ -1,0 +1,7 @@
+<svg class="mini" viewBox="8 8 344 424" role="img" aria-label="改学务和用户界面">
+  <g class="on"><rect x="10" y="10" width="340" height="54" rx="8"/><text x="180" y="46">用户界面</text></g>
+  <g class="off"><rect x="90" y="126" width="180" height="72" rx="8"/><text x="180" y="171">讲解</text></g>
+  <g class="on"><rect x="10" y="262" width="140" height="64" rx="8"/><text x="80" y="303">学务</text></g>
+  <g class="off"><rect x="210" y="262" width="140" height="64" rx="8"/><text x="280" y="303">证据</text></g>
+  <g class="off"><rect x="10" y="372" width="340" height="58" rx="8"/><text x="180" y="410">通用的几块</text></g>
+</svg>

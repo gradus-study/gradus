@@ -1,0 +1,14 @@
+<svg class="fig mix" viewBox="8 8 344 112" role="img" aria-label="五个知识点：系统从第二个接着讲，学生说的是第四个">
+  <path class="w" d="M44 74H316"/>
+  <circle class="done" cx="44" cy="74" r="17"/><text class="done" x="44" y="79.5">✓</text>
+  <circle class="" cx="112" cy="74" r="17"/><text class="" x="112" y="79.5">2</text>
+  <circle class="" cx="180" cy="74" r="17"/><text class="" x="180" y="79.5">3</text>
+  <circle class="now" cx="248" cy="74" r="17"/><text class="now" x="248" y="79.5">4</text>
+  <circle class="" cx="316" cy="74" r="17"/><text class="" x="316" y="79.5">5</text>
+  <text class="sub" x="112" y="26">系统从这里接着讲</text>
+  <path class="w" d="M112 32V48"/><path class="h" d="M112 54l-4.5 -8h9z"/>
+  <text class="sub" x="248" y="26">学生说的是这里</text>
+  <path class="w" d="M248 32V48"/><path class="h" d="M248 54l-4.5 -8h9z"/>
+  <text class="sub" x="112" y="114">第一个没掌握的</text>
+  <text class="sub" x="248" y="114">上次学到的</text>
+</svg>

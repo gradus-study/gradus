@@ -1,0 +1,6 @@
+<svg class="fig" viewBox="0 0 344 76" role="img" aria-label="学务和证据的代码混在一起，边界不清">
+  <rect x="0" y="4" width="344" height="68" rx="8"/>
+  <text x="62" y="43">学务</text><text x="282" y="43">证据</text>
+  <path class="w bad" d="M98.0 22.0L246.0 54.0"/><path class="w bad" d="M168.2 32.1L175.8 43.9M166.1 41.8L177.9 34.2"/>
+  <path class="w bad" d="M98.0 54.0L246.0 22.0"/><path class="w bad" d="M166.1 34.2L177.9 41.8M168.2 43.9L175.8 32.1"/>
+</svg>

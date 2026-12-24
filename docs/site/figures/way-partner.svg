@@ -1,0 +1,6 @@
+<svg class="fig" viewBox="0 0 344 76" role="img" aria-label="讲解和主程序的接口换新版本，两边同一天上线">
+  <g><rect x="0" y="8" width="96" height="60" rx="8"/><text x="48" y="35" style="font-size:17px">讲解</text><text class="sub" x="48" y="55">换新版本</text></g>
+  <g><rect x="248" y="8" width="96" height="60" rx="8"/><text x="296" y="35" style="font-size:17px">主程序</text><text class="sub" x="296" y="55">换新版本</text></g>
+  <text class="lab" x="172" y="32">同一批上线</text>
+  <path class="w" d="M112 40H232"/><path class="h" d="M104 40l8 -4.5v9z"/><path class="h" d="M240 40l-8 -4.5v9z"/>
+</svg>

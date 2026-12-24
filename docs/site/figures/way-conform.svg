@@ -1,0 +1,6 @@
+<svg class="fig" viewBox="0 0 344 76" role="img" aria-label="讲解定回复的格式，界面照着显示，不翻译">
+  <g><rect x="0" y="8" width="96" height="60" rx="8"/><text x="48" y="35" style="font-size:17px">讲解</text><text class="sub" x="48" y="55">定格式</text></g>
+  <g><rect x="248" y="8" width="96" height="60" rx="8"/><text x="296" y="35" style="font-size:17px">界面</text><text class="sub" x="296" y="55">照着显示</text></g>
+  <text class="lab" x="172" y="32">回复</text>
+  <path class="w" d="M102.0 40.0L236.0 40.0"/><path class="h" d="M242.0 40.0L234.0 44.5L234.0 35.5z"/>
+</svg>
