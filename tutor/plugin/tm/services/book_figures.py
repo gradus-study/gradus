@@ -25,6 +25,10 @@ MAX_CAPTION_CHARS = 400
 
 _IMAGE = re.compile(r"(?<!\\)!\[(?P<alt>(?:\\.|[^\[\]\\\n]|\[[^\[\]\n]*\])*+)\]"
                     r"\((?P<target>(?:[^()\n]|\([^()\n]*\))*+)\)")
+#: The same with a figure as its target, whose caption may hold a lone bracket ("[0,1)").
+_FIGURE = re.compile(r"(?<!\\)!\[(?P<alt>(?:(?!!\[)[^\n])*?)\]\((?P<target>fig-\d+)\)")
+_LONE, _BACK = str.maketrans("[]", "\x04\x05"), str.maketrans("\x04\x05", "[]")
+_LINK = re.compile(r"(?<![!\\])\[([^\[\]\n]*)\]\((fig-\d+)\)")
 #: Code, which starts at any depth of a list, and formulas: their brackets are not Markdown. What
 #: stands between two amounts in dollars may look like one, but a formula holds no id.
 _OPAQUE = re.compile(
@@ -65,8 +69,9 @@ def figures_block(figures: Mapping[str, BridgeFigure]) -> str:
 
 
 def figure_ids(notes: str) -> tuple[str, ...]:
-    """The figures that the notes of a plan name as ``[fig-N]``, first use first."""
-    return tuple(dict.fromkeys(re.findall(r"\[(fig-\d+)\]", notes or "")))
+    """The figures that the notes of a plan name in brackets, first use first."""
+    brackets = re.findall(r"[\[【]([^\]】\n]*)", notes or "")
+    return tuple(dict.fromkeys(re.findall(r"\bfig-\d+", "\n".join(brackets))))
 
 
 @dataclass(frozen=True)
@@ -89,7 +94,8 @@ def place_figures(reply: str, figures: Mapping[str, BridgeFigure], *,
     """Find the pictures of a reply and take out those that cannot be shown.
 
     A figure on a line of its own stays there. One in a sentence, a list, a table or a quote
-    follows the block it is in, and so does one that is mentioned but not placed.
+    follows the block it is in, and so does one that is mentioned but not placed; a list or a
+    table gets its number in its place.
 
     Args:
         reply: the writer's text.
@@ -141,7 +147,10 @@ def place_figures(reply: str, figures: Mapping[str, BridgeFigure], *,
             out.extend(["", f"\x02F{fid}\x03", ""])
         waiting.clear()
 
-    lines = _OPAQUE.sub(hide, reply).split("\n")
+    text = _OPAQUE.sub(hide, reply)
+    if ids:
+        text = _FIGURE.sub(lambda m: f"![{m['alt'].translate(_LONE)}]({m['target']})", text)
+    lines = text.split("\n")
     for i, line in enumerate(lines):
         alone = _MENTION.fullmatch(line.strip(" \t>*_:：。."))
         if alone and alone["id"] in ids:
@@ -164,7 +173,7 @@ def place_figures(reply: str, figures: Mapping[str, BridgeFigure], *,
         in_list = in_list or bool(item)
 
         shown = [target(image) for image in images
-                 if take(target(image), _MENTION.sub(mark, image["alt"]))]
+                 if take(target(image), _MENTION.sub(mark, image["alt"].translate(_BACK)))]
         if own_line:
             above = out[-1] if out else ""
             below = next((other for other in lines[i + 1:] if other.strip()), "")
@@ -172,11 +181,16 @@ def place_figures(reply: str, figures: Mapping[str, BridgeFigure], *,
                     and (after_gap or "|" not in above and above[0] != ">")):
                 flush()
                 in_list = False
-            continue
-        if images and item and not rest[item.end():].strip():
-            if not shown:
                 continue
-            rest = f"{line[:item.end()]}[{shown[0]}]"  # the item keeps its number
+            # The number continues the item, so it stands as deep as what follows it.
+            line = below[:len(below) - len(below.lstrip())] * (line[0] == "!" and after_gap) + line
+        if shown and (in_list or "|" in rest):
+            rest = _IMAGE.sub(lambda image: f"[{target(image)}]" * (target(image) in shown), line).rstrip()
+        elif own_line or images and item and not rest[item.end():].strip():
+            continue
+        if ids:
+            rest = _LINK.sub(lambda m: m[0] if m[2] not in ids else f"{m[1]} ([{m[2]}])" if m[1].isascii()
+                             else f"{m[1]}（[{m[2]}]）", rest)
         for match in _MENTION.finditer(rest) if ids else ():
             fid = match["id"] or match["bare"]
             if fid in figures and fid not in placed and fid not in captions:
@@ -219,7 +233,8 @@ def render_figures(text: str, placed: PlacedFigures, figures: Mapping[str, Bridg
         def name(match: re.Match) -> str:
             words = names.get(match[1], unknown)
             before, after = match.string[:match.start()], match.string[match.end():]
-            return ((" " if english and before[-1:].isalnum() else "") + words
+            apart = before[-1:].isalnum() if english else re.search(r"图[\u3400-\u9fff]$", before)  # "图像 图 1"
+            return ((" " if apart else "") + words
                     + (" " if words and after[:1].isalnum() else ""))
         return _NAME.sub(name, text)
 

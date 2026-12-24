@@ -59,10 +59,16 @@ def closing_delimiters(text: str) -> str:
 def label_text(value: object) -> str:
     """``value`` as the label of a directive, which ends at the first ``]`` without a ``[``."""
     text = str(value or "").replace("\n", " ").replace("\r", " ")
-    # LaTeX commands inside label math must retain their original backslashes. A colon before a
-    # word would start an inline directive.
-    return "".join(_balanced(part) if i % 2 else re.sub(r"([\\`*_[\]<>]|:(?=\w))", r"\\\1", part)
+    # LaTeX commands inside label math must retain their original backslashes.
+    return "".join(_balanced(part) if i % 2 else _escaped(part)
                    for i, part in enumerate(re.split(r"(\$(?:\\.|[^$\n])+\$)", text)))
+
+
+def _escaped(prose: str) -> str:
+    """Prose without markup. A colon before a word would start a directive; the page reads a web
+    address as a link before that, and would show the backslash."""
+    return re.sub(r"(?P<url>https?://\S+)|[\\`*_[\]<>]|:(?=\w)",
+                  lambda m: re.sub(r"([\\`*[\]<>])", r"\\\1", m[0]) if m["url"] else "\\" + m[0], prose)
 
 
 def _balanced(math: str) -> str:

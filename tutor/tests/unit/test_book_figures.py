@@ -65,16 +65,17 @@ def test_a_figure_stands_on_its_own_line_with_its_number(reply, expected):
     ("1. ![甲](fig-1)\n2. 乙", "1. 图 1\n2. 乙\n\n<1|甲>"),
     ("1. 见 [fig-1]\n\n    续段\n\n2. 乙\n\n完。", "1. 见图 1\n\n    续段\n\n2. 乙\n\n<1|题1>\n\n完。"),
     ("1. 见 [fig-1]\n    - 子项\n2. 乙\n\n完。", "1. 见图 1\n    - 子项\n2. 乙\n\n<1|题1>\n\n完。"),
-    ("- 甲\n\n  ![走向](fig-1)\n\n  续段\n- 乙", "- 甲\n\n  续段\n- 乙\n\n<1|走向>"),
-    ("- 甲\n![走向](fig-1)\n- 乙", "- 甲\n- 乙\n\n<1|走向>"),
-    ("- 甲\n\n![走向](fig-1)\n\n  续段", "- 甲\n\n  续段\n\n<1|走向>"),
+    ("- 甲\n\n  ![走向](fig-1)\n\n  续段\n- 乙", "- 甲\n\n  图 1\n\n  续段\n- 乙\n\n<1|走向>"),
+    ("- 甲\n![走向](fig-1)\n- 乙", "- 甲\n图 1\n- 乙\n\n<1|走向>"),
+    ("- 甲\n\n![走向](fig-1)\n\n  续段", "- 甲\n\n  图 1\n\n  续段\n\n<1|走向>"),
+    ("- 开口向上：![甲](fig-1)\n- 开口向下：\n  ![乙](fig-2)", "- 开口向上：图 1\n- 开口向下：\n  图 2\n\n<1|甲>\n\n<2|乙>"),
     ("- 甲\n\n![走向](fig-1)\n\n乙。", "- 甲\n\n<1|走向>\n\n乙。"),
     ("见 [fig-1]。\n\n1. 甲\n2. 乙", "见图 1。\n\n<1|题1>\n\n1. 甲\n2. 乙"),
     ("见 [fig-1]，\n同一段。\n\n乙。", "见图 1，\n同一段。\n\n<1|题1>\n\n乙。"),
     ("> 见 [fig-1]\n>\n> 续\n\n乙。", "> 见图 1\n>\n> 续\n\n<1|题1>\n\n乙。"),
     ("甲 | 乙\n---|---\n见 [fig-1] | 1\n丙 | 2\n\n完。", "甲 | 乙\n---|---\n见图 1 | 1\n丙 | 2\n\n<1|题1>\n\n完。"),
     ("| 甲 | 乙 |\n|---|---|\n| ![走向](fig-1) | 1 |\n| 丙 | 2 |\n\n完。",
-     "| 甲 | 乙 |\n|---|---|\n|  | 1 |\n| 丙 | 2 |\n\n<1|走向>\n\n完。"),
+     "| 甲 | 乙 |\n|---|---|\n| 图 1 | 1 |\n| 丙 | 2 |\n\n<1|走向>\n\n完。"),
 ])
 def test_a_figure_does_not_split_the_block_it_is_in(reply, expected):
     assert show(reply) == (expected, ())
@@ -93,6 +94,7 @@ def test_a_citation_after_a_figure_number_is_kept(reply, expected):
     (r"区间 $(0,a]$、$]a,b[$", r"区间 $(0,a\rbrack$、$\rbrack a,b\lbrack$"),
     (r"\([0,1)\) 上", r"$\lbrack0,1)$ 上"),
     (r"$f[n](x)$ 与 $\sqrt[3]{x}$", r"$f[n](x)$ 与 $\sqrt[3]{x}$"),
+    ("区间 [0,1) 与 (0,1] 上", r"区间 \[0,1) 与 (0,1\] 上"),
     ("采样 x[0]、f(x)[2] 与 $x[1]$ [2]", r"采样 x\[0\]、f(x)\[2\] 与 $x[1]$"),
     ("[0, 1] 上的密度[3]", r"\[0, 1\] 上的密度"),
     ("比值 A:B，12:30", r"比值 A\:B，12\:30"),
@@ -111,7 +113,21 @@ def test_what_a_caption_keeps(caption, expected):
         assert show("![](fig-1)", figures)[0] == f"<1|{expected}>"
 
 
+@pytest.mark.parametrize(("reply", "expected"), [
+    ("[看这张图](fig-1)，[网址](http://a.test)。", "看这张图（图 1），[网址](http://a.test)。\n\n<1|题1>"),
+    ("图像 [fig-1] 与图像[fig-1]", "图像 图 1 与图像 图 1\n\n<1|题1>"),
+])
+def test_a_figure_in_the_words_of_a_sentence(reply, expected):
+    assert show(reply) == (expected, ())
+
+
+def test_a_link_to_an_id_is_content_when_the_plan_names_none():
+    reply = "[看这张图](fig-1)，注意![甲] 见 [乙](fig-1)"
+    assert place_figures(reply, {}) == PlacedFigures(reply)
+
+
 def test_english_numbers():
+    assert show("Look at [this curve](fig-1).", english=True)[0] == "Look at this curve (Figure 1).\n\n<1|题1>"
     assert show("As [fig-1] shows, it turns.\n\n![Path](fig-1)", english=True)[0] == (
         "As Figure 1 shows, it turns.\n\n<1|Path>")
 
@@ -154,7 +170,11 @@ def test_the_block_names_no_address():
     block = figures_block(FIGURES)
     assert 'id="fig-1" label="图 3-1" book="book" page="1"' in block and '"a1"' not in block and "kb" not in block
     assert figures_block({}) == ""
+
+
+def test_the_ids_a_plan_names():
     assert figure_ids("看 [fig-2]，再看 [fig-1] 和 [fig-2]，学生的 \\label{fig-3} 不算") == ("fig-2", "fig-1")
+    assert figure_ids("[fig-1, fig-2]、[fig-3: x[n] rises]、【fig-4】 fig-5") == ("fig-1", "fig-2", "fig-3", "fig-4")
 
 
 def test_a_passage_does_not_carry_the_addresses_of_its_recognized_pictures():

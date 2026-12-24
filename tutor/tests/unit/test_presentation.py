@@ -139,7 +139,8 @@ def test_code_span_masking_does_not_cross_markdown_blocks(body):
 
 @pytest.mark.parametrize(("text", "label"), [
     (r"$[0,1)$ 与 $(a,b]$", r"$\lbrack0,1)$ 与 $(a,b\rbrack$"), (r"$x[n]$，$a \\[6pt] b$", r"$x[n]$，$a \\[6pt] b$"),
-    ("北京:科学出版社，A:B，https://a.test", r"北京\:科学出版社，A\:B，https://a.test"), ("$f:A$", "$f:A$")])
+    ("北京:科学出版社，A:B，https://a.test", r"北京\:科学出版社，A\:B，https://a.test"), ("$f:A$", "$f:A$"),
+    ("见 https://a.test/b_c:d[1] x_y", r"见 https://a.test/b_c:d\[1\] x\_y")])
 def test_a_label_is_not_cut_at_a_bracket_or_a_colon(text, label):
     assert presentation.label_text(text) == label
 
