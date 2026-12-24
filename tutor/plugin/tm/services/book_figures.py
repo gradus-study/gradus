@@ -143,7 +143,7 @@ def place_figures(reply: str, figures: Mapping[str, BridgeFigure], *,
 
     def mark(match: re.Match) -> str:
         fid = match["id"] or match["bare"]
-        return f"\x02N{fid}\x03" if ids and (match["id"] or fid in ids) else match[0]
+        return f"\x02N{fid}\x03" if ids and (match["id"] or fid in figures) else match[0]
 
     def flush() -> None:
         for fid in waiting:

@@ -185,6 +185,11 @@ def test_an_id_in_the_students_own_text_is_not_a_figure():
     assert figure_ids(r"学生的 \label{fig-3}、\ref{fig-1}、fig-2.png、img/fig-1、my-fig-1、fig-1-old") == ()
 
 
+def test_the_students_own_figure_keeps_its_name_when_no_book_figure_was_found():
+    reply = "你的 fig-1 里坐标轴没有标单位，fig-1 的标题也太长。"
+    assert place_figures(reply, {}, named=("fig-1",)).text == reply
+
+
 def test_a_passage_does_not_carry_the_addresses_of_its_recognized_pictures():
     row = {"chunk_id": "c", "text": "甲\n![图 1](images/a.jpg)\n乙 ![](https://example.test/b.png)"}
     assert BridgeSource.from_row(row).text == "甲\n图 1\n乙 ![](https://example.test/b.png)"
