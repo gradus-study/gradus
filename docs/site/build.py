@@ -56,7 +56,7 @@ INTERNAL = re.compile(r"(?<![A-Za-z0-9])(?:GR-\d+|D-\d{4})(?![A-Za-z0-9])|\b[a-z
 # A clause in brackets that only says who confirmed a word, when, or in which ticket.
 PROVENANCE = re.compile(
     INTERNAL.pattern
-    + r"|20\d\d-\d\d|context-map|待用户审阅|用户[^，]*(?:决定|确认)$|^(?:第 )?[\d–、]+ 条$|^R\d+$"
+    + r"|20\d\d-\d\d|context-map|用户[^，]*(?:决定|确认)$|^(?:第 )?[\d–、]+ 条$|^R\d+$"
 )
 
 E = html.escape

@@ -62,7 +62,7 @@ jobs:
       - run: pip install pytest pytest-asyncio
       - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_contract_change.py
       - run: python scripts/checks/contract_change.py
-      - name: Rules (wording, links in docs/ and every AGENTS.md, and the review label)
+      - name: Rules (wording, links in docs/ and every AGENTS.md)
         run: |
           python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_rules.py
           python scripts/checks/rules.py
