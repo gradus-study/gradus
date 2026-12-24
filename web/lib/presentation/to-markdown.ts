@@ -15,6 +15,16 @@ function outermostDirectives(nodes: PresentationNode[] | undefined): Presentatio
   return (nodes ?? []).flatMap(node => (isDirective(node) ? [node] : outermostDirectives(node.children)))
 }
 
+/** Paired brackets, as in x[n], are allowed in the text of an image; a lone one, as in [0,1), would end it. */
+function imageAlt(label: string): string {
+  let open = 0
+  for (const mark of label.match(/[[\]]/g) ?? []) {
+    open += mark === '[' ? 1 : -1
+    if (open < 0) break
+  }
+  return open === 0 ? label : label.replace(/[[\]]/g, '\\$&')
+}
+
 function labelOf(node: PresentationNode): string {
   if (node.type !== 'containerDirective') return nodeText(node)
   const label = node.children?.find(isLabel)
@@ -65,7 +75,7 @@ function convertDirective(content: string, node: PresentationNode): string {
       })
     return [label ? `### ${label}` : '', items.join('\n')].filter(Boolean).join('\n\n')
   }
-  if (name === 'figure' && known && attributes.src) return `![${label.replace(/[[\]]/g, '')}](${attributes.src})`
+  if (name === 'figure' && known && attributes.src) return `![${imageAlt(label)}](${attributes.src})`
   if (node.type === 'containerDirective') {
     const body = containerBody(content, node)
     return [label ? `**${label}**` : '', body].filter(Boolean).join('\n\n')

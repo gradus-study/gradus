@@ -32,6 +32,13 @@ it('leaves maths, code and plain text untouched', () => {
   expect(presentationToMarkdown(text)).toBe(text)
 })
 
+it('keeps the brackets of a figure caption', () => {
+  const saved = (caption: string) => presentationToMarkdown(`::figure[${caption}]{n=1 src="/a.svg"}`)
+  expect(saved('Samples $x[n]$ and x\\[0\\]')).toBe('![Samples $x[n]$ and x[0]](/a.svg)')
+  // A lone bracket would end the image text early.
+  expect(saved('Density on \\[0,1)')).toBe('![Density on \\[0,1)](/a.svg)')
+})
+
 it('keeps the text of other directives', () => {
   const out = presentationToMarkdown(
     [
