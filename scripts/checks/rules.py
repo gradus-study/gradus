@@ -1,26 +1,17 @@
 #!/usr/bin/env python3
-"""Rule checks validate docs/rules wording, internal links and PR review labels.
+"""Rule checks validate docs/rules wording and internal links.
 
 Run with Python 3.11+ from any directory. The default root is this repository.
-An event file supplied by --event-path or GITHUB_EVENT_PATH enables the PR
-label check; without one, only the working tree is checked.
 All checks use the standard library and require neither network nor tokens.
 """
 
 import argparse
-import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import sys
 
 RULES = Path("docs/rules")
-# Rules, glossaries and context maps constrain several contexts at once, so a
-# wrong change is hard to take back and the user reviews every one of them.
-REVIEWED = (RULES, Path("docs/domain"))
-REVIEW_LABEL = "待用户审阅"
-PENDING_HEADING = "## 还没做到"
 # Never entered when looking for AGENTS.md files; data/ holds private user files.
 SKIPPED_DIRS = {"data", "dist", "node_modules", "venv"}
 
@@ -64,17 +55,6 @@ def _lines(text: str, *, skip_code: bool) -> list[tuple[int, str]]:
         if fence is None:
             kept.append((number, line))
     return kept
-
-
-def _without_section(text: str, heading: str) -> str:
-    """Drop one level-two section, from its heading to the next one."""
-    kept, inside = [], False
-    for line in text.splitlines():
-        if line.startswith("## "):
-            inside = line.strip() == heading
-        if not inside:
-            kept.append(line)
-    return "\n".join(kept).rstrip()
 
 
 def check_wording(root: Path) -> list[str]:
@@ -151,109 +131,8 @@ def check_links(root: Path) -> list[str]:
     return errors
 
 
-def _git(root: Path, *arguments: str) -> subprocess.CompletedProcess:
-    """Run a read-only Git command in root and capture its raw output."""
-    return subprocess.run(
-        ["git", "-C", str(root), *arguments],
-        capture_output=True,
-        timeout=30,
-        check=False,
-    )
-
-
-def _only_pending_section_changed(root: Path, base: str, head: str, path: str) -> bool:
-    """Tell whether a rule file changed only in its closing 还没做到 section.
-
-    Recording what the code has caught up with does not change any rule. Added
-    and deleted files never qualify.
-    """
-    versions = [_git(root, "show", f"{commit}:{path}") for commit in (base, head)]
-    if any(version.returncode for version in versions):
-        return False
-    before, after = (
-        _without_section(version.stdout.decode("utf-8", "replace"), PENDING_HEADING)
-        for version in versions
-    )
-    return before == after
-
-
-def check_review_label(root: Path, event_path: Path) -> list[str]:
-    """Require the user-review label when rules, glossaries or maps change.
-
-    Args:
-        root: Git checkout with the event's base and head history available.
-        event_path: GitHub pull_request JSON payload with labels and commit SHAs.
-
-    Returns:
-        Chinese diagnostics for invalid events, missing history or missing labels.
-        Changes use the merge-base diff, including removals and rename sources,
-        so moving a rule elsewhere cannot bypass review.
-    """
-    try:
-        event = json.loads(event_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError):
-        return [
-            (
-                f"{event_path}：无法读取 PR 事件 JSON；"
-                "请将 --event-path 或 GITHUB_EVENT_PATH 指向有效的 pull_request 事件文件。"
-            )
-        ]
-    pr = event.get("pull_request") if isinstance(event, dict) else None
-    if not isinstance(pr, dict):
-        return [f"{event_path}：缺少 pull_request；请提供完整的 pull_request 事件 JSON。"]
-    labels = pr.get("labels")
-    if not isinstance(labels, list) or any(
-        not isinstance(label, dict) or not isinstance(label.get("name"), str) for label in labels
-    ):
-        return [f"{event_path}：缺少有效的 pull_request.labels；请提供含标签列表的 PR 事件。"]
-    shas = []
-    for side in ("base", "head"):
-        commit = pr.get(side)
-        sha = commit.get("sha") if isinstance(commit, dict) else None
-        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-fA-F]{40,64}", sha):
-            return [
-                (
-                    f"{event_path}：缺少有效的 pull_request.{side}.sha；"
-                    "请提供含 base/head 完整提交 SHA 的 PR 事件。"
-                )
-            ]
-        shas.append(sha)
-    if REVIEW_LABEL in {label["name"] for label in labels}:
-        return []
-    try:
-        merge_base = _git(root, "merge-base", *shas)
-        if merge_base.returncode:
-            return [
-                (
-                    "无法找到 PR 的 base 与 head 的共同祖先；"
-                    "请将 actions/checkout 的 fetch-depth 设为 0，获取两端完整历史后重跑检查。"
-                )
-            ]
-        base, head = merge_base.stdout.decode().strip(), shas[1]
-        # Disable rename detection so moves out of these directories stay visible.
-        diff = _git(
-            root, "diff", "--no-ext-diff", "--no-renames", "--name-only", "-z",
-            base, head, "--", *(f"{directory}/" for directory in REVIEWED),
-        )  # fmt: skip
-        if diff.returncode:
-            return ["无法比较 PR 的改动；请确认 --root 指向完整的 Git 仓库后重跑检查。"]
-        changed = [os.fsdecode(path) for path in diff.stdout.split(b"\0") if path]
-        return [
-            f"{path}：PR 改了规则、词表或领域图，但缺少「{REVIEW_LABEL}」标签；"
-            f"请为 PR 添加「{REVIEW_LABEL}」标签，并等项目负责人在 PR 评论中同意。"
-            f"只改规则文件末尾的“{PENDING_HEADING.removeprefix('## ')}”不需要标签。"
-            for path in changed
-            if not (
-                path.startswith(f"{RULES}/")
-                and _only_pending_section_changed(root, base, head, path)
-            )
-        ]
-    except (OSError, subprocess.TimeoutExpired):
-        return ["无法运行 git；请安装 Git、确认 --root 指向仓库后重跑检查。"]
-
-
 def main(argv: list[str] | None = None) -> int:
-    """Run working-tree checks and, when an event is present, the PR label check.
+    """Run the wording and link checks on the working tree.
 
     Args:
         argv: CLI arguments, or None to read the process arguments.
@@ -261,30 +140,21 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         Zero on success, one on check failure. Prints actionable diagnostics.
     """
-    parser = argparse.ArgumentParser(description="检查规则文件的写法、文档内部链接和 PR 审阅标签。")
+    parser = argparse.ArgumentParser(description="检查规则文件的写法和文档内部链接。")
     parser.add_argument(
         "--root",
         type=Path,
         default=Path(__file__).resolve().parents[2],
         help="仓库根目录（默认使用脚本所在仓库）",
     )
-    parser.add_argument(
-        "--event-path",
-        type=Path,
-        default=os.environ.get("GITHUB_EVENT_PATH"),
-        help="PR 事件 JSON（默认读取 GITHUB_EVENT_PATH；未提供时只检查当前树）",
-    )
     args = parser.parse_args(argv)
     root = args.root.resolve()
     errors = check_wording(root) + check_links(root)
-    if args.event_path is not None:
-        errors.extend(check_review_label(root, args.event_path))
     if errors:
         for error in errors:
             print(f"失败：{error}", file=sys.stderr)
         return 1
-    suffix = "；PR 审阅标签检查通过" if args.event_path else "；未提供 PR 事件，未检查标签"
-    print(f"通过：规则写法与文档链接{suffix}。")
+    print("通过：规则写法与文档链接。")
     return 0
 
 

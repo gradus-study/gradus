@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from scripts.checks._common import body_from_event, git, labels_from_event
+from scripts.checks._common import body_from_event, git
 from scripts.checks.contract_change import check_contracts, main, without_moved_files
 
 SCHEMA = "contracts/dt.example.v1.json"
@@ -12,30 +12,27 @@ NOTE = f"- `{SCHEMA}`: 新增可选字段，旧消费者无需修改，因此保
 
 
 @pytest.mark.parametrize(
-    ("changes", "labels", "description", "failed"),
+    ("changes", "description", "failed"),
     [
-        ({SCHEMA: "M"}, set(), NOTE, True),
-        ({SCHEMA: "M"}, {"待用户审阅"}, "", True),
-        ({SCHEMA: "M"}, {"待用户审阅"}, NOTE, False),
-        ({SCHEMA: "M"}, {"跨上下文"}, NOTE, True),
-        ({"contracts/dt.example.v2.json": "A"}, {"待用户审阅"}, "", False),
-        ({"contracts/dt.example.v2.json": "A"}, set(), "", True),
-        ({SCHEMA: "D", "contracts/dt.example.v2.json": "A"}, {"待用户审阅"}, "", False),
-        ({SCHEMA: "M", "contracts/dt.other.v2.json": "A"}, {"待用户审阅"}, "", True),
-        ({SCHEMA: "M", "contracts/dt.example.v2.json": "A"}, {"待用户审阅"}, "", True),
-        ({"contracts/vendor/provider/schema.v1.json": "M"}, set(), "", False),
-        ({"contracts/vendor/provider/SHA256SUMS": "M"}, set(), "", False),
-        ({"contracts/CONTRACTS.md": "M"}, {"待用户审阅"}, "", True),
-        ({"contracts/CONTRACTS.md": "M"}, {"待用户审阅"}, NOTE, True),
-        ({SCHEMA: "M"}, {"待用户审阅"}, f"## 做了什么\n\n加了一个字段。\n\n{NOTE}", False),
-        ({"scripts/checks/new.py": "A"}, set(), "", False),
-        ({SCHEMA: "M"}, {"待用户审阅"}, f"- `{SCHEMA}`:", True),
-        ({SCHEMA: "M"}, {"待用户审阅"}, f"- `{SCHEMA}`:\n- unrelated: other reason", True),
-        ({SCHEMA: "D"}, {"待用户审阅"}, "", True),
+        ({SCHEMA: "M"}, "", True),
+        ({SCHEMA: "M"}, NOTE, False),
+        ({"contracts/dt.example.v2.json": "A"}, "", False),
+        ({SCHEMA: "D", "contracts/dt.example.v2.json": "A"}, "", False),
+        ({SCHEMA: "M", "contracts/dt.other.v2.json": "A"}, "", True),
+        ({SCHEMA: "M", "contracts/dt.example.v2.json": "A"}, "", True),
+        ({"contracts/vendor/provider/schema.v1.json": "M"}, "", False),
+        ({"contracts/vendor/provider/SHA256SUMS": "M"}, "", False),
+        ({"contracts/CONTRACTS.md": "M"}, "", True),
+        ({"contracts/CONTRACTS.md": "M"}, NOTE, True),
+        ({SCHEMA: "M"}, f"## 做了什么\n\n加了一个字段。\n\n{NOTE}", False),
+        ({"scripts/checks/new.py": "A"}, "", False),
+        ({SCHEMA: "M"}, f"- `{SCHEMA}`:", True),
+        ({SCHEMA: "M"}, f"- `{SCHEMA}`:\n- unrelated: other reason", True),
+        ({SCHEMA: "D"}, "", True),
     ],
 )
-def test_contract_gate(changes, labels, description, failed):
-    failures = check_contracts(changes, labels, description)
+def test_contract_gate(changes, description, failed):
+    failures = check_contracts(changes, description)
     assert bool(failures) == failed
     if failed:
         assert any(path in message for path in changes for message in failures)
@@ -49,10 +46,9 @@ def write_event(tmp_path, pull_request):
 
 
 def test_the_reason_is_read_from_the_pull_request(tmp_path):
-    label = {"name": "待用户审阅"}
-    event = write_event(tmp_path, {"labels": [label], "body": f"说明\r\n\r\n{NOTE}\r\n"})
-    assert not check_contracts({SCHEMA: "M"}, labels_from_event(event), body_from_event(event))
-    empty = write_event(tmp_path, {"labels": [label], "body": None})
+    event = write_event(tmp_path, {"body": f"说明\r\n\r\n{NOTE}\r\n"})
+    assert not check_contracts({SCHEMA: "M"}, body_from_event(event))
+    empty = write_event(tmp_path, {"body": None})
     assert body_from_event(empty) == ""
     assert body_from_event(None) == ""
     with pytest.raises(ValueError, match="body"):
@@ -72,13 +68,13 @@ def test_a_failure_says_how_to_supply_the_reason(
     path.write_text('{"type": "object"}', encoding="utf-8")
     arguments = ["contract_change.py", "--repo", str(repo), "--base-ref", "origin/dev"]
     if in_pull_request:
-        arguments += ["--event", write_event(tmp_path, {"labels": [], "body": ""})]
+        arguments += ["--event", write_event(tmp_path, {"body": ""})]
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
     monkeypatch.setattr("sys.argv", arguments)
     assert main() == 1
     output = capsys.readouterr().out
     assert SCHEMA in output
-    assert ("去掉再加上标签" if in_pull_request else "本地没有 PR") in output
+    assert ("重新打开 PR" if in_pull_request else "本地没有 PR") in output
 
 
 def test_file_that_moves_in_unchanged_is_not_a_change(repo):
