@@ -120,7 +120,7 @@ def build_writer_messages(plan: TurnPlan, history: Sequence[Mapping[str, Any]], 
                           first_use: str = "", student_information: str = "",
                           session_summary: str = "", earlier_turns: bool = False,
                           attachments: Optional[AttachmentSet] = None,
-                          picture_protocol: str = "") -> WriterMessages:
+                          picture_protocol: str = "", figures: str = "") -> WriterMessages:
     """The writer messages for this turn's plan. Pure apart from reading prompt assets.
 
     Args:
@@ -152,6 +152,7 @@ def build_writer_messages(plan: TurnPlan, history: Sequence[Mapping[str, Any]], 
             follows the sources, the pictures go with the latest message.
         picture_protocol: the writer model's registry protocol; empty for a model that takes no
             pictures, which then writes from the plan alone.
+        figures: the ``<figures>`` block of the book figures the plan names; empty adds nothing.
 
     Returns:
         The :class:`WriterMessages` for :func:`write_turn`.
@@ -177,6 +178,8 @@ def build_writer_messages(plan: TurnPlan, history: Sequence[Mapping[str, Any]], 
     parts.append(_plan_block(registry, plan))
     if count:
         parts.append(xml)
+    if figures:
+        parts.append(figures)
     attached = attachments.text_block(can_search=False) if attachments else ""
     if attached:
         parts.append(attached)

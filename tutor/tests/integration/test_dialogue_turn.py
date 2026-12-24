@@ -1138,16 +1138,88 @@ def test_asking_again_leaves_out_what_the_planner_was_given(service_files) -> No
     assert set(second["exclude_chunk_ids"]) == {"pair-q", "pair-a", "web-9f"} | whole
 
 
-def test_a_figure_nobody_was_shown_is_not_left_out(service_files) -> None:  # noqa: F811
+def test_a_figure_without_an_address_is_not_offered_or_left_out(service_files) -> None:  # noqa: F811
     figure = {"asset_id": "SYNTH-ASSET", "caption": "SYNTH-CAPTION"}
     script = Script([plan()], queries=["一", "二"])
     turn = _turn(service_files, script, valves=_dialogue(), chunks=lambda body: {
         **_search_response(copy.deepcopy(CHUNKS), "results", "retrieved"), "figures": [figure]})
-    # The figures of a search answer reach neither model nor the student ...
     seen = json.dumps(script.calls, ensure_ascii=False) + json.dumps(turn.events, ensure_ascii=False)
     assert "SYNTH-ASSET" not in seen and "SYNTH-CAPTION" not in seen
-    # ... so the next search may still return them.
     assert turn.searches[1]["exclude_chunk_ids"] and "exclude_asset_ids" not in turn.searches[1]
+
+
+def _figure(name: str, page: int, **row: Any) -> dict[str, Any]:
+    """A figure as the search returns it."""
+    return {"asset_id": f"asset/{name}", "kind": "figure", "figure_label": "图 2-5",
+            "caption": f"图 2-5 SYNTH {name}", "page": page, "page_index": page - 1,
+            "source_document_key": DOC, "library_ref": "admin:kb:synth", "origin": "page_window",
+            "for_chunk_ids": ["alg-2"], "selected": True, "source_identity": "public_reference",
+            "book_title": "合成代数", "material_role": "none", **row}
+
+
+def _figure_turn(sf, writer: str, *, notes: str = "抛物线的开口 [fig-1]", history=(), queries=("一",), **kwargs):
+    found = {"一": [_figure("parabola", 15)], "二": [_figure("parabola", 15), _figure("roots", 16)]}
+    script = Script([plan(content_notes=notes, question_goal="none")], writer=[writer], queries=list(queries))
+    turn = _turn(sf, script, valves=_dialogue(), chunks=lambda body: {
+        **_search_response([{**row, "library_ref": "admin:kb:synth"} for row in CHUNKS], "results", "retrieved"),
+        "figures": [row for row in found[body["query"]]
+                    if row["asset_id"] not in body.get("exclude_asset_ids", ())]},
+        messages=[*history, {"role": "user", "content": QUESTION}], **kwargs)
+    return script, turn
+
+
+SRC = "/api/knowledge-bases/admin%3Akb%3Asynth/visual-assets/asset%2Fparabola"
+
+
+def test_a_book_figure_goes_from_the_search_to_the_reply(service_files) -> None:  # noqa: F811
+    script, turn = _figure_turn(
+        service_files, "$a>0$ 时开口向上，见 [fig-1]。\n\n![图 2-5：$a>0$ 时的开口](fig-1)\n\n图像是抛物线 [2]。",
+        queries=("一", "二"))
+    first, second = _search_results(script)
+    assert first["figures"] == (
+        '<figures>\n  <figure id="fig-1" label="图 2-5" book="合成代数" page="15" from="公共参考书，不是学生的课本">'
+        "图 2-5 SYNTH parabola</figure>\n</figures>")
+    assert 'id="fig-2"' in second["figures"] and "parabola" not in second["figures"]
+    assert turn.searches[1]["exclude_asset_ids"] == ["asset/parabola"]
+    # The writer reads the figure the plan names, not the other one, and nobody reads an address.
+    (writer,) = script.bodies("writer")
+    assert "SYNTH parabola" in writer and "SYNTH roots" not in writer
+    assert "asset/" not in json.dumps(script.calls, ensure_ascii=False)
+    # Page 15 is also where source 2 stands, so both share one entry of the reference list.
+    assert turn.text.startswith(
+        "$a>0$ 时开口向上，见图 1。\n\n"
+        f'::figure[$a>0$ 时的开口]{{n="1" label="图 1" src="{SRC}" source="1" '
+        'note="（资料来源：文献[1]，图 2-5，第 15 页）"}\n\n图像是抛物线 :cite[1]。\n\n:::references[参考与引用]\n')
+    assert turn.text.count("::ref[") == 1
+    (sources,) = [e["data"]["sources"] for e in turn.events if e["type"] == "sources"]
+    assert [(row["n"], row["document_key"], row["page"], row["kb_name"]) for row in sources] == [
+        (1, DOC, 15, "admin:kb:synth")]
+    assert sources[0]["chunk_ids"] == ["alg-2"]
+    assert _record(turn)["figures"] == {"found": 2, "planned": 1, "shown": 1, "removed": []}
+
+
+def test_a_figure_is_the_only_source_of_an_english_reply(service_files) -> None:  # noqa: F811
+    _script, turn = _figure_turn(service_files, "The curve opens upwards.\n\n![Opening for $a>0$](fig-1)",
+                                 deeptutor={"language": "en"})
+    assert (f'::figure[Opening for $a>0$]{{n="1" label="Figure 1" src="{SRC}" source="1" '
+            'note="(Source: reference [1], Figure 2-5, p. 15)"}') in turn.text
+    assert ":::references[References]\n::ref[合成代数, p.15" in turn.text
+
+
+def test_pictures_that_do_not_exist_leave_no_gap(service_files) -> None:  # noqa: F811
+    _script, turn = _figure_turn(
+        service_files, "二次函数的图像是抛物线，如下图所示：\n\n![](images/0a1b.jpg)\n\n它有一条对称轴。", notes="抛物线")
+    assert turn.text == "二次函数的图像是抛物线。\n\n它有一条对称轴。"
+    assert _record(turn)["figures"]["removed"] == ["address"]
+
+
+def test_an_earlier_figure_is_read_as_words(service_files) -> None:  # noqa: F811
+    stored = (f'看图。\n\n::figure[开口 $a>0$]{{n="1" label="图 1" src="{SRC}" source="1" note="（资料来源：文献[1]）"}}'
+              "\n\n:::references[参考与引用]\n::ref[合成代数]{n=\"1\"}\n:::")
+    script, _turn_ = _figure_turn(service_files, "好。", history=[
+        {"role": "user", "content": "图呢"}, {"role": "assistant", "content": stored}])
+    for body in (*script.bodies("planner"), *script.bodies("writer")):
+        assert "（这里放了图 1：开口 $a>0$）" in body and "visual-assets" not in body
 
 
 def test_a_request_with_nothing_left_is_answered_without_a_second_search(service_files) -> None:  # noqa: F811

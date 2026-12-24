@@ -143,3 +143,31 @@ def test_pipe_zero_requests_skip_the_bridge_and_clear_the_failure_code():
     owner = SimpleNamespace(_bridge_flow=lambda emitter: (_ for _ in ()).throw(AssertionError("flow used")))
     sources, note = asyncio.run(teaching_pipe.Pipe._bridge_retrieve(owner, "a", None, contract, requests=[]))
     assert sources == [] and contract == {}
+
+
+def test_figures_of_several_searches_are_merged_and_given_ones_left_out():
+    def figure(name, **row):
+        return {"asset_id": name, "library_ref": "kb", "figure_label": "图 1", "source_document_key": "b.pdf", **row}
+
+    answers = {"A": [figure("x"), figure("y", library_ref="")], "B": [figure("x"), figure("z")]}
+    calls = []
+
+    class Port:
+        async def search(self, **kwargs):
+            calls.append(kwargs)
+            return {"sources": [_row(1)], "outcome": "results", "reason_code": "retrieved", "notes": [],
+                    "figures": answers.get(kwargs["query"])}
+
+    async def emit(_):
+        return None
+
+    flow = BridgeRetrievalFlow(Port(), TopKPolicy, emit, lambda *a, **k: None)
+    own = RetrievalRequest("C", RequestCriteria((), (), None), material_kind="from_student")
+    outcome = asyncio.run(flow.retrieve_requests([_req("A"), _req("B"), own], given_assets=("w",)))
+    assert [(f.asset_id, f.label, f.document_key) for f in outcome.figures] == [
+        ("x", "图 1", "b.pdf"), ("z", "图 1", "b.pdf")]
+    assert [call.get("exclude_asset_ids") for call in calls] == [("w",), ("w",), None]
+
+    flow.discipline_scope = (DisciplineVerdict("medical", "course"), DisciplineVerdict("physics", "course"))
+    answers["D"] = [figure("p")]
+    assert [f.asset_id for f in asyncio.run(flow.retrieve_requests([_req("D")])).figures] == ["p"]

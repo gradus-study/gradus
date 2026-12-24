@@ -241,6 +241,7 @@ class DeepTutorBridgeClient(BridgeRetrievalPort):
         scope: Mapping[str, Any] | None = None,
         discipline: DisciplineVerdict | Mapping[str, Any] | None = None,
         exclude_chunk_ids: Sequence[str] = (),
+        exclude_asset_ids: Sequence[str] = (),
     ) -> Mapping[str, Any]:
         """Retrieval search. ``material_kind`` says what is wanted, never where to look; everything that
         describes a reference is left out of a ``from_student`` request. ``scope`` (exercise turns only) is the hard filter
@@ -265,6 +266,8 @@ class DeepTutorBridgeClient(BridgeRetrievalPort):
             body["exclude_chunk_ids"] = list(exclude_chunk_ids)[-self.MAX_EXCLUDED_IDS:]
         if material_kind == "from_student":
             return await self._search_post(body)
+        if exclude_asset_ids:
+            body["exclude_asset_ids"] = list(exclude_asset_ids)[-self.MAX_EXCLUDED_IDS:]
         body["intent"] = dict(intent)
         self._attach_discipline(body, discipline)
         if self.learner_hint is not None:

@@ -575,10 +575,12 @@ class Pipe:
         self._bridge_flow_emitter = emitter
         return cached
 
-    async def _bridge_retrieve(self, user_text, emitter, contract=None, requests=None, given_ids=()):
+    async def _bridge_retrieve(self, user_text, emitter, contract=None, requests=None, given_ids=(),
+                               given_assets=()):
         """Retrieve each formed request; without ``requests`` the question itself is the query.
 
-        ``given_ids``: chunk ids of the material the turn already has, left out of the answer."""
+        ``given_ids`` and ``given_assets``: chunk ids of the material and asset ids of the figures the
+        turn already has, left out of the answer."""
         if requests is not None and not requests:
             # 本轮不需要材料：不检索，也不留上一次检索的失败码。
             if contract is not None:
@@ -591,7 +593,7 @@ class Pipe:
         flow.discipline_scope, flow.discipline_scope_reason = retrieval_scope(self)
         flow.default_discipline = getattr(self, "_discipline_verdict", None)
         if requests is not None:
-            outcome = await flow.retrieve_requests(requests, given_ids=given_ids)
+            outcome = await flow.retrieve_requests(requests, given_ids=given_ids, given_assets=given_assets)
         else:
             outcome = await flow.retrieve(query=user_text or "")
         if contract is not None:
