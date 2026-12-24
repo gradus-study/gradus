@@ -1,4 +1,5 @@
-"""Check real core/Solve wheel installation and data-preserving removal."""
+# Modified by the Gradus project, 2026.
+"""Check real core/Research wheel installation and data-preserving removal."""
 
 from __future__ import annotations
 
@@ -40,8 +41,14 @@ def main():
             raise ValueError("Wheelhouse must contain exactly one core version")
         run("-m", "pip", "install", core[0])
 
-        def module(action, name="solve"):
-            run("-m", "deeptutor_cli", "module", action, name, "--wheelhouse", wheelhouse)
+        def module(action, name="research"):
+            run(
+                "-c",
+                "import sys; from pathlib import Path; "
+                "from deeptutor.modules.lifecycle import change; "
+                "change(sys.argv[1], sys.argv[2], wheelhouse=Path(sys.argv[3]))",
+                action, name, wheelhouse,
+            )
 
         def smoke(capability="chat"):
             run(
@@ -71,7 +78,7 @@ assert load_workbook(root / "core.xlsx").active["A1"].value == "Core spreadsheet
 """,
         )
         module("install")
-        smoke("deep_solve")
+        smoke("deep_research")
 
         def snapshot():
             return {
@@ -88,7 +95,7 @@ assert load_workbook(root / "core.xlsx").active["A1"].value == "Core spreadsheet
         assert before == snapshot(), "Uninstall changed application data"
         smoke()
         module("install")
-        smoke("deep_solve")
+        smoke("deep_research")
         if args.extended:
             for name in ("parsing", "research", "calendar"):
                 module("install", name)
@@ -105,12 +112,8 @@ source = get_runtime_home() / "isolated-parser.txt"
 source.write_text("Parsing independently of knowledge.")
 for _ in range(2):
     assert "independently" in get_parse_service().parse(source, engine="text_only").markdown
-from deeptutor.agents.research.pipeline import ResearchPipeline
-from deeptutor.tools.research_tools import _client
-assert _client() is not None
-pipeline = ResearchPipeline.__new__(ResearchPipeline)
-pipeline.kb_name = None
-asyncio.run(pipeline._prepare_pageindex_tools())
+from deeptutor.tools.research_tools import ResearchAuditTool
+assert ResearchAuditTool().get_definition().name == "research_audit"
 from deeptutor.services.calendar import layers
 layers.owner_key = lambda: "chat:fixture"
 start = datetime.now(timezone.utc)
@@ -121,7 +124,7 @@ assert not layers.read_layers("fixture", start, start + timedelta(days=7), "UTC"
                 preserved = snapshot()
                 module("uninstall", name)
                 assert preserved == snapshot(), f"Removing {name} changed application data"
-                smoke("deep_solve")
+                smoke()
             run(
                 "-c",
                 """
@@ -134,7 +137,7 @@ assert load_workbook(root / "core.xlsx").active["A1"].value == "Core spreadsheet
 """,
             )
         run("-m", "pip", "check")
-        print("Core/Solve install, run, replay, uninstall, retained data, reinstall: OK")
+        print("Core/Research install, run, replay, uninstall, retained data, reinstall: OK")
 
 
 if __name__ == "__main__":

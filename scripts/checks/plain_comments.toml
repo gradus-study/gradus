@@ -1,0 +1,31 @@
+# What plain_comments.py needs to know about this repository.
+# Every exemption states why the file cannot follow the rule; "**" also matches "/".
+
+[[exempt]]
+paths = ["web/vendor/**", "deeptutor/services/mcp/catalog/vendor/**"]
+reason = "Third-party files, kept as their authors wrote them."
+
+[[exempt]]
+paths = ["contracts/vendor/**"]
+reason = "Copies of contracts owned by other repositories; they are corrected there."
+
+[[exempt]]
+paths = ["web/contracts/generated/**", "web/contracts/schema/**"]
+reason = "Generated from the backend; the text is corrected in its source."
+
+[[exempt]]
+paths = ["tests/checks/test_plain_comments.py", "tests/checks/test_rules.py"]
+reason = "They hold the samples that the checks must reject."
+
+# Text that stands for now although it has numbers. Only --all skips it: new lines are still checked.
+
+[[standing_text]]
+paths = [
+    "deeptutor/services/llm/config.py",
+    "tests/api/test_sessions_truncation.py",
+    "tests/core/test_record_streamed_usage.py",
+    "tests/services/embedding/test_send_dimensions.py",
+    "tests/services/llm/test_config_module.py",
+    "web/lib/chat-import/agent-store.ts",
+]
+reason = "Comments from DeepTutor, some with its public pull requests; kept as their authors wrote them."

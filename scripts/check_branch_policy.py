@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by the Gradus project, 2026.
 """Reject accidental direct commits on the release branch."""
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ def allows_main_commit() -> bool:
 def main() -> int:
     if current_branch() == "main" and not allows_main_commit():
         print(
-            "Direct commits to main are forbidden. Develop on dev or a topic branch, "
+            "Direct commits to main are forbidden. Work on a topic branch, "
             "then integrate through review. For an explicit release exception, set "
             "deeptutor.allowMainCommit=true and unset it afterward.",
             file=sys.stderr,

@@ -1,25 +1,36 @@
+# Modified by the Gradus project, 2026.
 name: Repository Hygiene
 
 on:
   push:
     branches:
       - main
-      - dev
-      - preview
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     branches:
       - main
-      - dev
-      - preview
+  workflow_dispatch:
+
+concurrency:
+  group: hygiene-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   hygiene:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     name: Check tracked generated files
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The checks read the file list and git status only, never file contents: take trees, skip blobs.
+          sparse-checkout: scripts
+          filter: blob:none
 
       - name: Run repository hygiene check
         run: python3 scripts/check_workspace_hygiene.py

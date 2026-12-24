@@ -1,0 +1,37 @@
+name: Contracts drift
+
+# Compares the vendored copy of gradus-ocr's contracts with that repository's default branch
+# (scripts/sync_contracts.sh --provider gradus-ocr --check).
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+    paths:
+      - "contracts/**"
+      - ".github/workflows/contracts-drift.yml"
+      - "scripts/sync_contracts.sh"
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: gradus-study/gradus-ocr
+          fetch-depth: 0
+          path: sibling-ocr
+          persist-credentials: false
+      - name: Vendored copy equals gradus-ocr's default branch
+        run: GRADUS_OCR_DIR="$PWD/sibling-ocr" bash scripts/sync_contracts.sh --provider gradus-ocr --check HEAD

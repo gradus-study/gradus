@@ -1,0 +1,50 @@
+name: Set up free-threaded Python 3.15t
+description: >-
+  A uv-managed (python-build-standalone) 3.15t in a seeded venv, then a GIL-off
+  check. Binary wheels only, except psutil, which has no free-threaded wheel and is built from source.
+inputs:
+  pip-cache:
+    description: >-
+      On GitHub-hosted runners, keep pip's downloads and built wheels under this name. One name per set of
+      requirements: the first job to finish writes the cache, so jobs that share a name must install the same.
+    default: ""
+runs:
+  using: composite
+  steps:
+    # Not actions/setup-python: its 3.15t is a shared-library build that only starts with
+    # LD_LIBRARY_PATH, so child interpreters started with a cleaned environment (the fill-blank
+    # workers, plugin installs) cannot run. python-build-standalone needs no library path.
+    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      with:
+        enable-cache: false
+    - name: Restore pip's cache
+      if: inputs.pip-cache != '' && runner.environment == 'github-hosted'
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/pip
+        key: pip-${{ inputs.pip-cache }}-${{ hashFiles('requirements/**', 'deploy/prod/constraints.txt') }}
+        restore-keys: pip-${{ inputs.pip-cache }}-
+    - name: Free-threaded interpreter
+      shell: bash
+      run: |
+        # RUNNER_TOOL_CACHE persists on a self-hosted runner, so the interpreter downloads once there.
+        export UV_PYTHON_INSTALL_DIR="$RUNNER_TOOL_CACHE/uv-python"
+        uv python install 3.15t
+        uv venv --python 3.15t --seed --clear "$RUNNER_TEMP/app-ci-py315t"
+        echo "$RUNNER_TEMP/app-ci-py315t/bin" >> "$GITHUB_PATH"
+    - name: Verify free-threaded interpreter
+      shell: bash
+      run: |
+        python -VV
+        python -c "import sys, sysconfig; assert sys.version_info[:2] == (3, 15); assert sysconfig.get_config_var('Py_GIL_DISABLED') == 1; assert not sys._is_gil_enabled()"
+        env -i "$(command -v python)" -c "print('starts without environment')"
+    - name: Runtime and install settings
+      shell: bash
+      run: |
+        # Free-threaded builds let new threads inherit the caller's contextvars by default; keep the
+        # 3.12 behaviour (background work carries its owner explicitly), as the production image does.
+        echo "PYTHON_THREAD_INHERIT_CONTEXT=0" >> "$GITHUB_ENV"
+        echo "PIP_ONLY_BINARY=:all:" >> "$GITHUB_ENV"
+        echo "PIP_NO_BINARY=psutil" >> "$GITHUB_ENV"
+        # pip's progress bar on large wheels trips SSL BAD_RECORD_MAC on the self-hosted runner.
+        echo "PIP_PROGRESS_BAR=off" >> "$GITHUB_ENV"

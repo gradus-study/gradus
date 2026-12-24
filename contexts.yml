@@ -1,0 +1,68 @@
+# Ownership follows the context packs (each context's AGENTS.md). Exclusions do not transfer ownership.
+# Backend route directories and unused upstream code are not claimed wholesale.
+contexts:
+  学务:
+    paths:
+      - deeptutor/learning/**
+      - deeptutor/capabilities/mastery/**
+      - deeptutor/capabilities/academic/**
+      - deeptutor/adapters/tm_service/snapshot.py
+      - deeptutor/adapters/tm_service/practice.py
+      - deeptutor/adapters/tm_service/capability.py
+      - deeptutor/services/practice/**
+      - deeptutor/api/routers/practice.py
+      - deeptutor/services/calendar/**
+      - deeptutor/services/task_board.py
+      - deeptutor/services/persona/**
+      - tutor/plugin/tm/services/practice.py
+    exclude:
+      - deeptutor/learning/qbank/**
+      - deeptutor/learning/book_exercise.py
+      - deeptutor/learning/exercise_index.py
+      - deeptutor/learning/lesson_evidence.py
+  证据:
+    paths:
+      - deeptutor/evidence/**
+      - deeptutor/services/rag/**
+      - deeptutor/adapters/tm_service/retrieval_service.py
+      - deeptutor/adapters/tm_service/retrieval_endpoint.py
+      - deeptutor/adapters/tm_service/retrieval_grant.py
+      - deeptutor/adapters/tm_service/retrieval_scope.py
+      - deeptutor/adapters/tm_service/retrieval_settings.py
+      - deeptutor/adapters/tm_service/retrieval_purpose.py
+      - deeptutor/adapters/tm_service/citation_sources.py
+      - deeptutor/learning/qbank/**
+      - deeptutor/learning/book_exercise.py
+      - deeptutor/learning/exercise_index.py
+      - deeptutor/learning/lesson_evidence.py
+      - deeptutor/services/kb_catalog/**
+      - deeptutor/knowledge/**
+      - deeptutor/textbook_struct/**
+      - deeptutor/services/parsing/**
+      - deeptutor/services/ocr_incremental/**
+  讲解:
+    paths:
+      - tutor/**
+    exclude:
+      - tutor/plugin/tm/services/practice.py
+      - tutor/plugin/tm/infra/model_gateway.py
+      - tutor/plugin/tm/infra/judge.py
+      - tutor/tests/unit/test_model_gateway*.py
+      - tutor/tests/unit/test_gateway_*.py
+  模型网关:
+    paths:
+      - tutor/plugin/tm/infra/model_gateway.py
+      - tutor/plugin/tm/infra/judge.py
+      - tutor/tests/unit/test_model_gateway*.py
+      - tutor/tests/unit/test_gateway_*.py
+  用户界面:
+    paths:
+      - web/**
+    # These mixed-provider schemas and generated consumers do not belong to UI.
+    exclude:
+      - web/contracts/schema/**
+      - web/contracts/generated/**
+  账号与会话:
+    paths:
+      - deeptutor/multi_user/**
+      - deeptutor/services/session/**

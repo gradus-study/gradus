@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by the Gradus project, 2026.
 """Exercise core chat, SQLite persistence and replay with a local model fixture.
 
 Run outside the checkout with an interpreter containing only the core wheel.
@@ -35,7 +36,7 @@ if args.source_core:
 
     class BlockOptional(importlib.abc.MetaPathFinder):
         def find_spec(self, fullname, path=None, target=None):
-            if fullname.startswith(("deeptutor.", "deeptutor_cli.")):
+            if fullname.startswith("deeptutor."):
                 relative = fullname.replace(".", "/")
                 owner = catalog.module_for_path(relative + ".py")
                 if not (Path(__file__).resolve().parents[1] / (relative + ".py")).is_file():
@@ -74,9 +75,9 @@ async def main():
             ] == saved["events"]
             print("Pre-upgrade session and durable turn replay: OK")
         contracts = {row["name"] for row in app.get_capability_contracts()}
-        assert {"chat", "ask_questions", args.capability} <= contracts
+        assert {"chat", args.capability} <= contracts
         if args.capability == "chat" and not args.full:
-            assert contracts == {"chat", "ask_questions"}, contracts
+            assert contracts == {"chat"}, contracts
         session, turn = await app.start_turn(
             {"content": "Hello", "capability": args.capability, "tools": []}
         )

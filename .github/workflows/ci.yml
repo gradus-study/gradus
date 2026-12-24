@@ -1,0 +1,393 @@
+name: CI
+
+# Where jobs run is one repository variable, CI_RUNS_ON: a JSON value for runs-on. Unset, they run on GitHub's
+# ubuntu-latest. A private repository with its own machines sets it to their labels, for example
+# ["self-hosted","gradus-local"]; a public repository must leave it unset, because anyone can open a pull request.
+# Everything that differs between the two follows from it:
+#                     self-hosted                                      GitHub-hosted
+#   package indexes   mirrors in mainland China                        the official ones
+#   caches            pip, npm, eslint and tool caches stay on disk    restored with actions/cache
+#   long suites       one job, 8 workers                               several jobs, 4 workers each
+# Self-hosted jobs never restore caches from GitHub: that is hundreds of MB per run over a metered line.
+#
+# ci-result is the one check to require in branch protection: the other names change with the split.
+# main is tested again after a merge, because two pull requests can each pass and still break together.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PIP_INDEX_URL: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://mirrors.aliyun.com/pypi/simple/' || 'https://pypi.org/simple/' }}
+  UV_DEFAULT_INDEX: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://mirrors.aliyun.com/pypi/simple/' || 'https://pypi.org/simple/' }}
+  # npm also fetches the registry.npmjs.org addresses of a lockfile from this registry.
+  npm_config_registry: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://registry.npmmirror.com' || 'https://registry.npmjs.org' }}
+  PYTEST_WORKERS: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && '8' || '4' }}
+
+jobs:
+  # context-scope, contract-change and plain-comments judge one change at a time, so they run for pull requests into
+  # the default branch and not for one that carries many merged changes to a release branch.
+  context-scope:
+    if: github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && !github.event.pull_request.draft
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-py315t
+      - run: pip install PyYAML pytest pytest-asyncio
+      - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_context_scope.py
+      - run: python scripts/checks/context_scope.py
+
+  contract-change:
+    if: github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && !github.event.pull_request.draft
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-py315t
+      - run: pip install pytest pytest-asyncio
+      - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_contract_change.py
+      - run: python scripts/checks/contract_change.py
+      - name: Rules (wording, links in docs/ and every AGENTS.md, and the review label)
+        run: |
+          python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_rules.py
+          python scripts/checks/rules.py
+
+  plain-comments:
+    if: github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && !github.event.pull_request.draft
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-py315t
+      - run: pip install pytest pytest-asyncio
+      - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_plain_comments.py
+      - run: python scripts/checks/plain_comments.py
+      - run: python scripts/checks/plain_comments.py --all
+
+  # Not filtered by path: a change to code alone can make the domain map or a page of the site wrong.
+  docs-site:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-py315t
+      - run: pip install -r docs/site/requirements.txt pytest pytest-asyncio
+      - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_site_sources.py
+      # The OCR and visualization repositories are private and this token cannot read them, so what the site says
+      # about them is skipped and printed. Once they are public, check them out under repos/ and drop the flag.
+      - run: python docs/site/build.py --workspace . --allow-missing
+      # Here because this job runs for every change: a document can lose its notice as easily as code can. The
+      # checkout holds one commit, so the upstream release is fetched by its tag (about 7 MB); without it the
+      # check fails.
+      - name: Licence notices of the files that came from DeepTutor
+        run: |
+          tag=refs/tags/upstream/deeptutor-v1.7.1
+          git fetch --no-tags --depth=1 origin "$tag:$tag"
+          pip install PyYAML
+          python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_licence_notices.py
+          python scripts/licence_notices.py --check
+
+  import-boundaries:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.code == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 20  # first 3.15t install compiles psutil
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-py315t
+        with:
+          pip-cache: boundaries
+      # import-linter is already declared in the project's dev dependencies.
+      # Production pins (constraints.txt): newer FastAPI/Pydantic change the exported schema.
+      # Retried: large downloads from the mirror intermittently fail with SSL BAD_RECORD_MAC; finished files stay cached.
+      - run: for _ in 1 2 3; do pip install -r requirements/dev.txt -c deploy/prod/constraints.txt && exit 0; done; exit 1
+      - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_import_boundaries.py
+      # AST scan of every source file: also covers namespace directories Grimp cannot see.
+      - run: python -m pytest -q -p no:cacheprovider --noconftest tests/access/test_import_baseline.py
+      - run: lint-imports
+      - name: The backend and the tutor service do not import each other
+        run: |
+          python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_tutor_boundary.py
+          python scripts/checks/tutor_boundary.py
+      - name: Dependencies between the backend's packages
+        run: python scripts/check_architecture.py
+      # Builds only. Installing and removing the wheels (check_module_install.py) is not part of CI.
+      - name: Module wheels build, and no file is in two of them
+        run: |
+          pip install setuptools wheel
+          python scripts/build_modules.py --output "$RUNNER_TEMP/module-wheels"
+
+  changes:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 3
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+      backend: ${{ steps.filter.outputs.backend }}
+      web: ${{ steps.filter.outputs.web }}
+      tutor: ${{ steps.filter.outputs.tutor }}
+      chat_engine: ${{ steps.filter.outputs.chat_engine }}
+    steps:
+      # Only .github is checked out (no blobs of the rest); the base commit's trees are fetched by the script.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          sparse-checkout: .github
+          filter: blob:none
+      - id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        # Documentation (any *.md, docs/**) never needs code jobs; context-scope, contract-change, docs-site and
+        # the Repository Hygiene workflow still run for it. A mixed PR runs everything its code part needs.
+        # code: anything that is not documentation (import-boundaries).
+        # backend: everything except documentation, tutor/ and web/ sources (web/contracts and web/package.json
+        #   are read by backend tests).
+        # web: web/ and the shared contracts, minus documentation.
+        # tutor: tutor/, the shared contracts and the package versions it shares with the backend, minus
+        #   documentation. Prompts are Markdown but they are what the service runs, and it reads the prompt
+        #   inventory at startup, so both count as code here.
+        # chat_engine: packages/chat-engine/, minus documentation.
+        # A change to a workflow, a shared action or a CI script runs everything.
+        run: >
+          bash .github/scripts/changed-paths.sh
+          'code=.@@(\.md$|^docs/|^tutor/docs/)'
+          'backend=.@@(\.md$|^docs/|^tutor/|^web/(?!contracts/|package\.json$))'
+          'web=^(web/|contracts/)@@(\.md$|^docs/)'
+          'tutor=^(tutor/|contracts/|requirements/tutor|deploy/prod/constraints\.txt$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
+          'chat_engine=^packages/chat-engine/@@\.md$'
+
+  lint:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.backend == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-py315t
+      - name: Ruff (config in pyproject.toml)
+        run: |
+          pip install ruff==0.17.3
+          ruff check deeptutor/
+
+  backend:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.backend == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        # scripts/checks/shards.py checks that the parts add up to the suite.
+        shard: ${{ fromJSON(contains(vars.CI_RUNS_ON, 'self-hosted') && '["1/1"]' || '["1/4","2/4","3/4","4/4"]') }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-py315t
+        with:
+          pip-cache: backend
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          # Retried: large downloads from the mirror intermittently fail with SSL BAD_RECORD_MAC; finished files stay cached.
+          for i in 1 2 3; do pip install -r requirements/dev.txt -r requirements/modules/parsing.txt -r requirements/modules/mastery.txt -r requirements/modules/calendar.txt -r requirements/modules/providers.txt -r requirements/modules/research.txt -c deploy/prod/constraints.txt && break; [ "$i" = 3 ] && exit 1; done
+      - name: Contracts (the copy of gradus-ocr's schemas keeps its recorded hashes; own schemas match the models)
+        if: startsWith(matrix.shard, '1/')
+        run: |
+          bash scripts/check_contract_hashes.sh
+          python scripts/export_contracts.py --check
+          # web/contracts/schema/openapi.json is committed; a backend route or
+          # model change that is not re-exported must fail here.
+          python scripts/export_frontend_contracts.py --check
+      - name: Router index is current
+        if: startsWith(matrix.shard, '1/')
+        run: python scripts/build_router_index.py --check
+      # The prod image installs requirements/full.txt (providers and research
+      # included), so those modules are installed above. tiktoken downloads its
+      # encoding on first use; fetch it into the runner's tool cache so the
+      # offline step below can load it.
+      - name: Restore the tiktoken encoding
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.tool_cache }}/tiktoken
+          key: tiktoken-cl100k_base
+      - name: Cache the tiktoken encoding
+        env:
+          TIKTOKEN_CACHE_DIR: ${{ runner.tool_cache }}/tiktoken
+        run: python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+      - name: Pytest (offline suite)
+        env:
+          SHARD: ${{ matrix.shard }}
+          TIKTOKEN_CACHE_DIR: ${{ runner.tool_cache }}/tiktoken
+          # Offline: accidental network calls fail fast. Set on this step only
+          # (a job-level proxy would break checkout and pip).
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1,testserver
+        # wall_clock: tests whose limit is close to their real time run afterwards, one at a time.
+        # Exit code 5 means that this part holds none of them.
+        run: |
+          bash .github/scripts/backend-tests.sh "$SHARD" -n "$PYTEST_WORKERS" -m "not wall_clock"
+          bash .github/scripts/backend-tests.sh "$SHARD" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
+
+  tutor-tests:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.tutor == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: tutor
+    env:
+      PYTHONPATH: tests/stubs:${{ github.workspace }}/tutor
+      NO_PROXY: localhost,127.0.0.1,testserver
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-py315t
+        with:
+          pip-cache: tutor
+      # The versions of the image, which the backend shares.
+      - run: python -m pip install -r ../requirements/tutor-dev.txt -c ../deploy/prod/constraints.txt
+      - name: Contracts (own schemas match the models)
+        run: python scripts/export_contracts.py --check
+      # The setup action keeps context variables out of new threads, as the image does for the backend.
+      # tutor/service/start.sh drops that setting, so the tutor tests run without it.
+      - name: Pytest (offline)
+        # wall_clock: tests whose limit is close to their real time run afterwards, one at a time.
+        run: |
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -n "$PYTEST_WORKERS" -m "not wall_clock" tests
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -m wall_clock tests
+      - name: Frozen gates (each directory has its own conftest, so each runs in its own pytest)
+        run: |
+          for gate in gates/*/; do
+            echo "::group::$gate"
+            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider "$gate"
+            echo "::endgroup::"
+          done
+
+  web:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.web == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: ${{ !contains(vars.CI_RUNS_ON, 'self-hosted') && 'npm' || '' }}
+          cache-dependency-path: web/package-lock.json
+      # The lockfile is generated with npm 11; npm 10 (bundled with node 22) reports
+      # optional peer deps (highlight.js, lowlight) as missing.
+      - run: '[ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0'
+      - run: npm ci
+      # eslint's cache is keyed by file content, so an older one is still useful.
+      - name: Restore the eslint cache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/eslint/gradus
+          key: eslint-${{ github.sha }}
+          restore-keys: eslint-
+      # The same checks as `npm run check:fast` minus vitest, which takes longer than all of them together and
+      # runs in web-unit at the same time.
+      - name: Static checks (contracts, architecture, typecheck, node tests, lint, i18n)
+        run: |
+          npm run contracts:check
+          npm run architecture:check
+          npm run typecheck
+          npm run test:node
+          npx eslint . --cache --cache-strategy content --cache-location "$HOME/.cache/eslint/gradus/"
+          npm run i18n:check
+
+  web-unit:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.web == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(contains(vars.CI_RUNS_ON, 'self-hosted') && '["1/1"]' || '["1/2","2/2"]') }}
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: ${{ !contains(vars.CI_RUNS_ON, 'self-hosted') && 'npm' || '' }}
+          cache-dependency-path: web/package-lock.json
+      - run: '[ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0'
+      - run: npm ci
+      - name: Unit tests (vitest, worker count from vitest.config.mts)
+        run: npm run test:unit -- --shard=${{ matrix.shard }}
+
+  chat-engine:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.chat_engine == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: packages/chat-engine
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm test
+
+  # A job that a path filter skipped is fine; one that failed or was cancelled is not. always() makes this job run,
+  # and so report, in every one of those cases.
+  ci-result:
+    needs:
+      - context-scope
+      - contract-change
+      - plain-comments
+      - docs-site
+      - import-boundaries
+      - changes
+      - lint
+      - backend
+      - tutor-tests
+      - web
+      - web-unit
+      - chat-engine
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 3
+    steps:
+      - name: Every job passed or was not needed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          results = {name: job["result"] for name, job in json.loads(os.environ["NEEDS"]).items()}
+          for name, result in results.items():
+              print(f"{name}: {result}")
+          sys.exit(not results or not set(results.values()) <= {"success", "skipped"})
+          PY

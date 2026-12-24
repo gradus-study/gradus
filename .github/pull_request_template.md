@@ -1,46 +1,18 @@
-<!--
-Thank you for contributing to DeepTutor! 🚀
+## 做了什么
 
-⚠️ BASE BRANCH: set it to `dev`, not `main`.
-GitHub preselects `main` for you and it is almost never right — `main` only
-moves at a release. A PR opened against `main` gets retargeted before it can
-be reviewed, which costs you a round trip. The selector is just above this box.
+<!-- 学生或使用者会看到什么变化。 -->
 
-Please ensure your PR is ready for review and follows our contribution guidelines.
-For more details, see our [CONTRIBUTING.md](https://github.com/HKUDS/DeepTutor/blob/dev/CONTRIBUTING.md).
--->
+## 为什么做
 
-### Description
-*A clear and concise description of the changes.*
+<!-- 谁遇到了什么问题。改已有的决定时，写清现在怎么定的、遇到什么问题、想改成什么。 -->
 
-### Related Issues
-- Closes #...
-- Related to #...
+## 用了什么方案
 
-### Module(s) Affected
-- [ ] `agents`
-- [ ] `api`
-- [ ] `config`
-- [ ] `core`
-- [ ] `knowledge`
-- [ ] `logging`
-- [ ] `services`
-- [ ] `tools`
-- [ ] `utils`
-- [ ] `web` (Frontend)
-- [ ] `docs` (Documentation)
-- [ ] `scripts`
-- [ ] `tests`
-- [ ] Other: `...`
+<!-- 怎么做的；还想过什么，为什么没选。 -->
 
-### Checklist
-- [ ] **This PR targets `dev`** (not `main` — see the base-branch selector above).
-- [ ] I have read and followed the [contribution guidelines](https://github.com/HKUDS/DeepTutor/blob/dev/CONTRIBUTING.md).
-- [ ] My code follows the project's coding standards.
-- [ ] I have run `pre-commit run --all-files` and fixed any issues.
-- [ ] I have added relevant tests for my changes.
-- [ ] I have updated the documentation (if necessary).
-- [ ] My changes do not introduce any new security vulnerabilities.
+<!-- 改了 contracts/ 而没有换版本时，每个文件单独写一行原因，放在注释外面，格式：
+- `contracts/文件名`: 原因 -->
 
-### Additional Notes
-*Add any other context or screenshots about the pull request here.*
+## 怎么验证的
+
+<!-- 试了哪些情况，跑了哪些测试，结果如何，哪些没验证。界面改动附截图或 demo。 -->
