@@ -364,7 +364,7 @@
 1. 改提供方的模型和说明，不手改生成的 JSON。
 2. 运行 `python scripts/export_contracts.py`；改讲解的接口时，运行 `python tutor/scripts/export_contracts.py`。
 3. 改使用方的代码和两边的测试。
-4. PR 加“待用户审阅”标签，由维护者确认。
+4. 开 PR，[由代码负责人批准](../docs/rules/working-together.md#pr-和审查)。
 
 **什么时候换版本。** 只加可选字段，旧的一方照样能用，就不换。其他改动都换新版本，并删掉旧的，不留过渡：两个程序在同一个镜像里，一起发布，一起退回。事件流的行里没有版本号，也是靠一起发布保证两边一致。
 
@@ -380,4 +380,4 @@
 |---|---|
 | 两个导出脚本的 `--check` | schema 和样例与模型一致 |
 | `tests/contracts/`、`tutor/tests/contract/` | 样例符合 schema，使用方的真实代码能读 |
-| `scripts/checks/contract_change.py` | 有标签；换了版本，或写了不换的原因 |
+| `scripts/checks/contract_change.py` | 换了版本，或写了不换的原因 |

@@ -1,0 +1,9 @@
+# Who must approve a pull request, see docs/rules/working-together.md. The last matching line wins.
+* @gradus-study/maintainers
+
+# The licences and the core value are the project owner's decision, and so is this file.
+/LICENSE-MIT @h3-saki
+/LICENSE-APACHE @h3-saki
+/THIRD_PARTY_NOTICES.md @h3-saki
+/docs/rules/product.md @h3-saki
+/.github/CODEOWNERS @h3-saki

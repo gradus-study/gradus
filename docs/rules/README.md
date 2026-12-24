@@ -38,6 +38,6 @@
 
 ## 怎么改
 
-规则变了，直接改原文，不留旧版，开 PR 并打 `待用户审阅`。只改末尾的“还没做到”，不用打标签。来历看那个文件的 PR，做法见[怎么协作、怎么做决定](working-together.md)。
+见[怎么协作、怎么做决定](working-together.md#规则写在哪)。
 
 `python3 scripts/checks/rules.py` 检查写法和链接，CI 也会跑。
