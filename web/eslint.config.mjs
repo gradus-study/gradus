@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import nextConfig from "eslint-config-next";
 import i18nPlugin from "./eslint/i18n-plugin.mjs";
 
