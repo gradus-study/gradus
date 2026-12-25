@@ -1,5 +1,11 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-/** The one entry that an interface needs to hold conversations with the tutor. */
+/** The one entry that an interface needs to hold conversations with the tutor.
+ *
+ *  No interface uses it yet, because a conversation cannot do these yet: stop, answer the tutor's
+ *  question (`ask` waits behind it instead), take a waiting or a returned message back, change the
+ *  settings, write an answer again, edit or delete a question, send an unsent one again, switch
+ *  the version or the learning mode, answer a practice question, begin a research, show the steps,
+ *  and rename. */
 import { createStore, type Readable } from "../store";
 import type { ConversationServer } from "./conversation-server";
 import { turnSettingsServer } from "./conversation-server";
@@ -12,11 +18,11 @@ import type { ConnectTurn } from "./turn-connections";
 import { createTurnFlow, type TurnFlowOptions } from "./turn-flow";
 import type { TurnReport } from "./turn-report";
 import type { TurnSettingsServer } from "./turn-settings";
-import type { ReturnedMessage } from "./unsent-message";
 import { MASTERY_WORKSPACE_MODE } from "./workspace-mode";
 
 export interface ChatOptions extends TurnReport,
-  Pick<TurnFlowOptions, "language" | "answerTimeoutMs" | "problemText"> {
+  Pick<TurnFlowOptions, "language" | "problemText">,
+  Partial<Pick<TurnFlowOptions, "answerTimeoutMs">> {
   /** The usual ones are where this page came from. */
   server?: ConversationServer;
   turnSettings?: TurnSettingsServer & Pick<typeof turnSettingsServer, "changeLearningMode">;
@@ -32,7 +38,8 @@ export type NewConversation =
 
 export interface Chat {
   /** Open a saved conversation. For the one that is open already this gives the same object, and
-   *  reads it again when that had failed. */
+   *  reads it again when that had failed. After another account has taken over, the objects from
+   *  before do nothing any more: `start` a new conversation, or open one of the new account. */
   open(id: string): Conversation;
   start(options?: NewConversation): Conversation;
   /** The ids of the conversations with an answer on its way. */
@@ -42,23 +49,24 @@ export interface Chat {
 }
 
 const LOAD_LIMIT_MS = 30_000;
+/** What the server has for a student who has not chosen another time (`chat_response_timeout`). */
+const ANSWER_TIMEOUT_MS = 180_000;
 
 export function createChat(options: ChatOptions): Chat {
   const { language, courseProposals, turnSettings = turnSettingsServer } = options;
   const answering = createStore<ReadonlySet<string>>(new Set());
-  const left = new Map<string, ReturnedMessage>();
   let current: OpenedConversation | null = null;
   let loading: AbortController | undefined;
 
   const flow = createTurnFlow({
     ...options,
+    answerTimeoutMs: options.answerTimeoutMs ?? (() => ANSWER_TIMEOUT_MS),
     turnSettings,
     onNotice(notice) {
       if (notice.code === "accountChanged") {
         // What it still shows is not for this account.
-        left.clear();
         loading?.abort();
-        current?.setLoad("unavailable");
+        current?.setLoad("accountChanged");
         current = null;
       }
       options.onNotice(notice);
@@ -82,7 +90,7 @@ export function createChat(options: ChatOptions): Chat {
 
   function show(key: string, id: string | null): OpenedConversation {
     const opened: OpenedConversation = openConversation({
-      key, id, flow, language, left, isCurrent: () => current === opened,
+      key, id, flow, language, isCurrent: () => current === opened,
       liveProposals: () => courseProposals?.get() ?? null,
     });
     current = opened;

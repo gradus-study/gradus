@@ -4,7 +4,6 @@ import { hasVisibleMarkdownContent } from "../answer/markdown-display";
 import { hasPendingAskUserInMessages } from "./ask-user-state";
 import type { MessageAttachment } from "./attachments";
 import type { SessionEntry } from "./conversation-state";
-import type { CourseRef } from "./course-proposals";
 import { TM_MASTERY_CAPABILITY_VALUE } from "./mastery-capability";
 import { normalizeMasteryMode, type MasteryMode } from "./mastery-mode";
 import type { Message } from "./messages";
@@ -19,10 +18,12 @@ export interface Status {
   /** Null until the server has saved the conversation. */
   id: string | null;
   title: string;
-  /** Of the version on screen. `unavailable`: opening it again is the way to try again. `sending`:
-   *  not with the tutor yet, or something else has to be over first. `waitingForStudent`: the tutor
-   *  has stopped to ask something. */
-  phase: "loading" | "unavailable" | "idle" | "sending" | "answering" | "waitingForStudent";
+  /** Of the version on screen. `unavailable`: opening it again is the way to try again.
+   *  `accountChanged`: this belonged to another account and does not come back; go on with
+   *  `Chat.start`. `sending`: not with the tutor yet, or something else has to be over first.
+   *  `waitingForStudent`: the tutor has stopped to ask something. */
+  phase: "loading" | "unavailable" | "accountChanged" | "idle" | "sending" | "answering" |
+    "waitingForStudent";
   canAnswerAgain: boolean;
   /** Null in normal mode. The tutor changes the mode as well. */
   learning: { mode: MasteryMode; pathId: string | null } | null;
@@ -38,7 +39,7 @@ export interface Status {
   returned: { text: string; files: MessageAttachment[]; refused: string[]; edits?: number } | null;
   /** As the tutor last said it. Null does not mean that there is none: after the conversation was
    *  read again, only the server's list of courses tells. */
-  course: CourseRef | null;
+  course: { id: string; name: string; discipline: string } | null;
   /** Grows with each turn that ended while this was open: what depends on them can be read
    *  again. */
   endedTurns: number;
@@ -57,7 +58,7 @@ export interface Settings {
 /** What only the open conversation itself knows. */
 export interface OwnState {
   /** Set while there is nothing to show. */
-  load: "loading" | "unavailable" | null;
+  load: "loading" | "unavailable" | "accountChanged" | null;
   isBusy: boolean;
   endedTurns: number;
   returned: ReturnedMessage | null;
@@ -116,7 +117,7 @@ export function statusOf(
       ...(returned.edit ? { edits: returned.edit.messageId } : {}),
     },
     course: tmCourse?.status === "bound" ? {
-      course_id: tmCourse.course_id, canonical_name: tmCourse.canonical_name,
+      id: tmCourse.course_id, name: tmCourse.canonical_name,
       discipline: tmCourse.discipline,
     } : null,
     endedTurns: own.endedTurns,

@@ -9,7 +9,6 @@ import {
 import { keepSame } from "./keep-same";
 import { createMessageList, type LiveProposals, type Message } from "./messages";
 import type { TurnFlow } from "./turn-flow";
-import type { ReturnedMessage } from "./unsent-message";
 import { runsInOtherVersion } from "./versions";
 
 /** Only the conversation that was opened last does anything. Another one stays as it was, and its
@@ -21,9 +20,9 @@ export interface Conversation {
   status: Readable<Status>;
   settings: Readable<Settings>;
 
-  /** Ask something. While a question or its answer is on its way it waits for that. Resolves with
-   *  what was taken and can leave the composer; for the rest `status` or a reported problem has
-   *  the reason. */
+  /** Ask something. While another question or its answer is on its way it waits for that. Resolves
+   *  with what was taken and can leave the composer; for the rest `status` or a reported problem
+   *  has the reason. */
   ask(message: { text: string; files?: MessageAttachment[] }):
     Promise<{ text: boolean; files: boolean }>;
 }
@@ -36,8 +35,6 @@ export interface ConversationOptions {
   language(): string;
   /** Whether it is the one that was opened last. */
   isCurrent(): boolean;
-  /** Messages that did not go out before the student left, by conversation. */
-  left: Map<string, ReturnedMessage>;
   liveProposals(): LiveProposals | null;
 }
 
@@ -53,7 +50,7 @@ export interface OpenedConversation {
 }
 
 export function openConversation(options: ConversationOptions): OpenedConversation {
-  const { key, flow, left, isCurrent, language } = options;
+  const { key, flow, isCurrent, language } = options;
   const drawMessages = createMessageList();
   const empty = createSessionEntry(key, language(), options.id);
   let stateKey = key;
@@ -86,7 +83,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       status: statusOf(session, messages, {
         load: found ? null : load,
         isBusy: working > 0, endedTurns,
-        returned: returned?.sessionKey === stateKey ? returned : left.get(stateKey) ?? null,
+        returned: returned?.sessionKey === stateKey ? returned : null,
       }),
       settings: settingsOf(session),
     };
@@ -113,12 +110,15 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       look();
     }
   }
-  /** Resolves as soon as the question is on screen: bringing it to the server can take longer, and
-   *  when that fails it stands there as unsent. */
-  function onScreen(work: Promise<boolean>): Promise<boolean> {
+  /** Resolves as soon as the question of `work` is on screen: bringing it to the server can take
+   *  longer, and when that fails it stands there as unsent. That a turn runs says nothing: it can
+   *  come from another page, or be of a message that waited behind this one. */
+  function onScreen(
+    work: Promise<boolean>, isShown: () => boolean,
+  ): Promise<boolean> {
     return new Promise((resolve, reject) => {
       const check = () => {
-        if (isAnswering(find())) finish(true);
+        if (isShown()) finish(true);
       };
       const stop = flow.state.subscribe(check);
       const finish = (isTaken: boolean) => {
@@ -139,14 +139,19 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     const nothing = { text: false, files: false };
     const session = here();
     if (!session || (!text.trim() && !files.length)) return nothing;
-    if (isAnswering(session)) {
+    if (working > 0 || isAnswering(session)) {
       // Words alone can be read by the turn that runs.
       flow.add({
         content: text, send: [text, files], steerable: Boolean(text.trim()) && !files.length,
       });
       return { text: true, files: true };
     }
-    const isSent = await busy(() => onScreen(flow.send(text, files)));
+    const before = new Set(session.messages.map(({ id }) => id));
+    // Only this page adds rows without an id from the server; an unsent one has such an id too.
+    const isShown = () => Boolean(find()?.messages.some((row) =>
+      row.role === "user" && (row.id ?? 0) < 0 && !row.failedSubmission && !before.has(row.id) &&
+      row.content === text && (row.attachments?.length ?? 0) === files.length));
+    const isSent = await busy(() => onScreen(flow.send(text, files), isShown));
     return isSent ? { text: true, files: true } : nothing;
   }
 
