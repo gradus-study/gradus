@@ -72,6 +72,8 @@ export interface AskUserCardData {
   /** Present when the user has submitted; ``null`` while still pending. */
   answers: AskUserAnswer[] | null;
   resolved: boolean;
+  /** The turn that asked, when its events say so. */
+  turnId?: string;
   /**
    * The model is still writing this call's arguments: the card is a preview
    * built from partial JSON (``ask_user_draft`` events) and its options may
@@ -94,6 +96,8 @@ function askUserCallKey(id: string | null): string | null {
   const [callId] = id.split("|", 1);
   return callId || null;
 }
+
+const turnOf = ({ turn_id: turnId }: StreamEvent) => (turnId ? { turnId } : {});
 
 /**
  * Read the ``ask_user`` card data from an assistant message's events.
@@ -151,6 +155,7 @@ export function extractAskUserPayload(
 
   let latest: {
     payload: AskUserPayload;
+    turn: { turnId?: string };
     toolCallId: string | null;
     streaming?: boolean;
   } | null = null;
@@ -170,6 +175,7 @@ export function extractAskUserPayload(
       if (!normalised) continue;
       latest = {
         payload: normalised,
+        turn: turnOf(event),
         toolCallId:
           (event as { tool_call_id?: string }).tool_call_id ??
           (typeof meta.tool_call_id === "string" ? meta.tool_call_id : null),
@@ -183,6 +189,7 @@ export function extractAskUserPayload(
       // dispatched yet; the real result overwrites it above.
       latest = {
         payload: draft.payload,
+        turn: turnOf(event),
         toolCallId: draft.callKey,
         streaming: true,
       };
@@ -235,7 +242,7 @@ export function extractAskUserPayload(
               },
             ]
           : [];
-    return { payload: latest.payload, answers, resolved: true };
+    return { payload: latest.payload, answers, resolved: true, ...latest.turn };
   }
 
   return {
@@ -243,6 +250,7 @@ export function extractAskUserPayload(
     answers: null,
     resolved: false,
     streaming: latest.streaming ?? false,
+    ...latest.turn,
   };
 }
 
@@ -560,7 +568,7 @@ export function extractMessageSegments(
       if (draftSegment && draftSegment.kind === "ask_user") {
         segments[draftIdx] = {
           ...draftSegment,
-          data: { payload: normalised, answers: null, resolved: false },
+          data: { payload: normalised, answers: null, resolved: false, ...turnOf(event) },
           toolCallId,
         };
         if (callKey !== null) draftsByCall.delete(callKey);
@@ -574,7 +582,7 @@ export function extractMessageSegments(
       const idx = segments.length;
       segments.push({
         kind: "ask_user",
-        data: { payload: normalised, answers: null, resolved: false },
+        data: { payload: normalised, answers: null, resolved: false, ...turnOf(event) },
         toolCallId,
         key: `a${seq++}`,
       });
@@ -601,6 +609,7 @@ export function extractMessageSegments(
               answers: null,
               resolved: false,
               streaming: true,
+              ...turnOf(event),
             },
           };
         }
@@ -618,6 +627,7 @@ export function extractMessageSegments(
           answers: null,
           resolved: false,
           streaming: true,
+          ...turnOf(event),
         },
         toolCallId: draft.callKey,
         key: `a${seq++}`,
@@ -999,6 +1009,7 @@ export const AskUserOptions = memo(function AskUserOptions({
   onSubmit: (payload: {
     text?: string;
     answers?: Array<{ questionId: string; text: string }>;
+    turnId?: string;
   }) => void | boolean | Promise<void | boolean>;
   /** When true, the resolved Q&A card renders with an inline toggle so
    * the user can hide / show the question + answer summary. Off by default:
@@ -1021,7 +1032,11 @@ export const AskUserOptions = memo(function AskUserOptions({
   }
   return (
     <InteractiveAskUserCard
+      // What the learner has picked but not submitted belongs to the turn that asked. Another
+      // version of the answer shows its card in the same place.
+      key={data.turnId}
       payload={data.payload}
+      turnId={data.turnId}
       onSubmit={onSubmit}
       streaming={data.streaming ?? false}
     />
@@ -1033,13 +1048,16 @@ AskUserOptions.displayName = "AskUserOptions";
 
 const InteractiveAskUserCard = memo(function InteractiveAskUserCard({
   payload,
+  turnId,
   onSubmit,
   streaming = false,
 }: {
   payload: AskUserPayload;
+  turnId?: string;
   onSubmit: (payload: {
     text?: string;
     answers?: Array<{ questionId: string; text: string }>;
+    turnId?: string;
   }) => void | boolean | Promise<void | boolean>;
   /** The model is still writing this card; see ``AskUserCardData``. */
   streaming?: boolean;
@@ -1121,9 +1139,9 @@ const InteractiveAskUserCard = memo(function InteractiveAskUserCard({
         .map(({ text }) => text)
         .filter(Boolean)
         .join(" | ");
-      void submit({ text: flat, answers: list });
+      void submit({ text: flat, answers: list, ...(turnId ? { turnId } : {}) });
     },
-    [payload.questions, submit],
+    [payload.questions, turnId, submit],
   );
 
   const handleSubmit = useCallback(() => {

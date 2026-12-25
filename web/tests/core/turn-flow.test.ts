@@ -435,6 +435,29 @@ test("does not put the answer of a stopped retry in the place of a later message
   at.stop();
 });
 
+test("does not give the turn that waits a reply to a question of another turn", async () => {
+  const at = await page([]);
+  await at.ask("Why?");
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  last().receive(2, "tool_result", {
+    tool_call_id: "c",
+    tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "Which?" }] } },
+  });
+  const replies = () => Socket.all.flatMap(({ commands }) => commands)
+    .filter(({ type }) => type === "submit_user_reply").map(({ turn_id, text }) => [turn_id, text]);
+
+  const old = at.flow.reply({ text: "Old", turnId: "t0" });
+  await pass(0);
+  assert.deepEqual(replies(), []);
+  assert.equal(await old, false);
+  // Nothing confirms this one before the page is gone.
+  const lost = assert.rejects(at.flow.reply({ text: "New", turnId: "t1" }));
+  await pass(0);
+  assert.deepEqual(replies(), [["t1", "New"]]);
+  at.stop();
+  await lost;
+});
+
 test("opens no connection for a reply after the end", async () => {
   const at = await page([]);
   await at.ask("Why?");
@@ -574,6 +597,57 @@ for (const leaves of ["conversation", "account"]) {
   });
 }
 
+for (const does of ["retries it again", "had reworded it"]) {
+  test(`sends an unsent message once when the student comes back and ${does}`, async () => {
+    // The browser keeps the new wording, because the answer to the first try is lost.
+    const first = await page([], {
+      server: {
+        supportsSubmissionReplacement: async () => true,
+        replaceSubmission: () => Promise.reject(new Error()),
+      },
+    });
+    await first.ask("Old words");
+    await first.flow.stop();
+    assert.equal(await first.flow.edit(first.open.messages[0].id!, "New words"), false);
+    first.stop();
+
+    const supported = pending<boolean>();
+    let requests = 0;
+    const at = await page([], {
+      server: {
+        supportsSubmissionReplacement: () => supported.promise,
+        replaceSubmission: async (_, request) => {
+          requests += 1;
+          return {
+            status: "started", session_id: "s1",
+            submission_id: String(request.client_submission_id),
+            turn: { id: "t2", status: "running" },
+          };
+        },
+      },
+    });
+    const again = does === "had reworded it" ? "Newer words" : "New words";
+    const retry = () => {
+      const { id } = at.open.messages.find(
+        ({ requestSnapshot }) => requestSnapshot?.replacesSubmissionId,
+      )!;
+      return again === "New words" ? at.flow.retryUnsent(id!) : at.flow.edit(id!, again);
+    };
+    const sent = [retry()];
+    newConversation(at);
+    await at.flow.reader.read("s1");
+    if (again === "New words") sent.push(retry());
+    supported.resolve(true);
+    await pass(1_000);
+
+    assert.equal((await Promise.all(sent)).every(Boolean), true);
+    // Before a new wording, the one before is settled.
+    assert.equal(requests, again === "New words" ? 1 : 2);
+    assert.deepEqual(at.open.messages.map(({ content }) => content), [again, ""]);
+    at.stop();
+  });
+}
+
 test("does not miss the message that a reworded one has replaced", async () => {
   const at = await page([], {
     server: {
@@ -641,16 +715,25 @@ for (const taken of [true, false]) {
 }
 
 for (const outcome of ["is taken", "is held back", "needs another file"]) {
-  test(`forgets the first wording once a later one ${outcome}`, async () => {
+  test(`forgets the earlier wordings once a later one ${outcome}`, async () => {
+    let isDown = true;
+    let isLast = false;
+    const requests: unknown[] = [];
     const at = await page([], {
       server: {
         supportsSubmissionReplacement: async () => true,
-        // The first try is lost, and is asked for again before the second.
+        // The first answer to each wording is lost, except for the last one. The one before is
+        // asked for again before the next.
         replaceSubmission: async (_, request) => {
-          tries += 1;
-          if (tries === 1) throw new Error("offline");
-          if (tries === 3 && outcome === "is held back") throw new ConversationChangedError();
-          if (tries === 3 && outcome !== "is taken") throw new AttachmentsRefusedError([]);
+          const isRepeated = requests.includes(request.client_submission_id);
+          requests.push(request.client_submission_id);
+          if (!isRepeated && isDown) throw new Error("offline");
+          if (isLast && !isRepeated && outcome === "is held back") {
+            throw new ConversationChangedError();
+          }
+          if (isLast && !isRepeated && outcome === "needs another file") {
+            throw new AttachmentsRefusedError([]);
+          }
           return {
             status: "started", session_id: "s1",
             submission_id: String(request.client_submission_id),
@@ -659,16 +742,26 @@ for (const outcome of ["is taken", "is held back", "needs another file"]) {
         },
       },
     });
-    let tries = 0;
-    await at.ask("Old words");
+    await at.ask("Wording 1");
     await at.flow.stop();
     const { id } = at.open.messages[0];
-    assert.equal(await at.flow.edit(id!, "New words"), false);
-    assert.equal(await at.flow.edit(id!, "Newer words"), true);
-    assert.equal(tries, 3);
+    for (const text of ["Wording 2", "Wording 3"]) {
+      assert.equal(await at.flow.edit(id!, text), false);
+      await pass(100);
+    }
+    isDown = false;
+    isLast = true;
+    assert.equal(await at.flow.edit(id!, "Wording 4"), true);
+    assert.equal(requests.length, 5);
+    const returned = at.flow.state.get().returned?.content;
     await at.flow.reader.read("s1");
 
-    assert.equal(at.open.messages.some(({ content }) => content === "Old words"), false);
+    // The browser's copy of the last one stays until the server is seen to have it.
+    assert.deepEqual(
+      at.open.messages.filter(({ role }) => role === "user").map(({ content }) => content),
+      outcome === "needs another file" ? [] : ["Wording 4"],
+    );
+    assert.equal(returned, outcome === "needs another file" ? "Wording 4" : undefined);
     at.stop();
   });
 }

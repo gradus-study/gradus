@@ -184,6 +184,7 @@ interface ChatContextValue {
       | {
           text?: string;
           answers?: Array<{ questionId: string; text: string }>;
+          turnId?: string;
         },
   ) => Promise<boolean>;
   regenerateLastMessage: () => Promise<void>;

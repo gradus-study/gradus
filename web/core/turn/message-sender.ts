@@ -102,13 +102,18 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     conversations, connections, reader, queue, requests, server, report, giveBack, generation,
   } = options;
   const { dispatch, step } = conversations;
+  /** The retries that are not finished, by account and unsent message. */
+  const retries = new Map<string, Promise<boolean>>();
 
-  const discardRow = (key: string, row: MessageItem | undefined) => {
-    if (row?.id === undefined || !row.failedSubmissionId) return;
-    dispatch({
-      type: "DISCARD_FAILED_SUBMISSION",
-      key, messageId: row.id, submissionId: row.failedSubmissionId,
-    });
+  /** The row of an unsent message as it is now: opening the conversation again gives it another id. */
+  const unsentRow = (key: string, submissionId: string | undefined) => submissionId === undefined
+    ? undefined
+    : conversations.get().sessions[key]?.messages.find((message) =>
+      message.failedSubmission && message.failedSubmissionId === submissionId);
+  const discardRow = (key: string, submissionId: string | undefined) => {
+    const row = unsentRow(key, submissionId);
+    if (row?.id === undefined || submissionId === undefined) return;
+    dispatch({ type: "DISCARD_FAILED_SUBMISSION", key, messageId: row.id, submissionId });
   };
 
   /** Nothing came of sending a question again. */
@@ -219,7 +224,8 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     const replayed = how.requestSnapshotOverride;
     const storageKey = copiesOf(session);
     const files = request.files ?? [];
-    const replacedRow = session.messages.find(({ id }) => id === how.replacedMessageId);
+    const replacedRow = session.messages.find(({ id }) => id === how.replacedMessageId)
+      ?.failedSubmissionId;
     const keep = (requestSnapshot: MessageRequestSnapshot) => storeFailedSubmission(storageKey, {
       content, capability: request.capability, requestSnapshot, submissionId,
     });
@@ -248,8 +254,12 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     }
     // Only once the server has answered is it certain that no earlier wording will run.
     const forgetReplaced = () => {
-      clearFailedSubmission(storageKey, replaces);
-      if (rootId !== replaces) clearFailedSubmission(storageKey, rootId);
+      const wordings = readFailedSubmissions(storageKey, true).filter(rewords(rootId))
+        .flatMap((record) => record.submissionId || []);
+      for (const id of new Set([rootId, replaces, ...wordings])) {
+        // The copy of this one stays until the server is seen to have it.
+        if (id !== submissionId) clearFailedSubmission(storageKey, id);
+      }
     };
     try {
       const receipt = await server.replaceSubmission(replaces, { ...command });
@@ -379,7 +389,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
         replacesSubmissionId: isSame
           ? prior!.replacesSubmissionId : pending?.submissionId ?? failedSubmissionId,
         replacementRootSubmissionId: rootId,
-        replacedMessageId: messageId,
+        replacedMessageId: unsentRow(key, failedSubmissionId)?.id,
         parentMessageId: savedParent(message),
       });
     }
@@ -403,16 +413,28 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
   }
 
   async function retryUnsent(messageId: number): Promise<boolean> {
-    const asked = generation();
     const unsent = findUnsent(messageId);
     if (!unsent?.requestSnapshot || unsent.message.failedSubmissionNeedsReview) return false;
-    const { key, session, message, failedSubmissionId, requestSnapshot, rootId } = unsent;
+    // The row forgets that it is being retried when the student looks at another conversation.
+    const retry = JSON.stringify([generation(), unsent.failedSubmissionId]);
+    const running = retries.get(retry) ??
+      sendUnsent(unsent, unsent.requestSnapshot).finally(() => retries.delete(retry));
+    retries.set(retry, running);
+    return running;
+  }
+
+  async function sendUnsent(
+    unsent: NonNullable<ReturnType<typeof findUnsent>>, requestSnapshot: MessageRequestSnapshot,
+  ): Promise<boolean> {
+    const asked = generation();
+    const { key, session, message, failedSubmissionId, rootId } = unsent;
     if (requestSnapshot.replacesSubmissionId) {
       if (!(await server.supportsSubmissionReplacement()) || !canStillSend(key, asked)) return false;
     }
     const pending = readFailedSubmissions(copiesOf(session)).find(rewords(rootId));
     if (pending && pending.submissionId !== failedSubmissionId) {
-      return edit(messageId, pending.content);
+      const row = unsentRow(key, failedSubmissionId);
+      return row?.id === undefined ? false : edit(row.id, pending.content);
     }
     const again = {
       requestSnapshotOverride: requestSnapshot, parentMessageId: savedParent(message),
@@ -429,14 +451,14 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
         ...again,
         replacesSubmissionId: failedSubmissionId,
         replacementRootSubmissionId: rootId,
-        replacedMessageId: messageId,
+        replacedMessageId: unsentRow(key, failedSubmissionId)?.id,
       });
     }
     // This very message moves to the end, under its own id.
     // One step: the row holds back a waiting message until it is gone, and `send` does so from
     // its start.
     return step(() => {
-      discardRow(key, message);
+      discardRow(key, failedSubmissionId);
       return send(message.content, undefined, undefined, undefined, {
         ...again, retrySubmissionId: failedSubmissionId,
       });
@@ -454,7 +476,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     if (rootId !== failedSubmissionId && !clearFailedSubmission(storageKey, rootId)) return false;
     if (!clearFailedSubmission(storageKey, failedSubmissionId) &&
         !message.failedSubmissionNotSaved) return false;
-    discardRow(key, message);
+    discardRow(key, failedSubmissionId);
     return true;
   }
 
