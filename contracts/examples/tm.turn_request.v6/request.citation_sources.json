@@ -1,5 +1,6 @@
 {
   "attachments": [],
+  "earlier_turns": [],
   "knowledge_bases": [
     "kb-math"
   ],
@@ -36,7 +37,7 @@
       "course": "数学"
     }
   },
-  "schema_version": "tm.turn_request.v5",
+  "schema_version": "tm.turn_request.v6",
   "session_id": "session-1",
   "style_card": {
     "description": "",

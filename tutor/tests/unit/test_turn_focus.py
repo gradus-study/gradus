@@ -16,7 +16,7 @@ import snapshot_v3 as V3
 from contracts_helpers import CONTRACTS, errors
 
 LEARNING = CONTRACTS / "tm.learning_event.v3.json"
-STREAM = CONTRACTS / "tm.stream_event.v6.json"
+STREAM = CONTRACTS / "tm.stream_event.v7.json"
 POINTS = [{"id": "kp-a", "name": "甲", "taught": True}, {"id": "kp-b", "name": "乙"}, {"id": "kp-c", "name": "丙"}]
 CURRENT = {"kp_id": "kp-b", "kp_name": "乙"}
 OFF_SYLLABUS = {"event_type": "turn_focus", "kp_id": None, "payload": {"points": [], "navigation": "none"}}

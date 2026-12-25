@@ -1,9 +1,13 @@
+# Modified by the Gradus project, 2026.
 """Validation and redaction for provider-private response replay state."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import json
 from typing import Any
+
+from .ports import TURN_POINTS_METADATA_KEY
 
 MAX_REASONING_CONTENT_CHARS = 64_000
 MAX_RESPONSE_OUTPUT_ITEMS = 64
@@ -18,7 +22,9 @@ MAX_THINKING_BLOCK_BYTES = 256 * 1024
 _ALLOWED_RESPONSE_OUTPUT_TYPES = frozenset(
     {"reasoning", "message", "function_call", "web_search_call", "web_search"}
 )
-_PRIVATE_MESSAGE_METADATA_KEYS = frozenset({"provider_response_state", "model_turn"})
+_PRIVATE_MESSAGE_METADATA_KEYS = frozenset(
+    {"provider_response_state", "model_turn", TURN_POINTS_METADATA_KEY, "tm_turn_focus"}
+)
 
 
 def _normalized_output_items(value: Any) -> list[dict[str, Any]]:
@@ -108,8 +114,13 @@ def normalize_provider_response_state(value: Any) -> dict[str, Any] | None:
     return normalized or None
 
 
-def redact_private_message_metadata(messages: list[dict[str, Any]]) -> None:
-    """Remove provider-only replay state before messages cross a public boundary."""
+def redact_private_message_metadata(messages: Iterable[dict[str, Any]]) -> None:
+    """Remove what only models may read: provider replay state, and the points (要点) and focus
+    of a teaching turn.
+
+    Everything that hands stored messages to a browser, an export or another account goes through
+    here, and so do imported messages before they are stored.
+    """
     for message in messages:
         metadata = message.get("metadata")
         if not isinstance(metadata, dict):

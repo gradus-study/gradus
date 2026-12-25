@@ -1,5 +1,5 @@
 {
-  "$comment": "Embeds tm.learning_event.v3 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
+  "$comment": "Embeds tm.learning_event.v3 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
   "$defs": {
     "ContentData": {
       "additionalProperties": true,
@@ -852,6 +852,166 @@
       "title": "LearningEventPayload",
       "type": "object"
     },
+    "PointCheck": {
+      "additionalProperties": false,
+      "description": "How a point can be verified: ``run`` by calculation, ``judge`` in words for the rest.",
+      "properties": {
+        "judge": {
+          "title": "Judge",
+          "type": "string"
+        },
+        "run": {
+          "items": {
+            "$ref": "#/$defs/PointClaim"
+          },
+          "maxItems": 4,
+          "title": "Run",
+          "type": "array"
+        }
+      },
+      "required": [
+        "run",
+        "judge"
+      ],
+      "title": "PointCheck",
+      "type": "object"
+    },
+    "PointClaim": {
+      "additionalProperties": false,
+      "description": "A statement the calculation tool can check, written as for ``check_calculation``.",
+      "properties": {
+        "lhs": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Lhs",
+          "type": "string"
+        },
+        "op": {
+          "enum": [
+            "=",
+            ">",
+            ">=",
+            "<",
+            "<="
+          ],
+          "title": "Op",
+          "type": "string"
+        },
+        "rhs": {
+          "maxLength": 4096,
+          "minLength": 1,
+          "title": "Rhs",
+          "type": "string"
+        },
+        "vars": {
+          "additionalProperties": true,
+          "maxProperties": 12,
+          "title": "Vars",
+          "type": "object"
+        }
+      },
+      "required": [
+        "lhs",
+        "op",
+        "rhs",
+        "vars"
+      ],
+      "title": "PointClaim",
+      "type": "object"
+    },
+    "PointItem": {
+      "additionalProperties": false,
+      "description": "One point (要点): what to explain, what it rests on, and how to verify it.",
+      "properties": {
+        "basis": {
+          "description": "Free words, may be empty. Citations are written [material n], [point N], [student sN] and [wiki TN].",
+          "title": "Basis",
+          "type": "string"
+        },
+        "check": {
+          "$ref": "#/$defs/PointCheck"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "say": {
+          "description": "A material is written [n], with its number in materials.",
+          "minLength": 1,
+          "title": "Say",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "say",
+        "basis",
+        "check"
+      ],
+      "title": "PointItem",
+      "type": "object"
+    },
+    "PointMaterial": {
+      "additionalProperties": false,
+      "description": "The material behind ``[n]`` in ``say`` and ``[material n]`` in ``basis``. The numbers belong to that turn's planning and are not the\n``[n]`` of its reply. No passage text is kept.",
+      "properties": {
+        "chunk_ids": {
+          "items": {
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "title": "Chunk Ids",
+          "type": "array"
+        },
+        "n": {
+          "maximum": 999,
+          "minimum": 1,
+          "title": "N",
+          "type": "integer"
+        },
+        "page": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Page"
+        },
+        "source_identity": {
+          "enum": [
+            "from_student",
+            "course_material",
+            "own_material",
+            "public_reference",
+            "web"
+          ],
+          "title": "Source Identity",
+          "type": "string"
+        },
+        "title": {
+          "default": "",
+          "maxLength": 300,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "n",
+        "source_identity",
+        "chunk_ids"
+      ],
+      "title": "PointMaterial",
+      "type": "object"
+    },
     "PracticeRequestData": {
       "additionalProperties": false,
       "description": "The ``data`` of one ``practice_request`` event (at most one per turn). It never carries an answer:\nanswer-bearing keys (expected_answer, answer, answers, accepted_answers, explanation, correct,\ncorrect_*) are a protocol error; ``extra=\"forbid\"`` keeps them out of this schema.",
@@ -1281,6 +1441,25 @@
           "if": {
             "properties": {
               "type": {
+                "const": "turn_points"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "properties": {
+              "data": {
+                "$ref": "#/$defs/TurnPointsData"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
                 "const": "handoff"
               }
             },
@@ -1313,6 +1492,7 @@
             "practice_request",
             "learning_event",
             "sources",
+            "turn_points",
             "handoff"
           ],
           "title": "Type",
@@ -1474,9 +1654,61 @@
       ],
       "title": "TurnFocusPoint",
       "type": "object"
+    },
+    "TurnPointsData": {
+      "additionalProperties": false,
+      "description": "``data`` of the ``turn_points`` stream event: what the tutor planned to explain in this turn.\n\n``student`` holds what the plan assumed about the student, in the same form as a point. The student must\nnever see any of this.",
+      "properties": {
+        "materials": {
+          "items": {
+            "$ref": "#/$defs/PointMaterial"
+          },
+          "title": "Materials",
+          "type": "array"
+        },
+        "points": {
+          "description": "Empty when the turn only asks; then there is a question.",
+          "items": {
+            "$ref": "#/$defs/PointItem"
+          },
+          "title": "Points",
+          "type": "array"
+        },
+        "question": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PointItem"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema": {
+          "const": "tm.turn_points.v1",
+          "title": "Schema",
+          "type": "string"
+        },
+        "student": {
+          "items": {
+            "$ref": "#/$defs/PointItem"
+          },
+          "title": "Student",
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "student",
+        "points",
+        "question",
+        "materials"
+      ],
+      "title": "TurnPointsData",
+      "type": "object"
     }
   },
-  "$id": "urn:gradus:contract:tm.stream_event.v6",
+  "$id": "urn:gradus:contract:tm.stream_event.v7",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Stream event envelope",
   "x-roles": {

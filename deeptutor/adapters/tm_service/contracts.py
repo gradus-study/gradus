@@ -4,7 +4,7 @@ The pydantic models here (and ``RetrievalSearchV5Request`` /
 ``FigureRetrievalRequest`` in ``retrieval_service``) are the source of the JSON Schema files under
 ``contracts/``. ``tests/contracts`` fails when a file drifts from its model. The turn request is
 owned by the tutor service; ``TmTurnRequest`` is only the sender's typed view of it and is checked against
-``contracts/tm.turn_request.v5.json``.
+``contracts/tm.turn_request.v6.json``.
 
 A search must name its version; a figures request without one means the current version. Another
 string is ``400 unsupported_schema_version``; malformed versions are ``400 bad_request``.
@@ -22,7 +22,7 @@ from pydantic.json_schema import GenerateJsonSchema, models_json_schema
 
 SEARCH_SCHEMA_VERSION = "dt.retrieval_search.v5"
 FIGURES_SCHEMA_VERSION = "dt.retrieval_figures.v4"
-TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v5"
+TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v6"
 SESSION_SOURCE_SCHEMA_VERSION = "dt.session_source.v1"
 JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 ERROR_CODE_PATTERN = r"^[a-z][a-z0-9_]{0,63}$"
@@ -105,7 +105,7 @@ _UNPADDED = r"^(?:\S(?:[\s\S]*\S)?)?$"
 
 
 class TmStyleCard(BaseModel):
-    """``style_card`` of ``tm.turn_request.v5``: two required strings, empty while no role card exists."""
+    """``style_card`` of ``tm.turn_request.v6``: two required strings, empty while no role card exists."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -129,18 +129,37 @@ class TmChatAttachment(BaseModel):
     turns_ago: StrictInt = Field(ge=0)
 
 
-class TmTurnRequest(BaseModel):
-    """The body of ``POST /v1/turns`` as DeepTutor builds it; must satisfy ``tm.turn_request.v5``."""
+#: The app drops the oldest entries beyond this.
+MAX_EARLIER_TURNS = 200
+#: The student's words quoted for a turn that is not in ``messages``.
+MAX_EARLIER_STUDENT_CHARS = 4000
+
+
+class TmEarlierTurn(BaseModel):
+    """One ``earlier_turns[]`` row: the points (要点) stored with an earlier answer of this branch."""
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal["tm.turn_request.v5"] = TURN_REQUEST_SCHEMA_VERSION
+    turns_ago: StrictInt = Field(ge=1)
+    archive_id: StrictStr = Field(pattern=r"^hs-tutor-")
+    reply_index: Annotated[StrictInt, Field(ge=0)] | None
+    student: StrictStr = Field(max_length=MAX_EARLIER_STUDENT_CHARS)
+    points: dict[str, Any]
+
+
+class TmTurnRequest(BaseModel):
+    """The body of ``POST /v1/turns`` as DeepTutor builds it; must satisfy ``tm.turn_request.v6``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal["tm.turn_request.v6"] = TURN_REQUEST_SCHEMA_VERSION
     session_id: str = Field(min_length=1)
     turn_id: str = Field(min_length=1)
     user: TmTurnUser
     messages: list[dict[str, Any]] = Field(min_length=1)
     style_card: TmStyleCard
     attachments: list[TmChatAttachment] = Field(max_length=MAX_TURN_ATTACHMENTS)
+    earlier_turns: list[TmEarlierTurn] = Field(max_length=MAX_EARLIER_TURNS)
     metadata: dict[str, Any] = Field(default_factory=dict)
     knowledge_bases: list[str] = Field(default_factory=list)
     retrieval_grant: str | None = None
@@ -153,6 +172,25 @@ class TmTurnRequest(BaseModel):
         ages = [item.turns_ago for item in self.attachments]
         if len(set(ids)) != len(ids) or ages != sorted(ages):
             raise ValueError("attachments must be unique and newest first")
+        return self
+
+    @model_validator(mode="after")
+    def _earlier_turns_name_replies(self) -> TmTurnRequest:
+        """The receiver refuses these too, although the JSON Schema cannot state them."""
+        ages = [item.turns_ago for item in self.earlier_turns]
+        if ages != sorted(set(ages), reverse=True):
+            raise ValueError("earlier turns must be unique and oldest first")
+        for item in self.earlier_turns:
+            if item.reply_index is None:
+                continue
+            if (
+                item.student
+                or item.reply_index >= len(self.messages)
+                or self.messages[item.reply_index].get("role") != "assistant"
+            ):
+                raise ValueError(
+                    "an earlier turn in messages must name its reply and quote nothing"
+                )
         return self
 
     def to_wire(self) -> dict[str, Any]:

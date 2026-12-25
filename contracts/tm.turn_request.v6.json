@@ -1,5 +1,5 @@
 {
-  "$comment": "Saved learner information is not in this request: the tutor reads it through dt.about_me.v1. Uniqueness and order of attachments require producer/receiver validation.",
+  "$comment": "Saved learner information is not in this request: the tutor reads it through dt.about_me.v1. Uniqueness and order of attachments and earlier_turns, and what reply_index names, require producer/receiver validation.",
   "$defs": {
     "ChatAttachment": {
       "additionalProperties": false,
@@ -80,6 +80,58 @@
       "title": "ChatMessage",
       "type": "object"
     },
+    "EarlierTurn": {
+      "additionalProperties": false,
+      "description": "An earlier explanation turn on the current branch that has points (要点), for the planner only.\n\nThe points say what the tutor meant to explain then. They do not say that the student understood.",
+      "properties": {
+        "archive_id": {
+          "description": "Reads the turn's original text through dt.session_source.v1.",
+          "pattern": "^hs-tutor-",
+          "title": "Archive Id",
+          "type": "string"
+        },
+        "points": {
+          "additionalProperties": true,
+          "description": "The data of that turn's turn_points event, unchanged. A turn whose points have a format the tutor does not know is read as if it were not listed.",
+          "title": "Points",
+          "type": "object"
+        },
+        "reply_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the turn's reply is in messages. null: the turn's text is not in messages.",
+          "title": "Reply Index"
+        },
+        "student": {
+          "description": "The student's words of a turn whose reply_index is null, cut at the limit; otherwise empty, because messages has them.",
+          "maxLength": 4000,
+          "title": "Student",
+          "type": "string"
+        },
+        "turns_ago": {
+          "description": "1: the turn before this one. Counted as in attachments: every student turn on the branch counts.",
+          "minimum": 1,
+          "title": "Turns Ago",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "turns_ago",
+        "archive_id",
+        "reply_index",
+        "student",
+        "points"
+      ],
+      "title": "EarlierTurn",
+      "type": "object"
+    },
     "StyleCard": {
       "additionalProperties": false,
       "description": "The selected persona as a natural-language card; for the writer only. Both are\nrequired; a learner without a card sends two empty strings. No stripping or other rewriting happens here:\npadded or over-long text is rejected. The learner's 称呼 is not part of the card: it arrives with 关于我\nthrough academic's read-only query ``dt.about_me.v1``.",
@@ -122,6 +174,15 @@
           "title": "Attachments",
           "type": "array"
         },
+        "earlier_turns": {
+          "description": "Required, may be empty. The earlier turns that have points, oldest first: the last four turns, and older ones that the session summary does not cover. A turn without points is not listed; its text is in messages or in the summary.",
+          "items": {
+            "$ref": "#/$defs/EarlierTurn"
+          },
+          "maxItems": 200,
+          "title": "Earlier Turns",
+          "type": "array"
+        },
         "knowledge_bases": {
           "items": {
             "type": "string"
@@ -153,7 +214,7 @@
           "title": "Retrieval Grant"
         },
         "schema_version": {
-          "const": "tm.turn_request.v5",
+          "const": "tm.turn_request.v6",
           "title": "Schema Version",
           "type": "string"
         },
@@ -187,7 +248,8 @@
         "messages",
         "style_card",
         "metadata",
-        "attachments"
+        "attachments",
+        "earlier_turns"
       ],
       "title": "TurnRequest",
       "type": "object"
@@ -216,7 +278,7 @@
       "type": "object"
     }
   },
-  "$id": "urn:gradus:contract:tm.turn_request.v5",
+  "$id": "urn:gradus:contract:tm.turn_request.v6",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Turn request",
   "x-roles": {

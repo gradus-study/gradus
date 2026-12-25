@@ -15,6 +15,7 @@ from deeptutor.adapters.tm_service import client as tm_client
 from deeptutor.adapters.tm_service.capability import build_turn_request
 from deeptutor.adapters.tm_service.contracts import TmTurnRequest
 from deeptutor.adapters.tm_service.practice import PracticeRequest
+from deeptutor.adapters.tm_service.turn_points import TurnPoints
 from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
 from deeptutor.learning.learning_data_schema import LearningDataVocabulary
 from deeptutor.learning.learning_ingest import (
@@ -27,8 +28,8 @@ from deeptutor.learning.notation import NotationKey, NotationPayload
 from tests.adapters.test_tm_retrieval_grant import SYNTHETIC_RETRIEVAL_SECRET, _user
 from tests.contracts.helpers import CONTRACTS, errors, example, load_schema
 
-TURN = CONTRACTS / "tm.turn_request.v5.json"
-STREAM = CONTRACTS / "tm.stream_event.v6.json"
+TURN = CONTRACTS / "tm.turn_request.v6.json"
+STREAM = CONTRACTS / "tm.stream_event.v7.json"
 PRACTICE = CONTRACTS / "tm.practice_request.v1.json"
 LEARNING = CONTRACTS / "tm.learning_event.v3.json"
 
@@ -71,9 +72,10 @@ def test_turn_request_matches_the_published_schema_and_carries_the_version(
     monkeypatch: pytest.MonkeyPatch, configured: bool
 ) -> None:
     payload = _build(monkeypatch, configured=configured)
-    assert payload["schema_version"] == "tm.turn_request.v5"
+    assert payload["schema_version"] == "tm.turn_request.v6"
     assert payload["style_card"] == {"description": "", "example": ""}
     assert payload["attachments"] == []
+    assert payload["earlier_turns"] == []
     assert "explanation_prefs" not in payload["metadata"]
     assert "mastery_tier" not in payload["metadata"]
     assert errors(TURN, "request", payload) == []
@@ -110,6 +112,30 @@ def test_turn_request_model_refuses_what_only_the_receiver_checks(
             TmTurnRequest(**body)
 
 
+EARLIER = {"turns_ago": 1, "archive_id": "hs-tutor-2", "reply_index": 0, "student": "", "points": {}}
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [EARLIER, {**EARLIER, "turns_ago": 2}],
+        [EARLIER, EARLIER],
+        [{**EARLIER, "reply_index": 1}],
+        [{**EARLIER, "reply_index": 9}],
+        [{**EARLIER, "student": "quoted although the message is there"}],
+    ],
+)
+def test_turn_request_model_refuses_earlier_turns_that_name_no_reply(
+    monkeypatch: pytest.MonkeyPatch, rows: list[dict[str, Any]]
+) -> None:
+    good = _build(monkeypatch, configured=False)
+    TmTurnRequest(**{**good, "earlier_turns": [{**EARLIER, "turns_ago": 2}]})
+    body = {**good, "earlier_turns": rows}
+    assert errors(TURN, "request", body) == []
+    with pytest.raises(ValueError, match="earlier turn"):
+        TmTurnRequest(**body)
+
+
 def test_turn_request_model_rejects_shapes_the_schema_rejects() -> None:
     good = {
         "session_id": "s",
@@ -119,14 +145,15 @@ def test_turn_request_model_rejects_shapes_the_schema_rejects() -> None:
         "style_card": {"description": "", "example": ""},
         "metadata": {},
         "attachments": [],
+        "earlier_turns": [],
     }
-    assert errors(TURN, "request", {**good, "schema_version": "tm.turn_request.v5"}) == []
+    assert errors(TURN, "request", {**good, "schema_version": "tm.turn_request.v6"}) == []
     TmTurnRequest(**good)
     for bad in (
         {**good, "messages": []},
         {**good, "turn_id": ""},
         {**good, "schema_version": "tm.turn_request.v1"},
-        {**good, "schema_version": "tm.turn_request.v4"},
+        {**good, "schema_version": "tm.turn_request.v5"},
         {k: v for k, v in good.items() if k != "user"},
         {k: v for k, v in good.items() if k != "style_card"},
         {k: v for k, v in good.items() if k != "attachments"},
@@ -208,7 +235,7 @@ def test_status_content_error_done_samples_match_the_envelope() -> None:
 
 
 @pytest.mark.parametrize("stage", [None, "", "tm_service", "future", 1, [], {}])
-def test_status_requires_a_v6_stage(stage: Any) -> None:
+def test_status_requires_a_known_stage(stage: Any) -> None:
     data = {"description": "Any language", "done": False}
     if stage is not None:
         data["stage"] = stage
@@ -347,16 +374,17 @@ def test_numbers_in_the_schema_are_finite_json_numbers() -> None:
 
 def test_turn_request_examples_are_accepted_by_the_sender_model() -> None:
     names = {
-        path.name for path in (CONTRACTS / "examples" / "tm.turn_request.v5").glob("*.json")
+        path.name for path in (CONTRACTS / "examples" / "tm.turn_request.v6").glob("*.json")
     }
-    assert {"request.photo_only.json", "request.photo_follow_up.json"} <= names
+    assert {"request.photo_only.json", "request.photo_follow_up.json", "request.earlier_turns.json"} <= names
     for name in sorted(names):
-        body = example("tm.turn_request.v5", name)
+        body = example("tm.turn_request.v6", name)
         assert errors(TURN, "request", body) == []
         model = TmTurnRequest(**body)
-        assert model.schema_version == "tm.turn_request.v5"
+        assert model.schema_version == "tm.turn_request.v6"
         assert model.to_wire()["session_id"] == body["session_id"]
         assert model.to_wire()["attachments"] == body["attachments"]
+        assert model.to_wire()["earlier_turns"] == body["earlier_turns"]
 
 
 def test_stream_event_examples_are_parsed_by_the_client() -> None:
@@ -367,19 +395,19 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
         SimpleNamespace(), extra_event_types=frozenset({"learning_event"})
     )
     seen = set()
-    for path in sorted((CONTRACTS / "examples" / "tm.stream_event.v6").glob("event.*.json")):
+    for path in sorted((CONTRACTS / "examples" / "tm.stream_event.v7").glob("event.*.json")):
         raw = path.read_bytes()
         event = client._parse_line(raw, event_count=0, max_events=10, partial_response=False)
         assert event == _json.loads(raw)
         seen.add(event["type"])
     assert seen == {
         "status", "content", "error", "done", "practice_request", "learning_event", "sources",
-        "handoff",
+        "turn_points", "handoff",
     }
     undeclared = tm_client.TmServiceClient(SimpleNamespace())
     with pytest.raises(Exception):
         undeclared._parse_line(
-            (CONTRACTS / "examples/tm.stream_event.v6/event.learning_event.json").read_bytes(),
+            (CONTRACTS / "examples/tm.stream_event.v7/event.learning_event.json").read_bytes(),
             event_count=0,
             max_events=10,
             partial_response=False,
@@ -388,17 +416,24 @@ def test_stream_event_examples_are_parsed_by_the_client() -> None:
 
 def test_practice_request_example_is_parsed_by_the_receiver() -> None:
     data = example("tm.practice_request.v1", "data.choice.json")
-    assert example("tm.stream_event.v6", "event.practice_request.json")["data"] == data
+    assert example("tm.stream_event.v7", "event.practice_request.json")["data"] == data
     parsed = PracticeRequest.parse(data, partial_response=False)
     assert parsed.question_type == data["question_type"]
     assert [ref.document_key for ref in parsed.source_refs] == [r["document_key"] for r in data["source_refs"]]
     assert parsed.practice_only is True
 
 
+def test_turn_points_example_is_kept_unchanged() -> None:
+    data = example("tm.stream_event.v7", "event.turn_points.json")["data"]
+    points = TurnPoints()
+    points.accept(data)
+    assert points.record == data
+
+
 def test_learning_event_example_is_ingested_without_any_drop() -> None:
     event = example("tm.learning_event.v3", "event.move_executed.json")
     assert event["schema"] == "tm.learning_event.v3"
-    assert example("tm.stream_event.v6", "event.learning_event.json")["data"] == event
+    assert example("tm.stream_event.v7", "event.learning_event.json")["data"] == event
     request = IngestRequest(
         session_id=event["session_id"],
         turn_id=event["turn_id"],
@@ -467,7 +502,7 @@ def test_move_executed_example_uses_the_vocabulary_declared_by_the_schema() -> N
     if event.get("move_subtype"):
         assert event["move_subtype"] in declared["move_subtypes"][event["move"]]
     assert errors(LEARNING, "event", event) == []
-    assert errors(STREAM, "event", example("tm.stream_event.v6", "event.learning_event.json")) == []
+    assert errors(STREAM, "event", example("tm.stream_event.v7", "event.learning_event.json")) == []
 
 
 def test_move_vocabulary_v2_adds_production_moves_and_keeps_v1_valid() -> None:

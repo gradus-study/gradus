@@ -135,7 +135,7 @@ def lesson(env: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
 
 async def test_a_turn_without_files_sends_an_empty_list(lesson: Lesson) -> None:
     body = await lesson.ask("什么是特征值？")
-    assert body["schema_version"] == "tm.turn_request.v5"
+    assert body["schema_version"] == "tm.turn_request.v6"
     assert body["attachments"] == []
 
 
@@ -369,7 +369,7 @@ async def test_a_request_outside_the_contract_shows_the_general_sentence(
     assert error.content.startswith("Something went wrong on the server.")
     assert error.metadata["error_code"] == "tm_service_input"
     assert (await lesson.turns.store.get_turn(result.turn_id))["error"] == error.content
-    assert "does not satisfy tm.turn_request.v5" in caplog.text
+    assert "does not satisfy tm.turn_request.v6" in caplog.text
     assert lesson.stub.snapshot() == []
 
 

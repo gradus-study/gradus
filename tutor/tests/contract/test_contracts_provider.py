@@ -26,8 +26,8 @@ from service.tm_service.practice import PracticeEventRelay  # noqa: E402
 from tm.host.ports import BridgeRetrievalPort  # noqa: E402
 
 OWNED = sorted(contracts.build_schema_documents())
-STREAM = CONTRACTS / "tm.stream_event.v6.json"
-TURN = CONTRACTS / "tm.turn_request.v5.json"
+STREAM = CONTRACTS / "tm.stream_event.v7.json"
+TURN = CONTRACTS / "tm.turn_request.v6.json"
 PRACTICE = CONTRACTS / "tm.practice_request.v1.json"
 LEARNING = CONTRACTS / "tm.learning_event.v3.json"
 AUTH = {"Authorization": f"Bearer {svc.TOKEN}"}
@@ -50,7 +50,7 @@ class SchemaFileTests(unittest.TestCase):
         self.assertTrue(errors(STREAM, "event", {**status, "data": {**status["data"], "stage": "guessing"}}))
         done = {"type": "done", "data": {"session_id": "s", "turn_id": "t"}}
         self.assertEqual(errors(STREAM, "event", done), [])
-        schema = contracts.build_schema_documents()["tm.stream_event.v6.json"]
+        schema = contracts.build_schema_documents()["tm.stream_event.v7.json"]
         self.assertNotIn("presentation", schema["$defs"]["DoneData"]["properties"])
         self.assertIn("content event text follows tm.presentation.v2", schema["$comment"])
 
@@ -172,10 +172,10 @@ class StreamAndTurnTests(unittest.TestCase):
 
     def test_only_v5_is_accepted_and_v4_is_rejected(self) -> None:
         body = self.h._request()
-        self.assertEqual(body["schema_version"], "tm.turn_request.v5")
+        self.assertEqual(body["schema_version"], "tm.turn_request.v6")
         self.assertEqual(self._post(body).status_code, 200)
         self.assertEqual(self._post({k: v for k, v in body.items() if k != "schema_version"}).status_code, 422)
-        self.assertEqual(self._post({**body, "schema_version": "tm.turn_request.v4"}).status_code, 422)
+        self.assertEqual(self._post({**body, "schema_version": "tm.turn_request.v5"}).status_code, 422)
         self.assertEqual(self._post({k: v for k, v in body.items() if k != "attachments"}).status_code, 422)
 
 
@@ -184,7 +184,7 @@ class HandoffTests(unittest.TestCase):
 
     @staticmethod
     def example(name: str) -> object:
-        return json.loads((CONTRACTS / "examples/tm.stream_event.v6" / name).read_text(encoding="utf-8"))
+        return json.loads((CONTRACTS / "examples/tm.stream_event.v7" / name).read_text(encoding="utf-8"))
 
     def test_the_line_carries_a_bounded_request_and_nothing_else(self) -> None:
         def line(**data):

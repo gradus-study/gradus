@@ -29,11 +29,11 @@ sh service/start.sh
 
 ## 接口
 
-`POST /v1/turns` 收 `tm.turn_request.v5`，返回 NDJSON，每行一个 `tm.stream_event.v6` 事件。格式见 [`contracts/`](../../contracts/CONTRACTS.md)，请求的样例在 `contracts/examples/tm.turn_request.v5/`。`GET /healthz` 查看是否在运行。
+`POST /v1/turns` 收 `tm.turn_request.v6`，返回 NDJSON，每行一个 `tm.stream_event.v7` 事件。格式见 [`contracts/`](../../contracts/CONTRACTS.md)，请求的样例在 `contracts/examples/tm.turn_request.v6/`。`GET /healthz` 查看是否在运行。
 
 ```bash
 curl -N -H "Authorization: Bearer $TM_SERVICE_TOKEN" -H 'Content-Type: application/json' \
-  -d @../contracts/examples/tm.turn_request.v5/request.minimal.json http://127.0.0.1:8000/v1/turns
+  -d @../contracts/examples/tm.turn_request.v6/request.minimal.json http://127.0.0.1:8000/v1/turns
 ```
 
 - 正常结束只有一个 `done`，在最后一行。失败时，`error` 紧接在 `done` 之前。

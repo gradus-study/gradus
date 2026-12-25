@@ -177,8 +177,8 @@ class EmitAndRelay(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([e.type for e in await run(None)], ["content", "done"])
 
     def test_example_matches_the_published_schema(self) -> None:
-        schema = json.loads((ROOT.parent / "contracts" / "tm.stream_event.v6.json").read_text(encoding="utf-8"))
-        example = json.loads((ROOT.parent / "contracts" / "examples" / "tm.stream_event.v6" / "event.sources.json")
+        schema = json.loads((ROOT.parent / "contracts" / "tm.stream_event.v7.json").read_text(encoding="utf-8"))
+        example = json.loads((ROOT.parent / "contracts" / "examples" / "tm.stream_event.v7" / "event.sources.json")
                              .read_text(encoding="utf-8"))
         envelope = dict(schema, **schema["$defs"]["StreamEventEnvelope"])
         jsonschema.Draft202012Validator(envelope).validate(example)
