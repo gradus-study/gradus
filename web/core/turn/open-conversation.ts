@@ -16,10 +16,10 @@ import { isUnsent } from "./unsent-message";
 import { belongsTo, messagesInView, runsInOtherVersion } from "./versions";
 
 function describeQueue(session: SessionEntry): QueuedMessage[] {
-  const { queuedMessages = [], messages } = session;
+  const { queuedMessages = [] } = session;
   if (!queuedMessages.length) return queuedMessages;
   const inView = messagesInView(session);
-  return queuedMessages.map((queued) => belongsTo(queued, inView, messages)
+  return queuedMessages.map((queued) => belongsTo(queued, inView)
     ? queued : { ...queued, isForOtherVersion: true });
 }
 

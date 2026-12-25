@@ -2855,6 +2855,7 @@
   "This question has ended, so your answer was not sent. You can carry on in the box below.": "这个问题已经结束，回答没有送出。直接在下面的输入框接着说就行。",
   "Your answer was not sent. The question is still open, so please try again.": "回答没有送出。这道题还在，请再试一次。",
   "The other version has not stopped yet, so nothing was sent. What you wrote is still there. Please try again in a moment.": "另一版还没停下来，这次没有发出。你写的内容还在，请稍后再试。",
+  "The other version has not stopped yet, so nothing was done. Please try again in a moment.": "另一版还没停下来，这次没有执行。请稍后再试。",
   "Your reworded question in “{{title}}” was not sent. It is still there when you go back.": "你在“{{title}}”里改的问题没有发出。回到那里还能看到。",
   "Your reworded question was not sent. It is still there when you go back.": "你改的问题没有发出。回到那个对话还能看到。",
   "The other version is being stopped. Your message is sent after that.": "正在停下另一版，停好后就发送。",

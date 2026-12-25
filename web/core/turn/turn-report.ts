@@ -22,8 +22,9 @@ export type TurnProblem =
   /** The browser's copies of unsent messages could not follow into the conversation the server
    *  made of the draft. A new chat still offers them. */
   | { code: "unsentNotMoved" }
-  /** The turn of another version did not end, so nothing was sent in the one on screen. */
-  | { code: "otherVersionNotStopped" }
+  /** The turn of another version did not end, so nothing was sent in the one on screen.
+   *  `hasWords`: the student had written something, and it is still there. */
+  | { code: "otherVersionNotStopped"; hasWords: boolean }
   /** The student went to another conversation before a reworded question was sent in this one.
    *  The words are kept there. */
   | { code: "editNotSent"; title: string }

@@ -43,15 +43,40 @@ export function questionInView(session: Transcript): QueuedMessage["question"] {
     ? undefined : { id: question.id, submissionId: question.failedSubmissionId };
 }
 
-/** Whether a waiting message was written in the version that these rows are of. One whose question
- *  is not known any more belongs to all of them. */
-export function belongsTo(
-  { question }: QueuedMessage, rows: MessageItem[], messages: MessageItem[],
-): boolean {
-  if (!question) return true;
-  // Reading the conversation again can give the question another id.
-  const isQuestion = ({ role, id, failedSubmissionId }: MessageItem) => role === "user" &&
-    (id === question.id ||
-      (question.submissionId !== undefined && failedSubmissionId === question.submissionId));
-  return rows.some(isQuestion) || !messages.some(isQuestion);
+type Question = NonNullable<QueuedMessage["question"]>;
+const isQuestion = (question: Question) => ({ role, id, failedSubmissionId }: MessageItem) =>
+  role === "user" && (id === question.id ||
+    (question.submissionId !== undefined && failedSubmissionId === question.submissionId));
+
+/** Whether a waiting message was written in the version that these rows are of. One written before
+ *  there was any question belongs to all of them, and one whose question is gone to none. */
+export const belongsTo = ({ question }: QueuedMessage, rows: MessageItem[]): boolean =>
+  !question || rows.some(isQuestion(question));
+
+/** The rows have other ids now: `before` are the same rows with the ones they had. */
+export function renameQuestions(
+  queued: QueuedMessage[] = [], before: MessageItem[], after: MessageItem[],
+): QueuedMessage[] {
+  return queued.map((message) => {
+    const { question } = message;
+    const id = question && after[before.findIndex((row) => row.id === question.id)]?.id;
+    return id === undefined || id === question?.id
+      ? message : { ...message, question: { ...question, id } };
+  });
+}
+
+/** The conversation was read again, and the server has given ids to rows that had none. */
+export function findQuestionsAgain(
+  queued: QueuedMessage[] = [], before: MessageItem[], after: MessageItem[],
+): QueuedMessage[] {
+  const known = new Set(before.map(({ id }) => id));
+  return queued.map((message) => {
+    const { question } = message;
+    if (!question || after.some(isQuestion(question))) return message;
+    // The answer to a practice question has no submission id; its text has to do.
+    const text = before.find(({ id }) => id === question.id)?.content;
+    const id = after.findLast((row) =>
+      row.role === "user" && row.content === text && !known.has(row.id))?.id;
+    return id === undefined ? message : { ...message, question: { ...question, id } };
+  });
 }

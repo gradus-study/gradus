@@ -69,7 +69,7 @@ export interface TurnFlow
   acceptReturned(): void;
   /** What sends or repeats a question stops the turn of another version by itself. This is for who
    *  has to know beforehand whether that works. */
-  makeRoom: TurnRoom["make"];
+  makeRoom(): Promise<boolean> | undefined;
   /** Drop the new wording that was not sent in the open conversation. */
   forgetEdit(): void;
   /** Begin to work. Returns what ends it. With several users it ends when the last one has left,
@@ -172,7 +172,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     if (!key || !session) return false;
     conversations.dispatch({ type: "SET_UNSENT_EDIT", key, edit: null });
     const question = session.messages.find(({ id }) => id === messageId);
-    const isSent = await room.whenFree(() => sender.edit(messageId, text), false);
+    const isSent = await room.whenFree(() => sender.edit(messageId, text), false, true);
     if (!isSent && asked === generation && conversations.get().selectedKey !== key &&
         question && text.trim()) {
       step(() => {
@@ -246,7 +246,10 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     conversations,
     reader,
     steps,
-    send: (...message) => room.whenFree(() => sender.send(...message), false),
+    // Skipping a practice question sends words that the student has not written.
+    send: (...message) => room.whenFree(
+      () => sender.send(...message), false, !message[4]?.masterySkip,
+    ),
     edit,
     forgetEdit() {
       const { selectedKey: key } = conversations.get();
@@ -258,7 +261,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     reply: actions.reply,
     regenerate: (replay) => room.whenFree(() => actions.regenerate(replay), undefined),
     answerAgain: () => room.whenFree(actions.answerAgain, undefined),
-    makeRoom: room.make,
+    makeRoom: () => room.make(true),
     retryFailed: actions.retryFailed,
     add: queue.add,
     withdraw: queue.withdraw,

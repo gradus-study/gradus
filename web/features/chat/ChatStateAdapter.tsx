@@ -106,9 +106,9 @@ function showProblem(problem: TurnProblem): void {
         "This unsent message could not be saved in your browser. Copy it before leaving this page.",
       ), { tone: "error", ...(problem.sent ? { durationMs: 10_000 } : {}) });
     case "otherVersionNotStopped":
-      return notify(i18n.t(
-        "The other version has not stopped yet, so nothing was sent. What you wrote is still there. Please try again in a moment.",
-      ), { tone: "error", durationMs: 10_000 });
+      return notify(problem.hasWords
+        ? i18n.t("The other version has not stopped yet, so nothing was sent. What you wrote is still there. Please try again in a moment.")
+        : i18n.t("The other version has not stopped yet, so nothing was done. Please try again in a moment."), { tone: "error", durationMs: 10_000 });
     case "editNotSent":
       return notify(problem.title
         ? i18n.t("Your reworded question in “{{title}}” was not sent. It is still there when you go back.", {

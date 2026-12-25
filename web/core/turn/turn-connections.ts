@@ -73,6 +73,9 @@ export interface TurnConnections {
    *  no other. `client` will report its end. */
   noteEnding(key: string, client: TurnClient): void;
   isEnding(key: string): boolean;
+  /** Like `isEnding`, and still true when the connection was lost before the end was reported. The
+   *  connection may come back with it; after a while nobody waits for it any more. */
+  hasUnreportedEnd(key: string): boolean;
   /** The turn is over. Its connection stays a while for what the server sends after it. */
   finish(key: string): void;
   /** Let the next turn use a new connection. The old one stays a while: the DONE of its turn names
@@ -97,7 +100,7 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
   /** Connections of turns the page has ended by itself, held until the turn reports what it saved. */
   const retired = new Set<TurnClient>();
   /** The turns that are not over, with the connection that will report their end. */
-  const ending = new Map<string, TurnClient>();
+  const ending = new Map<string, { client: TurnClient; isLost: boolean }>();
   /** Those whose turn is over, held for what comes after it. */
   const finished = new Set<TurnClient>();
   const started = new Map<string, number>();
@@ -126,7 +129,7 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
     later(() => {
       if (!retired.delete(client)) return;
       client.disconnect();
-      if (ending.get(key) === client) conversations.step(() => ending.delete(key));
+      if (ending.get(key)?.client === client) conversations.step(() => ending.delete(key));
     }, KEEP_AFTER_TURN_MS);
   }
 
@@ -145,7 +148,7 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
             // The page already shows the turn as ended.
             conversations.step(() => {
               options.settleSavedRows(connection.key, event);
-              if (ending.get(connection.key) === client) ending.delete(connection.key);
+              if (ending.get(connection.key)?.client === client) ending.delete(connection.key);
             });
             retired.delete(client);
             client.disconnect();
@@ -161,9 +164,10 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
         () => {
           const { client } = connection;
           // Nobody knows when its end will be reported now, so a waiting message goes.
-          if (!current() || ending.get(connection.key) !== client) return;
+          const end = ending.get(connection.key);
+          if (!current() || !end || end.client !== client || end.isLost) return;
           conversations.step(() => {
-            ending.delete(connection.key);
+            ending.set(connection.key, { client, isLost: true });
             if (!retired.has(client)) retire(connection.key, client);
           });
         },
@@ -265,13 +269,14 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
     resumeSilent,
     noteTurnStart(key) {
       started.set(key, (started.get(key) ?? 0) + 1);
-      const client = ending.get(key);
+      const client = ending.get(key)?.client;
       ending.delete(key);
       if (client && !retired.has(client)) retire(key, client);
     },
     startedTurns: (key) => started.get(key) ?? 0,
-    noteEnding: (key, client) => void ending.set(key, client),
-    isEnding: (key) => ending.has(key),
+    noteEnding: (key, client) => void ending.set(key, { client, isLost: false }),
+    isEnding: (key) => ending.get(key)?.isLost === false,
+    hasUnreportedEnd: (key) => ending.has(key),
     finish(key) {
       ending.delete(key);
       const connection = connections.get(key);

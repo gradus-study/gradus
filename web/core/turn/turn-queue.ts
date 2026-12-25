@@ -45,7 +45,7 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
     if (!waiting.length) return;
     const { messages } = session;
     const running = pathTo(messages, messages.at(-1));
-    const offers = waiting.filter((queued) => belongsTo(queued, running, messages));
+    const offers = waiting.filter((queued) => belongsTo(queued, running));
     if (!offers.length) return;
     conversations.dispatch({
       type: "OFFER_QUEUED", key, ids: offers.map((queued) => queued.id), turnId,
@@ -80,7 +80,7 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
       [...preparing].some((message) => message.key === key || message.key === session.boundFromKey)
     ) return;
     const inView = messagesInView(session);
-    const next = waiting.find((queued) => belongsTo(queued, inView, session.messages));
+    const next = waiting.find((queued) => belongsTo(queued, inView));
     if (!next) return;
     // One step: with the message out of the queue but not taken yet, the one after it would go.
     conversations.step(() => {

@@ -11,7 +11,7 @@ import { hasTurn, isLastRowInView, messagesInView } from "./versions";
 
 export interface TurnRoomOptions {
   conversations: Conversations;
-  connections: Pick<TurnConnections, "isEnding">;
+  connections: Pick<TurnConnections, "hasUnreportedEnd">;
   queue: Pick<TurnQueue, "holdDuring">;
   endTurn: TurnActions["endTurn"];
   report: TurnReport;
@@ -22,10 +22,11 @@ export interface TurnRoomOptions {
 export interface TurnRoom {
   /** Stop the turn of another version of the open conversation, and wait until it is over.
    *  Undefined when there is none. True: the version that was on screen is there again and can go
-   *  on. False: it cannot, or the student has gone to another conversation. */
-  make(): Promise<boolean> | undefined;
+   *  on. False: it cannot, or the student has gone to another conversation.
+   *  `hasWords`: the student has written something for it. */
+  make(hasWords: boolean): Promise<boolean> | undefined;
   /** Do `work` once no other version is in the way, at once when none is. */
-  whenFree<R>(work: () => Promise<R>, otherwise: R): Promise<R>;
+  whenFree<R>(work: () => Promise<R>, otherwise: R, hasWords?: boolean): Promise<R>;
   /** Something has changed: a turn may be over. */
   look(): void;
   /** The account has changed, or the page is gone. */
@@ -47,10 +48,10 @@ export function createTurnRoom(options: TurnRoomOptions): TurnRoom {
   };
   const isOver = (key: string) => {
     const session = find(key);
-    return !session || (!hasTurn(session) && !connections.isEnding(session.key));
+    return !session || (!hasTurn(session) && !connections.hasUnreportedEnd(session.key));
   };
 
-  async function stopOther(key: string): Promise<boolean> {
+  async function stopOther(key: string, hasWords: boolean): Promise<boolean> {
     const asked = generation();
     const { messages, selectedBranches } = find(key)!;
     const tip = messagesInView({ messages, selectedBranches }).at(-1)?.id;
@@ -88,8 +89,8 @@ export function createTurnRoom(options: TurnRoomOptions): TurnRoom {
     }
     const now = find(key);
     if (asked !== generation() || !now || conversations.get().selectedKey !== now.key) return false;
-    if (!isOver(key) || (tip !== undefined && !now.messages.some(({ id }) => id === tip))) {
-      report.onProblem({ code: "otherVersionNotStopped" });
+    if (isLate || !isOver(key) || (tip !== undefined && !now.messages.some(({ id }) => id === tip))) {
+      report.onProblem({ code: "otherVersionNotStopped", hasWords });
       return false;
     }
     // What the student sends now goes where they were when they sent it.
@@ -106,14 +107,14 @@ export function createTurnRoom(options: TurnRoomOptions): TurnRoom {
     return true;
   }
 
-  function make(): Promise<boolean> | undefined {
+  function make(hasWords: boolean): Promise<boolean> | undefined {
     const { selectedKey: key, sessions } = conversations.get();
     const session = key ? sessions[key] : undefined;
     if (!key || !session) return undefined;
     const running = making.get(key);
     if (running) return running;
     if (isOver(key) || isLastRowInView(session)) return undefined;
-    const made: Promise<boolean> = queue.holdDuring(() => stopOther(key)).finally(() => {
+    const made: Promise<boolean> = queue.holdDuring(() => stopOther(key, hasWords)).finally(() => {
       // Another account can have the same conversation key by now.
       if (making.get(key) === made) making.delete(key);
     });
@@ -125,8 +126,8 @@ export function createTurnRoom(options: TurnRoomOptions): TurnRoom {
 
   return {
     make,
-    whenFree(work, otherwise) {
-      const made = make();
+    whenFree(work, otherwise, hasWords = false) {
+      const made = make(hasWords);
       if (!made) return work();
       return queue.holdDuring(async () => {
         if (!await made) return otherwise;

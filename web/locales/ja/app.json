@@ -2783,6 +2783,7 @@
   "This question has ended, so your answer was not sent. You can carry on in the box below.": "この質問はもう終わっているため、回答は送信されませんでした。下の入力欄からそのまま続けられます。",
   "Your answer was not sent. The question is still open, so please try again.": "回答は送信されませんでした。この問題はまだ残っています。もう一度お試しください。",
   "The other version has not stopped yet, so nothing was sent. What you wrote is still there. Please try again in a moment.": "別の版がまだ止まっていないため、今回は送信されませんでした。書いた内容は残っています。少し待ってからもう一度お試しください。",
+  "The other version has not stopped yet, so nothing was done. Please try again in a moment.": "別の版がまだ止まっていないため、今回は実行されませんでした。少し待ってからもう一度お試しください。",
   "Your reworded question in “{{title}}” was not sent. It is still there when you go back.": "「{{title}}」で書き直した質問は送信されませんでした。戻ると内容が残っています。",
   "Your reworded question was not sent. It is still there when you go back.": "書き直した質問は送信されませんでした。その会話に戻ると内容が残っています。",
   "The other version is being stopped. Your message is sent after that.": "別の版を止めています。止まったら送信します。",

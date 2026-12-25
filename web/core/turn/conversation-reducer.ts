@@ -35,7 +35,7 @@ import {
 import { reconcileTurnIds } from "./turn-reconcile";
 import type { ConnectionProblem } from "./turn-report";
 import { restoredFailedMessage } from "./unsent-message";
-import { runsInOtherVersion } from "./versions";
+import { findQuestionsAgain, renameQuestions, runsInOtherVersion } from "./versions";
 import type { WorkspaceMode } from "./workspace-mode";
 
 export interface ConversationReducerOptions {
@@ -925,6 +925,9 @@ function reduce(
         createSessionEntry(action.key, options.responseLanguage(), action.sessionId);
       const transcript = {
         messages: action.messages,
+        queuedMessages: findQuestionsAgain(
+          existing.queuedMessages, existing.messages, action.messages,
+        ),
         isStreaming: (action.status || "idle") === "running",
         currentStage: "",
         activeTurnId: action.activeTurnId || null,
@@ -1039,6 +1042,9 @@ function reduce(
             ...session,
             messages: result.messages,
             selectedBranches: result.selectedBranches,
+            queuedMessages: renameQuestions(
+              session.queuedMessages, session.messages, result.messages,
+            ),
             updatedAt: Date.now(),
           },
         },
