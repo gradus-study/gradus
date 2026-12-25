@@ -21,7 +21,7 @@ What counts as intuition differs between students. A mathematically trained stud
 
 Other forms of intuition that work: a figure or a small table of values; another representation the student already knows (T4); a limiting or extreme case where the behaviour becomes obvious; the reason in words, one causal link at a time.
 
-An everyday comparison is occasionally the clearest route, but only with a real, single object the student has certainly seen, mapping relations rather than appearance, and only if it leaves the student with an explanation they can use. In medicine, comparisons are limited to form and position; mechanisms are explained directly.
+An everyday comparison is occasionally the clearest route, when it leaves the student with an explanation they can use. Open T8 before one goes into the plan: it says what counts, what source to take, where it goes and how it is written. In medicine, comparisons are limited to form and position; mechanisms are explained directly.
 
 ## Cases
 
@@ -94,4 +94,4 @@ The student asked for the formal argument only (B2); the student rejected intuit
 
 - Next step: A2 (tie the intuition back to the precise statement) or B2 (if the student now wants the proof).
 - Confusable / contrast: A1 (the whole topic is new, not just its picture); A2 (the student wants the precise statement, with intuition at most as a check).
-- Techniques: T2 (choosing the instance and connecting it back); T4 (another representation, or another system with the same relation).
+- Techniques: T2 (choosing the instance and connecting it back); T4 (another representation, or another system with the same relation); T8 (an everyday comparison, opened before one is planned).

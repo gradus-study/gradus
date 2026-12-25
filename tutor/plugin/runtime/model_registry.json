@@ -53,12 +53,12 @@
   "models": [
     {
       "id": "deepseek-flash",
-      "name": "规划器-deepseek-flash",
+      "name": "deepseek-flash",
       "provider": "gomodel",
       "model": "deepseek-flash",
       "generation": "gen_planner",
-      "role_hint": "planner（simple + complex，统一）/ utility 默认",
-      "note": "默认的规划器。"
+      "role_hint": "planner-alternative",
+      "note": "规划器的备选；规划器的提示词不是照着它调的。"
     },
     {
       "id": "gpt-6.1-sol",
@@ -89,12 +89,12 @@
     },
     {
       "id": "gpt-6.3-astra",
-      "name": "规划对照-gpt-6.3-astra",
+      "name": "规划器-gpt-6.3-astra",
       "provider": "gomodel",
       "model": "gpt-6.3-astra",
       "generation": "gen_planner",
-      "role_hint": "planner-comparison",
-      "note": "规划器的对照，只在 dialogue_experiment 分组里用。"
+      "role_hint": "planner",
+      "note": "默认的规划器，提示词照着它调。保持 responses 协议：用 chat 加工具时，每次会多出几千个隐藏的输入 token，还会先输出旁白。"
     }
   ],
   "pipelines": {
@@ -116,38 +116,38 @@
       "generation": "gen_reason"
     }
   },
-  "default_planner": "deepseek-flash",
+  "default_planner": "gpt-6.3-astra",
   "default_writer": "gemini-4-hydrogen",
   "tiers": {
     "_comment": "规划器按难度分两档，写作器按学科分三档；值是 models 里的 id。",
     "planner": {
       "default": {
-        "simple": "deepseek-flash",
-        "complex": "deepseek-flash"
+        "simple": "gpt-6.3-astra",
+        "complex": "gpt-6.3-astra"
       },
       "math": {
-        "simple": "deepseek-flash",
-        "complex": "deepseek-flash"
+        "simple": "gpt-6.3-astra",
+        "complex": "gpt-6.3-astra"
       },
       "medicine": {
-        "simple": "deepseek-flash",
-        "complex": "deepseek-flash"
+        "simple": "gpt-6.3-astra",
+        "complex": "gpt-6.3-astra"
       },
       "cs": {
-        "simple": "deepseek-flash",
-        "complex": "deepseek-flash"
+        "simple": "gpt-6.3-astra",
+        "complex": "gpt-6.3-astra"
       },
       "engineering": {
-        "simple": "deepseek-flash",
-        "complex": "deepseek-flash"
+        "simple": "gpt-6.3-astra",
+        "complex": "gpt-6.3-astra"
       },
       "physics": {
-        "simple": "deepseek-flash",
-        "complex": "deepseek-flash"
+        "simple": "gpt-6.3-astra",
+        "complex": "gpt-6.3-astra"
       },
       "chemistry": {
-        "simple": "deepseek-flash",
-        "complex": "deepseek-flash"
+        "simple": "gpt-6.3-astra",
+        "complex": "gpt-6.3-astra"
       }
     },
     "writer": {

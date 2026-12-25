@@ -43,7 +43,7 @@ def _experiment(**arm: Any) -> dict[str, Any]:
     ({"writer_model": "homeless"}, {"models": [
         {"id": REGISTERED, "provider": "gomodel", "model": "m"},
         {"id": "homeless", "provider": "no-such-provider", "model": "m"}],
-        "default_writer": REGISTERED, "tiers": {}}, "writer_model='homeless'"),
+        "default_planner": REGISTERED, "default_writer": REGISTERED, "tiers": {}}, "writer_model='homeless'"),
 ])
 def test_an_unregistered_model_stops_the_start(tmp_path, valves, registry, setting) -> None:
     with pytest.raises(RuntimeError) as caught:
@@ -68,7 +68,7 @@ def test_every_wrong_setting_is_named_at_once(tmp_path) -> None:
     # The gateway-side name addresses the entry too.
     ({"planner_model": "some-provider/m"}, {"models": [
         {"id": REGISTERED, "provider": "gomodel", "model": "some-provider/m"}],
-        "default_writer": REGISTERED, "tiers": {}}),
+        "default_planner": REGISTERED, "default_writer": REGISTERED, "tiers": {}}),
     ({key: "gone" for key in RETIRED_VALVES} | {"some_forgotten_key": "gone"}, {}),
     # Entries no turn reads: tiers behind a valve, and the planner's tiers per discipline.
     ({"writer_model": REGISTERED}, {"tiers": {"writer": {"default": "gone"}, "planner": {"math": "gone"}}}),
