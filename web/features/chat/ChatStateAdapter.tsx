@@ -400,8 +400,8 @@ export function ChatStateAdapterProvider({
   const acceptReturnedMessage = useCallback(() => setReturned(null), [setReturned]);
   // Messages that `sendMessage` has taken but not handed over yet, by their conversation.
   const preparingRef = useRef<Set<{ key: string }>>(new Set());
-  // Conversations whose turn has failed but is not over: the server is still saving it and takes
-  // no other. With the connection that will report its end.
+  // Conversations whose turn has failed or was stopped but is not over: the server is still saving
+  // it and takes no other. With the connection that will report its end.
   const endingRef = useRef<Map<string, UnifiedTurnClient>>(new Map());
   // How many turns this page has started, by conversation.
   const startedTurnsRef = useRef<Map<string, number>>(new Map());
@@ -2108,6 +2108,7 @@ export function ChatStateAdapterProvider({
         }
       }
       if (turnId) {
+        if (stateRef.current.sessions[key]?.isStreaming) endingRef.current.set(key, runner.client);
         retireRunner(key, runner.client);
       } else {
         runnersRef.current.delete(key);

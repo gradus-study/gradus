@@ -580,18 +580,78 @@ it.each([false, true])(
   },
 );
 
-it("sends a waiting message after a stopped turn that never reports its end", async () => {
+it("sends a waiting message only when the server is done with a stopped turn", async () => {
   await open();
   await send("One");
   const first = await admit("t1", "Answer one");
   await step(() => chat.queueMessage("Two", ["Two"], false));
   await step(() => void chat.cancelStreamingTurn());
-  await step(() => first.receive(failed("t1", "cancelled")));
   await confirmStop(first);
-  await pass(20_000);
+  expect(chat.state.isStreaming).toBe(false);
+  expect(chat.state.messages.at(-1)?.events?.at(-1)?.metadata).toMatchObject({
+    status: "cancelled",
+  });
+  // Until then the server refuses any other turn.
+  await pass(2_000);
+  expect(asked()).toEqual(["One"]);
+
+  await step(() => {
+    first.receive(failed("t1", "cancelled"));
+    first.receive(event("t1", "done", {
+      status: "cancelled", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+    }));
+  });
+  await pass(1_000);
+  expect(asked()).toEqual(["One", "Two"]);
+  expect(lastStarted().command).toMatchObject({ parent_message_id: 2 });
+  await admit("t2", "Answer two");
+  expect(chat.state.submissionFailed).toBe(false);
+  expect(chat.state.messages.map(({ content }) => content)).toEqual([
+    "One", "Answer one", "Two", "Answer two",
+  ]);
+});
+
+it("sends a waiting message when the connection is lost while a turn is being stopped", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => chat.queueMessage("Two", ["Two"], false));
+  await step(() => void chat.cancelStreamingTurn());
+  await confirmStop(first);
+  await step(() => first.drop());
+  await pass(1_000);
 
   expect(asked()).toEqual(["One", "Two"]);
 });
+
+it("sends what the student writes after a stop without waiting for the server", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => void chat.cancelStreamingTurn());
+  await confirmStop(first);
+  await send("Two");
+
+  expect(asked()).toEqual(["One", "Two"]);
+});
+
+it.each([true, false])(
+  "sends a waiting message after a stopped turn that never reports its end (failure shown: %s)",
+  async (reported) => {
+    await open();
+    await send("One");
+    const first = await admit("t1", "Answer one");
+    await step(() => chat.queueMessage("Two", ["Two"], false));
+    await step(() => void chat.cancelStreamingTurn());
+    if (reported) await step(() => first.receive(failed("t1", "cancelled")));
+    await confirmStop(first);
+    await pass(10_000);
+    expect(asked()).toEqual(["One"]);
+    await pass(10_000);
+
+    expect(asked()).toEqual(["One", "Two"]);
+  },
+);
 
 it("sends a waiting message when the connection is lost before a failed turn is over", async () => {
   await open();
