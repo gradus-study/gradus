@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 import { useEffect } from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -9,6 +9,7 @@ import {
   useChatStateAdapter,
 } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
+import { notify } from "@/lib/notifications";
 
 initI18n("en");
 
@@ -18,6 +19,8 @@ const transport = vi.hoisted(() => {
   const instances: MockUnifiedTurnClient[] = [];
 
   class MockUnifiedTurnClient {
+    /** When true, the turn stays open: nothing arrives unless a test calls `receive`. */
+    static silent = false;
     connected = false;
     submitted: Array<Record<string, unknown>> = [];
 
@@ -34,13 +37,17 @@ const transport = vi.hoisted(() => {
 
     setResumeState(): void {}
 
+    receive(event: MockEvent): void {
+      this.onEvent(event);
+    }
+
     disconnect(): void {
       this.connected = false;
       this.onClose?.();
     }
 
     send(message: Record<string, unknown>): void {
-      if (message.type !== "start_turn") return;
+      if (message.type !== "start_turn" || MockUnifiedTurnClient.silent) return;
       window.setTimeout(() => {
         this.onEvent({
           type: "tool_result",
@@ -86,6 +93,8 @@ const transport = vi.hoisted(() => {
 vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: transport.MockUnifiedTurnClient,
 }));
+
+vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
 
 function Harness() {
   const chat = useChatStateAdapter();
@@ -140,5 +149,35 @@ describe("ask_user terminal turn state", () => {
         text: "Knowledge center",
       });
     });
+  });
+
+  it("does not call a turn lost when its connection closes right after the question", async () => {
+    transport.MockUnifiedTurnClient.silent = true;
+    const user = userEvent.setup();
+    render(
+      <ChatStateAdapterProvider>
+        <Harness />
+      </ChatStateAdapterProvider>,
+    );
+    await user.click(screen.getByRole("button", { name: "Start turn" }));
+    const client = transport.instances.at(-1)!;
+    // Both arrive before the page is drawn again.
+    act(() => {
+      client.receive({
+        type: "tool_result", source: "chat", stage: "responding", content: "",
+        metadata: {
+          tool_call_id: "call-1",
+          tool_metadata: { ask_user: { questions: [{ id: "source", prompt: "Which source?" }] } },
+        },
+        turn_id: "turn-1", seq: 1, timestamp: 1,
+      });
+      client.disconnect();
+    });
+
+    expect(screen.getByTestId("streaming")).toHaveTextContent("true");
+    expect(notify).not.toHaveBeenCalledWith(
+      expect.stringContaining("Connection lost"),
+      expect.anything(),
+    );
   });
 });
