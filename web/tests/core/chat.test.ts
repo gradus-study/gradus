@@ -152,9 +152,11 @@ test("tells of the phases of a turn, and counts the ones that ended", async () =
   last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
   last().receive(2, "tool_result", asksBack);
   assert.equal(phase(at), "waitingForStudent");
+  await pass(100);
   last().receive(3, "progress", { ask_user_resolved: true, ask_user_tool_call_id: "c" });
   assert.deepEqual([phase(at), at.status.get().endedTurns, at.status.get().canAnswerAgain],
     ["answering", 0, false]);
+  await pass(100);
   last().receive(4, "content", {}, "This.");
   last().receive(5, "done",
     { status: "completed", user_message_id: 3, assistant_message_id: 4, parent_message_id: 2 });

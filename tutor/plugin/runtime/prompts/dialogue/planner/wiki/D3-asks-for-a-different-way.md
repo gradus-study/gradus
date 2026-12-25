@@ -1,8 +1,8 @@
-<!-- version: 5 -->
+<!-- version: 6 -->
 <!-- Situation page; read-only for the planner; returned by open_page("D3"). -->
 <!-- why how long a request lasts has two answers, as in planner core: a route holds for this topic, manner and notation until lifted. The links tell two refusals apart: a refused analogy goes to T8, while "no metaphors" does not refuse another representation (T4). A reply that answered a different question belongs here and not on D1: explaining the same content again misses the request a second time. -->
 <!-- src: this turn's request ranks first. Merrill et al. 1992: human tutors let students follow their own path and step in where it leaves a workable one. Kalyuga et al. 2003: guidance a student does not need gets in the way. -->
-<!-- cases: written for this page, synthetic, no transcript text. Checked: ideal-gas K from ln K = −ΔG°/(RT), ΔG° at 1 bar, d ln K/dT = ΔH°/(RT²). ∫sin²x dx = (x − sin x cos x)/2 + C. S_n ≤ 2 − 1/n: equality at n = 1; step uses 1/(n+1)² ≤ 1/(n(n+1)). Doubles: 0.1 = 0.1000000000000000055…, 0.2 = 0.2000000000000000111…, stored 0.3 = 0.2999999999999999888…, 0.1+0.2 prints 0.30000000000000004. [[1,0,1],[0,1,1]]: rank 2, null space spanned by (1,1,−1). Ropes at 30° and 60° to the horizontal are perpendicular: T1 = 50 N, T2 ≈ 86.6 N. ACE cough: "remains unresolved, but likely involves" bradykinin and substance P, which ACE degrades and which build up in the airway (ACCP guideline 2006, doi:10.1378/chest.129.1_suppl.169S, abstract read 2026-12-21). K depends on temperature only, for ideal gases, not on total pressure; compression shifts the position, unless both sides have the same number of gas molecules, when Q does not change: LibreTexts, Lebanon Valley CHM 312 §7.03 (CC BY-NC-SA, facts only, nothing quoted); K defined through ΔrG° at the standard pressure: IUPAC Gold Book S05915. f differentiable with an extremum at an interior point has f' = 0 there; at an endpoint it need not. -->
+<!-- cases: Game theory and discrete mathematics take only a situation and the teaching moves from a real class; problems, numbers and wording are new, nothing quoted or translated. Game theory: MIT OpenCourseWare 14.01SC, Jonathan Gruber, fall 2011, lecture 16, transcript p.7 (https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/resources/lecture-16-oligopoly-i/, CC BY-NC-SA 4.0, found 2026-12-25); taken: a student asks whether a changed outcome would be the Nash equilibrium, the teacher first takes it as a misreading of the table and corrects that, the student says "no, I mean…", the teacher changes the table and works it; changed: the misreading is now the 12 years read as a total, all figures new; the source's following remark (no dominant strategy, so no equilibrium can be seen) is not used, since a game without a dominant strategy can still have an equilibrium. Checked: table (6,6) / (0,10) / (10,0) / (1,1) years: confessing is dominant, (confess, confess) the only pure equilibrium; with (12,12): best reply to confess is silence (10 < 12), to silence is confess (0 < 1); pure equilibria (confess, silent) and (silent, confess); all four profiles checked by program. Discrete mathematics: MIT OpenCourseWare 6.042J, Tom Leighton, fall 2010, lecture 2, transcript p.19–21 (https://ocw.mit.edu/courses/6-042j-mathematics-for-computer-science-fall-2010/resources/lecture-2-induction/, CC BY-NC-SA 4.0, found 2026-12-25); taken: the teacher takes up the induction route the student proposes and works it, the student points out that the induction hypothesis does not cover the case used, the teacher admits going too fast and strengthens the hypothesis so the route goes through; changed: the tiling problem replaced by prime factorisation, ordinary induction strengthened to strong induction, the second student and the later exchange left out. Checked: n + 1 composite gives n + 1 = ab with 2 ≤ a, b ≤ n; the hypothesis "every m with 2 ≤ m ≤ n factors" covers a and b; base n = 2 prime. Calculus, programming, linear algebra, statics and medicine: written for this page, synthetic, no transcript text (no real source found). Checked: ∫sin²x dx = (x − sin x cos x)/2 + C. Doubles: 0.1 = 0.1000000000000000055…, 0.2 = 0.2000000000000000111…, stored 0.3 = 0.2999999999999999888…, 0.1+0.2 prints 0.30000000000000004. [[1,0,1],[0,1,1]]: rank 2, null space spanned by (1,1,−1). Ropes at 30° and 60° to the horizontal are perpendicular: T1 = 50 N, T2 ≈ 86.6 N. ACE cough: "remains unresolved, but likely involves" bradykinin and substance P, which ACE degrades and which build up in the airway (ACCP guideline 2006, doi:10.1378/chest.129.1_suppl.169S, abstract read 2026-12-21). f differentiable with an extremum at an interior point has f' = 0 there; at an endpoint it need not. -->
 
 # D3 Tells you how to explain, or is unhappy with how it was explained
 
@@ -22,15 +22,26 @@ What takes judgement is reading what was asked for. Words about form are often s
 
 ## Cases
 
-### Chemistry: the reply answered the question next door
+### Game theory: the reply answered the question next door
 
-A student asked why changing the temperature changes an equilibrium constant while compressing the gases does not. The reply explained which way the equilibrium shifts under pressure.
+The tutor had set out a prisoner's dilemma: if both confess, 6 years each; if one confesses and the other stays silent, the one who confessed goes free and the other gets 10 years; if both stay silent, 1 year each. Both confessing is the equilibrium.
 
-> **学生：** 不是，我没问往哪边移。我问的是 $K$ 这个数为什么一个变、一个不变。
+> **学生：** 都坦白要是 12 年呢，均衡还在原来那里吗？
 
-The teacher sets the two questions side by side: *which way does it move* and *what fixes the number*. The reply starts on the second. The first comes back only where it explains the mix-up.
+The tutor read 12 as the two sentences added up:
 
-> **导师：** $K$ 由 $\ln K=-\Delta G^\circ/(RT)$ 决定。$\Delta G^\circ$ 是各种气体都处在 1 bar 标准压力时的值，体系实际压到多大不进入这个式子，所以 $K$ 不变。温度直接出现在式子里，$\Delta G^\circ$ 也随温度变；只要反应吸热或放热，$K$ 就跟着变。压缩改变的是各气体的分压，反应商 $Q$ 跟着变（两边气体分子数相等时不变）。$Q$ 偏离了 $K$，平衡才移动，$K$ 本身没动。
+> **导师：** 是。12 年是两个人加起来，每人 6 年，就是表里的情形。不管对方怎么选，坦白都比沉默判得少，所以两人都坦白是均衡。
+>
+> **学生：** 我说的不是加起来，是每个人都判 12 年，表换一下。
+
+The question was a "what if", and the first reply answered what the table already says. The teacher drops it without defending it, changes the table and works the student's version:
+
+> **导师：** 明白了，那就改表重算：都坦白改成每人 12 年，其他不变。
+>
+> - 对方坦白时：你坦白判 12 年，沉默判 10 年，沉默更好。所以“两人都坦白”时，任何一个人单独改成沉默都能少判，它不再是均衡。
+> - 对方沉默时：你坦白 0 年，沉默 1 年，坦白还是更好。
+>
+> 也就是说，最好的做法变成了跟对方反着来。一个坦白、一个沉默，这两种情形各是一个均衡：坦白的那个改成沉默，从 0 年变 1 年；沉默的那个改成坦白，从 10 年变 12 年，谁都不愿单独改。
 
 ### Calculus: only with these tools
 
@@ -48,21 +59,23 @@ The student has drawn the boundary and is one line from the end. The reply picks
 
 The shorter solution is not mentioned again. The student has seen it and chose this one.
 
-### Analysis: their route meets an obstacle
+### Discrete mathematics: their route meets an obstacle
 
-The tutor proved $1+\frac1{2^2}+\dots+\frac1{n^2}<2$ with a telescoping sum.
+The tutor proved that every integer $n\ge2$ is a product of primes by taking the smallest number that is not.
 
-> **学生：** 我想用归纳法证，别换方法。可是从 $n$ 到 $n+1$ 我过不去。
+> **学生：** 我想用归纳法证，别换方法。
 
-Induction on this statement does stall, and a teacher in a hurry says "so use the other method". A better one looks for the smallest change that keeps the student's route open, and says plainly what the change is and why it is needed:
+The tutor went along with it:
 
-> **导师：** 归纳法走得通，但要证的结论得改强一点。只假设 $S_n<2$，不知道 $S_n$ 离 2 还有多远，再加一个正数就没法保证还小于 2。把这段距离写进结论里：证 $S_n\le 2-\frac1n$。
+> **导师：** 好。$n=2$ 是质数，成立。假设 $n$ 能分解，看 $n+1$：它是质数就完了；不是质数，就写成 $n+1=ab$，$2\le a,b\le n$，由归纳假设 $a$ 和 $b$ 都能分解，乘起来就是 $n+1$ 的分解。
 >
-> $n=1$ 时两边都是 1。从 $n$ 到 $n+1$，需要
+> **学生：** 等一下，假设只说了 $n$ 能分解。$a$ 和 $b$ 比 $n$ 小，又不一定等于 $n$，凭什么能用？
+
+The student has found the line where it stops, and is right. Induction on "$n$ can be factored" alone does stall there, and a teacher in a hurry says "so use the other method". A better one says the last turn went too fast, then looks for the smallest change that keeps the student's route open, and says plainly what the change is and why it is needed:
+
+> **导师：** 你说得对，这一步是我写快了，按刚才的假设推不出来。路不用换，假设得改强一点：假设从 2 到 $n$ 的每个数都能分解，再证 $n+1$。
 >
-> $$2-\frac1n+\frac1{(n+1)^2}\le 2-\frac1{n+1}$$
->
-> 也就是 $\frac1{(n+1)^2}\le\frac1n-\frac1{n+1}=\frac1{n(n+1)}$，这是成立的。
+> $n+1$ 不是质数时，$n+1=ab$，$a$ 和 $b$ 都在 2 到 $n$ 之间，正好落在新的假设里，各自能分解，乘起来就是 $n+1$ 的分解。$n=2$ 时新假设只说 2 能分解，仍然成立。
 
 When a route cannot be saved, the teacher follows it to the exact line where it stops, shows why, and only then offers another. The student who asked to stay on it deserves to see that line.
 

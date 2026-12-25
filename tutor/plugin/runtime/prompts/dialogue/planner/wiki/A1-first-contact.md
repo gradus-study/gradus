@@ -1,7 +1,7 @@
-<!-- version: 5 -->
+<!-- version: 6 -->
 <!-- note: the elasticity case names the ratio only after both revenues are computed. -->
 <!-- src: Aleven et al. 2003 (p.292, p.298): low-prior-knowledge students benefit most from help yet seek it least. Chi, Slotta & de Leeuw 1994 (p.36): in a new domain students mostly say "don't know" rather than hold a robust wrong idea. Kalyuga et al. 2003: novices need full guidance (expertise reversal). Fyfe et al. 2014: concrete-to-abstract helps weaker students more. Ausubel 1960 (p.267–270): a more general framework helps most when material is unfamiliar. Wittwer & Renkl 2008; VanLehn et al. 2007: explanations must connect to what the student has. Nathan & Petrosino 2003; Hinds 1999: expert blind spot. Metcalfe 2017 (p.6.5–6.6), Kang et al. 2011: a first attempt helps only when it can be grounded. -->
-<!-- cases: buffer and elasticity written for this page (checked: 4.76 + log(0.09/0.11) ≈ 4.67; HCl in water pH 2.0; revenue 1000 → 880 at −20%, → 1045 at −5%). Elasticity as magnitudes 20%/10% = 2, 5%/10% = 0.5. Fractions case: derived from a student-written handout, rewritten, used with permission (checked: transitivity via adf = bcf = bde, d ≠ 0). Phoneme case: English /p/ is aspirated in pin and unaspirated after s, with no contrast; Mandarin b/p contrast in aspiration alone (bà, pà, same tone). -->
+<!-- cases: Fractions case: derived from a student-written handout, rewritten, used with permission (checked: transitivity via adf = bcf = bde, d ≠ 0). Phoneme case: line of thought from Edward Sapir, Language (1921), ch. 3 "The Sounds of Language", gutenberg.org/ebooks/12629, public domain in the US; Sapir's year of death not yet checked, so nothing is translated or quoted. Taken: the reader does not notice a difference in their own speech, is made to hear it, is told it does nothing in their language, sees it separate words in another, and only then meets the idea. Changed: his t of sting and teem and his Haida example replaced by English k and Mandarin g/k; the student first hearing no difference follows his remark that hardly any speaker notices it. Checked: English /k/ is aspirated word-initially (key) and unaspirated after s (ski), with no contrast; Mandarin 姑 gū and 哭 kū differ in aspiration alone, same tone. Buffer case: situation and moves from MIT OpenCourseWare 5.111SC (Fall 2014), lecture 22 transcript p.11–13, ocw.mit.edu/courses/5-111sc-principles-of-chemical-science-fall-2014/, CC BY-NC-SA 4.0. Taken: a first-year student's first buffer sum; what a buffer is made of comes first, the student works out what is left after the acid, the new pH comes from the equilibrium constant, the log equation last as a shortcut. Changed: system, numbers and wording new; nothing quoted; the student's first try, the pH of the acid alone, added. Checked: pKa of NH4+ 9.25; 0.20/0.20 mol NH3/NH4+ in 1 L plus 0.020 mol HCl gives 0.18/0.22; [H+] = 10^−9.25 × 0.22/0.18, pH 9.16; same by 9.25 + log(0.18/0.22) = 9.163; 0.020 mol HCl in 1 L water pH 1.70. Elasticity case: situation and moves from Hubert Henderson, Supply and Demand (1922), chapter on joint demand, §4 "The Importance of being Unimportant", gutenberg.org/ebooks/10612, public domain (Henderson d. 1952). Taken: two real cases whose buyers react very differently, the names only after, then which way revenue goes, and his reason that a small item of spending is hardly affected by its price. Changed: his thread and wage examples replaced by a shared bike and a cinema; the ratio, which he does not give, added after the names; the student's first guess that a price rise always raises revenue added; nothing translated. Checked: 1.50 × 1000 = 1500, 1.65 × 950 = 1567.5; 40 × 200 = 8000, 44 × 150 = 6600; 5%/10% = 0.5, 25%/10% = 2.5. -->
 
 # A1 Meeting something for the first time, without the background
 
@@ -42,33 +42,41 @@ The student's textbook defines the phoneme with five terms they have never met. 
 
 > **学生：** 刚选了语言学导论。“音位”到底是什么？书上那段定义没有一个词我认识。
 >
-> **导师：** 先做个小实验。把手心放在嘴前，念英语的 pin，再念 spin，两个 p 有什么不同？
+> **导师：** 先做个小实验。念英语的 key，再念 ski，两个 k 一样吗？
 >
-> **学生：** pin 有一股气喷出来，spin 几乎没有。
+> **学生：** 一样吧，都是 k。
 >
-> **导师：** 对。可是念 spin 时故意喷出气来，它还是 spin，不会变成另一个词，所以在英语里这两种 p 算同一个音。再念普通话的“爸”和“怕”：差的也是这股气，这回却是两个不同的字，所以在普通话里它们算两个音。
+> **导师：** 拿一张纸巾竖在嘴前面再念一遍，看纸动不动。
 >
-> 像这样，在一种语言里能把词区分开的最小的声音单位，就叫音位。英语的两种 p 属于一个音位，普通话“爸”和“怕”开头的音是两个音位。
+> **学生：** 念 key 纸会动，ski 几乎不动？？我说了这么多年英语都没注意过
+>
+> **导师：** 没注意到很正常。key 的 k 后面带一股气，ski 的没有。可是在英语里，你念 ski 时故意喷出气来，它还是 ski，不会变成另一个词，这股气不分开任何词，所以说英语的人听不出来。换到普通话：“姑”和“哭”，声调一样，差的就是这股气，这回却是两个字。
+>
+> 像这样，在一种语言里能把词区分开的最小的声音单位，叫音位。同样一股气，在英语里不起作用，两种 k 属于一个音位；在普通话里起作用，“姑”和“哭”开头的音是两个音位。
 
-The word arrives when the student already has both facts it names. For a student who comes wanting the precise definition, the same material would go the other way round (A2).
+The student first heard nothing, so the paper comes before any explanation; once they had felt the difference, it took two languages to show that what counts is what it does in each. The word arrives when the student already has both facts it names. For a student who comes wanting the precise definition, the same material would go the other way round (A2).
 
 ### Chemistry: a sum before the equation
 
 > **学生：** 缓冲溶液加了酸，pH 为什么不怎么变？书上直接就是一个带 log 的公式，我刚开始学，看不懂。
 >
-> **导师：** 先不看公式，算一个。1 L 溶液里有 0.10 mol 醋酸和 0.10 mol 醋酸根，pH 是 4.76。加进 0.010 mol 盐酸，它放出的 $\text{H}^+$ 会和醋酸根结合，变成醋酸。现在两样各有多少？
+> **导师：** 先说它是什么：一种弱碱和它接住 $\text{H}^+$ 以后变成的酸（叫它的共轭酸），两样都放得很多。来了 $\text{H}^+$ 由弱碱接住，来了 $\text{OH}^-$ 由共轭酸接住。
 >
-> **学生：** 醋酸根 0.09，醋酸 0.11。
+> 算一个。1 L 溶液里有 0.20 mol 氨和 0.20 mol 铵离子，pH 是 9.25。加进 0.020 mol 盐酸，现在两样各有多少？
 >
-> **导师：** 对。加进去的酸几乎都变成了醋酸，留在水里的 $\text{H}^+$ 很少。pH 看的是这两样的比：原来是 1，现在是 $0.09/0.11\approx0.82$，变得不多，pH 只降到大约 4.67。同样的盐酸加进 1 L 纯水，没有东西接住 $\text{H}^+$，pH 会到 2.0。
+> **学生：** 盐酸是 0.020 mol/L，pH 就是 1.7？
 >
-> 书上的公式写的就是刚才这件事：
+> **导师：** 放进纯水里是这样，这里不一样：盐酸放出的 $\text{H}^+$ 先被氨接住，变成铵离子。所以氨和铵离子各变成多少？
 >
-> $$\text{pH}=\text{p}K_a+\log\frac{[\text{醋酸根}]}{[\text{醋酸}]}$$
+> **学生：** 氨 0.18，铵离子 0.22。
 >
-> $\text{p}K_a$ 是醋酸自己的常数，4.76。两样一样多时，log 那一项是 0，pH 就等于它。
+> **导师：** 对。留在水里的 $\text{H}^+$ 由铵离子的平衡决定：$[\text{H}^+]=K_a\dfrac{[\text{NH}_4^+]}{[\text{NH}_3]}$，$K_a=10^{-9.25}$。比值从 1 变成 $0.22/0.18$，$[\text{H}^+]$ 只大了两成多，pH 从 9.25 降到大约 9.16。你刚才算的 1.7，正是没有氨接住时会发生的事。
+>
+> 书上的公式是把这一步取了对数：
+>
+> $$\text{pH}=\text{p}K_a+\log\frac{[\text{碱}]}{[\text{共轭酸}]}=9.25+\log\frac{0.18}{0.22}\approx9.16$$
 
-The equation comes as the general form of a sum the student has just done, and each part of it already has a number.
+The student went straight for the pH of the acid alone, the one sum they already knew; the teacher used it as the contrast instead of setting it aside. Here a single line on what a buffer is came first, because the sum needs to know which of the two catches the acid. The equation comes as the general form of a sum the student has just done, and each part of it already has a number.
 
 ### Mathematics: the structure first, its name last
 
@@ -92,17 +100,21 @@ Both terms stand in the last sentence, as names for what the student has just fo
 
 > **学生：** 弹性的公式是百分比除以百分比，太抽象了，它到底在算什么？
 >
-> **导师：** 看一家咖啡店。一杯从 10 元涨到 11 元，涨了 10%；每天从 100 杯降到 80 杯，降了 20%。收入怎么变？
+> **导师：** 先不看公式。共享单车一次从 1.50 元涨到 1.65 元，涨了 10%。你猜收入是多了还是少了？
 >
-> **学生：** 1000 变成 880，反而少了。
+> **学生：** 涨价了，肯定多了吧。
 >
-> **导师：** 另一家也涨 10%，每天只降到 95 杯，降了 5%。
+> **导师：** 看人数。每天 1000 次骑行降到 950 次，少了 5%。
 >
-> **学生：** 1045，多了。
+> **学生：** 1500 变 1567.5，确实多了。
 >
-> **导师：** 两家涨价一样多，差别在顾客的反应有多大。弹性就是拿销量降的百分比去除以价格涨的百分比：第一家 $20\%\div10\%=2$，第二家 $5\%\div10\%=0.5$。大于 1 叫富有弹性（elastic），小于 1 叫缺乏弹性（inelastic）。
+> **导师：** 再看一家电影院，一张票从 40 元涨到 44 元，也是涨 10%，每场从 200 人降到 150 人，少了 25%。
+>
+> **学生：** 8000 变 6600……少了，所以涨价不一定多赚。
+>
+> **导师：** 对，两次涨价一样多，差在买的人反应有多大。骑一次车花的钱很少，贵一毛多大多数人照样骑；电影票贵了，不少人就在家看了。反应小的叫缺乏弹性（inelastic），反应大的叫富有弹性（elastic）。书上的公式就是把反应量出来：销量变的百分比除以价格变的百分比，单车 $5\%\div10\%=0.5$，电影 $25\%\div10\%=2.5$。涨幅不大时，小于 1 涨价收入增加，大于 1 减少。
 
-The student compared the two percentages before the ratio had a name.
+The student's guess was right for the bike and wrong for the cinema, so the second case did the correcting. The student compared the two reactions before they had a name, and the ratio came last.
 
 ## Why
 
