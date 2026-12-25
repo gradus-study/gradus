@@ -60,6 +60,7 @@ import type {
   MessageRequestSnapshot,
 } from "@/features/chat/ChatStateAdapter";
 import { apiFetch, apiUrl } from "@/lib/api";
+import { libraryRefName } from "@/lib/knowledge-helpers";
 import { isMasteryCapability } from "@/lib/mastery-capability";
 import { notify } from "@/lib/notifications";
 import { docIconFor } from "@/components/common/doc-icon";
@@ -1790,7 +1791,7 @@ export const UserMessage = memo(function UserMessage({
           key: `kb-${name}`,
           icon: Database,
           kind: t("Knowledge"),
-          label: kbDisplayNames?.[name] ?? name,
+          label: kbDisplayNames?.[name] ?? libraryRefName(name),
         };
       }),
     ...(snap?.bookReferences ?? []).map((ref): ContextTreeItem => {
