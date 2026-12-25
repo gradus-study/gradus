@@ -43,6 +43,7 @@ from .notation_first_use import NotationPromptSections
 from .dialogue_memory import EarlierTurns, SessionMemory, strip_archive_ids
 from .turn_boundary import split_session_summary
 from .teaching_plan import NONE_MARK, TurnPlan
+from .turn_points import POINTS_ROLE
 from .turn_model import RetrievalRequest
 from .writer_budget import budget_sources, evidence, single_web_source_rows
 
@@ -147,7 +148,7 @@ class DialogueReply:
 
     ``focus`` is the turn's ``turn_focus`` event data; ``None`` without a course or a usable report.
     ``attachment_notes`` tell the student what of the files just sent was not read; they are not
-    part of ``text``. ``points`` is the ``turn_points`` event data, ``None`` when the plan has no points.
+    part of ``text``. ``points`` is the ``turn_points`` event data.
     """
 
     text: str
@@ -284,15 +285,24 @@ def conversation(messages: Sequence[Mapping[str, Any]]) -> Tuple[List[Dict[str, 
         ``(history, latest)``: history as ``{"role", "content"}`` dicts, oldest first;
         ``latest`` is ``""`` when the student's messages since the last reply have no text.
     """
+    history, latest, _places = _placed_conversation(messages)
+    return history, latest
+
+
+def _placed_conversation(messages: Sequence[Mapping[str, Any]],
+                         ) -> Tuple[List[Dict[str, str]], str, Dict[int, int]]:
+    """:func:`conversation`, and where each tutor reply of the history is in ``messages``."""
     _summary, rest = split_session_summary(messages)
-    rows = []
+    places = iter([index for index, message in enumerate(messages) if message.get("role") == "assistant"])
+    rows: List[Dict[str, Any]] = []
     for message in rest:
         if message.role not in ("user", "assistant"):
             continue
         text = history_math(message.text)
         if message.role == "assistant":
             text = strip_citation_markup(text)
-        rows.append({"role": message.role, "content": text.strip()})
+        rows.append({"role": message.role, "content": text.strip(),
+                     "place": next(places, None) if message.role == "assistant" else None})
     latest: List[str] = []
     while rows and rows[-1]["role"] == "user":
         latest.insert(0, rows.pop()["content"])
@@ -301,12 +311,39 @@ def conversation(messages: Sequence[Mapping[str, Any]]) -> Tuple[List[Dict[str, 
             for row in rows]
     rows = [row for row in rows if row["content"]]
     history: List[Dict[str, str]] = []
+    replies: Dict[int, int] = {}
     for row in rows:
         if history and history[-1]["role"] == row["role"] == "user":
             history[-1]["content"] += "\n\n" + row["content"]
         else:
-            history.append(dict(row))
-    return history, "\n\n".join(text for text in latest if text)
+            history.append({"role": row["role"], "content": row["content"]})
+            if row["place"] is not None:
+                replies[len(history) - 1] = row["place"]
+    return history, "\n\n".join(text for text in latest if text), replies
+
+
+def planner_history(messages: Sequence[Mapping[str, Any]], earlier: Sequence[turn_points.EarlierTurn], *,
+                    can_read: bool) -> List[Dict[str, str]]:
+    """The history as the planner reads it: earlier turns by the points they were written from.
+
+    Points stand in place of the reply, except that the turn before this one keeps its reply too: the student
+    goes on from its words, and only they show what the writer made of the points. A turn without points keeps
+    its reply. Turns listed without a place are older than everything in ``messages``.
+    """
+    history, _latest, places = _placed_conversation(messages)
+    by_place = {turn.reply_index: turn for turn in earlier if turn.reply_index is not None}
+    rows: List[Dict[str, str]] = []
+    for turn in earlier:
+        if turn.reply_index is None:
+            rows.append({"role": "user", "content": history_math(turn.student).strip() or NO_WORDS})
+            rows.append({"role": POINTS_ROLE, "content": turn_points.for_planner(turn, can_read=can_read)})
+    for index, row in enumerate(history):
+        turn = by_place.get(places[index]) if index in places else None
+        if turn is not None:
+            rows.append({"role": POINTS_ROLE, "content": turn_points.for_planner(turn, can_read=can_read)})
+        if turn is None or turn.turns_ago == 1:
+            rows.append(row)
+    return rows
 
 
 def history_budget(latest: str, window: int, evidence_tokens: int) -> int:
@@ -335,6 +372,22 @@ def fit_history(history: List[Dict[str, str]], latest: str, window: int,
     while kept and total > budget:
         total -= TokenEstimate.of(kept.pop(0)["content"])
     return kept
+
+
+def fit_planner_history(rows: List[Dict[str, str]], budget: int) -> List[Dict[str, str]]:
+    """Drop the oldest turns whole until the rest fits; of the last one, the reply goes before its points."""
+    turns: List[List[Dict[str, str]]] = []
+    for row in rows:
+        if row["role"] == "user" or not turns:
+            turns.append([])
+        turns[-1].append(row)
+    sizes = [sum(TokenEstimate.of(row["content"]) for row in turn) for turn in turns]
+    while len(turns) > 1 and sum(sizes) > budget:
+        del turns[0], sizes[0]
+    kept = [row for turn in turns for row in turn]
+    if sum(sizes) > budget and any(row["role"] == POINTS_ROLE for row in kept):
+        kept = [row for row in kept if row["role"] != "assistant"]
+    return kept if sum(TokenEstimate.of(row["content"]) for row in kept) <= budget else []
 
 
 # ── fixture selection and citations ────────────────────────────────────────────────
@@ -471,19 +524,29 @@ class _Turn:
         self.memory = fit_memory(memory, history_budget(latest, window, material_tokens))
         memory_tokens = TokenEstimate.of(self.memory.for_planner(can_read=True))
         history = fit_history(history, latest, window, material_tokens, memory_tokens)
-        self.earlier_history = memory.earlier_turns
+        self.earlier_history = memory.earlier_turns or any(
+            turn.reply_index is None for turn in inputs.earlier_turns)
         if memory.unread_chars:
             owner._log("warning", "session_summary_unreadable", chars=memory.unread_chars)
         if memory.notes or memory.missing:
             self.record["session_summary"] = {
                 "notes": len(self.memory.notes), "tokens": memory_tokens,
                 "dropped": self.memory != memory, "missing_turn": bool(memory.missing)}
-            if self._can_read_earlier_turns():
-                self.earlier_turns = EarlierTurns(owner, self.memory)
-                self.record["earlier_turns_read"] = self.earlier_turns.reads
-        self.record["history_messages"] = len(history)
         if inputs.earlier_turns:
-            self.record["earlier_points"] = len(inputs.earlier_turns)
+            self.memory = self.memory.opening(turn.archive_id for turn in inputs.earlier_turns)
+        if self._can_read_earlier_turns():
+            self.earlier_turns = EarlierTurns(owner, self.memory)
+            self.record["earlier_turns_read"] = self.earlier_turns.reads
+        self.record["history_messages"] = len(history)
+        planner_rows = history
+        if inputs.earlier_turns:
+            planner_rows = fit_planner_history(
+                planner_history(inputs.messages, inputs.earlier_turns, can_read=self.earlier_turns is not None),
+                history_budget(latest, window, material_tokens) - memory_tokens)
+            self.record["earlier_points"] = {
+                "listed": len(inputs.earlier_turns),
+                "shown": sum(row["role"] == POINTS_ROLE for row in planner_rows),
+                "tokens": sum(TokenEstimate.of(row["content"]) for row in planner_rows)}
 
         owner._bundle_meta = {}
         self.record["retrieval"] = {"mode": self.arm.retrieval, "kept": 0, "latency": 0.0}
@@ -491,7 +554,7 @@ class _Turn:
             self.record["retrieval"]["skipped"] = "disabled"
             await owner._emit(self.emitter, "④ 检索 → 跳过（未启用）", stage="retrieval")
         self.record["searches"] = self.record_searches
-        plan = await self._plan(history, latest, self.items, evidence_tokens)
+        plan = await self._plan(planner_rows, latest, self.items, evidence_tokens)
         if plan.handoff != NONE_MARK:
             request, origin = handoff_request(plan, latest)
             self.record["handoff"] = {"to": plan.handoff, "request_from": origin, "chars": len(request)}
@@ -547,6 +610,7 @@ class _Turn:
         await owner._emit(self.emitter, "⑦ 发出…", stage="output")
         await turn_outcome.delivery_status(owner, {"ok": True}, self.emitter)
         return DialogueReply(text=text, arm=self.arm, focus=self._focus(),
+                             points=turn_points.event_data(plan, items),
                              attachment_notes=self._attachment_notes(text))
 
     def _place_figures(self, reply: str, figures: Mapping[str, BridgeFigure],

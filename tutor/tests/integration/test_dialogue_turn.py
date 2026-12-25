@@ -41,9 +41,10 @@ import teaching_pipe  # noqa: E402
 from service.tm_service.contracts import TurnEvents  # noqa: E402
 from retrieval_turn_fixtures import SEARCH_PATH, _dt, _chunk, source_text_example  # noqa: E402
 import snapshot_v3 as V3  # noqa: E402
-from plans import handed_over, teaching_plan  # noqa: E402
+from plans import handed_over, item, teaching_plan  # noqa: E402
 
-from tm.services import dialogue_turn  # noqa: E402
+from tm.services import dialogue_turn, turn_points  # noqa: E402
+from tm.services.teaching_plan import read_plan  # noqa: E402
 from tm.services.presentation import closing_delimiters  # noqa: E402
 from tm.services.dialogue_arms import resolve_arm  # noqa: E402
 from tm.services.dialogue_attachments import NO_WORDS  # noqa: E402
@@ -157,7 +158,8 @@ def _turn(sf: SimpleNamespace, script: Script, *, valves: Optional[dict[str, Any
           fixture_dir: Optional[Any] = None,
           about_me: Optional[dict[str, Any]] = None,
           archives: Optional[dict[str, Any]] = None,
-          attachments: Any = None, refs: tuple[dict[str, Any], ...] = ()) -> SimpleNamespace:
+          attachments: Any = None, refs: tuple[dict[str, Any], ...] = (),
+          earlier: tuple[dict[str, Any], ...] = ()) -> SimpleNamespace:
     settings = {"dialogue_experiment": {}}
     settings.update(valves or {})
     _configure_service_valves(sf, **settings)
@@ -165,6 +167,7 @@ def _turn(sf: SimpleNamespace, script: Script, *, valves: Optional[dict[str, Any
     body["messages"] = messages or [{"role": "user", "content": QUESTION}]
     body["metadata"]["deeptutor"] = {"citation_sources": True, **(deeptutor or {})}
     body["attachments"] = list(refs)
+    body["earlier_turns"] = list(earlier)
     log_path = sf.config.runtime_dir / "logs" / "tm.log"
     offset = len(log_path.read_text(encoding="utf-8").splitlines()) if log_path.exists() else 0
     with _dt(chunks=CHUNKS if chunks is None else chunks, archives=archives,
@@ -1663,6 +1666,47 @@ def test_the_apps_pointer_to_an_oversized_turn_is_not_the_students_message(
     assert read["text"].endswith("最后留给你：$\\alpha h^2$ 该加还是该减？") and ":cite" not in read["text"]
     assert read["total_chars"] > 24_000 and read["offset"] == read["total_chars"] - len(read["text"])
     assert _record(turn)["session_summary"]["missing_turn"] is True
+
+
+def _earlier(turns_ago: int, reply_index: Optional[int], say: str, student: str = "") -> dict[str, Any]:
+    points = turn_points.event_data(read_plan(teaching_plan(say, student=[item("s1", "学过配方", "猜的")])), ())
+    return {"turns_ago": turns_ago, "archive_id": f"hs-tutor-{turns_ago}", "reply_index": reply_index,
+            "student": student, "points": points}
+
+
+THREE_TURNS = [{"role": "user", "content": "什么是二次函数？"}, {"role": "assistant", "content": "REPLY TWO AGO"},
+               {"role": "user", "content": "顶点怎么找？"}, {"role": "assistant", "content": "REPLY ONE AGO"},
+               {"role": "user", "content": QUESTION}]
+
+
+def test_the_planner_reads_earlier_turns_by_their_points_and_the_writer_by_their_replies(
+        service_files) -> None:  # noqa: F811
+    script = Script([plan()], reads=("hs-tutor-3",))
+    turn = _turn(service_files, script, valves=_dialogue(), messages=THREE_TURNS, earlier=(
+        _earlier(3, None, "POINT THREE AGO", "抛物线是什么？"), _earlier(2, 1, "POINT TWO AGO"),
+        _earlier(1, 3, "POINT ONE AGO")), archives={"hs-tutor-3": ARCHIVE_16})
+    told = script.bodies("planner")[0]
+    order = [told.index(text) for text in ("抛物线是什么？", "POINT THREE AGO", "什么是二次函数？", "POINT TWO AGO",
+                                            "顶点怎么找？", "POINT ONE AGO", "REPLY ONE AGO")]
+    assert order == sorted(order) and "REPLY TWO AGO" not in told
+    # Without a summary too, the words of a turn that shows only its points can be opened.
+    assert _search_results(script)[0]["text"].startswith("Student: 配方我只做到")
+    writer = script.bodies("writer")[0]
+    assert "REPLY TWO AGO" in writer and "REPLY ONE AGO" in writer
+    assert "AGO" not in writer.replace("REPLY TWO AGO", "").replace("REPLY ONE AGO", "") and "学过配方" not in writer
+    assert "none in the turns shown here" in writer
+    shown = _record(turn)["earlier_points"]
+    assert (shown["listed"], shown["shown"]) == (3, 3)
+    assert "POINT" not in json.dumps(turn.logs, ensure_ascii=False)
+
+
+def test_a_turn_reports_the_points_it_was_written_from(service_files) -> None:  # noqa: F811
+    turn = _turn(service_files, Script([plan("一般形式 [1]", student=[item("s1", "学过配方", "猜的")])]),
+                 valves=_dialogue())
+    (points,) = [event["data"] for event in turn.events if event["type"] == "turn_points"]
+    assert points["schema"] == "tm.turn_points.v1" and points["student"][0]["say"] == "学过配方"
+    assert [row["n"] for row in points["materials"]] == [1] and points["question"]["id"] == "q1"
+    assert "学过配方" not in turn.text
 
 
 def test_ids_next_to_chinese_text_do_not_reach_the_writer(service_files) -> None:  # noqa: F811

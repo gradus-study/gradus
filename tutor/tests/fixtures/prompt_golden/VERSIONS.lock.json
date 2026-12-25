@@ -20,24 +20,20 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "da1e59ca49f93aa03fc1e3055da2ba825bd16f621774f65d12c4813e85d93b04",
-    "version": 46
+    "sha256": "c961ad18ac06455f4fabd9fa0357f22e2bf8ceed90568a623aa870cfc72f82ae",
+    "version": 48
   },
   "dialogue/planner/runtime/course_points": {
-    "sha256": "374e34264a76d9dbc13af0f72b875a2f7a9fd9c6a35b7de8359a35a7fd61ef69",
-    "version": 3
-  },
-  "dialogue/planner/runtime/json_mode": {
-    "sha256": "147f0f7f579d56fce218e888fe535afc2b48624fe6badb6df64949e33a9931f7",
+    "sha256": "e63a1e34cb7b66b0fa3214b723714f14ff0ed832533e79d8fcb1a62d5fcb4e89",
     "version": 4
   },
-  "dialogue/planner/runtime/repair": {
-    "sha256": "9a6ac2df5d5ee2def7374382289778ac99459567b6efe4df99e5ee6ee443d841",
-    "version": 1
+  "dialogue/planner/runtime/json_mode": {
+    "sha256": "98a82ea5ab21e7dac1d225ab09f0d629e709f68f824ac1ed452c9bb316702cda",
+    "version": 5
   },
   "dialogue/planner/runtime/turn_user": {
     "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",
-    "version": 4
+    "version": 5
   },
   "dialogue/planner/wiki/A1-first-contact": {
     "sha256": "9e2b66cf4ade7893e268a7bccdf9a98e9ff4dfa71f114ee2db6bbf7e89eaa381",
@@ -140,24 +136,24 @@
     "version": 4
   },
   "dialogue/planner/wiki/T6-using-retrieved-material": {
-    "sha256": "d2b8708e1162eee75e4eeb306c6f396b156bebf291fe527635577f6a54336f2f",
-    "version": 21
+    "sha256": "56d9487256b6040d46231ce7482d5857af61c2ca2ef88bb0801dc09fe6e6d32c",
+    "version": 22
   },
   "dialogue/planner/wiki/T7-checking-calculations": {
-    "sha256": "781bf60bf72684cd37b2b9cb1ac5797851748cc198325f36986b8533baae37a9",
-    "version": 3
+    "sha256": "5f771e8c955d916b236b466f82e64fbaa5b9a47195a39e69960b4a03ce6aff4c",
+    "version": 4
   },
   "dialogue/planner/wiki/T8-analogies": {
-    "sha256": "3eed9a873191a9058416e0ae7652971eff6182f0cef7807a340ccd2723303acb",
-    "version": 1
+    "sha256": "13d373be786fbd0f6322abeac9e98d239212247be33c897537212bb8d3eb1674",
+    "version": 2
   },
   "dialogue/planner/wiki/index": {
     "sha256": "050a53687dc9d050bb185a8013791281fe06b68d0110a460397b715fa14f76f3",
     "version": 7
   },
   "dialogue/writer/core": {
-    "sha256": "d6a14c71baa4831746ab962271e9bdbde2914aaf075cb1d4ac7d06235244db5b",
-    "version": 26
+    "sha256": "d22682aa975fe2d6c2729fdbc0595988df5a2707d84f62fec16ca6c2c8cf3441",
+    "version": 27
   },
   "dialogue/writer/runtime/notation_context": {
     "sha256": "9733c1d4c3c7698f0835b7d9145b419da0e6651e86644443cccb57900ff35284",
@@ -169,7 +165,7 @@
   },
   "dialogue/writer/runtime/turn_plan": {
     "sha256": "ce3fe5d9a4a1cef7db4583f806ebafb87923e68237fdfac1d17ba481a4d29036",
-    "version": 3
+    "version": 4
   },
   "dialogue/writer/voice/default": {
     "sha256": "f62950fb9324c1219606999a5b1f05839db268d3d35e50f4ab5cf309f2cdbc44",

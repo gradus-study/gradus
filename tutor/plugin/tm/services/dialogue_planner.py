@@ -31,6 +31,7 @@ from tm.services.plan_claims import ClaimRunner
 from tm.services.plan_drafting import EDIT, SUBMIT, TOOL_NAMES, WRITE, PlanDrafting
 from tm.services.source_identity import MaterialKind
 from tm.services.teaching_plan import EDIT_SCHEMA, PLAN_SCHEMA, Given, TurnPlan
+from tm.services.turn_points import POINTS_ROLE
 from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
 from tm.services.writer_budget import evidence
 from tm.services.turn_model import RetrievalRequest, RequestCriteria
@@ -214,8 +215,8 @@ def search_tool_definition(protocol: str) -> Dict[str, Any]:
 def earlier_turn_tool_definition(protocol: str) -> Dict[str, Any]:
     return _tool(protocol, EARLIER_TURN_TOOL_NAME,
                  "Read one earlier exchange of this conversation word for word, by an archive_id shown in "
-                 "<session_summary> or <missing_turn>. Use it when the plan depends on what exactly was said "
-                 "then and the summary note does not settle it. A call returns up to 4000 characters of the "
+                 "<session_summary>, <earlier_points> or <missing_turn>. Use it when the plan depends on what "
+                 "exactly was said then and the summary note or the points do not settle it. A call returns up to 4000 characters of the "
                  "exchange's total_chars: its beginning, or for the <missing_turn> exchange its end. For "
                  "another part, call again with an offset. At most three calls per turn.", {
         "type": "object", "additionalProperties": False, "required": ["archive_id"],
@@ -1191,13 +1192,17 @@ def _loads(body: str) -> Optional[Dict[str, Any]]:
     return value if isinstance(value, dict) else None
 
 
+#: What stands before each kind of history row; the points of an earlier turn carry their own tag.
+_SPEAKERS = {"user": "Student: ", "assistant": "Tutor: ", POINTS_ROLE: ""}
+
+
 def _user_message(prompts: PromptRegistry, history: Sequence[Mapping[str, Any]], user_text: str,
                   context: PlannerContext, *, can_search: bool = True, can_read: bool = False) -> str:
     lines = []
     for message in history:
-        label = {"user": "Student: ", "assistant": "Tutor: "}.get(str(message.get("role") or ""))
+        label = _SPEAKERS.get(str(message.get("role") or ""))
         text = _message_text(message.get("content")).strip()
-        if label and text:
+        if label is not None and text:
             lines.append(label + text)
     words = str(user_text or "").strip()
     if not words and context.attachments:

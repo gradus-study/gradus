@@ -125,9 +125,9 @@ class PlanItem:
     judge: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
-        """The item as it is stored; a claim that lacks a part or has another field is left out."""
+        """The item as it is stored; without unreadable claims and those over the limit."""
         return {"id": self.id, "say": self.say, "basis": self.basis,
-                "check": {"run": [dict(claim) for claim in self.run if _well_formed(claim)],
+                "check": {"run": [dict(claim) for claim in self.run if _well_formed(claim)][:MAX_CLAIMS_PER_ITEM],
                           "judge": self.judge}}
 
 
@@ -224,13 +224,14 @@ class Given:
     wiki: FrozenSet[str] = frozenset()
 
 
-_CITATION = re.compile(r"\[(material|point|student|wiki)\s+([^\[\]\n]{1,80})\]", re.I)
+#: A citation in a basis. One whose "number" has no digit, "[point estimate]", is text.
+CITATION = re.compile(r"\[(material|point|student|wiki)\s+([^\[\]\n]{1,80})\]", re.I)
 
 
 def citations(basis: str) -> List[Tuple[str, str]]:
     """The citations in a basis as ``(kind, number)``. Other bracketed words, "[point estimate]", are text."""
     found = []
-    for match in _CITATION.finditer(basis):
+    for match in CITATION.finditer(basis):
         numbers = [part.strip() for part in re.split(r"[,，、]", match.group(2))]
         if all(re.search(r"\d", number) for number in numbers):
             found += [(match.group(1).lower(), number) for number in numbers]
@@ -514,7 +515,7 @@ def plan_listing(plan: TurnPlan, results: Mapping[str, Sequence[str]], problems:
 
 
 __all__ = [
-    "ACADEMIC_AFFAIRS", "EDIT_SCHEMA", "Edited", "Given", "HANDOFFS", "LISTS", "MAX_CLAIMS_PER_ITEM", "NONE_MARK",
+    "ACADEMIC_AFFAIRS", "CITATION", "EDIT_SCHEMA", "Edited", "Given", "HANDOFFS", "LISTS", "MAX_CLAIMS_PER_ITEM", "NONE_MARK",
     "PLAN_SCHEMA", "PlanItem", "Problem", "TurnPlan", "citation_problems", "citations", "cited_materials",
     "edit_plan", "format_problems", "handoff_named", "plan_listing", "read_plan", "salvage",
 ]

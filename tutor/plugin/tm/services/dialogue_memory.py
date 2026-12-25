@@ -13,7 +13,7 @@ import json
 import re
 import time
 from html import escape
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .conversation_context import history_math, summary_archive_ids
 from .session_source import SessionSourceReader
@@ -54,11 +54,11 @@ _READ_ERRORS = {
     "invalid_arguments": "Invalid arguments: give an archive_id and, for another part of a long exchange, "
                          "an offset below its total_chars.",
     "read_source_limit": "Limit reached (three reads per turn). Plan with what you have.",
-    "archive_id_not_in_summary": "Unknown archive_id. Use one shown in <session_summary> or "
-                                 "<missing_turn>.",
+    "archive_id_not_in_summary": "Unknown archive_id. Use one shown in <session_summary>, "
+                                 "<earlier_points> or <missing_turn>.",
 }
-_READ_FAILED = ("That exchange could not be read this time. Plan from the summary note; do not state "
-                "exact words or steps it does not give.")
+_READ_FAILED = ("That exchange could not be read this time. Plan from its summary note or its points; "
+                "do not state exact words or steps they do not give.")
 
 
 def strip_archive_ids(text: str) -> str:
@@ -142,6 +142,10 @@ class SessionMemory:
     def without_notes(self) -> "SessionMemory":
         """Only the pointer to the missing exchange: the notes do not fit the context."""
         return SessionMemory((), self.missing, frozenset({self.missing} if self.missing else ()))
+
+    def opening(self, archive_ids: Iterable[str]) -> "SessionMemory":
+        """The same notes, with further exchanges that may be opened."""
+        return dataclasses.replace(self, archive_ids=self.archive_ids.union(archive_ids))
 
     def for_planner(self, *, can_read: bool) -> str:
         """The planner's block; ids are shown only when it can open them."""

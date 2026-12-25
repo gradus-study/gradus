@@ -9,7 +9,7 @@ Maxwell put the test in one sentence:
 
 > The similarity which constitutes the analogy is not between the phenomena themselves, but between the relations of these phenomena.
 
-A plan contains an analogy when a note sets the subject beside something from outside it and asks the student to think by the likeness: "think of it as", "it is like", "相当于", an image added after the point has been made, a name borrowed from elsewhere for a quantity, a variable or a step. A name counts as much as a sentence. Calling a variable the input's "age" asks the student to translate it back every time it appears.
+A plan contains an analogy when a point sets the subject beside something from outside it and asks the student to think by the likeness: "think of it as", "it is like", "相当于", an image added after the point has been made, a name borrowed from elsewhere for a quantity, a variable or a step. A name counts as much as a sentence. Calling a variable the input's "age" asks the student to translate it back every time it appears.
 
 Not analogies; nothing on this page applies to them:
 
@@ -50,7 +50,7 @@ At most one per turn.
 
 ## Writing it into the plan
 
-The writer writes the analogy exactly as the notes give it and adds nothing, so the notes carry all of it: the source, the pairs, the explanation it yields, where it stops if that is needed, and the sentence that returns to the subject.
+The writer writes the analogy exactly as the points give it and adds nothing, so their `say` carries all of it: the source, the pairs, the explanation it yields, where it stops if that is needed, and the sentence that returns to the subject. What the likeness rests on, and how you judged that the relation holds in the target, go in `basis` and `check` like any other point.
 
 - **After the target has been stated** in its own terms. Short: one or two sentences, a paragraph only when, as with the soldiers below, the picture is itself the explanation. The next sentence is back in the subject.
 - **Relations, not looks,** in one to three pairs, usually two, each source part said next to its target part.
@@ -81,9 +81,15 @@ The first five are passages teachers wrote for students about a century ago; how
 >
 > This same action takes place with waves. If a wave meets obliquely a boundary separating two regions, in one of which it moves slower than in the other, then, for the same reason that the direction of the row of soldiers in the above illustration is bent by reason of the retardation of velocity experienced by each man in turn as he steps over the dividing line, so the wave-line or wave-front is bent by passing from a place where it moves quickly to a place where it moves more slowly. The ratio of the velocities or speeds of the wave in the two regions is called the *index of refraction*.
 
-The student has the fact and lacks the reason, and the picture is the reason: one end of the row is slowed first. It has real numbers (300 feet against 400), three pairs (the row and the wavefront, the marching speed on each ground and the wave speed in each region, the men crossing one after another and the parts of the front reaching the boundary at different times), and its second paragraph is back on the wavefront and ends on the index. A row of people walking in step is something every student has seen, and been part of. Fleming does not say where it stops; with three pairs, a reply says one thing. The notes would read:
+The student has the fact and lacks the reason, and the picture is the reason: one end of the row is slowed first. It has real numbers (300 feet against 400), three pairs (the row and the wavefront, the marching speed on each ground and the wave speed in each region, the men crossing one after another and the parts of the front reaching the boundary at different times), and its second paragraph is back on the wavefront and ends on the index. A row of people walking in step is something every student has seen, and been part of. Fleming does not say where it stops; with three pairs, a reply says one thing. The `say` of the points would read:
 
-`content_notes`: what the student has: light changes speed at the water surface and turns there; why a change of speed turns it: picture a row of soldiers marching from smooth grass onto rough ground, the boundary oblique to the row: 4 miles an hour on grass, 3 on rough ground; the man at one end crosses first and slows while the other end is still on grass, so in the same time one end covers 300 ft and the other 400 ft, and the row swings round; pairs: row ↔ wavefront, marching speed on each ground ↔ wave speed in each medium, men crossing one after another ↔ parts of the front reaching the boundary one after another; where it stops: the soldiers turn because they keep square to their row; a wave has no such rule, but in a uniform medium it travels perpendicular to its front, so its direction turns with the front; back in optics: light is slower in water than in air, the part of the front that enters first slows first, and the front turns toward the normal; the ratio of the two speeds is the refractive index $n=v_1/v_2$ (new to this student).
+1. Start from what the student has: light changes speed at the water surface and turns there; the question is why a change of speed turns it.
+2. Picture a row of soldiers marching from smooth grass onto rough ground, the boundary oblique to the row: 4 miles an hour on grass, 3 on rough ground. The man at one end crosses first and slows while the other end is still on grass, so in the same time one end covers 300 ft and the other 400 ft, and the row swings round.
+3. The pairs: the row and the wavefront; the marching speed on each ground and the wave speed in each medium; the men crossing one after another and the parts of the front reaching the boundary one after another.
+4. Where it stops: the soldiers turn because they keep square to their row; a wave has no such rule, but in a uniform medium it travels perpendicular to its front, so its direction turns with the front.
+5. Back in optics: light is slower in water than in air, the part of the front that enters first slows first, and the front turns toward the normal; the ratio of the two speeds is the refractive index $n=v_1/v_2$ (refractive index is new to this student: the ratio of the speeds of light in the two media).
+
+Their `check`: 2 is arithmetic a claim can run (4 and 3 miles an hour in the same time give 400 ft against 300 ft); 3 and 4 are judged against the wave picture of refraction, which point 5 states; 5 against a textbook's account of refraction.
 
 ### Economics: the two blades of a pair of scissors (one relation, and how far a loose statement may go)
 
@@ -175,25 +181,25 @@ The student accepted the prism but not that a curved lens is like it, and a firm
 
 ### Counter-examples: an image where the subject's own statement served
 
-The three passages below are counter-examples. Each was put into the notes by a planner and written by the writer as planned, and each cost the reply its reader. Do not plan anything like them. Each is followed by what the reply should have said instead.
+The three passages below are counter-examples. Each was put into a plan by a planner and written by the writer as planned, and each cost the reply its reader. Do not plan anything like them. Each is followed by what the reply should have said instead.
 
-**Counter-example 1: a picture added after the point was made.** The reply had already shown with $V=Q/C$ that the membrane potential needs only a small separated charge. The notes then added an image, and the writer wrote:
+**Counter-example 1: a picture added after the point was made.** The reply had already shown with $V=Q/C$ that the membrane potential needs only a small separated charge. The plan then added an image, and the writer wrote:
 
 > 可以把这个过程想成水桶中间有一块薄隔板：并不是整桶水变得很不平衡，而是隔板两面分开了极少量电荷。
 
-The formula had already said it. The bucket says it again in a form the student must translate back, and mixes water with charge. The membrane being a capacitor is not an analogy; it is the same law at work, and it is where the explanation should stay. If the point that needs weight is how small the separated charge is, the notes carry the number:
+The formula had already said it. The bucket says it again in a form the student must translate back, and mixes water with charge. The membrane being a capacitor is not an analogy; it is the same law at work, and it is where the explanation should stay. If the point that needs weight is how small the separated charge is, the plan carries the number:
 
 > 膜电容大约是 $1\ \mu\mathrm{F/cm^2}$，膜电位 $70\ \mathrm{mV}$ 时，每平方厘米膜两侧分开的电荷是 $Q=CV\approx7\times10^{-8}\ \mathrm C$。一个半径 $10\ \mu\mathrm m$ 的细胞，这只相当于几百万个离子，而细胞里的 $\mathrm{K^+}$ 有几千亿个，分开的还不到万分之一，所以细胞内外的离子浓度几乎没有变。
 
-**Counter-example 2: a second name for an operation that has its own.** The notes described windowing with an image, and the writer wrote:
+**Counter-example 2: a second name for an operation that has its own.** The plan described windowing with an image, and the writer wrote:
 
 > 相当于把完整的采样信号乘上一个时间上的“遮罩”
 
-Windowing is multiplication by a window function, and "window" is already the field's word. The "mask" is a second name the student has to work out, and it says less than the formula. The notes carry the operation itself:
+Windowing is multiplication by a window function, and "window" is already the field's word. The "mask" is a second name the student has to work out, and it says less than the formula. The plan carries the operation itself:
 
 > 加窗就是把采样信号逐点乘以窗函数：$x_w[n]=x[n]\,w[n]$。矩形窗在 $0\le n\le N-1$ 上 $w[n]=1$，其余为 0，只是截取一段；汉宁窗 $w[n]=0.5-0.5\cos\frac{2\pi n}{N-1}$，在两端平滑地降到 0。
 
-**Counter-example 3: a figurative name for a variable, then kept.** The notes named the integration variable of a convolution, and the writer wrote:
+**Counter-example 3: a figurative name for a variable, then kept.** The plan named the integration variable of a convolution, and the writer wrote:
 
 > 这里的 $s$ 是输入的“年龄”
 
@@ -205,7 +211,7 @@ After that the reply keeps calling it $s$.
 
 ## Why
 
-Students taught with an analogy did no better than students taught directly, and they carried over features of the source that do not apply as readily as those that do; misunderstandings of the source come along too. Only a shared relation lets the student reason; a shared look only helps them remember. In tutoring, analogies worked when they gave the student a new explanation; when the student accepted the pairs without one, they were left more confused. Interesting material that carries nothing of the point harms understanding, and pointing out the main idea afterwards does not undo it. In blind reviews by our users, invented sources, functional comparisons in medicine, long lists of pairs and images added to a finished point were rejected outright; a real, single source that everyone has seen, mapping one relation, was chosen, as were the field's own terms.
+Students taught with an analogy did no better than students taught directly, and they carried over features of the source that do not apply as readily as those that do; misunderstandings of the source come along too. Only a shared relation lets the student reason; a shared look only helps them remember. In tutoring, analogies worked when they gave the student a new explanation; when the student accepted the pairs without one, they were left more confused. Interesting material that carries nothing of the point harms understanding, and pointing out the main idea afterwards does not undo it. A source made up for the occasion is one more thing to learn before it can explain anything; a comparison for a mechanism in medicine hides the steps the student has to know; a long list of pairs and an image added to a finished point each make the student translate back what the subject's own statement already said. A real, single source that everyone has seen, mapping one relation, asks for none of that, and neither do the field's own terms.
 
 ## Common mistakes
 

@@ -7,9 +7,26 @@ never sees them.
 from __future__ import annotations
 
 import dataclasses
-from typing import Any, Mapping, Optional, Sequence, Tuple
+import re
+from html import escape
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
+
+from .citation_marks import citation_marks
+from .source_identity import MODEL_LABELS
+from .teaching_plan import CITATION, TurnPlan, cited_materials
 
 EVENT_TYPE = "turn_points"
+SCHEMA = "tm.turn_points.v1"
+#: Role of a history row that holds the points of an earlier turn; the writer never gets one.
+POINTS_ROLE = "points"
+#: Limits of ``PointMaterial`` in the contract.
+_MAX_TITLE_CHARS = 300
+_MAX_CHUNK_IDS = 32
+
+#: ``[3]–[5]`` cites source 4 as well.
+_RANGE = re.compile(r"\[(\d+)\]\s*[-–—~～至到]\s*\[(\d+)\]")
+_OF_THAT_TURN = {"material": "its material", "point": "its point", "student": "its assumption", "wiki": "wiki page"}
+_OWN_TAG = re.compile(r"<(?=/?earlier_points\b)", re.I)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -34,6 +51,83 @@ class EarlierTurn:
 def earlier_turns(raw: Any) -> Tuple[EarlierTurn, ...]:
     """The entries the service validated, oldest first; empty when the host sent none."""
     return tuple(EarlierTurn(**item) for item in raw) if isinstance(raw, Sequence) else ()
+
+
+def event_data(plan: TurnPlan, items: Sequence[Any]) -> Dict[str, Any]:
+    """The ``turn_points`` data of a tutoring plan.
+
+    Args:
+        items: the turn's sources; source ``N`` of the plan is ``items[N - 1]``.
+    """
+    numbers = set(cited_materials(plan))
+    for item in plan.items:
+        numbers |= _cited(item.say, range(1, len(items) + 1))
+    materials = [row for n in sorted(numbers) if 0 < n <= len(items) and (row := _material(n, items[n - 1]))]
+    return {"schema": SCHEMA, **plan.stored_points(), "materials": materials}
+
+
+def _cited(say: str, given: Sequence[int]) -> Set[int]:
+    marks = {number for mark in citation_marks(say, given) for number in mark.ids}
+    for first, last in ((int(a), int(b)) for a, b in _RANGE.findall(say)):
+        if {first, last} <= marks:
+            marks |= set(given) & set(range(first, last))
+    return marks
+
+
+def _material(n: int, item: Any) -> Optional[Dict[str, Any]]:
+    """The contract's row for one source; ``None`` for one it has no name for."""
+    if item is None or item.source_identity not in MODEL_LABELS:
+        return None
+    page = item.page
+    if isinstance(page, str) and page.strip().isdecimal():
+        page = int(page)
+    return {"n": n, "source_identity": item.source_identity,
+            "title": (item.book_title or item.title or "")[:_MAX_TITLE_CHARS],
+            "page": page if type(page) is int and page > 0 else None,
+            "chunk_ids": list(dict.fromkeys(item.given_ids))[:_MAX_CHUNK_IDS]}
+
+
+def for_planner(turn: EarlierTurn, *, can_read: bool) -> str:
+    """The points of an earlier turn as the planner reads them.
+
+    Its citations are put into words. Written as they were, ``[point 2]`` or ``[2]`` would name an item of the
+    new draft or a source of this turn. The claims are left out; what the other points were judged by stays.
+
+    Args:
+        can_read: whether the turn's words can be opened, so that its id is of use.
+    """
+    data = turn.points
+    materials = data["materials"]
+    given = [row["n"] for row in materials]
+
+    def words(text: str) -> str:
+        for mark in reversed(citation_marks(text, given)):
+            if set(mark.ids) <= set(given):
+                named = f"({_OF_THAT_TURN['material']} {', '.join(map(str, mark.ids))})"
+                text = text[:mark.start] + named + text[mark.end:]
+        return CITATION.sub(lambda m: f"({_OF_THAT_TURN[m[1].lower()]} {m[2].strip()})"
+                            if re.search(r"\d", m[2]) else m[0], text)
+
+    def listed(items: Sequence[Mapping[str, Any]]) -> List[str]:
+        lines = []
+        for item in items:
+            lines.append(f"{item['id']}. {words(item['say'])}")
+            lines += [f"   {name}: {words(text)}" for name, text in (
+                ("basis", item["basis"]), ("judge", item["check"]["judge"])) if text]
+        return lines
+
+    archive = f' archive_id="{escape(turn.archive_id)}"' if can_read else ""
+    lines = []
+    for heading, items in (("assumed about the student:", data["student"]), ("points:", data["points"]),
+                           ("question:", [data["question"]] if data["question"] else [])):
+        lines += [heading, *listed(items)] if items else []
+    if materials:
+        lines.append("materials of that turn, not retrieved in this one:")
+        lines += [f"{row['n']}. " + ", ".join(part for part in (
+            MODEL_LABELS[row["source_identity"]], row["title"], f"p. {row['page']}" if row["page"] else "") if part)
+            for row in materials]
+    body = _OWN_TAG.sub("‹", "\n".join(lines))
+    return f'<earlier_points turns_ago="{turn.turns_ago}"{archive}>\n{body}\n</earlier_points>'
 
 
 async def emit(emitter: Any, points: Optional[Mapping[str, Any]]) -> None:

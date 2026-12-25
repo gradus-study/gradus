@@ -2,55 +2,55 @@
  "student": [
   {
    "id": "s1",
-   "say": "见过并会用傅里叶变换的定义式",
-   "basis": "猜的：问的是拉普拉斯变换，信号课一般先讲傅里叶变换",
+   "say": "has met the Fourier transform and used its defining integral",
+   "basis": "a guess: they ask about the Laplace transform, and a signals course usually takes Fourier first",
    "check": {
     "run": [],
-    "judge": "不能用代码验证。他说没学过，就是错"
+    "judge": "cannot be verified with code; wrong if they say they have not met it"
    }
   },
   {
    "id": "s2",
-   "say": "知道 $|e^{-j\\omega t}|=1$",
-   "basis": "猜的，同上",
+   "say": "knows that $|e^{-j\\omega t}|=1$",
+   "basis": "a guess, as s1",
    "check": {
     "run": [],
-    "judge": "不能用代码验证。他问这个模怎么来，就是错"
+    "judge": "cannot be verified with code; wrong if they ask where this modulus comes from"
    }
   },
   {
    "id": "s3",
-   "say": "知道积分不收敛就得不出傅里叶变换",
-   "basis": "猜的，同上",
+   "say": "knows that without convergence there is no Fourier transform",
+   "basis": "a guess, as s1",
    "check": {
     "run": [],
-    "judge": "不能用代码验证。他问为什么不收敛就没有，就是错"
+    "judge": "cannot be verified with code; wrong if they ask why there is none"
    }
   }
  ],
  "points": [
   {
    "id": "1",
-   "say": "按学过傅里叶变换来讲，并在回答里说明这一点；$X(j\\omega)=\\int_{-\\infty}^{\\infty}x(t)e^{-j\\omega t}dt$",
-   "basis": "[student s1]；定义",
+   "say": "take the Fourier transform as known and say so in the reply; $X(j\\omega)=\\int_{-\\infty}^{\\infty}x(t)e^{-j\\omega t}dt$",
+   "basis": "[student s1]; definition",
    "check": {
     "run": [],
-    "judge": "不能用代码验证。是定义，对照教材，本轮没查"
+    "judge": "cannot be verified with code; the definition, not searched this turn"
    }
   },
   {
    "id": "2",
-   "say": "双边拉普拉斯变换 $X(s)=\\int_{-\\infty}^{\\infty}x(t)e^{-st}dt$，$s=\\sigma+j\\omega$，σ、ω 是实数",
-   "basis": "定义",
+   "say": "the two-sided Laplace transform $X(s)=\\int_{-\\infty}^{\\infty}x(t)e^{-st}dt$, $s=\\sigma+j\\omega$, with σ and ω real",
+   "basis": "definition",
    "check": {
     "run": [],
-    "judge": "不能用代码验证。同 1"
+    "judge": "cannot be verified with code; as for 1"
    }
   },
   {
    "id": "3",
-   "say": "$e^{-st}=e^{-\\sigma t}e^{-j\\omega t}$，所以 $X(\\sigma+j\\omega)$ 就是 $x(t)e^{-\\sigma t}$ 的傅里叶变换",
-   "basis": "由 [point 1]、[point 2]",
+   "say": "$e^{-st}=e^{-\\sigma t}e^{-j\\omega t}$, so $X(\\sigma+j\\omega)$ is the Fourier transform of $x(t)e^{-\\sigma t}$",
+   "basis": "from [point 1] and [point 2]",
    "check": {
     "run": [
      {
@@ -64,13 +64,13 @@
       }
      }
     ],
-    "judge": "后半句对照 1 的定义式"
+    "judge": "the second half: the defining integral in 1"
    }
   },
   {
    "id": "4",
-   "say": "σ 的作用：先把信号乘上 $e^{-\\sigma t}$，再做傅里叶变换；$\\sigma>0$ 时，t 越大因子越小",
-   "basis": "由 [point 3]",
+   "say": "what σ does: the signal is first multiplied by $e^{-\\sigma t}$, then Fourier transformed; for $\\sigma>0$ the factor gets smaller as t grows",
+   "basis": "from [point 3]",
    "check": {
     "run": [
      {
@@ -88,8 +88,8 @@
   },
   {
    "id": "5",
-   "say": "例：$x(t)=e^{2t}u(t)$。直接做傅里叶变换，$t\\ge0$ 时被积函数的模是 $e^{2t}$，$\\int_0^\\infty e^{2t}dt$ 不收敛，没有傅里叶变换",
-   "basis": "计算；[student s2]、[student s3]；广义的也没有，未查",
+   "say": "example: $x(t)=e^{2t}u(t)$. Fourier transformed directly, the integrand has modulus $e^{2t}$ for $t\\ge0$, and $\\int_0^\\infty e^{2t}dt$ diverges: there is no Fourier transform",
+   "basis": "calculation; [student s2], [student s3]; that there is no generalised one either is not searched",
    "check": {
     "run": [
      {
@@ -108,13 +108,13 @@
       "vars": {}
      }
     ],
-    "judge": "“广义的也没有”对照教材"
+    "judge": "that there is no generalised one either: a textbook"
    }
   },
   {
    "id": "6",
-   "say": "乘 $e^{-\\sigma t}$ 后，模为 $e^{(2-\\sigma)t}$：$\\sigma>2$ 时收敛，$X(s)=1/(s-2)$；$\\sigma\\le2$ 时不收敛",
-   "basis": "计算",
+   "say": "multiplied by $e^{-\\sigma t}$ the modulus is $e^{(2-\\sigma)t}$: for $\\sigma>2$ it converges, $X(s)=1/(s-2)$; for $\\sigma\\le2$ it does not",
+   "basis": "calculation",
    "check": {
     "run": [
      {
@@ -149,8 +149,8 @@
   },
   {
    "id": "7",
-   "say": "收敛与否只看 σ，与 ω 无关：$|x(t)e^{-st}|=|x(t)|e^{-\\sigma t}$",
-   "basis": "由 [point 3]；[student s2]",
+   "say": "convergence depends on σ alone, not on ω: $|x(t)e^{-st}|=|x(t)|e^{-\\sigma t}$",
+   "basis": "from [point 3]; [student s2]",
    "check": {
     "run": [
      {
@@ -170,20 +170,20 @@
   },
   {
    "id": "8",
-   "say": "收敛域（region of convergence，ROC，新词：使积分收敛的 σ 的范围）；本例 $\\sigma>2$",
-   "basis": "定义；[point 6]",
+   "say": "region of convergence (ROC, new: the σ for which the integral converges); here $\\sigma>2$",
+   "basis": "definition; [point 6]",
    "check": {
     "run": [],
-    "judge": "不能用代码验证。定义对照教材；本例的范围就是 6 的两个命题"
+    "judge": "cannot be verified with code; the definition; the range here is the two claims of 6"
    }
   },
   {
    "id": "9",
-   "say": "$\\sigma=0$ 时就是傅里叶变换；收敛域包含 0 的信号，令 $s=j\\omega$ 得到它的傅里叶变换。本例不含 0，和 5 是同一件事",
-   "basis": "由 [point 3, 5, 8]",
+   "say": "at $\\sigma=0$ it is the Fourier transform; for a signal whose region contains 0, $s=j\\omega$ gives its Fourier transform. Here the region leaves 0 out, which is what 5 found",
+   "basis": "from [point 3, 5, 8]",
    "check": {
     "run": [],
-    "judge": "不能用代码验证。看能不能由 3、5、8 推出"
+    "judge": "cannot be verified with code; whether it follows from 3, 5 and 8"
    }
   }
  ],
