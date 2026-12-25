@@ -31,11 +31,12 @@ import logging
 import platform
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import httpx2
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
 
+from .model_json import parse_json_object
 from .registry import ModelRegistry
 from .stream_watchdog import StreamTimeout, StreamWatchdog
 
@@ -47,6 +48,8 @@ _STREAM_USAGE_GRACE_SECONDS = 2.0
 # Reasoning has independent ordering on some relays, so only unknown/refusal channels
 # after answer text indicate that output may have left the answer channel.
 _TEXT_CHANNEL_DELTAS = ("response.output_text.delta", "response.function_call_arguments.delta")
+#: The relay's code for a stream its provider broke off.
+STREAM_INCOMPLETE = "stream_incomplete"
 _REASONING_DELTAS = ("response.reasoning_text.delta", "response.reasoning_summary_text.delta")
 _EVENT_TYPE_RE = re.compile(r"[^0-9A-Za-z_.]")
 
@@ -432,6 +435,61 @@ class _ResponseTextState:
         return [self.parts[key] for key in sorted(self.parts)]
 
 
+def _broke_off(exc: Exception) -> bool:
+    """Whether a stream ended before its last event, rather than being refused or falling silent.
+
+    An event cut off in the middle cannot be decoded. When what is left of it says that the response failed
+    or was stopped (by a filter, for one), the stream did not merely break off.
+    """
+    if getattr(exc, "code", None) == STREAM_INCOMPLETE:
+        return True
+    if isinstance(exc, ValueError):
+        rest = str(getattr(exc, "doc", ""))
+        return not any(kind in rest for kind in ("response.failed", "response.incomplete"))
+    cause = exc.__cause__ if isinstance(exc, APIConnectionError) else exc
+    return (isinstance(cause, httpx2.TransportError) and not isinstance(cause, httpx2.TimeoutException)
+            and not isinstance(exc, APITimeoutError))
+
+
+def _received_calls(items: Dict[int, Dict[str, Any]], finished: set,
+                    tools: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The output of a stream that broke off, as far as it can be used and sent back; ``[]`` without a call.
+
+    It ends with the last call before the first one that did not arrive whole: a later call may rely on that
+    one, as submitting relies on writing. A call is whole when the stream said it was finished and not that it
+    is incomplete, it names a tool on offer, and its arguments can be read, as those of a whole reply are, as
+    an object with the required fields.
+
+    The API refuses a reasoning item without the item that followed it, and a call whose id points to a
+    reasoning item that is not there. So nothing after the last call is kept, and when a reasoning item did
+    not arrive whole, all of them go, with the ids of the rest.
+    """
+    required = {tool.get("name"): (tool.get("parameters") or {}).get("required") or () for tool in tools}
+    kept: List[Dict[str, Any]] = []
+    end, lost, lost_before_end = 0, False, False
+    for index in range(max(items, default=-1) + 1):
+        item = items.get(index) or {}
+        if item.get("type") == "function_call":
+            arguments = parse_json_object(item.get("arguments") or "")
+            if (index not in finished or item.get("status") == "incomplete" or not item.get("call_id") or item.get("name") not in required
+                    or arguments is None or not set(required[item["name"]]) <= set(arguments)):
+                break
+            # The finished arguments can come without the finished item, which would say so itself.
+            kept.append({**item, "status": "completed"} if "status" in item else item)
+            end, lost_before_end = len(kept), lost
+        elif not item.get("type"):
+            break
+        elif index in finished and item.get("status") != "incomplete":
+            kept.append(item)
+        else:
+            lost = True
+    kept = kept[:end]
+    if lost_before_end:
+        kept = [{key: value for key, value in item.items() if key != "id"}
+                for item in kept if item["type"] != "reasoning"]
+    return kept
+
+
 class ModelGateway:
     """Responses / Chat Completions 两条模型通道（流式与非流式）。"""
 
@@ -795,9 +853,18 @@ class ModelGateway:
         parallel_tool_calls: bool = True, on_tool_call: Optional[Callable[..., Any]] = None,
         first_token_timeout: float | None = None, structured_result: bool = False,
         propagate_exceptions: tuple[type[Exception], ...] = (),
-        request_started_at: float | None = None,
+        request_started_at: float | None = None, on_output: Optional[Callable[[str], None]] = None,
+        on_cancelled: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Tuple[Dict[str, Any], Optional[str]]:
         """Stream function calls to the validator before completion; return output items for stateless replay.
+
+        ``on_output`` is told of every event that carries output, with the name of the tool whose call is being
+        written, ``"text"`` for the text of an answer and ``""`` for reasoning. Status and keepalive events are
+        not output: a relay sends them also while nothing comes.
+
+        A stream that breaks off or falls silent after finished calls still returns those, with ``broke_off`` set
+        (:func:`_received_calls`); its usage is unknown. A caller that ends the call itself, by a timeout around
+        it, gets nothing returned: ``on_cancelled`` is given that same reply before the cancellation goes on.
 
         A callback runs once per call, even when both argument-done and item-done are emitted.
         Cancellation closes the SSE response and the client. No tool arguments enter logs here.
@@ -837,8 +904,9 @@ class ModelGateway:
             else:
                 stream = await create()
             return await self._consume_tool_stream(
-                stream, on_tool_call, started, first_token_timeout=first_token_timeout,
-                structured_result=structured_result, propagate_exceptions=propagate_exceptions)
+                stream, on_tool_call, started, tools=tools, first_token_timeout=first_token_timeout,
+                structured_result=structured_result, propagate_exceptions=propagate_exceptions,
+                on_output=on_output, on_cancelled=on_cancelled)
         except propagate_exceptions:
             raise
         except Exception as exc:
@@ -851,6 +919,8 @@ class ModelGateway:
                     code = body.get("code") if isinstance(body, dict) else None
                     reason = {"vision_unsupported": "vision_unsupported", "content_filter": "content_filtered"}.get(code, reason)
                 return {"status": "failed", "error_reason": reason}, None
+            if getattr(exc, "code", None) == STREAM_INCOMPLETE:
+                return {}, STREAM_INCOMPLETE
             return {}, self._error(exc, key)[1]
         finally:
             if stream is not None:
@@ -860,8 +930,10 @@ class ModelGateway:
 
     async def _consume_tool_stream(
         self, stream: Any, callback: Optional[Callable[..., Any]], started: float,
-        *, first_token_timeout: float | None = None, structured_result: bool = False,
-        propagate_exceptions: tuple[type[Exception], ...] = (),
+        *, tools: Sequence[Dict[str, Any]] = (), first_token_timeout: float | None = None,
+        structured_result: bool = False, propagate_exceptions: tuple[type[Exception], ...] = (),
+        on_output: Optional[Callable[[str], None]] = None,
+        on_cancelled: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Tuple[Dict[str, Any], Optional[str]]:
         items: Dict[int, Dict[str, Any]] = {}
         item_indices: Dict[str, int] = {}
@@ -883,6 +955,15 @@ class ModelGateway:
                     "usage": response.get("usage") or raw_usage, "done_events": done_events,
                     "first_delta_seconds": first_delta,
                     "response_seconds": time.monotonic() - started}, None
+
+        def received() -> Dict[str, Any]:
+            """The reply made of what arrived before the stream broke off; empty when no call did."""
+            output = _received_calls(items, finished, tools)
+            return {"output": output, "broke_off": True, "first_reasoning_seconds": first_reasoning,
+                    "tool_calls": [{"id": item["call_id"], "type": "function", "function": {
+                        "name": item["name"], "arguments": item["arguments"]}}
+                        for item in output if item["type"] == "function_call"],
+                    "response_seconds": round(time.monotonic() - started, 4)} if output else {}
 
         async def deliver(index: int, *, final: bool = False) -> None:
             nonlocal next_delivery
@@ -941,10 +1022,21 @@ class ModelGateway:
             except (httpx2.TimeoutException, APITimeoutError):
                 if structured_result:
                     return structured("failed", "model_timeout")
+                if reply := received():
+                    return reply, None
                 raise
-            except Exception:
+            except asyncio.CancelledError:
+                if on_cancelled is not None and (reply := received()):
+                    on_cancelled(reply)
+                raise
+            except Exception as exc:
                 if structured_result:
                     return structured("truncated", "stream_truncated")
+                if _broke_off(exc):
+                    if reply := received():
+                        return reply, None
+                    if isinstance(exc, ValueError):
+                        return {}, STREAM_INCOMPLETE
                 raise
             data = event.model_dump(exclude_none=True)
             kind = data.get("type")
@@ -975,6 +1067,8 @@ class ModelGateway:
                 if previous_index is not None and previous_index != index:
                     await deliver(previous_index)
                 previous_index = index
+            if on_output is not None and str(kind).endswith(".delta") and data.get("delta"):
+                on_output("" if "reasoning" in kind else str(items.get(index, {}).get("name") or "text"))
             if kind in _REASONING_DELTAS and data.get("delta") and first_reasoning is None:
                 first_reasoning = round(time.monotonic() - started, 4)
             if kind in ("response.output_item.added", "response.output_item.done"):
@@ -985,6 +1079,8 @@ class ModelGateway:
                 old.update(item)
                 if item.get("id"):
                     item_indices[item["id"]] = index
+                if on_output is not None and item.get("type"):
+                    on_output(str(items[index].get("name") or "") if item["type"] == "function_call" else "")
                 if kind.endswith(".done") or item.get("type") != "function_call":
                     await deliver(index, final=kind.endswith(".done"))
             elif kind == "response.function_call_arguments.delta" and index is not None:
@@ -1015,9 +1111,15 @@ class ModelGateway:
                 error = response.get("error") or data.get("error") or data
                 if isinstance(error, dict) and error.get("code") == "vision_unsupported":
                     return {}, "vision_unsupported"
+                if isinstance(error, dict) and error.get("code") == STREAM_INCOMPLETE:
+                    reply = received()
+                    return reply, None if reply else STREAM_INCOMPLETE
                 return {}, self._incomplete_tool_error(
                     (response.get("incomplete_details") or {}).get("reason"))
-        return structured("truncated", "stream_truncated") if structured_result else ({}, "stream_truncated: no response.completed")
+        if structured_result:
+            return structured("truncated", "stream_truncated")
+        reply = received()
+        return reply, None if reply else "stream_truncated: no response.completed"
 
     async def responses(
         self,
