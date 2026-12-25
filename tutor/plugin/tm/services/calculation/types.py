@@ -12,7 +12,7 @@ class Evidence:
     verdict: Verdict
     detail: str
     method: str = "symbolic"
-    #: Every integral and series of the claim was shown to converge over the whole range.
+    #: Every integral and series of the claim was shown to converge and to keep one formula over the range.
     defined: bool = False
 
 

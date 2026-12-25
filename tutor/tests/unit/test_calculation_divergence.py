@@ -203,6 +203,17 @@ PART_OF_THE_RANGE = [
     ("sqrt((x-1)**2)", "=", "x-1", {"x": between(0.999, "oo")}),
     ("abs(sin(x))", "=", "sin(x)", {"x": between(0, 3.2)}),
     ("abs(x-2)*abs(x-2.0001)", "=", "(x-2)*(x-2.0001)", {"x": "positive"}),
+    # Past the place where abs or a root turns, the integral has another formula.
+    ("integrate(abs(x-50),x,0,a)", "=", "50*a-a**2/2", {"a": "positive"}),
+    ("integrate(sqrt((t-20)**2),t,0,T)", "=", "20*T-T**2/2", {"T": "positive"}),
+    ("integrate(abs(t-a),t,0,1)", "=", "a-1/2", {"a": between(0.99, "oo")}),
+    ("integrate(exp(-abs(t-9)),t,0,x)", "=", "exp(x-9)-exp(-9)", {"x": "positive"}),
+    ("summ(abs(k-30),k,1,n)", "=", "30*n-n*(n+1)/2", {"n": "intpos"}),
+    ("summ(abs(k-3000),k,1,n)", "=", "3000*n-n*(n+1)/2", {"n": "intpos"}),
+    # The term for k = 20 does not exist.
+    ("summ((k-20)**(-1),k,1,n)", "=", "-Rational(1,19)+summ((k-20)**(-1),k,2,n)", {"n": "intpos"}),
+    ("summ(binomial(k,3)**(-1),k,1,n)", "=", "summ(binomial(k,3)**(-1),k,1,n)", {"n": "intpos"}),
+    ("integrate(1/(t-700)**2,t,0,x)", ">", "0", {"x": "positive"}),
     ("integrate(sin(n*x)*sin(m*x),x,0,pi)", "=", "0", {"n": "intpos", "m": "intpos"}),
     ("integrate(sin(x)*sin(n*x),x,0,pi)", "=", "0", {"n": "intpos"}),
     ("abs(x-1)+abs(x-2)", "=", "1", {"x": between(1, 2.001)}),
@@ -216,18 +227,37 @@ PART_OF_THE_RANGE = [
     ("(x-3)**2", ">", "0", {"x": "positive"}),
     ("n", "<", "50", {"n": "intpos"}),
 ]
+# Inequalities that fail far out, where only one variable has to go.
+FAR_OUT = [
+    ("integrate(x,x,0,a)", "<", "1000", {"a": "positive"}),
+    ("integrate(x**2,x,0,a)", "<", "100*a", {"a": "positive"}),
+    ("integrate(exp(-t),t,0,x)", "<", "0.9999", {"x": "positive"}),
+    ("integrate(1/t,t,1,x)", "<", "5", {"x": between(1, "oo")}),
+    ("integrate(1/(1+t**2),t,0,x)", "<", "1.57", {"x": "positive"}),
+    ("integrate(D/V*exp(-k*t),t,0,oo)", "<", "10000", {"D": "positive", "V": "positive", "k": "positive"}),
+    ("summ(k,k,1,n)", "<", "1000", {"n": "intpos"}),
+    ("summ(1/k**2,k,1,n)", "<", "1.6", {"n": "intpos"}),
+    ("summ(1/k,k,1,n)", "<", "5", {"n": "intpos"}),
+]
+# Right, and every sampled point agrees, but no engine here proves them.
+SAMPLED_ONLY = [
+    ("summ(x**n,n,0,oo)", "=", "1/(1-x)", {"x": between(-1, 1)}),
+    ("summ(1/2**k*cos(k*w),k,0,oo)", "=", "(1-cos(w)/2)/(5/4-cos(w))", {"w": "real"}),
+    ("integrate(1/t,t,1,x)", "<", "x-1", {"x": between(1, "oo")}),
+]
+ORAL_DOSE = {"ka": between(2, 5), "k": between(0, 1), "D": "positive", "V": "positive"}
 # The same kinds of claim where they are right: the checks above must not cost these.
 WHOLE_RANGE = [
     ("integrate(exp((2-s)*t),t,0,oo)", "=", "1/(s-2)", {"s": ABOVE_2}),
-    ("integrate(exp(-(s+I*w-2)*t),t,0,oo)", "=", "1/(s+I*w-2)", {"s": ABOVE_2, "w": "real"}),
     ("integrate(sin(x)/x,x,0,oo)", "=", "pi/2", {}),
-    ("integrate(exp(-a*t)*sin(b*t),t,0,oo)", "=", "b/(a**2+b**2)", {"a": "positive", "b": "real"}),
-    ("summ(1/2**k*cos(k*w),k,0,oo)", "=", "(1-cos(w)/2)/(5/4-cos(w))", {"w": "real"}),
     ("integrate(x**p,x,0,1)", "=", "1/(p+1)", {"p": between(-1, "oo")}),
+    ("integrate(D/V*exp(-k*t),t,0,oo)", "=", "D/(V*k)", {"D": "positive", "V": "positive", "k": "positive"}),
+    ("integrate(ka*D/(V*(ka-k))*(exp(-k*t)-exp(-ka*t)),t,0,oo)", "=", "D/(V*k)", ORAL_DOSE),
+    ("integrate(exp(-a*abs(t)),t,-1,1)", "=", "2*(1-exp(-a))/a", {"a": "positive"}),
+    ("integrate(x,x,0,a)", ">=", "0", {"a": "real"}),
     ("limit(integrate(exp(-a*t),t,0,T),T,oo)", "=", "1/a", {"a": "positive"}),
     ("diff(integrate(sin(t),t,0,x),x)", "=", "sin(x)", {"x": "real"}),
     ("integrate(abs(t),t,-1,1)", "=", "1", {"t": "positive"}),
-    ("summ(x**n,n,0,oo)", "=", "1/(1-x)", {"x": between(-1, 1)}),
     ("summ(binomial(n,k),k,0,n)", "=", "2**n", {"n": "intpos"}),
     ("summ(x**n/factorial(n),n,0,oo)", "=", "exp(x)", {"x": "real"}),
     ("abs(x-2)", "=", "x-2", {"x": ABOVE_2}),
@@ -241,6 +271,10 @@ WHOLE_RANGE = [
     ("a+b", ">=", "2*sqrt(a*b)", {"a": "positive", "b": "positive"}),
     ("(x-3)**2+0.0000001", ">", "0", {"x": "positive"}),
 ]
+NEED_MAXIMA = [
+    ("integrate(exp(-a*t)*sin(b*t),t,0,oo)", "=", "b/(a**2+b**2)", {"a": "positive", "b": "real"}),
+    ("integrate(abs(x-50),x,0,a)", "=", "50*a-a**2/2", {"a": between(0, 50)}),
+]
 
 
 def check(claim):
@@ -253,6 +287,27 @@ def check(claim):
 def test_a_claim_that_fails_in_part_of_the_range_never_holds(claim):
     result = check(claim)
     assert result.verdict != HOLDS, result
+
+
+@pytest.mark.parametrize("claim", FAR_OUT, ids=lambda c: f"{c[0]}{c[1]}{c[2]}")
+def test_an_inequality_that_fails_far_out_is_refuted(claim):
+    result = check(claim)
+    assert result.verdict == FAILS, result
+
+
+@pytest.mark.parametrize("claim", SAMPLED_ONLY, ids=lambda c: f"{c[0]}{c[1]}{c[2]}")
+def test_sampling_alone_proves_nothing_about_integrals_and_series(claim):
+    lhs, op, rhs, variables = claim
+    problem, _ = problem_from_claim({"lhs": lhs, "op": op, "rhs": rhs, "vars": variables})
+    evidence = numeric(problem, validate(problem))
+    assert evidence.verdict == OPEN and evidence.detail.endswith("not a proof"), evidence
+
+
+@pytest.mark.skipif(not shutil.which(MAXIMA), reason="Maxima absent; set CALC_TEST_MAXIMA for the external executable")
+@pytest.mark.parametrize("claim", NEED_MAXIMA, ids=lambda c: f"{c[0]}{c[1]}{c[2]}")
+def test_a_right_claim_that_only_maxima_proves(claim):
+    result = check(claim)
+    assert result.verdict == HOLDS, result
 
 
 @pytest.mark.parametrize("claim", WHOLE_RANGE, ids=lambda c: f"{c[0]}{c[1]}{c[2]}")

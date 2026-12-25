@@ -624,36 +624,174 @@ def _holds_sums(tree):
     return any(isinstance(n, ast.Call) and n.func.id in ("integrate", "summ") for n in ast.walk(tree))
 
 
-def defined(tree, env, sp):
-    """Return when every integral and series in ``tree`` converges for all values in ``env``."""
+def turning_arguments(trees, variables=None):
+    """``[(expression, exponent), ...]``: what stands inside abs, a root, a logarithm or an inverse sine.
+    Identities change where it changes sign. ``exponent`` is given for a power, None otherwise.
+
+    abs of something complex is left out: its zeros are single points and separate nothing.
+    """
+    found = {}
+    for tree in trees:
+        for node in ast.walk(tree):
+            inner, exponent = (), None
+            if isinstance(node, ast.Call) and node.func.id in ("abs", "sqrt", "log"):
+                if node.func.id != "abs" or not variables or all(
+                        variables.get(name) != "complex" for name in free_names(node.args[0])):
+                    inner = [node.args[0]]
+            elif isinstance(node, ast.Call) and node.func.id in ("asin", "acos"):
+                one = ast.Constant(1)
+                inner = [ast.BinOp(node.args[0], ast.Sub(), one), ast.BinOp(node.args[0], ast.Add(), one)]
+            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow) and not _literal_integer(node.right):
+                inner, exponent = [node.left], node.right
+            for part in inner:
+                found[ast.dump(part), exponent and ast.dump(exponent)] = part, exponent
+    return list(found.values())
+
+
+def _literal_integer(node):
+    if isinstance(node, ast.UnaryOp):
+        node = node.operand
+    return isinstance(node, ast.Constant) and type(node.value) is int
+
+
+def _keeps_branch(judge, turns):
+    """Return when no abs, root or logarithm in the body turns inside the range: past such a place the
+    integral has another formula, and an algebra system may give the first one for the whole range.
+
+    A turning place that depends on no parameter is reported through ``turns`` instead of refused.
+    """
+    sp, call = judge.sp, judge.call
+    name = call.args[1].id
+    for part, exponent in turning_arguments([call.args[0]]):
+        if any(isinstance(n, ast.Call) and n.func.id in BINDERS for n in ast.walk(part)):
+            raise Unknown("branch")
+        signs = set()
+        for cover in _covers(judge):
+            env = {**judge.env, name: cover}
+            if exponent is not None and symbolic_eval(exponent, env, sp).is_integer:
+                signs.add(1)
+                continue
+            value = symbolic_eval(part, env, sp)
+            place = next(iter(cover.free_symbols & cover.atoms(sp.Dummy)), None)
+            if value.is_nonnegative:
+                signs.add(1)
+            elif value.is_nonpositive:
+                signs.add(-1)
+            else:
+                signs.add(_fixed_sign(value, place, sp) if place else None)
+        if len(signs) == 1 and None not in signs:
+            continue
+        if turns is None or (free_names(part) - {name}) or any(free_names(bound) for bound in call.args[2:]):
+            raise Unknown("branch")
+        turns.append(part)
+
+
+def defined(tree, env, sp, turns=None):
+    """Return when every integral and series in ``tree`` converges and keeps its branch for all values
+    in ``env``."""
     if not _holds_sums(tree):
         return
     if not (isinstance(tree, ast.Call) and tree.func.id in BINDERS):
         for child in ast.iter_child_nodes(tree):
-            defined(child, env, sp)
+            defined(child, env, sp, turns)
         return
     judge = Judge(tree, {**_env(tree, env, sp)}, sp)
     for bound in tree.args[2:]:
-        defined(bound, env, sp)
+        defined(bound, env, sp, turns)
     if _holds_sums(tree.args[0]):
         for cover in _covers(judge):
-            defined(tree.args[0], {**env, tree.args[1].id: cover}, sp)
-    if tree.func.id in ("integrate", "summ") and not _plain_sum(tree):
-        judge.converges()
+            defined(tree.args[0], {**env, tree.args[1].id: cover}, sp, turns)
+    if tree.func.id in ("integrate", "summ"):
+        _keeps_branch(judge, turns)
+        if not _plain_sum(judge):
+            _converges_in_parts(judge)
 
 
-def _plain_sum(tree):
-    """A sum with a finite end whose terms cannot be singular, such as the binomial theorem."""
-    return tree.func.id == "summ" and not any(
-        isinstance(n, ast.Name) and n.id == "oo" or isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div)
-        or isinstance(n, ast.Call) and n.func.id not in ("binomial", "exp", "sin", "cos", "abs", "Rational")
-        for part in (tree.args[0], *tree.args[2:]) for n in ast.walk(part))
+def _plain_sum(judge):
+    """A sum with a finite end whose terms cannot be singular, such as the binomial theorem: it is built from
+    sums, products, entire functions, and powers whose exponent is a whole number from 0 up at both ends."""
+    sp, call = judge.sp, judge.call
+    if call.func.id != "summ":
+        return False
+    low, high = judge.end(call.args[2]), judge.end(call.args[3])
+    if not (low.is_integer and high.is_integer and high.is_finite):
+        return False
+    k = sp.Dummy("k", integer=True)
+    for n in ast.walk(call.args[0]):
+        if (isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div)
+                or isinstance(n, ast.Call) and n.func.id not in ("binomial", "exp", "sin", "cos", "abs", "Rational")):
+            return False
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Pow):
+            base, exponent = (symbolic_eval(part, {**judge.env, call.args[1].id: k}, sp) for part in (n.left, n.right))
+            if not exponent.is_integer:
+                return False
+            # SymPy calls binomial(k, 3) nonzero for every k, so only a plain constant is taken at its word.
+            constant = call.args[1].id not in free_names(n.left) and _finite_constant(n.left, judge.env, sp)
+            if not (constant and base.is_nonzero) and not (exponent.is_polynomial(k) and sp.degree(exponent, k) <= 1 and all(
+                    exponent.subs(k, end).is_nonnegative for end in (low, high))):
+                return False
+    return True
+
+
+def _converges_in_parts(judge):
+    """Convergence of the terms of the body one by one, without the factors that do not depend on its
+    variable; where that shows nothing, of the body as a whole."""
+    call, sp = judge.call, judge.sp
+    parts = _parts(call.args[0], call.args[1].id, judge.env, sp)
+    if [ast.dump(part) for part in parts] != [ast.dump(call.args[0])]:
+        try:
+            for part in parts:
+                Judge(ast.Call(call.func, [part, *call.args[1:]], []), judge.env, sp).converges()
+            return
+        except Unknown:
+            pass
+    judge.converges()
+
+
+def _parts(tree, name, env, sp):
+    """The terms of ``tree``, each without its constant factors that are finite for all values in ``env``."""
+    if isinstance(tree, ast.UnaryOp):
+        return _parts(tree.operand, name, env, sp)
+    if isinstance(tree, ast.BinOp):
+        left, right = tree.left, tree.right
+        if isinstance(tree.op, (ast.Add, ast.Sub)):
+            return _parts(left, name, env, sp) + _parts(right, name, env, sp)
+        if isinstance(tree.op, ast.Mult):
+            for constant, other in ((left, right), (right, left)):
+                if name not in free_names(constant) and _finite_constant(constant, env, sp):
+                    return _parts(other, name, env, sp)
+        if (isinstance(tree.op, ast.Div) and name not in free_names(right) and _finite_constant(right, env, sp)
+                and _nonzero(right, env, sp)):
+            return _parts(left, name, env, sp)
+    return [tree]
+
+
+def _nonzero(tree, env, sp):
+    return bool(sp.factor(symbolic_eval(tree, env, sp)).is_nonzero)
+
+
+def _finite_constant(tree, env, sp):
+    """Plain arithmetic of numbers and parameters without a possible division by 0."""
+    if isinstance(tree, ast.Constant):
+        return True
+    if isinstance(tree, ast.Name):
+        return tree.id != "oo"
+    if isinstance(tree, ast.UnaryOp):
+        return _finite_constant(tree.operand, env, sp)
+    if not isinstance(tree, ast.BinOp) or not all(_finite_constant(x, env, sp) for x in (tree.left, tree.right)):
+        return False
+    if isinstance(tree.op, ast.Div):
+        return _nonzero(tree.right, env, sp)
+    if isinstance(tree.op, ast.Pow):
+        return _literal_integer(tree.right) and (isinstance(tree.right, ast.Constant) or _nonzero(tree.left, env, sp))
+    return True
 
 
 def convergence(problem, trees, cases, sp):
-    """Whether the integrals and series of a claim have finite values over the whole range.
+    """Whether the integrals and series of a claim have finite values, by one formula, over the whole range.
 
-    Returns ``"converges"``, ``"open"``, or the point (a dict) where one side of an equation is an integral
+    Returns ``"converges"``, ``"turns"`` (they converge, and an abs or root in one of them changes branch
+    at places that depend on no parameter), ``"open"``, or the point (a dict) where one side of an equation is an integral
     or series without a finite value while the other side has one.
     """
     variables = problem["vars"]
@@ -661,12 +799,13 @@ def convergence(problem, trees, cases, sp):
     def ranges(fixed):
         return {**{name: _general(name, domain, sp) for name, domain in variables.items()}, **fixed}
 
+    turns = []
     fixed_cases = [{name: sp.Rational(str(end)) for name, end in ends.items()} for ends in cases]
     try:
         for fixed in fixed_cases:
             for tree in trees:
-                defined(tree, ranges(fixed), sp)
-        return "converges"
+                defined(tree, ranges(fixed), sp, turns)
+        return "turns" if turns else "converges"
     except Unknown:
         pass
     except Exception:  # noqa: BLE001 -- a failure inside SymPy is no verdict

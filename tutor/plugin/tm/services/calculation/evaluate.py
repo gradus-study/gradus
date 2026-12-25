@@ -144,8 +144,7 @@ def _numeric_value(n, env, mp, size):
         a = ev(args[2])
         if name == "integrate":
             b = ev(args[3])
-            # exp(-abs(t)) has its corner in the middle of the line; an integral over all of it is cut there.
-            return stable_quad(f, [a, 0, b] if mp.isinf(a) and mp.isinf(b) and a < b else [a, b], mp)
+            return stable_quad(f, pieces(a, b, mp), mp)
         if name == "summ":
             b = ev(args[3])
             if b != mp.inf:
@@ -208,6 +207,18 @@ def approached(f, start, value, mp):
     small = mp.mpf("1e-15") * max(1, abs(value))
     if errors[-1] > small and not (errors[3] < mp.mpf(".9") * errors[1] and terms[3] <= terms[1]):
         raise ValueError("not_approached")
+
+
+def pieces(a, b, mp):
+    """The range cut at 0, where exp(-abs(t)) has its corner, and a long finite one at powers of ten from
+    its start; exp(-t) up to 10**6 is lost otherwise."""
+    if not mp.im(a) and not mp.im(b) and a < 0 < b:
+        return [*pieces(mp.mpf(0), a, mp)[::-1], *pieces(mp.mpf(0), b, mp)[1:]]
+    if mp.isinf(a) or mp.isinf(b) or mp.im(a) or mp.im(b) or abs(b - a) <= 20:
+        return [a, b]
+    toward = 1 if b > a else -1
+    cuts = [mp.mpf(10)**k for k in range(1, int(mp.log10(abs(b - a))) + 1)]
+    return [a, *(a + toward * cut for cut in cuts if cut < abs(b - a)), b]
 
 
 def stable_quad(f, interval, mp):

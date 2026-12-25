@@ -3,14 +3,15 @@
 A counterexample refutes a claim. Agreement only supports it, and only where the points could have
 shown a failure: ranges are sampled from very near their ends to very far away, a point where an
 integral or series has no value counts against the claim, and a claim with abs or roots needs
-points on both sides of every place where such a term turns.
+points on both sides of every place where such a term turns. A claim about integrals or series with
+variables is only ever refuted here.
 """
 
 import ast
 import itertools
 import random
 
-from .divergence import Unknown, convergence, settles, turning_points
+from .divergence import Unknown, convergence, settles, turning_arguments, turning_points
 from .evaluate import numeric_eval
 from .syntax import BINDERS, bounds, closed_ends, free_names, infinite_claim
 from .types import Evidence
@@ -219,31 +220,6 @@ class _Claim:
             return value
 
 
-def _turning_arguments(trees, variables):
-    """What stands inside abs, a root, a logarithm or an inverse sine: identities change where it does.
-
-    abs of something complex is left out: its zeros are single points and separate nothing.
-    """
-    found = {}
-    for tree in trees:
-        for node in ast.walk(tree):
-            inner = None
-            if isinstance(node, ast.Call) and node.func.id in ("abs", "sqrt", "log"):
-                if node.func.id != "abs" or all(variables[name] != "complex" for name in free_names(node.args[0])):
-                    inner = [node.args[0]]
-            elif isinstance(node, ast.Call) and node.func.id in ("asin", "acos"):
-                one = ast.Constant(1)
-                inner = [ast.BinOp(node.args[0], ast.Sub(), one), ast.BinOp(node.args[0], ast.Add(), one)]
-            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow) and not (
-                    isinstance(node.right, ast.Constant) and type(node.right.value) is int
-                    or isinstance(node.right, ast.UnaryOp) and isinstance(node.right.operand, ast.Constant)
-                    and type(node.right.operand.value) is int):
-                inner = [node.left]
-            for part in inner or ():
-                found[ast.dump(part)] = part
-    return list(found.values())
-
-
 def _touches(claim, env, variables, mp):
     """Follow a strict relation downhill, one variable at a time: whether it seems to reach equality.
 
@@ -315,14 +291,14 @@ def _infinite(claim, variables):
 
 
 def numeric(problem, trees):
-    """Evidence from sampling. ``Evidence.defined`` tells whether every integral and series was shown
-    to converge over the whole range, which a symbolic answer about them needs as well."""
+    """Evidence from sampling. ``Evidence.defined`` tells whether a symbolic "holds" about the integrals and
+    series of the claim can be relied on: they converge over the whole range and keep one formula there."""
     infinite = infinite_claim(problem, trees)
     if infinite:
         return _infinite(infinite, problem["vars"])
     calls = {n.func.id for tree in trees for n in ast.walk(tree) if isinstance(n, ast.Call)}
     cases = end_cases(problem["vars"])
-    defined = False
+    outcome = "open"
     if calls & {"integrate", "summ"} and len(cases) <= MAX_END_CASES:
         import sympy as sp
 
@@ -330,15 +306,34 @@ def numeric(problem, trees):
         if isinstance(outcome, dict):
             return Evidence("numeric", "不成立", f"counterexample point={outcome}; one side has no finite value",
                             "convergence")
-        defined = outcome == "converges"
+    counts = {"agree": 0, "ambiguous": 0, None: 0}
     try:
-        verdict, detail = _sampled(problem, trees, calls, cases, defined)
+        verdict, detail = _sampled(problem, trees, calls, cases, counts)
     except Deadline:
         verdict, detail = "无法判断", "timeout"
+    # abs(t) turns at the same place whatever the parameters are, so a lost branch shows at every point.
+    defined = outcome == "converges" or (outcome == "turns" and counts["agree"] >= 3 and not counts["ambiguous"])
     return Evidence("numeric", verdict, detail, "sampling", defined)
 
 
-def _sampled(problem, trees, calls, cases, defined):
+def _far_points(variables, relation, draw, mp):
+    """Points for claims too slow to sample widely: one variable at a time goes far out or close to its end."""
+    away = ("1e2", "1e4", "1e1", "1e3", "1e6", "1e-2", "1e-4") if relation else ("1e2", "1e4")
+    points = []
+    for distance in map(mp.mpf, away):
+        for name, domain in variables.items():
+            low, high = _ends(domain)
+            if domain == "complex":
+                continue
+            values = ([low + distance] if low is not None else [-distance, distance] if high is None
+                      else [high - distance])
+            if domain == "intpos":
+                values = [int(distance)]
+            points += [{**draw(), name: value} for value in values if _inside(domain, value)]
+    return points
+
+
+def _sampled(problem, trees, calls, cases, counts):
     import mpmath as mp
 
     rng = random.Random(12345)
@@ -347,8 +342,7 @@ def _sampled(problem, trees, calls, cases, defined):
     relation = claim.relation
     wide = not calls & BINDERS or calls & BINDERS <= {"diff"}
     target = ((200 if relation else 40) if wide else 30 if relation else 12) if variables else 1
-    counts = {"agree": 0, "ambiguous": 0, None: 0}
-    parts = {ast.dump(part): part for part in _turning_arguments(trees, variables)} if wide and not relation else {}
+    parts = {ast.dump(part): part for part, _ in turning_arguments(trees, variables)} if wide and not relation else {}
     signs = {"parts": parts, "seen": {}}
     refutation = None
 
@@ -402,6 +396,9 @@ def _sampled(problem, trees, calls, cases, defined):
         # Formulas for sin(n*x)*sin(m*x) and the like have exceptions at n = m or n = 1.
         small = sorted(itertools.product((1, 2, 3), repeat=len(whole_numbers)), key=lambda v: len(set(v)))
         points = [{**draw(), **dict(zip(whole_numbers, v, strict=True))} for v in small] + points
+    if calls & {"integrate", "summ"} and variables:
+        far = _far_points(variables, relation, draw, mp)
+        points = far + points if relation else points + far
     if wide and variables:
         marks = _landmarks(trees, mp)
         for name, domain in variables.items():
@@ -421,25 +418,19 @@ def _sampled(problem, trees, calls, cases, defined):
                        if all(d != "complex" and _inside(d, v) for d in variables.values())]
     usable = []
     for env in points:
-        try:
-            verdict = look(env)
-        except Deadline:
-            # Agreement so far counts when nothing can be missing: every integral has a value everywhere.
-            if defined and counts["agree"] >= 3 and not counts["ambiguous"]:
-                return "成立", f"{counts['agree']} points agree at 30/50 digits; not a proof"
-            raise
+        verdict = look(env)
         if refutation:
             return refutation
-        if verdict and relation and wide:
+        if verdict and relation and variables:
             try:
                 usable.append((claim.margin(env), env))
             except Exception:  # noqa: BLE001, S112 -- only used to choose where to search
                 continue
     if relation and usable:
         touched = False
-        for margin, env in sorted(usable, key=lambda item: item[0])[:3]:
+        for margin, env in sorted(usable, key=lambda item: item[0])[:3 if wide else 1]:
             step = .5
-            for _ in range(80):
+            for _ in range(80 if wide else 25):
                 candidate = {}
                 for name, domain in variables.items():
                     value = env[name]
@@ -458,6 +449,8 @@ def _sampled(problem, trees, calls, cases, defined):
                     margin, env = lower, candidate
                 else:
                     step *= .93
+            if not wide:
+                continue
             try:
                 reached, lowest = _touches(claim, env, variables, mp)
             except Exception:  # noqa: BLE001, S112 -- the search left the region where values exist
@@ -469,12 +462,9 @@ def _sampled(problem, trees, calls, cases, defined):
         if touched and problem["op"] in ("<", ">"):
             counts["ambiguous"] += 1
     passed, unusable = counts["agree"], counts[None]
-    if calls & {"integrate", "summ"} and not defined:
-        if unusable:
-            return "无法判断", f"{passed} points agree, {unusable} have no computable value"
-        if set().union(*(free_names(tree) for tree in trees)):
-            # The part of the range without a value may be narrow or far away: b > 50 for 1/(x-50)**2 up to b.
-            return "无法判断", f"{passed} points agree; convergence not shown between them"
+    if calls & {"integrate", "summ"} and set().union(*(free_names(tree) for tree in trees)):
+        # What fails may be narrow or far away, and these claims are too slow to look everywhere.
+        return "无法判断", f"{passed} points agree, {unusable} have no computable value; not a proof"
     if passed < ((30 if relation and wide else 3) if variables else 1) or counts["ambiguous"]:
         return "无法判断", f"{passed} valid agreeing points; ambiguous={bool(counts['ambiguous'])}"
     if parts and not _turns_seen(claim, problem, trees, signs, look, mp):
