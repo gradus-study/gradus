@@ -3,7 +3,7 @@
 import ast
 import operator
 
-from .syntax import CONSTANTS
+from .syntax import BINDERS, CONSTANTS, bounds
 
 ARITHMETIC = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
@@ -12,16 +12,29 @@ ARITHMETIC = {
 
 
 def symbols(problem, trees, sp):
+    """A SymPy value for every name; a half-infinite range becomes its end plus or minus a positive symbol."""
+    used_as_binder = {n.args[1].id for tree in trees for n in ast.walk(tree)
+                      if isinstance(n, ast.Call) and n.func.id in BINDERS}
     result = {}
     for name, domain in problem["vars"].items():
         assumptions = {}
-        if domain == "real" or isinstance(domain, (list, tuple)):
+        if isinstance(domain, str):
+            if domain == "real":
+                assumptions["real"] = True
+            if domain in ("positive", "intpos"):
+                assumptions["positive"] = True
+            if domain == "intpos":
+                assumptions["integer"] = True
+        else:
+            low, high, _, _ = bounds(domain)
+            if (low is None) != (high is None) and name not in used_as_binder:
+                distance = sp.Symbol(name, positive=True)
+                result[name] = (sp.Rational(str(low)) + distance if high is None
+                                else sp.Rational(str(high)) - distance)
+                continue
             assumptions["real"] = True
-        positive = domain in ("positive", "intpos") if isinstance(domain, str) else domain[1] >= 0
-        if positive:
-            assumptions["positive"] = True
-        if domain == "intpos":
-            assumptions["integer"] = True
+            if low is not None and low >= 0:
+                assumptions["positive"] = True
         result[name] = sp.Symbol(name, **assumptions)
     for tree in trees:
         for node in ast.walk(tree):

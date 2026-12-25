@@ -1,6 +1,7 @@
 """One-shot worker. Launched by runner; imports engines only in the child."""
 
 import ast
+import itertools
 import json
 import random
 import sys
@@ -15,15 +16,49 @@ if __package__ in (None, ""):
         del sys.argv[1:3]
     __package__ = "calculation"
 
+from .divergence import Unknown, judge, settles
 from .evaluate import numeric_eval, symbolic_eval, symbols
-from .syntax import BINDERS, validate
+from .syntax import BINDERS, bounds, closed_ends, infinite_claim, validate
 from .types import Evidence
+
+#: Closed ends are checked one by one, in every combination of the variables that have them.
+MAX_END_CASES = 9
+
+
+def end_cases(variables):
+    """Every way to put variables at closed ends of their ranges, ``{}`` (none of them) first."""
+    choices = [[None, *closed_ends(domain)] for domain in variables.values()]
+    return [{name: end for name, end in zip(variables, picked, strict=True) if end is not None}
+            for picked in itertools.islice(itertools.product(*choices), MAX_END_CASES + 1)]
 
 
 def symbolic(problem, trees):
+    """The claim inside the ranges and at each closed end: it holds only if it holds in all of them."""
     import sympy as sp
 
-    env = symbols(problem, trees, sp)
+    cases = end_cases(problem["vars"])
+    if len(cases) > MAX_END_CASES:
+        return Evidence("sympy", "无法判断", "too_many_closed_ends")
+    claim = infinite_claim(problem, trees)
+    found = []
+    for ends in cases:
+        try:
+            fixed = {name: sp.Rational(str(end)) for name, end in ends.items()}
+            if claim:
+                evidence = infinite(claim, problem["vars"], fixed, sp)
+            else:
+                evidence = symbolic_case(problem, trees, {**symbols(problem, trees, sp), **fixed}, sp)
+        except Exception as exc:  # noqa: BLE001 -- another end may still refute the claim
+            evidence = Evidence("sympy", "无法判断", f"worker_error:{type(exc).__name__}")
+        if ends and evidence.verdict != "无法判断":
+            evidence = Evidence("sympy", evidence.verdict, f"{evidence.detail}; at end {ends}")
+        if evidence.verdict == "不成立":
+            return evidence
+        found.append(evidence)
+    return next((e for e in found if e.verdict == "无法判断"), found[0])
+
+
+def symbolic_case(problem, trees, env, sp):
     values = [symbolic_eval(t, env, sp) for t in trees]
     difference = values[0] - values[1] if problem["kind"] == "eq" else values[0]
     entries = list(difference) if isinstance(difference, sp.MatrixBase) else [difference]
@@ -61,6 +96,15 @@ def symbolic(problem, trees):
     return Evidence("sympy", "无法判断", "no symbolic conclusion")
 
 
+def infinite(claim, variables, fixed, sp):
+    tree, sign = claim
+    try:
+        holds, detail = judge(tree, sign, variables, fixed, sp)
+    except Unknown as exc:
+        return Evidence("sympy", "无法判断", f"no comparison test applies: {exc}")
+    return Evidence("sympy", "成立" if holds else "不成立", detail[:400])
+
+
 def sample(domain, rng, mp):
     if domain == "real":
         return mp.mpf(rng.uniform(-5, 5))
@@ -70,7 +114,14 @@ def sample(domain, rng, mp):
         return mp.mpc(rng.uniform(-5, 5), rng.uniform(-5, 5))
     if domain == "intpos":
         return rng.randint(1, 10)
-    a, b = domain[1:]
+    a, b, _, _ = bounds(domain)
+    if a is None and b is None:
+        return sample("real", rng, mp)
+    if a is None or b is None:
+        end = mp.mpf(b if a is None else a)
+        # Not very close to the end: exp(-(s-2)*t) then decays too slowly to integrate in time.
+        distance = mp.exp(rng.uniform(-1, 3)) * max(1, abs(end))
+        return end - distance if a is None else end + distance
     return mp.mpf(a) + (mp.mpf(b) - a) * mp.mpf(rng.uniform(.0001, .9999))
 
 
@@ -89,9 +140,29 @@ def _settled(low, high, mp):
     return "real" if abs(high - low) <= mp.mpf("1e-3") * abs(high) else None
 
 
+def numeric_infinite(claim, variables):
+    """Look for a value that settles. Growth that goes on proves nothing, however long it is watched."""
+    import mpmath as mp
+
+    rng = random.Random(12345)
+    for _ in range(3 if variables else 1):
+        env = {name: sample(domain, rng, mp) for name, domain in variables.items()}
+        try:
+            settled = settles(claim[0], env, mp)
+        except Exception:  # noqa: BLE001, S112 -- singular/unsupported sample is discarded
+            continue
+        if settled:
+            point = {k: mp.nstr(v, 9) for k, v in env.items()}
+            return Evidence("numeric", "不成立", f"counterexample point={point}; the value settles", "sampling")
+    return Evidence("numeric", "无法判断", "sampling_cannot_prove_divergence", "sampling")
+
+
 def numeric(problem, trees):
     import mpmath as mp
 
+    claim = infinite_claim(problem, trees)
+    if claim:
+        return numeric_infinite(claim, problem["vars"])
     rng = random.Random(12345)
     variables = problem["vars"]
     relation = problem["kind"] == "rel"
@@ -207,6 +278,20 @@ def numeric(problem, trees):
             ambiguous = True
         return observed
 
+    cases = end_cases(variables)
+    ambiguous = len(cases) > MAX_END_CASES
+    for ends in cases[1:]:
+        # Exact to more digits than any comparison below uses, or 0.1 would lie outside its own range.
+        with mp.workdps(1200):
+            fixed = {name: mp.mpf(str(end)) for name, end in ends.items()}
+        env = {name: fixed[name] if name in fixed else sample(domain, rng, mp)
+               for name, domain in variables.items()}
+        agreed = passed
+        outcome = check(env)
+        if isinstance(outcome, Evidence):
+            return outcome
+        # An end inside the range where nothing can be computed leaves the claim open there.
+        ambiguous |= passed == agreed
     for _ in range(target):
         env = {name: sample(domain, rng, mp) for name, domain in variables.items()}
         outcome = check(env)
@@ -229,8 +314,10 @@ def numeric(problem, trees):
                         value += rng.gauss(0, step) * (abs(value) + .1)
                         if domain == "positive":
                             value = max(mp.mpf("1e-10"), value)
-                        elif isinstance(domain, (list, tuple)) and not domain[1] < value < domain[2]:
-                            value = sample(domain, rng, mp)
+                        elif isinstance(domain, (list, tuple)):
+                            low, high, _, _ = bounds(domain)
+                            if (low is not None and value <= low) or (high is not None and value >= high):
+                                value = sample(domain, rng, mp)
                     candidate[name] = value
                 outcome = check(candidate)
                 if isinstance(outcome, Evidence):

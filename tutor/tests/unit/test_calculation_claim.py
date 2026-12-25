@@ -95,7 +95,7 @@ def test_spellings_with_one_reading_are_normalised(written, plain):
     ({"lhs": "2x", "op": "=", "rhs": "x", "vars": {"x": "real"}}, "syntax"),
     ({"lhs": "2π", "op": "=", "rhs": "6", "vars": {}}, "syntax"),
     ({"lhs": "x) + (1", "op": ">", "rhs": "0", "vars": {"x": "real"}}, "syntax"),
-    ({"lhs": "x", "op": "=", "rhs": "x", "vars": {"x": ["interval", -1, "oo"]}}, "domain"),
+    ({"lhs": "x", "op": "=", "rhs": "x", "vars": {"x": ["interval", "oo", -1]}}, "domain"),
     ({"lhs": "x*y", "op": "=", "rhs": "x"}, "undeclared_variable"),
     ([], "problem_type"),
 ])
@@ -115,6 +115,25 @@ def test_quotation_marks_around_a_whole_value_are_dropped():
     assert problem == {"kind": "rel", "expr": "x - y - 1", "op": "<",
                        "vars": {"x": "real", "y": ["interval", 0, 1]}}
     assert code_of({"lhs": "x", "op": "=", "rhs": "x", "vars": {"x": "[interval, 0, 1]"}}) == "domain"
+
+
+@pytest.mark.parametrize(("written", "read"), [
+    (["interval", 2, "oo"], ["interval", 2, "oo"]),
+    (["interval", "-∞", 2, "(]"], ["interval", "-oo", 2, "(]"]),
+    ('["interval", 2, "+oo", "[)"]', ["interval", 2, "oo", "[)"]),
+])
+def test_half_infinite_ranges_are_read(written, read):
+    problem, _ = problem_from_claim({"lhs": "s", "op": "=", "rhs": "s", "vars": {"s": written}})
+    assert problem["vars"] == {"s": read}
+
+
+@pytest.mark.parametrize(("claim", "verdict"), [
+    ({"lhs": "integrate(exp(2*t), t, 0, ∞)", "op": "=", "rhs": "∞", "vars": {}}, "holds"),
+    ({"lhs": "integrate(exp(-2*t), t, 0, oo) = oo", "vars": {}}, "fails"),
+    ({"lhs": "limit(-x, x, oo)", "op": "=", "rhs": "−∞", "vars": {}}, "holds"),
+])
+def test_an_infinite_right_side_is_a_claim_like_any_other(claim, verdict):
+    assert asyncio.run(dp.CalculationChecker().invoke(json.dumps(claim)))["verdict"] == verdict
 
 
 @pytest.mark.parametrize("name", ["zeta", "gamma", "lambda", "x_1", "σ", "re"])

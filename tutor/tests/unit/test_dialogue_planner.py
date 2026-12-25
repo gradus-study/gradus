@@ -363,6 +363,8 @@ def test_calculation_tool_definition_has_protocol_shape_and_one_claim_form(proto
     assert domain["type"] == ["string", "array"]
     assert domain["items"] == {"type": ["string", "number"]}
     assert "numeric a<b" in domain["description"]
+    assert (domain["minItems"], domain["maxItems"]) == (3, 4)
+    assert all(ending in domain["description"] for ending in ('"-oo"', '"oo"', '"(]"', '"[)"', '"[]"'))
 
 
 def test_calculation_tool_description_functions_match_syntax_whitelist():

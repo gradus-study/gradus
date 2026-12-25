@@ -3,7 +3,7 @@
 import ast
 from fractions import Fraction
 
-from .syntax import OPS
+from .syntax import OPS, bounds
 from .types import Evidence
 
 SUM_PACKAGE = "simplify_sum"
@@ -91,7 +91,9 @@ def script(problem, trees):
         elif domain == "intpos":
             lines.append(f"declare({var},integer)$ assume({var}>0)$")
         elif isinstance(domain, (list, tuple)):
-            lines.append(f"assume({var}>{number(domain[1])},{var}<{number(domain[2])})$")
+            low, high, _, _ = bounds(domain)
+            lines.append(f"declare({var},real)$" if low is None and high is None else "assume(" + ",".join(
+                f"{var}{side}{number(end)}" for side, end in ((">", low), ("<", high)) if end is not None) + ")$")
         else:
             raise ValueError("complex_maxima_disabled")
     if problem["kind"] != "eq":
