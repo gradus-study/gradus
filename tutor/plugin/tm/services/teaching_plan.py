@@ -19,7 +19,9 @@ ACADEMIC_AFFAIRS = "academic_affairs"
 HANDOFFS = (NONE_MARK, ACADEMIC_AFFAIRS)
 #: The lists an item can be in; ``question`` holds one item or none.
 LISTS = ("student", "points", "question")
-MAX_CLAIMS_PER_ITEM = 4
+MAX_CLAIMS_PER_ITEM = 8
+#: Claims kept of one item in ``tm.turn_points.v1``, as its contract has it; no later turn reads them.
+_MAX_STORED_CLAIMS = 4
 OPERATORS = ("=", ">", ">=", "<", "<=")
 _MAX_SIDE_CHARS = 4096
 _MAX_VARIABLES = 12
@@ -58,8 +60,8 @@ def _outline_item(gist: str) -> Dict[str, Any]:
 #: The cells that fill an item of the outline.
 _FILLING: Dict[str, Any] = {
     "say": _text_schema(
-        "This part of the reply's content in note form: only what is to be explained to the student, not how you "
-        "checked it or how the reply is to be written. The writer reads nothing else of the point, not its gist "
+        "This part of the reply's content in note form, with its layout where that is part of the teaching (a table "
+        "to compare); your checking and your notes to yourself do not belong in it. The writer reads nothing else of the point, not its gist "
         "either. [N] where the student sees source N cited; (new: its meaning in a few words) after a term or "
         "symbol new to the student; [fig-1] to show that figure from <figures>, with what to find in it. Of the "
         "question: what it must find out, not its wording."),
@@ -69,7 +71,9 @@ _FILLING: Dict[str, Any] = {
     "run": {"type": "array", "maxItems": MAX_CLAIMS_PER_ITEM, "items": _claim_schema(),
             "description": "One claim for every result in the point that you worked out yourself (a simplification, "
                            "an expansion, an integral, a number), each lhs op rhs written as for "
-                           "check_calculation; the program checks them. [] only when the point has no such result."},
+                           "check_calculation; the program checks them. "
+                           f"At most {MAX_CLAIMS_PER_ITEM}, those the rest depends on first. "
+                           "[] only when the point has no such result."},
 }
 
 
@@ -233,7 +237,7 @@ class TurnPlan:
             # Without claims that are unreadable, over the limit or not valid JSON.
             run = [dict(claim) for claim in item.run if _well_formed(claim) and _is_json(claim)]
             return {"id": item.id, "say": item.say or item.gist, "basis": " ".join(basis),
-                    "check": {"run": run[:MAX_CLAIMS_PER_ITEM], "judge": ""}}
+                    "check": {"run": run[:_MAX_STORED_CLAIMS], "judge": ""}}
 
         return {"student": [stored(item) for item in self.student],
                 "points": [stored(item) for item in self.points],

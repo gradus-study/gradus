@@ -232,3 +232,10 @@ def test_the_schemas_say_what_the_reader_accepts():
     assert point["required"] == list(point["properties"]) == ["id", "gist", "from"]
     cells = FILL_SCHEMA["properties"]["items"]["items"]["properties"]
     assert set(cells) == {"id", "say", "basis", "run", "gist", "from", "action", "list", "after"}
+
+
+def test_more_claims_are_run_than_are_kept_for_later_turns():
+    claims = [{"lhs": str(n), "op": "=", "rhs": str(n), "vars": {}} for n in range(8)]
+    plan = read_plan({"points": [{"id": "1", "say": "a", "run": claims}]})
+    assert list(plan.points[0].run) == claims
+    assert plan.stored_points()["points"][0]["check"]["run"] == claims[:4]

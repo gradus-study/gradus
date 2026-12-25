@@ -122,3 +122,30 @@ def test_a_single_backslash_before_a_command_is_latex(latex):
     assert parse_json_object('{"say": "one.\\nBut %s"}' % ("$" + latex.strip("$") + "$")) == {
         "say": "one.\nBut $" + latex.strip("$") + "$"}
     assert parse_json_object(json.dumps({"say": latex})) == {"say": latex}
+
+
+@pytest.mark.parametrize("text", [
+    "$$\ne^{x}$$", "$$\nu(t)=1$$", "\\[\ni\\hbar\\]", "$$\n  \ne^{x} = 1$$", "It costs $5.\ni = 1", "$5\ne.g. $6",
+    "$\\sigma$ costs $5\nu[n]", "$$a = \\sigma\ne^{x}$$", "$\\alpha$\nu = 1", "\\text{a}\n\nu(t)",
+    "$x$ and $\nu$ \\beta"])
+def test_valid_json_with_formulas_keeps_its_line_breaks(text):
+    assert parse_json_object(json.dumps({"say": text})) == {"say": text}
+
+
+def test_all_arguments_together_show_how_backslashes_are_written():
+    # The other field doubles its backslash, so this one does too.
+    raw = r'{"a": "$x \\neq 0$", "b": "$x \ni 1$"}'
+    assert parse_json_object(raw) == {"a": r"$x \neq 0$", "b": "$x \ni 1$"}
+    raw = r'{"a": "$x \neq 0$", "b": "$x \ni 1$", "c": "$\\sigma$"}'
+    assert parse_json_object(raw) == {"a": r"$x \neq 0$", "b": r"$x \ni 1$", "c": r"$\sigma$"}
+
+
+@pytest.mark.parametrize("latex", [r"\textup{d}x", r"\textnormal{a}", r"\textquoteleft", r"\rlap{x}", r"\rarr", r"\rbrace",
+                                   r"$$x \ne 0$$", r"\[x \ni 1\]", r"$2\nu$", r"$a \neq b$ and $c \ne d$"])
+def test_more_commands_with_a_single_backslash(latex):
+    assert parse_json_object('{"say": "%s"}' % latex) == {"say": latex}
+
+
+@pytest.mark.parametrize("raw", ['{"arguments":[{}]', '{"arguments": [{"id": "1"}]', '{"arguments": [[]]'])
+def test_a_list_under_arguments_is_no_call(raw):
+    assert read_arguments(raw, FILL_SCHEMA).value is None

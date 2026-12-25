@@ -28,8 +28,8 @@
     "version": 6
   },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "279fbcb5a341d949191fc1a4e56806d9296ce1419548a2374725d8c6913b7dad",
-    "version": 9
+    "sha256": "a546cbb77deeb38cecc2c25ea2c88d342dee957d5c1825c94defdde2713cf650",
+    "version": 10
   },
   "dialogue/planner/runtime/turn_user": {
     "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",

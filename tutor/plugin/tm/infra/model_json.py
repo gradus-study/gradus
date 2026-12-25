@@ -16,24 +16,26 @@ _FENCE = re.compile(r"^```[A-Za-z0-9_-]*\s*\n?(.*?)\n?```\s*$", re.S)
 _TOKEN = re.compile(r'\\\\(?P<bracket>[()\[\]])|\\\\\$|\\(?:[\\"/]|u[0-9A-Fa-f]{4})|\\(?P<letter>[bfnrt])|(?P<lone>\\)'
                     r'(?:\$|(?P<single>[()\[\]]))?|(?P<quote>")|(?P<math>\$\$?)')
 _WORD = re.compile(r"[A-Za-z]*")
-#: LaTeX commands whose first letter also makes a JSON escape. ``\b`` and ``\f`` need no list: nobody writes a
-#: backspace or a form feed before a letter.
+#: Nothing but white space, written out or as an escape.
+_BLANK = re.compile(r"(?:\s|\\[nrt])*")
+#: The next math mark of the same string.
+_NEXT_MATH = re.compile(r'(?:[^"$\\]|\\.)*(\$\$?)', re.S)
+#: LaTeX commands whose first letter also makes a JSON escape. ``\b``, ``\f`` and ``\r`` need no list: nobody
+#: writes a backspace, a form feed or a lone carriage return before a letter. Nor do the names with ``\text``.
 _COMMANDS = {
     "n": frozenset("""nabla natural ncong ne nearrow neg neq newcommand newline nexists ngeq ngeqslant ngtr ni nleftarrow
         nleftrightarrow nleq nleqslant nless nmid nobreak nolimits nonumber normalsize not notag notin nparallel nprec
         npreceq nrightarrow nshortmid nshortparallel nsim nsubseteq nsucc nsucceq nsupseteq ntriangleleft
         ntrianglelefteq ntriangleright ntrianglerighteq nu nvdash nwarrow nLeftarrow nLeftrightarrow nRightarrow
         nVDash nVdash nvDash""".split()),
-    "r": frozenset("""raisebox rangle rbrace rbrack rceil ref relax restriction rfloor rgroup rho right rightarrow
-        rightarrowtail rightharpoondown rightharpoonup rightleftarrows rightleftharpoons rightrightarrows
-        rightsquigarrow risingdotseq rm rtimes rule rvert rVert""".split()),
-    "t": frozenset("""tag tan tanh tau tbinom text textbf textcolor textit textnormal textrm textsf textstyle textsuperscript
-        textsubscript texttt tfrac therefore theta thickapprox thicksim thinspace tilde times to top triangle
+    "t": frozenset("""tag tan tanh tau tbinom tfrac therefore theta thickapprox thicksim thinspace tilde times to top triangle
         triangledown triangleleft trianglelefteq triangleq triangleright trianglerighteq twoheadleftarrow
         twoheadrightarrow""".split()),
 }
-#: Those that also read as a line break and then a word or a letter, as in ``\ni = 1`` or ``\ne.g.``. They are
-#: taken for commands only within math or where a string begins, which is no place for a line break.
+#: Those that also read as a line break and then a word or a letter, as in ``\ni = 1`` or ``\ne.g.``. When all
+#: other commands of the arguments have their backslash doubled, these are line breaks. Otherwise they are taken
+#: for commands within math, but not where a displayed formula begins, and where a string begins, which is no
+#: place for a line break.
 _ALSO_WORDS = frozenset(("ne", "neg", "nexists", "ni", "nless", "nmid", "nparallel", "nsim", "nu"))
 #: Characters shown on each side of the place where arguments cannot be read.
 _SHOWN = 60
@@ -86,7 +88,7 @@ def _read(raw: str, schema: Optional[Mapping[str, Any]]) -> Arguments:
     if schema is not None and left_open and not in_string and body[-1] in "}]":
         closing = "".join(_CLOSING[mark] for mark in reversed(left_open))
         value = parse_json_object(body + closing)
-        if value is not None:
+        if value is not None and isinstance(value.get("arguments", {}), dict):
             whole = value["arguments"] if set(value) == {"arguments"} else value
             name = next(_misplaced(whole, schema, _names(schema)), None)
             if name is not None:
@@ -211,31 +213,63 @@ def parse_json_object(text: str) -> Optional[Dict[str, Any]]:
 
 def _with_latex(body: str) -> Tuple[str, List[int]]:
     """``body`` with the single backslashes of LaTeX doubled, and where in it they stand; all else is kept."""
+    tokens = list(_TOKEN.finditer(body))
+    careful = _doubles_backslashes(body, tokens)
     parts: List[str] = []
     doubled: List[int] = []
-    done, begins, in_math = 0, -1, False
-    for token in _TOKEN.finditer(body):
+    # ``math`` is the mark that opened the formula we are in; ``shown_begins`` is where it begins, if displayed.
+    done, string_begins, shown_begins, math = 0, -1, -1, ""
+    for token in tokens:
+        bracket = token["bracket"] or token["single"]
         if token["quote"]:
-            begins, in_math = token.end(), False
+            string_begins, math = token.end(), ""
         elif token["math"]:
-            in_math = not in_math
-        elif token["bracket"]:
-            in_math = token["bracket"] in "(["
+            if math:
+                math = ""
+            elif _opens_math(body, token):
+                math = token["math"]
+                shown_begins = token.end() if math == "$$" else -1
+        elif bracket:
+            math = bracket if bracket in "([" else ""
+            shown_begins = token.end() if bracket == "[" else -1
         if token["lone"] or token["letter"] and _is_command(
-                token["letter"], _WORD.match(body, token.end()).group(), in_math or token.start() == begins):
+                token["letter"], _WORD.match(body, token.end()).group(), not careful and (
+                    token.start() == string_begins
+                    or bool(math) and (shown_begins < 0 or not _BLANK.fullmatch(body, shown_begins, token.start())))):
             parts += body[done:token.start()], "\\"
             doubled.append(token.start())
             done = token.start()
-            if token["single"]:
-                in_math = token["single"] in "(["
     return "".join([*parts, body[done:]]), doubled
 
 
+def _doubles_backslashes(body: str, tokens: List["re.Match[str]"]) -> bool:
+    """Whether some command in ``body`` has its backslash doubled and none that is surely one has it single."""
+    some = False
+    for token in tokens:
+        if token["lone"] or token["letter"] and _is_command(
+                token["letter"], _WORD.match(body, token.end()).group(), False):
+            return False
+        some = some or token.group() == "\\\\" and bool(_WORD.match(body, token.end()).group())
+    return some
+
+
+def _opens_math(body: str, mark: "re.Match[str]") -> bool:
+    """Whether a ``$`` begins a formula, by the rule of Markdown: a price does not."""
+    end = _NEXT_MATH.match(body, mark.end())
+    if end is None or end[1] != mark["math"]:
+        return False
+    return mark["math"] == "$$" or not (body[mark.end()].isspace() or body[end.start(1) - 1].isspace()
+                                        or body[end.end():end.end() + 1].isdigit())
+
+
 def _is_command(letter: str, rest: str, sure: bool) -> bool:
-    """Whether a backslash, ``letter`` and ``rest`` are LaTeX and not an escape before the word ``rest``."""
-    if letter not in _COMMANDS:
-        return bool(rest)
+    """Whether a backslash, ``letter`` and ``rest`` are LaTeX and not an escape before the word ``rest``.
+
+    ``sure`` settles it for a name that also reads as a line break and a word.
+    """
     name = letter + rest
+    if letter not in _COMMANDS or name.startswith("text"):
+        return bool(rest)
     return name in _COMMANDS[letter] and (sure or name not in _ALSO_WORDS)
 
 

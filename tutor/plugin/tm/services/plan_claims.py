@@ -19,8 +19,8 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple
 from .calculation import InvalidProblem, problem_from_claim, verify
 from .calculation.types import Result
 
-#: Claims of one plan that are run; the rest are listed as not run.
-MAX_CLAIMS_PER_PLAN = 12
+#: Claims of one plan that are run; the rest are listed as not run. One takes 0.2 to 0.4 s of the time below.
+MAX_CLAIMS_PER_PLAN = 20
 #: Seconds for all claims of one draft together.
 CLAIM_SECONDS = 8.0
 #: Calculations running at once in this process, for all turns, claims and ``check_calculation``
