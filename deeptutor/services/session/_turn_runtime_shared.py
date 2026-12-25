@@ -1140,6 +1140,7 @@ class _TurnExecution:
     turn_admitted: bool = False
     terminal_persisted: bool = False
     lease_released: bool = False
+    tail_opened: bool = False
     lease_lost: bool = False
     shutdown_requested: bool = False
 

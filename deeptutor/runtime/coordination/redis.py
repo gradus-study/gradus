@@ -189,6 +189,7 @@ def _decode(value: Any) -> str:
 
 class RedisCoordinator:
     mode = "redis"
+    tail_ttl_seconds = 30.0
 
     def __init__(
         self,
@@ -396,6 +397,26 @@ class RedisCoordinator:
             fencing_token=int(decoded.get("fencing_token", 0)),
             expires_at=time.time() + int(ttl) / 1000,
         )
+
+    async def open_tail(self, turn_id: str) -> None:
+        try:
+            await self.client.set(
+                self._key("tail", turn_id), 1, px=round(self.tail_ttl_seconds * 1000)
+            )
+        except Exception as exc:
+            raise CoordinationUnavailableError("Redis turn tail update failed") from exc
+
+    async def close_tail(self, turn_id: str) -> None:
+        try:
+            await self.client.delete(self._key("tail", turn_id))
+        except Exception as exc:
+            raise CoordinationUnavailableError("Redis turn tail update failed") from exc
+
+    async def is_tail_open(self, turn_id: str) -> bool:
+        try:
+            return bool(await self.client.exists(self._key("tail", turn_id)))
+        except Exception as exc:
+            raise CoordinationUnavailableError("Redis turn tail lookup failed") from exc
 
     async def list_expired_turn_ids(self) -> list[str]:
         try:

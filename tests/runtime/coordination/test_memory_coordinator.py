@@ -212,3 +212,23 @@ async def test_acknowledged_turn_releases_payloads_but_live_owner_keeps_them() -
     assert await coordinator.read_commands("turn-a") == []
     assert "cancel-a" not in coordinator._command_ids
     assert await coordinator.list_expired_turn_ids() == []
+
+
+@pytest.mark.asyncio
+async def test_a_tail_outlives_the_lease_until_it_is_closed_or_forgotten() -> None:
+    coordinator = MemoryCoordinator()
+    lease = await coordinator.acquire_turn("turn-a", "session-1", "worker-a")
+    assert lease is not None
+    assert await coordinator.is_tail_open("turn-a") is False
+
+    await coordinator.open_tail("turn-a")
+    await coordinator.release_turn(lease)
+    assert await coordinator.is_tail_open("turn-a") is True
+    assert await coordinator.acquire_turn("turn-b", "session-1", "worker-a") is not None
+    await coordinator.close_tail("turn-a")
+    assert await coordinator.is_tail_open("turn-a") is False
+
+    coordinator.tail_ttl_seconds = 0.02
+    await coordinator.open_tail("turn-a")
+    await asyncio.sleep(0.04)
+    assert await coordinator.is_tail_open("turn-a") is False
