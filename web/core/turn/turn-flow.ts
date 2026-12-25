@@ -51,6 +51,9 @@ export interface TurnFlowOptions extends TurnReport {
   /** After this long without news a turn is asked about again. */
   answerTimeoutMs(): number;
   problemText?: ConversationReducerOptions["problemText"];
+  /** The server has said that a turn of this conversation is over. Called while the state still
+   *  changes. */
+  onTurnOver?(key: string): void;
 }
 
 export interface TurnFlowState {
@@ -128,8 +131,14 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     conversations,
     connect: options.connect,
     onProblem: report.onProblem,
-    receive: (key, event) => events.receive(key, event),
-    settleSavedRows: (key, event) => events.settleSavedRows(key, event),
+    receive(key, event) {
+      events.receive(key, event);
+      if (event.type === "done") options.onTurnOver?.(key);
+    },
+    settleSavedRows(key, event) {
+      events.settleSavedRows(key, event);
+      options.onTurnOver?.(key);
+    },
     generation: getGeneration,
     mayOpen: isRunning,
   });

@@ -2,7 +2,7 @@
 // A whole turn without any interface: the real connection and conversation parts over a stand-in
 // socket and server.
 import assert from "node:assert/strict";
-import { afterEach, beforeEach, mock, test } from "node:test";
+import { mock, test } from "node:test";
 
 import { AttachmentsRefusedError } from "../../core/turn/attachments";
 import { buildVisiblePath } from "../../core/turn/message-branches";
@@ -20,48 +20,9 @@ import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow"
 import type { ConversationServer } from "../../core/turn/conversation-server";
 import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
+import { last, pass, saved, Socket, standInBrowser, type Json } from "./stand-ins";
 
-type Json = Record<string, unknown>;
-
-class Socket extends EventTarget {
-  static all: Socket[] = [];
-  static reachable = true;
-  readyState = 0;
-  commands: Json[] = [];
-  constructor() {
-    super();
-    Socket.all.push(this);
-    queueMicrotask(() => {
-      if (!Socket.reachable) return this.drop();
-      this.readyState = 1;
-      this.dispatchEvent(new Event("open"));
-    });
-  }
-  send(raw: string) {
-    this.commands.push(JSON.parse(raw));
-  }
-  close() {
-    this.readyState = 3;
-  }
-  drop() {
-    this.readyState = 3;
-    this.dispatchEvent(new Event("close"));
-  }
-  receive(seq: number, type: string, metadata: Json = {}, content = "", over: Json = {}) {
-    const data = JSON.stringify({
-      protocol_version: "8.0", type, source: "chat", stage: "", content, metadata,
-      session_id: "s1", turn_id: "t1", seq, timestamp: seq, ...over,
-    });
-    this.dispatchEvent(new MessageEvent("message", { data }));
-  }
-}
-
-const saved = (
-  id: number, role: "user" | "assistant", content: string, parent: number | null,
-): SessionMessage => ({
-  id, session_id: "s1", role, content, events: [], attachments: [], created_at: id,
-  parent_message_id: parent,
-});
+standInBrowser();
 
 /** A page with nothing drawn, in an open conversation whose earlier messages the server has. */
 async function page(
@@ -107,51 +68,15 @@ async function page(
   };
 }
 
-/** Let time go by, and everything that was waiting for it. */
-async function pass(ms: number) {
-  for (let left = ms; left >= 0; left -= 100) {
-    mock.timers.tick(Math.min(left, 100));
-    for (let turns = 0; turns < 10; turns += 1) await Promise.resolve();
-  }
-}
 /** Another account takes over the page. */
 function anotherAccount({ flow }: Awaited<ReturnType<typeof page>>) {
   const stopFollowing = flow.followAccount();
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "other" });
   stopFollowing();
 }
-const last = () => Socket.all.at(-1)!;
 /** What the turns that were started asked. */
 const asked = () => Socket.all.flatMap(({ commands }) => commands)
   .flatMap(({ type, content }) => type === "start_turn" ? [content] : []);
-
-// The browser's storage, where a message is kept until it has arrived.
-const memory = () => {
-  const items = new Map<string, string>();
-  return {
-    get length() { return items.size; },
-    key: (index: number) => [...items.keys()][index] ?? null,
-    getItem: (key: string) => items.get(key) ?? null,
-    setItem: (key: string, value: string) => void items.set(key, value),
-    removeItem: (key: string) => void items.delete(key),
-  };
-};
-
-const realSocket = globalThis.WebSocket;
-beforeEach(() => {
-  globalThis.window = Object.assign(new EventTarget(), {
-    localStorage: memory(), sessionStorage: memory(), location: new URL("http://localhost/"),
-  }) as unknown as typeof globalThis.window;
-  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_000_000 });
-  updateRecoveryPrincipal({ enabled: false, authenticated: true });
-  Socket.all = [];
-  Socket.reachable = true;
-  globalThis.WebSocket = Socket as unknown as typeof WebSocket;
-});
-afterEach(() => {
-  mock.timers.reset();
-  globalThis.WebSocket = realSocket;
-});
 
 test("runs a turn from the question to its end, through a lost connection", async () => {
   const at = await page([saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)]);
@@ -1791,4 +1716,37 @@ test("back from the settings, and for the next account, the first question has t
   assert.deepEqual(started().map(({ tools }) => tools),
     [["brainstorm"], ["paper_search", "web_search"]]);
   leave();
+});
+
+test("looking up a failed question does not bring its conversation back on screen", async () => {
+  const at = await page([]);
+  await at.ask("Why?");
+  Socket.reachable = false;
+  last().drop();
+  await pass(60_000);
+  Socket.reachable = true;
+  assert.equal(at.open.status, "failed");
+  const session = { ...at.session, messages: [
+    { ...saved(1, "user", "Why?", null),
+      metadata: { client_submission_id: at.open.messages[0].failedSubmissionId } },
+    saved(2, "assistant", "So.", 1),
+  ] };
+  let answer = (_: SessionDetail) => {};
+  let reads = 0;
+  at.reads.answer = () => {
+    reads += 1;
+    return reads === 1 ? Promise.resolve(session)
+      : new Promise((resolve) => void (answer = resolve));
+  };
+  const retry = at.flow.retryFailed();
+  await pass(0);
+  assert.equal(reads, 2);
+  const other = at.flow.startConversation();
+  answer(session);
+  await retry;
+  await pass(0);
+  assert.equal(at.flow.conversations.get().selectedKey, other);
+  // What was read is there when the student goes back.
+  assert.deepEqual(at.open.messages.map(({ content }) => content), ["Why?", "So."]);
+  at.stop();
 });

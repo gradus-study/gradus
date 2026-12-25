@@ -268,7 +268,10 @@ export function createTurnActions(options: TurnActionsOptions): TurnActions {
     const question = lastQuestionToRepeat(session);
     if (!question) return;
     const decision = decideFailedTurnReplay(session.messages, question, remote);
-    if (decision.kind === "refresh") return void reader.read(sessionId);
+    if (decision.kind === "refresh") {
+      // In the background: the student may go to another conversation meanwhile.
+      return void reader.read(sessionId, { revalidate: true });
+    }
     if (decision.kind === "resend") return sendFailedAgain(key);
     if (decision.kind === "reconcile_regenerate") {
       dispatch({

@@ -1,0 +1,300 @@
+// MIT-licensed project file (not derived from DeepTutor sources).
+// The one entry that an interface needs, over a stand-in socket and server.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
+import { createStore } from "../../core/store";
+import type { LiveProposals } from "../../core/turn/messages";
+import type { SessionDetail, SessionMessage } from "../../core/turn/session-message";
+import { commands, detail, page, phase, talk, texts } from "./chat-page";
+import { last, pass, standInBrowser } from "./stand-ins";
+
+standInBrowser();
+
+test("opens a conversation, and says while it is being read", async () => {
+  const { chat, leave } = page();
+  const at = chat.open("s1");
+  const seen: string[] = [];
+  at.status.subscribe(() => seen.push(phase(at)));
+  assert.deepEqual([phase(at), at.status.get().id, texts(at)], ["loading", "s1", []]);
+  await pass(0);
+  assert.deepEqual([phase(at), at.status.get().id, at.status.get().title, texts(at)],
+    ["idle", "s1", "Title of s1", ["Why?", "So."]]);
+  assert.deepEqual(seen, ["idle"]);
+  assert.equal(chat.open("s1"), at);
+  leave();
+});
+
+test("one that cannot be read, or not in time, can be opened again", async () => {
+  let answer = () => Promise.reject<SessionDetail>(new Error("down"));
+  const { chat, leave, rows } = page({ server: { getSession: () => answer() } });
+  const at = chat.open("s1");
+  await pass(0);
+  assert.equal(phase(at), "unavailable");
+  answer = () => new Promise(() => {});
+  assert.equal(chat.open("s1"), at);
+  assert.equal(phase(at), "loading");
+  await pass(29_000);
+  assert.equal(phase(at), "loading");
+  await pass(2_000);
+  assert.equal(phase(at), "unavailable");
+  answer = async () => rows.s1;
+  chat.open("s1");
+  await pass(0);
+  assert.deepEqual(texts(at), ["Why?", "So."]);
+  leave();
+});
+
+test("shows what it still has of a conversation, also when it cannot be read again", async () => {
+  let isDown = false;
+  const { chat, leave, rows } = page({
+    server: { getSession: async (id) => {
+      if (isDown) throw new Error("down");
+      return rows[id];
+    } },
+  });
+  chat.open("s1");
+  await pass(0);
+  chat.start();
+  isDown = true;
+  const at = chat.open("s1");
+  assert.deepEqual([phase(at), texts(at)], ["idle", ["Why?", "So."]]);
+  await pass(0);
+  assert.equal(phase(at), "idle");
+  leave();
+});
+
+test("a conversation left while it was being read does not come back", async () => {
+  let answer = (_: SessionDetail) => {};
+  const { chat, leave, rows } = page({
+    server: { getSession: (id) => id === "s2" ? Promise.resolve(rows.s2)
+      : new Promise((resolve) => void (answer = resolve)) },
+  });
+  const left = chat.open("s1");
+  const at = chat.open("s2");
+  await pass(0);
+  answer(rows.s1);
+  await pass(0);
+  assert.deepEqual([phase(left), phase(at), at.status.get().id], ["loading", "idle", "s2"]);
+  assert.equal((await at.ask({ text: "Here" })).text, true);
+  leave();
+});
+
+test("a new conversation keeps its key and its object when the server gives it an id", async () => {
+  const { chat, leave } = page();
+  const at = chat.start({ books: ["Signals"] });
+  const { key } = at;
+  assert.deepEqual([phase(at), at.status.get().id, at.status.get().learning], ["idle", null, null]);
+  assert.deepEqual(at.settings.get(),
+    { books: ["Signals"], persona: "", model: null, webSearch: true });
+  await at.ask({ text: "Why?" });
+  await pass(200);
+  last().receive(1, "session", { session_id: "s9", turn_id: "t1" }, "", { session_id: "s9" });
+  last().receive(2, "content", {}, "So.", { session_id: "s9" });
+  assert.deepEqual([at.key, at.status.get().id, phase(at)], [key, "s9", "answering"]);
+  assert.deepEqual(texts(at), ["Why?", "So."]);
+  assert.equal(chat.open("s9"), at);
+  leave();
+});
+
+test("a new conversation in learning mode begins as it is told", () => {
+  const { chat, leave } = page();
+  assert.deepEqual(chat.start({ mode: "learning" }).status.get().learning,
+    { mode: "study", pathId: null });
+  assert.deepEqual(
+    chat.start({ mode: "learning", begin: "outline", pathId: "p" }).status.get().learning,
+    { mode: "outline", pathId: "p" });
+  assert.equal(chat.start({ webSearch: false }).settings.get().webSearch, false);
+  leave();
+});
+
+test("an old conversation stays as it was last, and its answer goes on arriving", async () => {
+  const { chat, leave } = page();
+  const old = chat.open("s1");
+  await pass(0);
+  await old.ask({ text: "And then?" });
+  await pass(200);
+  const socket = last();
+  socket.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  assert.deepEqual([...chat.answering.get()], ["s1"]);
+  const running = chat.answering.get();
+  chat.open("s2");
+  await pass(0);
+  const [messages, status] = [old.messages.get(), old.status.get()];
+  socket.receive(2, "content", {}, "Then this.");
+  assert.equal(chat.answering.get(), running);
+  assert.deepEqual([old.messages.get(), old.status.get()], [messages, status]);
+  socket.receive(3, "done",
+    { status: "completed", user_message_id: 3, assistant_message_id: 4, parent_message_id: 2 });
+  assert.deepEqual([...chat.answering.get()], []);
+  assert.equal(texts(chat.open("s1")).at(-1), "Then this.");
+  leave();
+});
+
+test("tells of the phases of a turn, and counts the ones that ended", async () => {
+  const { chat, leave } = page();
+  const at = chat.open("s1");
+  await pass(0);
+  const seen: string[] = [];
+  at.status.subscribe(() => seen.at(-1) !== phase(at) && seen.push(phase(at)));
+  await at.ask({ text: "And then?" });
+  await pass(200);
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  last().receive(2, "tool_result", {
+    tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "Which?" }] } },
+  });
+  assert.equal(phase(at), "waitingForStudent");
+  last().receive(3, "progress", { ask_user_resolved: true, ask_user_tool_call_id: "c" });
+  assert.deepEqual([phase(at), at.status.get().endedTurns, at.status.get().canAnswerAgain],
+    ["answering", 0, false]);
+  last().receive(4, "content", {}, "This.");
+  last().receive(5, "done",
+    { status: "completed", user_message_id: 3, assistant_message_id: 4, parent_message_id: 2 });
+  await pass(0);
+  assert.deepEqual([phase(at), at.status.get().endedTurns, at.status.get().canAnswerAgain],
+    ["idle", 1, true]);
+  assert.deepEqual(seen,
+    ["sending", "answering", "waitingForStudent", "answering", "idle"]);
+  leave();
+});
+
+test("what has not changed stays the same object, and nobody is told", async () => {
+  const { chat, leave } = page();
+  const at = chat.open("s1");
+  await pass(0);
+  const [first] = at.messages.get();
+  const told = { status: 0, settings: 0 };
+  await at.ask({ text: "And then?" });
+  await pass(200);
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  last().receive(2, "content", {}, "Then");
+  at.status.subscribe(() => void (told.status += 1));
+  at.settings.subscribe(() => void (told.settings += 1));
+  const before = at.messages.get();
+  last().receive(3, "content", {}, " this.");
+  assert.notEqual(at.messages.get(), before);
+  assert.equal(at.messages.get()[0], first);
+  assert.deepEqual(told, { status: 0, settings: 0 });
+  leave();
+});
+
+test("shows course proposals only when it is told how they stand", async () => {
+  const proposal = { proposal_id: "c1", kind: "create", status: "open", suggested_name: "Signals" };
+  const courseProposals = createStore<LiveProposals | null>(null);
+  const { chat, leave, rows } = page({ courseProposals });
+  const event = { type: "progress", source: "chat", stage: "", content: "", seq: 1, timestamp: 1,
+    session_id: "s1", turn_id: "t1", metadata: { tm_course_proposal: proposal } };
+  rows.s1 = detail("s1", [talk[0], { ...talk[1], events: [event] } as unknown as SessionMessage]);
+  const at = chat.open("s1");
+  await pass(0);
+  const isShown = () => at.messages.get()[1].parts.some(({ kind }) => kind === "courseProposal");
+  assert.equal(isShown(), false);
+  courseProposals.set({});
+  assert.equal(isShown(), true);
+  courseProposals.set({ c1: { status: "accepted" } });
+  assert.equal(isShown(), false);
+  leave();
+});
+
+test("after another account has taken over, nothing of the last one is left", async () => {
+  const { chat, leave, notices } = page();
+  const old = chat.open("s1");
+  await pass(0);
+  updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "other" });
+  await pass(0);
+  assert.deepEqual([texts(old), old.status.get().title, phase(old)], [[], "", "unavailable"]);
+  assert.deepEqual(notices, [{ code: "accountChanged" }]);
+  assert.deepEqual(await old.ask({ text: "Mine" }), { text: false, files: false });
+  const at = chat.start();
+  assert.equal((await at.ask({ text: "Theirs" })).text, true);
+  leave();
+});
+
+test("what comes while a question is on its way waits, and is not sent beside it", async () => {
+  const { chat, leave } = page();
+  const at = chat.open("s1");
+  await pass(0);
+  assert.deepEqual(await at.ask({ text: " " }), { text: false, files: false });
+  const taken = [at.ask({ text: "One" }), at.ask({ text: "Two" })];
+  assert.equal(phase(at), "sending");
+  assert.deepEqual(await Promise.all(taken), Array(2).fill({ text: true, files: true }));
+  const file = { type: "file", id: "f1", filename: "notes.pdf", upload: true };
+  await at.ask({ text: "Three", files: [file] });
+  await pass(500);
+  const started = () => commands("start_turn").map(({ content }) => content);
+  assert.deepEqual(started(), ["One"]);
+  assert.deepEqual(at.status.get().waiting.map(({ text, state }) => [text, state]),
+    [["Two", "waiting"], ["Three", "waiting"]]);
+  // Words alone are for the running turn to read; a file needs a turn of its own.
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  await pass(200);
+  assert.deepEqual(commands("user_input").map(({ content }) => content), ["Two"]);
+  last().receive(2, "done",
+    { status: "completed", user_message_id: 3, assistant_message_id: 4, parent_message_id: 2 });
+  await pass(500);
+  assert.deepEqual(started(), ["One", "Two"]);
+  leave();
+});
+
+test("does nothing in a conversation that is not open any more", async () => {
+  const { chat, leave } = page();
+  const old = chat.open("s1");
+  await pass(0);
+  const at = chat.open("s2");
+  // Also while the other one is still being read.
+  assert.deepEqual(await old.ask({ text: "Lost" }), { text: false, files: false });
+  await pass(0);
+  assert.deepEqual(await old.ask({ text: "Lost" }), { text: false, files: false });
+  await pass(500);
+  assert.deepEqual([texts(at), commands("start_turn")], [[], []]);
+  leave();
+});
+
+test("a question that the server refuses stands as unsent, and the reason is told", async () => {
+  const { chat, leave, problems } = page();
+  const at = chat.open("s1");
+  await pass(0);
+  await at.ask({ text: "And then?" });
+  await pass(200);
+  last().receive(0, "protocol_error", {}, "",
+    { error_code: "invalid_command", message: "Not now.", retryable: true });
+  assert.deepEqual([at.messages.get().at(-1)!.state, phase(at)], ["unsent", "idle"]);
+  assert.equal(at.status.get().canAnswerAgain, false);
+  assert.equal(problems.length, 1);
+  leave();
+});
+
+test("is sending while files go up, and an old conversation does not hear how that ended", async () => {
+  let fail = () => {};
+  const { chat, leave } = page({ server: {
+    uploadInlineFiles: () => new Promise((_, reject) => void (fail = () => reject(new Error("down")))),
+  } });
+  const old = chat.open("s1");
+  await pass(0);
+  const taken = old.ask({ text: "This?", files: [{ type: "file", base64: "AA==" }] });
+  assert.equal(phase(old), "sending");
+  const status = old.status.get();
+  chat.open("s2");
+  fail();
+  await pass(0);
+  assert.deepEqual(await taken, { text: false, files: false });
+  assert.equal(old.status.get(), status);
+  leave();
+});
+
+test("coming back to a running answer does not put the saved conversation in its place", async () => {
+  const { chat, leave } = page();
+  const old = chat.open("s1");
+  await pass(0);
+  await old.ask({ text: "And then?" });
+  await pass(200);
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  last().receive(2, "content", {}, "Then this.");
+  chat.open("s2");
+  await pass(0);
+  const at = chat.open("s1");
+  await pass(0);
+  assert.deepEqual([phase(at), texts(at).at(-1)], ["answering", "Then this."]);
+  leave();
+});
