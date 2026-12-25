@@ -5,7 +5,7 @@ A plan is refused for four reasons only: a point that is not filled, a claim tha
 something that does not exist, and a form that cannot be used. A submission is also held back once when a
 point keeps ``notes`` written before its gist, what it follows from, or the gist of a point it rests on was
 changed in the same reply: until then the planner has not been told. An outline or notes that are not in
-English are sent back too, in one reply of a turn: the writer copies such notes instead of writing from them.
+English are sent back too, each in one reply of a turn: the writer copies such notes instead of writing from them.
 They stay in the draft meanwhile, so that they are there when nothing better comes. A planner that does not get past these is
 stopped here, and the last draft without a problem is taken, or else the last of usable form, because the
 student is waiting for an answer.
@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
-from typing import Any, Dict, List, Mapping, Optional, Set, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from .dialogue_focus import FIELD as FOCUS_FIELD
 from .note_language import is_english
@@ -40,6 +40,8 @@ REVISION_SECONDS = 60.0
 LEAST_CALL_SECONDS = 5.0
 
 _OWN_LANGUAGE = "Quoted words of the student and terms may stay in their language."
+#: ``("gist" or "notes", item id)``.
+_Words = Tuple[str, str]
 _LOGGED_ID = re.compile(r"[a-z]?\d{1,3}|shape|point_closed|handoff|handoff_request|turn_focus")
 
 
@@ -52,7 +54,7 @@ class PlanDrafting:
             filled in the reply that outlined it, ``dependents`` those a submission was held back for, or
             would have been with more time, those whose own gist or ``from`` changed included. ``with_fill``
             marks a submission that came as the ``submit`` of a ``fill_plan`` call. ``not_english`` counts the
-            gists of an outline or the notes of a filling that are not in English, ``sent_back`` those the
+            gists and notes written in the call that are not in English, ``sent_back`` those the
             planner was told to write again.
     """
 
@@ -79,10 +81,13 @@ class PlanDrafting:
         # The plan when this reply began; ``None`` too once the reply has written a new outline.
         self._before_reply: Optional[TurnPlan] = None
         self._outdated: Set[str] = set()
-        # The ids sent back for their language: in this reply, and all whose notes were not written again since.
-        self._sent_back_now: Set[str] = set()
-        self._to_rewrite: Set[str] = set()
-        self._may_send_back, self._has_sent_back = True, False
+        # What was sent back for its language, by kind and id: in this reply, and all that still reads as it did.
+        self._sent_back_now: Dict[_Words, str] = {}
+        self._to_rewrite: Dict[_Words, str] = {}
+        # The kinds sent back so far, and those sent back before this reply.
+        self._sent_back_kinds: Set[str] = set()
+        self._not_again: Set[str] = set()
+        self._fills_ahead, self._whole = 0, False
         self._left_before: Optional[int] = None
         self._stalled = False
         self._changes = self._lost = 0
@@ -93,14 +98,20 @@ class PlanDrafting:
 
     # ── what the loop asks ──
 
-    def begin_reply(self) -> None:
-        """A new model reply starts: what a failed change held back may now be submitted."""
+    def begin_reply(self, calls: Sequence[str] = (), *, whole: bool = False) -> None:
+        """A new model reply starts: what a failed change held back may now be submitted.
+
+        Args:
+            calls: the tools it calls, in order.
+            whole: whether the planner writes the whole plan again each time, because it has no tools.
+        """
+        self._fills_ahead, self._whole = list(calls).count(FILL), whole
         self._missed = set()
         self._listed = self._outlined_now = self._stalled = False
         self._changes = self._lost = 0
         self._submitted_with_fill = ""
-        self._may_send_back = not self._has_sent_back
-        self._filled_now, self._outdated, self._sent_back_now = set(), set(), set()
+        self._not_again = set(self._sent_back_kinds)
+        self._filled_now, self._outdated, self._sent_back_now = set(), set(), {}
         self._before_reply = self._plan
         self._left_before = self._to_fill() if self._plan is not None else None
 
@@ -176,12 +187,13 @@ class PlanDrafting:
         left = self._to_fill()
         self._drafts += 1
         self._changes += 1
-        rewritten = self._to_rewrite
+        self._fills_ahead -= name == FILL
+        to_rewrite = len(self._to_rewrite)
         text = await self._change(name, args, given, deadline, entry, may_wait and not self.over())
         if entry["outcome"] == "unreadable" or entry.get("left_out") and not entry["items"]:
             self._lost += 1
-        elif entry.get("sent_back") or self._to_rewrite < rewritten:
-            pass  # neither what is sent back for its language nor the notes that come instead use up a change
+        elif entry.get("sent_back") or name == FILL and len(self._to_rewrite) < to_rewrite:
+            pass  # neither what is sent back for its language nor the words that come instead use up a change
         # Each other call that is not counted leaves less to fill, so their number is limited as well.
         elif name != FILL or self._was_filled or not self._to_fill() < left:
             self._written += 1
@@ -221,7 +233,10 @@ class PlanDrafting:
             if focus is not None:
                 self._focus, changed = focus, (*changed, FOCUS_FIELD)
             self._filled_now.update(filled.filled)
-            written = {item.id: item.notes for item in plan.items if item.id in filled.filled}
+            known = {item.id: item.gist for item in before.student}
+            # The writer does not read the gist of a point.
+            written = {**{("gist", item.id): item.gist for item in plan.student if known.get(item.id) != item.gist},
+                       **{("notes", item.id): item.notes for item in plan.items if item.id in filled.filled}}
             if filled.filled and self._outlined_now:
                 entry["with_outline"] = len(plan.points)
         else:
@@ -235,8 +250,11 @@ class PlanDrafting:
             self._outlined_now, self._before_reply = True, None
             # The outline stands for all of the plan: what failed before it no longer matters, and it is to be filled.
             self._missed, self._was_filled = set(), False
-            self._to_rewrite, self._sent_back_now = set(), set()
-            written = {item.id: item.gist for item in plan.items}
+            self._to_rewrite, self._sent_back_now = {}, {}
+            # The gist of a point matters only while its notes are still to be written after it.
+            open_ = [item for item in plan.items[len(plan.student):] if not item.notes and self._fills_ahead <= 0]
+            written = {**{("gist", item.id): item.gist for item in (*plan.student, *open_)},
+                       **{("notes", item.id): item.notes for item in plan.items if item.notes}}
             if any(item.notes for item in plan.items):
                 entry["with_outline"] = len(plan.points)
         self._plan = plan
@@ -256,9 +274,10 @@ class PlanDrafting:
         entry.update(outcome="changed", items=[_logged(id_) for id_ in changed], left_out=len(left_out),
                      unfilled=len(unfilled), problems=dict(Counter(p.code for p in found)))
         self._listed = True
-        if sent_back and name == OUTLINE:
-            return (f"Sent back: the gist of {', '.join(sent_back)} is not in English. Write the outline again, every "
-                    f"gist in English, before you fill it. {_OWN_LANGUAGE}")
+        nothing_filled = self._fills_ahead <= 0 and not any(item.notes for item in plan.items)
+        if name == OUTLINE and nothing_filled and 2 * len(sent_back) > len(plan.items):
+            return (f"Sent back: the gist of {_ids(sent_back, 'gist')} is not in English. Write the outline again with "
+                    f"every gist in English. {_OWN_LANGUAGE}")
         head = "Outline." if unfilled and not any(item.notes for item in plan.items) else f"Draft {self._drafts}."
         if unfilled:
             head += f" To fill: {', '.join(unfilled)}."
@@ -267,29 +286,44 @@ class PlanDrafting:
         elif not unfilled and not reminders and not self._sent_back_now:
             head += " No problem found."
         if sent_back:
-            reminders = [f"Sent back: the notes of {', '.join(sent_back)} are not in English. Fill these again, with "
-                         f"notes in English; the rest stands. {_OWN_LANGUAGE}", *reminders]
+            reminders = [*self._ask_again(sent_back), *reminders]
         lines = [head, *reminders, *(f"Not done, {reason}." for reason in left_out)]
         lines += [f"PROBLEM: {p.message}" for p in found if p.where == "points"]
         return "\n".join([*lines, plan_listing(plan, results, problems)])
 
-    def _send_back(self, plan: TurnPlan, written: Mapping[str, str], entry: Dict[str, Any],
-                   may_wait: bool) -> List[str]:
-        """The ids whose words the planner is to write again because they are not in English."""
-        found = [id_ for id_, text in written.items() if not is_english(text)] if plan.handoff == NONE_MARK else []
-        # Notes in English also settle a gist of the same point: the writer does not read that one.
-        self._to_rewrite = self._to_rewrite - set(written)
-        self._sent_back_now = self._sent_back_now - set(written)
+    def _send_back(self, plan: TurnPlan, written: Mapping[_Words, str], entry: Dict[str, Any],
+                   may_wait: bool) -> List[_Words]:
+        """Which of the ``written`` words the planner is to write again because they are not in English."""
+        items = {item.id: item for item in plan.items}
+        students = {item.id for item in plan.student}
+
+        def as_it_was(words: _Words, text: str) -> bool:
+            kind, id_ = words
+            item = items.get(id_)
+            if item is None or kind == "gist" and item.notes and id_ not in students:
+                return False
+            return text == (item.gist if kind == "gist" else item.notes)
+
+        self._to_rewrite = {words: text for words, text in self._to_rewrite.items() if as_it_was(words, text)}
+        self._sent_back_now = {words: text for words, text in self._sent_back_now.items() if as_it_was(words, text)}
+        found = [words for words, text in written.items() if not is_english(text)] if plan.handoff == NONE_MARK else []
         if found:
             entry["not_english"] = len(found)
-        if not found or not may_wait or not self._may_send_back:
-            return []
-        entry["sent_back"] = len(found)
-        self._has_sent_back = True
-        self._sent_back_now = self._sent_back_now | set(found)
-        if entry["action"] == _ACTIONS[FILL]:
-            self._to_rewrite = self._to_rewrite | set(found)
+        found = [words for words in found if may_wait and words[0] not in self._not_again]
+        if found:
+            entry["sent_back"] = len(found)
+        for words in found:
+            self._sent_back_kinds.add(words[0])
+            self._sent_back_now[words] = self._to_rewrite[words] = written[words]
         return found
+
+    def _ask_again(self, sent_back: Sequence[_Words]) -> List[str]:
+        """What to say of single gists and notes that are not in English."""
+        how = {"gist": "is not in English. " + ("Write it" if self._whole else f"Change it with {FILL}, written"),
+               "notes": "are not in English. " + ("Write them" if self._whole else f"Fill them again with {FILL}, written")}
+        rest = "" if self._whole else "; the rest stands"
+        return [f"Sent back: the {kind} of {ids} {how[kind]} in English{rest}. {_OWN_LANGUAGE}"
+                for kind in how if (ids := _ids(sent_back, kind))]
 
     def _remind(self, plan: TurnPlan) -> List[str]:
         """What to say of the points whose ``notes`` are older than a change this reply made under it."""
@@ -357,7 +391,8 @@ class PlanDrafting:
                 self._same_again = self._refused == self._plan
                 self._refused = self._plan
             return self._refusal(problems), False
-        sent_back = [item.id for item in self._plan.items if item.id in self._sent_back_now]
+        kept = {id_ for _kind, id_ in self._sent_back_now}
+        sent_back = [item.id for item in self._plan.items if item.id in kept]
         if sent_back and may_wait:
             entry["outcome"] = "held"
             return f"Not submitted yet: write again in English what was sent back ({', '.join(sent_back)}).", False
@@ -390,6 +425,10 @@ def _submits(args: Union[Mapping[str, Any], str]) -> bool:
 
 def _logged(id_: str) -> str:
     return id_ if _LOGGED_ID.fullmatch(id_) else "(other)"
+
+
+def _ids(words: Sequence[_Words], kind: str) -> str:
+    return ", ".join(id_ for kind_, id_ in words if kind_ == kind)
 
 
 def _places(problems: List[Problem]) -> str:

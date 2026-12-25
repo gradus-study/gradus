@@ -815,11 +815,49 @@ def test_notes_that_come_again_as_they_were_are_taken():
     assert [p.notes for p in result.plan.points] == OTHER["notes"][:2] and sent_back(result).count(0) == 4
 
 
-def test_once_a_turn_is_for_outline_and_notes_together():
+def test_the_outline_and_the_notes_are_each_sent_back_once():
     fill = {"items": [{**row, "notes": text} for row, text in zip(filling(plan())["items"], OTHER["notes"])]}
-    result, gateway = loop([reply((OUTLINE, in_chinese(plan()))), reply((OUTLINE, outline(plan()))),
-                            reply(handing_in((FILL, fill)))])
-    assert result.completed_after == "" and len(gateway.calls) == 3 and sum(sent_back(result)) == 2
+    result, gateway = loop([reply((OUTLINE, in_chinese(plan()))), reply((OUTLINE, in_chinese(plan()))),
+                            reply(handing_in((FILL, fill))), reply(handing_in((FILL, fill)))])
+    assert result.completed_after == "" and len(gateway.calls) == 4
+    assert sent_back(result) == [2, 0, 2, 0, 0, 0]
+
+
+def test_a_gist_about_the_student_changed_while_filling_is_looked_at():
+    draft = plan(student=[assumption("s1", "knows it")])
+    fill = {"items": [*filling(draft)["items"], {"id": "s1", "gist": OTHER["gist"][0]}]}
+    result, gateway = loop([reply((OUTLINE, outline(draft))), reply(handing_in((FILL, fill))),
+                            reply(handing_in(set_("s1", gist="is new to it")))])
+    answer = told(gateway)[-1]
+    assert "Sent back: the gist of s1 is not in English. Change it with fill_plan" in answer
+    assert "sent back (s1)" in answer
+    assert result.completed_after == "" and result.plan.reading() == "is new to it" and result.plan.said() == "one\ntwo"
+
+
+def test_notes_that_come_with_the_outline_are_looked_at():
+    draft = plan(item("1", OTHER["notes"][0]), item("2", "two"))
+    result, gateway = loop([reply((OUTLINE, draft), (SUBMIT, {})), reply(handing_in(set_("1", notes="ONE")))])
+    assert "Sent back: the notes of 1 are not in English." in told(gateway)[0]
+    assert result.completed_after == "" and result.plan.said() == "ONE\ntwo" and len(gateway.calls) == 2
+
+
+def test_a_few_gists_are_changed_without_a_new_outline():
+    draft = plan(student=[assumption("s1", OTHER["gist"][0])])
+    result, gateway = loop([reply((OUTLINE, outline(draft))),
+                            reply(handing_in((FILL, {"items": [*filling(draft)["items"], {"id": "s1", "gist": "new to it"}]})))])
+    answer = told(gateway)[0]
+    assert answer.startswith("Outline. To fill: 1, 2.") and "Change it with fill_plan" in answer
+    assert "outline again" not in answer
+    assert result.completed_after == "" and result.plan.reading() == "new to it" and len(gateway.calls) == 2
+
+
+def test_notes_already_filled_are_not_lost_for_the_language_of_the_outline():
+    draft = plan(student=[assumption("s1", OTHER["gist"][1])])
+    result, gateway = loop([reply((OUTLINE, in_chinese(draft)), (FILL, filling(draft)), (SUBMIT, {})),
+                            reply(handing_in(set_("s1", gist="new to it")))])
+    answers = "".join(told(gateway))
+    assert "the gist of s1 is" in answers and "outline again" not in answers and "1, 2 is" not in answers
+    assert result.completed_after == "" and result.plan.said() == "one\ntwo" and result.plan.reading() == "new to it"
 
 
 def test_a_whole_plan_in_one_reply_is_sent_back_once():
@@ -827,15 +865,12 @@ def test_a_whole_plan_in_one_reply_is_sent_back_once():
     whole = reply((OUTLINE, in_chinese(plan())), (FILL, fill), (SUBMIT, {}))
     result, gateway = loop([whole, whole])
     assert len(gateway.calls) == 2 and result.completed_after == ""
-    assert "the gist of 1, 2" in told(gateway)[0] and "the notes of 1, 2" in told(gateway)[1]
+    assert "Sent back" not in told(gateway)[0] and "the notes of 1, 2" in told(gateway)[1]
     assert told(gateway)[2].startswith("Not submitted yet: write again in English what was sent back (1, 2)")
 
 
-def test_a_correction_in_the_same_reply_counts_and_nothing_is_sent_back_after_it():
+def test_a_correction_in_the_same_reply_counts():
     fill = {"items": [{**row, "notes": text} for row, text in zip(filling(plan())["items"], OTHER["notes"])]}
-    first = reply((OUTLINE, in_chinese(plan())), (OUTLINE, outline(plan())))
-    result, gateway = loop([first, reply(handing_in((FILL, fill)))])
-    assert result.completed_after == "" and len(gateway.calls) == 2
     first = reply((OUTLINE, outline(plan())), (FILL, fill), (FILL, filling(plan())), (SUBMIT, {}))
     result, gateway = loop([first])
     assert result.completed_after == "" and result.plan.said() == "one\ntwo"
@@ -850,11 +885,23 @@ def test_an_item_sent_back_and_then_deleted_holds_nothing_back():
 
 def test_a_plan_written_as_json_is_sent_back_once_too():
     fill = {"items": [{**row, "notes": text} for row, text in zip(filling(plan())["items"], OTHER["notes"])]}
-    whole = as_json({"outline": in_chinese(plan()), "fill": fill})
+    draft = plan(student=[assumption("s1", OTHER["gist"][1])])
+    whole = as_json({"outline": in_chinese(draft), "fill": fill})
     result, gateway = loop([whole, whole], model="json-resp")
     assert result.completed_after == "" and len(gateway.calls) == 2
     asked = json.dumps(gateway.calls[1][1][3])
-    assert "Sent back: the gist of 1, 2" in asked and "Return the whole plan again as one JSON object" in asked
+    # Everything comes again in this mode, so nothing may be asked for first, alone or with a tool.
+    assert "the gist of s1 is not in English. Write it in English" in asked and "the notes of 1, 2 are" in asked
+    assert "Return the whole plan again as one JSON object" in asked
+    assert "with fill_plan" not in asked and "outline again" not in asked and "before you" not in asked
+
+
+def test_an_outline_alone_as_json_is_asked_for_again_without_an_order_of_steps():
+    result, gateway = loop([as_json({"outline": in_chinese(plan())}),
+                            as_json({"outline": outline(plan()), "fill": filling(plan())})], model="json-resp")
+    asked = json.dumps(gateway.calls[1][1][3])
+    assert result.completed_after == "" and "Write the outline again with every gist in English" in asked
+    assert "Return the whole plan again as one JSON object" in asked and "before you" not in asked
 
 
 def test_a_gist_in_chinese_does_not_hold_back_a_point_whose_notes_came_in_english_with_it():

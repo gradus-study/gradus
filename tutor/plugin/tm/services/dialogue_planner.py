@@ -1002,7 +1002,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     conversation, _NOT_JSON.format(problem=reply.problem(context.course)) if mode == "json" else _NO_CALL)
                 stale.append((before, len(conversation)))
                 continue
-            drafting.begin_reply()
+            drafting.begin_reply([name for _id, name, _args in plan_calls], whole=mode == "json")
             may_wait = auxiliary_calls_used < auxiliary_limit and not call.short_of_time()
             texts = []
             for call_id, name, args in plan_calls:

@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from tm.services.note_language import is_english
+from tm.services import note_language
+from tm.services.note_language import MOST_READ, is_english
 
 RECORDED = json.loads((Path(__file__).parents[1] / "fixtures/teaching_plans/note-language.json").read_text("utf-8"))
 
@@ -34,6 +35,22 @@ def test_words_of_the_student_terms_and_formulas_do_not_count(text):
     "先约去公因式 $1-z$，再看剩下的分母什么时候为零 [2]"])
 def test_a_text_in_another_script_is_not_english(text):
     assert not is_english(text)
+
+
+def test_only_the_beginning_of_a_long_text_is_read(monkeypatch):
+    chinese = "先说明分母为零时式子没有意义，再约分。"
+    assert is_english("abcd " * (MOST_READ // 5) + chinese * 1000)
+    assert not is_english(chinese * 1000)
+    read = []
+
+    class Pattern:
+        def sub(self, with_, text):
+            read.append(len(text))
+            return text
+
+    monkeypatch.setattr(note_language, "_LEFT_OUT", Pattern())
+    is_english("(new " * 100_000)
+    assert read == [MOST_READ]
 
 
 def test_an_unclosed_bracket_or_formula_is_read_quickly():

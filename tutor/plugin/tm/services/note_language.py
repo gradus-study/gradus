@@ -14,6 +14,8 @@ import re
 #: their units and abbreviations, are over 0.5; the shortest Chinese sentence there has 11 such letters.
 LEAST_OTHER_LETTERS = 10
 OTHER_SHARE = 1 / 3
+#: Characters read of a text. Quotes or formulas that are never closed take time that grows faster than the text.
+MOST_READ = 4000
 
 _LEFT_OUT = re.compile(
     r"\$\$.*?\$\$|\$[^$\n]*\$|\\\(.*?\\\)|\\\[.*?\\\]"  # formulas
@@ -28,7 +30,7 @@ _OTHER = re.compile(r"[\u0400-\u1cff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf90
 
 def is_english(text: str) -> bool:
     """Whether ``text`` is mostly in the Latin alphabet, or has too few other letters to tell."""
-    text = _LEFT_OUT.sub(" ", text)
+    text = _LEFT_OUT.sub(" ", text[:MOST_READ])
     other = len(_OTHER.findall(text))
     return other < LEAST_OTHER_LETTERS or other < OTHER_SHARE * (other + len(_LATIN.findall(text)))
 
