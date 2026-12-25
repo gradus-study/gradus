@@ -79,6 +79,8 @@ async function page(
       replaceSubmission: () => Promise.reject(new Error()),
       supportsSubmissionReplacement: async () => false,
       uploadInlineFiles: async (files) => files,
+      updateSessionTitle: async (_, title) => ({ title }),
+      deleteMessage: async (_, id) => ({ detachedThreadIds: [], deletedMessageIds: [id] }),
       ...server,
     },
     language: () => "en",
@@ -495,8 +497,7 @@ test("puts a failed answer back when the question cannot be sent again", async (
 
 /** Start a conversation that the server does not have yet. */
 function newConversation({ flow }: Awaited<ReturnType<typeof page>>) {
-  const key = flow.newDraftKey();
-  flow.conversations.dispatch({ type: "NEW_SESSION", key });
+  const key = flow.startConversation();
   return () => flow.conversations.get().sessions[key];
 }
 
@@ -780,5 +781,115 @@ test("a new conversation can be told apart by one key from its start on", async 
   await at.flow.reader.read("s1", { revalidate: true });
 
   assert.equal(at.open.boundFromKey, key);
+  at.stop();
+});
+
+const whyAndSo = () => [saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)];
+
+test("deletes a question in its own conversation when the student has gone to another", async () => {
+  const deleted = pending<{ detachedThreadIds: string[]; deletedMessageIds: number[] }>();
+  const at = await page(whyAndSo(), { server: { deleteMessage: () => deleted.promise } });
+  const result = at.flow.deleteQuestion(1);
+  const draft = newConversation(at);
+  at.flow.change({ activeCapability: "chat" });
+  deleted.resolve({ detachedThreadIds: ["side"], deletedMessageIds: [1, 2] });
+
+  assert.deepEqual(await result, { detachedThreadIds: ["side"], deletedMessageIds: [1, 2] });
+  assert.deepEqual(at.open.messages, []);
+  assert.equal(at.flow.conversations.get().sessions[draft().key], draft());
+  assert.equal(at.flow.conversations.get().selectedKey, draft().key);
+  assert.deepEqual([at.notices, at.problems], [[{ code: "conversationsChanged" }], []]);
+  at.stop();
+});
+
+for (const leaves of [false, true]) {
+  test(`${leaves ? "says nothing to another account" : "says so"} when a question is not deleted`,
+    async (t) => {
+      t.mock.method(console, "error", () => {});
+      const refused = pending<never>();
+      const at = await page(whyAndSo(), { server: { deleteMessage: () => refused.promise } });
+      const result = at.flow.deleteQuestion(1);
+      await pass(0);
+      if (leaves) at.flow.changeAccount();
+      refused.reject(new Error("offline"));
+
+      assert.deepEqual(await result, { detachedThreadIds: [], deletedMessageIds: [] });
+      assert.deepEqual(at.problems, leaves ? [] : [{ code: "deleteFailed" }]);
+      if (!leaves) assert.equal(at.open.messages.length, 2);
+      at.stop();
+    });
+}
+
+test("deletes nothing while an answer is running, or for an account that has left", async () => {
+  const deleted: number[] = [];
+  const at = await page(whyAndSo(), {
+    server: { deleteMessage: async (_, id) => (deleted.push(id), Promise.reject(new Error())) },
+  });
+  await at.ask("And then?");
+  await at.flow.deleteQuestion(1);
+  assert.deepEqual(deleted, []);
+  at.flow.conversations.dispatch({ type: "STREAM_END", key: "s1", status: "cancelled" });
+
+  // The question still has its temporary id, so the server is asked for the saved one.
+  const found = pending<SessionDetail>();
+  at.reads.answer = () => found.promise;
+  const result = at.flow.deleteQuestion(at.open.messages.at(-2)!.id!);
+  await pass(0);
+  at.flow.changeAccount();
+  found.resolve({ ...at.session, messages: [...at.session.messages, {
+    ...saved(3, "user", "And then?", 2),
+    metadata: { client_submission_id: last().commands[0].client_submission_id },
+  }] });
+  await result;
+  assert.deepEqual(deleted, []);
+  at.stop();
+});
+
+test("gives a new title to the conversation it was meant for", async () => {
+  const renamed = pending<{ title: string }>();
+  const asked: string[][] = [];
+  const at = await page(whyAndSo(), {
+    server: { updateSessionTitle: (...request) => (asked.push(request), renamed.promise) },
+  });
+  const result = at.flow.rename("  Limits, again ");
+  const draft = newConversation(at);
+  renamed.resolve({ title: "Limits again" });
+  await result;
+
+  assert.deepEqual(asked, [["s1", "Limits, again"]]);
+  assert.deepEqual([at.open.sessionTitle, draft().sessionTitle], ["Limits again", ""]);
+  at.stop();
+});
+
+test("keeps the version the student chose, here and on the server", async () => {
+  const chosen: unknown[] = [];
+  const at = await page([
+    ...whyAndSo(), saved(3, "user", "Why not?", null), saved(4, "assistant", "No.", 3),
+  ], { server: { updateBranchSelection: async (...request) => void chosen.push(request) } });
+  at.flow.showVersion(null, 1);
+  // One that is not saved yet stays with this page.
+  at.flow.showVersion(1, -5);
+
+  assert.deepEqual(at.open.selectedBranches, { null: 1, 1: -5 });
+  assert.deepEqual(chosen, [["s1", { null: 1 }]]);
+  at.stop();
+});
+
+test("clears the page only when a known account is followed by another one", async () => {
+  updateRecoveryPrincipal(null);
+  const at = await page(whyAndSo());
+  const stopFollowing = at.flow.followAccount();
+  updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "a" });
+  assert.equal(at.open.messages.length, 2);
+  assert.deepEqual(at.notices, []);
+
+  updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "b" });
+  const { selectedKey, sessions } = at.flow.conversations.get();
+  assert.deepEqual(Object.keys(sessions), [selectedKey]);
+  assert.deepEqual(at.notices, [{ code: "accountChanged" }]);
+
+  stopFollowing();
+  updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "c" });
+  assert.equal(at.flow.conversations.get().selectedKey, selectedKey);
   at.stop();
 });

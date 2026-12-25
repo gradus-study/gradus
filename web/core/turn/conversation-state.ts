@@ -167,6 +167,13 @@ export interface ChatState {
   queuedMessages: QueuedMessage[];
 }
 
+/** What the next questions in a conversation are asked with. */
+export type ConversationSettings = Pick<
+  ChatState,
+  | "enabledTools" | "activeCapability" | "knowledgeBases" | "llmSelection" | "masteryPathId"
+  | "masterySessionMode" | "personaSelection" | "answerBy" | "resourceSelection" | "createTarget"
+>;
+
 export interface SessionConfiguration {
   capability?: string | null;
   workspaceMode?: WorkspaceMode | null;

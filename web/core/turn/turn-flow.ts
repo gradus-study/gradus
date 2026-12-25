@@ -4,8 +4,14 @@
 /** One turn from its question to its end: the parts that send, receive, read and follow up, put
  *  together with the state they change. It needs no interface; what it has to say goes out through
  *  ``TurnReport``. */
+import { onRecoveryPrincipalChange, recoveryPrincipal } from "../account/recovery-principal";
 import type { Readable } from "../store";
 import { createAnswerSteps, type AnswerSteps, type AnswerStepsServer } from "./answer-steps";
+import {
+  createConversationChanges,
+  type ConversationChanges,
+  type ConversationChangesServer,
+} from "./conversation-changes";
 import {
   createConversationReader,
   type ConversationReader,
@@ -32,7 +38,8 @@ import { createTurnRequests } from "./turn-requests";
 import type { ReturnedMessage } from "./unsent-message";
 
 export interface TurnFlowOptions extends TurnReport {
-  server: ConversationReaderServer & AnswerStepsServer & MessageSenderServer;
+  server: ConversationReaderServer & ConversationChangesServer & AnswerStepsServer &
+    MessageSenderServer;
   /** Opens a connection. The usual one goes to the server this page came from. */
   connect?: ConnectTurn;
   /** The language answers are asked for. Read when it is needed, because it can change. */
@@ -49,20 +56,15 @@ export interface TurnFlowState {
 }
 
 export interface TurnFlow
-  extends Omit<MessageSender, "sendAgain">, Omit<TurnActions, "reset">,
+  extends ConversationChanges, Omit<MessageSender, "sendAgain">, Omit<TurnActions, "reset">,
     Pick<TurnQueue, "add" | "withdraw"> {
   state: Readable<TurnFlowState>;
-  /** To change what no operation here covers, such as the settings of a conversation. */
+  /** To change what no operation here covers. */
   conversations: Conversations;
   reader: Omit<ConversationReader, "reset">;
   steps: Pick<AnswerSteps, "show" | "hide">;
   /** The composer has taken the returned message. */
   acceptReturned(): void;
-  /** A key for a conversation that the server does not have yet. */
-  newDraftKey(): string;
-  /** Compare it with an earlier one after waiting for anything: when it has changed, so has the
-   *  account, or the page is gone, and the result is not wanted any more. */
-  generation(): number;
   /** Begin to work. Returns what ends it. With several users it ends when the last one has left,
    *  and closes everything. Sending before the first `start` is an error, and does nothing after
    *  the end. */
@@ -70,6 +72,9 @@ export interface TurnFlow
   /** The account has changed: close everything, and forget the conversations and whatever else
    *  belonged to the last one. */
   changeAccount(): void;
+  /** Change the account whenever another one takes over the page, from now on. There is an open
+   *  conversation again after it. Returns what ends it. */
+  followAccount(): () => void;
 }
 
 const SILENCE_CHECK_MS = 10_000;
@@ -95,6 +100,8 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
   const setReturned = (returned: ReturnedMessage | null) => store.set({ ...store.get(), returned });
   const { report, deliver, drop } = createDelayedReport(options, step);
 
+  let account = recoveryPrincipal();
+  let accountKnown = account !== null;
   let generation = 0;
   let users = 0;
   let wasStarted = false;
@@ -149,6 +156,35 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     getSession: server.getSession, isRunning, generation: getGeneration, language,
   });
 
+  const changes = createConversationChanges({
+    conversations, reader, server, report, newDraftKey, generation: getGeneration,
+  });
+
+  const changeAccount = () => step(() => {
+    generation += 1;
+    connections.reset();
+    requests.reset();
+    reader.reset();
+    steps.reset();
+    queue.reset();
+    actions.reset();
+    drop();
+    conversations.dispatch({ type: "RESET_ACCOUNT" });
+    setReturned(null);
+  });
+  const checkAccount = () => step(() => {
+    const now = recoveryPrincipal();
+    if (now === account) return;
+    account = now;
+    // Until the server has said whose page this is, nothing here belongs to another account.
+    if (accountKnown) {
+      changeAccount();
+      report.onNotice({ code: "accountChanged" });
+    }
+    if (now !== null) accountKnown = true;
+    changes.ensureConversation();
+  });
+
   function followUp(): void {
     const before = store.get();
     deliver();
@@ -186,9 +222,8 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     retryFailed: actions.retryFailed,
     add: queue.add,
     withdraw: queue.withdraw,
+    ...changes,
     acceptReturned: () => setReturned(null),
-    newDraftKey,
-    generation: getGeneration,
     start() {
       wasStarted = true;
       users += 1;
@@ -203,17 +238,11 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
         if (users === 0) stop();
       };
     },
-    changeAccount: () => step(() => {
-      generation += 1;
-      connections.reset();
-      requests.reset();
-      reader.reset();
-      steps.reset();
-      queue.reset();
-      actions.reset();
-      drop();
-      conversations.dispatch({ type: "RESET_ACCOUNT" });
-      setReturned(null);
-    }),
+    changeAccount,
+    followAccount() {
+      const stopFollowing = onRecoveryPrincipalChange(checkAccount);
+      checkAccount();
+      return stopFollowing;
+    },
   };
 }
