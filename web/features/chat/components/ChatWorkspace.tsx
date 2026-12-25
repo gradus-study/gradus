@@ -1879,12 +1879,17 @@ export default function ChatWorkspace() {
     let cancelled = false;
     void Promise.all(unsure.map((ref) => isKnowledgeBaseGone(ref))).then((answers) => {
       const gone = unsure.filter((_, index) => answers[index]);
-      if (!cancelled && gone.length) setKBs(selected.filter((name) => !gone.includes(name)));
+      if (cancelled || !gone.length) return;
+      // By its key: another conversation may have been opened just now.
+      configureSession(
+        { knowledgeBases: selected.filter((name) => !gone.includes(name)) },
+        state.sessionKey,
+      );
     });
     return () => {
       cancelled = true;
     };
-  }, [availableKbNames, knowledgeBasesLoaded, state.knowledgeBases, setKBs]);
+  }, [availableKbNames, configureSession, knowledgeBasesLoaded, setKBs, state.knowledgeBases, state.sessionKey]);
 
   const refreshUserEnabledTools = useCallback(
     async (options?: { force?: boolean }) => {
