@@ -1,6 +1,7 @@
 // Modified by the Gradus project, 2026.
 // SPDX-License-Identifier: Apache-2.0
 // Derived from DeepTutor: web/lib/deep-research-report.ts.
+import { isSyntheticUserMessage } from "./message-content";
 import type { StreamEvent } from "./protocol";
 
 export type DeepResearchFollowupStatus = "researching" | "done" | "failed";
@@ -33,7 +34,11 @@ export function researchFollowupStatus(
   const done = [...(events ?? [])]
     .reverse()
     .find((event) => event.type === "done");
-  if (!done) return "researching";
+  if (!done) {
+    const isOver = events?.some((event) =>
+      event.type === "error" && Boolean(eventMetadata(event).turn_terminal));
+    return isOver ? "failed" : "researching";
+  }
   const status = String(eventMetadata(done).status || "completed");
   if (status !== "completed") return "failed";
   const response = authoritativeResearchReport(events, "");
@@ -118,7 +123,8 @@ interface DeepResearchMergeCandidate {
   events?: StreamEvent[];
 }
 
-/** The outlines that have been confirmed, each with the place of its report. */
+/** The outlines that have been confirmed, each with the place of its report. A confirmation asks no
+ *  question, so what follows an outline without one is its report from the start on. */
 export function researchReports(
   messages: readonly DeepResearchMergeCandidate[],
 ): Map<number, number> {
@@ -127,7 +133,10 @@ export function researchReports(
     if (message.role !== "assistant" || !researchOutlineOf(message)) return;
     const next = messages.findIndex((later, at) => at > index &&
       later.role === "assistant" && later.capability === "deep_research");
-    if (next !== -1 && isConfirmedResearchFollowup(messages[next].events)) reports.set(index, next);
+    if (next === -1 || researchOutlineOf(messages[next])) return;
+    const isAsked = messages.slice(index + 1, next).some((between) =>
+      between.role === "user" && !isSyntheticUserMessage(between));
+    if (!isAsked || isConfirmedResearchFollowup(messages[next].events)) reports.set(index, next);
   });
   return reports;
 }

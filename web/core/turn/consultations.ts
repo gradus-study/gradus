@@ -12,14 +12,18 @@ export interface Consultation {
   answer: string;
   /** `stopped`: the turn ended before there was an answer. */
   state: "asking" | "answered" | "failed" | "stopped";
-  /** Why it failed, in the server's words. */
+  /** Why it failed, in the server's words. Absent when the agent was not asked at all. */
   problem?: string;
 }
 
 // The result is written for the tutor: `ConsultSubagentTool` ends it with a line on how often it
-// can still ask, which names the agent. Nothing else in a saved answer does.
-const CONSULTS_LEFT =
-  /\n\n\[(?:\d+ consult\(s\) left with (.+) this turn\.|No consults left with (.+) — answer the user now\.)\]$/;
+// can still ask.
+const NOTE = /\n\n\[[^\n]*\]$/;
+// Only in this line do old answers name the agent.
+const OLD_NOTE =
+  /\[(?:\d+ consult\(s\) left with (.+) this turn\.|No consults left with (.+) — answer the user now\.)\]$/;
+/** The short form of a saved answer ends a long text with this. */
+const CUT = "...[truncated]";
 const NO_ANSWER = /^\[The agent returned no answer: ([\s\S]*)\]$/;
 
 /** The consultations among some events, by the id of their call. */
@@ -46,17 +50,25 @@ export function consultationsOf(
     if (metadata.trace_kind === "call_status" && metadata.call_state === "error") failed.add(id);
     if (type !== "tool_result") continue;
     const details = toolResultMetadata(metadata);
-    const left = CONSULTS_LEFT.exec(content);
-    const noAnswer = NO_ANSWER.exec(content);
-    agent.name ||= left?.[1] ?? left?.[2] ?? "";
+    const oldNote = OLD_NOTE.exec(content);
+    agent.name ||= String(details?.subagent_name ?? oldNote?.[1] ?? oldNote?.[2] ?? "");
     agent.kind ||= String(details?.subagent_kind ?? "");
-    // A call that did not get as far as the agent has no number.
-    if (noAnswer || details?.consult_index === undefined) {
+    const isFailed = details?.success === false || failed.has(id);
+    consultation.state = isFailed ? "failed" : "answered";
+    // A call that did not get as far as the agent has no number, and its result only tells the
+    // tutor what to do instead.
+    if (details?.consult_index === undefined) {
+      consultation.state = "failed";
+      continue;
+    }
+    const noAnswer = NO_ANSWER.exec(content);
+    const note = details.consult_remaining === undefined ? null : NOTE.exec(content);
+    // Every answer has the note, unless its end was cut off.
+    if (noAnswer || (!note && !content.endsWith(CUT))) {
       consultation.state = "failed";
       consultation.problem = noAnswer?.[1] ?? content;
     } else {
-      consultation.state = failed.has(id) ? "failed" : "answered";
-      consultation.answer = left ? content.slice(0, left.index) : content;
+      consultation.answer = note ? content.slice(0, note.index) : content;
     }
   }
   return found;

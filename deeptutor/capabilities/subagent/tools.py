@@ -97,6 +97,7 @@ class ConsultSubagentTool(BaseTool):
                     "again. Answer the user now with what you have gathered.]"
                 ),
                 success=False,
+                metadata={"subagent_name": name, "success": False},
             )
 
         from deeptutor.services.subagent import get_backend
@@ -104,12 +105,21 @@ class ConsultSubagentTool(BaseTool):
         backend: SubagentBackend | None = get_backend(str(spec.get("kind") or ""))
         if backend is None:
             return ToolResult(
-                content=f"Unknown subagent backend: {spec.get('kind')!r}", success=False
+                content=f"Unknown subagent backend: {spec.get('kind')!r}",
+                success=False,
+                metadata={"subagent_name": name, "success": False},
             )
 
         state["count"] = int(state.get("count", 0)) + 1
         consult_index = state["count"]
         event_sink = kwargs.get("event_sink")
+        # The result text is written for the model, and a saved answer keeps no
+        # streamed event. What a reader needs of the call goes here.
+        identity: dict[str, Any] = {
+            "subagent_name": name,
+            "subagent_kind": backend.kind,
+            "consult_index": consult_index,
+        }
 
         async def _stream(channel: str, text: str, extra: dict[str, object] | None = None) -> None:
             if event_sink is None or not text:
@@ -161,7 +171,10 @@ class ConsultSubagentTool(BaseTool):
             return ToolResult(
                 content=f"The subagent run failed: {model_cause(exc)}",
                 success=False,
-                public_result={"content": shown_error},
+                public_result={
+                    "content": shown_error,
+                    "metadata": {**identity, "success": False},
+                },
             )
         finally:
             if image_dir is not None:
@@ -186,8 +199,8 @@ class ConsultSubagentTool(BaseTool):
 
         remaining = max(0, budget - consult_index)
         metadata = {
-            "subagent_kind": backend.kind,
-            "consult_index": consult_index,
+            **identity,
+            "success": bool(result.final_text) and result.success,
             "consult_remaining": remaining,
             "event_count": result.event_count,
         }

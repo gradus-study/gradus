@@ -139,6 +139,31 @@ test("makes one answer of an outline and its report", () => {
   assert.equal(new Set(over[1].parts.map(({ key }) => key)).size, 4);
 });
 
+test("takes what follows a confirmed outline for its report before there is news of it", () => {
+  const at = page();
+  const writing = { isStreaming: true, activeTurnId: null };
+  const before = at(research().slice(0, 2));
+  const started = at(research(), writing);
+  assert.deepEqual([started.length, started[1].key, started[1].state], [2, before[1].key, "writing"]);
+  assert.equal(part(started[1], "research").state, "researching");
+
+  // It could not be sent, and is tried again.
+  const failed = at(research(event("error", { turn_terminal: true, status: "failed" }, "No server.")));
+  assert.deepEqual([failed.length, failed[1].state, failed[1].problem, failed[1].canRetry],
+    [2, "failed", "No server.", true]);
+  assert.equal(part(failed[1], "research").state, "failed");
+  const again = at(research().map((row) => row.id === 3 ? { ...row, id: -7 } : row), writing);
+  assert.deepEqual([again.length, part(again[1], "research").state], [2, "researching"]);
+
+  // The student asked for something else instead.
+  const other = at([...research().slice(0, 2),
+    { id: 3, role: "user", content: "Rather this", parentMessageId: 2 },
+    { id: 4, role: "assistant", content: "", capability: "deep_research", parentMessageId: 3,
+      events: [] }], writing);
+  assert.equal(other.length, 4);
+  assert.equal(part(other[1], "research").state, "editing");
+});
+
 test("keeps the parts of an outline apart from those of its report when more is read", () => {
   const at = page();
   const rows = research(...researching(), event("done", { status: "completed" }));
@@ -199,6 +224,34 @@ test("says what an outside agent was asked and what it answered", () => {
   assert.equal(rest(unanswered).state, "stopped");
 });
 
+test("says the same of an outside agent when the answer is read again", () => {
+  const known = { subagent_name: "My helper", success: true };
+  const of = (...events: StreamEvent[]) => {
+    const { agent, state, answer, problem } = part(draw({ events })[0], "consultation");
+    return { agent, state, answer, problem };
+  };
+  const agent = { name: "My helper", kind: "codex" };
+  const [call] = consulted("a1", "What?");
+  const status = event("progress", { call_id: "a1", trace_kind: "call_status", call_state: "error" });
+  const half = reply("a1", `Half.${left}`, { ...known, success: false });
+  const failed = { agent, state: "failed", answer: "Half.", problem: undefined };
+  assert.deepEqual(of(call, status, half), failed);
+  assert.deepEqual(of(call, half), failed);
+
+  // However the server words what it adds for the tutor.
+  assert.deepEqual(of(call, reply("a1", "See [1].\n\n[1] A book\n\n[One more try.]", known)),
+    { agent, state: "answered", answer: "See [1].\n\n[1] A book", problem: undefined });
+  // Cut off for the short form, in its last line or before it.
+  const long = "Long. ".repeat(3_000);
+  for (const [content, answer] of [
+    [`${long.slice(0, 16_384)}...[truncated]`, `${long.slice(0, 16_384)}...[truncated]`],
+    [`${long}\n\n[2 cons...[truncated]`, long],
+  ]) {
+    assert.deepEqual(of(call, reply("a1", content, known)),
+      { agent, state: "answered", answer, problem: undefined });
+  }
+});
+
 test("says why an outside agent did not answer", () => {
   const of = (...events: StreamEvent[]) => {
     const [message] = draw({ events: [...consulted("a1", "What?"), ...events] });
@@ -207,8 +260,14 @@ test("says why an outside agent did not answer", () => {
   };
   assert.deepEqual(of(reply("a1", "[The agent returned no answer: it crashed]")),
     { state: "failed", answer: "", problem: "it crashed" });
-  assert.deepEqual(of(tool({}, "a1", "Timed out.")),
-    { state: "failed", answer: "", problem: "Timed out." });
+  // The run broke off, and the server says so in words for the student.
+  assert.deepEqual(of(tool({ subagent_kind: "codex", consult_index: 1 }, "a1", "That failed.")),
+    { state: "failed", answer: "", problem: "That failed." });
+  // It was not asked at all: the result only tells the tutor what to do instead.
+  assert.deepEqual(of(tool({ subagent_name: "Codex", success: false }, "a1", "[Do not call again.]")),
+    { state: "failed", answer: "", problem: undefined });
+  assert.deepEqual(of(event("tool_result", { call_id: "a1" }, "Needs a question.")),
+    { state: "failed", answer: "", problem: undefined });
   // It said something and still failed.
   assert.deepEqual(of(event("progress", { call_id: "a1", trace_kind: "call_status",
     call_state: "error" }), reply("a1", `Half.${left}`)),
