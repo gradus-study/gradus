@@ -47,6 +47,8 @@ _STREAM_USAGE_GRACE_SECONDS = 2.0
 # Reasoning has independent ordering on some relays, so only unknown/refusal channels
 # after answer text indicate that output may have left the answer channel.
 _TEXT_CHANNEL_DELTAS = ("response.output_text.delta", "response.function_call_arguments.delta")
+#: The relay's code for a stream its provider broke off.
+STREAM_INCOMPLETE = "stream_incomplete"
 _REASONING_DELTAS = ("response.reasoning_text.delta", "response.reasoning_summary_text.delta")
 _EVENT_TYPE_RE = re.compile(r"[^0-9A-Za-z_.]")
 
@@ -795,9 +797,13 @@ class ModelGateway:
         parallel_tool_calls: bool = True, on_tool_call: Optional[Callable[..., Any]] = None,
         first_token_timeout: float | None = None, structured_result: bool = False,
         propagate_exceptions: tuple[type[Exception], ...] = (),
-        request_started_at: float | None = None,
+        request_started_at: float | None = None, on_output: Optional[Callable[[str], None]] = None,
     ) -> Tuple[Dict[str, Any], Optional[str]]:
         """Stream function calls to the validator before completion; return output items for stateless replay.
+
+        ``on_output`` is told of every event that carries output, with the name of the tool whose call is being
+        written, ``"text"`` for the text of an answer and ``""`` for reasoning. Status and keepalive events are
+        not output: a relay sends them also while nothing comes.
 
         A callback runs once per call, even when both argument-done and item-done are emitted.
         Cancellation closes the SSE response and the client. No tool arguments enter logs here.
@@ -838,7 +844,8 @@ class ModelGateway:
                 stream = await create()
             return await self._consume_tool_stream(
                 stream, on_tool_call, started, first_token_timeout=first_token_timeout,
-                structured_result=structured_result, propagate_exceptions=propagate_exceptions)
+                structured_result=structured_result, propagate_exceptions=propagate_exceptions,
+                on_output=on_output)
         except propagate_exceptions:
             raise
         except Exception as exc:
@@ -851,6 +858,8 @@ class ModelGateway:
                     code = body.get("code") if isinstance(body, dict) else None
                     reason = {"vision_unsupported": "vision_unsupported", "content_filter": "content_filtered"}.get(code, reason)
                 return {"status": "failed", "error_reason": reason}, None
+            if getattr(exc, "code", None) == STREAM_INCOMPLETE:
+                return {}, STREAM_INCOMPLETE
             return {}, self._error(exc, key)[1]
         finally:
             if stream is not None:
@@ -862,6 +871,7 @@ class ModelGateway:
         self, stream: Any, callback: Optional[Callable[..., Any]], started: float,
         *, first_token_timeout: float | None = None, structured_result: bool = False,
         propagate_exceptions: tuple[type[Exception], ...] = (),
+        on_output: Optional[Callable[[str], None]] = None,
     ) -> Tuple[Dict[str, Any], Optional[str]]:
         items: Dict[int, Dict[str, Any]] = {}
         item_indices: Dict[str, int] = {}
@@ -975,6 +985,8 @@ class ModelGateway:
                 if previous_index is not None and previous_index != index:
                     await deliver(previous_index)
                 previous_index = index
+            if on_output is not None and str(kind).endswith(".delta") and data.get("delta"):
+                on_output("" if "reasoning" in kind else str(items.get(index, {}).get("name") or "text"))
             if kind in _REASONING_DELTAS and data.get("delta") and first_reasoning is None:
                 first_reasoning = round(time.monotonic() - started, 4)
             if kind in ("response.output_item.added", "response.output_item.done"):
@@ -985,6 +997,8 @@ class ModelGateway:
                 old.update(item)
                 if item.get("id"):
                     item_indices[item["id"]] = index
+                if on_output is not None and item.get("type"):
+                    on_output(str(items[index].get("name") or "") if item["type"] == "function_call" else "")
                 if kind.endswith(".done") or item.get("type") != "function_call":
                     await deliver(index, final=kind.endswith(".done"))
             elif kind == "response.function_call_arguments.delta" and index is not None:
@@ -1015,6 +1029,8 @@ class ModelGateway:
                 error = response.get("error") or data.get("error") or data
                 if isinstance(error, dict) and error.get("code") == "vision_unsupported":
                     return {}, "vision_unsupported"
+                if isinstance(error, dict) and error.get("code") == STREAM_INCOMPLETE:
+                    return {}, STREAM_INCOMPLETE
                 return {}, self._incomplete_tool_error(
                     (response.get("incomplete_details") or {}).get("reason"))
         return structured("truncated", "stream_truncated") if structured_result else ({}, "stream_truncated: no response.completed")

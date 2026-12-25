@@ -727,6 +727,25 @@ def test_every_stage_gets_what_the_turn_has_left(service_files) -> None:  # noqa
         assert total - 10 < seen["writer"] <= total - 1.0
 
 
+def test_a_plan_finished_after_its_time_costs_the_writer_nothing(service_files) -> None:  # noqa: F811
+    seen: list[float] = []
+    run_planner, write_turn = dialogue_turn.run_planner, dialogue_turn.write_turn
+
+    async def planning(arm: Any, history: Any, latest: str, context: Any) -> Any:
+        planned = await run_planner(arm, history, latest, dataclasses.replace(context, budget_seconds=None))
+        await asyncio.sleep(4.0)
+        return planned
+
+    async def writing(arm: Any, request: Any, context: Any) -> Any:
+        seen.append(context.budget_seconds)
+        return await write_turn(arm, request, context)
+
+    turn = _turn(service_files, Script([plan()]), valves=_dialogue(), patches=(
+        patch.object(dialogue_turn, "TURN_BUDGET_SECONDS", dialogue_turn.WRITER_RESERVE_SECONDS + 1.0),
+        patch.object(dialogue_turn, "run_planner", planning), patch.object(dialogue_turn, "write_turn", writing)))
+    assert turn.text and seen[0] > dialogue_turn.WRITER_RESERVE_SECONDS - 1.0
+
+
 def test_a_turn_out_of_time_starts_no_writer_call(service_files) -> None:  # noqa: F811
     script = Script([plan()])
     turn = _turn(service_files, script, valves=_dialogue(), patches=(

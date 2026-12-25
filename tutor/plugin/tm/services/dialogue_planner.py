@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union, get_args
 
 from tm.host.ports import BridgeFatalError
-from tm.infra.model_gateway import ModelGateway
+from tm.infra.model_gateway import STREAM_INCOMPLETE, ModelGateway
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services.bridge import BridgeSource, BridgeSourceFormatter
 from tm.services.calculation import (
@@ -27,7 +27,7 @@ from tm.services.dialogue_arms import EffectiveArm
 from tm.services.dialogue_attachments import NO_WORDS, TURN_DEGREES, AttachmentSet, refuses_pictures
 from tm.services.dialogue_focus import FIELD as FOCUS_FIELD, CoursePoints, plan_schema
 from tm.services.dialogue_memory import EarlierTurns, SessionMemory
-from tm.services.plan_claims import CHECK_POOL, ClaimRunner
+from tm.services.plan_claims import CHECK_POOL, CLAIM_SECONDS, ClaimRunner
 from tm.services.plan_drafting import EDIT, SUBMIT, TOOL_NAMES, WRITE, PlanDrafting
 from tm.services.source_identity import MaterialKind
 from tm.services.teaching_plan import EDIT_SCHEMA, PLAN_SCHEMA, Given, TurnPlan
@@ -60,8 +60,18 @@ PLANNER_BUDGET_RESERVE_SECONDS = 10.0
 #: With less than this left (at most a quarter of the budget) a usable draft is taken as it is, and a
 #: planner without one is offered only the tools that write and submit it.
 SUBMIT_ONLY_SECONDS = 20.0
-#: One planner call. Over 135 turns the slowest turn averaged 40 seconds a call, so a longer one hangs.
-MAX_CALL_SECONDS = 45.0
+#: How long one call may bring no output before it is asked again. A call that answers nearly always
+#: starts sooner; waiting longer costs more than a second try.
+FIRST_OUTPUT_SECONDS = 25.0
+#: The same between two pieces of output once the model writes: then they come many times a second. A
+#: call that keeps writing is never cut for its length, because what it wrote would be lost whole.
+STALL_SECONDS = 15.0
+#: One call to a model whose answer comes in one piece, so that nothing shows whether it is at work.
+#: Longer than almost every answer takes.
+UNSTREAMED_CALL_SECONDS = 45.0
+#: What a plan that is being written when the budget ends gets on top of it, its claims included. Broken
+#: off there, the turn would have no plan and the student nothing for the whole wait.
+PLAN_GRACE_SECONDS = 30.0
 #: Replies of one run that call no tool on offer; at this many the run ends with what it has.
 MAX_IDLE_REPLIES = 2
 #: Failed model calls repeated in one run: a dropped connection, a busy relay, a silent or cut-off
@@ -718,6 +728,8 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             if context.budget_seconds and context.budget_seconds > 0 else None)
     # What tools may use: the rest is kept for the call that ends the plan.
     tools_end = ends - PLANNER_BUDGET_RESERVE_SECONDS if ends is not None else None
+    # A plan that was being written when the budget ended is still checked once.
+    plan_end = ends + PLAN_GRACE_SECONDS if ends is not None else None
     if calculation is not None:
         calculation.deadline = ends
     searcher = MaterialSearch(context)
@@ -781,6 +793,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
     idle_replies = 0
     auxiliary_calls_used = 0
     call_retries = 0
+    asked_at_once = False
     # Pages, checks and malformed checks with one refusal each, searches and unusable requests
     # with one refusal or one answer that needed no search, and the attached page asked for once more.
     auxiliary_limit = (2 + (calculation.max_calls + calculation.max_format_errors + 1
@@ -819,8 +832,13 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 if last or not call.can_retry():
                     return failure(exc.reason, exc.detail)
                 call_retries += 1
-                log.warning("planner_call_retry reason=%s retry=%d", exc.reason, call_retries)
-                await asyncio.sleep(TRANSIENT_RETRY_DELAY_SECONDS)
+                log.warning("planner_call_retry reason=%s retry=%d",
+                            exc.detail if exc.reason == "timeout" else exc.reason, call_retries)
+                if exc.detail == STREAM_INCOMPLETE and not asked_at_once:
+                    # The provider broke off, the relay is not busy: the pause would help nobody.
+                    asked_at_once = True
+                else:
+                    await asyncio.sleep(TRANSIENT_RETRY_DELAY_SECONDS)
                 continue
             finally:
                 _add_usage(usage, context.gateway.take_usage())
@@ -935,7 +953,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             drafting.begin_reply()
             texts = []
             for call_id, name, args in plan_calls:
-                text, submitted = await drafting.handle(name, args, given, tools_end)
+                text, submitted = await drafting.handle(name, args, given, plan_end)
                 if submitted:
                     plan, focus = drafting.best()
                     return PlannerResult(plan=plan, turn_focus=focus, **fields())
@@ -1068,19 +1086,36 @@ class _Caller:
 
     async def __call__(self, system: str, conversation: List[Dict[str, Any]], *,
                        plan_only: bool = False, within: float = float("inf")) -> _Reply:
-        """Ask the model once, for at most ``within`` seconds."""
-        timeout = min(self._call_timeout, MAX_CALL_SECONDS, within)
+        """Ask the model once.
+
+        Args:
+            within: seconds after which no answer is wanted any more. Like the end of the budget, it leaves
+                a plan that is being written by then its :data:`PLAN_GRACE_SECONDS`.
+        """
+        left = min(within, self._remaining())
+        if left <= 0:
+            raise _CallError("timeout", "out_of_time")
+        streamed = self.mode == "responses_tools"
+        silence = min(self._call_timeout, FIRST_OUTPUT_SECONDS if streamed else UNSTREAMED_CALL_SECONDS)
         if self._budget is not None:
-            remaining = self._remaining()
-            if remaining <= 0:
-                raise _CallError("timeout", "planner budget exhausted")
             # Two thirds of a short budget at most, so that one silent call leaves time to ask again.
-            timeout = min(timeout, remaining, self._budget * 2 / 3)
+            silence = min(silence, self._budget * 2 / 3)
+        clock = asyncio.get_running_loop().time
+        end, writing, planning = clock() + left, False, False
+
+        def on_output(name: str) -> None:
+            nonlocal writing, planning
+            writing, planning = writing or bool(name), planning or name in TOOL_NAMES
+            latest = end + PLAN_GRACE_SECONDS - CLAIM_SECONDS if planning else end
+            timer.reschedule(min(clock() + (STALL_SECONDS if writing else silence), latest))
+
         try:
-            async with asyncio.timeout(timeout):
-                return await self._send(system, conversation, timeout, plan_only)
+            async with asyncio.timeout(min(silence, left)) as timer:
+                return await self._send(system, conversation, self._call_timeout if streamed else min(silence, left),
+                                        plan_only, on_output)
         except TimeoutError as exc:
-            raise _CallError("timeout", "planner call timed out", retry=True) from exc
+            why = "out_of_time" if clock() >= end else "stalled" if writing else "no_output"
+            raise _CallError("timeout", why, retry=True) from exc
 
     def _tools(self, protocol: str, plan_only: bool) -> List[Dict[str, Any]]:
         tools = [write_tool_definition(protocol, self._course), edit_tool_definition(protocol, self._course),
@@ -1099,13 +1134,14 @@ class _Caller:
         return tools
 
     async def _send(self, system: str, conversation: List[Dict[str, Any]],
-                    timeout: float, plan_only: bool) -> _Reply:
+                    timeout: float, plan_only: bool,
+                    on_output: Callable[[str], None]) -> _Reply:
         sizes = (self._max_tokens, self._temperature, timeout, self._gen)
         if self.mode == "responses_tools":
             reply, error = await self._gateway.responses_tools(
                 *self._args, conversation, *sizes, instructions=system,
                 tools=self._tools("responses", plan_only),
-                tool_choice="required", parallel_tool_calls=True)
+                tool_choice="required", parallel_tool_calls=True, on_output=on_output)
             _raise_on(error)
             return _Reply(self.mode, _output_text(reply.get("output") or []),
                           calls=list(reply.get("tool_calls") or []),

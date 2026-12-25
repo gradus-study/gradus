@@ -184,8 +184,8 @@ def test_one_silent_call_leaves_time_to_ask_again(monkeypatch):
 
 
 def test_a_call_that_hangs_after_others_took_time_is_asked_again(monkeypatch):
-    assert dp.MAX_CALL_SECONDS == 45.0
-    monkeypatch.setattr(dp, "MAX_CALL_SECONDS", 0.4)
+    assert dp.UNSTREAMED_CALL_SECONDS == 45.0
+    monkeypatch.setattr(dp, "UNSTREAMED_CALL_SECONDS", 0.4)
     monkeypatch.setattr(dp, "PLANNER_BUDGET_RESERVE_SECONDS", 0.1)
     upstream = Upstream(30, 30, planned(PLAN, "chat"))
     result = run_planner(upstream, "chat", budget_seconds=1.5, run=run_virtual)
@@ -193,12 +193,147 @@ def test_a_call_that_hangs_after_others_took_time_is_asked_again(monkeypatch):
 
 
 def test_a_call_that_hangs_with_too_little_time_left_fails_the_plan(monkeypatch):
-    monkeypatch.setattr(dp, "MAX_CALL_SECONDS", 0.4)
+    monkeypatch.setattr(dp, "UNSTREAMED_CALL_SECONDS", 0.4)
     monkeypatch.setattr(dp, "PLANNER_BUDGET_RESERVE_SECONDS", 1.2)
     upstream = Upstream(30, planned(PLAN, "chat"))
     result = run_planner(upstream, "chat", budget_seconds=1.5)
     assert isinstance(result, dp.PlannerFailure) and result.reason == "timeout"
     assert len(upstream.bodies) == 1
+
+
+class Timed(httpx2.AsyncByteStream):
+    """A stream that sends each event after its pause; a bare number is a pause with nothing after it."""
+
+    def __init__(self, *rows):
+        self.rows, self.closed = rows, False
+
+    async def __aiter__(self):
+        for row in self.rows:
+            pause, event = row if isinstance(row, tuple) else (row, None)
+            await asyncio.sleep(pause)
+            if event is not None:
+                yield (event if isinstance(event, str) else "data: " + json.dumps(event, ensure_ascii=False)
+                       + "\n\n").encode()
+
+    async def aclose(self):
+        self.closed = True
+
+
+def timed(*rows):
+    return httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=Timed(*rows))
+
+
+def writing(seconds, *, before=1.0, step=5.0, submitted=True, name="write_plan", arguments=PLAN):
+    """The events of a reply that writes one call for ``seconds``, a piece every ``step``."""
+    text = json.dumps(arguments, ensure_ascii=False)
+    pieces = int(seconds / step)
+    size = len(text) // pieces + 1
+    call = {"type": "function_call", "id": "f1", "call_id": "c1", "name": name}
+    done = [{**call, "arguments": text}]
+    if submitted:
+        done.append({"type": "function_call", "id": "f2", "call_id": "c2", "name": "submit_plan", "arguments": "{}"})
+    return [(before, {"type": "response.output_item.added", "output_index": 0, "item": {**call, "arguments": ""}}),
+            *((step, {"type": "response.function_call_arguments.delta", "output_index": 0,
+                      "delta": text[place * size:(place + 1) * size] or " "}) for place in range(pieces)),
+            (0, {"type": "response.completed", "response": {"status": "completed", "output": done}})]
+
+
+def planner_seconds(upstream, **context):
+    """The result, and the virtual seconds it took."""
+    async def clocked(planner):
+        started = time.monotonic()
+        return await planner, time.monotonic() - started
+
+    return run_planner(upstream, run=lambda planner: run_virtual(clocked(planner)), **context)
+
+
+def test_a_call_that_brings_nothing_is_asked_again():
+    result, seconds = planner_seconds(Upstream(timed(300), planned()), budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(dp.FIRST_OUTPUT_SECONDS)
+
+
+@pytest.mark.parametrize("empty", [
+    ": keepalive\n\n", {"type": "response.in_progress", "response": {}}, {"type": "response.queued"},
+    {"type": "response.function_call_arguments.delta", "output_index": 0, "delta": ""},
+], ids=["comment", "in progress", "queued", "empty piece"])
+def test_events_without_output_do_not_hold_a_call_open(empty):
+    result, seconds = planner_seconds(Upstream(timed(*[(4, empty)] * 50), planned()), budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(dp.FIRST_OUTPUT_SECONDS)
+
+
+def test_a_plan_that_stops_in_the_middle_is_asked_for_again():
+    half = writing(30)[:4]
+    upstream = Upstream(timed(*half, *[(4, ": keepalive\n\n")] * 50), planned())
+    result, seconds = planner_seconds(upstream, budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(16 + dp.STALL_SECONDS)
+
+
+def test_a_model_that_thinks_visibly_has_its_first_wait_again():
+    thought = {"type": "response.output_item.done", "output_index": 5, "item": {"type": "reasoning", "id": "r"}}
+    result, seconds = planner_seconds(Upstream(timed((20, thought), (20, thought), *planned_rows())), budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and result.attempts == 1 and seconds == pytest.approx(40)
+
+
+def planned_rows():
+    return [(0, row) for _pause, row in writing(5)]
+
+
+def test_a_plan_is_written_to_its_end_however_long_it_takes():
+    result, seconds = planner_seconds(Upstream(timed(*writing(80))), budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and result.attempts == 1 and result.completed_after == ""
+    assert seconds == pytest.approx(81)
+
+
+@pytest.mark.parametrize("submitted, after", [(True, ""), (False, "short_of_time")])
+def test_a_plan_being_written_when_the_budget_ends_is_finished_and_used(submitted, after):
+    # The first call uses up 60 of the 120 seconds.
+    page = writing(60, before=0, name="open_page", arguments={"id": "A1"}, submitted=False)
+    upstream = Upstream(timed(*page), timed(*writing(75, before=0, submitted=submitted)))
+    result, seconds = planner_seconds(upstream, budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and result.completed_after == after
+    assert len(upstream.bodies) == 2 and seconds == pytest.approx(135)
+
+
+def test_a_plan_still_being_written_after_its_grace_is_given_up():
+    stream = Timed(*writing(300, before=0))
+    upstream = Upstream(httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=stream))
+    result, seconds = planner_seconds(upstream, budget_seconds=120)
+    assert (result.reason, result.detail) == ("timeout", "out_of_time") and stream.closed
+    assert seconds == pytest.approx(120 + dp.PLAN_GRACE_SECONDS - dp.CLAIM_SECONDS)
+
+
+def test_only_a_plan_is_waited_for_after_the_budget():
+    search = writing(300, before=0, name="open_page", arguments={"id": "A1"})
+    result, seconds = planner_seconds(Upstream(timed(*search)), budget_seconds=120)
+    assert result.reason == "timeout" and seconds == pytest.approx(120)
+
+
+@pytest.mark.parametrize("error", [
+    {"type": "error", "code": "stream_incomplete", "message": "provider stream ended before completion"},
+    {"type": "response.failed", "response": {"error": {"code": "stream_incomplete"}}},
+    {"error": {"code": "stream_incomplete", "message": "provider stream ended before completion"}},
+], ids=["error event", "failed response", "error object"])
+def test_a_stream_the_provider_broke_off_is_asked_for_again_at_once_and_then_after_the_pause(monkeypatch, error):
+    monkeypatch.setattr(dp, "TRANSIENT_RETRY_DELAY_SECONDS", 2.0)
+    assert dp.is_transient("stream_incomplete")
+    result, seconds = planner_seconds(Upstream(sse(error), planned()), budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(0, abs=0.01)
+    result, seconds = planner_seconds(Upstream(sse(error), sse(error), planned()), budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(2)
+
+
+@pytest.mark.parametrize("failure", [
+    lambda: timed(300), lambda: timed(*writing(30)[:4], 300), lambda: timed(*writing(500)), busy,
+    lambda: httpx2.Response(400, text="bad"), lambda: httpx2.ConnectError("reset"),
+    lambda: sse({"type": "error", "code": "stream_incomplete"}), lambda: sse({"type": "response.incomplete", "response": {
+        "status": "incomplete", "incomplete_details": {"reason": "content_filter"}}}),
+], ids=["silent", "stalled", "endless", "busy", "refused", "no connection", "broken off", "filtered"])
+def test_whatever_fails_after_a_usable_draft_the_draft_is_used(failure):
+    draft = tool("write_plan", PLAN, "responses")
+    result, seconds = planner_seconds(Upstream(draft, *[failure() for _ in range(5)]), budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and result.completed_after
+    assert result.plan.said() == PLAN["points"][0]["say"]
+    assert seconds < 120 + dp.PLAN_GRACE_SECONDS
 
 
 def test_no_retry_is_started_without_time_for_an_answer():

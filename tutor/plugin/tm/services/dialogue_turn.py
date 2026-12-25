@@ -32,7 +32,7 @@ from .dialogue_arms import EffectiveArm, resolve_arm
 from .dialogue_attachments import NO_WORDS, AttachmentRef, AttachmentSet
 from .dialogue_checks import Finding, metrics, restore_entities, run_checks
 from .dialogue_focus import CoursePoints, FocusRejected
-from .dialogue_planner import (SEARCH_FAILED, CalculationChecker, WikiReader, PlannerContext,
+from .dialogue_planner import (PLAN_GRACE_SECONDS, SEARCH_FAILED, CalculationChecker, WikiReader, PlannerContext,
                                PlannerFailure, PlannerResult, run_planner)
 from .dialogue_writer import (EVIDENCE_TOKENS, CourseNotation, WriterContext, WriterFailure,
                               WriterMessages, WriterResult, build_writer_messages,
@@ -64,7 +64,7 @@ MODEL_NOT_REGISTERED = "model_not_registered"
 #: Fallback total for the turn's writer calls when ``writer_call_timeout_seconds`` is off.
 WRITER_BUDGET_SECONDS = 240.0
 #: One dialogue turn, planning to finished text. A turn normally takes 15 to 45 seconds; the app
-#: gives up on a turn after 600.
+#: gives up on a turn after 600. A plan finished in its grace makes the turn that much longer.
 TURN_BUDGET_SECONDS = 180.0
 #: Part of it the planner leaves to the writer.
 WRITER_RESERVE_SECONDS = 60.0
@@ -489,6 +489,7 @@ class _Turn:
         self.earlier_turns: Optional[EarlierTurns] = None
         self.writer_id = ""
         self.writer_deadline: Optional[float] = None
+        self.planner_overrun = 0.0
         self.record: Dict[str, Any] = {
             "arm": arm.arm or "-",
             "planner_model": arm.planner_model or "-",
@@ -708,9 +709,13 @@ class _Turn:
         owner._check_cancelled()
         context = dataclasses.replace(self._planner_context(),
                                       sources=items, evidence_tokens=evidence_tokens)
+        began = time.monotonic()
         first = await owner._await_with_heartbeat(
             run_planner(self.arm, history, latest, context),
             self.emitter, "⑤ 对话规划仍在进行")
+        # A plan finished after its time must not cost the writer its own.
+        self.planner_overrun = min(PLAN_GRACE_SECONDS,
+                                   max(0.0, time.monotonic() - began - context.budget_seconds))
         self._log_plan("plan", first)
         if isinstance(first, PlannerFailure):
             self._fail("planner:" + first.reason, "planning_failed")
@@ -742,7 +747,7 @@ class _Turn:
         return self.arm.planner_model or self.owner._planner_id(self.inputs.user_valves, "simple")
 
     def _turn_remaining(self) -> float:
-        return self.started + TURN_BUDGET_SECONDS - time.monotonic()
+        return self.started + TURN_BUDGET_SECONDS + self.planner_overrun - time.monotonic()
 
     def _planner_budget(self) -> float:
         """What the turn has left, less the writer's share.
