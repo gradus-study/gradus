@@ -496,17 +496,8 @@ def test_calculation_outer_timeout_preserves_reserved_time(monkeypatch):
         timeouts.append(seconds)
         return Timeout()
 
-    async def operation(*args, **kwargs):
-        pytest.fail("timed out")
-
-    # Return an awaitable with no unawaited coroutine when __aenter__ times out.
-    class Pending:
-        def __await__(self):
-            return operation().__await__()
-
     monkeypatch.setattr(dp.asyncio, "timeout", timeout)
-    monkeypatch.setattr(dp.asyncio, "to_thread", lambda *a, **kw: Pending())
-    result = run_async(dp.CalculationChecker().invoke(
+    result = run_async(dp.CalculationChecker(verify_fn=lambda *a, **kw: pytest.fail("timed out")).invoke(
         '{"lhs":"1","op":"=","rhs":"1","vars":{}}', deadline=112.0))
     assert timeouts == [2.0] and result["verdict"] == "cannot tell"
     assert result["evidence"][0]["detail"] == "calculation timed out"

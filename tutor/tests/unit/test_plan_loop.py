@@ -336,4 +336,9 @@ def test_every_tool_says_what_it_is_for():
     tools = {tool["name"]: tool for tool in gateway.calls[0][2]["tools"]}
     assert list(tools)[:3] == [WRITE, EDIT, SUBMIT] and all(tool["description"] for tool in tools.values())
     assert tools[SUBMIT]["parameters"]["properties"] == {}
+    assert "turn_focus" not in json.dumps(tools)
+    # Every reason for which a submission is turned down.
+    for reason in ("a claim fails", "points to nothing", "used twice", "empty say", "empty check", "nothing to teach or ask",
+                   "not all of it"):
+        assert reason in tools[SUBMIT]["description"]
     assert result.attempts == 1

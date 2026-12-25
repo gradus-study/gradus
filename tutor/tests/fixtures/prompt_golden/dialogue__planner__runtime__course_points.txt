@@ -3,7 +3,7 @@ The student is working through a course. These are the points of its outline up 
 {points}
 </course_points>
 <turn_focus>
-Academic affairs keeps the student's place in the course from what you report. Add one field to the plan you write with write_plan, beside `points`:
+Academic affairs keeps the student's place in the course from what you report. Add one field to the plan you write with write_plan, beside `points`; edit_plan can replace it:
 "turn_focus": {
   "points": [{"label": "kp_0", "relation": "teach or qa", "coverage": "partial or complete", "learner_said": "…", "taught": "…"}],
   "navigation": "stay, next, skip or back"

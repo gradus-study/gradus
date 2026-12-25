@@ -290,6 +290,24 @@ def test_a_draft_taken_without_its_submission_keeps_its_own_declaration():
     assert result.completed_after == "same_draft" and result.turn_focus == raw["turn_focus"]
 
 
+@pytest.mark.parametrize("edits", [[{"action": "delete", "id": "2"}], []])
+def test_an_edit_can_change_the_declaration(edits):
+    after = declared(point(coverage="partial"), navigation="next")
+    calls = [{"output": [{"type": "function_call", "id": f"f{n}", "call_id": f"c{n}", "name": name, "arguments": args}
+                         for n, (name, args) in enumerate(rows)],
+              "tool_calls": [{"id": f"c{n}", "type": "function", "function": {"name": name, "arguments": args}}
+                             for n, (name, args) in enumerate(rows)]} for rows in (
+        [("write_plan", json.dumps(plan(points=[item("1", "a"), item("2", "b")], turn_focus=declared(point()))))],
+        [("edit_plan", json.dumps({"edits": edits, "turn_focus": after})), ("submit_plan", "{}")])]
+    gateway = FakeGateway([(call, None) for call in calls])
+    result = run(gateway, course=course())
+    assert result.completed_after == "" and result.turn_focus == after
+    assert len(result.plan.points) == 2 - len(edits)
+    edit = gateway.calls[0][2]["tools"][1]
+    assert FIELD in edit["parameters"]["properties"] and FIELD not in edit["parameters"]["required"]
+    assert FIELD in edit["description"]
+
+
 def test_candidates_with_ambiguous_ids_offer_no_report():
     view = SimpleNamespace(active=True, points=lambda: [{"id": "kp"}, {"id": "kp"}], current=lambda: None)
     assert CoursePoints.from_view(view) is None

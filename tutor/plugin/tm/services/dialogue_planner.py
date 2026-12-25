@@ -25,9 +25,9 @@ from tm.services.calculation import (
 )
 from tm.services.dialogue_arms import EffectiveArm
 from tm.services.dialogue_attachments import NO_WORDS, TURN_DEGREES, AttachmentSet, refuses_pictures
-from tm.services.dialogue_focus import CoursePoints, plan_schema
+from tm.services.dialogue_focus import FIELD as FOCUS_FIELD, CoursePoints, plan_schema
 from tm.services.dialogue_memory import EarlierTurns, SessionMemory
-from tm.services.plan_claims import ClaimRunner
+from tm.services.plan_claims import CHECK_POOL, ClaimRunner
 from tm.services.plan_drafting import EDIT, SUBMIT, TOOL_NAMES, WRITE, PlanDrafting
 from tm.services.source_identity import MaterialKind
 from tm.services.teaching_plan import EDIT_SCHEMA, PLAN_SCHEMA, Given, TurnPlan
@@ -110,21 +110,24 @@ def write_tool_definition(protocol: str, course: Optional[CoursePoints] = None) 
                  plan_schema(PLAN_SCHEMA, course))
 
 
-def edit_tool_definition(protocol: str) -> Dict[str, Any]:
+def edit_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
     return _tool(protocol, EDIT,
                  "Change parts of the current draft, several in one call; they are applied in order. set replaces only "
                  "the cells given (say, basis, check.run, check.judge) of one item; add puts in a new item; delete "
                  "takes one out; move changes its place. Ids stay as they are. The result is the whole draft again; "
                  "only claims that changed are calculated again. submit_plan may follow in the same reply. In an item null "
                  "is a cell not given; [] takes its claims away and \"\" its basis. shape, point_closed and "
-                 "handoff_request are taken away by null.",
-                 EDIT_SCHEMA)
+                 "handoff_request are taken away by null."
+                 + (f" After changing or deleting points, see whether {FOCUS_FIELD} still says what this turn "
+                    "explains; when it does not, give it here again, whole." if course else ""),
+                 plan_schema(EDIT_SCHEMA, course, required=False))
 
 
 def submit_tool_definition(protocol: str) -> Dict[str, Any]:
     return _tool(protocol, SUBMIT,
                  "Hand in the current draft and end planning; it takes no arguments. Refused while a claim fails, a "
-                 "citation points to nothing, an id is used twice, or an item has an empty say or an empty check. "
+                 "citation points to nothing, an id is used twice, an item has an empty say or an empty check, or there is "
+                 "nothing to teach or ask, and when the change before it in the same reply was not made or not all of it. "
                  "A claim that cannot be told does not hold it back.",
                  {"type": "object", "additionalProperties": False, "properties": {}})
 
@@ -445,20 +448,20 @@ class CalculationChecker:
                 {"engine": "coordinator", "method": "timeout", "detail": "planner budget reserved"}]}
             self._record(problem, "cannot tell", time.monotonic() - started, "planner_budget_reserved")
             return result
-        try:
+
+        def check() -> Any:
             # Keep ten seconds for the planner's submission. The per-engine cap
             # is five seconds, while the symbolic cascade may use eight across
             # engines; shrinking both to one engine's cap cuts off fallback work.
-            verify_timeout = min(5.0, available) if available is not None else 5.0
-            symbolic_budget = min(8.0, available) if available is not None else 8.0
-            operation = asyncio.to_thread(
-                self.verify_fn, problem, timeout_seconds=verify_timeout,
-                symbolic_budget_seconds=symbolic_budget)
-            if available is None:
-                verified = await operation
-            else:
-                async with asyncio.timeout(available):
-                    verified = await operation
+            left = stop - time.monotonic() - PLANNER_BUDGET_RESERVE_SECONDS if stop is not None else float("inf")
+            if left <= 0:
+                raise TimeoutError
+            return self.verify_fn(problem, timeout_seconds=min(5.0, left), symbolic_budget_seconds=min(8.0, left))
+
+        try:
+            async with asyncio.timeout(available):
+                # It may wait there for a slot, and is taken out when its time is up before it got one.
+                verified = await asyncio.get_running_loop().run_in_executor(CHECK_POOL, check)
         except InvalidProblem as exc:
             self.calls -= 1
             return self._format_error(problem, started, exc)
@@ -1080,7 +1083,7 @@ class _Caller:
             raise _CallError("timeout", "planner call timed out", retry=True) from exc
 
     def _tools(self, protocol: str, plan_only: bool) -> List[Dict[str, Any]]:
-        tools = [write_tool_definition(protocol, self._course), edit_tool_definition(protocol),
+        tools = [write_tool_definition(protocol, self._course), edit_tool_definition(protocol, self._course),
                  submit_tool_definition(protocol)]
         if plan_only:
             return tools

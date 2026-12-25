@@ -20,12 +20,12 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "c961ad18ac06455f4fabd9fa0357f22e2bf8ceed90568a623aa870cfc72f82ae",
-    "version": 48
+    "sha256": "6ef5058bd319c728c92d766f5d4efafd26e6952f8e6fe33c1e403309bb36e7ed",
+    "version": 49
   },
   "dialogue/planner/runtime/course_points": {
-    "sha256": "e63a1e34cb7b66b0fa3214b723714f14ff0ed832533e79d8fcb1a62d5fcb4e89",
-    "version": 4
+    "sha256": "6a978f6e43c6ee697cc11c1c96a3ca68d1d28b523b778fc62c760f17adc97c14",
+    "version": 5
   },
   "dialogue/planner/runtime/json_mode": {
     "sha256": "98a82ea5ab21e7dac1d225ab09f0d629e709f68f824ac1ed452c9bb316702cda",
@@ -140,8 +140,8 @@
     "version": 22
   },
   "dialogue/planner/wiki/T7-checking-calculations": {
-    "sha256": "5f771e8c955d916b236b466f82e64fbaa5b9a47195a39e69960b4a03ce6aff4c",
-    "version": 4
+    "sha256": "5bbe9b2b6322ac5ad14f502c9c2e341daef89b4e88b556ca3444205e9d31be34",
+    "version": 5
   },
   "dialogue/planner/wiki/T8-analogies": {
     "sha256": "13d373be786fbd0f6322abeac9e98d239212247be33c897537212bb8d3eb1674",

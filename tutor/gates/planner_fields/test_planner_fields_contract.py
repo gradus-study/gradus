@@ -177,6 +177,24 @@ def test_teaching_plan_is_refused_only_for_what_code_can_know():
     assert found(plan_item("1", say="根据教材", basis="《合成教材》第 3 章", check={"run": [], "judge": "无"})) == []
 
 
+def test_teaching_plan_with_a_claim_that_fails_is_refused_until_it_is_right():
+    from tm.services.plan_claims import ClaimRunner
+    from tm.services.plan_drafting import EDIT, SUBMIT, WRITE, PlanDrafting
+    from tm.services.teaching_plan import Given
+
+    def check(rhs: str) -> dict:
+        return {"run": [{"lhs": "2+2", "op": "=", "rhs": rhs, "vars": {}}], "judge": "合成判断"}
+
+    async def drafts() -> list:
+        drafting, submitted = PlanDrafting(ClaimRunner()), []
+        for name, args in ((WRITE, raw_plan(points=[plan_item("1", check=check("5"))])), (SUBMIT, {}),
+                           (EDIT, {"edits": [{"action": "set", "id": "1", "check": check("4")}]}), (SUBMIT, {})):
+            submitted.append((await drafting.handle(name, args, Given(), None))[1])
+        return submitted
+
+    assert asyncio.run(drafts()) == [False, False, False, True]
+
+
 def test_teaching_plan_drops_retired_fields():
     from tm.services.teaching_plan import read_plan
 

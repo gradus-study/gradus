@@ -1,4 +1,4 @@
-<!-- version: 4 -->
+<!-- version: 5 -->
 <!-- note: added to the planner's user message, with the `turn_focus` plan field, only when the request carries a ready mastery snapshot; without a course neither is sent. {points}: one line per snapshot point (dialogue_focus.CoursePoints), names and records escaped. -->
 <!-- src: each point is reported with its relation and coverage; coverage judged by the explanation side against the objective, and explained is not understood (saying "I got it" shows neither); navigation is recorded as a fact. Labels, limits, one main point per turn, cursor effects and the wire navigation are code (dialogue_focus.py), not written here. "partial when you cannot tell": a wrong `complete` moves the student past a point, a wrong `partial` only keeps them on it. Not leaving a point this turn teaches, or one not started, is code too; `skip` is a planner value, sent on the wire as `next`. The records are worded to match <learning_records> in core. Later points are not in the snapshot. Coverage standards per point are not supplied yet; add them to {points} when they are. -->
 <course_points>
@@ -6,7 +6,7 @@ The student is working through a course. These are the points of its outline up 
 {points}
 </course_points>
 <turn_focus>
-Academic affairs keeps the student's place in the course from what you report. Add one field to the plan you write with write_plan, beside `points`:
+Academic affairs keeps the student's place in the course from what you report. Add one field to the plan you write with write_plan, beside `points`; edit_plan can replace it:
 "turn_focus": {
   "points": [{"label": "kp_0", "relation": "teach or qa", "coverage": "partial or complete", "learner_said": "…", "taught": "…"}],
   "navigation": "stay, next, skip or back"

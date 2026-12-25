@@ -2,7 +2,8 @@
 """Runs the claims written in a teaching plan on the calculation service.
 
 Claims run on their own while a draft is being written, so they have limits the planner does not
-see: how many of one plan, how long together, and how many at once in the whole process.
+see: how many of one plan and how long together. How many run at once is one limit for the whole
+process, shared with the checks the planner asks for itself.
 """
 
 from __future__ import annotations
@@ -22,8 +23,9 @@ from .calculation.types import Result
 MAX_CLAIMS_PER_PLAN = 12
 #: Seconds for all claims of one draft together.
 CLAIM_SECONDS = 8.0
-#: Claims running at once in this process, for all turns: each one starts two engine processes.
-CLAIMS_AT_ONCE = 2
+#: Calculations running at once in this process, for all turns, claims and ``check_calculation``
+#: together: each one starts two engine processes.
+CHECKS_AT_ONCE = 2
 _ENGINE_SECONDS = 5.0
 #: What a claim leaves of the time for starting and stopping its processes.
 _MARGIN_SECONDS = 0.3
@@ -31,7 +33,9 @@ _MAX_DETAIL_CHARS = 200
 
 # A thread cannot be interrupted, so a slot is held until its engines stop, also when the turn is
 # cancelled. Each is started with no more time than its draft has left, which bounds that.
-_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=CLAIMS_AT_ONCE, thread_name_prefix="plan-claim")
+CHECK_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=CHECKS_AT_ONCE, thread_name_prefix="calculation")
+#: The evidence of an engine that ran out of time.
+_TIMED_OUT = ("timeout", "symbolic_budget_exhausted")
 
 Verdict = Literal["holds", "fails", "cannot tell", "not read", "not run"]
 _VERDICTS: Dict[str, Verdict] = {"成立": "holds", "不成立": "fails", "无法判断": "cannot tell"}
@@ -39,22 +43,29 @@ _VERDICTS: Dict[str, Verdict] = {"成立": "holds", "不成立": "fails", "无�
 
 @dataclasses.dataclass(frozen=True)
 class ClaimResult:
-    """``detail`` is for the model: it can quote the claim, so it is never logged."""
+    """What became of one claim.
+
+    Attributes:
+        detail: for the model; it can quote the claim, so it is never logged.
+        final: whether running the claim again would say the same; not so when it had too little time.
+    """
 
     verdict: Verdict
     detail: str = ""
+    final: bool = True
 
     def __str__(self) -> str:
         return f"{self.verdict} ({self.detail})" if self.detail else self.verdict
 
 
 NOT_RUN_LIMIT = ClaimResult("not run", f"only {MAX_CLAIMS_PER_PLAN} claims of a plan are run")
-NOT_RUN_TIME = ClaimResult("not run", "no time left for it")
+NOT_RUN_TIME = ClaimResult("not run", "no time left for it", final=False)
+TOO_LONG = ClaimResult("cannot tell", "it took too long", final=False)
 SWITCHED_OFF = ClaimResult("not run", "calculation is unavailable")
 
 
 class ClaimRunner:
-    """The claims of one turn's drafts. A claim that has a result is not run again.
+    """The claims of one turn's drafts. A claim with a final result is not run again.
 
     Attributes:
         runs: one entry for each draft that had claims, with counts and times only.
@@ -86,7 +97,7 @@ class ClaimRunner:
             if not isinstance(claim, ClaimResult) and claim[0] not in self._known:
                 waiting[claim[0]] = claim[1]
         fresh = await self._run(waiting, stop) if waiting else {}
-        self._known.update({key: result for key, result in fresh.items() if result.verdict != "not run"})
+        self._known.update({key: result for key, result in fresh.items() if result.final})
         results = [claim if isinstance(claim, ClaimResult)
                    else self._known.get(claim[0]) or fresh.get(claim[0]) or NOT_RUN_LIMIT for claim in read]
         self.runs.append({"claims": len(claims), "started": len(waiting),
@@ -103,14 +114,14 @@ class ClaimRunner:
         return json.dumps(problem, sort_keys=True), problem
 
     async def _run(self, problems: Dict[str, Any], stop: float) -> Dict[str, ClaimResult]:
-        futures = {key: _POOL.submit(self._check, problem, stop) for key, problem in problems.items()}
+        futures = {key: CHECK_POOL.submit(self._check, problem, stop) for key, problem in problems.items()}
         try:
             await asyncio.wait([asyncio.wrap_future(future) for future in futures.values()],
                                timeout=max(0.0, stop - time.monotonic()))
         finally:
             unstarted = {key for key, future in futures.items() if future.cancel()}
         return {key: NOT_RUN_TIME if key in unstarted
-                else future.result() if future.done() else ClaimResult("cannot tell", "it took too long")
+                else future.result() if future.done() else TOO_LONG
                 for key, future in futures.items()}
 
     def _check(self, problem: Any, stop: float) -> ClaimResult:
@@ -126,6 +137,9 @@ class ClaimRunner:
         except (ValueError, OSError, RuntimeError):
             return ClaimResult("cannot tell", "the calculation failed")
         verdict = _VERDICTS[result.verdict]
+        if (verdict == "cannot tell" and seconds < _ENGINE_SECONDS
+                and any(item.detail in _TIMED_OUT for item in result.evidence)):
+            return TOO_LONG
         if verdict != "fails":
             return ClaimResult(verdict)
         against = [item.detail for item in result.evidence if item.verdict == result.verdict]
@@ -134,4 +148,4 @@ class ClaimRunner:
         return ClaimResult(verdict, against[0][:_MAX_DETAIL_CHARS] if against else "")
 
 
-__all__ = ["CLAIMS_AT_ONCE", "CLAIM_SECONDS", "ClaimResult", "ClaimRunner", "MAX_CLAIMS_PER_PLAN"]
+__all__ = ["CHECKS_AT_ONCE", "CHECK_POOL", "CLAIM_SECONDS", "ClaimResult", "ClaimRunner", "MAX_CLAIMS_PER_PLAN"]

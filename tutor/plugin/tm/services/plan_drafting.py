@@ -30,7 +30,7 @@ REVISION_SECONDS = 60.0
 #: With less than this left of them another model call is not started.
 LEAST_CALL_SECONDS = 5.0
 
-_LOGGED_ID = re.compile(r"[a-z]?\d{1,3}|shape|point_closed|handoff|handoff_request")
+_LOGGED_ID = re.compile(r"[a-z]?\d{1,3}|shape|point_closed|handoff|handoff_request|turn_focus")
 
 
 class PlanDrafting:
@@ -135,8 +135,11 @@ class PlanDrafting:
         if args is None:
             return self._unread(entry, "Nothing was changed: the arguments must be one JSON object.")
         if name == EDIT:
-            edited = edit_plan(before, args)
+            focus = args.get(FOCUS_FIELD) if self._has_course else None
+            edited = edit_plan(before, args, may_be_empty=focus is not None)
             plan, changed, left_out = edited.plan, edited.changed, edited.refused
+            if focus is not None:
+                self._focus, changed = focus, (*changed, FOCUS_FIELD)
         else:
             plan = read_plan(args)
             if not isinstance(plan, TurnPlan):

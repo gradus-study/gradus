@@ -7,7 +7,7 @@ import pathlib
 
 import pytest
 
-from service.tm_service.schemas import TurnRequest
+from service.tm_service.schemas import TURN_POINTS_MAX_BYTES, TurnRequest
 from service.tm_service.turn_points import TurnPointsRelay, readable_earlier_turns
 from contracts_examples import TURN_POINTS
 from plans import claim, item as plan_item, teaching_plan
@@ -82,6 +82,22 @@ def test_the_materials_are_the_cited_ones_once_and_in_order():
     assert relayed(data) == [data]
     ranged = reported(teaching_plan("推导见 [1]–[4]"))
     assert [row["n"] for row in ranged["materials"]] == [1, 2, 3, 4] and ranged["materials"][3]["page"] is None
+
+
+@pytest.mark.parametrize("bad", [float("inf"), float("nan"), ["interval", 0, float("inf")], "\ud800"])
+def test_a_claim_that_cannot_be_stored_goes_and_the_rest_stays(bad):
+    good = claim("x", "x", x="real")
+    data = reported(teaching_plan(points=[plan_item("1", "a", run=[claim("x", "x", x=bad), good])]))
+    assert data["points"][0]["check"]["run"] == [good] and relayed(data) == [data]
+
+
+def test_points_that_are_too_long_give_up_their_claims_first():
+    assert turn_points.MAX_BYTES == TURN_POINTS_MAX_BYTES
+    long = claim("x+" * 2000 + "x", "x", x="real")
+    data = reported(teaching_plan(points=[plan_item(str(n), "字" * 40, "[material 2]", [long] * 4) for n in range(1, 5)]))
+    assert relayed(data) == [data] and data["materials"]
+    assert [(p["say"], p["check"]["run"]) for p in data["points"]] == [("字" * 40, [])] * 4
+    assert relayed(reported(teaching_plan("字" * 11000))) == []
 
 
 def test_a_source_the_contract_cannot_name_is_left_out():

@@ -125,9 +125,10 @@ class PlanItem:
     judge: str = ""
 
     def as_dict(self) -> Dict[str, Any]:
-        """The item as it is stored; without unreadable claims and those over the limit."""
+        """The item as it is stored; without claims that are unreadable, over the limit or not valid JSON."""
         return {"id": self.id, "say": self.say, "basis": self.basis,
-                "check": {"run": [dict(claim) for claim in self.run if _well_formed(claim)][:MAX_CLAIMS_PER_ITEM],
+                "check": {"run": [dict(claim) for claim in self.run
+                                  if _well_formed(claim) and _is_json(claim)][:MAX_CLAIMS_PER_ITEM],
                           "judge": self.judge}}
 
 
@@ -182,6 +183,15 @@ def _well_formed(claim: Any) -> bool:
                     for side in ("lhs", "rhs"))
             and claim["op"] in OPERATORS and isinstance(claim["vars"], Mapping)
             and len(claim["vars"]) <= _MAX_VARIABLES)
+
+
+def _is_json(claim: Any) -> bool:
+    """Whether strict JSON can hold it: Python's reader lets a bare ``Infinity`` or half a character in."""
+    try:
+        json.dumps(claim, ensure_ascii=False, allow_nan=False).encode()
+    except ValueError:
+        return False
+    return True
 
 
 # ── problems ──────────────────────────────────────────────────────────────────────
@@ -376,10 +386,13 @@ class _EditRefused(ValueError):
     """An edit that names something the plan does not have; the message is for the model."""
 
 
-def edit_plan(plan: TurnPlan, raw: Any) -> Edited:
+def edit_plan(plan: TurnPlan, raw: Any, *, may_be_empty: bool = False) -> Edited:
     """Apply the edits in order. One that cannot be applied is left out and the others stand.
 
     Ids never change, so what other items cite keeps its meaning.
+
+    Args:
+        may_be_empty: the call changes something outside the plan, so it need not change the plan.
     """
     args = raw if isinstance(raw, Mapping) else {}
     lists: Dict[str, List[PlanItem]] = {
@@ -399,7 +412,7 @@ def edit_plan(plan: TurnPlan, raw: Any) -> Edited:
         fields["handoff"] = handoff_named(args["handoff"]) or plan.handoff
         if not handoff_named(args["handoff"]):
             refused.append("handoff: use none or academic_affairs")
-    if not changed and not refused and not fields:
+    if not changed and not refused and not fields and not may_be_empty:
         refused.append("edits: nothing to change was given")
     edited = dataclasses.replace(
         plan, student=tuple(lists["student"]), points=tuple(lists["points"]),

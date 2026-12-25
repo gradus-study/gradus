@@ -11,6 +11,7 @@ from plans import claim
 
 from tm.services import plan_claims as pc
 from tm.services.calculation.types import Evidence, Result
+from tm.services.dialogue_planner import PLANNER_BUDGET_RESERVE_SECONDS, CalculationChecker
 
 SAMPLE = pathlib.Path(__file__).parents[1] / "fixtures/teaching_plans/laplace-sigma.json"
 
@@ -87,7 +88,7 @@ def test_plans_checked_at_the_same_time_share_the_slots():
         await asyncio.gather(*(runner.run(sums(3, 10 * n)) for n, runner in enumerate(runners)))
 
     asyncio.run(together())
-    assert len(engine.seen) == 9 and engine.most == pc.CLAIMS_AT_ONCE
+    assert len(engine.seen) == 9 and engine.most == pc.CHECKS_AT_ONCE
 
 
 @pytest.mark.parametrize("through", ["limit", "deadline"])
@@ -103,6 +104,62 @@ def test_what_does_not_run_in_time_is_not_run_and_can_run_later(monkeypatch, thr
     monkeypatch.undo()
     engine.seconds = 0
     assert set(verdicts(run(runner, sums(6)))) <= {"holds", "cannot tell"}
+
+
+def test_a_check_the_planner_asked_for_waits_for_the_same_slots():
+    engine = Engine(0.05)
+
+    async def together():
+        checkers = [CalculationChecker(verify_fn=engine) for _ in range(3)]
+        await asyncio.gather(
+            pc.ClaimRunner(verify_fn=engine).run(sums(4)),
+            *(checker.invoke(json.dumps(claim("x", "x", x="real"))) for checker in checkers))
+
+    asyncio.run(together())
+    assert len(engine.seen) == 7 and engine.most == pc.CHECKS_AT_ONCE
+
+
+def test_a_check_that_gets_no_slot_in_time_never_starts():
+    engine = Engine(0.4)
+
+    async def crowded():
+        claims = asyncio.create_task(pc.ClaimRunner(verify_fn=engine).run(sums(pc.CHECKS_AT_ONCE)))
+        await asyncio.sleep(0.05)
+        deadline = time.monotonic() + PLANNER_BUDGET_RESERVE_SECONDS + 0.1
+        result = await CalculationChecker(verify_fn=engine).invoke(json.dumps(claim("x", "x", x="real")), deadline=deadline)
+        await claims
+        return result
+
+    assert asyncio.run(crowded())["verdict"] == "cannot tell"
+    assert len(engine.seen) == pc.CHECKS_AT_ONCE
+
+
+@pytest.mark.parametrize("seconds, runs", [(1.0, 2), (pc.CLAIM_SECONDS, 1)])
+def test_a_claim_cut_short_runs_again_and_one_that_had_its_full_time_does_not(seconds, runs):
+    seen = []
+
+    def slow(problem, **_limits):
+        seen.append(problem)
+        return Result("无法判断", [Evidence("sympy", "无法判断", "timeout")])
+
+    runner = pc.ClaimRunner(verify_fn=slow)
+    for _ in range(2):
+        (result,) = run(runner, sums(1), deadline=time.monotonic() + seconds)
+        assert result.verdict == "cannot tell"
+    assert len(seen) == runs
+
+
+def test_a_result_that_came_too_late_is_not_kept():
+    seconds = [0.6, 0]
+
+    def late(_problem, **_limits):
+        time.sleep(seconds.pop(0))
+        return Result("成立", [])
+
+    runner = pc.ClaimRunner(verify_fn=late)
+    (result,) = run(runner, sums(1), deadline=time.monotonic() + 0.4)
+    assert str(result) == "cannot tell (it took too long)"
+    assert verdicts(run(runner, sums(1))) == ["holds"]
 
 
 def test_no_time_left_starts_nothing():
@@ -123,7 +180,7 @@ def test_a_cancelled_turn_starts_no_further_claim():
         await asyncio.sleep(0.4)
 
     asyncio.run(cancelled())
-    assert len(engine.seen) <= pc.CLAIMS_AT_ONCE
+    assert len(engine.seen) <= pc.CHECKS_AT_ONCE
 
 
 def test_an_engine_that_breaks_says_nothing_about_the_claim():

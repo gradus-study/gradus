@@ -7,6 +7,8 @@ never sees them.
 from __future__ import annotations
 
 import dataclasses
+import json
+import logging
 import re
 from html import escape
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
@@ -15,6 +17,8 @@ from .citation_marks import number_brackets
 from .source_identity import MODEL_LABELS
 from .teaching_plan import CITATION, TurnPlan, cited_materials
 
+log = logging.getLogger(__name__)
+
 EVENT_TYPE = "turn_points"
 SCHEMA = "tm.turn_points.v1"
 #: Role of a history row that holds the points of an earlier turn; the writer never gets one.
@@ -22,6 +26,8 @@ POINTS_ROLE = "points"
 #: Limits of ``PointMaterial`` in the contract.
 _MAX_TITLE_CHARS = 300
 _MAX_CHUNK_IDS = 32
+#: What the service keeps of one turn (its ``TURN_POINTS_MAX_BYTES``); it drops longer data whole.
+MAX_BYTES = 32 * 1024
 
 #: ``[3]–[5]`` and ``[3–5]`` cite source 4 as well.
 _RANGE = re.compile(r"\[(\d+)(?:\]\s*[-–—~～至到]\s*\[|\s*[-–—~～]\s*)(\d+)\]")
@@ -53,7 +59,7 @@ def earlier_turns(raw: Any) -> Tuple[EarlierTurn, ...]:
 
 
 def event_data(plan: TurnPlan, items: Sequence[Any]) -> Dict[str, Any]:
-    """The ``turn_points`` data of a tutoring plan.
+    """The ``turn_points`` data of a tutoring plan. Data that is too long goes without its claims.
 
     Args:
         items: the turn's sources; source ``N`` of the plan is ``items[N - 1]``.
@@ -62,7 +68,14 @@ def event_data(plan: TurnPlan, items: Sequence[Any]) -> Dict[str, Any]:
     for item in plan.items:
         numbers |= _cited(item.say, range(1, len(items) + 1))
     materials = [row for n in sorted(numbers) if 0 < n <= len(items) and (row := _material(n, items[n - 1]))]
-    return {"schema": SCHEMA, **plan.stored_points(), "materials": materials}
+    data = {"schema": SCHEMA, **plan.stored_points(), "materials": materials}
+    size = len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
+    if size > MAX_BYTES:
+        # Of all it holds, only the claims are not read again in a later turn.
+        log.warning("turn_points without claims: %d bytes", size)
+        for item in (*data["student"], *data["points"], *([data["question"]] if data["question"] else [])):
+            item["check"]["run"] = []
+    return data
 
 
 def _cited(say: str, given: Sequence[int]) -> Set[int]:

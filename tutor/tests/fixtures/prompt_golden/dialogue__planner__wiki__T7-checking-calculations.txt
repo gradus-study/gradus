@@ -1,7 +1,7 @@
 
 # T7 Checking your own calculations
 
-Technique page. Situation pages link here: B1, B2, C1, C3, D4, when a value, a formula or a sign decides the turn. When to check, how to write a claim, and what to do with each result. A claim is written the same way in `check_calculation`, which you use while working something out, and in a point's `check.run`, which runs again with every draft of the plan.
+Technique page. Situation pages link here: B1, B2, C1, C3, D4, when a value, a formula or a sign decides the turn. When to check, how to write a claim, and what to do with each result. A claim is written the same way in `check_calculation`, which you use while working something out, and in a point's `check.run`, which runs when the draft is written and again when the claim changes.
 
 ## What it is for
 

@@ -1,5 +1,5 @@
-<!-- version: 4 -->
-<!-- note: field names, result labels, the per-turn call limit and time limits live in the tool description and are enforced by code; this page does not repeat them. A claim is written the same way in check_calculation and in a point's check.run (plan_claims.py runs the latter with every draft). -->
+<!-- version: 5 -->
+<!-- note: field names, result labels, the per-turn call limit and time limits live in the tool description and are enforced by code; this page does not repeat them. A claim is written the same way in check_calculation and in a point's check.run (plan_claims.py runs the latter with the draft, and again only when the claim changed or had too little time). -->
 <!-- why the section on infinity: claims that an integral, a sum or a limit equals oo, and ranges open at one end, are read by the calculation service (calculation/README, divergence); without them a divergence could only be put to the tool as a bound, and the planner wrote it as judge instead. The cases it still cannot tell are listed so that cannot tell is expected there. -->
 <!-- src: the planner checks its own conclusions and the student's words before a verdict; logic errors cannot be fully removed, as with human teachers, so this is guidance with no code check. The calculation tool really executes, numerically and symbolically, and checks the planner's own results, not proof structure or concept judgements. Three results: holds, fails, cannot tell; symbolic falls back to numeric sampling; after cannot tell the plan goes on with the original derivation, without repeated retries. Variable ranges are declared first; numeric sampling avoids singularities and branch cuts. Tool behaviour: sampling "holds" is marked not a proof; a numeric limit can only refute; symbolic/numeric conflict → cannot tell; indefinite integrals rewritten as differentiating the candidate; eigenvalue claims as characteristic-polynomial identities; not for proof structure or concepts. -->
 <!-- limits of the tool: symbolic engines can err silently in complex branches and essential-singularity residues; truth of √(x²)=x and atan(x)+atan(1/x)=π/2 depends on the declared range; Σcos(kx) closed form judged only by sampling; numeric sampling can miss a narrow violating region. Models' calculation errors concentrate in symbolic matrices, determinants, series and signs on hard problems. -->
@@ -8,7 +8,7 @@
 
 # T7 Checking your own calculations
 
-Technique page. Situation pages link here: B1, B2, C1, C3, D4, when a value, a formula or a sign decides the turn. When to check, how to write a claim, and what to do with each result. A claim is written the same way in `check_calculation`, which you use while working something out, and in a point's `check.run`, which runs again with every draft of the plan.
+Technique page. Situation pages link here: B1, B2, C1, C3, D4, when a value, a formula or a sign decides the turn. When to check, how to write a claim, and what to do with each result. A claim is written the same way in `check_calculation`, which you use while working something out, and in a point's `check.run`, which runs when the draft is written and again when the claim changes.
 
 ## What it is for
 
