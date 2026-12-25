@@ -6,27 +6,25 @@
  *  ``TurnReport``. */
 import { onRecoveryPrincipalChange, recoveryPrincipal } from "../account/recovery-principal";
 import type { Readable } from "../store";
-import { createAnswerSteps, type AnswerSteps, type AnswerStepsServer } from "./answer-steps";
+import { createAnswerSteps, type AnswerSteps } from "./answer-steps";
 import {
   createConversationChanges,
   type ConversationChanges,
-  type ConversationChangesServer,
 } from "./conversation-changes";
 import {
   createConversationReader,
   type ConversationReader,
-  type ConversationReaderServer,
 } from "./conversation-reader";
 import {
   createConversationReducer,
   type ConversationReducerOptions,
   type Conversations,
 } from "./conversation-reducer";
+import { conversationServer, type ConversationServer } from "./conversation-server";
 import { initialState, type ProviderState } from "./conversation-state";
 import {
   createMessageSender,
   type MessageSender,
-  type MessageSenderServer,
 } from "./message-sender";
 import { createStepStore } from "./step-store";
 import { createTurnActions, type TurnActions } from "./turn-actions";
@@ -39,8 +37,8 @@ import { createTurnRoom, type TurnRoom } from "./turn-room";
 import type { ReturnedMessage } from "./unsent-message";
 
 export interface TurnFlowOptions extends TurnReport {
-  server: ConversationReaderServer & ConversationChangesServer & AnswerStepsServer &
-    MessageSenderServer;
+  /** Answers what is asked beside the turns. The usual one is where this page came from. */
+  server?: ConversationServer;
   /** Opens a connection. The usual one goes to the server this page came from. */
   connect?: ConnectTurn;
   /** The language answers are asked for. Read when it is needed, because it can change. */
@@ -85,7 +83,7 @@ export interface TurnFlow
 const SILENCE_CHECK_MS = 10_000;
 
 export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
-  const { server, language, answerTimeoutMs } = options;
+  const { server = conversationServer, language, answerTimeoutMs } = options;
   const reduce = createConversationReducer({
     responseLanguage: language, problemText: options.problemText,
   });

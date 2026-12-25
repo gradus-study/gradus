@@ -72,8 +72,11 @@ it("says which waiting message is for another version", () => {
     { id: "a", content: "Here", send: ["Here"], steerable: false, offeredTo: null },
     { id: "b", content: "There", send: ["There"], steerable: false, offeredTo: null,
       isForOtherVersion: true },
+    { id: "c", content: "Nowhere", send: ["Nowhere"], steerable: false, offeredTo: null,
+      isQuestionGone: true },
   ]} />);
-  const [here, there] = screen.getAllByRole("listitem");
+  const [here, there, nowhere] = screen.getAllByRole("listitem");
   expect(here).toHaveTextContent("Sent after this reply");
   expect(there).toHaveTextContent("Sent when you go back to that version");
+  expect(nowhere).toHaveTextContent("Can't be sent: its question is gone. You can remove it.");
 });

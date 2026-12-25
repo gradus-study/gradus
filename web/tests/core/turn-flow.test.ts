@@ -14,6 +14,7 @@ import {
   type SubmissionReplacementReceipt,
 } from "../../core/turn/session-message";
 import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow";
+import type { ConversationServer } from "../../core/turn/conversation-server";
 import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
 
@@ -63,14 +64,14 @@ const saved = (
 async function page(
   messages: SessionMessage[],
   { server, ...over }: Partial<Omit<TurnFlowOptions, "server">> &
-    { server?: Partial<TurnFlowOptions["server"]> } = {},
+    { server?: Partial<ConversationServer> } = {},
 ) {
   const session: SessionDetail = {
     id: "s1", session_id: "s1", title: "Limits", created_at: 1, updated_at: 1,
     status: "completed", messages,
   };
   /** What the server says about the conversation. */
-  const reads: { answer: TurnFlowOptions["server"]["getSession"] } = { answer: async () => session };
+  const reads: { answer: ConversationServer["getSession"] } = { answer: async () => session };
   const problems: TurnProblem[] = [];
   const notices: TurnNotice[] = [];
   const flow = createTurnFlow({
@@ -343,7 +344,7 @@ test("works until the last one who started it has left", async () => {
 
 test("does not take a message before it is started", () => {
   const flow = createTurnFlow({
-    server: {} as TurnFlowOptions["server"],
+    server: {} as ConversationServer,
     language: () => "en", answerTimeoutMs: () => 1, onProblem: () => {}, onNotice: () => {},
   });
   assert.throws(() => void flow.send("Why?"), /start\(\)/);
@@ -1248,6 +1249,52 @@ for (const [kind, answer] of [
     });
   }
 }
+
+test("tells its own answer from the same one given on another page in the first version", async () => {
+  const at = await page([
+    ...whyAndSo(), saved(3, "user", "Why really?", null), saved(4, "assistant", "Hm.", 3),
+  ]);
+  void at.flow.send("Four", undefined, undefined, undefined, {
+    masteryAnswer: { question_id: "q", text: "Four" },
+  });
+  await pass(1_000);
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  last().receive(2, "content", {}, "Right.");
+  at.flow.add({ content: "Then?", send: ["Then?"], steerable: false });
+  at.flow.showVersion(null, 1);
+  at.session.preferences = { selected_branches: { null: 1 } };
+  at.session.messages = [
+    ...at.session.messages, saved(5, "user", "Four", 4), saved(6, "assistant", "Right.", 5),
+    saved(7, "user", "Four", 2), saved(8, "assistant", "Yes.", 7),
+  ];
+  last().receive(3, "done", { status: "completed" });
+  await pass(1_000);
+  assert.deepEqual(asked(), ["Four"]);
+
+  at.flow.showVersion(null, 3);
+  await pass(1_000);
+  assert.deepEqual(asked(), ["Four", "Then?"]);
+  at.stop();
+});
+
+test("says when the question a waiting message was written under is gone", async () => {
+  const at = await page([
+    ...whyAndSo(), saved(3, "user", "Why really?", null), saved(4, "assistant", "Hm.", 3),
+  ]);
+  at.flow.conversations.dispatch({ type: "STREAM_START", key: "s1", startedAt: 1 });
+  at.flow.add({ content: "Then?", send: ["Then?"], steerable: false });
+  const waiting = () => describeOpenConversation(at.flow.conversations.get(), () => "en")
+    .queuedMessages.map(({ isForOtherVersion, isQuestionGone }) =>
+      [Boolean(isForOtherVersion), Boolean(isQuestionGone)]);
+  assert.deepEqual(waiting(), [[false, false]]);
+  at.flow.showVersion(null, 1);
+  assert.deepEqual(waiting(), [[true, false]]);
+  at.flow.conversations.dispatch({
+    type: "DELETE_TURN", key: "s1", messageId: 3,
+  });
+  assert.deepEqual(waiting(), [[false, true]]);
+  at.stop();
+});
 
 for (const reports of [true, false]) {
   test(`waits for the end of a stopped version ${
