@@ -112,7 +112,7 @@ Each is a question a student might ask, an explanation a teacher wrote for stude
       - $dx=1$: $101\times101=10{,}201$; drop the $1$ (second order) → $10{,}200$, so $dy=200$ and $dy/dx=200=2x$ ([line 5], [line 6])
       - against the objection that a whole unit was dropped, $dx=0.1$: $100.1\times100.1=10{,}020.01$, a ratio of $20.01/0.1=200.1$; the $0.01$, a millionth of $10{,}000$, is second order, and dropped it leaves $dy=20$, $dy/dx=200$, still $2x$ ([line 5], [line 6])
         run: (1001/10)**2 = 1002001/100
-        run: ((1001/10)**2 - 10000)/(1/10) = 2001/10
+        run: ((1001/10)**2 - 10000)/(1/10) = 200 + 1/10
 
 <!-- Source 2: the same book and edition, the passage on differentials in ch. II and "Note to Chapter III: How to read Differentials". Public domain. Changes: LaTeX turned into Markdown math; the two passages joined in the book's order, the cuts marked with an ellipsis; no words changed. -->
 2.
