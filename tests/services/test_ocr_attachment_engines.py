@@ -240,7 +240,8 @@ async def test_an_unknown_charge_asks_only_the_own_service_again(files):
     files.own.amount = None
     await files.service.submit(request(pdf(2)))
     async with asyncio.timeout(30):
-        while len(files.own.calls) < 2:
+        # ``order`` gets its entry when a call returns, later than ``own.calls`` does.
+        while [name for name, *_ in files.order].count("own") < 2:
             await files.service.get("request-1", billing_context="opaque-scope")
             await asyncio.sleep(0.01)
     assert [name for name, *_ in files.order[:3]] == ["mineru", "paddle", "own"]
