@@ -1009,7 +1009,7 @@ describe("sources events", () => {
 
   it("drops an event the stream delivered twice", () => {
     // The chat reducer rejects a re-delivered frame by `turn_id` + `seq`
-    // (`web/features/chat/ChatStateAdapter.tsx:830-842`); the resolver keeps
+    // (`web/core/turn/conversation-reducer.ts`); the resolver keeps
     // the same rule so its numbering also survives a hand-built events array.
     // The re-delivered seed frame arrives after the later event; its row is
     // the same position, not a third one.

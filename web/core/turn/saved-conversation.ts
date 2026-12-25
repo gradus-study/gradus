@@ -1,0 +1,190 @@
+// Modified by the Gradus project, 2026.
+// SPDX-License-Identifier: Apache-2.0
+// Derived from DeepTutor: web/features/chat/ChatStateAdapter.tsx.
+/** Reading what the server saved of a conversation into the state a page holds. */
+import type { MessageAttachment } from "./attachments";
+import { normalizeBookReferences } from "./book-references";
+import type {
+  DraftNotice,
+  MessageRequestSnapshot,
+  QuestionNotebookReferencePayload,
+} from "./conversation-state";
+import type { LLMSelection } from "./protocol";
+import type { SessionMessage } from "./session-message";
+import { normalizeWorkspaceMode } from "./workspace-mode";
+
+const DRAFT_NOTICE_KINDS = new Set<DraftNotice["kind"]>([
+  "draft_edit_summary",
+  "draft_abandoned",
+  "draft_restored",
+]);
+
+export function readDraftNotice(message: SessionMessage): DraftNotice | undefined {
+  if (message.role !== "system") return undefined;
+  const metadata = message.metadata;
+  const kind = metadata?.notice;
+  if (typeof kind !== "string" || !DRAFT_NOTICE_KINDS.has(kind as DraftNotice["kind"])) {
+    return undefined;
+  }
+  return {
+    kind: kind as DraftNotice["kind"],
+    pathId: typeof metadata?.path_id === "string" ? metadata.path_id : "",
+    version: typeof metadata?.version === "number" ? metadata.version : 0,
+    restoredFrom: typeof metadata?.restored_from === "number" ? metadata.restored_from : 0,
+  };
+}
+
+export function hydrateMessageAttachments(
+  attachments: SessionMessage["attachments"],
+): MessageAttachment[] {
+  return Array.isArray(attachments)
+    ? attachments.map((item) => ({
+        type: item.type,
+        filename: item.filename,
+        base64: item.base64,
+        url: item.url,
+        mime_type: item.mime_type,
+        id: item.id,
+        extracted_text: item.extracted_text,
+        generated: item.generated,
+        size_bytes: item.size_bytes,
+        origin: item.origin,
+        workspace_id: item.workspace_id,
+        workspace_item_id: item.workspace_item_id,
+        relative_path: item.relative_path,
+        sha256: item.sha256,
+        title: item.title,
+        caption: item.caption,
+      }))
+    : [];
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+export function asStringArray(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter(
+        (item): item is string => typeof item === "string" && item.length > 0,
+      )
+    : [];
+}
+
+export function asLLMSelection(value: unknown): LLMSelection | null {
+  const record = asRecord(value);
+  const profileId =
+    typeof record?.profile_id === "string" ? record.profile_id.trim() : "";
+  const modelId =
+    typeof record?.model_id === "string" ? record.model_id.trim() : "";
+  return profileId && modelId
+    ? { profile_id: profileId, model_id: modelId }
+    : null;
+}
+
+export function normalizeSelectedBranches(value: unknown): Record<string, number> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const result: Record<string, number> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    const n = typeof v === "number" ? v : Number(v);
+    if (Number.isInteger(n) && n > 0) result[k] = n;
+  }
+  return result;
+}
+
+function asQuestionReferences(
+  value: unknown,
+): QuestionNotebookReferencePayload {
+  return Array.isArray(value)
+    ? value
+        .map((item) => (typeof item === "number" ? item : Number(item)))
+        .filter((item) => Number.isInteger(item))
+    : [];
+}
+
+export function hydrateRequestSnapshot(
+  message: SessionMessage,
+  content: string,
+  attachments: MessageAttachment[],
+): MessageRequestSnapshot | undefined {
+  const metadata = asRecord(message.metadata);
+  const stored = asRecord(
+    metadata?.request_snapshot ?? metadata?.requestSnapshot,
+  );
+  if (!stored) return undefined;
+
+  const snapshot: MessageRequestSnapshot = {
+    content: typeof stored.content === "string" ? stored.content : content,
+    capability:
+      typeof stored.capability === "string"
+        ? stored.capability
+        : message.capability || "",
+    workspaceMode: normalizeWorkspaceMode(
+      stored.workspaceMode ?? stored.workspace_mode,
+      stored.capability ?? message.capability,
+    ),
+    enabledTools: asStringArray(stored.enabledTools),
+    knowledgeBases: asStringArray(stored.knowledgeBases),
+    language: typeof stored.language === "string" ? stored.language : "en",
+    ...(attachments.length ? { attachments } : {}),
+  };
+
+  const config: Record<string, unknown> = {
+    ...(asRecord(stored.config) ?? {}),
+    ...(typeof stored.answerBy === "string" ? { answer_by: stored.answerBy } : {}),
+  };
+  for (const key of [
+    "note_document_id",
+    "note_generation",
+    "consult_partner_id",
+    "partner_discussion_group_id",
+    "partner_group_references",
+  ]) {
+    delete config[key];
+  }
+  if (String(config.answer_by ?? "").trim().startsWith("partner:")) {
+    delete config.answer_by;
+  }
+  const historyReferences = asStringArray(stored.historyReferences).filter(
+    (reference) => !reference.startsWith("partner:"),
+  );
+  const questionNotebookReferences = asQuestionReferences(
+    stored.questionNotebookReferences,
+  );
+  const persona =
+    typeof stored.persona === "string" && stored.persona.length > 0
+      ? stored.persona
+      : "";
+  const bookReferences = normalizeBookReferences(stored.bookReferences);
+  const llmSelection = asLLMSelection(stored.llmSelection);
+  const masteryPathId =
+    typeof (stored.masteryPathId ?? stored.mastery_path_id) === "string"
+      ? String(stored.masteryPathId ?? stored.mastery_path_id).trim()
+      : "";
+
+  if (config && Object.keys(config).length) snapshot.config = config;
+  if (historyReferences.length) snapshot.historyReferences = historyReferences;
+  if (questionNotebookReferences.length) {
+    snapshot.questionNotebookReferences = questionNotebookReferences;
+  }
+  if (bookReferences.length) snapshot.bookReferences = bookReferences;
+  if (persona) snapshot.persona = persona;
+  if (llmSelection) snapshot.llmSelection = llmSelection;
+  if (masteryPathId) snapshot.masteryPathId = masteryPathId;
+  const masteryAnswer = asRecord(stored.masteryAnswer);
+  if (typeof masteryAnswer?.question_id === "string" &&
+      typeof masteryAnswer.text === "string") {
+    snapshot.masteryAnswer = {
+      question_id: masteryAnswer.question_id,
+      text: masteryAnswer.text,
+    };
+  }
+  const masterySkip = asRecord(stored.masterySkip);
+  if (typeof masterySkip?.question_id === "string") {
+    snapshot.masterySkip = { question_id: masterySkip.question_id };
+  }
+  if (stored.capabilityOnce === true) snapshot.capabilityOnce = true;
+  return snapshot;
+}

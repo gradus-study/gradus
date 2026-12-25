@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Trace helpers for rendering structured execution timelines in the UI."""
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from uuid import uuid4
 # retrieval summary, a planning step, a visualizer's repair pass.
 #
 # The client applies this same list in ``shouldAppendEventContent``
-# (``web/lib/stream.ts``); ``tests/core/test_answer_call_kinds.py`` holds the
+# (``web/core/turn/stream.ts``); ``tests/core/test_answer_call_kinds.py`` holds the
 # two copies together. Adding a kind that writes a user-facing answer without
 # adding it here means the text streams and is then silently dropped from the
 # message body — the failure is invisible in the trace, which still shows it.
