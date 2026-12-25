@@ -9,6 +9,7 @@
  * This utility converts between formats.
  */
 
+import { mendDisplayMath } from "./broken-math";
 import { normalizeAtxHeadings } from "./markdown-display";
 import { MarkdownHeadingAnchor } from "./markdown-heading-anchor";
 import {
@@ -405,6 +406,7 @@ export function processMarkdownContent(content: string): string {
 
   let result = String(content);
   result = normalizeAtxHeadings(result);
+  result = mendDisplayMath(result);
   result = normalizeEditorMdInlineMath(result);
   result = convertEditorMdFences(result);
   result = injectEditorMdTableOfContents(result);
