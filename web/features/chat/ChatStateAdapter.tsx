@@ -398,7 +398,7 @@ export function ChatStateAdapterProvider({
   // or ``nothing_to_regenerate``). Keyed by session entry key.
   const pendingRegenerateRef = useRef<Map<string, MessageItem>>(new Map());
   const acceptReturnedMessage = useCallback(() => setReturned(null), [setReturned]);
-  // Messages that `sendMessage` has taken but not handed over yet, by their conversation.
+  // Messages and retries that are being prepared and not handed over yet, by their conversation.
   const preparingRef = useRef<Set<{ key: string }>>(new Set());
   // Conversations whose turn has failed or was stopped but is not over: the server is still saving
   // it and takes no other. With the connection that will report its end.
@@ -580,12 +580,6 @@ export function ChatStateAdapterProvider({
     runnersRef.current.set(newKey, runner);
   }, []);
 
-  /** A turn starts here. Whatever the one before still reports no longer matters to the queue. */
-  const noteTurnStart = useCallback((key: string) => {
-    startedTurnsRef.current.set(key, (startedTurnsRef.current.get(key) ?? 0) + 1);
-    endingRef.current.delete(key);
-  }, []);
-
   /** Let the next turn of a conversation use a new connection. The old one stays a while: the DONE
    *  of its turn names the rows the server saved, and without them the next message could not name
    *  its parent. */
@@ -600,6 +594,26 @@ export function ChatStateAdapterProvider({
     }, POST_DONE_DISCONNECT_DELAY_MS);
     retryTimersRef.current.add(timerId);
   }, [step]);
+
+  /** A turn starts here. If the one before is not over yet, its connection keeps to itself what
+   *  that one still reports. */
+  const noteTurnStart = useCallback((key: string) => {
+    startedTurnsRef.current.set(key, (startedTurnsRef.current.get(key) ?? 0) + 1);
+    const ending = endingRef.current.get(key);
+    endingRef.current.delete(key);
+    if (ending && !stoppedClientsRef.current.has(ending)) retireRunner(key, ending);
+  }, [retireRunner]);
+
+  /** While `work` gets a message or a retry ready, nothing else is sent in this conversation. */
+  const holdQueueDuring = useCallback(async <R,>(work: () => Promise<R>): Promise<R> => {
+    const preparing = { key: stateRef.current.selectedKey ?? "" };
+    preparingRef.current.add(preparing);
+    try {
+      return await work();
+    } finally {
+      step(() => preparingRef.current.delete(preparing));
+    }
+  }, [stateRef, step]);
 
   /** Give this page's rows the ids a finished turn saved them under. Returns
    *  false when the turn reported none, which says nothing about other pages. */
@@ -2068,16 +2082,8 @@ export function ChatStateAdapterProvider({
   );
 
   const sendMessage = useCallback(
-    async (...message: Parameters<SendMessage>): Promise<boolean> => {
-      const preparing = { key: stateRef.current.selectedKey ?? "" };
-      preparingRef.current.add(preparing);
-      try {
-        return await prepareAndSend(...message);
-      } finally {
-        step(() => preparingRef.current.delete(preparing));
-      }
-    },
-    [prepareAndSend, stateRef, step],
+    (...message: Parameters<SendMessage>) => holdQueueDuring(() => prepareAndSend(...message)),
+    [holdQueueDuring, prepareAndSend],
   );
 
   const cancelStreamingTurn = useCallback(async () => {
@@ -2181,7 +2187,7 @@ export function ChatStateAdapterProvider({
     [ensureRunner, sendThroughRunner, stateRef],
   );
 
-  const regenerateLastMessage = useCallback(async (replaySnapshot = false) => {
+  const regenerateLastMessage = useCallback((replaySnapshot = false) => holdQueueDuring(async () => {
     const currentState = stateRef.current;
     const key = currentState.selectedKey;
     if (!key) return;
@@ -2240,9 +2246,9 @@ export function ChatStateAdapterProvider({
           }
         : { language: readStoredResponseLanguage() },
     });
-  }, [dispatch, loadSession, noteTurnStart, readSeenMessages, sendThroughRunner, stateRef, step]);
+  }), [dispatch, holdQueueDuring, loadSession, noteTurnStart, readSeenMessages, sendThroughRunner, stateRef, step]);
 
-  const resendLastMessage = useCallback(async () => {
+  const resendLastMessage = useCallback(() => holdQueueDuring(async () => {
     const currentState = stateRef.current;
     const key = currentState.selectedKey;
     if (!key) return;
@@ -2381,7 +2387,7 @@ export function ChatStateAdapterProvider({
     }
     // The first attempt failed before the user row reached storage.
     retryUnsavedTail();
-  }, [dispatch, regenerateLastMessage, sendMessage, stateRef, step]);
+  }), [dispatch, holdQueueDuring, regenerateLastMessage, sendMessage, stateRef, step]);
 
   const derivedState = useMemo<ChatState>(() => {
     const current = ensureSelectedSession(state, readStoredResponseLanguage);

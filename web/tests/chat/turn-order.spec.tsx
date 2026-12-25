@@ -71,7 +71,12 @@ class Upload {
   abort() {}
 }
 
-const server = { session: {} as Json, refusal: "" };
+const server = {
+  session: {} as Json,
+  refusal: "",
+  /** Reading a conversation takes until this. */
+  read: Promise.resolve(),
+};
 
 function answerRequest(url: string): Response {
   if (url.includes("/submission-replacement")) {
@@ -214,11 +219,15 @@ beforeEach(() => {
   Socket.reachable = true;
   Upload.all = [];
   server.refusal = "attachment_unavailable";
+  server.read = Promise.resolve();
   shown = [];
   answering = [];
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("XMLHttpRequest", Upload);
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => answerRequest(String(input)));
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    if (/\/sessions\/s1(\?|$)/.test(String(input))) await server.read;
+    return answerRequest(String(input));
+  });
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -757,4 +766,98 @@ it("keeps a message waiting while the reworded one before it is sent back unsent
 
   expect(chat.state.messages.at(-1)).toMatchObject({ content: "Two, reworded", failedSubmission: true });
   expect(asked()).toEqual([]);
+});
+
+/** A conversation whose last answer has failed, but whose turn the server has not ended yet. */
+async function failedButNotOver() {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => chat.queueMessage("Later", ["Later"], false));
+  await step(() => first.receive(failed("t1")));
+  server.session = {
+    id: "s1", session_id: "s1", status: "failed", preferences: {},
+    messages: [{
+      ...saved(1, "user", "One", null),
+      metadata: { client_submission_id: lastStarted().command.client_submission_id },
+    }],
+  };
+  const over = event("t1", "done", {
+    status: "failed", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+  });
+  return { first, end: () => step(() => first.receive(over)) };
+}
+const retries = () =>
+  Socket.all.flatMap((socket) =>
+    socket.commands.filter(({ type }) => type === "regenerate").map(() => socket));
+
+it("keeps a failed answer out of the message the student sends before it is over", async () => {
+  const { first, end } = await failedButNotOver();
+  await step(() => void chat.sendMessage("Two"));
+  await end();
+  await pass(400);
+  expect(asked()).toEqual(["One", "Two"]);
+  expect(lastStarted().socket).not.toBe(first);
+  const replays = Socket.all.flatMap((socket) => socket.commands)
+    .filter(({ type }) => type === "resume_from");
+  expect(replays).toEqual([]);
+
+  const second = await admit("t2", "Answer two");
+  expect(chat.state.messages.map(({ id, content }) => [id, content])).toEqual([
+    [1, "One"], [2, "Answer one"],
+    [expect.any(Number), "Two"], [expect.any(Number), "Answer two"],
+  ]);
+  await step(() => second.receive(done("t2", 3, 2)));
+  await pass(1_000);
+  expect(asked()).toEqual(["One", "Two", "Later"]);
+});
+
+it("keeps a failed answer out of the retry the student starts before it is over", async () => {
+  const { first, end } = await failedButNotOver();
+  await step(() => void chat.resendLastMessage());
+  await end();
+  await pass(400);
+  expect(asked()).toEqual(["One"]);
+  expect(retries()).toHaveLength(1);
+  const [socket] = retries();
+  expect(socket).not.toBe(first);
+
+  seq = 0;
+  await step(() => {
+    socket.receive(event("t2", "session", { session_id: "s1", turn_id: "t2" }));
+    socket.receive(event("t2", "content", {}, "Better answer"));
+  });
+  expect(chat.state.messages.map(({ content }) => content)).toEqual(["One", "Better answer"]);
+  await step(() => socket.receive(done("t2", 1, null)));
+  await pass(1_000);
+  expect(chat.state.messages.slice(0, 2).map(({ id }) => id)).toEqual([1, 2]);
+  expect(asked()).toEqual(["One", "Later"]);
+});
+
+it("does not lose a retry when the failed turn ends while the server is asked about it", async () => {
+  const { end } = await failedButNotOver();
+  let answer = () => {};
+  server.read = new Promise((resolve) => void (answer = resolve));
+  await step(() => void chat.resendLastMessage());
+  await end();
+  await pass(1_000);
+  expect(asked()).toEqual(["One"]);
+  await step(() => answer());
+  await pass(1_000);
+
+  expect(retries()).toHaveLength(1);
+  expect(asked()).toEqual(["One"]);
+});
+
+it("sends a waiting message when the server cannot be asked about a retry", async () => {
+  const { end } = await failedButNotOver();
+  let refuse = (_: Error) => {};
+  server.read = new Promise((_, reject) => void (refuse = reject));
+  await step(() => void chat.resendLastMessage());
+  await end();
+  await step(() => refuse(new Error("offline")));
+  await pass(1_000);
+
+  expect(retries()).toEqual([]);
+  expect(asked()).toEqual(["One", "Later"]);
 });
