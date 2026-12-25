@@ -245,7 +245,7 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
       key, messageId: row.id, submissionId: refused.submissionId,
     });
     giveBack(returnedMessage(
-      key, row.content, row.requestSnapshot?.submissionRequest, row.attachments ?? [],
+      key, row.content, row.requestSnapshot, row.attachments ?? [],
       meta.attachments,
     ));
   }

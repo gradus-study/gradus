@@ -35,7 +35,7 @@ import { createDelayedReport, type TurnReport } from "./turn-report";
 import { createTurnRequests } from "./turn-requests";
 import { createTurnRoom, type TurnRoom } from "./turn-room";
 import { createToolChoice, type TurnSettingsServer } from "./turn-settings";
-import type { ReturnedMessage } from "./unsent-message";
+import { bothReturned, type ReturnedMessage } from "./unsent-message";
 
 export interface TurnFlowOptions extends TurnReport {
   /** Answers what is asked beside the turns. The usual one is where this page came from. */
@@ -58,12 +58,12 @@ export interface TurnFlowOptions extends TurnReport {
 
 export interface TurnFlowState {
   conversations: ProviderState;
-  /** A message for the composer to take back. */
-  returned: ReturnedMessage | null;
+  /** Messages for the composer to take back, by conversation. */
+  returned: Readonly<Record<string, ReturnedMessage>>;
 }
 
 export interface TurnFlow
-  extends ConversationChanges, Omit<MessageSender, "sendAgain">,
+  extends ConversationChanges, Omit<MessageSender, "sendAgain" | "sendWaiting">,
      Omit<TurnActions, "reset" | "endTurn">,
     Pick<TurnQueue, "add" | "withdraw"> {
   state: Readable<TurnFlowState>;
@@ -71,7 +71,9 @@ export interface TurnFlow
   conversations: Conversations;
   reader: Omit<ConversationReader, "reset">;
   steps: Pick<AnswerSteps, "show" | "hide">;
-  /** The composer has taken the returned message. */
+  /** Keep a message for when the student is in its conversation. */
+  giveBack(message: ReturnedMessage): void;
+  /** The composer has taken the one of the open conversation. */
   acceptReturned(): void;
   /** What sends or repeats a question stops the turn of another version by itself. This is for who
    *  has to know beforehand whether that works. */
@@ -96,7 +98,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     responseLanguage: language, problemText: options.problemText,
   });
   const store = createStepStore<TurnFlowState>(
-    { conversations: initialState, returned: null }, () => followUp(),
+    { conversations: initialState, returned: {} }, () => followUp(),
   );
   const { step } = store;
   const conversations: Conversations = {
@@ -108,7 +110,13 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     },
     step,
   };
-  const setReturned = (returned: ReturnedMessage | null) => store.set({ ...store.get(), returned });
+  const setReturned = (returned: TurnFlowState["returned"]) =>
+    store.set({ ...store.get(), returned });
+  const giveBack = (message: ReturnedMessage) => {
+    const { [message.sessionKey]: before, ...others } = store.get().returned;
+    const now = before ? bothReturned(before, message) : message;
+    setReturned({ ...others, [message.sessionKey]: now });
+  };
   const { report, deliver, drop } = createDelayedReport(options, step);
 
   let account = recoveryPrincipal();
@@ -159,15 +167,15 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     answerTimeoutMs,
   });
   const events = createTurnEvents({
-    conversations, connections, reader, requests, report, giveBack: setReturned,
+    conversations, connections, reader, requests, report, giveBack,
   });
   const queue = createTurnQueue({
-    conversations, connections, sendMessage: (...message) => void sender.send(...message),
+    conversations, connections, sendMessage: (...message) => void sender.sendWaiting(...message),
   });
   const toolChoice = options.turnSettings && createToolChoice(options.turnSettings);
   const sender = createMessageSender({
     conversations, connections, reader, queue, requests, server, report,
-    toolChoice, giveBack: setReturned, newDraftKey, isRunning, generation: getGeneration, language,
+    toolChoice, giveBack, newDraftKey, isRunning, generation: getGeneration, language,
   });
   const actions = createTurnActions({
     conversations, connections, reader, queue, requests, sender, report,
@@ -216,7 +224,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     toolChoice?.reset();
     drop();
     conversations.dispatch({ type: "RESET_ACCOUNT" });
-    setReturned(null);
+    setReturned({});
   });
   const checkAccount = () => step(() => {
     const now = recoveryPrincipal();
@@ -283,7 +291,11 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     add: queue.add,
     withdraw: queue.withdraw,
     ...changes,
-    acceptReturned: () => setReturned(null),
+    giveBack,
+    acceptReturned() {
+      const { [conversations.get().selectedKey ?? ""]: _taken, ...returned } = store.get().returned;
+      setReturned(returned);
+    },
     start() {
       wasStarted = true;
       users += 1;

@@ -6,11 +6,11 @@ import type { MessageAttachment } from "./attachments";
 import type { SessionEntry } from "./conversation-state";
 import { TM_MASTERY_CAPABILITY_VALUE } from "./mastery-capability";
 import { normalizeMasteryMode, type MasteryMode } from "./mastery-mode";
-import type { Message } from "./messages";
+import { questionKey, type Message } from "./messages";
 import { describeOpenConversation } from "./open-conversation";
 import type { LLMSelection } from "./protocol";
 import { searchesWeb } from "./turn-settings";
-import type { ReturnedMessage } from "./unsent-message";
+import { isEditOf, type ReturnedMessage } from "./unsent-message";
 import { hasTurn, messagesInView } from "./versions";
 import { MASTERY_WORKSPACE_MODE } from "./workspace-mode";
 
@@ -32,11 +32,18 @@ export interface Status {
   /** Messages for after the running answer. `otherVersion`: goes when the student is back in the
    *  version it was written in. `questionGone`: can only be taken back. */
   waiting: { id: string; text: string; state: "waiting" | "otherVersion" | "questionGone" }[];
-  /** A new wording that was not sent because the student went away. */
-  unsentEdit: { questionId: number; text: string } | null;
-  /** A message for the composer to take back, with the names of the files to add again. `edits`:
-   *  the question it was a new wording of. */
-  returned: { text: string; files: MessageAttachment[]; refused: string[]; edits?: number } | null;
+  /** A new wording that was not sent because the student went away, with the key of its question. */
+  unsentEdit: { key: string; text: string } | null;
+  /** A message for the composer to take back. That can have other words by now, so add it to them.
+   *  `refused`: the server did not take the message because of its files, and these have to be added
+   *  again; empty when all are too large together. Null when it could just not go out.
+   *  `edits`: the key of the question it was a new wording of. */
+  returned: {
+    text: string; files: MessageAttachment[]; refused: string[] | null; edits?: string;
+  } | null;
+  /** The key of the question that the next one asked takes the place of: a wording of it was taken
+   *  back. Until that is sent or dropped, or the question is not on screen any more. */
+  rewording: string | null;
   /** As the tutor last said it. Null does not mean that there is none: after the conversation was
    *  read again, only the server's list of courses tells. */
   course: { id: string; name: string; discipline: string } | null;
@@ -62,6 +69,7 @@ export interface OwnState {
   isBusy: boolean;
   endedTurns: number;
   returned: ReturnedMessage | null;
+  rewording: ReturnedMessage["edit"];
 }
 
 /** The tutors whose last answer can be written again. */
@@ -100,7 +108,11 @@ export function statusOf(
     return own.isBusy ? "sending" : "idle";
   };
   const phase = phaseNow();
-  const { returned } = own;
+  const keyOf = (questionId: number) =>
+    questionKey(session.messages.find(({ id }) => id === questionId) ?? { id: questionId });
+  const { returned, rewording } = own;
+  const editedKey = (edit: NonNullable<OwnState["rewording"]>) =>
+    questionKey(session.messages.find((row) => isEditOf(edit, row)) ?? { id: edit.messageId });
   return {
     id: sessionId,
     title: sessionTitle,
@@ -113,11 +125,13 @@ export function statusOf(
       id, text: content,
       state: isQuestionGone ? "questionGone" : isForOtherVersion ? "otherVersion" : "waiting",
     })),
-    unsentEdit: unsentEdit && { questionId: unsentEdit.questionId, text: unsentEdit.text },
+    unsentEdit: unsentEdit && { key: keyOf(unsentEdit.questionId), text: unsentEdit.text },
     returned: returned && {
-      text: returned.content, files: returned.attachments, refused: returned.missing,
-      ...(returned.edit ? { edits: returned.edit.messageId } : {}),
+      text: returned.content, files: returned.attachments,
+      refused: returned.isRefused ? returned.missing : null,
+      ...(returned.edit ? { edits: editedKey(returned.edit) } : {}),
     },
+    rewording: rewording ? editedKey(rewording) : null,
     course: tmCourse?.status === "bound" ? {
       id: tmCourse.course_id, name: tmCourse.canonical_name,
       discipline: tmCourse.discipline,

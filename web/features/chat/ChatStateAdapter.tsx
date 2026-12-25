@@ -119,6 +119,11 @@ function showProblem(problem: TurnProblem): void {
     case "deleteFailed":
       // The question is still on screen.
       return;
+    case "replyUnconfirmed":
+    case "alreadyAnswered":
+    case "learningModeNotChanged":
+      // This interface tells of these where it asks for them.
+      return;
   }
 }
 
@@ -265,7 +270,7 @@ export function ChatStateAdapterProvider({
         notifySessionsChanged();
       } else if (notice.code === "accountChanged") {
         writeStoredActiveSessionId(null);
-      } else if (!reportPageRefused() && !outdatedNoticeShownRef.current) {
+      } else if (notice.code === "pageOutdated" && !reportPageRefused() && !outdatedNoticeShownRef.current) {
         // Only a refresh helps, so once is enough for the life of the page.
         outdatedNoticeShownRef.current = true;
         notify(i18n.t("This page has been updated. Please refresh."), {
@@ -394,12 +399,12 @@ export function ChatStateAdapterProvider({
     () => ({
       ...operations,
       state: derivedState,
-      returnedMessage: returned,
+      returnedMessage: returned[state.selectedKey ?? ""] ?? null,
       selectedSessionId: derivedState.sessionId,
       sessionStatuses,
       sidebarRefreshToken: state.sidebarRefreshToken,
     }),
-    [operations, derivedState, returned, sessionStatuses, state.sidebarRefreshToken],
+    [operations, derivedState, returned, sessionStatuses, state.selectedKey, state.sidebarRefreshToken],
   );
 
   return <ChatCtx.Provider value={value}>{children}</ChatCtx.Provider>;
