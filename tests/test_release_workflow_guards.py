@@ -20,9 +20,8 @@ PRODUCT_VERSION_FILE = REPOSITORY_ROOT / "deeptutor" / "gradus_version.py"
 def test_release_image_workflow_contract(tmp_path: Path) -> None:
     document = yaml.safe_load(IMAGE_WORKFLOW.read_text(encoding="utf-8"))
     triggers = document.get("on", document[True])
-    assert set(triggers) == {"workflow_dispatch", "push"}
+    assert set(triggers) == {"push"}
     assert triggers["push"]["tags"] == ["gradus-v*"]
-    assert triggers["workflow_dispatch"]["inputs"]["version"]["required"] is True
     assert document["permissions"] == {"contents": "read"}
     assert document["jobs"]["build"]["permissions"] == {"contents": "read", "packages": "write"}
 
@@ -47,49 +46,26 @@ def test_release_image_workflow_contract(tmp_path: Path) -> None:
     product_version = re.search(
         r'^PRODUCT_VERSION = "([^"]+)"$', PRODUCT_VERSION_FILE.read_text(encoding="utf-8"), re.M
     ).group(1)
-    for event_name, version in (
-        ("push", f"gradus-v{product_version}"),
-        ("workflow_dispatch", product_version),
-    ):
+    for tag, accepted in ((f"gradus-v{product_version}", True), ("gradus-v0.2.0", False)):
         result = subprocess.run(
             ["bash", "-c", script],
             cwd=REPOSITORY_ROOT,
             env={
                 **os.environ,
-                "EVENT_NAME": event_name,
-                "REF_NAME": version,
-                "INPUT_VERSION": version,
+                "REF_NAME": tag,
                 "PRODUCT_VERSION_FILE": str(PRODUCT_VERSION_FILE.relative_to(REPOSITORY_ROOT)),
                 "GITHUB_OUTPUT": str(tmp_path / "valid-output"),
             },
             capture_output=True, text=True,
         )
-        assert result.returncode == 0, result.stderr
-    for event_name, version in (
-        ("push", "gradus-v0.2.0"),
-        ("workflow_dispatch", "0.2.0"),
-    ):
-        result = subprocess.run(
-            ["bash", "-c", script],
-            cwd=REPOSITORY_ROOT,
-            env={
-                **os.environ,
-                "EVENT_NAME": event_name,
-                "REF_NAME": version,
-                "INPUT_VERSION": version,
-                "PRODUCT_VERSION_FILE": str(PRODUCT_VERSION_FILE.relative_to(REPOSITORY_ROOT)),
-                "GITHUB_OUTPUT": str(tmp_path / "mismatch-output"),
-            },
-            capture_output=True, text=True,
-        )
-        assert result.returncode != 0
+        assert (result.returncode == 0) is accepted, result.stderr
     invalid_version_file = tmp_path / "invalid-gradus-version.py"
     for version in ("01.2.3", "1.2.3....", "1.2.3--", "1.2"):
         invalid_version_file.write_text(f'PRODUCT_VERSION = "{version}"\n', encoding="utf-8")
         result = subprocess.run(
             ["bash", "-c", script],
             cwd=REPOSITORY_ROOT,
-            env={**os.environ, "EVENT_NAME": "workflow_dispatch", "INPUT_VERSION": version,
+            env={**os.environ, "REF_NAME": f"gradus-v{version}",
                  "PRODUCT_VERSION_FILE": str(invalid_version_file),
                  "GITHUB_OUTPUT": str(tmp_path / "invalid-output")},
             capture_output=True, text=True,
@@ -105,7 +81,7 @@ def test_release_image_workflow_contract(tmp_path: Path) -> None:
         result = subprocess.run(
             ["bash", "-c", script],
             cwd=REPOSITORY_ROOT,
-            env={**os.environ, "EVENT_NAME": "workflow_dispatch", "INPUT_VERSION": "0.2.1",
+            env={**os.environ, "REF_NAME": "gradus-v0.2.1",
                  "PRODUCT_VERSION_FILE": str(invalid_version_file),
                  "GITHUB_OUTPUT": str(tmp_path / "malformed-output")},
             capture_output=True, text=True,

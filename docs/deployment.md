@@ -21,7 +21,7 @@
 `app` 和 `tm-service` 用同一个镜像，由根目录的 [Dockerfile](../Dockerfile) 构建，所以两边的接口版本总是一致。
 
 - 自己构建：在根目录运行 `docker build --target production -t gradus:local .`，把 `GRADUS_APP_IMAGE` 设成 `gradus:local`。
-- 用 GitHub 构建：推送 `gradus-v<版本>` 标签，或手动运行 `Release app image`。版本号要和 `deeptutor/gradus_version.py` 的 `PRODUCT_VERSION` 一致。镜像推到仓库所有者的 GHCR，运行结果的摘要里有带 digest 的完整引用；`GRADUS_APP_IMAGE` 填它，内容就不会变。
+- 用 GitHub 构建：推送 `gradus-v<版本>` 标签，`Release app image` 就会构建并发布。标签只有组织 Owner 能建。版本号要和 `deeptutor/gradus_version.py` 的 `PRODUCT_VERSION` 一致。镜像推到仓库所有者的 GHCR，运行结果的摘要里有带 digest 的完整引用；`GRADUS_APP_IMAGE` 填它，内容就不会变。
 
 ## 环境变量
 
