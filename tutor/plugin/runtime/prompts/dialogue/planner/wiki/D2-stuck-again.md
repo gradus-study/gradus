@@ -1,7 +1,7 @@
-<!-- version: 3 -->
+<!-- version: 4 -->
 <!-- note: the end of the line is described by state (a concrete operation has missed too), not by a number of misses. -->
 <!-- src: Ahtisham et al. 2026 (2609.38346v2, PDF p.1, p.11–13; observational, 1,260 chemistry sessions): each extra stuck turn lowers next-turn recovery (AOR 0.873); the same kind of scripted question at onset 55.5%, repeated 28.1% (AOR 0.48); addressing the error after a scripted question 39.8% (n=88, p=.29 against onset); "checking understanding" lowest (7.9–13.6%); giving the answer slightly worse at each depth (2–3 points). VanLehn et al. 2003 (p.245) and VanLehn 2011 (p.211–212): hint, then do the step, then let the student finish. Metcalfe 2017 (p.6.6–6.7): the correct version and why. Lehman, D'Mello & Graesser 2012 (p.188–192); D'Mello et al. 2014 (p.166): unresolved confusion turns to frustration. Aleven et al. 2003 (p.297–298, p.308): low-prior-knowledge students seek help least. Hulleman & Harackiewicz 2009 (p.1411): relevance helps low-expectancy students most. Wood & Middleton 1975 (p.188): after failure, one level more specific. -->
-<!-- cases: written for this page, synthetic, no transcript text. Checked: ∫x eˣ dx = x eˣ − eˣ + C. Python: removing evens from [2, 4, 5, 6, 8] while iterating leaves [4, 5, 8] (run, 3.x). Inverses mod 7: 2·4 = 8, 3·5 = 15, 6·6 = 36, all ≡ 1; x² ≡ 1 mod p ⇒ x ≡ ±1. First-order elimination t½ = 0.693/k (StatPearls, Elimination Half-Life of Drugs, NBK554498; University of Aberdeen pharmacokinetics course; read via search extracts 2026-12-21): 80 → 10 is three halvings, 12 h; ln 2/4 = 0.173 h⁻¹; ln 8/0.1733 = 12.0. -->
+<!-- cases: Fluid mechanics: Plato, Meno, the passage with the boy and the square (82b–85b, by the usual numbering), Jowett translation (https://www.gutenberg.org/ebooks/1643, public domain, read 2026-12-25); taken: two guesses, each checked by working out its consequence (4 gives 16, 3 gives 9), the results narrowing where the answer lies, "I do not know", then the teacher doing the key step and asking only what the student can do, with a smaller question when the boy says he does not follow; changed: the doubled square replaced by doubling the flow in a pipe, a university student, nothing translated; both guesses here overshoot, so the range is set by the unchanged radius (1 Q) and the second guess (4 Q). Checked: Poiseuille Q = πΔp r⁴/(8μL) for steady laminar flow; r × 2 gives 16 Q, r × √2 gives 4 Q; k⁴ = 2, k = 2^{1/4} = √1.414 = 1.1892, 1.19⁴ = 2.005 (by program). Microeconomics: MIT OpenCourseWare 14.01SC, Jonathan Gruber, fall 2011, lecture 7, transcript p.11–12 (https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/resources/lecture-7-applying-consumer-theory-labor-supply/, CC BY-NC-SA 4.0, found 2026-12-25); taken: a first answer "the same, they like it equally", a prompt for what else matters, a second answer off the point and told so with the question narrowed, then two concrete people to picture, the student changing their answer, the teacher stating the general reason; changed: labour supply and the source's example replaced by coffee shops, all wording new, nothing quoted. Checked: with more close substitutes nearby, demand for one shop's coffee is more price-elastic, so the student with three shops cuts purchases there more; the income effect of one cup is small. Programming and pharmacokinetics: written for this page, synthetic, no transcript text (no real source found). Checked: Python: removing evens from [2, 4, 5, 6, 8] while iterating leaves [4, 5, 8] (run, 3.x). First-order elimination t½ = 0.693/k (StatPearls, Elimination Half-Life of Drugs, NBK554498; University of Aberdeen pharmacokinetics course; read via search extracts 2026-12-21): 80 → 10 is three halvings, 12 h; ln 2/4 = 0.173 h⁻¹; ln 8/0.1733 = 12.0. -->
 
 # D2 Stuck again on the same point
 
@@ -28,19 +28,23 @@ The tone is level. If the step is known to be a hard one, the teacher may say wh
 
 ## Cases
 
-### Calculus: the same choice twice
+### Fluid mechanics: two guesses, then "I don't know"
 
-A student working on $\int xe^x\,dx$ took $u=e^x$ and got a worse integral. The tutor hinted: choose $u$ so that it becomes simpler when differentiated. The second attempt makes the same choice.
+The question: laminar flow in a round pipe, pressure difference, viscosity and length unchanged; by what factor must the radius grow for the flow to double? The student guessed twice. The tutor's help after the first guess was to put it back into $Q=\dfrac{\pi\Delta p\,r^4}{8\mu L}$ and see what it gives.
 
-> **学生：** 我还是取 $u=e^x$，得到 $\frac12x^2e^x-\int\frac12x^2e^x\,dx$，更难了。
+> **学生：** 半径乘 2 的话，代进去流量是 16 倍，太多了。那应该是截面积翻倍吧，半径乘 $\sqrt2$……代进去又是 4 倍。我不知道了。
 
-The hint asked for a judgement the student cannot yet make. The teacher now says what the choice did, does the step, and leaves one line:
+Both guesses came from a picture, length and then area, and checking each against the formula did not turn the student towards the formula itself. Asking for a third guess would be the same move again. The teacher uses what the two checks found, says what both guesses missed, and does that step:
 
-> **导师：** 变难的原因在这里：$e^x$ 求导还是 $e^x$，没有变简单；$x$ 归到 $dv$ 里被积分，变成了 $\frac12x^2$，次数反而高了。换过来，让 $x$ 去求导：$u=x$，$dv=e^x\,dx$，于是 $du=dx$，$v=e^x$，
+> **导师：** 你第二次代进去，其实已经把范围缩小了：半径不变是 1 倍，乘 $\sqrt2$ 是 4 倍，要的 2 倍在这中间。两次卡在同一个地方：都是先凭感觉定半径，再去看流量。流量跟着 $r^4$ 走，半径乘 $k$，流量就乘 $k^4$，所以要的是 $k^4=2$。
 >
-> $$\int xe^x\,dx=xe^x-\int e^x\,dx$$
+> **学生：** 为什么半径乘 $k$ 流量就乘 $k^4$？
 >
-> 剩下这个积分你来收尾。
+> **导师：** 把 $kr$ 代进去：$(kr)^4=k^4r^4$，式子里别的量都没变。
+>
+> **学生：** 哦。那 $k=\sqrt[4]2$，先开平方是 1.414，再开一次平方大约 1.19。半径只要大两成不到。
+
+The student's question in the middle was a smaller one than the step, and one line answered it. The last line, the number, was left to them.
 
 ### Programming: from a direction to an operation
 
@@ -67,15 +71,27 @@ The hint was that the list changes while the loop runs. The student added a seco
 
 Had the table not shown it either, the teacher would have filled in the rows and said it.
 
-### Number theory: the structure is in their notes
+### Microeconomics: from an abstract question to two people
 
-A student checked $(p-1)!\equiv-1\pmod p$ for $p=5$ and $7$ and wants to prove it. The hint to think about inverses missed: they multiplied out $1\cdot2\cdots6$ again.
+The question: one coffee shop raises its price. One student has three coffee shops near their dorm, another has only this one. Whose purchases at this shop fall more?
 
-> **导师：** 取 $p=7$，把 1 到 6 每个数的逆元写在它旁边。
+> **学生：** 我觉得一样吧，两个人都一样爱喝咖啡。
 >
-> **学生：** 1 对 1，2 对 4，3 对 5，6 对 6。除了 1 和 6，别的两两乘起来是 1！所以 $(p-1)!\equiv1\cdot(p-1)\equiv-1$。还要说明只有 1 和 $p-1$ 的逆元是自己：$x^2\equiv1$ 就是 $p\mid(x-1)(x+1)$。
+> **导师：** 喜好一样，还有什么会让两个人反应不同？
 >
-> **导师：** 对，证完了。
+> **学生：** 收入？钱少的那个更买不起。
+>
+> **导师：** 不是这里要看的。一杯咖啡在收入里占得很少，先不管收入，只看涨价以后各自还能怎么办。
+
+The hint was a direction, and the second answer went off in another one. Asking again what else matters would be the same question. What a nearby second shop means, the student knows from their own week; only the abstract question does not reach it. The next move is something to picture:
+
+> **导师：** 想一个具体的下午：两个人都想喝咖啡，发现这家贵了。第一个人能怎么办？第二个人呢？
+>
+> **学生：** 第一个去隔壁那家就行了。第二个要么认了，要么不喝……那第一个少买得多，不是我说的一样。
+>
+> **导师：** 对。原因就是你刚说的：手边能换的东西越多，对价格越敏感。
+
+The student changed the answer; the general reason came last, in one line, built on their own picture.
 
 ### Pharmacokinetics: giving up at the first failure
 

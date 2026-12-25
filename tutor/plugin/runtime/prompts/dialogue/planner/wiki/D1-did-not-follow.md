@@ -1,6 +1,6 @@
-<!-- version: 6 -->
+<!-- version: 7 -->
 <!-- src: VanLehn et al. 2003 (p.246): explanations just deep enough to go on were more effective than deeper ones. Chi, Siler & Jeong 2004 (p.383): tutors judge understanding from their own perspective and assume more than students have. Wittwer & Renkl 2008 (p.52–53, reporting Wittwer, Nückles & Renkl): tutors led to overestimate the student, and tutors led to underestimate, both gave explanations from which less was learned. Hinds 1999; Nathan & Petrosino 2003: experts misjudge novice difficulty. Ahtisham et al. 2026 (PDF p.11, observational): turns that only check understanding are followed by the lowest recovery (7.9–13.6%). -->
-<!-- cases: all but the diuretic case written for this page, synthetic, no transcript text. Checked: 105/1.05 = 100, 105/1.08 = 97.22. f(y) = 12y² − y³ on [0,12], f' = 3y(8 − y), max 256 at y = 8, ends 0. Competitive inhibition with [I] = Ki doubles apparent Km; Km = 1: v/Vmax = 0.50 → 0.33 at [S] = 1, 0.990 → 0.980 at [S] = 100. E[Σ(Xi − X̄)²] = nσ² − σ². Signals and differential-equations cases: problems written for this page; the situations follow the transcripts of MIT OpenCourseWare 6.046J (Spring 2015) Recitation 1 and 2.003SC (Fall 2011) Recitation 11, taking only the situation and the teaching moves; no sentence quoted or translated, though the request to go over it again and the admission of skipped steps are part of the situation; the student in the second recitation did say what was unclear, the one here does not (CC BY-NC-SA 4.0, read 2026-12-25). Checked: a^n u[n] * u[n] = Σ_{k=0}^{n} a^k = (1 − a^{n+1})/(1 − a) for n ≥ 0, 0 for n < 0; n = 0: 1 = (1 − a)/(1 − a); n = 1: 1 + a = (1 − a²)/(1 − a); a = 1/2, n = 2: 1 + 0.5 + 0.25 = 1.75 = (1 − 1/8)/(1/2). 1/((s+1)(s+2)) = 1/(s+1) − 1/(s+2) (A + B = 0, 2A + B = 1). (s+5)/((s+1)(s+3)) = 2/(s+1) − 1/(s+3): A + B = 1, 3A + B = 5; cover-up at s = −1 gives 4/2 = 2, at s = −3 gives 2/(−2) = −1; 2(s+3) − (s+1) = s + 5; inverse 2e^{−t} − e^{−3t}. Checked by hand. Physiology: loop diuretics block NKCC2, which sits in the thick ascending limb; ENaC takes up Na+ in the late distal convoluted tubule, connecting tubule and collecting duct, and that uptake drives K+ excretion; ENaC blockers abolish the K+ loss in rats (2021, PMC7788322, CC BY 4.0, full text read 2026-12-21; paraphrased). Lumen-negative charge, exit through ROMK and BK, and the added effect of aldosterone after volume loss: renal potassium reviews (PMC4455213, PMC3074996; read only as search extracts). Higher tubular flow also raises K+ secretion; left out of the student reply. Competitive inhibition raises Km and leaves Vmax: en.wikipedia.org/wiki/Enzyme_kinetics and /Enzyme_inhibitor (CC BY-SA, read 2026-12-21). Irreversible inhibitors lower Vmax: Biology LibreTexts, Irvine Valley College Biot274, ch. 8 (CC BY-NC, facts only, nothing quoted). -->
+<!-- cases: Signals and differential-equations cases: problems written for this page; the situations follow the transcripts of MIT OpenCourseWare 6.046J (Spring 2015) Recitation 1 and 2.003SC (Fall 2011) Recitation 11, taking only the situation and the teaching moves; no sentence quoted or translated, though the request to go over it again and the admission of skipped steps are part of the situation; the student in the second recitation did say what was unclear, the one here does not (CC BY-NC-SA 4.0, read 2026-12-25). Checked: a^n u[n] * u[n] = Σ_{k=0}^{n} a^k = (1 − a^{n+1})/(1 − a) for n ≥ 0, 0 for n < 0; n = 0: 1 = (1 − a)/(1 − a); n = 1: 1 + a = (1 − a²)/(1 − a); a = 1/2, n = 2: 1 + 0.5 + 0.25 = 1.75 = (1 − 1/8)/(1/2). 1/((s+1)(s+2)) = 1/(s+1) − 1/(s+2) (A + B = 0, 2A + B = 1). (s+5)/((s+1)(s+3)) = 2/(s+1) − 1/(s+3): A + B = 1, 3A + B = 5; cover-up at s = −1 gives 4/2 = 2, at s = −3 gives 2/(−2) = −1; 2(s+3) − (s+1) = s + 5; inverse 2e^{−t} − e^{−3t}. Checked by hand. The other five also take only a situation and the teaching moves from a real class; problems, numbers and wording are new, nothing quoted or translated. Economics: MIT OpenCourseWare 14.01SC, Jonathan Gruber, fall 2011, lecture 22, transcript p.9 (https://ocw.mit.edu/courses/14-01sc-principles-of-microeconomics-fall-2011/, CC BY-NC-SA 4.0, found 2026-12-25); taken: midway through whether an education pays, "what is the discount rate?", a one-line definition placed in the sum being done, what the rate is for this student (the return elsewhere, or the borrowing rate), then the answer to the first question; changed: a paid course instead of college, all figures. Checked: 10000/1.05 = 9523.8 > 9000; 10000/1.12 = 8928.6 < 9000. Algorithms: MIT OpenCourseWare 7.012, fall 2004, lecture 28, transcript p.6 (https://ocw.mit.edu/courses/7-012-introduction-to-biology-fall-2004/, CC BY-NC-SA 4.0, found 2026-12-25); taken: a student says something used was never covered, the teacher takes the gap as theirs and builds from what the student has, then returns to the point; changed: the source fills in a missing term (growth cone); here the named tool is the master theorem and the result is rebuilt without it, by unrolling the recursion. Checked: T(n) = 2T(n/2) + n, T(1) = 1, n a power of 2: each of log₂n levels costs n, plus n leaves, T(n) = n log₂n + n; T(2) = 4, T(4) = 12, T(8) = 32 = 8·3 + 8, also by program up to n = 1024. Molecular biology: MIT OpenCourseWare 7.01SC, fall 2011, "Constructing and Screening a Recombinant DNA Library", transcript p.8–9 (https://ocw.mit.edu/courses/7-01sc-fundamentals-of-biology-fall-2011/, CC BY-NC-SA 4.0, found 2026-12-25); taken: "why does the strain that grows have ARG1?", a first answer about the library as a whole that misses, the teacher asks the student to finish their sentence, then makes clear "ARG1" meant the working copy; changed: wording, the student's unfinished sentence written out, the gene count left out. Checked: an arg1 mutant cannot make arginine; complementation with a genomic plasmid library on medium without arginine selects cells whose plasmid carries a working ARG1; the chromosomal copy stays mutant. Chemistry: Open Yale Courses, Michael McBride, CHEM 125a, fall 2008, lecture 14 (https://oyc.yale.edu/chemistry/chem-125a/lecture-14, CC BY-NC-SA 3.0, found 2026-12-25); taken: after a quick account of the shapes of BH3 and NH3 a student asks to hear again the two competing considerations for nitrogen, and the teacher rebuilds it frame first (lowest total energy), then each side, then the compromise; changed: wording, the student's request rephrased, the methyl radical and the turn to another student left out. Checked: BH3 trigonal planar; NH3 pyramidal, H–N–H about 107°; 2s lies below 2p, a lone pair is more stable with more s character, in the planar form it would be pure p. Finance: MIT OpenCourseWare 15.401, Andrew Lo, fall 2008, "Equities", transcript p.19–20 (https://ocw.mit.edu/courses/15-401-finance-theory-i-fall-2008/, CC BY-NC-SA 4.0, found 2026-12-25); taken: "is r > g just a mathematical condition?", the teacher says what it means, the student offers a counterexample from current conditions, the teacher answers that the formula is about forever; changed: inflation replaced by a fast-growing firm, figures new. Checked: P = D/(r − g) = 5/0.05 = 100; the term D(1+g)^{t−1}/(1+r)^t does not shrink when g ≥ r, so the sum diverges; series summed numerically to 100.0; two-stage valuation for a period of high growth is the standard textbook remedy. -->
 
 # D1 The student did not follow
 
@@ -22,15 +22,19 @@ The repair comes closer to what the student already has. Often that means number
 
 ## Cases
 
-### Finance: one word was carrying the explanation
+### Economics: one term was carrying the explanation
 
-A student asked why bond prices fall when interest rates rise. The tutor said the future payments are discounted more heavily.
+A student asked whether a 9000-yuan course is worth it if it raises their pay by 10000 yuan next year. The tutor said it depends on the discount rate.
 
-> **学生：** 贴现是什么？
+> **学生：** 贴现率是什么？
 
-One word, but the whole answer stood on it. Defining it and stopping would leave the student to rebuild the rest, so the definition runs straight into the original question:
+One term, but the whole answer stood on it. Defining it and stopping would leave the student to rebuild the rest, so the definition goes into the sum being done, then into what the rate is for this student, then back to the question:
 
-> **导师：** 贴现就是把将来的一笔钱折算成今天值多少。一年后付 105 元的债券，市场利率是 5% 时，今天存 100 元一年后也变成 105 元，所以它今天值 105 ÷ 1.05 = 100 元。利率升到 8%，同样的 105 元今天只值 105 ÷ 1.08 ≈ 97.2 元。将来付的钱没变，折算时除的数变大了，价格就跌了。
+> **导师：** 贴现率就是把明年的钱折算成今天时用的利率 $r$：今天的 1 元一年后变成 $1+r$ 元，所以明年的 10000 元今天值 $10000/(1+r)$ 元。
+>
+> 对你来说，$r$ 是这 9000 元不花在课上能拿到的回报。钱是自己的，就看存起来或者别的用处能挣多少；要借钱交学费，就是借款的利率。
+>
+> 回到你的问题：$r=5\%$ 时，明年的 10000 元今天值约 9524 元，比 9000 多，值得；$r=12\%$ 时只值约 8929 元，就不值了。利率越高，越不划算为将来的收入现在付钱。
 
 ### Signals: going over it again shows where
 
@@ -54,56 +58,69 @@ Laid out step by step, the turn gave the student a line to point at. The teacher
 
 > **导师：** 看 $u[n-k]$。它只在 $n-k\ge 0$，也就是 $k\le n$ 时等于 1；$k$ 再大，这一项就是 0。比如 $n=2$，$k=3$ 时是 $u[-1]=0$，只剩 $k=0,1,2$，$y[2]=1+a+a^2$。取 $a=\tfrac12$，是 $1.75$，代进公式 $\dfrac{1-1/8}{1/2}=1.75$，对得上。$n<0$ 时没有 $k$ 能同时满足 $k\ge 0$ 和 $k\le n$，所以 $y[n]=0$。
 
-### Calculus: a tool the student does not have
+### Algorithms: a tool the student does not have
 
-A student wants the largest value of $xy^2$ with $x+y=12$, both non-negative. The tutor used Lagrange multipliers.
+A student asked how fast merge sort is. The tutor wrote $T(n)=2T(n/2)+n$ and said that by the master theorem it is $\Theta(n\log n)$.
 
-> **学生：** 拉格朗日乘数我们没学过。
+> **学生：** 主定理我们还没讲到。
 
-A quick gloss of the multiplier, followed by the same solution, would still rest on it. The student can differentiate a function of one variable, and that is enough here:
+The whole answer rested on the one tool the student named. The teacher takes the gap as their own and gets the same result from what the student does have, the recursion itself:
 
-> **导师：** 不用它也能做。由 $x=12-y$，要求最大的就是 $f(y)=(12-y)y^2=12y^2-y^3$，$0\le y\le 12$。$f'(y)=24y-3y^2=3y(8-y)$，在 $y=8$ 处由正变负，所以 $y=8$、$x=4$ 时最大，值是 $4\times 64=256$。
-
-If the tool cannot be avoided, the teacher says so and builds just the part this step uses.
-
-### Biochemistry: the student says what they are picturing
-
-The tutor said that a competitive inhibitor raises $K_m$ and leaves $V_{max}$ unchanged, because it competes with the substrate for the same site.
-
-> **学生：** 没懂。活性中心不是被它占掉一部分了吗，$V_{max}$ 怎么会不变？
-
-The second sentence is the diagnosis. The student pictures a fixed share of the enzyme out of action, and with that picture the objection is right. What was never said is that the share depends on how much substrate there is.
-
-> **导师：** 占掉多少不是固定的。抑制剂和酶的结合是可逆的，底物越多，活性中心越多地被底物占着。设 $K_m=1$ mM，加入的抑制剂让表观 $K_m$ 变成 2 mM。底物是 1 mM 时，速率从 $V_{max}$ 的 50% 降到 33%；底物加到 100 mM，是 99% 对 98%，几乎看不出差别。$V_{max}$ 说的是底物多到极限时的速率，所以不变。如果抑制剂占住以后就不再放开，也就是不可逆抑制（irreversible inhibition），那才是你想的情形，$V_{max}$ 会下降。
-
-### Physiology: an answer that assumed the map
-
-A medical student asked why loop diuretics cause low potassium. The tutor answered in one dense paragraph: more sodium delivered distally, ENaC in principal cells, a lumen-negative potential, ROMK secretion, plus aldosterone.
-
-> **学生：** 完全跟不上。
-
-The mechanism was correct. The student's own messages never mention a segment of the nephron, so "distal" and "principal cells" pointed at nothing. The map comes first, then the chain, one link per line:
-
-> **导师：** 先看尿液经过的顺序：近端小管、髓袢（后半段叫升支粗段）、远曲小管、集合管。袢利尿剂作用在升支粗段。尿里的钾主要是在更后面排进去的，从远曲小管末段到集合管，下面就叫它远端。
+> **导师：** 抱歉，是我直接用了还没讲的东西。不用它也能算。先设 $n$ 是 2 的幂，把递归一层层展开：
 >
-> 1. 药物挡住升支粗段对钠的重吸收。
-> 2. 更多的钠流到远端。
-> 3. 远端把多出来的钠吸收回去一部分，钠带正电，管腔里就更负。
-> 4. 管腔更负，细胞里带正电的钾就更多地流到尿里，血钾下降。
+> - 第 0 层是一个长度 $n$ 的问题，合并花 $n$；
+> - 第 1 层是两个长度 $n/2$ 的，各花 $n/2$，合计还是 $n$；
+> - 第 $k$ 层是 $2^k$ 个长度 $n/2^k$ 的，合计仍是 $n$。
 >
-> 另外，利尿使血容量减少，醛固酮升高，它也促进远端吸钠、排钾，方向相同。
+> 分到长度为 1 为止，一共 $\log_2 n$ 层，每层 $n$，再加最底下 $n$ 个长度为 1 的问题。取 $T(1)=1$，$T(n)=n\log_2 n+n$，所以是 $\Theta(n\log n)$。比如 $n=8$：$T(2)=4$，$T(4)=12$，$T(8)=32=8\times3+8$。
 
-The channel names wait until the student has the chain.
+### Molecular biology: the student says what they are picturing
 
-### Statistics: every step was clear, the point was not
+The tutor had explained cloning a yeast gene by complementation: an $arg1$ mutant, which cannot make arginine, takes up plasmids from a library of yeast genome fragments and is plated without arginine.
 
-The tutor derived $E\big[\sum(X_i-\bar X)^2\big]=(n-1)\sigma^2$ over half a screen.
+> **学生：** 为什么最后长出来的那株就带 ARG1？
 
-> **学生：** 每一步我都看得懂，可是推了半天到底要说明什么？
+The tutor took it as a question about the library:
 
-Another pass through the algebra would answer a question nobody asked. The teacher states the aim, then what each part was doing for it:
+> **导师：** 文库是把酵母基因组切成很多段，分别装进质粒。每个细胞一般只拿到一个质粒，大多数拿到的是别的基因。没有精氨酸的培养基上，只有拿到 ARG1 那一段的细胞能长。
+>
+> **学生：** 这个我知道，可是它本来不就……
+>
+> **导师：** 本来不就什么？你接着说。
+>
+> **学生：** 它本来不就有 ARG1 吗？突变株只是这个基因坏了，所有细胞都带着它啊。
 
-> **导师：** 要说明的是：为什么样本方差除以 $n-1$，而不是 $n$。我们不知道 $\mu$，只能用 $\bar X$ 代替，算出来的离差平方和会偏小，推导算的就是小了多少。前半段得到 $\sum(X_i-\mu)^2=\sum(X_i-\bar X)^2+n(\bar X-\mu)^2$，小的就是最后这一项。后半段取平均，左边是 $n\sigma^2$，最后一项是 $\sigma^2$，中间只剩 $(n-1)\sigma^2$。所以除以 $n-1$，平均起来才正好是 $\sigma^2$。
+The first repair explained what the student already had. Finishing the sentence shows the picture: "has ARG1" as having the gene at all, and with that picture the question is fair. What was never said is which copy.
+
+> **导师：** 对，染色体上那份坏的每个细胞都有。我说的“带 ARG1”是指质粒上那份好的。只有拿到好的那份，细胞才能自己合成精氨酸，所以长出来的都带着它。
+
+### Chemistry: two pulls, taken one at a time
+
+The tutor had explained in one paragraph why $\text{BH}_3$ is planar and $\text{NH}_3$ is pyramidal: bond angles, hybrid orbitals and the energy of the lone pair, all at once.
+
+> **学生：** 氮那里我没跟上。孤对电子那部分和三个键那部分，各自想要怎样？混在一起了。
+
+The content was right, and the student says which part. The second pass gives the frame first, then each side on its own line:
+
+> **导师：** 先说总的：分子取能量最低的形状，这里有两边在拉。
+>
+> 1. 键这一边：三对成键电子互相排斥，在一个平面上互成 120° 时离得最远。这一边要平面。
+> 2. 孤对这一边：氮还剩一对不成键的电子。2s 轨道能量比 2p 低，这对电子所在的轨道里，来自 2s 的部分越多，也就是 s 成分越多，就越稳定。平面时它只能待在纯 p 轨道里，弯成锥形才分得到一些 s 成分。这一边要锥形。
+> 3. 硼没有孤对，只有第 1 条，所以 $\text{BH}_3$ 是平面。氮两条都有，折中成锥形，键角约 107°，比 120° 小。
+
+### Finance: every step was clear, the point was not
+
+The tutor derived the price of a share whose dividend grows at a constant rate forever, summing a geometric series to $P=D/(r-g)$, which needs $r>g$. Their example: next year's dividend 5 yuan, $r=8\%$, $g=3\%$, price 100 yuan.
+
+> **学生：** 推导每一步都懂，级数收敛要 $r>g$。可这只是数学上的条件，还是有什么意思？
+
+Another pass through the series would answer a question nobody asked. The teacher says what the condition means:
+
+> **导师：** 有意思，而且很直接。第 $t$ 年的股利折回今天是 $D(1+g)^{t-1}/(1+r)^t$。$g\ge r$ 时这一项不会越来越小，加无穷多年，价格就是无穷大。没人会花无穷多的钱买一只股票，所以这个条件说的是：股利不可能永远以不低于 $r$ 的速度增长。
+>
+> **学生：** 可是有的公司这几年每年增长 20%，比 8% 高多了。
+>
+> **导师：** 几年可以，公式里的 $g$ 是永远。20% 要是一直持续下去，这家公司迟早比整个经济还大。所以这种公司分两段算：高增长的那几年逐年折现，之后接一个低于 $r$ 的长期增长率，再用这个公式。
 
 ### Differential equations: the first answer missed
 

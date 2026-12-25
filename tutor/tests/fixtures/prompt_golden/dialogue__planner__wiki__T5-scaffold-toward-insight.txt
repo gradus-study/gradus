@@ -23,7 +23,7 @@ When the structure is not theirs, a step has nothing to grip: explain instead, u
 
 The first step is the smallest thing that puts the material next to the structure: the smallest instance written out, one line of the student's own working taken slower, a list of what we have and what we assume. It does not name the structure.
 
-After a miss, the next step is more specific, not a rewording: an operation they can do right now ("draw each pair as an arrow from the one installed first", "split the small displacement along the radius and across it"), never a second question at the same level. After a catch, the teacher steps back to a one-line confirmation. When the student sees the difference but cannot name it, or has tried and still does not see it, the teacher names it. When a concrete operation has missed too and nothing more specific is left short of the answer, the teacher explains directly, with the reason.
+After a miss, the next step is more specific, not a rewording: an operation they can do right now ("draw each pair as an arrow from the one that comes first", "split the small displacement into its vertical and horizontal parts"), never a second question at the same level. After a catch, the teacher steps back to a one-line confirmation. When the student sees the difference but cannot name it, or has tried and still does not see it, the teacher names it. When a concrete operation has missed too and nothing more specific is left short of the answer, the teacher explains directly, with the reason.
 
 When the connection is to another representation the student has learned, or to a system they know that obeys a relation of the same form, the step sets the two side by side and leaves the recognising to them; once they see it, T4 is for checking it and adding what recognition leaves out, the conditions and where the two part.
 
@@ -31,73 +31,77 @@ A strong student often needs only a verdict and the one gap; a student with less
 
 ## Cases
 
-### Programming: install order as a graph (connecting)
+### Programming: letter order as a graph (connecting)
 
-A student is writing a script that installs a batch of packages, each listing the packages it needs. Their records show a graph theory course, met as maps and shortest paths.
+A student is doing a programming exercise: recover the order of an unknown alphabet from a few fragments, each already in the right order. Their records show a graph theory course, met as maps and shortest paths.
 
-> **学生：** 我现在是一遍遍扫整个列表，哪个包要的东西都装好了就装它，扫到一轮什么都没装为止。能跑，就是感觉很土。这种事有没有正经的想法？
+> **学生：** 有道题：一种文字的字母顺序不知道，只给几段排好序的片段，比如“甲乙丁”“乙丙”“丙丁”，要拼出完整的顺序。我现在是把所有排列都试一遍，看哪个跟每段都不矛盾，小数据能过，大一点就超时。
+>
+> **导师：** 这是拓扑排序，可以做到和片段总长度成正比的时间。
+>
+> **学生：** 拓扑排序听说过，没懂。跟我试排列是一回事吗？
 
-The answer is probably theirs. One question checks whether they hold direction on edges, not whether they remember the course:
+The name gave the student a word and nothing to do with it. The answer is probably theirs all the same; one question checks whether they hold direction on edges, not whether they remember the course:
 
-> **导师：** 先不说装包。地图上有单行道，你们图论里怎么画？从 A 能走到 B，能不能推出从 B 能走回 A？
+> **导师：** 先不管这个词。地图上有单行道，你们图论里怎么画？从 A 能走到 B，能不能推出从 B 能走回 A？
 >
 > **学生：** 边带方向，画成箭头，有向图。推不出，单行道就回不来。
 
-Directed graphs are in hand. The first step is the smallest instance, without the words "directed graph":
+Directed graphs are in hand. The first step is the student's own smallest instance, without the words "directed graph":
 
-> **导师：** 拿四个包：app 要 web 和 db，web 和 db 都要 util。把"谁装好了谁才能装"一对一对写出来。
+> **导师：** 回到你那三段。把每段里“谁紧挨在谁前面”一对一对写出来。
 >
-> **学生：** util 在 web 前，util 在 db 前，web 在 app 前，db 在 app 前。然后呢？
+> **学生：** 甲在乙前，乙在丁前，乙在丙前，丙在丁前。然后呢？
 
 Written, not seen. The second step adds no idea; it says where to look:
 
-> **导师：** 每个包画一个点，每一对画一个箭头，从先装的指向后装的。
+> **导师：** 每个字画一个点，每一对画一个箭头，从在前的指向在后的。
 >
-> **学生：** 画出来是个菱形……哦，这就是有向图，跟单行道一样。一个包能装，就是指向它的箭头全都来自已经装好的包。我扫列表其实就是在一轮轮找这种点。
+> **学生：** 哦……这就是有向图。排第一的就是没有箭头指向它的那个，甲。把甲拿掉，再找没有箭头指向的，乙，然后丙、丁。根本不用试排列。
 >
 > **导师：** 对。
 
 The tutor stops there; the next move is the student's:
 
-> **学生：** 那要是 A 要 B、B 又要 A，图里就是个圈，怎么排都排不出来，我的脚本会在那儿停住。还有 web 和 db 之间没有箭头，是不是可以同时装？
+> **学生：** 那要是还有一段“丁甲”，图里就成了一个圈，谁也排不了第一，说明片段本身矛盾。还有，这题为什么只拼得出一种？是因为甲乙丙丁正好连成一条箭头链吗？
 >
-> **导师：** 两个都对。圈上每个包都在等前一个，谁也开不了头；没有圈就一定排得出。同时装要看两点之间有没有沿箭头走的路，光没有直接的箭头不够：要是 web 还要 cache，cache 又要 db，web 就得等 db。
+> **导师：** 两个都对。圈上每个字都在等前一个；没有圈就一定排得出。每一轮都只有一个点没有箭头指向它，排法就只有一种，这和有一条箭头链经过所有点是一回事。要是只给“甲乙”“甲丙”，乙和丙之间没有箭头，谁先都行。你一轮轮拿掉没有箭头指向的点，就是开头那个词说的拓扑排序。
 
-Two uses nobody gave them, both checked; the tutor never said "directed graph" first, and "topological sort" not at all.
+Two uses nobody gave them, both checked. The name at the start had done nothing; at the end it is attached to a procedure the student now has.
 
-### Mechanics: why the launch is vertical (taking apart)
+### Mechanics: why the slope does not matter (taking apart)
 
-A physics student's textbook derives escape speed for a rocket fired straight up, ignoring air and Earth's rotation: ½mv² = GMm/R, so v = √(2GM/R) ≈ 11.2 km/s.
+A physics student's textbook finds the speed at the bottom of a smooth 30° incline, from rest at height $h$, with kinematics: $a=g\sin30^\circ$, the length is $2h$, so $v^2=2\cdot\frac g2\cdot2h$ and $v=\sqrt{2gh}$.
 
-> **学生：** 书上假设竖直往上发射。斜着发射还是 11.2 吗？竖直是结论要的，还是只是推导方便？我自己写过引力做的功 W = −∫_R^r GMm/s² ds = GMm(1/r − 1/R)，可那是沿直线往上积的，斜着飞路径是弯的，不知道怎么积。
+> **学生：** 书上用 30° 的光滑斜面推出到底的速度是 √(2gh)。换个角度还是这个吗？是结论本来就跟角度无关，还是 30° 只是好算？要是滑道是弯的，加速度一直在变，我就不会算了。功我会算，W = Fs cosα。
 
-They wrote the work integral themselves, so the machinery is theirs. The first step slows their own line down, without mentioning potential energy:
+They wrote the work formula themselves, so the machinery is theirs. The first step puts their own line to work, without mentioning energy:
 
-> **导师：** 你那一行是竖直走，位移正好和引力反向。斜着飞时，取轨道上一小段位移，引力在这一小段上做的功怎么写？
+> **导师：** 就用你那个式子，算重力在一段直斜面上做的功，倾角是 θ，高度是 h。
 >
-> **学生：** dW = −(GMm/r²)·|ds|·cosθ，θ 是这一小段和半径方向的夹角。θ 一直在变，还是得先知道轨道长什么样才能积。
+> **学生：** 斜面长 h/sinθ，重力和斜面的夹角是 90°−θ，cos 就是 sinθ。W = mg · (h/sinθ) · sinθ = mgh，θ 约掉了！那直的斜面多斜都一样。可弯的还是不会，每个地方的夹角都不一样。
 
-The right line, then the habit that hides the point. The second step is an operation:
+Half caught: the straight slope is seen, and the habit of following the path still hides the point. The second step is an operation:
 
-> **导师：** 先不管轨道。把这一小段位移拆成沿半径和垂直半径两部分，各自乘上引力。
+> **导师：** 在弯的滑道上取很小的一段，把这一小段位移拆成竖直和水平两部分，各自乘上重力。
 >
-> **学生：** 垂直半径那部分和引力垂直，不做功。沿半径那部分就是 |ds|cosθ，也就是 r 变了多少，dr。所以 dW = −GMm/r² dr，和竖直时一模一样，积出来只看起点终点离地心多远。竖直只是书上好算，结论不需要。
+> **学生：** 水平那部分和重力垂直，不做功。竖直那部分就是高度降了多少，dW = mg·dh。一段段加起来还是 mgh，跟形状没关系。30° 只是书上好算。
 
 The tutor confirms and supplies the one step the student's argument uses without saying:
 
-> **导师：** 对。你没说的一步是：能量够了还得不撞回地面。½mv² 等于 GMm/R 时轨道是抛物线，大于时是双曲线，离地心的距离都只有一个最小值。发射时只要速度有向外的分量，已经过了那个最小值，r 就一路变大，不会落回来。往下斜着打不算。
+> **导师：** 对。你没说的一步是支持力：它一直垂直于滑道，也就垂直于运动方向，不做功。所以动能全来自重力的 mgh，½mv² = mgh，到底时 v = √(2gh)。
 >
-> **学生：** 那从月球表面逃逸也一样，换成月球的 GM 和半径，√(2 × 4.9×10¹² / 1.74×10⁶) 大约 2.4 km/s，只要不是朝下，斜多少都行。
+> **学生：** 那单摆的线中途碰到一颗钉子，摆球改走一段更小的圆弧，它也还是升回原来的高度？拉力也一直垂直于速度。
 >
-> **导师：** 算得对。真正起作用的是引力只沿半径方向、大小只看到中心的距离，所以做功只和距离有关。有空气阻力就不是这样：阻力逆着速度，做的功跟路程有关。在地面发射，斜得越低，在大气里走的路越长，损失越多，需要的初速就和方向有关了。
+> **导师：** 对，只要线一直绷着。起作用的是：重力做的功只看高度变了多少，别的力都和运动方向垂直。有摩擦就不是这样：摩擦力逆着运动方向，做的功和走过的路有关，坡越缓路越长，损失越多，到底的速度就和坡度、形状有关了。
 
-Had the student said "直接告诉我", the tutor would have told them: the vertical launch is only for the derivation; gravity's work depends only on the distance to Earth's centre, so ½mv² ≥ GMm/R is the condition in any outward direction. Perhaps then "if you like, say in one line why the sideways part of the motion does no work", and no more.
+Had the student said "直接告诉我", the tutor would have told them: the 30° is only for the derivation; gravity's work depends only on the drop in height and the normal force does none, so $v=\sqrt{2gh}$ on any smooth slide from rest. Perhaps then "if you like, say in one line why the normal force does no work", and no more.
 
 ### Biochemistry: the structure is not there, so explain
 
-A first-year medical student's records show cell biology and the steps of glycolysis, nothing on reaction thermodynamics.
+A first-year medical student's records show cell biology and the steps of glycolysis and of glycogen breakdown and synthesis, nothing on reaction thermodynamics.
 
-> **学生：** 我发现糖异生和糖酵解共用七步，偏偏己糖激酶、磷酸果糖激酶-1、丙酮酸激酶这三步要换成别的酶。这是巧合吗？我猜是这三个酶只能单向催化。
+> **学生：** 糖原磷酸化酶把糖原拆成葡萄糖-1-磷酸，那合成糖原的时候让它倒过来跑不就行了？书上偏偏又绕一圈搞个 UDP-葡萄糖，我猜是这个酶只能单向。
 
 A step would fit only if the student holds what decides a reaction's direction; the guess suggests not. One question:
 
@@ -107,17 +111,17 @@ A step would fit only if the student holds what decides a reaction's direction; 
 
 Not theirs, so the tutor explains, with the student's guess as the contrast:
 
-> **导师：** 不会，而这个问题的答案正好落在这里，我直接讲。酶把正反两个方向的反应加快同样的倍数。反应在细胞里往哪边走，取决于它离平衡有多远，看的是细胞条件下的 ΔG。糖酵解有七步离平衡很近，浓度稍一变化，同一个酶就会反过来催化，糖异生就是倒着用它们。你挑出的三步离平衡很远，ΔG 是很大的负值，细胞里的浓度怎么变都扭不过来。所以糖异生换别的反应绕过去：葡萄糖-6-磷酸酶、果糖-1,6-二磷酸酶，以及丙酮酸羧化酶接 PEPCK。
+> **导师：** 不会，而这个问题的答案正好落在这里，我直接讲。酶把正反两个方向的反应加快同样的倍数，反应往哪边走，看它在细胞条件下离平衡有多远。磷酸化酶这一步本身离平衡不远，在试管里确实能倒过来跑，所以不是酶只能单向。可细胞里无机磷酸比葡萄糖-1-磷酸多得多，这一步就被推向分解。
 >
-> 你的猜测找对了这三步，原因猜错了：不是酶只能单向，是反应离平衡太远。这三步也正是细胞调控这条通路的地方。两个方向各用各的酶，就能一边开、一边关；要是磷酸果糖激酶-1 和果糖-1,6-二磷酸酶同时开着，细胞只会白白耗 ATP 绕圈。
+> 要合成，细胞另走一条路：葡萄糖-1-磷酸先和 UTP 生成 UDP-葡萄糖，放出的焦磷酸马上被水解掉，整条路就大大偏向合成；再由糖原合酶把葡萄糖接到糖原上。两个方向各用各的酶，还能一边开、一边关：激素让磷酸化酶开着的时候，糖原合酶正好被关掉。要是两边同时开着，细胞只会白白耗掉 UTP 绕圈。
 >
-> **学生：** 那糖原的合成和分解是不是也是两套酶？
+> **学生：** 那糖酵解和糖异生也是这样吗？有三步要换酶
 >
-> **导师：** 是。合成要经过 UDP-葡萄糖、消耗 UTP，不是分解倒过来走；糖原合酶和糖原磷酸化酶是两个酶，调控方向正好相反。
+> **导师：** 是。共用的七步离平衡近，同一个酶两个方向都用；己糖激酶、磷酸果糖激酶-1、丙酮酸激酶这三步离平衡很远，糖异生换别的酶绕过去。
 
 New learning rather than insight, and the right call: the follow-up shows it landed.
 
-For mere curiosity, smaller: the student with the install script asks "听说判断一张图能不能用三种颜色涂开就难得多，排顺序为什么这么容易？", with no complexity theory in their records. One sentence: ordering takes one pass over the arrows, while no fast method is known for three colours, and why that counts as hard needs NP-completeness, which an algorithms course covers. Then back to their script.
+For mere curiosity, smaller: the student with the alphabet exercise asks "听说判断一张图能不能用三种颜色涂开就难得多，排顺序为什么这么容易？", with no complexity theory in their records. One sentence: ordering takes one pass over the arrows, while no fast method is known for three colours, and why that counts as hard needs NP-completeness, which an algorithms course covers. Then back to their exercise.
 
 ## Why
 

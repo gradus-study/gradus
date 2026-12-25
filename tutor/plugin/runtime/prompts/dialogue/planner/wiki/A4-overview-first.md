@@ -1,7 +1,7 @@
-<!-- version: 6 -->
+<!-- version: 7 -->
 <!-- note: no bold labels in the calculus list: the writer core allows no bold, and a reply follows the shape of the case. The short lists stay, because their items are parallel and a line or two each. -->
 <!-- src: Ausubel 1960 (p.267–270): an advance organiser is a more general, inclusive framework than the material (not history; a historical introduction had no effect); it helps most when the material is unfamiliar and must be pitched to the student's background. Reigeluth 1980/1992 elaboration theory; Luiten et al. 1980 meta-analysis. Harp & Mayer 1998: background that does not organise the content distracts. Planning a course or study path belongs to academic affairs, not here. -->
-<!-- cases: calculus dialogue checked: disc of radius f(x), thickness dx, volume πf(x)²dx. acid–base case written for this page (checked: chemical buffers act within seconds, respiratory compensation within minutes, renal compensation over hours to days; a primary change in HCO₃⁻ or PCO₂ defines a disorder as metabolic or respiratory, so an acid load is not the failure of a layer: Merck Manual Professional, Acid-Base Disorders, search extract, 2026-12-21). Calculus case: derived from a student-written handout, rewritten, used with permission. Operating-systems case: the usual division into sharing the processor and memory, concurrency, and persistence. -->
+<!-- cases: calculus dialogue checked: disc of radius f(x), thickness dx, volume πf(x)²dx. acid–base case written for this page (checked: chemical buffers act within seconds, respiratory compensation within minutes, renal compensation over hours to days; a primary change in HCO₃⁻ or PCO₂ defines a disorder as metabolic or respiratory, so an acid load is not the failure of a layer: Merck Manual Professional, Acid-Base Disorders, search extract, 2026-12-21). Calculus case: derived from a student-written handout, rewritten, used with permission. Operating-systems case: situation and division from Cox, Kaashoek and Morris, xv6: a simple, Unix-like teaching operating system, ch. 1 opening, mit-pdos.github.io/xv6-riscv-book/, MIT licence. Taken: one sentence on what an operating system is for, three jobs (hide the hardware behind a simple interface, make many programs appear to run at once, let programs interact in a controlled way), then the chapters placed under them. Changed: the jobs turned into questions; the student's chapter list and the later pointer back added; wording new. Checked: system calls, file descriptors and the file system give programs the interface to devices and disks; processes, scheduling and virtual memory share the processor and memory; pipes and locks govern programs and kernel code that work on shared things. -->
 
 # A4 Wants the overall picture before the details
 
@@ -56,15 +56,15 @@ The teacher stops there; the student can go in at whichever disorder they like.
 
 ### Computer science: a course in three questions
 
-> **学生：** 下周开始学操作系统，目录看着东一块西一块。这门课到底在讲什么？
+> **学生：** 下周开始学操作系统，目录是：系统调用、进程、调度、虚拟内存、文件描述符、管道、锁、文件系统。看着东一块西一块，这门课到底在讲什么？
 >
-> **导师：** 操作系统让许多程序共用一台机器，又让每个程序用起来像独占这台机器。围绕这件事有三个问题：
+> **导师：** 操作系统的活儿，是让许多程序共用一台计算机。围绕这件事有三个问题：
 >
-> 1. 处理器和内存只有一份，怎么分给许多程序？目录里的进程、调度、虚拟内存在答这个。
-> 2. 几段程序同时改同一份数据，怎么不出错？线程、锁在答这个。
-> 3. 关机以后，数据怎么还在？文件系统在答这个。
+> 1. 硬件又杂又难用，程序怎么用简单的方式去用它？系统调用、文件描述符、文件系统在答这个：程序只管“打开、读、写”，不用管磁盘是怎么转的。
+> 2. 处理器和内存只有一份，怎么让许多程序看起来同时在跑、又互不干扰？进程、调度、虚拟内存在答这个。
+> 3. 程序之间要配合时，怎么既能配合又不乱？管道让一个程序的输出直接成为另一个的输入；锁让同时要改同一份数据的几方排队。
 
-The student brought a list of chapter names; what they lacked was the question each one answers. When a later turn reaches locks, the teacher can say that this is the second question.
+The student brought a list of chapter names; what they lacked was the question each one answers, so every chapter on their list is placed and nothing is added. When a later turn reaches locks, the teacher can say that this is the third question.
 
 ## Why
 

@@ -97,11 +97,15 @@ export function showConversation(chat: Chat, screen: Screen, id?: string) {
   };
   const stops = [talk.messages.subscribe(draw), talk.status.subscribe(draw)];
   draw();
+  let isSending = false;
 
   return {
     async send() {
+      // The words stay in the box until they are on screen.
+      if (isSending) return;
+      isSending = true;
       const { text, files } = screen;
-      const taken = await talk.ask({ text, files });
+      const taken = await talk.ask({ text, files }).finally(() => void (isSending = false));
       // What was added while this was on its way is still to be sent.
       if (taken.text && screen.text.startsWith(text)) {
         screen.text = screen.text.slice(text.length).trimStart();
