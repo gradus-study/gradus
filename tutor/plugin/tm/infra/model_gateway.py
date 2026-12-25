@@ -36,6 +36,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import httpx2
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
 
+from .model_json import parse_json_object
 from .registry import ModelRegistry
 from .stream_watchdog import StreamTimeout, StreamWatchdog
 
@@ -455,8 +456,9 @@ def _received_calls(items: Dict[int, Dict[str, Any]], finished: set,
     """The output of a stream that broke off, as far as it can be used and sent back; ``[]`` without a call.
 
     It ends with the last call before the first one that did not arrive whole: a later call may rely on that
-    one, as submitting relies on writing. A call is whole when the stream said it was finished, it names a
-    tool on offer, and its arguments are an object with the required fields.
+    one, as submitting relies on writing. A call is whole when the stream said it was finished and not that it
+    is incomplete, it names a tool on offer, and its arguments can be read, as those of a whole reply are, as
+    an object with the required fields.
 
     The API refuses a reasoning item without the item that followed it, and a call whose id points to a
     reasoning item that is not there. So nothing after the last call is kept, and when a reasoning item did
@@ -468,19 +470,16 @@ def _received_calls(items: Dict[int, Dict[str, Any]], finished: set,
     for index in range(max(items, default=-1) + 1):
         item = items.get(index) or {}
         if item.get("type") == "function_call":
-            try:
-                arguments = json.loads(item.get("arguments") or "")
-            except (ValueError, TypeError):
-                break
-            if (index not in finished or not item.get("call_id") or item.get("name") not in required
-                    or not isinstance(arguments, dict) or not set(required[item["name"]]) <= set(arguments)):
+            arguments = parse_json_object(item.get("arguments") or "")
+            if (index not in finished or item.get("status") == "incomplete" or not item.get("call_id") or item.get("name") not in required
+                    or arguments is None or not set(required[item["name"]]) <= set(arguments)):
                 break
             # The finished arguments can come without the finished item, which would say so itself.
             kept.append({**item, "status": "completed"} if "status" in item else item)
             end, lost_before_end = len(kept), lost
         elif not item.get("type"):
             break
-        elif index in finished:
+        elif index in finished and item.get("status") != "incomplete":
             kept.append(item)
         else:
             lost = True
@@ -855,6 +854,7 @@ class ModelGateway:
         first_token_timeout: float | None = None, structured_result: bool = False,
         propagate_exceptions: tuple[type[Exception], ...] = (),
         request_started_at: float | None = None, on_output: Optional[Callable[[str], None]] = None,
+        on_cancelled: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Tuple[Dict[str, Any], Optional[str]]:
         """Stream function calls to the validator before completion; return output items for stateless replay.
 
@@ -862,8 +862,9 @@ class ModelGateway:
         written, ``"text"`` for the text of an answer and ``""`` for reasoning. Status and keepalive events are
         not output: a relay sends them also while nothing comes.
 
-        A stream that breaks off after finished calls still returns those, with ``broke_off`` set
-        (:func:`_received_calls`); its usage is unknown.
+        A stream that breaks off or falls silent after finished calls still returns those, with ``broke_off`` set
+        (:func:`_received_calls`); its usage is unknown. A caller that ends the call itself, by a timeout around
+        it, gets nothing returned: ``on_cancelled`` is given that same reply before the cancellation goes on.
 
         A callback runs once per call, even when both argument-done and item-done are emitted.
         Cancellation closes the SSE response and the client. No tool arguments enter logs here.
@@ -905,7 +906,7 @@ class ModelGateway:
             return await self._consume_tool_stream(
                 stream, on_tool_call, started, tools=tools, first_token_timeout=first_token_timeout,
                 structured_result=structured_result, propagate_exceptions=propagate_exceptions,
-                on_output=on_output)
+                on_output=on_output, on_cancelled=on_cancelled)
         except propagate_exceptions:
             raise
         except Exception as exc:
@@ -932,6 +933,7 @@ class ModelGateway:
         *, tools: Sequence[Dict[str, Any]] = (), first_token_timeout: float | None = None,
         structured_result: bool = False, propagate_exceptions: tuple[type[Exception], ...] = (),
         on_output: Optional[Callable[[str], None]] = None,
+        on_cancelled: Optional[Callable[[Dict[str, Any]], None]] = None,
     ) -> Tuple[Dict[str, Any], Optional[str]]:
         items: Dict[int, Dict[str, Any]] = {}
         item_indices: Dict[str, int] = {}
@@ -1020,6 +1022,12 @@ class ModelGateway:
             except (httpx2.TimeoutException, APITimeoutError):
                 if structured_result:
                     return structured("failed", "model_timeout")
+                if reply := received():
+                    return reply, None
+                raise
+            except asyncio.CancelledError:
+                if on_cancelled is not None and (reply := received()):
+                    on_cancelled(reply)
                 raise
             except Exception as exc:
                 if structured_result:

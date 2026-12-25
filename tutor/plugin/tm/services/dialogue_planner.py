@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optio
 
 from tm.host.ports import BridgeFatalError
 from tm.infra.model_gateway import STREAM_INCOMPLETE, ModelGateway
+from tm.infra.model_json import parse_json_object
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services.bridge import BridgeSource, BridgeSourceFormatter
 from tm.services.calculation import (
@@ -62,6 +63,10 @@ FIRST_OUTPUT_SECONDS = 25.0
 #: The same between two pieces of output once the model writes: then they come many times a second. A
 #: call that keeps writing is never cut for its length, because what it wrote would be lost whole.
 STALL_SECONDS = 15.0
+#: Both for the last try, which has no other after it. About one call in seventy needs more than the usual
+#: wait and still answers; cutting the same slow request off every time would leave the turn without a plan.
+LAST_FIRST_OUTPUT_SECONDS = 45.0
+LAST_STALL_SECONDS = 30.0
 #: One call to a model whose answer comes in one piece, so that nothing shows whether it is at work.
 #: Longer than almost every answer takes.
 UNSTREAMED_CALL_SECONDS = 45.0
@@ -883,7 +888,8 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             submit_only = auxiliary_calls_used >= auxiliary_limit or call.short_of_time()
             attempts += 1
             try:
-                reply = await call(system, conversation, submit_only=submit_only)
+                reply = await call(system, conversation, submit_only=submit_only,
+                                   last_try=call_retries >= MAX_CALL_RETRIES)
             except _CallError as exc:
                 last = not exc.retry or call_retries >= MAX_CALL_RETRIES
                 if (exc.reason == "call_failed" and context.attachments is not None
@@ -1129,31 +1135,40 @@ class _Caller:
         return self._remaining() - TRANSIENT_RETRY_DELAY_SECONDS >= PLANNER_BUDGET_RESERVE_SECONDS
 
     async def __call__(self, system: str, conversation: List[Dict[str, Any]], *,
-                       submit_only: bool = False) -> _Reply:
-        """Ask the model once. A plan that is being written when the budget ends has :data:`PLAN_GRACE_SECONDS`."""
+                       submit_only: bool = False, last_try: bool = False) -> _Reply:
+        """Ask the model once. A plan that is being written when the budget ends has :data:`PLAN_GRACE_SECONDS`.
+
+        Args:
+            last_try: a failure would not be followed by another call, so a slow answer is waited for longer.
+        """
         left = self._remaining()
         if left <= 0:
             raise _CallError("timeout", "out_of_time")
         streamed = self.mode == "responses_tools"
-        silence = min(self._call_timeout, FIRST_OUTPUT_SECONDS if streamed else UNSTREAMED_CALL_SECONDS)
+        first, stall = ((LAST_FIRST_OUTPUT_SECONDS, LAST_STALL_SECONDS) if last_try
+                        else (FIRST_OUTPUT_SECONDS, STALL_SECONDS))
+        silence = min(self._call_timeout, first if streamed else UNSTREAMED_CALL_SECONDS)
         if self._budget is not None:
             # Two thirds of a short budget at most, so that one silent call leaves time to ask again.
             silence = min(silence, self._budget * 2 / 3)
         clock = asyncio.get_running_loop().time
         end, writing, planning = clock() + left, False, False
+        arrived: List[Dict[str, Any]] = []
 
         def on_output(name: str) -> None:
             nonlocal writing, planning
             writing, planning = writing or bool(name), planning or name == TOOL_NAME
             latest = end + PLAN_GRACE_SECONDS if planning else end
-            timer.reschedule(min(clock() + (STALL_SECONDS if writing else silence), latest))
+            timer.reschedule(min(clock() + (stall if writing else silence), latest))
 
         try:
             async with asyncio.timeout(min(silence, left)) as timer:
                 return await self._send(system, conversation, self._call_timeout if streamed else min(silence, left),
-                                        submit_only, on_output)
+                                        submit_only, on_output, arrived.append)
         except TimeoutError as exc:
             why = "out_of_time" if clock() >= end else "stalled" if writing else "no_output"
+            if arrived:
+                return self._streamed_reply(arrived[0], why)
             raise _CallError("timeout", why, retry=True) from exc
 
     def _tools(self, protocol: str, submit_only: bool) -> List[Dict[str, Any]]:
@@ -1170,21 +1185,26 @@ class _Caller:
             tools.append(picture_tool_definition(protocol, labels))
         return tools
 
+    def _streamed_reply(self, reply: Mapping[str, Any], why: str) -> _Reply:
+        """The reply of a stream. One that did not come to its end holds the calls that did, and ``why`` is logged."""
+        if reply.get("broke_off"):
+            log.warning("planner_reply_broke_off reason=%s calls=%d", why, len(reply["tool_calls"]))
+        return _tool_reply(self.mode, reply.get("tool_calls") or [], _output_text(reply.get("output") or []),
+                           output_items=list(reply.get("output") or []))
+
     async def _send(self, system: str, conversation: List[Dict[str, Any]],
                     timeout: float, submit_only: bool,
-                    on_output: Callable[[str], None]) -> _Reply:
+                    on_output: Callable[[str], None],
+                    on_cancelled: Callable[[Dict[str, Any]], None]) -> _Reply:
         sizes = (self._max_tokens, self._temperature, timeout, self._gen)
         if self.mode == "responses_tools":
             reply, error = await self._gateway.responses_tools(
                 *self._args, conversation, *sizes, instructions=system,
                 tools=self._tools("responses", submit_only),
-                tool_choice="required", parallel_tool_calls=False, on_output=on_output)
+                tool_choice="required", parallel_tool_calls=False, on_output=on_output,
+                on_cancelled=on_cancelled)
             _raise_on(error)
-            if reply.get("broke_off"):
-                log.warning("planner_reply_broke_off calls=%d", len(reply["tool_calls"]))
-            return _tool_reply(self.mode, reply.get("tool_calls") or [],
-                               _output_text(reply.get("output") or []),
-                               output_items=list(reply.get("output") or []))
+            return self._streamed_reply(reply, "broke_off")
         messages = [{"role": "system", "content": system}, *conversation]
         if self.mode == "chat_tools":
             message, error = await self._gateway.chat_tools(
@@ -1242,50 +1262,6 @@ def _message_text(content: Any) -> str:
                        if isinstance(part, Mapping) and part.get("type") in ("text", "output_text"))
     return ""
 
-
-_FENCE = re.compile(r"^```[A-Za-z0-9_-]*\s*\n?(.*?)\n?```\s*$", re.S)
-_MISREAD = re.compile(r"[\t\n\r\x08\x0c](?=[A-Za-z])|[\x08\x0c]")
-_KEPT_ESCAPE = re.compile(r'\\(?:\\|"|/|u[0-9A-Fa-f]{4}|[bfnrt](?![A-Za-z]))|\\')
-
-
-def parse_json_object(text: str) -> Optional[Dict[str, Any]]:
-    """Tolerate fenced JSON and model-written single-backslash LaTeX, not old plan fields."""
-    body = (text or "").strip()
-    fenced = _FENCE.match(body)
-    if fenced:
-        body = fenced.group(1).strip()
-    start, end = body.find("{"), body.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    body = body[start:end + 1]
-    parsed = _loads(body)
-    if parsed is None or _has_misread(parsed):
-        repaired = _loads(_KEPT_ESCAPE.sub(_double_lone, body))
-        if repaired is not None:
-            parsed = repaired
-    return parsed
-
-
-def _has_misread(value: Any) -> bool:
-    if isinstance(value, str):
-        return bool(_MISREAD.search(value))
-    if isinstance(value, dict):
-        return any(_has_misread(item) for item in value.values())
-    if isinstance(value, list):
-        return any(_has_misread(item) for item in value)
-    return False
-
-
-def _double_lone(match: "re.Match[str]") -> str:
-    return "\\\\" if match.group(0) == "\\" else match.group(0)
-
-
-def _loads(body: str) -> Optional[Dict[str, Any]]:
-    try:
-        value = json.loads(body)
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) else None
 
 
 def _user_message(prompts: PromptRegistry, history: Sequence[Mapping[str, Any]], user_text: str,

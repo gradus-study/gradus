@@ -188,7 +188,8 @@ def test_no_attachments_leave_the_planner_request_unchanged(model):
     requests = [plan_with([submit(model)], attachments, model)[1].calls
                 for attachments in (None, da.AttachmentSet())]
     def key(calls):
-        return json.dumps([(name, args[3], {key: value for key, value in kwargs.items() if key != "on_output"})
+        return json.dumps([(name, args[3], {key: value for key, value in kwargs.items()
+                                             if key not in ("on_output", "on_cancelled")})
                            for name, args, kwargs in calls], default=str)
     assert key(requests[0]) == key(requests[1])
     assert isinstance(sent(SimpleNamespace(calls=requests[0]), 0)[0]["content"], str)

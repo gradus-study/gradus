@@ -457,14 +457,14 @@ def test_what_is_sent_back_never_points_to_reasoning_that_did_not_arrive():
         assert sent[1]["id"] == "fc1"
 
 
-def test_a_stream_that_was_stopped_or_fell_silent_did_not_break_off():
+def test_a_stream_that_was_stopped_did_not_break_off():
     call = [*thinking(), *finished_call(1, "submit_plan", PLAN)]
     filtered = {"type": "response.incomplete", "response": {
         "status": "incomplete", "incomplete_details": {"reason": "content_filter"}}}
     result = run_planner(Upstream(cut(*call, filtered)))
     assert (result.reason, result.detail) == ("call_failed", "content_filtered")
     ends = ['data: {"type":"response.incomplete","response":{"incomplete_det\n' + BROKEN,
-            httpx2.ReadTimeout("silent"), 'data: {"type":"error","code":"server_error"}\n\n',
+            'data: {"type":"error","code":"server_error"}\n\n',
             'data: {"error":{"code":"server_error","message":"HTTP 503"}}\n\n']
     for end in ends:
         upstream = Upstream(cut(*call, end=end), planned(2), planned(3))
@@ -472,10 +472,89 @@ def test_a_stream_that_was_stopped_or_fell_silent_did_not_break_off():
         # Asked again as before, or given up; what had arrived is used in neither case.
         assert all(body == upstream.bodies[0] for body in upstream.bodies)
         assert len(upstream.bodies) == 2 or isinstance(result, dp.PlannerFailure)
-    upstream = Upstream(timed(*[(0, row) for row in call], 300), planned(2))
+
+
+def test_a_stream_that_fell_silent_leaves_the_calls_that_arrived():
+    rows = [*thinking(), *finished_call(1, "submit_plan", PLAN)]
+    upstream = Upstream(timed(*[(0, row) for row in rows], 300))
     result, seconds = planner_seconds(upstream, budget_seconds=120)
-    assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(dp.STALL_SECONDS)
+    assert isinstance(result, dp.PlannerResult) and result.completed_after == "" and result.plan.point == PLAN["point"]
+    assert len(upstream.bodies) == 1 and seconds == pytest.approx(dp.STALL_SECONDS)
+    # The same when the connection finds it out, and for a page, which is opened and answered.
+    assert run_planner(Upstream(cut(*rows, end=httpx2.ReadTimeout("silent")))).attempts == 1
+    page = [*thinking(), *finished_call(1, "open_page", {"id": "A1"}), *finished_call(2, "open_page", {"id": "B1"})[:2]]
+    result, seconds = planner_seconds(Upstream(timed(*[(0, row) for row in page], 300), planned(2)), budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and result.wiki_opened == ("A1",)
+    assert seconds == pytest.approx(dp.STALL_SECONDS)
+
+
+def test_a_turn_that_is_cancelled_keeps_nothing_and_goes_on_with_nothing():
+    stream = Timed(*[(0, row) for row in [*thinking(), *finished_call(1, "submit_plan", PLAN)]], 300)
+    upstream = Upstream(httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=stream))
+
+    async def cancelled(planner):
+        task = asyncio.create_task(planner)
+        await asyncio.sleep(1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    run_planner(upstream, run=lambda planner: run_virtual(cancelled(planner)), budget_seconds=120)
+    assert len(upstream.bodies) == 1 and stream.closed
+
+
+def test_the_last_try_waits_longer_for_a_slow_answer():
+    slow = dp.LAST_FIRST_OUTPUT_SECONDS - 2, dp.LAST_STALL_SECONDS - 2
+    first, *others = [(0, row) for row in [*thinking(done=False), *finished_call(1, "submit_plan", PLAN)]]
+    # Shown as text of the answer, so that the pause after it is one between two pieces of output.
+    text = {"type": "response.output_text.delta", "output_index": 0, "delta": "x"}
+    answer = timed((slow[0], first[1]), (0, text), (slow[1], others[0][1]), *others[1:],
+                   (0, {"type": "response.completed", "response": {"status": "completed", "output": []}}))
+    result, seconds = planner_seconds(Upstream(timed(300), timed(300), answer), budget_seconds=200)
+    assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(2 * dp.FIRST_OUTPUT_SECONDS + sum(slow))
+    # It is still bound by the time of the whole run, and it is the last.
+    result, seconds = planner_seconds(Upstream(*[timed(300) for _ in range(3)]), budget_seconds=200)
+    assert result.reason == "timeout" and seconds == pytest.approx(
+        2 * dp.FIRST_OUTPUT_SECONDS + dp.LAST_FIRST_OUTPUT_SECONDS)
+    result, seconds = planner_seconds(Upstream(*[timed(300) for _ in range(3)]), budget_seconds=70)
+    assert result.reason == "timeout" and seconds == pytest.approx(70)
+
+
+def test_a_call_that_says_it_is_incomplete_did_not_arrive_whole():
+    rows = finished_call(1, "open_page", {"id": "A1"})
+    rows[-1]["item"]["status"] = "incomplete"
+    upstream = Upstream(cut(*thinking(), *rows), planned(2))
+    result = run_planner(upstream)
+    assert isinstance(result, dp.PlannerResult) and result.wiki_opened == ()
     assert upstream.bodies[0] == upstream.bodies[1]
+    # Reasoning cut short does not go back either, and the call after it goes without its id.
+    thought = thinking()
+    thought[-1] = {**thought[-1], "item": {**THOUGHT, "status": "incomplete"}}
+    upstream = Upstream(cut(*thought, *finished_call(1, "open_page", {"id": "A1"})), planned(2))
+    assert run_planner(upstream).wiki_opened == ("A1",)
+    assert [row["type"] for row in after(upstream.bodies[1])] == ["function_call", "function_call_output"]
+
+
+def with_arguments(rows, text):
+    """The events of a call whose arguments are ``text``, whatever it is."""
+    for row in rows:
+        holder = row.get("item", row)
+        for name in ("arguments", "delta"):
+            if holder.get(name):
+                holder[name] = text
+    return rows
+
+
+def test_single_backslashes_in_a_call_that_arrived_are_read_as_in_a_whole_reply():
+    rows = finished_call(1, "submit_plan", PLAN)
+    text = json.dumps(PLAN, ensure_ascii=False).replace("$f$", "$\\sigma$")
+    upstream = Upstream(cut(*thinking(), *with_arguments(rows, text)))
+    result = run_planner(upstream)
+    assert isinstance(result, dp.PlannerResult) and "$\\sigma$" in result.plan.content_notes
+    assert len(upstream.bodies) == 1
+    # What cannot be read even so is dropped as before.
+    upstream = Upstream(cut(*thinking(), *with_arguments(finished_call(1, "submit_plan", PLAN), text[:-9])), planned(2))
+    assert isinstance(run_planner(upstream), dp.PlannerResult) and upstream.bodies[0] == upstream.bodies[1]
 
 
 def test_no_retry_is_started_without_time_for_an_answer():
