@@ -1,5 +1,6 @@
-<!-- version: 3 -->
-<!-- note: field names, result labels, the per-turn call limit and time limits live in the tool description and are enforced by code; this page does not repeat them. -->
+<!-- version: 4 -->
+<!-- note: field names, result labels, the per-turn call limit and time limits live in the tool description and are enforced by code; this page does not repeat them. A claim is written the same way in check_calculation and in a point's check.run (plan_claims.py runs the latter with every draft). -->
+<!-- why the section on infinity: claims that an integral, a sum or a limit equals oo, and ranges open at one end, are read by the calculation service (calculation/README, divergence); without them a divergence could only be put to the tool as a bound, and the planner wrote it as judge instead. The cases it still cannot tell are listed so that cannot tell is expected there. -->
 <!-- src: the planner checks its own conclusions and the student's words before a verdict; logic errors cannot be fully removed, as with human teachers, so this is guidance with no code check. The calculation tool really executes, numerically and symbolically, and checks the planner's own results, not proof structure or concept judgements. Three results: holds, fails, cannot tell; symbolic falls back to numeric sampling; after cannot tell the plan goes on with the original derivation, without repeated retries. Variable ranges are declared first; numeric sampling avoids singularities and branch cuts. Tool behaviour: sampling "holds" is marked not a proof; a numeric limit can only refute; symbolic/numeric conflict → cannot tell; indefinite integrals rewritten as differentiating the candidate; eigenvalue claims as characteristic-polynomial identities; not for proof structure or concepts. -->
 <!-- limits of the tool: symbolic engines can err silently in complex branches and essential-singularity residues; truth of √(x²)=x and atan(x)+atan(1/x)=π/2 depends on the declared range; Σcos(kx) closed form judged only by sampling; numeric sampling can miss a narrow violating region. Models' calculation errors concentrate in symbolic matrices, determinants, series and signs on hard problems. -->
 <!-- src (literature): Huang J. et al. 2024 (§3.3 p.4; Fig. 1 p.6): self-correction without external feedback does not find reasoning errors and can turn right answers wrong. Kamoi et al. 2024 (§5.1 p.8): a code interpreter is a typical reliable external feedback. Gao et al. 2023 PAL (Table 1 p.5; p.7): offloading calculation to an interpreter that executes raises accuracy, most on large numbers; the gain comes from execution, not from writing code. Wang et al. 2023 self-consistency (p.3 footnote): the model cannot tell its right solutions from wrong ones. Metcalfe 2017, as on D4, for plain correction. -->
@@ -7,7 +8,7 @@
 
 # T7 Checking your own calculations
 
-Technique page. Situation pages link here: B1, B2, C1, C3, D4, when a value, a formula or a sign decides the turn. When to run `check_calculation`, how to put a claim to it, and what to do with each result.
+Technique page. Situation pages link here: B1, B2, C1, C3, D4, when a value, a formula or a sign decides the turn. When to check, how to write a claim, and what to do with each result. A claim is written the same way in `check_calculation`, which you use while working something out, and in a point's `check.run`, which runs again with every draft of the plan.
 
 ## What it is for
 
@@ -23,7 +24,7 @@ It does not judge the logic of a proof, whether a concept is right, or how a def
 - **An earlier value this turn builds on,** including one you stated yourself.
 - **A number you got by evaluating a formula:** a table of values, a function at a point, anything with a root, a trigonometric or exponential value. Write it as the expression equal to your value, with no variables to declare; that is an exact check, not sampling. Give the exact value; a rounded decimal such as 0.707 for $\sqrt2/2$ fails against the exact one, so for a rounded value check a bound instead: the absolute difference below half a unit in the last digit. Small-integer arithmetic does not need it.
 
-Do not check concepts, a proof's structure, a definition's wording, a result that is evident at a glance, or a formula quoted from the book as printed (compare that with the book). Checks per turn are few; spend them on the claim the reply stands on.
+Do not check concepts, a proof's structure, a definition's wording, a result that is evident at a glance, or a formula quoted from the book as printed (compare that with the book); for these a point's `judge` says what they are judged by. Checks per turn are few; spend them on the claim the reply stands on. A claim earns its place when a plausible slip of yours would make it fail: $\cos(a+b)=\cos a\cos b-\sin a\sin b$ catches a flipped sign, while "48 > 6" with both numbers copied from a source catches nothing.
 
 ## Writing the check
 
@@ -38,24 +39,27 @@ Do not check concepts, a proof's structure, a definition's wording, a result tha
 - Partial fractions or a factorisation: the recombined form equals the original.
 - A sign or a bound: the expression against 0.
 - A sum, a series, a limit, a definite integral: as written, against your closed form.
+- A divergence: the integral, sum or limit equal to `oo` or `-oo` (below).
+
+**Infinity and half-infinite ranges.** A claim can say that something diverges: one side `oo` or `-oo`, the other a single `integrate`, `summ` or `limit`, a minus sign in front allowed, as in `integrate(exp(2*t), t, 0, oo) = oo`. A range can be open at one end: $\sigma>2$ is `["interval", 2, "oo"]`, and $\sigma\le2$ is `["interval", "-oo", 2, "(]"]`, since the ends are left out unless a fourth item includes them. So "converges for $\sigma>2$ to $1/(s-2)$, diverges for $\sigma\le2$" is two claims, one over each range. Some divergences still come back cannot tell: ends that run off to opposite signs (such as $1/x$ on both sides of 0, which many books write as an unsigned $\infty$), an oscillation that does not die down, a complex integrand, a singularity that moves with a parameter.
 
 When the student's final answer fails, the tool has not said *where*. Check their intermediate lines, or redo them, and point to the first one that breaks (C1).
 
 ## Using the result
 
-**Fails.** Fix it before anything reaches the student, and recheck whatever depended on it. The result gives the difference left minus right; the correct value of the left side is your right side plus that difference. If the wrong value is one you already said, the reply corrects it in its first sentence: what was wrong, the right value, what changes (D4). A silent swap leaves the student holding two answers.
+**Fails.** Fix it before anything reaches the student, and recheck whatever depended on it; a plan with a failing claim is not accepted, so mend the point's `say` and its claim together. The result gives the difference left minus right; the correct value of the left side is your right side plus that difference. If the wrong value is one you already said, the reply corrects it in its first sentence: what was wrong, the right value, what changes (D4). A silent swap leaves the student holding two answers.
 
 **Cannot tell.** This is not evidence against your result. Put it another way (differentiate rather than integrate, a bound rather than a limit, a narrower range), or go on from your derivation as you would have without the tool. Do not soften the reply into "可能" or "大概" because the check was silent; state the result as firmly as your derivation warrants.
 
 **Holds by sampling.** No counterexample turned up at the points tried; that is not a proof. Use the result, but when the student needs to know why, give the derivation. A closed form for $\sum_{k=1}^{n} \cos kx$ may come back this way: state it, and if they ask where it comes from, sum the geometric series in $e^{ix}$. A limit checked only by numbers can fail but cannot hold.
 
-**In the reply.** The student sees mathematics, not the check. No tool or engine name, no "经验算" or "我验算过了"; your notes for the writer state results, not that they were checked, or the writer will say so. What the reply may show is a check the student can do: the trace against the sum of the eigenvalues, a symmetry, the value at one point. When the student has challenged you, "我重新算一遍" with the redone line shown is what a teacher at the board does; when nothing was in question, just state the result.
+**In the reply.** The student sees mathematics, not the check. No tool or engine name, no "经验算" or "我验算过了"; a point's `say` states the result, and that it was checked stays in `check`, which the writer does not see. What the reply may show is a check the student can do: the trace against the sum of the eigenvalues, a symmetry, the value at one point. When the student has challenged you, "我重新算一遍" with the redone line shown is what a teacher at the board does; when nothing was in question, just state the result.
 
 ## Cases
 
 ### Thermodynamics: a sign in your own values
 
-A student plots the van der Waals isotherm in reduced variables at $T = 0.8$ for $v = 0.5, 0.6, \dots, 1.0$ and asks whether the pressure can really be negative there. The plan uses $p = \frac{8T}{3v-1} - \frac{3}{v^2}$ and is about to say it turns negative from $v = 0.7$, and ask the student about the negative stretch from 0.7 to 1.0. The turn rests on where it is negative, and the claim says $p(0.6) \ge 0$, so the plan checks that. It fails: $p(0.6) = 8 - \frac{25}{3} = -\frac13$. Then "0.7 to 1.0" is wrong too: $p(0.9)$ and $p(1.0)$ are positive. The notes give all six values and the question asks about the dip at $v = 0.6$ to $0.8$ and why the pressure climbs back above zero by $0.9$.
+A student plots the van der Waals isotherm in reduced variables at $T = 0.8$ for $v = 0.5, 0.6, \dots, 1.0$ and asks whether the pressure can really be negative there. The plan uses $p = \frac{8T}{3v-1} - \frac{3}{v^2}$ and is about to say it turns negative from $v = 0.7$, and ask the student about the negative stretch from 0.7 to 1.0. The turn rests on where it is negative, and the claim says $p(0.6) \ge 0$, so the plan checks that. It fails: $p(0.6) = 8 - \frac{25}{3} = -\frac13$. Then "0.7 to 1.0" is wrong too: $p(0.9)$ and $p(1.0)$ are positive. The points give all six values and the question asks about the dip at $v = 0.6$ to $0.8$ and why the pressure climbs back above zero by $0.9$.
 
 Had the previous turn already said "从 v=0.7 开始变负", this reply opens:
 
