@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,8 @@ const source = (relative: string) =>
   fs.readFileSync(path.resolve(process.cwd(), relative), "utf8");
 
 test("ChatStateAdapter implements resendLastMessage preserving snapshot", () => {
-  const adapter = source("features/chat/ChatStateAdapter.tsx");
+  const adapter = source("features/chat/ChatStateAdapter.tsx") +
+    source("core/turn/turn-actions.ts") + source("core/turn/message-sender.ts");
   assert.match(adapter, /resendLastMessage/);
   assert.match(adapter, /requestSnapshotOverride/);
   assert.match(adapter, /displayUserMessage: false/);
@@ -37,7 +39,8 @@ test("Resend translations exist in en and zh", () => {
 });
 
 test("failed submissions stay visibly unsent and recoverable (#1594)", () => {
-  const adapter = source("features/chat/ChatStateAdapter.tsx");
+  const adapter = source("features/chat/ChatStateAdapter.tsx") +
+    source("core/turn/turn-actions.ts") + source("core/turn/message-sender.ts");
   assert.match(adapter, /storeFailedSubmission/);
   assert.match(adapter, /readFailedSubmission/);
   assert.match(adapter, /clearFailedSubmission/);

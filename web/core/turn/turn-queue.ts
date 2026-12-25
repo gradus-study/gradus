@@ -3,9 +3,9 @@
 // Derived from DeepTutor: web/features/chat/ChatStateAdapter.tsx.
 /** Messages written while an answer is running. The turn can read some of them between its steps;
  *  each of the others becomes a turn of its own once the one before is over. */
-import { PROTOCOL_VERSION } from "@/contracts/parse/turn-command";
+import { newCommandId, PROTOCOL_VERSION } from "@/contracts/parse/turn-command";
 import type { Conversations } from "./conversation-reducer";
-import type { SendMessage, SessionEntry } from "./conversation-state";
+import type { QueuedMessage, SendMessage, SessionEntry } from "./conversation-state";
 import type { TurnConnections } from "./turn-connections";
 import { isUnsent } from "./unsent-message";
 
@@ -19,6 +19,10 @@ export interface TurnQueueOptions {
 export interface TurnQueue {
   /** While `work` gets a message or a retry ready, nothing else is sent in this conversation. */
   holdDuring<R>(work: () => Promise<R>): Promise<R>;
+  /** Keep a message until the turn that runs in the open conversation reads it or is over. */
+  add(message: Pick<QueuedMessage, "content" | "send" | "steerable">): void;
+  /** Take a waiting message back, from the running turn too if it has not read it yet. */
+  withdraw(id: string): void;
   /** Hand over what the state of the selected conversation allows now. */
   advance(): void;
   /** The account has changed. */
@@ -42,13 +46,16 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
       type: "OFFER_QUEUED", key, ids: offers.map((queued) => queued.id), turnId,
     });
     for (const queued of offers) {
-      void connections.send(key, {
+      connections.send(key, {
         type: "user_input",
         turn_id: turnId,
         content: queued.content,
         command_id: queued.id,
         protocol_version: PROTOCOL_VERSION,
-      }, { awaitAck: true });
+      }, { awaitAck: true })
+        // Unconfirmed, it stays in the queue: the server says when the turn has read it, and
+        // otherwise it goes as the next turn.
+        .catch(() => {});
     }
   }
 
@@ -82,6 +89,30 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
       } finally {
         conversations.step(() => preparing.delete(message));
       }
+    },
+    add(message) {
+      const key = conversations.get().selectedKey;
+      if (!key) return;
+      conversations.dispatch({
+        type: "QUEUE_MESSAGE", key, message: { id: newCommandId(), ...message, offeredTo: null },
+      });
+    },
+    withdraw(id) {
+      const { selectedKey: key, sessions } = conversations.get();
+      const session = key ? sessions[key] : undefined;
+      const queued = session?.queuedMessages?.find((item) => item.id === id);
+      if (!key || !session || !queued) return;
+      conversations.dispatch({ type: "DROP_QUEUED", key, ids: [id] });
+      if (!queued.offeredTo || queued.offeredTo !== session.activeTurnId) return;
+      // Before the turn's next step reads it.
+      void connections.send(key, {
+        type: "user_input",
+        turn_id: queued.offeredTo,
+        content: "",
+        withdraw: id,
+        command_id: newCommandId(),
+        protocol_version: PROTOCOL_VERSION,
+      });
     },
     advance() {
       const { selectedKey: key, sessions } = conversations.get();

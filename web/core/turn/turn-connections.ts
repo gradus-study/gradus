@@ -40,6 +40,8 @@ export interface TurnConnectionsOptions {
   settleSavedRows(key: string, event: StreamEvent): void;
   /** Changes when the account does, or when the page is gone: what was asked before is void. */
   generation(): number;
+  /** False when the page is gone, so that nothing opens a connection that nobody would close. */
+  mayOpen(): boolean;
 }
 
 export interface SendOptions {
@@ -52,10 +54,10 @@ export interface SendOptions {
 export interface TurnConnections {
   /** The connection of a conversation, if it has one. */
   get(key: string): TurnConnection | undefined;
-  /** The same, opened if needed. */
-  open(key: string, options?: Pick<SendOptions, "resume">): TurnConnection;
+  /** The same, opened if needed. Undefined when the page is gone. */
+  open(key: string, options?: Pick<SendOptions, "resume">): TurnConnection | undefined;
   /** Hand over a command for the turn that is running here, as soon as there is a connection.
-   *  Without one for too long, the turn ends as failed. */
+   *  Without one for too long, the turn ends as failed. False: it was not handed over. */
   send(key: string, command: ChatMessage | ClientCommand, options?: SendOptions): Promise<boolean>;
   /** The conversation is known under another key now. */
   move(key: string, newKey: string): void;
@@ -96,6 +98,8 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
   const retired = new Set<TurnClient>();
   /** The turns that are not over, with the connection that will report their end. */
   const ending = new Map<string, TurnClient>();
+  /** Those whose turn is over, held for what comes after it. */
+  const finished = new Set<TurnClient>();
   const started = new Map<string, number>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -111,7 +115,9 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
     hasPendingAskUserInMessages(messages, activeTurnId);
   const failed = (key: string, problem: ConnectionProblem, submissionFailed = false) => {
     conversations.dispatch({ type: "STREAM_END", key, status: "failed", problem, submissionFailed });
-    onProblem({ code: problem });
+    onProblem(
+      problem === "unreachable" ? { code: problem, turnEnded: true } : { code: problem },
+    );
   };
 
   function retire(key: string, client: TurnClient): void {
@@ -166,7 +172,10 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
     return connection;
   }
 
-  function open(key: string, { resume = true }: Pick<SendOptions, "resume"> = {}): TurnConnection {
+  function open(
+    key: string, { resume = true }: Pick<SendOptions, "resume"> = {},
+  ): TurnConnection | undefined {
+    if (!options.mayOpen()) return undefined;
     const session = sessionOf(key);
     const existing = connections.get(key);
     if (existing) {
@@ -190,7 +199,8 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
     attempt = 0,
   ): Promise<boolean> {
     if (attempt > 0 && !sessionOf(key)?.isStreaming) return Promise.resolve(false);
-    const { client } = open(key, sendOptions);
+    const client = open(key, sendOptions)?.client;
+    if (!client) return Promise.resolve(false);
     // The client reconnects by itself and holds on to such a command, so failing to connect must
     // not end the turn, which is already running.
     if (sendOptions.awaitAck) return client.sendAwaitingAck(command);
@@ -235,6 +245,8 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
     connections.clear();
     retired.forEach((client) => client.disconnect());
     retired.clear();
+    finished.forEach((client) => client.disconnect());
+    finished.clear();
     timers.forEach(clearTimeout);
     timers.clear();
   }
@@ -265,8 +277,11 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
       const connection = connections.get(key);
       if (!connection) return;
       connections.delete(key);
-      // Not one of `timers`: `stop` clears those, and no longer knows this connection.
-      setTimeout(() => connection.client.disconnect(), KEEP_AFTER_TURN_MS);
+      finished.add(connection.client);
+      later(() => {
+        finished.delete(connection.client);
+        connection.client.disconnect();
+      }, KEEP_AFTER_TURN_MS);
     },
     retire,
     close(key) {

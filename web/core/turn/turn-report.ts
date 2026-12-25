@@ -7,7 +7,18 @@ export type ConnectionProblem = "connectionLost" | "unreachable";
 
 /** Something the student has to know. */
 export type TurnProblem =
-  | { code: ConnectionProblem }
+  | { code: "connectionLost" }
+  /** Nothing could be handed to the server. The turn is over, or goes on when it could not be
+   *  stopped or asked about. */
+  | { code: "unreachable"; turnEnded: boolean }
+  /** The files of a message did not get through, and the message was not sent. */
+  | { code: "filesNotUploaded" }
+  /** The server refused a message for these files; none named: all are too large together. The
+   *  message is unsent in its conversation, which is not open. */
+  | { code: "filesRefused"; missing: string[] }
+  /** The browser could not keep a copy of a message until it has arrived. An edit is not sent
+   *  then; any other message is. */
+  | { code: "unsentNotSaved"; sent: boolean }
   /** The browser's copies of unsent messages could not follow into the conversation the server
    *  made of the draft. A new chat still offers them. */
   | { code: "unsentNotMoved" }
@@ -24,4 +35,32 @@ export type TurnNotice =
 export interface TurnReport {
   onProblem(problem: TurnProblem): void;
   onNotice(notice: TurnNotice): void;
+}
+
+/**
+ * Holds back what the parts report until `deliver`, so that the interface hears of it when the
+ * state shows it too. An error in the interface's own function stays there.
+ */
+export function createDelayedReport(target: TurnReport, step: (work: () => void) => void) {
+  let waiting: (() => void)[] = [];
+  const later = (tell: () => void) => step(() => void waiting.push(tell));
+  return {
+    report: {
+      onProblem: (problem) => later(() => target.onProblem(problem)),
+      onNotice: (notice) => later(() => target.onNotice(notice)),
+    } satisfies TurnReport,
+    deliver() {
+      const due = waiting;
+      waiting = [];
+      for (const tell of due) {
+        try {
+          tell();
+        } catch (error) {
+          console.error("The interface could not take a report", error);
+        }
+      }
+    },
+    /** The account has changed: what waits is none of the next one's business. */
+    drop: () => void (waiting = []),
+  };
 }

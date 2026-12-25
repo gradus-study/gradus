@@ -2,68 +2,123 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from DeepTutor: web/features/chat/ChatStateAdapter.tsx.
 /** One turn from its question to its end: the parts that send, receive, read and follow up, put
- *  together. It needs no interface; what it has to say goes out through ``TurnReport``. */
+ *  together with the state they change. It needs no interface; what it has to say goes out through
+ *  ``TurnReport``. */
+import type { Readable } from "../store";
 import { createAnswerSteps, type AnswerSteps, type AnswerStepsServer } from "./answer-steps";
 import {
   createConversationReader,
   type ConversationReader,
   type ConversationReaderServer,
 } from "./conversation-reader";
-import type { Conversations } from "./conversation-reducer";
-import type { SendMessage } from "./conversation-state";
-import { createTurnConnections, type ConnectTurn, type TurnConnections } from "./turn-connections";
-import { createPendingRequests, createTurnEvents, type PendingRequests } from "./turn-events";
+import {
+  createConversationReducer,
+  type ConversationReducerOptions,
+  type Conversations,
+} from "./conversation-reducer";
+import { initialState, type ProviderState } from "./conversation-state";
+import {
+  createMessageSender,
+  type MessageSender,
+  type MessageSenderServer,
+} from "./message-sender";
+import { createStepStore } from "./step-store";
+import { createTurnActions, type TurnActions } from "./turn-actions";
+import { createTurnConnections, type ConnectTurn } from "./turn-connections";
+import { createTurnEvents } from "./turn-events";
 import { createTurnQueue, type TurnQueue } from "./turn-queue";
-import type { TurnReport } from "./turn-report";
+import { createDelayedReport, type TurnReport } from "./turn-report";
+import { createTurnRequests } from "./turn-requests";
 import type { ReturnedMessage } from "./unsent-message";
 
 export interface TurnFlowOptions extends TurnReport {
-  conversations: Conversations;
-  server: ConversationReaderServer & AnswerStepsServer;
+  server: ConversationReaderServer & AnswerStepsServer & MessageSenderServer;
   /** Opens a connection. The usual one goes to the server this page came from. */
   connect?: ConnectTurn;
-  /** Sends a waiting message. */
-  sendMessage: SendMessage;
-  giveBack(message: ReturnedMessage): void;
+  /** The language answers are asked for. Read when it is needed, because it can change. */
   language(): string;
   /** After this long without news a turn is asked about again. */
   answerTimeoutMs(): number;
+  problemText?: ConversationReducerOptions["problemText"];
 }
 
-export interface TurnFlow {
-  reader: ConversationReader;
-  steps: AnswerSteps;
-  connections: TurnConnections;
-  queue: TurnQueue;
-  requests: PendingRequests;
+export interface TurnFlowState {
+  conversations: ProviderState;
+  /** A message for the composer to take back. */
+  returned: ReturnedMessage | null;
+}
+
+export interface TurnFlow
+  extends Omit<MessageSender, "sendAgain">, Omit<TurnActions, "reset">,
+    Pick<TurnQueue, "add" | "withdraw"> {
+  state: Readable<TurnFlowState>;
+  /** To change what no operation here covers, such as the settings of a conversation. */
+  conversations: Conversations;
+  reader: Omit<ConversationReader, "reset">;
+  steps: Pick<AnswerSteps, "show" | "hide">;
+  /** The composer has taken the returned message. */
+  acceptReturned(): void;
+  /** A key for a conversation that the server does not have yet. */
+  newDraftKey(): string;
   /** Compare it with an earlier one after waiting for anything: when it has changed, so has the
    *  account, or the page is gone, and the result is not wanted any more. */
   generation(): number;
-  /** To run after every step of the conversations. Does nothing until `start`. */
-  followUp(): void;
-  /** Begin to follow up and to watch for silence. Returns what ends that and closes everything. */
+  /** Begin to work. Returns what ends it. With several users it ends when the last one has left,
+   *  and closes everything. Sending before the first `start` is an error, and does nothing after
+   *  the end. */
   start(): () => void;
-  /** The account has changed: close everything and forget what belonged to the last one. */
-  reset(): void;
+  /** The account has changed: close everything, and forget the conversations and whatever else
+   *  belonged to the last one. */
+  changeAccount(): void;
 }
 
 const SILENCE_CHECK_MS = 10_000;
 
 export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
-  const { conversations, server, answerTimeoutMs } = options;
-  const requests = createPendingRequests();
+  const { server, language, answerTimeoutMs } = options;
+  const reduce = createConversationReducer({
+    responseLanguage: language, problemText: options.problemText,
+  });
+  const store = createStepStore<TurnFlowState>(
+    { conversations: initialState, returned: null }, () => followUp(),
+  );
+  const { step } = store;
+  const conversations: Conversations = {
+    get: () => store.get().conversations,
+    dispatch(action) {
+      const state = store.get();
+      const next = reduce(state.conversations, action);
+      store.set(next === state.conversations ? state : { ...state, conversations: next });
+    },
+    step,
+  };
+  const setReturned = (returned: ReturnedMessage | null) => store.set({ ...store.get(), returned });
+  const { report, deliver, drop } = createDelayedReport(options, step);
+
   let generation = 0;
-  let running = false;
+  let users = 0;
+  let wasStarted = false;
+  let watch: ReturnType<typeof setInterval> | undefined;
+  let drafts = 0;
+  let shownKey: string | null = null;
+  const newDraftKey = () => `draft_${Date.now()}_${++drafts}`;
+  const getGeneration = () => generation;
+  const isRunning = () => {
+    if (!wasStarted) throw new Error("Call start() before sending or following a turn");
+    return users > 0;
+  };
 
   const steps = createAnswerSteps(conversations, server);
   const connections = createTurnConnections({
     conversations,
     connect: options.connect,
-    onProblem: options.onProblem,
+    onProblem: report.onProblem,
     receive: (key, event) => events.receive(key, event),
     settleSavedRows: (key, event) => events.settleSavedRows(key, event),
-    generation: () => generation,
+    generation: getGeneration,
+    mayOpen: isRunning,
   });
+  const requests = createTurnRequests(conversations, connections);
   const reader = createConversationReader({
     conversations,
     server,
@@ -72,48 +127,93 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
       const command = { type: "subscribe_turn", turn_id: turnId, after_seq: 0 } as const;
       // `send` drops a command once the conversation is not streaming, and a parked turn is
       // exactly that.
-      if (parked) connections.open(key, { resume: false }).client.send(command);
+      if (parked) connections.open(key, { resume: false })?.client.send(command);
       else void connections.send(key, command, { resume: false });
     },
-    generation: () => generation,
-    language: options.language,
+    generation: getGeneration,
+    language,
     answerTimeoutMs,
   });
   const events = createTurnEvents({
-    conversations, connections, reader, requests, report: options, giveBack: options.giveBack,
+    conversations, connections, reader, requests, report, giveBack: setReturned,
   });
-  const queue = createTurnQueue({ conversations, connections, sendMessage: options.sendMessage });
+  const queue = createTurnQueue({
+    conversations, connections, sendMessage: (...message) => void sender.send(...message),
+  });
+  const sender = createMessageSender({
+    conversations, connections, reader, queue, requests, server, report,
+    giveBack: setReturned, newDraftKey, isRunning, generation: getGeneration, language,
+  });
+  const actions = createTurnActions({
+    conversations, connections, reader, queue, requests, sender, report,
+    getSession: server.getSession, isRunning, generation: getGeneration, language,
+  });
 
-  return {
-    reader, steps, connections, queue, requests,
-    generation: () => generation,
-    followUp() {
-      if (!running) return;
+  function followUp(): void {
+    const before = store.get();
+    deliver();
+    const { selectedKey } = conversations.get();
+    if (selectedKey && selectedKey !== shownKey) steps.hideOthers(selectedKey);
+    shownKey = selectedKey;
+    if (users > 0) {
       reader.readMissedTurns();
       queue.advance();
-    },
+    }
+    // After a change this runs once more, when the change is shown.
+    if (store.get() === before) deliver();
+  }
+
+  function stop(): void {
+    clearInterval(watch);
+    generation += 1;
+    connections.stop();
+    steps.stop();
+    actions.reset();
+  }
+
+  return {
+    state: store,
+    conversations,
+    reader,
+    steps,
+    send: sender.send,
+    edit: sender.edit,
+    retryUnsent: sender.retryUnsent,
+    discardUnsent: sender.discardUnsent,
+    stop: actions.stop,
+    reply: actions.reply,
+    regenerate: actions.regenerate,
+    retryFailed: actions.retryFailed,
+    add: queue.add,
+    withdraw: queue.withdraw,
+    acceptReturned: () => setReturned(null),
+    newDraftKey,
+    generation: getGeneration,
     start() {
-      running = true;
-      const watch = setInterval(
-        () => connections.resumeSilent(answerTimeoutMs()), SILENCE_CHECK_MS,
-      );
+      wasStarted = true;
+      users += 1;
+      if (users === 1) {
+        watch = setInterval(() => connections.resumeSilent(answerTimeoutMs()), SILENCE_CHECK_MS);
+      }
+      let isUsed = true;
       return () => {
-        running = false;
-        clearInterval(watch);
-        generation += 1;
-        connections.stop();
-        steps.stop();
+        if (!isUsed) return;
+        isUsed = false;
+        users -= 1;
+        if (users === 0) stop();
       };
     },
-    reset() {
+    changeAccount: () => step(() => {
       generation += 1;
       connections.reset();
-      steps.reset();
+      requests.reset();
       reader.reset();
+      steps.reset();
       queue.reset();
-      requests.submissions.clear();
-      requests.regenerated.clear();
-      requests.resent.clear();
-    },
+      actions.reset();
+      drop();
+      conversations.dispatch({ type: "RESET_ACCOUNT" });
+      setReturned(null);
+    }),
   };
 }
