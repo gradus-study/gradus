@@ -198,12 +198,24 @@ def test_a_better_draft_with_only_a_label_wrong_is_taken_before_an_earlier_one()
     assert result.plan.said() == "one"
 
 
-def test_claims_that_went_with_the_old_words_are_named_and_hold_nothing_back():
+def test_claims_that_went_with_the_old_words_hold_the_plan_back_once():
     change = FILL, {"items": [{"id": "1", "notes": [{"line": 1, "note": "new"}]}], "submit": True}
-    result, gateway = loop([reply((OUTLINE, plan(item("1", "one", run=[RIGHT])))), reply(change)])
-    assert result.completed_after == "" and len(gateway.calls) == 2 and result.plan.points[0].notes[0].run == ()
-    result, gateway = loop([reply((OUTLINE, plan(item("1", "one", run=[RIGHT])))), reply((FILL, {**change[1], "submit": False})),
-                            reply((SUBMIT, {}))])
+    first = reply((OUTLINE, plan(item("1", "one", run=[RIGHT]))))
+    result, gateway = loop([first, reply(change), reply((SUBMIT, {}))])
+    assert "Not submitted yet. New words without the claims of the old ones: 1 line 1." in told(gateway)[1]
+    assert result.completed_after == "" and len(gateway.calls) == 3 and result.plan.points[0].notes[0].run == ()
+    assert [row["outcome"] for row in result.revisions if row["action"] == "submit"] == ["held", "submitted"]
+    # Given with the new words or in the next call of the reply, or for a turn that is handed over, nothing is held.
+    later = FILL, {"items": [{"id": "1", "notes": [{"line": 1, "run": [RIGHT]}]}]}
+    for calls in ([(FILL, {**change[1], "submit": False}), later, (SUBMIT, {})], [(FILL, {**change[1], "handoff": "academic_affairs"})],
+                  [(FILL, {"items": [{"id": "1", "notes": [{"line": 1, "note": "new", "run": []}]}], "submit": True})]):
+        result, gateway = loop([first, reply(*calls)])
+        assert result.completed_after == "" and len(gateway.calls) == 2
+    # When nothing more can come, the plan is taken as it is.
+    result, _ = loop([first, reply(change), ({}, "content_filtered")])
+    assert result.plan.said() == "new"
+    result, gateway = loop([first, reply((FILL, {**change[1], "submit": False})), reply((SUBMIT, {}))])
+    assert len(gateway.calls) == 3
     assert "The claims of 1 line 1 were about its old words and are gone" in told(gateway)[1]
 
 

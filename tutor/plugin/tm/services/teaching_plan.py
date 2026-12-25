@@ -376,24 +376,42 @@ class Given:
 
 
 _DASH = r"\s*(?:[-‐‑–—~～至到]|\bto\b|\bthrough\b)\s*"
-#: A citation in a basis. One whose "number" has no digit, "[point estimate]", is text.
-CITATION = re.compile(r"\[(material|point|student|wiki|line)(?:\s+|(?=[A-Za-z]?\d))([^\[\]\n]{1,80})\]", re.I)
+_KINDS = "material|point|student|wiki|line"
+#: A citation in a basis. One in which no number is found, "[point estimate]", is text.
+CITATION = re.compile(rf"\[({_KINDS})s?(?:[\s:：#]+|(?=[A-Za-z]?\d))([^\[\]\n]{{1,80}})\]", re.I)
 #: ``[material 2]–[material 4]``, which cites source 3 as well.
-_CITED_TO = re.compile(r"\[(material|point|student|wiki|line)\s*([A-Za-z]?\d+)\]" + _DASH + r"\[(?:\1\s*)?([A-Za-z]?\d+)\]", re.I)
-_CITED_RANGE = re.compile(r"([A-Za-z]?)(\d+)" + _DASH + r"([A-Za-z]?)(\d+)(?=$|[\s(（])", re.I)
-#: One id at the start of what a citation names. Behind it may stand a page or a section, which is not read.
-_ONE_CITED = {"id": re.compile(r"[A-Za-z]*\d\w*(?=$|[\s(（])"), "number": re.compile(r"\d+(?=$|[\s(（])")}
+_CITED_TO = re.compile(rf"\[({_KINDS})s?\s*([A-Za-z]?\d+)\]" + _DASH + r"\[(?:\1s?\s*)?([A-Za-z]?\d+)\]", re.I)
+_CITED_RANGE = re.compile(r"([A-Za-z]?)(\d+)" + _DASH + r"([A-Za-z]?)(\d+)(?![A-Za-z\d_]|\.\d)", re.I)
+#: What may stand between two numbers or ids of one citation. A number after it is one more, unless it is a page.
+_BETWEEN = r"\s,，、;；:：&+/()（）#和或与及"
+_BETWEEN_CITED = re.compile(rf"[{_BETWEEN}.\-‐‑–—~～]+|(?:{_KINDS})s?(?![A-Za-z])|[^\W\d_]+(?![\w.\-]*\d)", re.I)
+_PAGE = re.compile(r"(?:(?:p|pp|pg|pages?|ch|chap|chapters?|sec|sections?|fig|figures?|eq|equations?)\b\.?\s*|p|§+\s*|第\s*)"
+                   r"\d+(?:\.\d+)*(?:" + _DASH + r"\d+(?:\.\d+)*)?(?![A-Za-z\d])\s*[页章节]?", re.I)
+#: The planner names its points and what it assumes of the student as it likes.
+_OWN_ID = re.compile(rf"[^{_BETWEEN}]*\d(?:[^{_BETWEEN}]*[^{_BETWEEN}.])?")
+_ONE_CITED = {"material": re.compile(r"\d+(?![A-Za-z\d_]|\.\d)"), "line": re.compile(r"\d+(?![A-Za-z\d_]|\.\d)"),
+              "wiki": re.compile(r"[A-Za-z]*\d+(?![A-Za-z\d_]|\.\d)"), "point": _OWN_ID, "student": _OWN_ID}
 #: A wider span is no range of sources, lines or points.
 _MAX_RANGE = 50
+_QUOTATION = r"\"[^\"]+\"|“[^“”]+”|「[^「」]+」|『[^『』]+』|‘[^‘’]+’|(?<!\w)'(?:[^'\n]|(?<=\w)'(?=\w))+'(?!\w)"
 #: The other labels: what a line rests on that has no number, and the student's words.
 _OTHER_LABEL = re.compile(rf"\b(?:{MADE_UP}|{OWN_KNOWLEDGE})\b".replace(" ", r"[\s-]+")
-                          + r"|\"[^\"]+\"|“[^”]+”|「[^」]+」|『[^』]+』|‘[^’]+’|(?<!\w)'(?:[^'\n]|(?<=\w)'(?=\w))+'(?!\w)", re.I)
+                          + "|" + _QUOTATION, re.I)
+#: What is in quotation marks, and brackets that were meant to cite something.
+_QUOTED = re.compile(_QUOTATION)
+_MEANT_TO_CITE = re.compile(rf"\[(?:(?:{_KINDS})s?(?![A-Za-z])|\d[\d\s,，、;；–-]*\])", re.I)
 _LABELS_FORM = (f"write its basis as labels: [material 2], [wiki D1], [line 1], [point 1], {MADE_UP}, "
                 f"{OWN_KNOWLEDGE}, or the student's words in quotation marks")
+_CITATION_FORM = "a citation in its basis cannot be read: write its kind and number alone, [material 2] or [material 2, 5]"
 
 
-def _has_label(basis: str) -> bool:
-    return bool(citations(basis) or _OTHER_LABEL.search(basis))
+def _label_problem(basis: str) -> str:
+    """Why the basis of a line cannot be told from its labels, or nothing."""
+    if not citations(basis) and not _OTHER_LABEL.search(basis):
+        return _LABELS_FORM
+    left = CITATION.sub(lambda match: "" if _cited_numbers(match[1].lower(), match[2]) else match[0],
+                        _QUOTED.sub("", _CITED_TO.sub(r"[\1 \2-\3]", basis)))
+    return _CITATION_FORM if _MEANT_TO_CITE.search(left) else ""
 
 
 def citations(basis: str) -> List[Tuple[str, str]]:
@@ -404,22 +422,33 @@ def citations(basis: str) -> List[Tuple[str, str]]:
 
 
 def _cited_numbers(kind: str, text: str) -> List[str]:
-    """The numbers or ids a citation names, up to the first thing that is none, such as a page."""
-    one = _ONE_CITED["number" if kind in ("material", "line") else "id"]
+    """The numbers or ids a citation names, without its pages.
+
+    What has a digit and is none of these is given as it stands: there is nothing of that name, so the
+    planner is told. A citation that begins with other words names nothing.
+    """
     found: List[str] = []
-    for part in map(str.strip, re.split(r"[,，、;；&]|\band\b", text)):
-        if span := _CITED_RANGE.match(part):
+    place = 0
+    while place < len(text):
+        if found and kind in ("material", "wiki", "line") and (page := _PAGE.match(text, place)):
+            place = page.end()
+        elif between := _BETWEEN_CITED.match(text, place):
+            if not found and between[0][-1].isalpha():
+                return []
+            place = between.end()
+        elif span := _CITED_RANGE.match(text, place):
             prefix, first, last = span[1], int(span[2]), int(span[4])
             if span[3].lower() in ("", prefix.lower()) and first <= last <= first + _MAX_RANGE:
                 found += [f"{prefix}{number}" for number in range(first, last + 1)]
             else:
                 found += [prefix + span[2], (span[3] or prefix) + span[4]]
-        elif match := one.match(part):
-            found.append(match[0])
-        elif re.search(r"\d", part) and (not found or kind in ("point", "student")):
-            found.append(part)  # an id of another shape, or one that cannot be there
+            place = span.end()
         else:
-            break
+            one = _ONE_CITED[kind].match(text, place) or re.compile(rf"[^{_BETWEEN}]+").match(text, place)
+            if not re.search(r"\d", one[0]):
+                return found
+            found.append(one[0])
+            place = one.end()
     return found
 
 
@@ -430,7 +459,7 @@ def cited_materials(plan: TurnPlan) -> Tuple[int, ...]:
 
 
 def citation_problems(plan: TurnPlan, given: Given) -> List[Problem]:
-    """Lines that are empty or have no label for a basis, and citations of something that is not there.
+    """Lines that are empty or whose basis has no label or an unreadable one, and citations of something that is not there.
 
     A turn that is handed over is not checked.
     """
@@ -454,8 +483,8 @@ def citation_problems(plan: TurnPlan, given: Given) -> List[Problem]:
                 problems.append(Problem("empty", item.id, "it has no note: write it, or write all the notes again "
                                                           "without this line", line))
                 continue
-            if line and not item.stand_in and not _has_label(basis):
-                problems.append(Problem("wrong_label", item.id, _LABELS_FORM, line))
+            if line and not item.stand_in and (wrong := _label_problem(basis)):
+                problems.append(Problem("wrong_label", item.id, wrong, line))
             for kind, number in dict.fromkeys(citations(basis)):
                 there = {"material": number.isdecimal() and int(number) in given.materials,
                          "wiki": number.upper() in given.wiki,
