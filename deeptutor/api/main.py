@@ -645,6 +645,11 @@ async def health_ready(request: Request):
     return {"status": "ready"}
 
 
+from deeptutor.api.static_pages import mount_static_pages  # noqa: E402
+
+mount_static_pages(app)
+
+
 if __name__ == "__main__":
     from deeptutor.api.run_server import main as run_server_main
 

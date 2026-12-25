@@ -41,7 +41,10 @@ def _refusal(exc: WorkspaceError | OSError) -> str:
 
 def _local_browser(request: Request, *, require_origin: bool = False) -> bool:
     origin = request.headers.get("origin", "")
-    host = request.headers.get("x-deeptutor-frontend-host") or request.url.hostname or ""
+    # Without the web proxy, which replaces this header, a browser elsewhere can forge it.
+    # So it may only add a refusal, and the request's own host has to be local as well.
+    host = request.url.hostname or ""
+    frontend_host = request.headers.get("x-deeptutor-frontend-host") or host
     try:
         origin_host = urlsplit(origin).hostname or ""
     except ValueError:
@@ -51,6 +54,7 @@ def _local_browser(request: Request, *, require_origin: bool = False) -> bool:
         and request.client
         and is_loopback_host(request.client.host)
         and is_loopback_host(host)
+        and is_loopback_host(frontend_host)
         and (not require_origin or origin)
         and (not origin or is_loopback_host(origin_host))
     )
