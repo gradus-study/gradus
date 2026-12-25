@@ -822,8 +822,8 @@ describe("composer height and switch stability", () => {
     const {
       beginOpeningChatSession,
       clearOpeningChatSession,
-      useOpeningChatSession,
     } = await import("@/lib/chat-opening");
+    const { useOpeningChatSession } = await import("@/hooks/useOpeningChatSession");
     const { default: ChatWorkspace } = await import(
       "@/features/chat/components/ChatWorkspace"
     );
@@ -894,8 +894,8 @@ describe("composer height and switch stability", () => {
     const {
       OPENING_CHAT_TIMEOUT_MS,
       clearOpeningChatSession,
-      useOpeningChatSession,
     } = await import("@/lib/chat-opening");
+    const { useOpeningChatSession } = await import("@/hooks/useOpeningChatSession");
     const { default: ChatWorkspace } = await import(
       "@/features/chat/components/ChatWorkspace"
     );

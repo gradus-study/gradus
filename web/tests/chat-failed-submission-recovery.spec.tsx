@@ -42,7 +42,7 @@ const fixture = vi.hoisted(() => ({
   replacementPending: null as Promise<void> | null,
 }));
 
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
     constructor(
       emit: (event: Record<string, unknown>) => void,

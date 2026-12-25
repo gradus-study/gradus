@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -13,7 +14,7 @@ const transport = vi.hoisted(() => ({
   emit: undefined as
     undefined | ((event: Record<string, unknown>) => void),
 }));
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
     connected = true;
     constructor(emit: typeof transport.emit, close: () => void) {

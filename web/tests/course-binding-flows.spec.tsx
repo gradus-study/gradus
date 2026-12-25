@@ -80,7 +80,7 @@ vi.mock("@/lib/session-api", async (importOriginal) => ({
 vi.mock("@/hooks/useMasteryPathActivity", () => ({
   useMasteryPathActivity: () => ({ revision: 0, refresh: vi.fn() }),
 }));
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
     connected = true;
     connect() {}

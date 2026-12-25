@@ -127,6 +127,16 @@ def test_a_copy_in_the_front_end_names_its_origin(forked):
     ]
 
 
+def test_an_upstream_file_moved_without_a_change_names_its_origin(forked):
+    code = CODE.replace("value", "export const value")
+    repo = forked({"web/lib/a.ts": code}, {"web/core/a.ts": code})
+    (repo / "web/lib/a.ts").unlink()
+    apply(repo)
+    assert (repo / "web/core/a.ts").read_text() == (
+        f"// {notices.NOTICE}\n// {notices.APACHE}\n// Derived from DeepTutor: web/lib/a.ts.\n{code}"
+    )
+
+
 @pytest.mark.parametrize(
     ("name", "ours", "expected"),
     [

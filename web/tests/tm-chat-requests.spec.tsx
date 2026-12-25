@@ -23,7 +23,7 @@ const fixture = vi.hoisted(() => ({
   emit: undefined as undefined | ((event: Record<string, unknown>) => void),
 }))
 
-vi.mock('@/features/chat/transport/UnifiedTurnClient', () => ({
+vi.mock('@/core/turn/UnifiedTurnClient', () => ({
   UnifiedTurnClient: class {
     constructor(emit: (event: Record<string, unknown>) => void) {
       fixture.emit = emit

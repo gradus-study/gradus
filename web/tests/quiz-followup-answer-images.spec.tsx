@@ -10,7 +10,7 @@ vi.mock('react-i18next', () => {
   const t = (key: string) => key
   return { useTranslation: () => ({ t }) }
 })
-vi.mock('@/features/chat/transport/UnifiedTurnClient', () => ({
+vi.mock('@/core/turn/UnifiedTurnClient', () => ({
   UnifiedTurnClient: class {
     connected = true
     constructor(emit: (event: Record<string, unknown>) => void) {

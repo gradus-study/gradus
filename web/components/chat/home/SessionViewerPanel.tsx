@@ -93,7 +93,8 @@ import {
 import type { GeogebraTabPayload } from "@/context/GeogebraTabContext";
 import { apiUrl } from "@/lib/api";
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
-import { attachmentSourceUrl, currentUrl, useMovedFiles } from "@/features/chat/controllers/uploads";
+import { attachmentSourceUrl, currentUrl } from "@/features/chat/controllers/uploads";
+import { useMovedFiles } from "@/features/chat/controllers/use-uploads";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import Tooltip from "@/shared/ui/Tooltip";
 import { normalizeSelectedText } from "@/lib/selection-text";

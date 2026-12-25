@@ -2,7 +2,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { attachmentSourceUrl, useMovedFiles } from "@/features/chat/controllers/uploads";
+import { attachmentSourceUrl } from "@/features/chat/controllers/uploads";
+import { useMovedFiles } from "@/features/chat/controllers/use-uploads";
 import { TutorPresentationProvider } from "@/components/common/presentation/PresentationContext";
 import { flushSync } from "react-dom";
 import { UsageFooter } from "./UsageFooter";
@@ -61,7 +62,7 @@ import type {
 import { apiFetch, apiUrl } from "@/lib/api";
 import { isMasteryCapability } from "@/lib/mastery-capability";
 import { notify } from "@/lib/notifications";
-import { docIconFor } from "@/lib/doc-attachments";
+import { docIconFor } from "@/components/common/doc-icon";
 import { isQuoteAttachment, quoteText } from "@/lib/quote-attachments";
 import { QUOTE_RULE_CLASS } from "@/components/chat/home/QuotedPassage";
 

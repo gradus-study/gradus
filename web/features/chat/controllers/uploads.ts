@@ -5,8 +5,6 @@
  * They are kept outside React so that an upload goes on when its composer is taken down, as when
  * the student opens another conversation; the draft of the first one then finds it again by key.
  */
-import { useSyncExternalStore } from "react";
-
 import type { SchemaUploadedFile } from "@/contracts/generated/api";
 import {
   deleteUpload,
@@ -56,18 +54,19 @@ function changed(): void {
   listeners.forEach((listener) => listener());
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeToUploads(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-/** Render again whenever an upload of this page moves on. */
-export function useUploads(): void {
-  useSyncExternalStore(
-    subscribe,
-    () => version,
-    () => 0,
-  );
+/** Another number after every change to an upload of this page. */
+export function uploadsVersion(): number {
+  return version;
+}
+
+/** How many addresses stopped working because a message took their file. */
+export function movedFileCount(): number {
+  return moved.size;
 }
 
 function setStatus(key: string, status: UploadState): void {
@@ -220,24 +219,6 @@ export function releaseSentFiles(sessionId: string, attachments: MessageAttachme
 /** Where the file at `url` is now. */
 export function currentUrl(url: string | undefined): string | undefined {
   return url && (moved.get(url) ?? url);
-}
-
-/** `currentUrl`, followed while the component is shown. */
-export function useCurrentUrl(url: string | undefined): string | undefined {
-  return useSyncExternalStore(
-    subscribe,
-    () => currentUrl(url),
-    () => url,
-  );
-}
-
-/** Render again when files of this page move into a conversation. */
-export function useMovedFiles(): void {
-  useSyncExternalStore(
-    subscribe,
-    () => moved.size,
-    () => 0,
-  );
 }
 
 /** The file as this page has it, before the server does. */

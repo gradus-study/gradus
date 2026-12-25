@@ -16,7 +16,7 @@ vi.mock("@/lib/session-api", async (importOriginal) => ({
   getSession: mocks.getSession,
 }));
 
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
     connected = true;
     connect() {}

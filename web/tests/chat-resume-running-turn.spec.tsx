@@ -21,7 +21,7 @@ const fixture = vi.hoisted(() => ({
   session: undefined as undefined | Record<string, unknown>,
 }));
 
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
     constructor(emit: (event: Record<string, unknown>) => void) {
       fixture.emit = emit;

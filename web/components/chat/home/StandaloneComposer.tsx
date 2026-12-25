@@ -37,7 +37,7 @@ import type { CapabilityDef } from "@/features/capabilities/presentation";
 import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
 import type { SelectedHistorySession } from "@/components/chat/HistorySessionPicker";
 import type { SelectedQuestionEntry } from "@/components/chat/QuestionBankPicker";
-import { useAttachmentLimits } from "@/lib/attachment-limits";
+import { useAttachmentLimits } from "@/hooks/useAttachmentLimits";
 import {
   ATTACHMENT_ERROR_MS,
   discardPending,

@@ -290,6 +290,9 @@ def as_derived(path: str, text: str, source: str, original: str) -> str:
     if not _states_licence(path) or f"Derived from DeepTutor: {source}." in text:
         return text
     lines = text.split("\n")
+    if not find_notices(lines, set()):
+        # with_notice leaves an unchanged upstream file alone, but this one stands at another path.
+        _put(lines, _header_start(lines), comment_kind(path) or "slash", NOTICE)
     at = next(i for i, line in enumerate(lines) if NOTICE in line) + 1
     _put(lines, at, comment_kind(path) or "slash", APACHE, f"Derived from DeepTutor: {source}.")
     return "\n".join(lines)

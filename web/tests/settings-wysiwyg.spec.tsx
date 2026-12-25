@@ -48,7 +48,7 @@ vi.mock("@/lib/llm-options", () => ({
   invalidateLLMOptionsCache: vi.fn(),
 }));
 
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
     connected = true;
     connect() {}
