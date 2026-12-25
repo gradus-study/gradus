@@ -3645,6 +3645,7 @@
   "Ask subagent": "询问子智能体",
   "Emoji": "表情符号",
   "Feature locked": "功能未开放",
+  "Can't connect right now. Trying again…": "暂时连不上，正在重试……",
   "Could not load access. Check your connection and retry.": "无法加载账户权限，请检查网络连接后重试。",
   "Your account doesn't have {{model}} assigned yet. Please contact your administrator to get access.": "你的账户尚未分配 {{model}}，请联系管理员获取访问权限。",
   "Select Persona": "选择人设",

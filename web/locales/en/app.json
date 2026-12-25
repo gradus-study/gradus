@@ -3645,6 +3645,7 @@
   "Ask subagent": "Ask subagent",
   "Emoji": "Emoji",
   "Feature locked": "Feature locked",
+  "Can't connect right now. Trying again…": "Can't connect right now. Trying again…",
   "Could not load access. Check your connection and retry.": "Could not load access. Check your connection and retry.",
   "Your account doesn't have {{model}} assigned yet. Please contact your administrator to get access.": "Your account doesn't have {{model}} assigned yet. Please contact your administrator to get access.",
   "Select Persona": "Select Persona",

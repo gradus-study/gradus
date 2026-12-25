@@ -38,8 +38,15 @@ def skill_metadata_sources(
     yield SkillService(root=BUILTIN_SKILLS_ROOT, builtin_root=None), "builtin"
 
 
-def skill_sources(*, workspace_id: str = ""):
+def skill_sources(*, workspace_id: str = "", for_turn: bool = False):
+    """Yield each skill service with the names allowed from it, in runtime order.
+
+    When nothing was decided about the assigned skills, a turn goes on without
+    them; for a list ``Busy`` is raised, since leaving them out would say that
+    there are none.
+    """
     from deeptutor.access.account import get_current_user
+    from deeptutor.access.entry import Busy
     from deeptutor.access.skills import assigned_skill_ids
 
     if workspace_id:
@@ -49,7 +56,12 @@ def skill_sources(*, workspace_id: str = ""):
     own = get_skill_service()
     yield SkillService(root=own.root, builtin_root=None), None, "account"
     if not get_current_user().is_admin:
-        granted = assigned_skill_ids(get_current_user().id)
+        try:
+            granted = assigned_skill_ids(get_current_user().id)
+        except Busy:
+            if not for_turn:
+                raise
+            granted = set()
         if granted:
             yield (
                 SkillService(root=get_admin_skill_service().root, builtin_root=None),
@@ -67,7 +79,9 @@ def runtime_skills() -> dict[str, SkillService]:
 
     selected = current_resources().skills
     resolved: dict[str, SkillService] = {}
-    for service, granted, _source in skill_sources(workspace_id=current_workspace_id()):
+    for service, granted, _source in skill_sources(
+        workspace_id=current_workspace_id(), for_turn=True
+    ):
         for info in service.list_skills():
             name = info.name
             if selected is not None and name not in selected:

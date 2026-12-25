@@ -18,6 +18,7 @@ import {
   browserSocketFactory,
   SOCKET_CONNECTING,
   SOCKET_OPEN,
+  TRY_AGAIN_LATER,
   type TurnSocket,
   type TurnSocketFactory,
 } from "./socket";
@@ -121,6 +122,8 @@ export class TurnRuntimeClient {
   private reconnectHandle: unknown = null;
   private replayProbeHandle: unknown = null;
   private reconnectAttempt = 0;
+  /** Refusals in a row with which the server asked to come back. */
+  private busyAttempt = 0;
   private generation = 0;
   private stopped = false;
   private pageVisible = true;
@@ -164,7 +167,7 @@ export class TurnRuntimeClient {
     socket.addEventListener("message", (event) =>
       this.handleMessage(socket, event.data),
     );
-    socket.addEventListener("close", () => this.handleClose(socket));
+    socket.addEventListener("close", ({ code }) => this.handleClose(socket, code));
     socket.addEventListener("error", () => {
       if (socket === this.socket)
         this.options.onDiagnostic?.("turn socket error; awaiting close");
@@ -271,6 +274,7 @@ export class TurnRuntimeClient {
   manualRetry(): void {
     if (this.stopped) return;
     this.reconnectAttempt = 0;
+    this.busyAttempt = 0;
     if (this.socket?.readyState === SOCKET_CONNECTING) return;
     this.socket?.close();
     this.socket = null;
@@ -310,6 +314,7 @@ export class TurnRuntimeClient {
 
   private handleMessage(socket: TurnSocket, raw: unknown): void {
     if (socket !== this.socket || this.stopped) return;
+    this.busyAttempt = 0;
     const parsed = parseTurnEvent(raw);
     if (!parsed.ok) {
       if (parsed.reason !== "heartbeat")
@@ -404,19 +409,22 @@ export class TurnRuntimeClient {
     if (!this.terminalObserved) this.scheduleReplayProbe();
   }
 
-  private handleClose(socket: TurnSocket): void {
+  private handleClose(socket: TurnSocket, code?: number): void {
     if (socket !== this.socket) return;
     this.socket = null;
     this.clearReplayProbe();
     if (this.stopped) return;
     this.setState(this.turnId ? "recovering" : "connecting");
-    this.scheduleReconnect();
+    this.scheduleReconnect(code === TRY_AGAIN_LATER);
   }
 
-  private scheduleReconnect(): void {
+  private scheduleReconnect(isServerBusy: boolean): void {
+    // Such a connection opens before it is refused, which must not count as a success.
+    const attempt = isServerBusy ? this.busyAttempt : this.reconnectAttempt;
     if (
       !shouldReconnect({
-        attempt: this.reconnectAttempt,
+        attempt,
+        isServerBusy,
         activeTurnId: this.turnId,
         pageVisible: this.pageVisible,
       })
@@ -424,8 +432,9 @@ export class TurnRuntimeClient {
       this.setState("idle");
       return;
     }
-    const delay = reconnectDelay(this.reconnectAttempt, this.options.random);
-    this.reconnectAttempt += 1;
+    const delay = reconnectDelay(attempt, this.options.random);
+    if (isServerBusy) this.busyAttempt += 1;
+    else this.reconnectAttempt += 1;
     this.reconnectHandle = this.options.scheduler.setTimeout(() => {
       this.reconnectHandle = null;
       this.connect();

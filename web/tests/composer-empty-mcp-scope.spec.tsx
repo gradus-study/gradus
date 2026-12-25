@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useComposerResources } from "@/hooks/useComposerResources";
@@ -6,6 +7,7 @@ import type { ChatWorkspaceRegistration } from "@/lib/workspaces-api";
 
 const api = vi.hoisted(() => ({ fetch: vi.fn() }));
 vi.mock("@/lib/api", () => ({ apiFetch: api.fetch, apiUrl: (url: string) => url }));
+vi.mock("@/core/http/client", () => ({ apiFetch: api.fetch }));
 
 function workspace(mcp: string[] | null): ChatWorkspaceRegistration {
   return {

@@ -84,7 +84,11 @@ def resolve_kb_manifest(
 
 @_delegate("deeptutor.multi_user.knowledge_access")
 def list_visible_knowledge_bases() -> list[dict[str, Any]]:
-    """Return existing visible KB rows, retaining order and availability metadata."""
+    """Return existing visible KB rows, retaining order and availability metadata.
+
+    Raises:
+        AccessError: 503 when nothing was decided; an empty list means there are none.
+    """
 
 
 @_delegate("deeptutor.multi_user.knowledge_access")
@@ -198,13 +202,17 @@ def split_kb_reference(value: str) -> tuple[str | None, str]:
 
 
 def assigned_admin_names() -> set[str]:
-    """Return assigned administrator-library names for course-source filtering."""
+    """Return assigned administrator-library names for course-source filtering.
+
+    Raises:
+        AccessError: 503 when nothing was decided.
+    """
     from .entry import _casdoor
 
     backend = _casdoor()
-    from .casdoor_adapters import _principal
+    from .casdoor_adapters import knowledge_scope
 
-    scope = backend.knowledge_scope(_principal(), granted=False)
+    scope = knowledge_scope(backend, granted=False)
     return set() if scope is None or scope.administrative else set(scope.shared)
 
 

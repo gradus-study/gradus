@@ -2,6 +2,7 @@
 
 import type { components } from "@/contracts/generated/api";
 
+import { fetchList } from "@/core/http/try-again";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { isNativeSourcePageUrl } from "@/lib/mastery-source-pages";
 
@@ -130,7 +131,7 @@ async function defaultCatalogLoader(
       limit: String(CATALOG_PAGE_LIMIT),
       offset: String(offset),
     });
-    const response = await apiFetch(
+    const response = await fetchList(
       apiUrl(`/api/kb-catalog/books?${params.toString()}`),
       { cache: "no-store" },
     );

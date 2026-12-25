@@ -327,4 +327,37 @@ describe("capability access loading state", () => {
     });
     expect(mocks.listLLMOptions).toHaveBeenCalledTimes(6);
   });
+
+  const undecided = () => Object.assign(new Error("busy"), { status: 503 });
+
+  it("says that it tries again while the server cannot decide, and opens by itself", async () => {
+    vi.useFakeTimers();
+    mocks.listLLMOptions.mockRejectedValue(undecided());
+    renderGate();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(7_000);
+    });
+    expect(mocks.listLLMOptions).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("Can't connect right now. Trying again…")).toBeInTheDocument();
+    expect(screen.queryByText("Feature locked")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    mocks.listLLMOptions.mockResolvedValue({ options: [{ id: "model" }] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8_000);
+    });
+    expect(screen.getByText("Chat workspace")).toBeInTheDocument();
+  });
+
+  it("stops asking after a while and leaves it to the student", async () => {
+    vi.useFakeTimers();
+    mocks.listLLMOptions.mockRejectedValue(undecided());
+    renderGate();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(mocks.listLLMOptions).toHaveBeenCalledTimes(7);
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("Feature locked")).not.toBeInTheDocument();
+  });
 });

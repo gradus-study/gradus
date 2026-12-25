@@ -228,9 +228,14 @@ async def _owned_tools(manager: Any, scope: ToolScope) -> list[BaseTool]:
 
 async def _user_grant(scope: ToolScope) -> Allowlist:
     """The caller's MCP tool grant, checked without blocking the event loop."""
+    from deeptutor.access.entry import Busy
     from deeptutor.access.tools import aallowed_mcp_tools
 
-    return Allowlist.of(await aallowed_mcp_tools())
+    try:
+        return Allowlist.of(await aallowed_mcp_tools())
+    except Busy:
+        # Undecided: the shared servers stay out, the caller's own ones still work.
+        return Allowlist.of([])
 
 
 __all__ = ["ProviderToolView", "build_tool_view"]

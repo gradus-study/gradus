@@ -1,4 +1,5 @@
 // Modified by the Gradus project, 2026.
+import { fetchList } from "@/core/http/try-again";
 import { apiFetch, apiUrl as baseApiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
 import type { ImaKnowledgeBaseOption } from "@/lib/ima-connection";
@@ -266,7 +267,7 @@ export async function listKnowledgeBases(options?: {
   return withClientCache<KnowledgeBaseSummary[]>(
     `${KNOWLEDGE_CACHE_PREFIX}list:${options?.library || inKnowledgeLibrary() ? "library" : "workspace"}`,
     async () => {
-      const response = await apiFetch(
+      const response = await fetchList(
         apiUrl(
           options?.library
             ? "/api/knowledge-bases/list?resource_library=true"
@@ -474,7 +475,7 @@ export const updateGraphRagConfig = (
 export async function getLightRagModelOptions(): Promise<
   import("@/lib/llm-options").LLMOptionsResponse
 > {
-  const res = await apiFetch(
+  const res = await fetchList(
     apiUrl("/api/knowledge-bases/rag-pipelines/lightrag/model-options"),
     {
       cache: "no-store",

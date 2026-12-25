@@ -86,10 +86,16 @@ async def arequire(principal: Principal, action: Action, resource: Resource) -> 
 
 
 def list_visible(principal: Principal, resource_type: ResourceType) -> Visible:
+    """What the account may use; empty when it may use nothing.
+
+    Raises:
+        Busy: nothing was decided, so the list must not be shown as empty.
+    """
     return _casdoor().list_visible(principal, resource_type)
 
 
 async def alist_visible(principal: Principal, resource_type: ResourceType) -> Visible:
+    """Await :func:`list_visible` without a synchronous check on the event loop."""
     return await _casdoor().alist_visible(principal, resource_type)
 
 
@@ -108,6 +114,6 @@ def record_usage(
 
 
 __all__ = [
-    "Action", "Decision", "Forbidden", "Resource", "ResourceType", "Visible",
+    "Action", "Busy", "Decision", "Forbidden", "Resource", "ResourceType", "Visible",
     "check", "acheck", "arequire", "alist_visible", "list_visible", "record_usage", "require",
 ]

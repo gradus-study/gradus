@@ -16,6 +16,8 @@ import { apiFetch, apiUrl } from "@/lib/api";
 import { listLLMOptions } from "@/lib/llm-options";
 
 const RETRY_DELAYS_MS = [500, 1000] as const;
+/** The server is there but could not decide yet, so it is worth a longer wait. */
+const BUSY_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 8_000, 8_000] as const;
 
 type ProbeError = Error & { status?: number };
 
@@ -27,6 +29,8 @@ function probeError(reason: unknown): ProbeError {
 type CapabilityAccessValue = {
   /** Blocks gated content during the first probe and its automatic retries. */
   loading: boolean;
+  /** While loading: the server could not say yet, and is asked again in a moment. */
+  retrying: boolean;
   /** Initial probe failure after retries; background failures retain prior access. */
   error: Error | null;
   /** A settings catalog grants administrators access without a per-user model. */
@@ -41,6 +45,7 @@ type CapabilityAccessValue = {
 
 const DEFAULT_VALUE: CapabilityAccessValue = {
   loading: false,
+  retrying: false,
   error: null,
   isAdmin: true,
   hasLlm: true,
@@ -64,6 +69,7 @@ export function CapabilityAccessProvider({
   const [hasLlm, setHasLlm] = useState(true);
   const [hasResult, setHasResult] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const requestIdRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -84,7 +90,7 @@ export function CapabilityAccessProvider({
     if (payload.catalog) {
       return { isAdmin: true, hasLlm: true };
     }
-    const { options } = await listLLMOptions();
+    const { options } = await listLLMOptions({ waitForAnswer: false });
     return { isAdmin: false, hasLlm: options.length > 0 };
   }, []);
 
@@ -95,10 +101,11 @@ export function CapabilityAccessProvider({
       timerRef.current = null;
       if (showInitialLoading && !hasResultRef.current) {
         setLoading(true);
+        setRetrying(false);
         setError(null);
       }
 
-      for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt += 1) {
+      for (let attempt = 0; ; attempt += 1) {
         try {
           const result = await probeOnce();
           if (!mountedRef.current || requestId !== requestIdRef.current)
@@ -118,24 +125,26 @@ export function CapabilityAccessProvider({
             if (!hasResultRef.current) setLoading(false);
             return false;
           }
-          if (attempt === RETRY_DELAYS_MS.length) {
+          const isBusy = failure.status === 503;
+          const delays = isBusy ? BUSY_RETRY_DELAYS_MS : RETRY_DELAYS_MS;
+          if (attempt >= delays.length) {
             if (!hasResultRef.current) {
               setError(failure);
               setLoading(false);
             }
             return false;
           }
+          setRetrying(isBusy);
           await new Promise<void>((resolve) => {
             timerRef.current = setTimeout(() => {
               timerRef.current = null;
               resolve();
-            }, RETRY_DELAYS_MS[attempt]);
+            }, delays[attempt]);
           });
           if (!mountedRef.current || requestId !== requestIdRef.current)
             return false;
         }
       }
-      return false;
     },
     [probeOnce],
   );
@@ -178,7 +187,7 @@ export function CapabilityAccessProvider({
 
   return (
     <CapabilityAccessContext.Provider
-      value={{ loading, error, isAdmin, hasLlm, has, refresh }}
+      value={{ loading, retrying, error, isAdmin, hasLlm, has, refresh }}
     >
       {children}
     </CapabilityAccessContext.Provider>

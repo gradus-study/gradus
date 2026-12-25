@@ -1,5 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { apiFetch, apiUrl } from "./api";
+import { fetchList } from "@/core/http/try-again";
+
+import { apiUrl } from "./api";
 
 /**
  * Whether the composer's web search switch can do anything for this account
@@ -38,7 +40,7 @@ let cached: Promise<WebSearchTool> | null = null;
 
 export function fetchWebSearchTool(options?: { force?: boolean }): Promise<WebSearchTool> {
   if (options?.force || cached === null) {
-    cached = apiFetch(apiUrl("/api/tools"))
+    cached = fetchList(apiUrl("/api/tools"))
       .then(async (response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return webSearchToolOf(await response.json());

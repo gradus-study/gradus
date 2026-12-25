@@ -1,3 +1,6 @@
+// Modified by the Gradus project, 2026.
+import { TRY_AGAIN_LATER } from "@/core/turn/socket";
+
 const CONNECTING = 0;
 const OPEN = 1;
 
@@ -144,6 +147,7 @@ export class ReconnectingWebSocket {
 
     this.socket = socket;
     this.connectingSince = this.now();
+    const attempt = this.retryAttempt;
     socket.onopen = () => {
       if (this.socket !== socket || this.stopped) return;
       this.retryAttempt = 0;
@@ -159,9 +163,11 @@ export class ReconnectingWebSocket {
         this.handlers.onError?.(error);
       }
     };
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       if (this.socket !== socket) return;
       this.socket = null;
+      // Opened only to be told to come back later: the next wait is still the longer one.
+      if (event?.code === TRY_AGAIN_LATER) this.retryAttempt = Math.max(this.retryAttempt, attempt);
       this.handlers.onDisconnect?.();
       this.scheduleRetry();
     };

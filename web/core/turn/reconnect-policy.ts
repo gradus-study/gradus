@@ -4,6 +4,8 @@
 const BASE_DELAY_MS = 250;
 const MAX_DELAY_MS = 8_000;
 const IDLE_ATTEMPT_LIMIT = 5;
+/** The server is there and asks to come back: worth about 45 seconds. */
+const BUSY_ATTEMPT_LIMIT = 10;
 
 export function reconnectDelay(
   attempt: number,
@@ -21,7 +23,9 @@ export function shouldReconnect(input: {
   attempt: number;
   activeTurnId: string | null;
   pageVisible: boolean;
+  isServerBusy?: boolean;
 }): boolean {
   if (!input.pageVisible && !input.activeTurnId) return false;
-  return Boolean(input.activeTurnId) || input.attempt < IDLE_ATTEMPT_LIMIT;
+  const limit = input.isServerBusy ? BUSY_ATTEMPT_LIMIT : IDLE_ATTEMPT_LIMIT;
+  return Boolean(input.activeTurnId) || input.attempt < limit;
 }

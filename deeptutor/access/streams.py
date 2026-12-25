@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import logging
 import threading
 import time
 
@@ -16,6 +17,12 @@ from deeptutor.multi_user.application_sessions import active_session, token_dige
 from deeptutor.multi_user.identity import get_session_generation
 
 from .account import Unauthenticated, resolve_user
+
+logger = logging.getLogger(__name__)
+
+# WebSocket close code "try again later": nothing was decided about the account.
+# Every other refusal has a code of its own, and asking again would repeat it.
+TRY_AGAIN_LATER = 1013
 
 RECHECK_SECONDS = 15
 CACHE_SECONDS = 0.5
@@ -54,6 +61,8 @@ class StreamLease:
     def __init__(self, identity: StreamIdentity, stopped: asyncio.Event):
         self.identity = identity
         self.stopped = stopped
+        #: It stopped without a decision, so the same session may be let in again.
+        self.undecided = False
         self.loop = asyncio.get_running_loop()
         self._valid_until = 0.0
         self._lock = asyncio.Lock()
@@ -78,6 +87,7 @@ class StreamLease:
                 return False
             if not fresh and self.loop.time() < self._valid_until:
                 return True
+            reason = "session"
             try:
                 valid = await asyncio.to_thread(_validate_local, self.identity)
                 if valid:
@@ -95,9 +105,16 @@ class StreamLease:
                         and data.get("isForbidden") is False
                         and data.get("isDeleted", False) is False
                     )
-            except Exception:
+                    reason = "account_state"
+            except Exception as exc:
                 # Dependency bodies and transport errors can contain credentials.
+                from .casdoor_client import Denied, is_undecided
+
                 valid = False
+                reason = str(exc) if isinstance(exc, Denied) else type(exc).__name__
+                self.undecided = not self.stopped.is_set() and is_undecided(exc)
+            if not valid and not self.stopped.is_set():
+                logger.info("stream refused reason=%s undecided=%s", reason, self.undecided)
             if not valid or self.stopped.is_set() or time.time() >= self.identity.expires_at:
                 self.stop()
                 return False

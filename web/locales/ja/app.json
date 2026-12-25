@@ -3573,6 +3573,7 @@
   "Ask subagent": "サブエージェントに質問",
   "Emoji": "絵文字",
   "Feature locked": "機能はロックされています",
+  "Can't connect right now. Trying again…": "一時的に接続できません。再試行しています…",
   "Could not load access. Check your connection and retry.": "アクセス権を読み込めませんでした。接続を確認して再試行してください。",
   "Your account doesn't have {{model}} assigned yet. Please contact your administrator to get access.": "お使いのアカウントには{{model}}がまだ割り当てられていません。アクセスするには管理者にお問い合わせください。",
   "Select Persona": "ペルソナを選択",
