@@ -13,7 +13,7 @@ interface Asked { method: string; path: string; body: unknown }
 
 const realFetch = globalThis.fetch;
 let asked: Asked[] = [];
-let answer: (request: Asked) => { status?: number; body: unknown };
+let answer: (request: Asked) => { status?: number; headers?: Record<string, string>; body: unknown };
 
 beforeEach(() => {
   asked = [];
@@ -24,8 +24,8 @@ beforeEach(() => {
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
     };
     asked.push(request);
-    const { status = 200, body } = answer(request);
-    return new Response(JSON.stringify(body), { status });
+    const { status = 200, headers, body } = answer(request);
+    return new Response(JSON.stringify(body), { status, headers });
   };
 });
 afterEach(() => {
@@ -101,6 +101,18 @@ test("reads which tools the student has chosen", async () => {
     { enabled: [], canSearchWeb: false });
   answer = () => ({ status: 500, body: {} });
   await assert.rejects(turnSettingsServer.readStudentTools());
+});
+
+test("asks again for the tools when the server cannot say yet which the student may use", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  answer = () => asked.length === 1
+    ? { status: 503, headers: { "Retry-After": "1" }, body: {} }
+    : { body: { enabled_optional_tools: ["reason"] } };
+  const reading = turnSettingsServer.readStudentTools();
+  await new Promise((resolve) => setImmediate(resolve));
+  mock.timers.tick(1_200);
+  assert.deepEqual((await reading).enabled, ["reason"]);
+  assert.equal(asked.length, 2);
 });
 
 test("changes what a conversation in learning mode is for, or says why not", async () => {

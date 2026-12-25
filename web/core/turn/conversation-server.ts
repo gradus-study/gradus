@@ -5,6 +5,7 @@
 import { browserReturnPath, loginHref } from "../account/return-url";
 import { invalidateClientCache, withClientCache } from "../client-cache";
 import { apiFetch, apiUrl, requestJson } from "../http/client";
+import { fetchList } from "../http/try-again";
 import { scopedUrl } from "../workspace";
 import type { AnswerStepsServer } from "./answer-steps";
 import { AttachmentsRefusedError, isAttachmentRefusal } from "./attachments";
@@ -169,7 +170,7 @@ export async function updateBranchSelection(
 }
 
 export async function readStudentTools(signal?: AbortSignal): Promise<StudentTools> {
-  return studentToolsOf(await requestJson(apiUrl("/api/tools"), { signal }));
+  return studentToolsOf(await expectJson(await fetchList(apiUrl("/api/tools"), { signal })));
 }
 
 /** Resolves with the mode the conversation is in then. The server can refuse, as when there is

@@ -27,7 +27,9 @@ export interface ToolChoice {
 
 export function createToolChoice(server: TurnSettingsServer): ToolChoice {
   let known: StudentTools | undefined;
-  let latest = 0;
+  let asked = 0;
+  /** The question whose answer is `known`; what earlier ones bring is out of date. */
+  let answered = 0;
   return {
     toolsFor(session) {
       if (session.workspaceMode === MASTERY_WORKSPACE_MODE) return null;
@@ -38,13 +40,15 @@ export function createToolChoice(server: TurnSettingsServer): ToolChoice {
         known.enabled, known.canSearchWeb ? isOn : null, [WEB_SEARCH_TOOL]);
     },
     refresh() {
-      const asked = ++latest;
+      const question = ++asked;
       askInTime((signal) => server.readStudentTools(signal)).then((tools) => {
-        if (asked === latest) known = tools;
+        if (question <= answered) return;
+        answered = question;
+        known = tools;
       }, () => {});
     },
     reset() {
-      latest += 1;
+      answered = asked;
       known = undefined;
     },
   };
