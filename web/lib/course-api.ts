@@ -1,7 +1,16 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { apiFetch, apiUrl } from "./api";
+import type { CourseProposal } from "../core/turn/course-proposals";
 import type { CreateTopicInput, MapModule, MasteryTopic, ModuleInit } from "./learning-api";
 import type { components } from "../contracts/generated/api";
+
+export type {
+  CourseProposal as Proposal,
+  CourseRef,
+  ProposalCandidate,
+  ProposalKind,
+  ProposalStatus,
+} from "../core/turn/course-proposals";
 
 export type CourseBook = components["schemas"]["CourseBook"];
 
@@ -51,49 +60,12 @@ export interface Binding {
   ended_at: number | null;
 }
 
-export interface CourseRef {
-  course_id: string;
-  canonical_name: string;
-  discipline: string;
-}
-
-export interface ProposalCandidate extends CourseRef {
-  /** Match probability; null when the matcher gave none. */
-  p: number | null;
-}
-
-export type ProposalKind =
-  | "attach_notice"
-  | "candidates"
-  | "create"
-  | "shift"
-  | "upgrade";
-
-export type ProposalStatus = "open" | "accepted" | "dismissed" | "superseded";
-
-/** The `tm_course_proposal` object, also the REST `Proposal`. */
-export interface Proposal {
-  schema: string;
-  proposal_id: string;
-  session_id: string;
-  turn_id: string;
-  binding_id: string;
-  kind: ProposalKind;
-  status: ProposalStatus;
-  current: CourseRef | null;
-  candidates: ProposalCandidate[];
-  suggested_name: string;
-  suggested_discipline: string;
-  legacy_path_id: string;
-  fallback: boolean;
-}
-
 export type BindingMode = "resolve" | "correct" | "switch";
 
 export interface CourseSessionView {
   binding: Binding | null;
   course: Course | null;
-  proposals: Proposal[];
+  proposals: CourseProposal[];
 }
 
 /** A fresh study conversation already filed under one course. */
@@ -346,8 +318,8 @@ export async function unbindCourse(sessionId: string): Promise<{
 export async function dismissCourseProposal(
   sessionId: string,
   proposalId: string,
-): Promise<{ proposal: Proposal }> {
-  const result = await post<{ proposal: Proposal }>(
+): Promise<{ proposal: CourseProposal }> {
+  const result = await post<{ proposal: CourseProposal }>(
     `${sessionPath(sessionId)}/proposals/${encodeURIComponent(proposalId)}/dismiss`,
   );
   announceSessionChange(sessionId);
