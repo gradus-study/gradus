@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import maxima
-from .syntax import InvalidProblem, engine_order, validate
+from .syntax import InvalidProblem, engine_order, infinite_claim, validate
 from .types import Evidence, Result
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -283,6 +283,9 @@ def verify(
         numeric_result = Evidence(
             "numeric", "无法判断", "limit_numeric_cannot_prove", "sampling",
         )
+    if infinite_claim(problem, trees) and all(e.verdict == "无法判断" for e in evidence):
+        # A value that seems to settle may still grow slowly; sampling may only contradict a proof.
+        return Result("无法判断", (*evidence, numeric_result))
     has_residue = any(n.func.id == "residue" for t in trees for n in ast.walk(t) if isinstance(n, ast.Call))
     if has_residue and numeric_result.verdict == "无法判断":
         return Result("无法判断", (*evidence, numeric_result))

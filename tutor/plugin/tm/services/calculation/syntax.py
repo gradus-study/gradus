@@ -18,6 +18,8 @@ FUNCTIONS = {
 CONSTANTS = {"pi", "E", "I", "oo", "EulerGamma"}
 BINDERS = {"limit", "integrate", "summ", "diff", "taylor", "residue"}
 DOMAINS = {"real", "positive", "complex", "intpos"}
+#: The optional fourth item of an interval, written as in mathematics; without it both ends are open.
+BRACKETS = ("()", "(]", "[)", "[]")
 #: Every code InvalidProblem carries; fixed words, so a log may name them.
 REASON_CODES = frozenset({
     "problem_type", "kind", "equation_fields", "relation_fields", "variables",
@@ -37,6 +39,48 @@ def identifier(name):
         isinstance(name, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,31}", name)
         and name not in FUNCTIONS and name not in CONSTANTS
     )
+
+
+def bounds(domain):
+    """``(low, high, low_closed, high_closed)`` of ``["interval", a, b, brackets?]``.
+
+    An infinite end is None and never closed. Raises InvalidProblem("domain").
+    """
+    if (not isinstance(domain, (list, tuple)) or len(domain) not in (3, 4) or domain[0] != "interval"
+            or (len(domain) == 4 and domain[3] not in BRACKETS)):
+        raise InvalidProblem("domain")
+    low = None if domain[1] == "-oo" else domain[1]
+    high = None if domain[2] == "oo" else domain[2]
+    if (any(x is not None and (type(x) not in (int, float) or abs(x) > 10**100 or not math.isfinite(x))
+            for x in (low, high))
+            or (low is not None and high is not None and not low < high)):
+        raise InvalidProblem("domain")
+    brackets = domain[3] if len(domain) == 4 else "()"
+    return low, high, brackets[0] == "[" and low is not None, brackets[1] == "]" and high is not None
+
+
+def closed_ends(domain):
+    """The finite ends that belong to the range."""
+    if isinstance(domain, str):
+        return []
+    low, high, low_closed, high_closed = bounds(domain)
+    return [low] * low_closed + [high] * high_closed
+
+
+def infinite_claim(problem, trees):
+    """``(tree, 1 or -1)`` for a claim that one side is oo or -oo, else None."""
+    def infinity(n):
+        sign = 1
+        while isinstance(n, ast.UnaryOp):
+            sign, n = -sign if isinstance(n.op, ast.USub) else sign, n.operand
+        return sign if isinstance(n, ast.Name) and n.id == "oo" else 0
+
+    if problem["kind"] != "eq":
+        return None
+    left, right = map(infinity, trees)
+    if bool(left) == bool(right):
+        return None
+    return (trees[1], left) if left else (trees[0], right)
 
 
 def parse(source):
@@ -137,12 +181,7 @@ def validate(problem):
             raise InvalidProblem("variable_name")
         if isinstance(domain, str) and domain in DOMAINS:
             continue
-        if (not isinstance(domain, (list, tuple)) or len(domain) != 3
-                or domain[0] != "interval"
-                or any(type(x) not in (int, float) or abs(x) > 10**100
-                       or not math.isfinite(x) for x in domain[1:])
-                or not domain[1] < domain[2]):
-            raise InvalidProblem("domain")
+        bounds(domain)
     if kind == "rel" and problem.get("op") not in (">", ">=", "<", "<="):
         raise InvalidProblem("relation")
     category = problem.get("category", problem.get("cat", ""))
@@ -170,7 +209,10 @@ def engine_order(problem, trees):
     )
     if (branch or "I" in names or "complex" in problem["vars"].values()
             or problem.get("category", problem.get("cat")) in ("complex", "branch", "ineq")
-            or problem["kind"] == "rel"):
+            or problem["kind"] == "rel"
+            # Only SymPy is asked about the ends of a closed range, and about infinite values.
+            or any(closed_ends(domain) for domain in problem["vars"].values())
+            or infinite_claim(problem, trees)):
         return ("sympy",)
     if "integrate" in calls:
         return ("maxima", "sympy")

@@ -212,7 +212,9 @@ def test_a_stopped_preview_leaves_no_copy(data, tmp_path):
             "import sys, time; from pathlib import Path; "
             "from scripts.preview_ocr_cleanup import _last_activity\n"
             "with _last_activity(Path(sys.argv[1])):\n"
-            "    print('ready', flush=True); time.sleep(60)",
+            # Short sleeps: a signal that lands just before a sleep waits until it is over.
+            "    print('ready', flush=True)\n"
+            "    for _ in range(600): time.sleep(0.1)",
             str(chat),
         ],
         env={**os.environ, "TMPDIR": str(scratch)},
