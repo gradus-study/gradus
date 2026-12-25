@@ -29,6 +29,7 @@ import {
 import { randomUuid } from "@/lib/random-uuid";
 import { newCommandId, PROTOCOL_VERSION } from "@/contracts/parse/turn-command";
 
+import { flushSync } from "react-dom";
 import React, {
   createContext,
   useCallback,
@@ -36,7 +37,6 @@ import React, {
   useEffect,
   useLayoutEffect,
   useMemo,
-  useReducer,
   useRef,
   useState,
 } from "react";
@@ -120,6 +120,7 @@ import {
   type HistoryReferencePayload,
   type MessageItem,
   type MessageRequestSnapshot,
+  type ProviderState,
   type QuestionNotebookReferencePayload,
   type QueuedMessage,
   type ResourceSelection,
@@ -137,6 +138,7 @@ import {
   normalizeSelectedBranches,
   readDraftNotice,
 } from "@/core/turn/saved-conversation";
+import { createStepStore } from "@/core/turn/step-store";
 import {
   draftFailedSubmissionKey,
   isRepeatable,
@@ -162,6 +164,56 @@ export { emptyResourceSelection, hydrateMessageAttachments };
 const reducer = createConversationReducer({
   responseLanguage: readStoredResponseLanguage,
 });
+
+interface Shown {
+  conversations: ProviderState;
+  /** A message for the composer to take back. */
+  returned: ReturnedMessage | null;
+}
+
+/** The conversations, changed in steps (see `StepStore`), and the ways to change them. */
+function createChatStore(followUp: () => void) {
+  const store = createStepStore<Shown>({ conversations: initialState, returned: null }, followUp);
+  return {
+    store,
+    step: store.step,
+    /** Always the newest state, also when it has not been drawn yet. */
+    stateRef: {
+      get current() {
+        return store.get().conversations;
+      },
+    },
+    dispatch(action: Parameters<typeof reducer>[1]) {
+      const shown = store.get();
+      const conversations = reducer(shown.conversations, action);
+      if (conversations !== shown.conversations) store.set({ ...shown, conversations });
+      // Even then, something may be waiting for a step to end.
+      else store.step(() => {});
+    },
+    setReturned(returned: ReturnedMessage | null) {
+      store.set({ ...store.get(), returned });
+    },
+  };
+}
+
+/** The selected conversation's turn has ended and a waiting message follows at once. */
+function endsBeforeNextTurn(before: ProviderState, after: ProviderState): boolean {
+  const key = before.selectedKey;
+  if (!key || after.selectedKey !== key || !before.sessions[key]?.isStreaming) return false;
+  const session = after.sessions[key];
+  return Boolean(session && !session.isStreaming && session.queuedMessages?.length);
+}
+
+/** The last message was never received by the server. */
+function isUnsent(session: SessionEntry): boolean {
+  const tail = session.messages.at(-1);
+  return (
+    !session.isStreaming &&
+    (session.status === "failed" || session.status === "rejected") &&
+    tail?.role === "user" &&
+    tail.failedSubmission === true
+  );
+}
 
 interface SeenMessages {
   messages: MessageItem[];
@@ -276,8 +328,7 @@ interface ChatContextValue {
   renameSessionTitle: (title: string) => Promise<void>;
   newSession: (configuration?: SessionConfiguration) => string;
   /** Apply route-owned preferences to an explicit loaded session (or the
-   * selected draft). Dispatching by key keeps this safe immediately after
-   * LOAD_SESSION, before React has committed a new context render. */
+   * selected draft). */
   configureSession: (
     configuration: SessionConfiguration,
     sessionKey?: string,
@@ -308,8 +359,25 @@ export function ChatStateAdapterProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [state, dispatch] = useReducer(reducer, initialState);
-  const stateRef = useRef(initialState);
+  const followUpRef = useRef(() => {});
+  const [{ store, step, stateRef, dispatch, setReturned }] = useState(() =>
+    createChatStore(() => followUpRef.current()),
+  );
+  const [{ conversations: state, returned }, setShown] = useState(store.get);
+  useLayoutEffect(() => {
+    let drawn = store.get().conversations;
+    const show = () => {
+      const next = store.get();
+      const ends = endsBeforeNextTurn(drawn, next.conversations);
+      drawn = next.conversations;
+      // Drawn together with the start of the next turn, the end would never be seen, and the page
+      // announces it and refreshes the course map by it.
+      if (ends) flushSync(() => setShown(next));
+      else setShown(next);
+    };
+    show();
+    return store.subscribe(show);
+  }, [store]);
   const runtimeGeneration = useRef(0);
   const runnersRef = useRef<
     Map<
@@ -329,8 +397,9 @@ export function ChatStateAdapterProvider({
   // assistant message if the server rejects the request (e.g. ``regenerate_busy``
   // or ``nothing_to_regenerate``). Keyed by session entry key.
   const pendingRegenerateRef = useRef<Map<string, MessageItem>>(new Map());
-  const [returned, setReturned] = useState<ReturnedMessage | null>(null);
-  const acceptReturnedMessage = useCallback(() => setReturned(null), []);
+  const acceptReturnedMessage = useCallback(() => setReturned(null), [setReturned]);
+  // Conversations whose next waiting message has left the queue but is not on its way yet.
+  const preparingQueuedRef = useRef<Set<string>>(new Set());
   const pendingResendRef = useRef<Map<string, MessageItem>>(new Map());
   const pendingSubmissionIdsRef = useRef<
     Map<string, { storageKey: string; sourceStorageKey?: string; submissionId: string; visibleSubmissionIds: string[] }>
@@ -359,7 +428,7 @@ export function ChatStateAdapterProvider({
   const principalResolvedRef = useRef(principalRef.current !== null);
 
   useEffect(() => {
-    const onPrincipalChanged = () => {
+    const onPrincipalChanged = () => step(() => {
       const principal = recoveryPrincipal();
       if (principal === principalRef.current) return;
       const firstResolution = !principalResolvedRef.current && principalRef.current === null;
@@ -381,21 +450,17 @@ export function ChatStateAdapterProvider({
         pendingResendRef.current.clear();
         resolvingResendRef.current.clear();
         resumedParkedTurnsRef.current.clear();
-        stateRef.current = initialState;
+        preparingQueuedRef.current.clear();
         dispatch({ type: "RESET_ACCOUNT" });
         writeStoredActiveSessionId(null);
       }
       dispatch({ type: "ENSURE_DRAFT_SESSION", key: `draft_${Date.now()}_${++draftCounterRef.current}`,
         failedRecords: readFailedSubmissions(draftFailedSubmissionKey()) });
-    };
+    });
     window.addEventListener(RECOVERY_PRINCIPAL_CHANGED, onPrincipalChanged);
     onPrincipalChanged();
     return () => window.removeEventListener(RECOVERY_PRINCIPAL_CHANGED, onPrincipalChanged);
-  }, []);
-
-  useLayoutEffect(() => {
-    stateRef.current = state;
-  }, [state]);
+  }, [dispatch, step]);
 
   useEffect(() => {
     if (!state.selectedKey) return;
@@ -415,7 +480,7 @@ export function ChatStateAdapterProvider({
         trace: snapshot.metadata ?? {},
       });
     }
-  }, [state.selectedKey]);
+  }, [dispatch, state.selectedKey]);
 
   useEffect(
     () => () => {
@@ -543,8 +608,6 @@ export function ChatStateAdapterProvider({
       assistantMessageId,
     });
     if (assistantMessageId != null) {
-      // Compact the trace from the reducer, which sees the just-arrived
-      // events that stateRef has not observed yet.
       dispatch({
         type: "SETTLE_MESSAGE_TRACE",
         key,
@@ -553,7 +616,7 @@ export function ChatStateAdapterProvider({
       });
     }
     return true;
-  }, []);
+  }, [dispatch, stateRef]);
 
   const handleRunnerEvent = useCallback(
     (runnerKey: string, event: StreamEvent) => {
@@ -847,11 +910,11 @@ export function ChatStateAdapterProvider({
         }
       }
     },
-    [moveRunner, settleSavedRows],
+    [dispatch, moveRunner, setReturned, settleSavedRows, stateRef],
   );
 
   const ensureRunner = useCallback(
-    (key: string) => {
+    (key: string, { resume = true }: { resume?: boolean } = {}) => {
       const existing = runnersRef.current.get(key);
       if (existing) {
         const session = stateRef.current.sessions[key];
@@ -872,10 +935,10 @@ export function ChatStateAdapterProvider({
           (event) => {
             if (generation !== runtimeGeneration.current) return;
             if (!stoppedClientsRef.current.has(record.client)) {
-              handleRunnerEvent(record.key, event);
+              step(() => handleRunnerEvent(record.key, event));
             } else if (event.type === "done") {
               // The page already shows the turn as stopped.
-              settleSavedRows(record.key, event);
+              step(() => settleSavedRows(record.key, event));
               stoppedClientsRef.current.delete(record.client);
               record.client.disconnect();
             }
@@ -917,26 +980,31 @@ export function ChatStateAdapterProvider({
       };
       runnersRef.current.set(key, record);
       const session = stateRef.current.sessions[key];
-      if (session?.activeTurnId) {
+      if (resume && session?.activeTurnId) {
         record.client.setResumeState(session.activeTurnId, session.lastSeq);
       }
       record.client.connect();
       return record;
     },
-    [handleRunnerEvent, settleSavedRows],
+    [dispatch, handleRunnerEvent, settleSavedRows, stateRef, step],
   );
 
   const sendThroughRunner = useCallback(
     function dispatchToRunner(
       key: string,
       msg: ChatMessage | ClientCommand,
-      options: { awaitAck?: boolean; attempt?: number } = {},
+      options: {
+        awaitAck?: boolean;
+        attempt?: number;
+        /** False when `msg` itself asks for the turn's events: a new connection must not ask too. */
+        resume?: boolean;
+      } = {},
     ): Promise<boolean> {
       const attempt = options.attempt ?? 0;
       if (attempt > 0 && !stateRef.current.sessions[key]?.isStreaming) {
         return Promise.resolve(false);
       }
-      const runner = ensureRunner(key);
+      const runner = ensureRunner(key, options);
       // The transport owns reconnection and queues durable replies. Local
       // connection retries must not end this already-running turn (#1648).
       if (options.awaitAck) {
@@ -984,7 +1052,7 @@ export function ChatStateAdapterProvider({
       runner.client.send(msg);
       return Promise.resolve(true);
     },
-    [ensureRunner],
+    [dispatch, ensureRunner, stateRef],
   );
 
   /** Select a session we already hold in memory, if we do.
@@ -998,7 +1066,7 @@ export function ChatStateAdapterProvider({
     if (!cached?.messages.length) return false;
     dispatch({ type: "SELECT_SESSION", key: sessionId });
     return true;
-  }, []);
+  }, [dispatch, stateRef]);
 
   const releaseMessageTrace = useCallback((sessionId: string, messageId: number) => {
     const key = `${sessionId}:${messageId}`;
@@ -1013,7 +1081,7 @@ export function ChatStateAdapterProvider({
       events: preview.events,
       trace: preview.metadata ?? {},
     });
-  }, []);
+  }, [dispatch]);
 
   const loadMessageTrace = useCallback(
     async (sessionId: string, messageId: number) => {
@@ -1103,7 +1171,7 @@ export function ChatStateAdapterProvider({
         }
       }
     },
-    [],
+    [dispatch, stateRef],
   );
 
   const loadSession = useCallback(
@@ -1241,97 +1309,99 @@ export function ChatStateAdapterProvider({
         };
         restoredMessages = [...restoredMessages, placeholder];
       }
-      dispatch({
-        ...(options?.revalidate
-          ? { type: "REVALIDATE_SESSION", transcriptOnly: options.transcriptOnly }
-          : { type: "LOAD_SESSION" }),
-        key,
-        sessionId: key,
-        title: session.title || "",
-        messages: restoredMessages,
-        activeTurnId: activeTurn?.turn_id || activeTurn?.id || null,
-        status: restoredStatus,
-        serverStatus: loadedStatus,
-        tools: Array.isArray(session.preferences?.tools)
-          ? session.preferences.tools
-          : [],
-        capability: restoreSessionCapability(
-          session.preferences?.capability,
-          loadedWorkspaceMode,
-        ),
-        workspaceMode: loadedWorkspaceMode,
-        knowledgeBases: Array.isArray(session.preferences?.knowledge_bases)
-          ? session.preferences.knowledge_bases
-          : [],
-        llmSelection: asLLMSelection(session.preferences?.llm_selection),
-        masteryPathId:
-          typeof session.preferences?.mastery_path_id === "string"
-            ? session.preferences.mastery_path_id
-            : null,
-        masterySessionMode:
-          typeof session.preferences?.mastery_session_mode === "string"
-            ? session.preferences.mastery_session_mode
-            : null,
-        createTarget:
-          typeof session.preferences?.create_target === "string"
-            ? session.preferences.create_target || null
-            : null,
-        workspaceId: session.preferences?.workspace_id || null,
-        personaSelection:
-          typeof session.preferences?.persona === "string"
-            ? session.preferences.persona
-            : "",
-        answerBy: parseAnswerBy(storedAnswerBy) ? storedAnswerBy : null,
-        resourceSelection: {
-          skills: asStringArray(session.preferences?.skills),
-          mcp: asStringArray(session.preferences?.mcp),
-        },
-        // Historical session language does not replace the account setting.
-        language: readStoredResponseLanguage(),
-        selectedBranches,
-      });
-      if (JSON.stringify(selectedBranches) !== JSON.stringify(savedBranches)) {
-        // Otherwise the next reload would go back to the version chosen before.
-        updateBranchSelection(key, persistedBranchSelections(selectedBranches)).catch((err) => {
-          console.warn("Failed to persist branch selection:", err);
+      step(() => {
+        dispatch({
+          ...(options?.revalidate
+            ? { type: "REVALIDATE_SESSION", transcriptOnly: options.transcriptOnly }
+            : { type: "LOAD_SESSION" }),
+          key,
+          sessionId: key,
+          title: session.title || "",
+          messages: restoredMessages,
+          activeTurnId: activeTurn?.turn_id || activeTurn?.id || null,
+          status: restoredStatus,
+          serverStatus: loadedStatus,
+          tools: Array.isArray(session.preferences?.tools)
+            ? session.preferences.tools
+            : [],
+          capability: restoreSessionCapability(
+            session.preferences?.capability,
+            loadedWorkspaceMode,
+          ),
+          workspaceMode: loadedWorkspaceMode,
+          knowledgeBases: Array.isArray(session.preferences?.knowledge_bases)
+            ? session.preferences.knowledge_bases
+            : [],
+          llmSelection: asLLMSelection(session.preferences?.llm_selection),
+          masteryPathId:
+            typeof session.preferences?.mastery_path_id === "string"
+              ? session.preferences.mastery_path_id
+              : null,
+          masterySessionMode:
+            typeof session.preferences?.mastery_session_mode === "string"
+              ? session.preferences.mastery_session_mode
+              : null,
+          createTarget:
+            typeof session.preferences?.create_target === "string"
+              ? session.preferences.create_target || null
+              : null,
+          workspaceId: session.preferences?.workspace_id || null,
+          personaSelection:
+            typeof session.preferences?.persona === "string"
+              ? session.preferences.persona
+              : "",
+          answerBy: parseAnswerBy(storedAnswerBy) ? storedAnswerBy : null,
+          resourceSelection: {
+            skills: asStringArray(session.preferences?.skills),
+            mcp: asStringArray(session.preferences?.mcp),
+          },
+          // Historical session language does not replace the account setting.
+          language: readStoredResponseLanguage(),
+          selectedBranches,
         });
-      }
-      const activeTurnId = activeTurn?.turn_id || activeTurn?.id || "";
-      if (activeTurnId && loadedStatus === "running") {
-        // Reached on a revalidate too, when the turn is live on the server but
-        // not in this tab (started in another tab, or our socket dropped) —
-        // that is exactly the case that still needs a subscribe. A turn we
-        // just judged stale is not one of them: subscribing would open a
-        // socket for a turn that will never speak again.
-        sendThroughRunner(key, {
-          type: "subscribe_turn",
-          turn_id: activeTurnId,
-          after_seq: 0,
-        });
-      } else if (activeTurnId && String(session.status || "") === "waiting_input") {
-        // A parked turn still owns the conversation's lease, and its ask_user
-        // card only lives in the live event stream: nothing about the pause is
-        // persisted as a message until the turn settles. Without a
-        // resubscribe, a reload loses the card while the turn keeps waiting —
-        // the user can neither answer nor send, and only a backend restart
-        // recovers the conversation. Send through the client's durable queue
-        // rather than ``sendThroughRunner``: its retry gate drops a command
-        // for a session that is not streaming, and a parked turn is exactly
-        // that. Once per turn per tab is enough; the reducer de-duplicates a
-        // replayed stream anyway.
-        const resumeKey = `${key}:${activeTurnId}`;
-        if (!resumedParkedTurnsRef.current.has(resumeKey)) {
-          resumedParkedTurnsRef.current.add(resumeKey);
-          ensureRunner(key).client.send({
+        if (JSON.stringify(selectedBranches) !== JSON.stringify(savedBranches)) {
+          // Otherwise the next reload would go back to the version chosen before.
+          updateBranchSelection(key, persistedBranchSelections(selectedBranches)).catch((err) => {
+            console.warn("Failed to persist branch selection:", err);
+          });
+        }
+        const activeTurnId = activeTurn?.turn_id || activeTurn?.id || "";
+        if (activeTurnId && loadedStatus === "running") {
+          // Reached on a revalidate too, when the turn is live on the server but
+          // not in this tab (started in another tab, or our socket dropped) —
+          // that is exactly the case that still needs a subscribe. A turn we
+          // just judged stale is not one of them: subscribing would open a
+          // socket for a turn that will never speak again.
+          sendThroughRunner(key, {
             type: "subscribe_turn",
             turn_id: activeTurnId,
             after_seq: 0,
-          });
+          }, { resume: false });
+        } else if (activeTurnId && String(session.status || "") === "waiting_input") {
+          // A parked turn still owns the conversation's lease, and its ask_user
+          // card only lives in the live event stream: nothing about the pause is
+          // persisted as a message until the turn settles. Without a
+          // resubscribe, a reload loses the card while the turn keeps waiting —
+          // the user can neither answer nor send, and only a backend restart
+          // recovers the conversation. Send through the client's durable queue
+          // rather than ``sendThroughRunner``: its retry gate drops a command
+          // for a session that is not streaming, and a parked turn is exactly
+          // that. Once per turn per tab is enough; the reducer de-duplicates a
+          // replayed stream anyway.
+          const resumeKey = `${key}:${activeTurnId}`;
+          if (!resumedParkedTurnsRef.current.has(resumeKey)) {
+            resumedParkedTurnsRef.current.add(resumeKey);
+            ensureRunner(key, { resume: false }).client.send({
+              type: "subscribe_turn",
+              turn_id: activeTurnId,
+              after_seq: 0,
+            });
+          }
         }
-      }
+      });
       return messages;
     },
-    [ensureRunner, hydrateMessages, sendThroughRunner],
+    [dispatch, ensureRunner, hydrateMessages, sendThroughRunner, stateRef, step],
   );
 
   useLayoutEffect(() => {
@@ -1341,9 +1411,9 @@ export function ChatStateAdapterProvider({
   // Read a conversation that lacks turns again once it is quiet. A queued
   // message can start before the read returns and void it; the entry is put
   // back then, and the end of that turn tries again.
-  useEffect(() => {
+  const readMissedTurns = useCallback(() => {
     for (const [key, userMessageId] of [...missedTurnsRef.current]) {
-      const session = state.sessions[key];
+      const session = stateRef.current.sessions[key];
       if (session && (session.isStreaming || session.status === "running")) continue;
       missedTurnsRef.current.delete(key);
       if (!session?.sessionId) continue;
@@ -1360,7 +1430,7 @@ export function ChatStateAdapterProvider({
         })
         .catch(retryLater);
     }
-  }, [loadSession, state.sessions]);
+  }, [loadSession, stateRef]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -1394,7 +1464,7 @@ export function ChatStateAdapterProvider({
       window.removeEventListener(RESPONSE_LANGUAGE_EVENT, onResponseLanguage);
       window.removeEventListener("storage", onStorage);
     };
-  }, []);
+  }, [dispatch]);
 
   // URL is now the source of truth for session loading.
   // Initialize a draft session, restoring first-message failures before a
@@ -1457,7 +1527,7 @@ export function ChatStateAdapterProvider({
     }, CHECK_INTERVAL_MS);
 
     return () => clearInterval(timer);
-  }, [sendThroughRunner]);
+  }, [dispatch, sendThroughRunner, stateRef]);
 
   /** The saved rows this page has shown, and the ids of its own rows it never
    *  got an id for, as after Stop or a lost connection. Those are looked up
@@ -1699,7 +1769,7 @@ export function ChatStateAdapterProvider({
           ? Math.max(0, ...seen)
           : edited ? newestSeenBelow(messages, seen, edited.parentMessageId) : editTarget;
       }
-      const showSubmission = (snapshot = requestSnapshot) => {
+      const showSubmission = (snapshot = requestSnapshot) => step(() => {
         if (options?.displayUserMessage !== false) {
         dispatch({
           type: "ADD_USER_MSG",
@@ -1716,7 +1786,7 @@ export function ChatStateAdapterProvider({
           type: "STREAM_START", key, startedAt: Date.now() / 1000,
           capability: effectiveCapability,
         });
-      };
+      });
       const {
         _persist_user_message: legacyPersistUserMessage,
         followup_question_context: followupQuestionContext,
@@ -1871,12 +1941,14 @@ export function ChatStateAdapterProvider({
           // The server receipt, not transcript absence, authorizes retirement
           // of the superseded local copy. The new durable record already exists.
           clearFailedSubmission(submissionStorageKey, replacesSubmissionId);
-          if (options?.replacedMessageId != null) {
-            const replaced = session.messages.find((message) => message.id === options.replacedMessageId);
-            if (replaced?.failedSubmissionId) dispatch({ type: "DISCARD_FAILED_SUBMISSION", key,
-              messageId: options.replacedMessageId, submissionId: replaced.failedSubmissionId });
-          }
-          showSubmission();
+          step(() => {
+            if (options?.replacedMessageId != null) {
+              const replaced = session.messages.find((message) => message.id === options.replacedMessageId);
+              if (replaced?.failedSubmissionId) dispatch({ type: "DISCARD_FAILED_SUBMISSION", key,
+                messageId: options.replacedMessageId, submissionId: replaced.failedSubmissionId });
+            }
+            showSubmission();
+          });
           // HTTP acknowledged native admission. Subscribe/replay the same
           // turn; never send another start command for this edit.
           ensureRunner(key).client.send({ type: "subscribe_turn", turn_id: receipt.turn.id, after_seq: 0 });
@@ -1906,8 +1978,10 @@ export function ChatStateAdapterProvider({
           if (error instanceof AttachmentsRefusedError && key !== stateRef.current.selectedKey) {
             // The conversation is not open: it stays an unsent message there.
             if (!keepUnsent()) return false;
-            showSubmission(unsentSnapshot);
-            dispatch({ type: "STREAM_END", key, status: "failed", submissionFailed: true });
+            step(() => {
+              showSubmission(unsentSnapshot);
+              dispatch({ type: "STREAM_END", key, status: "failed", submissionFailed: true });
+            });
             notify(refusedFilesMessage(
               returnedMessage(key, content, { ...command }, effectiveAttachments ?? [], error.refused).missing,
               i18n.t,
@@ -1918,14 +1992,16 @@ export function ChatStateAdapterProvider({
             // The server has retired the original here as well.
             clearFailedSubmission(submissionStorageKey, submissionId);
             clearFailedSubmission(submissionStorageKey, replacesSubmissionId);
-            const row = session.messages.find((message) => message.id === options?.replacedMessageId);
-            if (row?.id !== undefined && row.failedSubmissionId) {
-              dispatch({ type: "DISCARD_FAILED_SUBMISSION", key,
-                messageId: row.id, submissionId: row.failedSubmissionId });
-            }
-            setReturned(returnedMessage(
-              key, content, { ...command }, effectiveAttachments ?? [], error.refused,
-            ));
+            step(() => {
+              const row = session.messages.find((message) => message.id === options?.replacedMessageId);
+              if (row?.id !== undefined && row.failedSubmissionId) {
+                dispatch({ type: "DISCARD_FAILED_SUBMISSION", key,
+                  messageId: row.id, submissionId: row.failedSubmissionId });
+              }
+              setReturned(returnedMessage(
+                key, content, { ...command }, effectiveAttachments ?? [], error.refused,
+              ));
+            });
             return true;
           }
           if (!(error instanceof ConversationChangedError) || !session.sessionId) return false;
@@ -1938,7 +2014,7 @@ export function ChatStateAdapterProvider({
       }
       return sendThroughRunner(key, command);
     },
-    [makeDraftKey, sendThroughRunner, ensureRunner, loadSession, readSeenMessages],
+    [stateRef, sendThroughRunner, makeDraftKey, dispatch, readSeenMessages, step, ensureRunner, loadSession, setReturned],
   );
 
   const cancelStreamingTurn = useCallback(async () => {
@@ -1992,7 +2068,7 @@ export function ChatStateAdapterProvider({
         submissionFailed: Boolean(pendingSubmission && !turnId),
       });
     }
-  }, []);
+  }, [dispatch, stateRef]);
 
   const submitUserReply = useCallback(
     async (
@@ -2041,14 +2117,10 @@ export function ChatStateAdapterProvider({
       message.command_id = commandId;
       return sendThroughRunner(key, message, { awaitAck: true });
     },
-    [ensureRunner, sendThroughRunner],
+    [ensureRunner, sendThroughRunner, stateRef],
   );
 
-  const regenerateLastMessage = useCallback(async (
-    replaySnapshot = false,
-    /** The question's saved id, when the caller learned it after the last render. */
-    savedQuestionId?: number,
-  ) => {
+  const regenerateLastMessage = useCallback(async (replaySnapshot = false) => {
     const currentState = stateRef.current;
     const key = currentState.selectedKey;
     if (!key) return;
@@ -2066,8 +2138,9 @@ export function ChatStateAdapterProvider({
     const { messages, seen, savedIds } = view instanceof Promise ? await view : view;
     const live = stateRef.current;
     if (live.selectedKey !== key || live.sessions[key]?.isStreaming) return;
-    const questionId = savedQuestionId ??
-      (lastUser.id > 0 ? lastUser.id : savedIds.get(lastUser.id));
+    // An id taken over from the server can be a string.
+    const ownId = Number(lastUser.id);
+    const questionId = ownId > 0 ? ownId : savedIds.get(ownId);
     if (questionId === undefined) {
       // The server never saved the question, so there is nothing to run again.
       await loadSession(session.sessionId, { revalidate: true, transcriptOnly: true })
@@ -2077,16 +2150,18 @@ export function ChatStateAdapterProvider({
     const newestSeen = Math.max(questionId, newestSeenBelow(messages, seen, questionId));
     // Keep the answer so we can put it back when the server rejects the
     // request, with its events and attachments so the bubble round-trips.
-    if (answer) {
-      pendingRegenerateRef.current.set(key, { ...answer });
-      dispatch({ type: "POP_LAST_ASSISTANT", key, messageId: answer.id });
-    } else {
-      pendingRegenerateRef.current.delete(key);
-    }
-    dispatch({
-      type: "STREAM_START", key, startedAt: Date.now() / 1000,
-      capability: lastUser.requestSnapshot?.capability ?? lastUser.capability ?? null,
-      questionId: savedQuestionId ?? lastUser.id,
+    step(() => {
+      if (answer) {
+        pendingRegenerateRef.current.set(key, { ...answer });
+        dispatch({ type: "POP_LAST_ASSISTANT", key, messageId: answer.id });
+      } else {
+        pendingRegenerateRef.current.delete(key);
+      }
+      dispatch({
+        type: "STREAM_START", key, startedAt: Date.now() / 1000,
+        capability: lastUser.requestSnapshot?.capability ?? lastUser.capability ?? null,
+        questionId: ownId,
+      });
     });
     void sendThroughRunner(key, {
       type: "regenerate",
@@ -2103,7 +2178,7 @@ export function ChatStateAdapterProvider({
           }
         : { language: readStoredResponseLanguage() },
     });
-  }, [loadSession, readSeenMessages, sendThroughRunner]);
+  }, [dispatch, loadSession, readSeenMessages, sendThroughRunner, stateRef, step]);
 
   const resendLastMessage = useCallback(async () => {
     const currentState = stateRef.current;
@@ -2149,24 +2224,26 @@ export function ChatStateAdapterProvider({
       }
       // Remove the trailing failed assistant bubble so the new turn's
       // STREAM_START placeholder replaces it rather than stacking below.
-      dispatch({ type: "POP_LAST_ASSISTANT", key });
       const snapshot = liveLastUser.requestSnapshot;
-      void sendMessage(
-        snapshot.content,
-        undefined,
-        undefined,
-        undefined,
-        {
-          displayUserMessage: false,
-          requestSnapshotOverride: snapshot,
-          retrySubmissionId: liveLastUser.failedSubmissionId,
-          parentMessageId:
-            typeof liveLastUser.parentMessageId === "number" &&
-            liveLastUser.parentMessageId <= 0
-              ? undefined
-              : liveLastUser.parentMessageId,
-        },
-      ).then((sent) => {
+      void step(() => {
+        dispatch({ type: "POP_LAST_ASSISTANT", key });
+        return sendMessage(
+          snapshot.content,
+          undefined,
+          undefined,
+          undefined,
+          {
+            displayUserMessage: false,
+            requestSnapshotOverride: snapshot,
+            retrySubmissionId: liveLastUser.failedSubmissionId,
+            parentMessageId:
+              typeof liveLastUser.parentMessageId === "number" &&
+              liveLastUser.parentMessageId <= 0
+                ? undefined
+                : liveLastUser.parentMessageId,
+          },
+        );
+      }).then((sent) => {
         if (sent) return;
         const stash = pendingResendRef.current.get(key);
         pendingResendRef.current.delete(key);
@@ -2237,15 +2314,12 @@ export function ChatStateAdapterProvider({
       });
     }
     if (decision.kind === "regenerate" || decision.kind === "reconcile_regenerate") {
-      await regenerateLastMessage(
-        true,
-        decision.kind === "reconcile_regenerate" ? Number(decision.userId) : undefined,
-      );
+      await regenerateLastMessage(true);
       return;
     }
     // The first attempt failed before the user row reached storage.
     retryUnsavedTail();
-  }, [regenerateLastMessage, sendMessage]);
+  }, [dispatch, regenerateLastMessage, sendMessage, stateRef, step]);
 
   const derivedState = useMemo<ChatState>(() => {
     const current = ensureSelectedSession(state, readStoredResponseLanguage);
@@ -2280,15 +2354,7 @@ export function ChatStateAdapterProvider({
         current.status,
         current.isStreaming,
       ),
-      submissionFailed: (() => {
-        if (current.isStreaming) return false;
-        const tail = current.messages[current.messages.length - 1];
-        return (
-          (current.status === "failed" || current.status === "rejected") &&
-          tail?.role === "user" &&
-          tail.failedSubmission === true
-        );
-      })(),
+      submissionFailed: isUnsent(current),
       submissionNeedsReview: (() => {
         const tail = current.messages[current.messages.length - 1];
         return tail?.role === "user" && tail.failedSubmissionNeedsReview === true;
@@ -2316,50 +2382,50 @@ export function ChatStateAdapterProvider({
 
   const setTools = useCallback((tools: string[]) => {
     dispatch({ type: "SET_TOOLS", tools });
-  }, []);
+  }, [dispatch]);
 
   const setCapability = useCallback((cap: string | null) => {
     dispatch({ type: "SET_CAPABILITY", cap });
-  }, []);
+  }, [dispatch]);
 
   const setKBs = useCallback((kbs: string[]) => {
     dispatch({ type: "SET_KB", kbs });
-  }, []);
+  }, [dispatch]);
 
   const setLLMSelection = useCallback((selection: LLMSelection | null) => {
     dispatch({ type: "SET_LLM_SELECTION", selection });
-  }, []);
+  }, [dispatch]);
 
   const setMasteryPathId = useCallback((masteryPathId: string | null) => {
     const normalized = masteryPathId?.trim() || null;
     dispatch({ type: "SET_MASTERY_PATH_ID", masteryPathId: normalized });
-  }, []);
+  }, [dispatch]);
 
   const setMasterySessionMode = useCallback((mode: string | null) => {
     dispatch({
       type: "SET_MASTERY_SESSION_MODE",
       mode: mode?.trim() || null,
     });
-  }, []);
+  }, [dispatch]);
 
   const setPersonaSelection = useCallback((persona: string) => {
     dispatch({ type: "SET_PERSONA_SELECTION", persona });
-  }, []);
+  }, [dispatch]);
 
   const setAnswerBy = useCallback((answerBy: string | null) => {
     dispatch({ type: "SET_ANSWER_BY", answerBy });
-  }, []);
+  }, [dispatch]);
 
   const setResourceSelection = useCallback((selection: ResourceSelection) => {
     dispatch({ type: "SET_RESOURCE_SELECTION", selection });
-  }, []);
+  }, [dispatch]);
   const setCreateTarget = useCallback((createTarget: string | null) => {
     dispatch({ type: "SET_CREATE_TARGET", createTarget });
-  }, []);
+  }, [dispatch]);
 
   const setLanguage = useCallback((lang: string) => {
     dispatch({ type: "SET_LANGUAGE", lang });
-  }, []);
+  }, [dispatch]);
 
   const renameSessionTitle = useCallback(async (title: string) => {
     const trimmed = title.trim();
@@ -2376,22 +2442,24 @@ export function ChatStateAdapterProvider({
       key,
       title: updated.title || trimmed,
     });
-  }, []);
+  }, [dispatch, stateRef]);
 
   const newSession = useCallback(
     (configuration?: SessionConfiguration) => {
       const key = makeDraftKey();
-      dispatch({ type: "NEW_SESSION", key, configuration });
-      // The provider stays mounted while /chat pages come and go. Restore
-      // unsent first turns every time a page creates a fresh draft, too.
-      dispatch({
-        type: "ENSURE_DRAFT_SESSION",
-        key,
-        failedRecords: readFailedSubmissions(draftFailedSubmissionKey()),
+      step(() => {
+        dispatch({ type: "NEW_SESSION", key, configuration });
+        // The provider stays mounted while /chat pages come and go. Restore
+        // unsent first turns every time a page creates a fresh draft, too.
+        dispatch({
+          type: "ENSURE_DRAFT_SESSION",
+          key,
+          failedRecords: readFailedSubmissions(draftFailedSubmissionKey()),
+        });
       });
       return key;
     },
-    [makeDraftKey],
+    [dispatch, makeDraftKey, step],
   );
 
   const configureSession = useCallback(
@@ -2402,7 +2470,7 @@ export function ChatStateAdapterProvider({
         configuration,
       });
     },
-    [],
+    [dispatch],
   );
 
   const discardFailedSubmission = useCallback((messageId: number): boolean => {
@@ -2425,7 +2493,7 @@ export function ChatStateAdapterProvider({
     if (!clearFailedSubmission(storageKey, message.failedSubmissionId) && !message.failedSubmissionNotSaved) return false;
     dispatch({ type: "DISCARD_FAILED_SUBMISSION", key, messageId, submissionId: message.failedSubmissionId });
     return true;
-  }, []);
+  }, [dispatch, stateRef]);
 
   const editMessage = useCallback(
     async (messageId: number, newContent: string): Promise<boolean> => {
@@ -2515,7 +2583,7 @@ export function ChatStateAdapterProvider({
         undefined,
       );
     },
-    [readSeenMessages, sendMessage],
+    [readSeenMessages, sendMessage, stateRef],
   );
 
   const retryFailedSubmission = useCallback(async (messageId: number): Promise<boolean> => {
@@ -2555,12 +2623,16 @@ export function ChatStateAdapterProvider({
     }
     // Move this exact local row to the active tail while retaining its causal
     // ID; retrying an older draft must never resend the newest row instead.
-    dispatch({ type: "DISCARD_FAILED_SUBMISSION", key, messageId, submissionId: message.failedSubmissionId });
-    return sendMessage(message.content, undefined, undefined, undefined, {
-      requestSnapshotOverride: message.requestSnapshot, retrySubmissionId: message.failedSubmissionId,
-      parentMessageId: message.parentMessageId != null && message.parentMessageId > 0 ? message.parentMessageId : null,
+    // One step: with the row gone and nothing sent yet, a waiting message would go first.
+    const { requestSnapshot, failedSubmissionId: submissionId } = message;
+    return step(() => {
+      dispatch({ type: "DISCARD_FAILED_SUBMISSION", key, messageId, submissionId });
+      return sendMessage(message.content, undefined, undefined, undefined, {
+        requestSnapshotOverride: requestSnapshot, retrySubmissionId: submissionId,
+        parentMessageId: message.parentMessageId != null && message.parentMessageId > 0 ? message.parentMessageId : null,
+      });
     });
-  }, [sendMessage, editMessage]);
+  }, [stateRef, editMessage, step, sendMessage, dispatch]);
 
   const switchBranch = useCallback(
     (parentMessageId: number | null, childId: number) => {
@@ -2590,7 +2662,7 @@ export function ChatStateAdapterProvider({
         console.warn("Failed to persist branch selection:", err);
       });
     },
-    [],
+    [dispatch, stateRef],
   );
 
   const deleteTurn = useCallback(
@@ -2606,9 +2678,8 @@ export function ChatStateAdapterProvider({
       const session = currentState.sessions[key];
       if (!session || !session.sessionId) return empty();
       if (session.isStreaming) return empty();
-      // Same optimistic-id race as editMessage (#739): after loadSession
-      // dispatches, stateRef can still hold the negative sentinel until
-      // React commits. Resolve from the returned snapshot instead.
+      // The row may still have its temporary id (#739): look the message up
+      // in what the server returns.
       let target: MessageItem | undefined;
       try {
         target = await resolvePersistedMessage(
@@ -2645,7 +2716,7 @@ export function ChatStateAdapterProvider({
         return empty();
       }
     },
-    [loadSession],
+    [dispatch, loadSession, stateRef],
   );
 
   // ── Messages sent while a turn runs ───────────────────────────
@@ -2659,7 +2730,7 @@ export function ChatStateAdapterProvider({
         message: { id: newCommandId(), content, send, steerable, offeredTo: null },
       });
     },
-    [],
+    [dispatch, stateRef],
   );
 
   const withdrawQueuedMessage = useCallback(
@@ -2681,53 +2752,72 @@ export function ChatStateAdapterProvider({
         });
       }
     },
-    [sendThroughRunner],
+    [dispatch, sendThroughRunner, stateRef],
   );
 
   // Offer what can steer to the turn running now; it reads them between steps.
-  const selectedSession = state.selectedKey ? state.sessions[state.selectedKey] : undefined;
-  useEffect(() => {
-    const key = state.selectedKey;
-    const turnId = selectedSession?.activeTurnId;
-    if (!key || !selectedSession?.isStreaming || !turnId) return;
-    const offers = (selectedSession.queuedMessages ?? []).filter(
-      (queued) => queued.steerable && queued.offeredTo !== turnId,
-    );
-    if (!offers.length) return;
-    dispatch({ type: "OFFER_QUEUED", key, ids: offers.map((queued) => queued.id), turnId });
-    for (const queued of offers) {
-      void sendThroughRunner(
-        key,
-        {
-          type: "user_input",
-          turn_id: turnId,
-          content: queued.content,
-          command_id: queued.id,
-          protocol_version: PROTOCOL_VERSION,
-        },
-        { awaitAck: true },
+  const offerQueued = useCallback(
+    (key: string, session: SessionEntry) => {
+      const turnId = session.activeTurnId;
+      if (!session.isStreaming || !turnId) return;
+      const offers = (session.queuedMessages ?? []).filter(
+        (queued) => queued.steerable && queued.offeredTo !== turnId,
       );
-    }
-  }, [selectedSession, sendThroughRunner, state.selectedKey]);
+      if (!offers.length) return;
+      dispatch({ type: "OFFER_QUEUED", key, ids: offers.map((queued) => queued.id), turnId });
+      for (const queued of offers) {
+        void sendThroughRunner(
+          key,
+          {
+            type: "user_input",
+            turn_id: turnId,
+            content: queued.content,
+            command_id: queued.id,
+            protocol_version: PROTOCOL_VERSION,
+          },
+          { awaitAck: true },
+        );
+      }
+    },
+    [dispatch, sendThroughRunner],
+  );
 
   // Once the turn has ended, what it never read goes as the next turn — one
   // at a time, so later messages can steer that one in turn.
-  useEffect(() => {
-    const key = state.selectedKey;
-    const next = selectedSession?.queuedMessages?.[0];
-    if (
-      !key ||
-      !next ||
-      selectedSession.isStreaming ||
-      selectedSession.status === "running" ||
-      // A send the server never received is retried by hand, not queued past.
-      derivedState.submissionFailed
-    ) {
-      return;
-    }
-    dispatch({ type: "DROP_QUEUED", key, ids: [next.id] });
-    sendMessage(...next.send);
-  }, [derivedState.submissionFailed, selectedSession, sendMessage, state.selectedKey]);
+  const sendNextQueued = useCallback(
+    (key: string, session: SessionEntry) => {
+      const next = session.queuedMessages?.[0];
+      if (
+        !next ||
+        session.isStreaming ||
+        session.status === "running" ||
+        // A send the server never received is retried by hand, not queued past.
+        isUnsent(session) ||
+        // The one before may still wait for its files.
+        preparingQueuedRef.current.has(key)
+      ) {
+        return;
+      }
+      const preparing = preparingQueuedRef.current;
+      preparing.add(key);
+      dispatch({ type: "DROP_QUEUED", key, ids: [next.id] });
+      void sendMessage(...next.send).finally(() => step(() => preparing.delete(key)));
+    },
+    [dispatch, sendMessage, step],
+  );
+
+  useLayoutEffect(() => {
+    followUpRef.current = () => {
+      readMissedTurns();
+      const { selectedKey: key, sessions } = stateRef.current;
+      const session = key ? sessions[key] : undefined;
+      if (!key || !session) return;
+      offerQueued(key, session);
+      sendNextQueued(key, session);
+    };
+    // A page that is gone sends nothing more.
+    return () => void (followUpRef.current = () => {});
+  }, [offerQueued, readMissedTurns, sendNextQueued, stateRef]);
 
   // Memoize the context value so consumers don't re-render on every render of
   // this provider. Without this wrap, every stream-event-driven reducer

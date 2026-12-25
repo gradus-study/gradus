@@ -3,7 +3,7 @@
 // the page shows in between. The real chat state and turn client run over a stand-in network,
 // because a replaced client hides the commands a connection sends by itself.
 import { act, render } from "@testing-library/react";
-import { useLayoutEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
@@ -30,11 +30,12 @@ class Socket extends EventTarget {
     super();
     Socket.all.push(this);
     if (!Socket.reachable) return;
-    queueMicrotask(() => {
-      if (this.readyState !== 0) return;
-      this.readyState = 1;
-      this.dispatchEvent(new Event("open"));
-    });
+    queueMicrotask(() => this.open());
+  }
+  open() {
+    if (this.readyState !== 0) return;
+    this.readyState = 1;
+    this.dispatchEvent(new Event("open"));
   }
   send(raw: string) {
     this.commands.push(JSON.parse(raw));
@@ -80,10 +81,14 @@ function answerRequest(url: string): Response {
 }
 
 let chat: Chat;
+/** Whether the page saw an answer in progress, each time that changed. */
+let answering: boolean[] = [];
 let shown: { failed: boolean; questions: number; returned: string | null }[] = [];
 
 function Page() {
   const current = useChatStateAdapter();
+  const { isStreaming } = current.state;
+  useEffect(() => void answering.push(isStreaming), [isStreaming]);
   useLayoutEffect(() => {
     chat = current;
     shown.push({
@@ -94,6 +99,22 @@ function Page() {
   });
   return null;
 }
+
+/** A photo as older pages kept it, which has to be uploaded before the message can go. */
+const inlinePhoto = () => ({
+  type: "image", filename: "a.png", mime_type: "image/png", base64: btoa("x"),
+});
+const uploaded = (index: number) =>
+  step(() => {
+    const upload = Upload.all[index];
+    upload.status = 201;
+    upload.response = {
+      upload_id: `up-${index + 1}`, filename: "a.png", mime_type: "image/png", size_bytes: 1,
+      expires_at: 1,
+    };
+    upload.onload?.();
+    upload.onloadend?.();
+  });
 
 const step = (work: () => unknown) => act(async () => void (await work()));
 const pass = (ms: number) => step(() => vi.advanceTimersByTimeAsync(ms));
@@ -109,6 +130,12 @@ async function giveUp() {
 async function send(...message: Parameters<Chat["sendMessage"]>) {
   await step(() => void chat.sendMessage(...message));
   await pass(SUBMIT_CONNECT_RETRY_INTERVAL_MS);
+}
+
+/** The server can be reached again, also by a connection that was still trying. */
+async function comeBack() {
+  Socket.reachable = true;
+  await step(() => Socket.all.at(-1)!.open());
 }
 
 const started = () =>
@@ -169,6 +196,7 @@ beforeEach(() => {
   Socket.reachable = true;
   Upload.all = [];
   shown = [];
+  answering = [];
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("XMLHttpRequest", Upload);
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => answerRequest(String(input)));
@@ -217,6 +245,55 @@ it("sends waiting messages one turn at a time", async () => {
   expect(contents()).toEqual(["One", "Two", "Three"]);
 });
 
+it("sends waiting messages one turn at a time when their files still have to be uploaded", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => chat.queueMessage("Two", ["Two", [inlinePhoto()]], false));
+  await step(() => chat.queueMessage("Three", ["Three", [inlinePhoto()]], false));
+  await step(() => first.receive(done("t1", 1, null)));
+  expect(Upload.all).toHaveLength(1);
+  await uploaded(0);
+  await pass(1_000);
+  expect(started().map(({ command }) => command.content)).toEqual(["One", "Two"]);
+
+  const second = await admit("t2", "Answer two");
+  await step(() => second.receive(done("t2", 3, 2)));
+  await uploaded(1);
+  await pass(1_000);
+  expect(lastStarted().command).toMatchObject({ content: "Three", parent_message_id: 4 });
+});
+
+it("lets the page see a turn end when a waiting message follows at once", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => chat.queueMessage("Two", ["Two"], false));
+  answering = [];
+  await step(() => first.receive(done("t1", 1, null)));
+
+  expect(answering).toEqual([false, true]);
+});
+
+it("sends an unsent message again before the one waiting behind it", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => chat.queueMessage("Two", ["Two"], false));
+  await step(() => chat.queueMessage("Three", ["Three"], false));
+  Socket.reachable = false;
+  await step(() => first.receive(done("t1", 1, null)));
+  await giveUp();
+  const unsent = chat.state.messages.at(-1)!;
+  expect(unsent).toMatchObject({ content: "Two", failedSubmission: true });
+  await comeBack();
+  await step(() => void chat.retryFailedSubmission(unsent.id!));
+  await pass(10_000);
+
+  expect(started().map(({ command }) => command.content)).toEqual(["One", "Two"]);
+  expect(chat.state.queuedMessages.map((message) => message.content)).toEqual(["Three"]);
+});
+
 it.each(["running", "waiting_input"])(
   "asks once for the events of a turn that is %s when its conversation is opened",
   async (status) => {
@@ -263,9 +340,7 @@ it("keeps a reworded message on screen until the composer has it back", async ()
   expect(shown.filter(({ questions, returned }) => !questions && !returned)).toEqual([]);
 });
 
-// Expected to fail: the send still reads the conversation that was open before, and the message
-// goes there. State that changes at once puts it into the new one; then remove ``fails``.
-it.fails("sends into the conversation that was opened just before", async () => {
+it("sends into the conversation that was opened just before", async () => {
   await open({
     status: "completed",
     updated_at: 1,
@@ -280,10 +355,7 @@ it.fails("sends into the conversation that was opened just before", async () => 
   expect(lastStarted().command).toMatchObject({ content: "Fresh", session_id: null });
 });
 
-// Expected to fail: when the page gives up, the retry still reads the state from before, takes the
-// message for sent and puts the old answer back, which hides that it was not. State that changes at
-// once keeps the notice; then remove ``fails``.
-it.fails("still says a message was not sent when trying a failed answer again fails", async () => {
+it("still says a message was not sent when trying a failed answer again fails", async () => {
   await open();
   await send("One");
   const socket = await admit("t1", "Half an ans");
@@ -300,6 +372,59 @@ it.fails("still says a message was not sent when trying a failed answer again fa
   expect(chat.state.messages.map((message) => message.content)).toEqual(["One"]);
 });
 
+it("sends an unsent message again exactly as it was, with its file and its place", async () => {
+  await open({
+    status: "completed",
+    updated_at: 1,
+    messages: [saved(1, "user", "One", null), saved(2, "assistant", "Answer one", 1)],
+  });
+  await step(() => void chat.sendMessage("Two", [inlinePhoto()]));
+  Socket.reachable = false;
+  await uploaded(0);
+  await giveUp();
+  const unsent = chat.state.messages.at(-1)!;
+  const request = unsent.requestSnapshot?.submissionRequest;
+  expect(request).toMatchObject({
+    parent_message_id: 2,
+    attachments: [{ type: "upload", upload_id: "up-1" }],
+  });
+  await comeBack();
+  await step(() => void chat.retryFailedSubmission(unsent.id!));
+  await pass(10_000);
+
+  expect(started().map(({ command }) => command)).toEqual([expect.objectContaining(request!)]);
+  expect(chat.state.messages.map((message) => message.content)).toEqual(["One", "Answer one", "Two", ""]);
+});
+
+it.each([7, "7"])("runs a failed question again under the id %j it turns out to be saved under", async (id) => {
+  await open();
+  await send("One");
+  const socket = await admit("t1", "Half an ans");
+  await step(() => {
+    socket.receive(event("t1", "error", { turn_terminal: true, status: "failed" }, "Lost"));
+    socket.receive(event("t1", "done", { status: "failed" }));
+  });
+  expect(chat.state.messages[0].id).toBeLessThan(0);
+  server.session = {
+    id: "s1", session_id: "s1", status: "failed", preferences: {},
+    messages: [{
+      ...saved(7, "user", "One", null),
+      id,
+      metadata: { client_submission_id: lastStarted().command.client_submission_id },
+    }],
+  };
+  await step(() => void chat.resendLastMessage());
+  await pass(1_000);
+
+  const again = Socket.all.flatMap((each) => each.commands)
+    .filter(({ type }) => type === "regenerate");
+  expect(again).toEqual([
+    expect.objectContaining({ session_id: "s1", message_id: 7, newest_seen_message_id: 7 }),
+  ]);
+  expect(chat.state.messages.map(({ content }) => content)).toEqual(["One", ""]);
+  expect(chat.state.messages[1].parentMessageId).toBe(7);
+});
+
 it("sends the settings chosen for a message, though they are cleared while its file uploads", async () => {
   await open();
   await step(() => {
@@ -308,23 +433,13 @@ it("sends the settings chosen for a message, though they are cleared while its f
     chat.setResourceSelection({ skills: ["proofs"], mcp: [] });
   });
   await step(() => {
-    chat.sendMessage("One", [
-      { type: "image", filename: "a.png", mime_type: "image/png", base64: btoa("x") },
-    ]);
+    chat.sendMessage("One", [inlinePhoto()]);
     chat.setKBs([]);
     chat.setPersonaSelection("");
     chat.setResourceSelection({ skills: [], mcp: [] });
   });
   expect(started()).toEqual([]);
-  await step(() => {
-    const [upload] = Upload.all;
-    upload.status = 201;
-    upload.response = {
-      upload_id: "up-1", filename: "a.png", mime_type: "image/png", size_bytes: 1, expires_at: 1,
-    };
-    upload.onload?.();
-    upload.onloadend?.();
-  });
+  await uploaded(0);
   await pass(1_000);
 
   expect(lastStarted().command).toMatchObject({
