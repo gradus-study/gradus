@@ -30,6 +30,8 @@ import { hasTurn, messagesInView, runsInOtherVersion } from "./versions";
 import { MASTERY_WORKSPACE_MODE } from "./workspace-mode";
 
 const RESEARCH = "deep_research";
+/** While an answer is written, how long its readers wait at least to hear of the next words. */
+const ANSWER_STEP_MS = 50;
 
 /** A message is named by its key: one that is not saved has no id.
  *
@@ -38,6 +40,7 @@ const RESEARCH = "deep_research";
 export interface Conversation {
   /** Never changes, also not when the server gives a new conversation its id. */
   readonly key: string;
+  /** While an answer is written, those who follow it hear of it some twenty times a second. */
   messages: Readable<readonly Message[]>;
   status: Readable<Status>;
   settings: Readable<Settings>;
@@ -171,10 +174,35 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       settings: settingsOf(session),
     };
   }
-  const drawn = draw();
-  const messages = createStore(drawn.messages);
-  const status = createStore(drawn.status);
-  const settings = createStore(drawn.settings);
+  let drawn = draw();
+  let isOutdated = false;
+  let toldAt = 0;
+  let telling: ReturnType<typeof setTimeout> | undefined;
+  function latest() {
+    if (isOutdated && isCurrent()) {
+      isOutdated = false;
+      const { messages: rows, status: now, settings: chosen } = draw();
+      drawn = {
+        messages: rows, status: keepSame(drawn.status, now),
+        settings: keepSame(drawn.settings, chosen),
+      };
+    }
+    return drawn;
+  }
+  /** Asking for it always gives the latest; hearing of it can come a little later. */
+  const readable = <T>(read: () => T) => {
+    const told = createStore(read());
+    return { get: read, subscribe: told.subscribe, tell: () => told.set(read()) };
+  };
+  const messages = readable(() => latest().messages);
+  const status = readable(() => latest().status);
+  const settings = readable(() => latest().settings);
+  function tell() {
+    clearTimeout(telling);
+    telling = undefined;
+    for (const each of [messages, status, settings]) each.tell();
+    toldAt = Date.now();
+  }
   const look = () => {
     if (!isCurrent()) return;
     const session = find();
@@ -183,10 +211,12 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     }
     // A later question of the turn can have the same id.
     if (posed && cardOf(session, posed.turnId) !== posed.card) posed = undefined;
-    const now = draw();
-    messages.set(now.messages);
-    status.set(keepSame(status.get(), now.status));
-    settings.set(keepSame(settings.get(), now.settings));
+    isOutdated = true;
+    // Each time goes through all of the answer, which grows by many small pieces.
+    const wait = session?.isStreaming && drawn.status.phase === "answering"
+      ? Math.min(toldAt + ANSWER_STEP_MS - Date.now(), ANSWER_STEP_MS) : 0;
+    if (wait <= 0) tell();
+    else telling ??= setTimeout(tell, wait);
   };
 
   async function busy<R>(work: () => Promise<R>): Promise<R> {
