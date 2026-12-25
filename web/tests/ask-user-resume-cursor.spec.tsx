@@ -144,7 +144,7 @@ it("allows an unconfirmed reply to retry with the same command id (#1648)", asyn
   const reply = socket.sent.find((m) => m.type === "submit_user_reply")!;
   await act(async () => { await vi.advanceTimersByTimeAsync(30_001); });
   expect(screen.getByText("Couldn't confirm your answer. Check your connection and retry.")).toBeVisible();
-  expect(screen.queryByText(/This question is no longer active/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/This question has ended/)).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Overwrite/ })).toHaveAttribute("aria-pressed", "true");
   fireEvent.click(screen.getByRole("button", { name: "Submit" }));
   const replies = socket.sent.filter((m) => m.type === "submit_user_reply");
@@ -152,7 +152,7 @@ it("allows an unconfirmed reply to retry with the same command id (#1648)", asyn
   expect(replies[1].command_id).toBe(reply.command_id);
   acknowledge(socket, reply.command_id, false);
   await act(async () => { await Promise.resolve(); });
-  expect(screen.getByText(/This question is no longer active/)).toBeVisible();
+  expect(screen.getByText(/This question has ended/)).toBeVisible();
 });
 
 it("uses a new command id for a later question with identical answers", async () => {

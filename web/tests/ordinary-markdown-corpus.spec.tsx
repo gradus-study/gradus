@@ -1,5 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { readFileSync, readdirSync } from 'node:fs'
+import type { ComponentProps } from 'react'
 import ts from 'typescript'
 import { render, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
@@ -22,6 +23,31 @@ vi.mock('@/components/common/RichCodeBlock', () => ({
     </pre>
   ),
 }))
+
+// The renderer's math and HTML plugins load after it mounts. A snapshot taken before they are in
+// differs from the next one, so record what was asked for and what has run.
+const html = vi.hoisted(() => ({ asked: false, ran: false }))
+
+vi.mock('@/components/common/RichMarkdownRenderer', async importOriginal => {
+  const { default: Rich } =
+    await importOriginal<typeof import('@/components/common/RichMarkdownRenderer')>()
+  return {
+    default: (props: ComponentProps<typeof Rich>) => {
+      if (props.allowHtml) html.asked = true
+      return <Rich {...props} readinessMarkers />
+    },
+  }
+})
+
+vi.mock('rehype-raw', async importOriginal => {
+  const { default: raw } = await importOriginal<typeof import('rehype-raw')>()
+  return {
+    default: function (this: unknown, ...args: Parameters<typeof raw>) {
+      html.ran = true
+      return raw.apply(this as never, args)
+    },
+  }
+})
 
 initI18n('zh')
 
@@ -100,11 +126,14 @@ describe.each(['zh', 'en'])('ordinary-message corpus in %s', language => {
         />
       </TutorPresentationProvider>
     )
+    html.asked = html.ran = false
     const { container, rerender, unmount } = render(response())
     // Reuse the mounted subtree so useId-based anchors have identical scopes.
     await waitFor(() => {
       if (input.trim() && !/^(?:<think>|\[Generated artifacts:)/.test(input))
         expect(container.querySelector('.md-renderer')).not.toBeNull()
+      expect(container.querySelector('[data-md-math="pending"]')).toBeNull()
+      expect(html.ran).toBe(html.asked)
     })
     const ordinary = container.innerHTML
     rerender(response('chat'))

@@ -1078,7 +1078,13 @@ async def test_attachment_wait_budget_bounds_slow_refresh_for_entire_turn(monkey
         "page_count": None,
     }
 
+    loop = asyncio.get_running_loop()
+    real_time, skipped = loop.time, 0.0
+    monkeypatch.setattr(loop, "time", lambda: real_time() + skipped)
+
     async def slow_refresh(*args, **kwargs):
+        nonlocal skipped
+        skipped += 30  # The turn's time runs out while this query is blocked.
         await asyncio.sleep(60)
         pytest.fail("A turn must not wait for a blocked status query")
 
@@ -1086,9 +1092,9 @@ async def test_attachment_wait_budget_bounds_slow_refresh_for_entire_turn(monkey
     monkeypatch.setattr(execution, "_session_records", lambda _: [])
     monkeypatch.setattr(execution, "attachment_parse_status", lambda *_: status)
     monkeypatch.setattr(execution, "refresh_attachment_parse", refresh)
-    # Long enough to enter refresh, still bounded across both documents.
-    monkeypatch.setenv("DEEPTUTOR_ATTACHMENT_PARSE_WAIT_S", "0.1")
-    async with asyncio.timeout(1):
+    # Far more than it takes to reach refresh on a slow machine; the clock then skips it.
+    monkeypatch.setenv("DEEPTUTOR_ATTACHMENT_PARSE_WAIT_S", "30")
+    async with asyncio.timeout(45):
         records, contexts = await execution.parse_attachment_records(
             [{"id": aid, "filename": f"{aid}.pdf"} for aid in ("first", "second")],
             attachment_store=None,

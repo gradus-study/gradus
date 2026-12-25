@@ -103,3 +103,14 @@ export function restoredFailedMessage(
     failedSubmissionId: record.submissionId,
   };
 }
+
+/** The last message was never received by the server. */
+export function isUnsent(session: SessionEntry): boolean {
+  const tail = session.messages.at(-1);
+  return (
+    !session.isStreaming &&
+    (session.status === "failed" || session.status === "rejected") &&
+    tail?.role === "user" &&
+    tail.failedSubmission === true
+  );
+}

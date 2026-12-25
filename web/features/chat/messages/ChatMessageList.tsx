@@ -17,6 +17,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type Ref,
 } from "react";
@@ -86,6 +87,7 @@ import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
 import type { SessionSummary } from "@/lib/session-api";
 import MessageThreadMarker from "./MessageThreadMarker";
+import type { UnsentEdit } from "@/core/turn/conversation-state";
 import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
 import {
   anchorOfTick,
@@ -135,6 +137,8 @@ import type { MessageTraceMetadata } from "@/features/chat/trace/memory";
 import { supportsSubmissionReplacement, type OrphanedFailedTurn } from "@/lib/session-api";
 import { agentGlyph } from "@/components/agents/agent-icons";
 import { useConnectedAgentKinds } from "@/hooks/useConnectedAgentKinds";
+import { randomUuid } from "@/core/random-uuid";
+import { createStore, type Store } from "@/core/store";
 import { AnswererMark } from "@/features/chat/trace/AnswererMark";
 import { answererOf, parseAnswerBy } from "@/features/chat/trace/answerer";
 import {
@@ -808,6 +812,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       | {
           text?: string;
           answers?: Array<{ questionId: string; text: string }>;
+          turnId?: string;
         },
   ) => void | boolean | Promise<void | boolean>;
   /**
@@ -901,6 +906,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     (reply: {
       text?: string;
       answers?: Array<{ questionId: string; text: string }>;
+      turnId?: string;
     }) => (onSubmitUserReply ? onSubmitUserReply(reply) : false),
     [onSubmitUserReply],
   );
@@ -912,6 +918,8 @@ export const AssistantMessage = memo(function AssistantMessage({
       const grade = masteryGrades?.get(question.questionId) ?? null;
       return (
         <MasteryQuestionCard
+          // Another version of the answer shows its question in the same place.
+          key={question.questionId}
           question={question}
           grade={grade}
           answered={Boolean(grade) && grade?.complete !== false && grade?.final !== false}
@@ -1718,9 +1726,28 @@ function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
   );
 }
 
+const subscribeToNothing = () => () => {};
+
+/** A question that is being reworded. */
+interface QuestionEdit {
+  id: string;
+  /** Another version of the question can take its place, and is not what is reworded. */
+  original: string;
+  draft: string;
+  isSubmitting?: boolean;
+  hasFailed?: boolean;
+}
+
+/** By row. Kept outside the rows, so that the words are still there when the student comes back to
+ *  the conversation, and typing draws only the row it is in. */
+type QuestionEdits = Store<Record<string, QuestionEdit>>;
+
 export const UserMessage = memo(function UserMessage({
   msg,
   index,
+  row = "",
+  edits,
+  onCancelEdit,
   onPreviewAttachment,
   onCopy,
   onEdit,
@@ -1736,6 +1763,11 @@ export const UserMessage = memo(function UserMessage({
 }: {
   msg: ChatMessageItem;
   index: number;
+  /** Names the row in `edits`. */
+  row?: string;
+  /** Needed with `onEdit`. */
+  edits?: QuestionEdits;
+  onCancelEdit?: (messageId: number) => void;
   onPreviewAttachment?: (attachment: MessageAttachment) => void;
   onCopy?: CopyHandler;
   onEdit?: (messageId: number, newContent: string) => void | boolean | Promise<void | boolean>;
@@ -1755,12 +1787,19 @@ export const UserMessage = memo(function UserMessage({
   onOpenConsultation?: () => void;
 }) {
   const { t } = useTranslation();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(msg.content);
+  const readEdit = () => edits?.get()[row] ?? null;
+  const edit = useSyncExternalStore(edits?.subscribe ?? subscribeToNothing, readEdit, readEdit);
+  const setEdit = (next: QuestionEdit | null) => {
+    if (!edits) return;
+    const { [row]: _, ...others } = edits.get();
+    edits.set(next ? { ...others, [row]: next } : others);
+  };
+  const editing = edit !== null && edit.original.trim() === msg.content.trim();
+  const draft = editing ? edit.draft : msg.content;
+  const submittingEdit = editing && Boolean(edit.isSubmitting);
+  const editFailed = editing && Boolean(edit.hasFailed);
   const [discarding, setDiscarding] = useState(false);
   const [discardFailed, setDiscardFailed] = useState(false);
-  const [submittingEdit, setSubmittingEdit] = useState(false);
-  const [editFailed, setEditFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const readerTab = useReaderTabOpener();
   const { isComposingRef, onCompositionStart, onCompositionEnd, onCompositionBlur } =
@@ -1802,31 +1841,31 @@ export const UserMessage = memo(function UserMessage({
   };
   const startEdit = () => {
     if (!canEdit) return;
-    setDraft(msg.content);
-    setEditing(true);
+    setEdit({ id: randomUuid(), original: msg.content, draft: msg.content });
   };
   const cancelEdit = () => {
-    setEditing(false);
-    setDraft(msg.content);
+    setEdit(null);
+    if (typeof msg.id === "number") onCancelEdit?.(msg.id);
   };
   const submitEdit = async () => {
-    if (submittingEdit) return;
+    if (!editing || submittingEdit) return;
     const trimmed = draft.trim();
     if (!trimmed || trimmed === msg.content) {
       cancelEdit();
       return;
     }
     if (typeof msg.id !== "number") return;
-    setSubmittingEdit(true);
-    setEditFailed(false);
+    setEdit({ ...edit, isSubmitting: true, hasFailed: false });
+    let sent = false;
     try {
-      if (await onEdit?.(msg.id, trimmed) === false) setEditFailed(true);
-      else setEditing(false);
+      sent = await onEdit?.(msg.id, trimmed) !== false;
     } catch {
-      setEditFailed(true);
-    } finally {
-      setSubmittingEdit(false);
+      // The editor says so.
     }
+    // Another version can have its own editor here by now.
+    const current = readEdit();
+    if (current?.id !== edit.id) return;
+    setEdit(sent ? null : { ...current, isSubmitting: false, hasFailed: true });
   };
 
   // Everything this turn carried — file attachments plus the request
@@ -1982,7 +2021,7 @@ export const UserMessage = memo(function UserMessage({
               autoFocus
               value={draft}
               disabled={submittingEdit}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => setEdit({ ...edit, draft: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.preventDefault();
@@ -2132,7 +2171,11 @@ export type ChatMessageListHandle = {
 export const ChatMessageList = memo(function ChatMessageList({
   messages,
   isStreaming,
+  isConversationBusy = isStreaming,
+  unsentEdit,
+  onForgetUnsentEdit,
   sessionId,
+  conversationKey,
   language,
   onCopyAssistantMessage,
   onRegenerateMessage,
@@ -2169,8 +2212,16 @@ export const ChatMessageList = memo(function ChatMessageList({
   ref,
 }: {
   messages: ChatMessageItem[];
+  /** The version on screen is being answered. */
   isStreaming: boolean;
+  /** Any version is. */
+  isConversationBusy?: boolean;
+  /** Another wording of a question that was not sent; its editor is open again. */
+  unsentEdit?: UnsentEdit | null;
+  onForgetUnsentEdit?: () => void;
   sessionId?: string | null;
+  /** Tells conversations apart, and stays the same when a new one gets its `sessionId`. */
+  conversationKey?: string;
   language?: string;
   onCopyAssistantMessage: CopyHandler;
   onRegenerateMessage: () => void;
@@ -2209,6 +2260,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       | {
           text?: string;
           answers?: Array<{ questionId: string; text: string }>;
+          turnId?: string;
         },
   ) => void | boolean | Promise<void | boolean>;
   /**
@@ -2462,6 +2514,9 @@ export const ChatMessageList = memo(function ChatMessageList({
   const REVEAL_BATCH_SIZE = 4;
 
   const [prevStreaming, setPrevStreaming] = useState(isStreaming);
+  // Among all versions; it stays when the answer gets its saved id.
+  const answerPlace = messages.indexOf(visibleMessages[lastRenderedAssistantIndex]);
+  const [prevAnswerPlace, setPrevAnswerPlace] = useState(answerPlace);
   const [prevSession, setPrevSession] = useState(sessionId);
   const [prevRowCount, setPrevRowCount] = useState(messageRows.length);
   const [freshlyCompletedIndex, setFreshlyCompletedIndex] = useState<
@@ -2471,15 +2526,21 @@ export const ChatMessageList = memo(function ChatMessageList({
   if (prevSession !== sessionId) {
     setPrevSession(sessionId);
     setPrevStreaming(false);
+    setPrevAnswerPlace(answerPlace);
     setPrevRowCount(messageRows.length);
     setFreshlyCompletedIndex(null);
     setRenderedTailCount(INITIAL_TAIL_ROWS);
   } else {
     if (prevStreaming !== isStreaming) {
       setPrevStreaming(isStreaming);
-      if (!isStreaming && lastRenderedAssistantIndex >= 0) {
+      // Going to an older version ends nothing.
+      if (!isStreaming && lastRenderedAssistantIndex >= 0 &&
+          answerPlace === prevAnswerPlace) {
         setFreshlyCompletedIndex(lastRenderedAssistantIndex);
       }
+    }
+    if (prevAnswerPlace !== answerPlace) {
+      setPrevAnswerPlace(answerPlace);
     }
     if (prevRowCount !== messageRows.length) {
       if (messageRows.length > prevRowCount) {
@@ -2517,6 +2578,25 @@ export const ChatMessageList = memo(function ChatMessageList({
   const startRowIndex = Math.max(0, messageRows.length - renderedTailCount);
   const visibleMessageRows =
     startRowIndex === 0 ? messageRows : messageRows.slice(startRowIndex);
+
+  // What is open, picked or typed in a row must not end up under a message of another
+  // conversation, so the rows of each have their own keys. Within one the place counts, because a
+  // message just sent gets another id once it is saved.
+  const rowKey = (role: string, index: number) => `${conversationKey ?? ""}:${role}-${index}`;
+  const [edits] = useState<QuestionEdits>(() => createStore({}));
+  const unsentIndex = unsentEdit
+    ? visibleMessages.findIndex(({ id }) => id === unsentEdit.questionId) : -1;
+  const unsentOriginal = visibleMessages[unsentIndex]?.content;
+  const unsentRow = rowKey("user", unsentIndex);
+  useEffect(() => {
+    if (!unsentEdit || unsentOriginal === undefined || edits.get()[unsentRow]) return;
+    edits.set({
+      ...edits.get(),
+      [unsentRow]: {
+        id: randomUuid(), original: unsentOriginal, draft: unsentEdit.text, hasFailed: true,
+      },
+    });
+  }, [edits, unsentEdit, unsentOriginal, unsentRow]);
 
   const listAnchorRef = useRef<HTMLSpanElement>(null);
   const prevTailStateRef = useRef<{
@@ -2639,7 +2719,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 : msg.content;
           return (
             <p
-              key={`draft-notice-${i}`}
+              key={rowKey("draft-notice", i)}
               data-draft-notice={msg.draftNotice.kind}
               className="my-3 text-center text-[12.5px] leading-relaxed text-[var(--muted-foreground)]"
             >
@@ -2658,9 +2738,10 @@ export const ChatMessageList = memo(function ChatMessageList({
           const consultationEvents = reply?.role === "assistant"
             ? (reply.events ?? []).filter(event => event.metadata?.trace_kind === "subagent_event")
             : [];
+          const row = rowKey(msg.role, i);
           return (
             <div
-              key={`${msg.role}-${i}`}
+              key={row}
               className={`w-full${isLiveRow ? "" : " dt-chat-row"}`}
               data-chat-row={isLiveRow ? "live" : "virtual"}
               data-turn-key={
@@ -2674,6 +2755,10 @@ export const ChatMessageList = memo(function ChatMessageList({
               <UserMessage
                 msg={msg}
                 index={i}
+                row={row}
+                edits={edits}
+                onCancelEdit={unsentEdit && unsentEdit.questionId === msg.id
+                  ? onForgetUnsentEdit : undefined}
                 onPreviewAttachment={onPreviewAttachment}
                 onCopy={onCopyAssistantMessage}
                 onEdit={onEditMessage}
@@ -2771,7 +2856,9 @@ export const ChatMessageList = memo(function ChatMessageList({
             ? pairedUserMessage
             : null;
         const deletableTurnUserId =
-          msgDone && pairedUserMessage?.id != null && onDeleteTurn
+          msgDone && pairedUserMessage?.id != null && onDeleteTurn &&
+          // Nothing can be deleted while another version is answered.
+          (isStreaming || !isConversationBusy)
             ? pairedUserMessage.id
             : null;
         const showDelete = deletableTurnUserId != null;
@@ -2785,12 +2872,16 @@ export const ChatMessageList = memo(function ChatMessageList({
           />
         ) : null;
         const deleteButton = showDelete && !compactActions ? (
-          <DeleteTurnButton onDelete={() => onDeleteTurn?.(deletableTurnUserId)} />
+          <DeleteTurnButton
+            // Another version of the turn can take its place while it asks.
+            key={deletableTurnUserId}
+            onDelete={() => onDeleteTurn?.(deletableTurnUserId)}
+          />
         ) : null;
 
         return (
           <div
-            key={`${msg.role}-${i}`}
+            key={rowKey(msg.role, i)}
             className={`w-full${isLiveRow ? "" : " dt-chat-row"}`}
             data-chat-row={isLiveRow ? "live" : "virtual"}
             data-turn-key={turnAnchorKey(msg, i)}
@@ -2827,7 +2918,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 <CourseBindingNotices
                   proposals={courseProposalsByRow.get(i) ?? []}
                   sessionId={sessionId}
-                  disabled={isStreaming}
+                  disabled={isConversationBusy}
                 />
               ) : null}
             </InlineFileCardProvider>

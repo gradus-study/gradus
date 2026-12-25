@@ -71,6 +71,7 @@ const fixture = vi.hoisted(() => ({
   chipProps: null as Record<string, unknown> | null,
   listProps: null as {
     messages: MessageItem[]
+    conversationKey?: string
     isStreaming: boolean
     canResendLastTurn: boolean
     onDetachThread?: (thread: SessionSummary) => Promise<void>
@@ -252,6 +253,7 @@ vi.mock('@/components/chat/home/ChatComposer', () => ({
 vi.mock('@/features/chat/messages', () => ({
   ChatMessageList: (props: {
     messages: MessageItem[]
+    conversationKey?: string
     isStreaming: boolean
     canResendLastTurn: boolean
     onDeleteTurn?: (messageId: number) => void | Promise<void>
@@ -318,6 +320,8 @@ function emptyChatState(): ChatState {
     currentStage: '',
     language: 'en',
     selectedBranches: {},
+    isOtherVersionRunning: false,
+    unsentEdit: null,
     lastTurnFailed: false,
     submissionFailed: false,
     submissionNeedsReview: false,
@@ -409,6 +413,23 @@ describe('ChatWorkspace smoke', () => {
     await act(async () => pending[1].finish())
     await waitFor(() => expect(names()).toEqual(['b1.jpg']))
     expect(preparing()).toBe(false)
+  })
+
+  it('knows a new conversation by the same key once it is saved', async () => {
+    const messages = [{ id: 1, role: 'user' as const, content: 'Why?' }]
+    applyState({ sessionKey: 'draft', messages })
+    const { rerender } = renderWorkspace()
+    await act(async () => {})
+    const keys = [fixture.listProps?.conversationKey]
+    for (const state of [
+      { sessionKey: 's1', sessionId: 's1', boundFromKey: 'draft' },
+      { sessionKey: 's2', sessionId: 's2', boundFromKey: null },
+    ]) {
+      applyState(state)
+      await act(async () => rerender(<ChatWorkspace />))
+      keys.push(fixture.listProps?.conversationKey)
+    }
+    expect(keys).toEqual(['draft', 'draft', 's2'])
   })
 
   it('opens the conversation find bar with Ctrl/Cmd+F and closes it with Escape', async () => {
@@ -617,6 +638,32 @@ describe('ChatWorkspace smoke', () => {
     expect(fixture.adapter.submitUserReply).toHaveBeenCalledWith({ text: 'Explain photosynthesis' })
     await waitFor(() => expect(fixture.adapter.sendMessage).toHaveBeenCalled())
     expect(fixture.adapter.sendMessage.mock.calls[0][0]).toBe('Explain photosynthesis')
+  })
+
+  /** Another version waits for an answer; the one on screen is finished. */
+  const otherVersionAsks = (isStreaming: boolean): Partial<ChatState> => ({
+    sessionId: 's-1',
+    messages: [
+      { id: 1, role: 'user', content: 'Q', parentMessageId: null },
+      { id: 2, role: 'assistant', content: 'A', parentMessageId: 1 },
+      { id: 3, role: 'user', content: 'Q again', parentMessageId: null },
+      { ...askUserMessage(), id: 4, parentMessageId: 3 },
+    ],
+    selectedBranches: { null: 1 },
+    isStreaming,
+    isOtherVersionRunning: true,
+  })
+
+  it.each([true, false])('asks a new question below the version on screen (%s)', async isStreaming => {
+    applyState(otherVersionAsks(isStreaming))
+    renderWorkspace()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    })
+    expect(fixture.adapter.submitUserReply).not.toHaveBeenCalled()
+    expect(fixture.adapter.queueMessage).not.toHaveBeenCalled()
+    expect(fixture.adapter.sendMessage.mock.calls[0][0]).toBe('Explain photosynthesis')
+    expect(fixture.listProps).toMatchObject({ isStreaming: false, isConversationBusy: true })
   })
 
   it('a retried turn names the message it replaces, and the send after it does not', async () => {

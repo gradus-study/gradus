@@ -1,16 +1,11 @@
 // Modified by the Gradus project, 2026.
-import { AttachmentsRefusedError, isAttachmentRefusal } from "@/features/chat/model/attachments";
 import { clearFailedSubmission } from "@/lib/failed-submissions";
 import { scopedUrl } from "@/lib/workspace-scope";
 import { notifySessionsChanged } from "@/lib/session-events";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
-import type {
-  MessageTracePage,
-  SessionDetail,
-  SessionPreferences,
-} from "@/core/turn/session-message";
-import { browserReturnPath, loginHref } from "@/shared/auth/return-url";
+import { expectJson } from "@/core/turn/conversation-server";
+import type { SessionDetail, SessionPreferences } from "@/core/turn/session-message";
 
 export type {
   ActiveTurnSummary,
@@ -19,21 +14,20 @@ export type {
   SessionDetail,
   SessionMessage,
   SessionPreferences,
+  SubmissionReplacementReceipt,
 } from "@/core/turn/session-message";
+export { ConversationChangedError } from "@/core/turn/session-message";
+export {
+  deleteMessage,
+  getMessageTrace,
+  getSession,
+  replaceSubmission,
+  supportsSubmissionReplacement,
+  updateBranchSelection,
+  updateSessionTitle,
+} from "@/core/turn/conversation-server";
+export type { DeleteMessageResult } from "@/core/turn/conversation-server";
 export type { MessageTraceMetadata } from "@/core/turn/trace-memory";
-
-/** Fail closed when the configured backend cannot fence an uncertain send. */
-export async function supportsSubmissionReplacement(): Promise<boolean> {
-  try {
-    return await withClientCache("session-store-capabilities", async () => {
-      const response = await apiFetch(apiUrl(scopedUrl("/api/sessions/capabilities")));
-      if (!response.ok) throw new Error("Session capabilities unavailable");
-      const capabilities: unknown = await response.json();
-      return typeof capabilities === "object" && capabilities !== null &&
-        "submission_replacement" in capabilities && capabilities.submission_replacement === true;
-    });
-  } catch { return false; }
-}
 
 export interface SessionSummary {
   /** Authoritative storage scope, supplied by the account navigation index. */
@@ -75,17 +69,6 @@ export interface QuizResultItem {
   explanation?: string;
   difficulty?: string;
   is_correct: boolean;
-}
-
-async function expectJson<T>(response: Response): Promise<T> {
-  if (response.status === 401 && typeof window !== "undefined") {
-    window.location.href = loginHref(browserReturnPath(window.location));
-    return new Promise(() => {});
-  }
-  if (!response.ok) {
-    throw new Error(`Request failed: ${response.status}`);
-  }
-  return response.json() as Promise<T>;
 }
 
 export async function listSessions(
@@ -183,79 +166,6 @@ export async function searchAllSessions(
   }
 }
 
-export async function getSession(
-  sessionId: string,
-  signal?: AbortSignal,
-): Promise<SessionDetail> {
-  const response = await apiFetch(apiUrl(`/api/sessions/${sessionId}`), {
-    cache: "no-store",
-    signal,
-  });
-  return expectJson<SessionDetail>(response);
-}
-
-export type SubmissionReplacementReceipt = {
-  status: "started"; session_id: string; submission_id: string;
-  turn: { id: string; status: string };
-};
-
-/** Another page changed the conversation, so the server kept the request out.
- *  The message says so in the learner's language. */
-export class ConversationChangedError extends Error {}
-
-export async function replaceSubmission(
-  originalSubmissionId: string, request: Record<string, unknown>,
-): Promise<SubmissionReplacementReceipt> {
-  const { type: _type, protocol_version: _version, ...payload } = request;
-  const response = await apiFetch(apiUrl("/api/sessions/submission-replacement"), {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ original_submission_id: originalSubmissionId, request: payload }),
-  });
-  if (response.status === 409) {
-    const body = (await response.json().catch(() => null)) as
-      { detail?: { code?: string; message?: string; attachments?: unknown } } | null;
-    if (body?.detail?.code === "conversation_changed") {
-      throw new ConversationChangedError(body.detail.message);
-    }
-    if (isAttachmentRefusal(body?.detail?.code)) {
-      throw new AttachmentsRefusedError(body?.detail?.attachments);
-    }
-  }
-  return expectJson<SubmissionReplacementReceipt>(response);
-}
-
-
-
-export async function updateSessionTitle(
-  sessionId: string,
-  title: string,
-  workspaceId?: string,
-): Promise<SessionDetail> {
-  const response = await apiFetch(apiUrl(scopedUrl(`/api/sessions/${sessionId}`, workspaceId)), {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ title }),
-  });
-  const data = await expectJson<{ session: SessionDetail }>(response);
-  invalidateClientCache("sessions:");
-  return data.session;
-}
-
-export async function getMessageTrace(
-  sessionId: string,
-  messageId: number,
-  afterSeq = 0,
-  signal?: AbortSignal,
-): Promise<MessageTracePage> {
-  const response = await apiFetch(
-    apiUrl(
-      `/api/sessions/${sessionId}/messages/${messageId}/events?after_seq=${afterSeq}&limit=500`,
-    ),
-    { cache: "no-store", signal },
-  );
-  return expectJson<MessageTracePage>(response);
-}
-
 export type SessionOrganizationPatch = Partial<{
   workspace_id: string | null;
   parent_session_id: string;
@@ -338,61 +248,6 @@ export async function recordQuizResults(
     },
   );
   await expectJson<{ recorded: boolean }>(response);
-}
-
-export interface DeleteMessageResult {
-  /** Little Tutor threads the server detached from the deleted messages. */
-  detachedThreadIds: string[];
-  /** Every message row the delete removed (a turn's user + assistant rows). */
-  deletedMessageIds: number[];
-}
-
-export async function deleteMessage(
-  sessionId: string,
-  messageId: number,
-): Promise<DeleteMessageResult> {
-  const response = await apiFetch(
-    apiUrl(`/api/sessions/${sessionId}/messages/${messageId}`),
-    {
-      method: "DELETE",
-    },
-  );
-  const payload = await expectJson<{
-    deleted: boolean;
-    detached_thread_ids?: string[];
-    deleted_message_ids?: number[];
-  }>(response);
-  // Older servers omit both lists. Keep the caller's own id as the only known
-  // deleted row; never invent thread ids for a response that has none.
-  return {
-    detachedThreadIds: Array.isArray(payload.detached_thread_ids)
-      ? payload.detached_thread_ids.filter(
-          (threadId): threadId is string =>
-            typeof threadId === "string" && threadId.length > 0,
-        )
-      : [],
-    deletedMessageIds: Array.isArray(payload.deleted_message_ids)
-      ? payload.deleted_message_ids.filter(
-          (deletedId): deletedId is number =>
-            typeof deletedId === "number" && Number.isFinite(deletedId),
-        )
-      : [messageId],
-  };
-}
-
-export async function updateBranchSelection(
-  sessionId: string,
-  selectedBranches: Record<string, number>,
-): Promise<void> {
-  const response = await apiFetch(
-    apiUrl(`/api/sessions/${sessionId}/branch-selection`),
-    {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ selected_branches: selectedBranches }),
-    },
-  );
-  await expectJson<{ selected_branches: Record<string, number> }>(response);
 }
 
 export function sessionWorkspaceId(session?: SessionSummary): string {

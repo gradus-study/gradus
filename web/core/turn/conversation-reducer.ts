@@ -10,6 +10,7 @@ import {
   createSessionEntry,
   ensureSelectedSession,
   initialState,
+  type ConversationSettings,
   type MessageItem,
   type MessageRequestSnapshot,
   type ProviderState,
@@ -18,6 +19,7 @@ import {
   type SessionConfiguration,
   type SessionEntry,
   type SessionRuntimeStatus,
+  type UnsentEdit,
 } from "./conversation-state";
 import type { FailedSubmissionRecord } from "./failed-submissions";
 import { selectChildBranch } from "./message-branches";
@@ -31,12 +33,16 @@ import {
   type MessageTraceMetadata,
 } from "./trace-memory";
 import { reconcileTurnIds } from "./turn-reconcile";
+import type { ConnectionProblem } from "./turn-report";
 import { restoredFailedMessage } from "./unsent-message";
+import { findQuestionsAgain, renameQuestions, runsInOtherVersion } from "./versions";
 import type { WorkspaceMode } from "./workspace-mode";
 
 export interface ConversationReducerOptions {
   /** The language answers are asked for. Read when it is needed, because it can change at any time. */
   responseLanguage: () => string;
+  /** The interface's words for why a turn ended, kept in its answer. */
+  problemText?: (problem: ConnectionProblem) => string;
 }
 
 /** A session as the server describes it. ``LOAD_SESSION`` applies it and
@@ -70,21 +76,14 @@ interface SessionSnapshot {
 
 export type Action =
   | { type: "RESET_ACCOUNT" }
-  | { type: "SET_TOOLS"; tools: string[] }
-  | { type: "SET_CAPABILITY"; cap: string | null }
-  | { type: "SET_KB"; kbs: string[] }
-  | { type: "SET_LLM_SELECTION"; selection: LLMSelection | null }
-  // ``key`` targets a specific conversation — a backend push belongs to the
-  // session that produced it, which may no longer be the selected one. The
-  // composer omits it and means "the one on screen".
-  | { type: "SET_MASTERY_PATH_ID"; masteryPathId: string | null; key?: string }
-  | { type: "SET_MASTERY_SESSION_MODE"; mode: string | null; key?: string }
+  /** For the conversation on screen. */
+  | { type: "CHANGE_SETTINGS"; settings: Partial<ConversationSettings> }
+  // A backend push belongs to the session that produced it, which may no
+  // longer be the selected one.
+  | { type: "SET_MASTERY_PATH_ID"; masteryPathId: string | null; key: string }
+  | { type: "SET_MASTERY_SESSION_MODE"; mode: string | null; key: string }
   | { type: "SET_TM_COURSE"; key: string; course: SessionCourseMeta | null }
   | { type: "MERGE_COURSE_PROPOSAL_UPDATE"; key: string; update: CourseProposalUpdate }
-  | { type: "SET_PERSONA_SELECTION"; persona: string }
-  | { type: "SET_ANSWER_BY"; answerBy: string | null }
-  | { type: "SET_RESOURCE_SELECTION"; selection: ResourceSelection }
-  | { type: "SET_CREATE_TARGET"; createTarget: string | null }
   | { type: "SET_LANGUAGE"; lang: string }
   | {
       type: "ADD_USER_MSG";
@@ -111,13 +110,14 @@ export type Action =
   | { type: "QUEUE_MESSAGE"; key: string; message: QueuedMessage }
   | { type: "OFFER_QUEUED"; key: string; ids: string[]; turnId: string }
   | { type: "DROP_QUEUED"; key: string; ids: string[] }
+  | { type: "SET_UNSENT_EDIT"; key: string; edit: UnsentEdit | null }
   | { type: "STREAM_TOUCH"; key: string }
   | { type: "STREAM_EVENT"; key: string; event: StreamEvent }
   | {
       type: "STREAM_END";
       key: string;
       status?: SessionRuntimeStatus;
-      errorMessage?: string;
+      problem?: ConnectionProblem;
       turnId?: string | null;
       /** The turn never left this tab: the WebSocket could not connect, so
        *  the server never saw the user's message (#1594). */
@@ -171,11 +171,6 @@ export type Action =
       key: string;
       parentKey: string;
       childId: number;
-    }
-  | {
-      type: "REPLACE_SELECTED_BRANCHES";
-      key: string;
-      selectedBranches: Record<string, number>;
     }
   | { type: "BUMP_SIDEBAR_REFRESH" };
 
@@ -365,36 +360,12 @@ function reduce(
 ): ProviderState {
   if (action.type === "RESET_ACCOUNT") return initialState;
   switch (action.type) {
-    case "SET_TOOLS":
+    case "CHANGE_SETTINGS":
       return updateSelectedSession(state, options, (session) => ({
         ...session,
-        enabledTools: action.tools,
-      }));
-    case "SET_CAPABILITY":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        activeCapability: action.cap,
-      }));
-    case "SET_KB":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        knowledgeBases: action.kbs,
-      }));
-    case "SET_LLM_SELECTION":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        llmSelection: action.selection,
+        ...action.settings,
       }));
     case "SET_MASTERY_SESSION_MODE": {
-      // ``key`` targets the conversation that produced the change: a backend
-      // push belongs to the session it came from, which may no longer be the
-      // one on screen. The mode buttons omit it and mean "the one I am in".
-      if (!action.key) {
-        return updateSelectedSession(state, options, (session) => ({
-          ...session,
-          masterySessionMode: action.mode,
-        }));
-      }
       const target = state.sessions[action.key];
       if (!target) return state;
       return {
@@ -438,12 +409,6 @@ function reduce(
       };
     }
     case "SET_MASTERY_PATH_ID": {
-      if (!action.key) {
-        return updateSelectedSession(state, options, (session) => ({
-          ...session,
-          masteryPathId: action.masteryPathId,
-        }));
-      }
       const target = state.sessions[action.key];
       if (!target) return state;
       return {
@@ -454,26 +419,6 @@ function reduce(
         },
       };
     }
-    case "SET_PERSONA_SELECTION":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        personaSelection: action.persona,
-      }));
-    case "SET_ANSWER_BY":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        answerBy: action.answerBy,
-      }));
-    case "SET_RESOURCE_SELECTION":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        resourceSelection: action.selection,
-      }));
-    case "SET_CREATE_TARGET":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        createTarget: action.createTarget,
-      }));
     case "SET_LANGUAGE": {
       const nextSessions: Record<string, SessionEntry> = {};
       for (const [key, session] of Object.entries(state.sessions)) {
@@ -550,7 +495,7 @@ function reduce(
     }
     case "DISCARD_FAILED_SUBMISSION": {
       const session = state.sessions[action.key];
-      if (!session || session.isStreaming) return state;
+      if (!session || (session.isStreaming && !runsInOtherVersion(session))) return state;
       const target = session.messages.find(message =>
         message.id === action.messageId && message.role === "user" &&
         message.failedSubmission && message.failedSubmissionId === action.submissionId && action.messageId < 0);
@@ -579,7 +524,7 @@ function reduce(
           ...state.sessions,
           [action.key]: {
             ...session, messages, selectedBranches,
-            status: messages.some(message => message.failedSubmission)
+            status: session.isStreaming || messages.some(message => message.failedSubmission)
               ? session.status : session.submissionBaseStatus,
             updatedAt: Date.now(),
           },
@@ -699,6 +644,14 @@ function reduce(
             updatedAt: Date.now(),
           },
         },
+      };
+    }
+    case "SET_UNSENT_EDIT": {
+      const session = state.sessions[action.key];
+      if (!session || session.unsentEdit === action.edit) return state;
+      return {
+        ...state,
+        sessions: { ...state.sessions, [action.key]: { ...session, unsentEdit: action.edit } },
       };
     }
     case "STREAM_TOUCH": {
@@ -866,9 +819,14 @@ function reduce(
             source: "transport",
             stage: "",
             turn_id: action.turnId ?? undefined,
-            content: action.errorMessage ?? [...events].reverse().find((event) => event.type === "error")?.content ?? "",
+            content: action.problem
+              ? options.problemText?.(action.problem) ?? ""
+              : events.findLast((event) => event.type === "error")?.content ?? "",
             timestamp: Date.now() / 1000,
-            metadata: { turn_terminal: true, status: action.status, retryable: action.status !== "cancelled" },
+            metadata: {
+              turn_terminal: true, status: action.status, retryable: action.status !== "cancelled",
+              ...(action.problem ? { problem: action.problem } : {}),
+            },
           }];
         }
         if (repaired === last.content && trace === last.trace && events === last.events) return messages;
@@ -967,6 +925,9 @@ function reduce(
         createSessionEntry(action.key, options.responseLanguage(), action.sessionId);
       const transcript = {
         messages: action.messages,
+        queuedMessages: findQuestionsAgain(
+          existing.queuedMessages, existing.messages, action.messages,
+        ),
         isStreaming: (action.status || "idle") === "running",
         currentStage: "",
         activeTurnId: action.activeTurnId || null,
@@ -1081,6 +1042,9 @@ function reduce(
             ...session,
             messages: result.messages,
             selectedBranches: result.selectedBranches,
+            queuedMessages: renameQuestions(
+              session.queuedMessages, session.messages, result.messages,
+            ),
             updatedAt: Date.now(),
           },
         },
@@ -1170,21 +1134,6 @@ function reduce(
               ...session.selectedBranches,
               [action.parentKey]: action.childId,
             },
-            updatedAt: Date.now(),
-          },
-        },
-      };
-    }
-    case "REPLACE_SELECTED_BRANCHES": {
-      const session = state.sessions[action.key];
-      if (!session) return state;
-      return {
-        ...state,
-        sessions: {
-          ...state.sessions,
-          [action.key]: {
-            ...session,
-            selectedBranches: { ...action.selectedBranches },
             updatedAt: Date.now(),
           },
         },
