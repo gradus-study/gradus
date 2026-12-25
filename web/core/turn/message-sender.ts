@@ -34,6 +34,7 @@ import {
   type TurnRequest,
 } from "./turn-request";
 import { askInTime } from "./time-limit";
+import { createToolChoice, type TurnSettingsServer } from "./turn-settings";
 import type { TurnRequests } from "./turn-requests";
 import {
   draftFailedSubmissionKey,
@@ -63,6 +64,7 @@ export interface MessageSenderOptions {
   queue: TurnQueue;
   requests: TurnRequests;
   server: MessageSenderServer;
+  turnSettings?: TurnSettingsServer;
   report: TurnReport;
   /** The composer takes this message back. */
   giveBack(message: ReturnedMessage): void;
@@ -113,6 +115,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       askInTime((signal) => options.server.supportsSubmissionReplacement(signal))
         .catch(() => false),
   };
+  const toolsFor = options.turnSettings && createToolChoice(options.turnSettings);
   const { dispatch, step } = conversations;
   /** The retries that are not finished, by account and unsent message. */
   const retries = new Map<string, Promise<boolean>>();
@@ -160,6 +163,11 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       }
       if (isVoid()) return false;
     }
+    // One that is sent again has its own.
+    const own = toolsFor && {
+      tools: replayed?.enabledTools !== undefined ? replayed.enabledTools : await toolsFor(session),
+    };
+    if (isVoid()) return false;
     const tracked = isTracked(message, files);
     const submissionId = how.retrySubmissionId ?? (tracked ? randomUuid() : undefined);
     const replaces = how.replacesSubmissionId ?? replayed?.replacesSubmissionId;
@@ -176,7 +184,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
         : edited ? newestSeenBelow(messages, seen, edited.parentMessageId) : editTarget;
     }
     const request = composeTurnRequest({
-      message, session, language, files, submissionId, newestSeenMessageId,
+      message, session, language, files, submissionId, newestSeenMessageId, own,
     });
     const begin = (snapshot: MessageRequestSnapshot, isPending = true) => requests.begin(key, {
       capability: request.capability,

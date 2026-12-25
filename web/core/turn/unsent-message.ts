@@ -86,7 +86,8 @@ export function restoredFailedMessage(
   const snapshot = {
     ...base,
     content: record.content,
-    enabledTools: Array.isArray(base.enabledTools) ? base.enabledTools : [],
+    enabledTools: base.enabledTools === null || Array.isArray(base.enabledTools)
+      ? base.enabledTools : [],
     knowledgeBases: Array.isArray(base.knowledgeBases) ? base.knowledgeBases : [],
     language: typeof base.language === "string" ? base.language : "en",
   } as MessageRequestSnapshot;

@@ -1,5 +1,8 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
+import { studentToolsOf, WEB_SEARCH_TOOL } from "@/core/turn/web-search";
 import { apiFetch, apiUrl } from "./api";
+
+export { applyWebSearchSwitch, WEB_SEARCH_TOOL } from "@/core/turn/web-search";
 
 /**
  * Whether the composer's web search switch can do anything for this account
@@ -12,26 +15,9 @@ export interface WebSearchTool {
   enabled: boolean;
 }
 
-export const WEB_SEARCH_TOOL = "web_search";
-
-interface ToolRow {
-  name?: unknown;
-  toggleable?: unknown;
-  available?: unknown;
-}
-
 export function webSearchToolOf(payload: unknown): WebSearchTool {
-  const data = (payload && typeof payload === "object" ? payload : {}) as {
-    tools?: unknown;
-    enabled_optional_tools?: unknown;
-  };
-  const tools = Array.isArray(data.tools) ? (data.tools as ToolRow[]) : [];
-  const row = tools.find((tool) => tool?.name === WEB_SEARCH_TOOL);
-  const enabledList = Array.isArray(data.enabled_optional_tools) ? data.enabled_optional_tools : [];
-  return {
-    available: Boolean(row && row.toggleable === true && row.available !== false),
-    enabled: enabledList.includes(WEB_SEARCH_TOOL),
-  };
+  const { enabled, canSearchWeb } = studentToolsOf(payload);
+  return { available: canSearchWeb, enabled: enabled.includes(WEB_SEARCH_TOOL) };
 }
 
 let cached: Promise<WebSearchTool> | null = null;
@@ -49,19 +35,4 @@ export function fetchWebSearchTool(options?: { force?: boolean }): Promise<WebSe
       });
   }
   return cached;
-}
-
-/**
- * The turn's tool list with the composer's switch applied: on adds web search
- * when the mode allows it, off removes it. `null` leaves the list as Settings
- * made it.
- */
-export function applyWebSearchSwitch(
-  tools: readonly string[],
-  on: boolean | null,
-  allowed: readonly string[],
-): string[] {
-  if (on === null) return [...tools];
-  const rest = tools.filter((tool) => tool !== WEB_SEARCH_TOOL);
-  return on && allowed.includes(WEB_SEARCH_TOOL) ? [...rest, WEB_SEARCH_TOOL] : rest;
 }

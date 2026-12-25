@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 
 import { AttachmentsRefusedError } from "../../core/turn/attachments";
-import { conversationServer } from "../../core/turn/conversation-server";
+import { conversationServer, turnSettingsServer } from "../../core/turn/conversation-server";
 import { ConversationChangedError } from "../../core/turn/session-message";
 import { createTurnFlow } from "../../core/turn/turn-flow";
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
@@ -86,4 +86,31 @@ test("takes a server that cannot be asked for one that cannot replace a message"
   assert.equal(await conversationServer.supportsSubmissionReplacement(), true);
   answer = () => ({ status: 503, body: {} });
   assert.equal(await conversationServer.supportsSubmissionReplacement(), false);
+});
+
+test("reads which tools the student has chosen", async () => {
+  answer = () => ({ body: {
+    tools: [{ name: "web_search", toggleable: true }], enabled_optional_tools: ["reason", 1],
+  } });
+  assert.deepEqual(await turnSettingsServer.readStudentTools(),
+    { enabled: ["reason"], canSearchWeb: true });
+  answer = () => ({ body: {
+    tools: [{ name: "web_search", toggleable: true, available: false }],
+  } });
+  assert.deepEqual(await turnSettingsServer.readStudentTools(),
+    { enabled: [], canSearchWeb: false });
+  answer = () => ({ status: 500, body: {} });
+  await assert.rejects(turnSettingsServer.readStudentTools());
+});
+
+test("changes what a conversation in learning mode is for, or says why not", async () => {
+  answer = () => ({ body: { session_id: "s/1", mode: "review" } });
+  assert.equal(await turnSettingsServer.changeLearningMode("a b", "s/1", "review"), "review");
+  assert.deepEqual(asked, [{
+    method: "PUT", path: "/api/mastery-paths/topics/a%20b/sessions/s%2F1/mode",
+    body: { mode: "review" },
+  }]);
+  answer = () => ({ status: 409, body: { detail: "There is no outline yet." } });
+  await assert.rejects(turnSettingsServer.changeLearningMode("a", "s1", "study"),
+    { message: "There is no outline yet." });
 });

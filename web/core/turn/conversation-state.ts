@@ -189,7 +189,7 @@ export type ConversationSettings = Pick<
   ChatState,
   | "enabledTools" | "activeCapability" | "knowledgeBases" | "llmSelection" | "masteryPathId"
   | "masterySessionMode" | "personaSelection" | "answerBy" | "resourceSelection" | "createTarget"
->;
+> & Pick<SessionEntry, "webSearch">;
 
 export interface SessionConfiguration {
   capability?: string | null;
@@ -214,7 +214,8 @@ export interface MessageRequestSnapshot {
   capability?: string | null;
   workspaceMode?: WorkspaceMode | null;
   workspaceId?: string | null;
-  enabledTools: string[];
+  /** `null` leaves them to the student's own choice; an empty list is none at all. */
+  enabledTools: string[] | null;
   knowledgeBases: string[];
   language: string;
   attachments?: MessageAttachment[];
@@ -273,6 +274,9 @@ export interface DraftNotice {
 export interface SessionEntry extends Omit<ChatState, "sessionKey"> {
   key: string;
   status: SessionRuntimeStatus;
+  /** What the student has chosen here; without it the last question sent counts. Only for an
+   *  interface that leaves the tools to the core. */
+  webSearch?: boolean;
   /** Runtime status underneath locally restored unsent messages. */
   submissionBaseStatus: SessionRuntimeStatus;
   activeTurnId: string | null;
@@ -306,6 +310,7 @@ export function createSessionEntry(
     sessionId,
     sessionTitle: "",
     enabledTools: [],
+    ...(sessionId ? {} : { webSearch: true }),
     activeCapability: null,
     workspaceMode: null,
     knowledgeBases: [],

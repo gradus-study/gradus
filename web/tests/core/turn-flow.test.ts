@@ -1633,3 +1633,89 @@ test("does not send a message that was stopped before it left with the next one"
   assert.deepEqual(asked(), ["Second"]);
   at.stop();
 });
+
+/** Works out by itself what a question is sent with. */
+const ownSettings = (enabled = ["reason"]) => ({
+  turnSettings: { readStudentTools: async () => ({ enabled, canSearchWeb: true }) },
+});
+const started = () => Socket.all.flatMap(({ commands }) => commands)
+  .filter(({ type }) => type === "start_turn");
+
+test("a waiting question goes to the tutor of the mode it is sent in", async () => {
+  const at = await page([], ownSettings());
+  at.flow.conversations.dispatch({
+    type: "CONFIGURE_SESSION", key: "s1",
+    configuration: {
+      workspaceMode: "mastery_path", masterySessionMode: "outline", masteryPathId: "old",
+    },
+  });
+  await at.ask("Plan it");
+  await pass(100);
+  const socket = last();
+  socket.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  at.flow.add({ content: "Next", send: ["Next"], steerable: false });
+  // The tutor goes on to teaching by itself.
+  socket.receive(2, "session_meta", { mastery_session_mode: "study" });
+  socket.receive(3, "content", {}, "Planned.");
+  socket.receive(4, "done", {
+    status: "completed", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+  });
+  await pass(500);
+  assert.deepEqual(
+    started().map((command) => [command.content, command.capability, command.mastery_session_mode,
+      "mastery_path_id" in command]),
+    [["Plan it", "mastery_path", "outline", false], ["Next", "tm_mastery", "study", false]]);
+  at.stop();
+});
+
+test("a reworded question leaves the course path to the server as well", async () => {
+  const question = {
+    ...saved(1, "user", "Why?", null), metadata: { request_snapshot: {
+      content: "Why?", capability: "tm_mastery", workspaceMode: "mastery_path",
+      masteryPathId: "old", masterySessionMode: "study", enabledTools: [],
+    } },
+  };
+  const at = await page([question, saved(2, "assistant", "So.", 1)], ownSettings());
+  void at.flow.edit(1, "Why not?");
+  await pass(300);
+  const [command] = started();
+  assert.deepEqual([command.content, command.capability, "mastery_path_id" in command],
+    ["Why not?", "tm_mastery", false]);
+  at.stop();
+});
+
+test("an unsent question that left the tools to the student goes out again the same", async () => {
+  const at = await page([], {
+    turnSettings: { readStudentTools: () => Promise.reject(new Error("down")) },
+  });
+  at.flow.change({ webSearch: true });
+  Socket.reachable = false;
+  await at.ask("Why?");
+  await pass(60_000);
+  Socket.reachable = true;
+  const [row] = at.open.messages;
+  assert.ok(row.failedSubmission);
+  Socket.all = [];
+  // Read back from the browser, as after loading the page again.
+  at.flow.conversations.dispatch({ type: "RESET_ACCOUNT" });
+  await at.flow.reader.read("s1");
+  const back = at.open.messages[0];
+  assert.equal(back.requestSnapshot?.enabledTools, null);
+  void at.flow.retryUnsent(back.id!);
+  await pass(500);
+  assert.deepEqual(started().map(({ content, tools }) => [content, tools]), [["Why?", null]]);
+  at.stop();
+});
+
+test("does not wait long for the student's tools", async () => {
+  const at = await page([], {
+    turnSettings: { readStudentTools: () => new Promise(() => {}) },
+  });
+  at.flow.change({ webSearch: true });
+  void at.flow.send("Why?");
+  await pass(1_000);
+  assert.equal(started().length, 0);
+  await pass(3_000);
+  assert.deepEqual(started().map(({ tools }) => tools), [null]);
+  at.stop();
+});
