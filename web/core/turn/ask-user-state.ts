@@ -137,8 +137,12 @@ export function pendingAskUserKeyInMessages(
 export const pendingAskUserCard = (events: StreamEvent[] | undefined, turnId?: string | null) =>
   [...pendingCards(events, turnId, false)].at(-1);
 
-/** Whether the answer that this question has is `said`. Undefined when none is among these
- *  messages. */
+/** The server repeats the answers, or this many characters of a text. */
+const REPEATED = 200;
+export const isRepeatedWhole = (text: string) => Array.from(text).length <= REPEATED;
+
+/** Whether the answer that this question has is `said`, as far as the server repeats it. Undefined
+ *  when none is among these messages. */
 export function isAskUserAnswer(
   said: { text?: string; answers?: AskUserAnswer[] },
   messages: MessageWithEvents[], card: string, turnId?: string | null,
@@ -147,15 +151,16 @@ export function isAskUserAnswer(
   const asked = events.filter(({ type }) => type === "tool_result");
   if (pendingCards(events, turnId, false).has(card) ||
       !pendingCards(asked, turnId, false).has(card)) return undefined;
-  const { answers, reply_preview: preview } = events.findLast(({ type, metadata }) =>
-    type === "progress" && metadata?.ask_user_resolved === true &&
-    ["", card.slice("id:".length)].includes(String(metadata.ask_user_tool_call_id ?? "").trim()),
-  )?.metadata ?? {};
+  const { answers, reply_preview: preview } = events.findLast((event) => {
+    const { type, metadata } = event;
+    return type === "progress" && metadata?.ask_user_resolved === true &&
+      eventBelongsToTurn(event, turnId) &&
+      ["", card.slice("id:".length)].includes(String(metadata.ask_user_tool_call_id ?? "").trim());
+  })?.metadata ?? {};
   const words = (all: unknown) => JSON.stringify(Array.isArray(all) && all.length
     ? all.map(({ questionId, text }) => [questionId, text]) : null);
-  // The server repeats the answers, or the first 200 characters of a text.
   return words(answers) === words(said.answers) && (Boolean(said.answers?.length) ||
-    Array.from(said.text ?? "").slice(0, 200).join("") === preview);
+    Array.from(said.text ?? "").slice(0, REPEATED).join("") === preview);
 }
 
 /**

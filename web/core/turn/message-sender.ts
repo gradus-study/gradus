@@ -435,13 +435,11 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     return send(content, original.attachments, undefined, undefined, {
       parentMessageId: original.parentMessageId ?? null,
       editedMessageId: original.id,
+      editedSubmissionId: local?.failedSubmissionId,
       newestSeenMessageId: newestSeenBelow(messages, seen, original.parentMessageId),
       // A new turn with today's model and language, which replaces no unsent message.
       requestSnapshotOverride: snapshot && withCurrentGenerationSettings(
-        {
-          ...snapshot, content, replacesSubmissionId: undefined, replacementRequest: undefined,
-          editedSubmissionId: local?.failedSubmissionId,
-        },
+        { ...snapshot, content, replacesSubmissionId: undefined, replacementRequest: undefined },
         session, options.language(),
       ),
     });

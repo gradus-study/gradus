@@ -4,7 +4,7 @@ import { ApiError } from "../http/errors";
 import { createStore, type Readable } from "../store";
 import type { AskUserAnswer } from "./ask-user-card";
 import {
-  hasPendingAskUserInMessages, isAskUserAnswer, pendingAskUserCard,
+  hasPendingAskUserInMessages, isAskUserAnswer, isRepeatedWhole, pendingAskUserCard,
 } from "./ask-user-state";
 import type { MessageAttachment } from "./attachments";
 import type { ConversationServer, turnSettingsServer } from "./conversation-server";
@@ -136,8 +136,9 @@ export function openConversation(options: ConversationOptions): OpenedConversati
   /** Where the next question goes, when it is a new wording that came back. */
   let rewording: ReturnedMessage["edit"];
   let replying: { given: string; outcome: Promise<Reply> } | undefined;
-  /** The question that turned out to have another answer, which the page may not know yet. */
-  let answered: string | undefined;
+  /** The question that waits, once something was said to it. `isAnswered`: it turned out to have
+   *  another answer, which the page does not know yet. */
+  let posed: { turnId: string; card: string; said: Set<string>; isAnswered: boolean } | undefined;
 
   function find(): SessionEntry | undefined {
     const { sessions } = flow.state.get().conversations;
@@ -151,6 +152,8 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     const session = isCurrent() ? find() : undefined;
     return session?.key === flow.state.get().conversations.selectedKey ? session : undefined;
   }
+  const cardOf = (session: SessionEntry | undefined, turnId: string | null | undefined) =>
+    pendingAskUserCard(session?.messages.flatMap(({ events = [] }) => events), turnId);
   const isAnswering = (session: SessionEntry | undefined) =>
     Boolean(session && hasTurn(session) && !runsInOtherVersion(session));
 
@@ -178,6 +181,8 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     if (session && !messagesInView(session).some((row) => isEditOf(rewording, row))) {
       rewording = undefined;
     }
+    // A later question of the turn can have the same id.
+    if (posed && cardOf(session, posed.turnId) !== posed.card) posed = undefined;
     const now = draw();
     messages.set(now.messages);
     status.set(keepSame(status.get(), now.status));
@@ -244,7 +249,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
   /** The server also says that nothing waits when the reply came a second time, after the
    *  connection was lost, and it has taken the first. Only the question itself tells. */
   async function outcomeOf(
-    said: Exclude<TutorReply, string>, card: string, turnId: string,
+    said: Exclude<TutorReply, string>, card: string, turnId: string, isUnclear: boolean,
   ): Promise<Reply> {
     const { messages: rows = [], sessionId } = find() ?? {};
     let isTaken = isAskUserAnswer(said, rows, card, turnId);
@@ -256,8 +261,8 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       }
     }
     if (isTaken === undefined || !find()) return "gone";
-    if (isTaken) return "accepted";
-    answered = turnId + card;
+    if (isTaken && !isUnclear) return "accepted";
+    if (posed) posed.isAnswered = true;
     onProblem({ code: "alreadyAnswered" });
     return "alreadyAnswered";
   }
@@ -266,10 +271,19 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     // For another turn, or without any, nothing is sent.
     const active = session?.activeTurnId;
     const turnId = (given.turnId ?? active) === active ? active : null;
-    const card = pendingAskUserCard(session?.messages.flatMap(({ events = [] }) => events), turnId);
+    const card = cardOf(session, turnId);
+    const { text } = given;
+    if (card && turnId) {
+      if (posed?.card !== card || posed.turnId !== turnId) {
+        posed = { turnId, card, said: new Set(), isAnswered: false };
+      }
+      if (text) posed.said.add(text);
+    }
+    // The server does not repeat enough to tell two long ones apart.
+    const isUnclear = Boolean(text && !isRepeatedWhole(text) && posed && posed.said.size > 1);
     try {
       if (await flow.reply(given)) return "accepted";
-      return card && turnId ? await outcomeOf(given, card, turnId) : "gone";
+      return card && turnId ? await outcomeOf(given, card, turnId, isUnclear) : "gone";
     } catch {
       // Another account has nothing to do with it.
       if (find()) onProblem({ code: "replyUnconfirmed" });
@@ -301,6 +315,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       const isShown = watchFor(text, files);
       return onScreen(flow.send(text, files, undefined, undefined, edit && {
         parentMessageId: edit.parentMessageId, editedMessageId: edit.messageId,
+        editedSubmissionId: edit.submissionId,
       }), isShown);
     };
     if (isAnswering(session) || sending > 0) {
@@ -325,7 +340,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     if (!session || (!text.trim() && !files.length)) return NOTHING;
     const card = pendingAskUserCard(messagesInView(session).at(-1)?.events);
     const asksBack = Boolean(text.trim() && card) && !runsInOtherVersion(session) &&
-      answered !== `${session.activeTurnId}${card}`;
+      !(posed?.isAnswered && posed.card === card && posed.turnId === session.activeTurnId);
     // The question takes one answer in words, and the one before may still arrive.
     if (asksBack ? working.size : !text.trim() && waitsForStudent(session)) return NOTHING;
     const taken = await busy(() => say(text, files, asksBack));
@@ -484,7 +499,9 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     },
     tookReturned() {
       if (!here()) return;
-      rewording = flow.state.get().returned[stateKey]?.edit;
+      const edit = flow.state.get().returned[stateKey]?.edit;
+      // The composer has words for something else too.
+      rewording = rewording && rewording.messageId !== edit?.messageId ? undefined : edit;
       flow.acceptReturned();
     },
   };

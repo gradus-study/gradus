@@ -137,8 +137,12 @@ function snapshotOf(
   settings: Settings,
   files: MessageAttachment[] | undefined,
 ): MessageRequestSnapshot {
+  const edited = options.editedMessageId !== undefined
+    ? { editedSubmissionId: options.editedSubmissionId } : {};
   if (options.requestSnapshotOverride) {
-    return { ...options.requestSnapshotOverride, ...(files ? { attachments: files } : {}) };
+    return {
+      ...options.requestSnapshotOverride, ...(files ? { attachments: files } : {}), ...edited,
+    };
   }
   const { historyReferences, questionNotebookReferences, bookReferences } = settings;
   // The bubble names who the message was handed to, as the one the server stores will.
@@ -168,6 +172,7 @@ function snapshotOf(
     ...(settings.createTarget ? { createTarget: settings.createTarget } : {}),
     ...(settings.llmSelection ? { llmSelection: settings.llmSelection } : {}),
     ...(settings.capabilityOnce ? { capabilityOnce: true } : {}),
+    ...edited,
   };
 }
 

@@ -38,14 +38,19 @@ export const isEditOf = (
 
 /** For a composer that has not taken the first one yet. What is not all about one question goes
  *  to none. */
-export const bothReturned = (first: ReturnedMessage, next: ReturnedMessage): ReturnedMessage => ({
-  sessionKey: next.sessionKey,
-  content: [first.content, next.content].filter(Boolean).join("\n"),
-  attachments: [...first.attachments, ...next.attachments],
-  missing: [...first.missing, ...next.missing],
-  isRefused: first.isRefused || next.isRefused,
-  edit: first.edit?.messageId === next.edit?.messageId ? next.edit : undefined,
-});
+export function bothReturned(first: ReturnedMessage, next: ReturnedMessage): ReturnedMessage {
+  const [before, now] = [first, next].map(({ content, attachments, missing, isRefused, edit }) =>
+    JSON.stringify([content, attachments, missing, isRefused, edit?.messageId]));
+  if (before === now) return next;
+  return {
+    sessionKey: next.sessionKey,
+    content: [first.content, next.content].filter(Boolean).join("\n"),
+    attachments: [...first.attachments, ...next.attachments],
+    missing: [...first.missing, ...next.missing],
+    isRefused: first.isRefused || next.isRefused,
+    edit: first.edit?.messageId === next.edit?.messageId ? next.edit : undefined,
+  };
+}
 
 export function returnedMessage(
   sessionKey: string,
