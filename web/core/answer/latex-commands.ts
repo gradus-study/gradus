@@ -1,3 +1,6 @@
+// Modified by the Gradus project, 2026.
+// SPDX-License-Identifier: Apache-2.0
+// Derived from DeepTutor: web/lib/latex-commands.ts.
 /**
  * KaTeX control-sequence names, extracted from the bundled `katex` build.
  *

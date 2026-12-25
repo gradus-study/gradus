@@ -1,3 +1,6 @@
+// Modified by the Gradus project, 2026.
+// SPDX-License-Identifier: Apache-2.0
+// Derived from DeepTutor: web/lib/rehype-dir-auto.ts.
 /**
  * Let each block of rendered Markdown take its reading direction from its own
  * text (``dir="auto"``), so an Arabic paragraph sits right-aligned beside an

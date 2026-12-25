@@ -1,11 +1,10 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
-import type { StreamEvent } from "@/features/chat/model/protocol";
+import type { StreamEvent } from "../turn/protocol";
 
-import { encodeReaderAttachmentId, type ReaderAttachmentRef } from "./attachment-file";
-import { citedLibraryName, encodeReaderBookId } from "./book-id";
-import { CitationNavigation } from "./citation-navigation";
-import type { ReaderTabTarget } from "./sidebar-url";
+import { encodeReaderAttachmentId, type ReaderAttachmentRef } from "../reading/attachment-id";
+import { citedLibraryName, encodeReaderBookId } from "../reading/book-id";
+import { readerTargetRoute, type ReaderTabTarget } from "../reading/reader-target";
 
 /** An absolute web address a `web` source row can open in a new tab. */
 const WEB_URL = /^https?:\/\//i;
@@ -363,7 +362,7 @@ export class CitationResolver {
       citedPageId: pageId,
       label: filename,
     };
-    return { kind: "book", href: CitationNavigation.readerRoute(target), target };
+    return { kind: "book", href: readerTargetRoute(target), target };
   }
 
   /**
@@ -392,14 +391,14 @@ export class CitationResolver {
         CitationResolver.text(source.title) ||
         documentKey,
     };
-    return { kind: "book", href: CitationNavigation.readerRoute(target), target };
+    return { kind: "book", href: readerTargetRoute(target), target };
   }
 
   /**
    * Every marker form the answer may write for one numbered row: the bare
    * number, the `rag-`/`web-` prefix naming its kind, and the generic `src-`
    * and `code-`, which the display layer also treats as reference N
-   * (`web/lib/markdown-display.ts:383`). No backend tool writes a prefix;
+   * (`markdown-display.ts`). No backend tool writes a prefix;
    * they stay accepted because the renderer keeps answering them.
    */
   private static keysFor(

@@ -45,6 +45,10 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }))
+vi.mock('@/core/workspace', () => ({
+  activeWorkspaceId: () => 'workspace-a',
+  scopedUrl: (url: string) => url,
+}))
 vi.mock('@/lib/workspace-scope', () => ({
   activeWorkspaceId: () => 'workspace-a',
   scopedUrl: (url: string) => url,

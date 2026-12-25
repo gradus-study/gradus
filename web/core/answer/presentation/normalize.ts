@@ -1,5 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { looksLikeDisplayMath } from '@/lib/latex-normalize'
+import { looksLikeDisplayMath } from '../latex-normalize'
 import { mathSpanMatcher } from '../math-spans'
 import { protectedSpans } from './protected-spans'
 

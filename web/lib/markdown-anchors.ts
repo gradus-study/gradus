@@ -118,10 +118,10 @@ export class CitationAnchor {
    *
    * `3`, `rag-3`, `web-3`, `src-3` and `code-3` all name entry 3 — the same
    * set the display layer accepts as a prefixed marker
-   * (`web/lib/markdown-display.ts:383`). No backend tool emits a prefix;
+   * (`web/core/answer/markdown-display.ts`). No backend tool emits a prefix;
    * `code-` survives only because the renderer still accepts it.
    *
-   * Research markers (`CIT-1-01`, `PLAN-01`, `web/lib/markdown-display.ts:385`)
+   * Research markers (`CIT-1-01`, `PLAN-01`, `web/core/answer/markdown-display.ts`)
    * are not entry numbers: the report writes its own `<details
    * id="references">` list and links each marker straight at its `ref-cit-…`
    * anchor (`deeptutor/agents/research/pipeline.py:1422-1458`,

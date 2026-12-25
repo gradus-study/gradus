@@ -1,4 +1,6 @@
 // Modified by the Gradus project, 2026.
+// SPDX-License-Identifier: Apache-2.0
+// Derived from DeepTutor: web/lib/latex-normalize.ts.
 
 /**
  * Turn the maths an LLM actually writes into the maths remark-math can parse.

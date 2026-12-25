@@ -5,7 +5,7 @@ import remarkDirective from 'remark-directive'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 
-import { repairChineseEmphasis } from '@/lib/markdown-display'
+import { repairChineseEmphasis } from '../markdown-display'
 import { normalizePresentationProse } from './normalize'
 import { protectedSpans } from './protected-spans'
 import { directiveRegistry } from './registry'
