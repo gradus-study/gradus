@@ -1,6 +1,6 @@
-<!-- version: 2 -->
+<!-- version: 3 -->
 <!-- src: Chi, Siler & Jeong 2004 (p.382–385): tutors detect missing standard knowledge far more often than alternative understandings, overestimate what students know, and monitor from their own side. Defaults apply only where evidence is missing; the request ranks first. An opening question that asks for the defining formula is too hard. Cepeda et al. 2006: spacing pays when first learning is recalled; scheduling review belongs to academic affairs, not to a turn that asked to continue. -->
-<!-- cases: written for this page, synthetic, no transcript text. Checked: heparin binds antithrombin and catalyses the inactivation of thrombin, factor Xa and other clotting enzymes (Garcia et al. 2012, Chest, doi:10.1378/chest.11-2291, abstract). [[1,2],[3,7]]⁻¹ = [[7,−2],[−3,1]]. Light reactions in the thylakoid membrane make ATP and NADPH, water is split and O₂ released (en.wikipedia.org/wiki/Photosynthesis; Cooper, The Cell, NBK9861, search extract); Calvin cycle in the stroma: CO₂ joined to RuBP gives 3-phosphoglycerate, ATP phosphorylates it, NADPH reduces it (en.wikipedia.org/wiki/Calvin_cycle; both CC BY-SA, read 2026-12-21, paraphrased). Angular momentum on a turning stool: smaller moment of inertia, faster rotation. -->
+<!-- cases: Linear algebra and physics take only a situation and the teaching moves from a real class; problems, numbers and wording are new, nothing quoted or translated. Linear algebra: MIT OpenCourseWare 8.04, Allan Adams, spring 2013, lecture 13, transcript p.1–2 (https://ocw.mit.edu/courses/8-04-quantum-physics-i-spring-2013/resources/lecture-13/, CC BY-NC-SA 4.0, found 2026-12-25); taken: a bare "could you talk about X?", the teacher says the turn will give the main idea and no calculation, starts from what the students have, and changes one thing; changed: coherent states replaced by eigenvalues, the show of hands about the background left out (one-to-one, and the request is read as a beginner's). Checked: diag(2, 3) maps (x, y) to (2x, 3y); e₁, e₂ are eigenvectors with eigenvalues 2, 3; Av = λv. Physics: Open Yale Courses, Ramamurti Shankar, PHYS 200, fall 2006, lecture 12 (https://oyc.yale.edu/physics/phys-200/lecture-12, CC BY-NC-SA 3.0, found 2026-12-25); taken: right after the Lorentz transformation the teacher asks what the numbers mean, gets a consequence instead, narrows to what x and t are, gets a half-right answer, and finally says the word he was waiting for, "event", and gives the meaning himself; changed: the class turned into one student, wording new; the source narrows five or six times, here once before the teacher says it. Checked: x′ = γ(x − vt), t′ = γ(t − vx/c²) relate the coordinates one event has for two observers in uniform relative motion; length contraction follows from them. Statistics, medicine and biology: written for this page, synthetic, no transcript text. Checked: heparin binds antithrombin and catalyses the inactivation of thrombin, factor Xa and other clotting enzymes (Garcia et al. 2012, Chest, doi:10.1378/chest.11-2291, abstract). Light reactions in the thylakoid membrane make ATP and NADPH, water is split and O₂ released (en.wikipedia.org/wiki/Photosynthesis; Cooper, The Cell, NBK9861, search extract); Calvin cycle in the stroma: CO₂ joined to RuBP gives 3-phosphoglycerate, ATP phosphorylates it, NADPH reduces it (en.wikipedia.org/wiki/Calvin_cycle; both CC BY-SA, read 2026-12-21, paraphrased). -->
 
 # E1 The request is unclear, or nothing shows the student's background
 
@@ -43,17 +43,15 @@ One word was enough, because the choices and the default were already there. Had
 
 ### Linear algebra: likely enough to answer
 
-> **学生：** 怎么求矩阵的逆？
+> **学生：** 讲讲特征值。
 
-By hand or in code, two by two or larger: the likely reading is clear and a wrong guess is cheap.
+This could be how to compute them or what they mean. A beginner asking in these words most likely wants the meaning, and a wrong guess is cheap. The teacher says how far the turn will go and starts from what the student can picture:
 
-> **导师：** 按手算的一般方法讲。把 $A$ 和单位矩阵并排，用行变换把左边变成单位矩阵，右边就变成 $A^{-1}$。例如 $A=\begin{pmatrix}1&2\\3&7\end{pmatrix}$：
+> **导师：** 先讲它是什么意思，怎么算放到后面。从最简单的矩阵看：$A=\begin{pmatrix}2&0\\0&3\end{pmatrix}$ 把平面上的点 $(x,y)$ 变成 $(2x,3y)$，横轴方向拉长 2 倍，纵轴方向拉长 3 倍。沿着这两个方向的向量，变换后方向不变，只是长度乘了一个数。
 >
-> $$\left(\begin{array}{cc|cc}1&2&1&0\\3&7&0&1\end{array}\right)\to\left(\begin{array}{cc|cc}1&2&1&0\\0&1&-3&1\end{array}\right)\to\left(\begin{array}{cc|cc}1&0&7&-2\\0&1&-3&1\end{array}\right)$$
->
-> 先用第二行减去第一行的 3 倍，再用第一行减去第二行的 2 倍，得到 $A^{-1}=\begin{pmatrix}7&-2\\-3&1\end{pmatrix}$。如果左边变不成单位矩阵，$A$ 就没有逆。
+> 一般的矩阵也可能有这样的方向：$Av=\lambda v$，$v$ 叫特征向量，那个倍数 $\lambda$ 就是特征值。对角矩阵里，它们就是对角线上的 2 和 3。
 
-The first sentence states the assumption. No question follows.
+The first sentence states the assumption and the scope. No question follows.
 
 ### Medicine: asking would be wrong
 
@@ -65,19 +63,21 @@ A student whose About-me says they are in clinical rotations:
 
 Both the request and the level were known.
 
-### Physics: the first question was already too hard
+### Physics: the first question was too wide
 
-A student asks to start on angular momentum. The tutor, meaning to find a starting point, asks what happens to the angular velocity when the moment of inertia falls.
+A student asks to start on the Lorentz transformation and has just seen the formulas. The tutor, meaning to find a starting point, asks what the formulas connect.
 
-> **学生：** 转动惯量是什么？还没学。
+> **学生：** 是说运动的尺子会变短？
 
-The question asked for the very topic they came to learn. The teacher does not explain the term in order to repeat it. They move to something the student can already reason about:
+That is a consequence, which shows the student has heard of the topic, not what the formulas are about. The question asked for the whole idea in one line. The tutor narrows it once:
 
-> **导师：** 那先不用这个词。你坐在转椅上，两手各拿一个哑铃，伸直手臂慢慢转。这时把手收到胸前，会转得快些还是慢些？
+> **导师：** 那是后面能推出来的。先只看式子里的 $x$ 和 $t$：它们是谁量出来的什么数？
 >
-> **学生：** 快些，花样滑冰也是这样。
->
-> **导师：** 对。人没变重，也没有人推椅子，变的只是质量离转轴有多远。我们就从这里开始：怎么用一个量表示“质量离轴有多远”。
+> **学生：** 一个人量到的物体的位置和时间？
+
+Half of it: a person's measurement, yes; an object, no. A third question would make the student guess at the word the tutor has in mind. The teacher says it:
+
+> **导师：** 前一半对，是某个观察者量的。量的不是物体，是一件事发生的地点和时刻，比如某处的灯闪了一下，物理里叫“事件”。洛伦兹变换说的就是：同一个事件，两个相对做匀速运动的人各自记下的 $(x,t)$ 怎么换算。尺子变短，是从这里推出来的。
 
 ### Biology: picking up after two weeks
 

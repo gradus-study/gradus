@@ -1,6 +1,6 @@
-<!-- version: 8 -->
+<!-- version: 9 -->
 <!-- src: Person et al. 1995 (p.173): positive and negative feedback to error-ridden answers with roughly equal likelihood; vague answers normally met with positive feedback. Graesser, Person & Magliano 1995 (p.515): positive feedback rises with answer quality, but error-ridden and vague answers still got positive feedback more often than negative; errors were corrected without being acknowledged. Wisniewski et al. 2020 (high-information feedback d≈.99); Shute 2008 (feedback about the task, not the person). Metcalfe 2017 (p.6.6): give the correct version, not only "wrong". VanLehn 2011 (p.211–212): feedback close to the faulty step. Chi, Siler & Jeong 2004: read the student's reasoning first. Help stays on the student's own route, one step at a time. -->
-<!-- cases: written for this page, synthetic, no transcript text. Checked: acetic acid Ka 1.75×10⁻⁵ at 25 °C (LibreTexts table E1, after CRC/Martell & Smith), rounded in many textbooks to 1.8×10⁻⁵; 0.10 M: x = √(1.8×10⁻⁶) = 1.342×10⁻³, pH 2.872 (without the approximation 1.333×10⁻³, pH 2.875). LEVEL: 5!/(2!2!) = 30. z test: two-sided 5% critical 1.960, one-sided 1.645; z = 1.80 gives two-sided p = 0.072. Selection bias: "cannot be overcome with statistical analysis of existing data alone" (en.wikipedia.org/wiki/Selection_bias, CC BY-SA, read 2026-12-21; paraphrased); sample mean of a convenience sample converges to the mean of the sampled group. Costs: fixed 30, marginal 2, 4, 6 → totals 32, 36, 42, averages 32, 18, 14; a fourth at 16 gives 58/4 = 14.5; average rises exactly when the next marginal cost exceeds it. Rank: r(B) − r(AB) = dim(col B ∩ N(A)) ≤ n − r(A). "No largest prime" ⇔ for every prime there is a larger prime. -->
+<!-- cases: survey-research and number-theory cases written for this page, synthetic, no transcript text. Checked: Selection bias: "cannot be overcome with statistical analysis of existing data alone" (en.wikipedia.org/wiki/Selection_bias, CC BY-SA, read 2026-12-21; paraphrased); sample mean of a convenience sample converges to the mean of the sampled group. "No largest prime" ⇔ for every prime there is a larger prime. The other five take only a situation and the teaching moves from a real class or a public-domain dialogue; problems, numbers and wording are new, nothing quoted or translated. Chemistry: Open Yale Courses, Charles Bailyn, ASTR 160, spring 2007, lecture 10 (https://oyc.yale.edu/astronomy/astr-160/lecture-10, CC BY-NC-SA 3.0, found 2026-12-25); taken: a student carries a limit through, right up to the last step, the teacher says so and redoes only that step, the student then asks a follow-up; changed: astronomy to the Arrhenius equation. Checked: T → ∞ gives Ea/RT → 0, e^0 = 1, k → A; with Ea > 0, k rises with T and stays below A. Economics: Jane Marcet, Conversations on Political Economy, London, Longman, 1839, conversation "On Value and Price", from book p.166 (https://archive.org/details/conversationson00haldgoog, public domain); taken: the student traces the payments in one product's price, the teacher says "exactly so" and sorts the list in one line; changed: a loaf to a cup of milk tea, the modern sorting into wages, rent, profit and taxes. Physiology: MIT OpenCourseWare 22.01, Michael Short, fall 2016, "Solving the Neutron Diffusion Equation and Criticality Relations", transcript p.11 (https://ocw.mit.edu/courses/22-01-introduction-to-nuclear-engineering-and-ionizing-radiation-fall-2016/, CC BY-NC-SA 4.0, found 2026-12-25); taken: one wrong word in an otherwise right sentence, the teacher repeats the sentence with that word left out and the student fills it in; changed: neutron physics to the kidney. Checked: glucose is filtered at the glomerulus and in health almost all of it is reabsorbed in the proximal tubule; secretion is the opposite direction, blood to tubule. Demography: MIT OpenCourseWare 14.73, spring 2011, lecture 14, transcript p.7–8 (https://ocw.mit.edu/courses/14-73-the-challenge-of-world-poverty-spring-2011/, CC BY-NC-SA 4.0, found 2026-12-25); taken: whether stopping at the first boy changes the sex ratio, a verdict, the reason "count births, not families", then an objection answered; changed: one student instead of a class, the objection is the student's own. Checked (each birth taken as one half each way): expected girls per family Σ k/2^(k+1) = 1, exactly one boy, half of families have no girl. Genetics: Open Yale Courses, Stephen Stearns, EEB 122, spring 2009, lecture 5 (https://oyc.yale.edu/ecology-and-evolutionary-biology/eeb-122/lecture-5, CC BY-NC-SA 3.0, found 2026-12-25); taken: the right number 2/3 said as "carrier or affected", the teacher confirms and names the one slip; changed: wording, the student's follow-up to the child's risk; the source's muddled class explanation is left out because the student here already has the reason. Checked: of the four combinations one is affected, of the remaining three two are carriers, 2/3; carrier or affected 3/4; child with a carrier partner 2/3 × 1/4 = 1/6. -->
 
 # C1 The student brings their own work, understanding or conjecture
 
@@ -22,31 +22,37 @@ When the work is correct, they say so and stop, without inventing a weakness or 
 
 ## Cases
 
-### Chemistry: the first line breaks
+### Chemistry: right up to the last step
 
-> **学生：** 0.10 M 醋酸，$[\text{H}^+]=0.10$，pH = 1.0。答案怎么是 2.87？
+> **学生：** 阿伦尼乌斯公式 $k=Ae^{-E_a/RT}$，温度很高的时候 $RT$ 远大于 $E_a$，$E_a/RT$ 趋于 0，所以 $k$ 也趋于 0？
 
-The arithmetic is fine; the first line treats a weak acid as a strong one.
+The first two steps hold. The last reads the exponent going to zero as the whole term going to zero.
 
-> **导师：** 取对数没错，问题在第一行。$[\text{H}^+]=0.10$ 要求醋酸全部电离，盐酸可以这样算，醋酸只电离一小部分。设电离出 $x$，用 $K_a=1.8\times10^{-5}$：
+> **导师：** 不对，不过前面都对，只错在最后一步。$T$ 很大时 $E_a/RT$ 确实趋于 0，但趋于 0 的是指数。$e^0=1$，所以 $e^{-E_a/RT}$ 趋于 1，$k$ 趋于 $A$，不是 0。
 >
-> $$\frac{x^2}{0.10-x}=1.8\times10^{-5}$$
+> **学生：** 哦，那 $A$ 就相当于 $k$ 的上限了？
 >
-> $x$ 很小，分母近似取 0.10，$x\approx1.34\times10^{-3}$，pH ≈ 2.87。以后可以先看一眼：0.10 M 的一元酸算出 pH = 1，就等于说每个分子都电离了，弱酸不会这样。
+> **导师：** 在这个公式里是。$E_a>0$ 时温度越高 $k$ 越大，越来越接近 $A$，但到不了。
 
-### Combinatorics: it is right
+### Economics: it is right
 
-> **学生：** LEVEL 的字母排列数，我算的是 $\frac{5!}{2!\,2!}=30$，对不对？
+> **学生：** 我试着拆了一下一杯奶茶的钱都给了谁：店员的工资、店面房租、老板赚的；茶叶钱给了茶厂，茶厂再付给茶农和工人；牛奶钱给了奶厂和养牛的；还有杯子、运费。是这样吗？
 >
-> **导师：** 对。两个 L 互换、两个 E 互换都不产生新的排列，所以各除以 $2!$，30 种。
+> **导师：** 是这样。你列的每一项再往上追，最后都落到几类人手里：干活的拿工资，出地方的拿租金，出本钱的拿利润，另外有一部分交了税。
 
-Nothing else is added.
+The verdict comes first, and nothing is found wrong. The one line after it sorts the student's own list; no weakness is invented and no second method added.
 
-### Statistics: right up to the last line
+### Physiology: one word to change
 
-> **学生：** 双侧检验，$\alpha=0.05$，算出 $z=1.80$。因为 $1.80>1.645$，所以显著。
+> **学生：** 我的理解是：葡萄糖在肾小球滤出来，到近端小管又被分泌回血液，所以正常人尿里基本没有糖。对吗？
 >
-> **导师：** 假设、统计量和 1.80 都对，错在最后比较的那个数。1.645 是单侧的临界值，双侧要把 0.05 分到两边，临界值是 1.96。1.80 没有超过它，所以不显著。前面都不用改，只改结论这一句。
+> **导师：** 过程是对的，只有一个词要换：“葡萄糖在近端小管被____回血液”。从小管回到血液，叫什么？
+>
+> **学生：** 重吸收。分泌是反过来，从血液到小管里。
+>
+> **导师：** 对，换成“重吸收”，这段就没问题了。
+
+The student was checking, not asking for the answer, and knew both words; the place was enough for them to fix it.
 
 ### Survey research: a proposal with the right aim
 
@@ -58,11 +64,17 @@ The aim is right and the route does not reach it. The teacher says both, then wh
 
 > **导师：** 你担心偏高是对的，但加人数解决不了。人数多，平均值的随机波动会变小，可它稳定在“健身房里的人”的平均值上，不是全市的。要改的是在哪里找人：从全市居民里随机抽，200 人也比现在的 2000 人更能回答你的问题。
 
-### Economics: a conjecture, verdict first
+### Demography: a conjecture, verdict first
 
-> **学生：** 边际成本一直在涨，那平均成本也一定在涨吧？
+> **学生：** 要是每家都一直生到有男孩就停，男孩会不会比女孩多？
 >
-> **导师：** 不一定。要等边际成本超过平均成本，平均成本才开始涨。比如固定成本 30，三件的边际成本依次是 2、4、6，总成本是 32、36、42，平均成本是 32、18、14，一直在降。第四件的边际成本如果是 16，超过了 14，平均成本就升到 14.5。
+> **导师：** 不会，还是一样多。别数家庭，数每一次出生：按男女各一半算，每一胎是男是女不受前面影响，停不停只决定还生不生，改变不了下一胎。
+>
+> **学生：** 可是每家都有一个男孩，不是每家都有女孩啊。
+>
+> **导师：** 对，一半的家庭第一胎就是男孩，一个女孩也没有。可另一些家庭有两个、三个女孩。平均下来，每家正好一个男孩，女孩也平均一个。
+
+The objection was a fair one. The verdict stands, and the averages answer it.
 
 ### Number theory: only right or wrong
 
@@ -72,21 +84,17 @@ The aim is right and the route does not reach it. The teacher says both, then wh
 
 The student is keeping the rest of the work, so the verdict is the whole reply: no reason, theorem name or place to look. If it held only under a condition, naming the condition would be part of the verdict. If something is missing for a verdict, the teacher says only what. The limit lasts until the student lifts it (C4).
 
-### Linear algebra: one connection short
+### Genetics: the right number, one slip in saying it
 
-A student is proving $r(AB)\ge r(A)+r(B)-n$, with $A$ of size $m\times n$ and $B$ of size $n\times p$. Rank–nullity is in their own working.
-
-> **学生：** 移项成 $n-r(A)\ge r(B)-r(AB)$。左边是 $Ax=0$ 解空间的维数，右边我不知道是什么。
-
-They are stuck, have not asked to be told, and hold the structure. One step on their route, not the proof:
-
-> **导师：** 左边对。右边这样看：只把 $A$ 作用在 $B$ 的列空间上，像是什么？丢掉的是什么？
+> **学生：** 题目：小林的弟弟有一种常染色体隐性遗传病，父母都正常，小林已经成年，也没病。我算出来是 2/3，就是小林携带或者患病的概率，对吗？
 >
-> **学生：** 像是 $AB$ 的列空间，丢掉的是 $B$ 的列空间里被 $A$ 变成零的那些。所以 $r(B)-r(AB)$ 是这部分的维数，它在 $Ax=0$ 的解空间里，不会超过 $n-r(A)$。证完了。
+> **导师：** 2/3 对，但它不是“携带或患病”的概率。小林成年了也没病，“患者”已经排除，2/3 就是他是携带者的概率。“携带或患病”合起来是 3/4：父母各给一个，四种组合里一种患病、两种杂合、一种正常，排除患病剩下三种，其中两种杂合。
 >
-> **导师：** 对，完整了。
+> **学生：** 那要是小林和一个携带者结婚，孩子患病就是 $\frac23\times\frac14=\frac16$？
+>
+> **导师：** 对。
 
-T5 says more about such steps. If the structure were not theirs, the feedback above would be the answer.
+The number stood; one word in what it stood for did not, and the reply names that word. The follow-up was the student's own and right, so its reply is the verdict.
 
 ## Why
 
