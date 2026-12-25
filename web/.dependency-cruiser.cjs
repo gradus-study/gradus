@@ -20,7 +20,8 @@ module.exports = {
         "Pass anything from a framework, the browser page or another directory in as an argument.",
       severity: "error",
       from: { path: "^core/" },
-      to: { path: "^(?!(core|contracts)/|node_modules/(unified|remark-[^/]+|katex)/)" },
+      // An entry that the resolver does not find, such as katex/contrib/mhchem, keeps its bare name.
+      to: { path: "^(?!(core|contracts)/|(node_modules/)?(unified|remark-[^/]+|katex)/)" },
     },
     {
       name: "shared-does-not-depend-up",

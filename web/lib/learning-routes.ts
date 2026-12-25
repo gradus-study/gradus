@@ -7,22 +7,10 @@ const inWorkspace = (path: string, id: string) => id ? scopedUrl(path, id) : pat
 export const LEARNING_HUB = '/learning'
 export const PRACTICE_HOME = `${LEARNING_HUB}/practice`
 export const MASTERY_HOME = `${LEARNING_HUB}/mastery`
-export const READER_HOME = `${LEARNING_HUB}/reader`
+export { READER_HOME, readerPageRoute } from '@/core/reading/reader-target'
 
 const segment = (value: string) => encodeURIComponent(value.trim())
 
-/** The Gradus reader opens a knowledge-base document at a page. */
-export function readerPageRoute(
-  bookId: string,
-  pageId?: string | null,
-  options: { source?: string | null; workspaceId?: string } = {},
-): string {
-  const query = new URLSearchParams()
-  if (pageId?.trim()) query.set("page", pageId.trim())
-  if (options.source?.trim()) query.set("source", options.source.trim())
-  const suffix = query.size ? `?${query.toString()}` : ""
-  return inWorkspace(`${READER_HOME}/${segment(bookId)}${suffix}`, options.workspaceId ?? activeWorkspaceId())
-}
 /** Gradus: a course's detail page, opened from "My learning" and the sidebar's course folders. */
 export function courseDetailRoute(courseId: string): string {
   return `${LEARNING_HUB}/courses/${segment(courseId)}`

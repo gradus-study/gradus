@@ -1,8 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
-import { readerPageRoute } from "@/lib/learning-routes";
-
-import type { ReaderTabTarget } from "./sidebar-url";
+import { readerTargetRoute, type ReaderTabTarget } from "@/core/reading/reader-target";
 
 /** Where a citation's reader can appear. */
 export interface ReaderOpenDestination {
@@ -34,11 +32,7 @@ export class CitationNavigation {
 
   /** The full-screen reader route for a book and the page a citation names. */
   static readerRoute(target: ReaderTabTarget): string {
-    return readerPageRoute(
-      target.bookId,
-      target.citedPageId || target.pageId,
-      { source: target.source },
-    );
+    return readerTargetRoute(target);
   }
 
   static openReader(
