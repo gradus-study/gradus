@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from tm.infra.model_json import read_arguments
+from tm.infra.model_json import parse_json_object, read_arguments
 from tm.services import dialogue_planner as dp
+from tm.services.teaching_plan import FILL_SCHEMA, OUTLINE_SCHEMA
 
 #: What a model really sent to fill_plan, for questions made up for a test.
 SENT = json.loads((Path(__file__).parents[1] / "fixtures/teaching_plans/fill-arguments.json").read_text("utf-8"))
@@ -27,17 +28,17 @@ def test_the_place_where_real_arguments_break_is_shown(name, place, reason):
 
 def test_brackets_missing_at_the_very_end_are_added():
     raw = SENT["closing_missing_at_the_end"]
-    assert read_arguments(raw).value == json.loads(raw + "]}")
+    assert read_arguments(raw, FILL_SCHEMA).value == json.loads(raw + "]}")
+    # Without knowing what belongs where nothing is added.
+    assert read_arguments(raw).value is None
 
 
 @pytest.mark.parametrize("raw, still_open", [
     ('{"items": [{"id": "1", "say": "cut o', ""),
     ('{"items": [{"id": "1", "say": "a"', "}]}"), ('{"items": [{"id": "1"},', "]}"),
-    # The bracket is missing after the claim; at the end it would make item 2 one of the claims.
-    ('{"items": [{"id": "1", "run": [{"lhs": "1", "rhs": "1"}, {"id": "2", "say": "b"}]}', "]}"),
 ])
 def test_what_may_be_cut_off_or_missing_elsewhere_is_not_completed(raw, still_open):
-    read = read_arguments(raw)
+    read = read_arguments(raw, FILL_SCHEMA)
     assert read.value is None and (f"in this order: {still_open}." in read.problem if still_open
                                    else "Unterminated string." in read.problem)
 
@@ -74,3 +75,50 @@ def test_every_other_tool_reads_its_arguments_the_same_way():
     broken = json.dumps({**claim, "vars": {"x": ["interval", 0, 1]}}).replace("1]", "1)")
     assert "1>>>)" in asyncio.run(checker.invoke(broken))["error"]
     assert checker.calls == 0 and "interval" not in json.dumps(checker.checks)
+
+
+_STUDENT = '{"student": [], "points": [{"id": "1", "gist": "a", "from": []}, {"id": "2", "gist": "b", "from": ["1"]'
+
+
+@pytest.mark.parametrize("raw, schema, place", [
+    # What stands after point 2 would become part of it, the handoff among it.
+    (_STUDENT + ', "question": null, "shape": null, "handoff": "academic_affairs", "x": {}}', OUTLINE_SCHEMA, '>>>"question"'),
+    ('{"student": [], "points": [], "question": {"id": "q1", "gist": "a", "from": [], "handoff": "none", "shape": []}',
+     OUTLINE_SCHEMA, '>>>"handoff"'),
+    ('{"items": [{"id": "1", "say": "a", "run": [], "submit": true}]', FILL_SCHEMA, '>>>"submit"'),
+    ('{"items": [{"id": "1", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {}, "basis": "made up"}]}', FILL_SCHEMA,
+     '>>>"basis"'),
+    ('{"items": [{"id": "1", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {"x": "real", "basis": ""}}]}',
+     FILL_SCHEMA, '>>>"basis"'),
+    ('{"items": [{"id": "1", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {}}, {"id": "2", "say": "b"}]}',
+     FILL_SCHEMA, '>>>"id": "2"'),
+    ('{"items": [{"id": "1", "from": ["s1", {"id": "2", "say": "b"}]}', FILL_SCHEMA, '>>>"id": "2"'),
+])
+def test_nothing_is_completed_when_a_field_would_end_up_in_the_wrong_place(raw, schema, place):
+    # As they stand they lack only brackets, and with these at the end they are JSON.
+    read = read_arguments(raw, schema)
+    assert read.value is None and place in read.problem and "missing bracket before it" in read.problem
+
+
+def test_an_outline_that_stops_before_its_required_fields_is_not_completed():
+    read = read_arguments(_STUDENT + "}", OUTLINE_SCHEMA)
+    assert read.value is None and "They end too early" in read.problem
+
+
+@pytest.mark.parametrize("text", ["one.\nBut two", "a\nThese", "a\nnow", "a\nnumber", "a\ne.g. b", "a\ni = 1", "a\nu[n] = 1",
+                                  "a\n\nnotes", "name\tvalue", "a\r\nThen", "$a$\nexists", "$x = 1$\nThe rest"])
+def test_a_line_break_before_a_word_stays_one(text):
+    raw = json.dumps({"say": text})
+    assert parse_json_object(raw) == {"say": text}
+    # Also beside LaTeX that has to be mended: only that place changes.
+    assert parse_json_object(raw[:-2] + r' $\sigma \theta \nu$"}') == {"say": text + r" $\sigma \theta \nu$"}
+
+
+@pytest.mark.parametrize("latex", [
+    r"\nu", r"$\nu = 3$", r"\(\nu\)", r"a \neq b", r"$a \ne b$", r"\nabla f", r"\text{s}", r"\theta", r"a \times b",
+    r"\rho", r"\right)", r"\beta", r"\bar x", r"\frac{1}{2}", r"\forall x", r"$x \notin A$", r"$\neg p$", r"\tan x"])
+def test_a_single_backslash_before_a_command_is_latex(latex):
+    assert parse_json_object('{"say": "%s"}' % latex) == {"say": latex}
+    assert parse_json_object('{"say": "one.\\nBut %s"}' % ("$" + latex.strip("$") + "$")) == {
+        "say": "one.\nBut $" + latex.strip("$") + "$"}
+    assert parse_json_object(json.dumps({"say": latex})) == {"say": latex}

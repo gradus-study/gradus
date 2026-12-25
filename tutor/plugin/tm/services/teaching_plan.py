@@ -58,7 +58,8 @@ def _outline_item(gist: str) -> Dict[str, Any]:
 #: The cells that fill an item of the outline.
 _FILLING: Dict[str, Any] = {
     "say": _text_schema(
-        "This part of the reply's content in note form; the writer reads nothing else of the point, not its gist "
+        "This part of the reply's content in note form: only what is to be explained to the student, not how you "
+        "checked it or how the reply is to be written. The writer reads nothing else of the point, not its gist "
         "either. [N] where the student sees source N cited; (new: its meaning in a few words) after a term or "
         "symbol new to the student; [fig-1] to show that figure from <figures>, with what to find in it. Of the "
         "question: what it must find out, not its wording."),
@@ -66,8 +67,9 @@ _FILLING: Dict[str, Any] = {
         "Only what can be looked up: [material 2] for source 2 of this turn; [wiki D1] for a page you opened or "
         "were given; \"made up\" for an example or numbers of your own; the student's own words, quoted. Else \"\"."),
     "run": {"type": "array", "maxItems": MAX_CLAIMS_PER_ITEM, "items": _claim_schema(),
-            "description": "What in the point can be calculated, as claims the program runs, each lhs op rhs "
-                           "written as for check_calculation; [] when nothing can be."},
+            "description": "One claim for every result in the point that you worked out yourself (a simplification, "
+                           "an expansion, an integral, a number), each lhs op rhs written as for "
+                           "check_calculation; the program checks them. [] only when the point has no such result."},
 }
 
 
@@ -466,12 +468,14 @@ class Filled:
         changed: the ids and fields touched.
         filled: the ids whose ``say`` was given.
         refused: for the model, each entry that was left out, and why.
+        refused_ids: the ids and fields these were meant for, "" where that is not known.
     """
 
     plan: TurnPlan
     changed: Tuple[str, ...]
     filled: Tuple[str, ...]
     refused: Tuple[str, ...]
+    refused_ids: Tuple[str, ...] = ()
 
 
 class _EntryRefused(ValueError):
@@ -492,15 +496,18 @@ def fill_plan(plan: TurnPlan, raw: Any, *, may_be_empty: bool = False) -> Filled
         "question": [plan.question] if plan.question else []}
     changed: List[str] = []
     refused: List[str] = []
+    missed: List[str] = []
     filled: List[str] = []
     entries = _entries(args)
     if entries is None:
         refused.append(ENTRIES_FORM)
+        missed.append("")
     for place, entry in enumerate(entries or (), 1):
         try:
             id_ = _apply(lists, entry)
         except _EntryRefused as exc:
             refused.append(f"entry {place}: {exc}")
+            missed.append(_id(entry.get("id")) if isinstance(entry, Mapping) else "")
         else:
             changed.append(id_)
             filled += [id_] if _text(entry.get("say")) else []
@@ -509,12 +516,15 @@ def fill_plan(plan: TurnPlan, raw: Any, *, may_be_empty: bool = False) -> Filled
         fields["handoff"] = handoff_named(args["handoff"]) or plan.handoff
         if not handoff_named(args["handoff"]):
             refused.append("handoff: use none or academic_affairs")
+            missed.append("handoff")
     if not changed and not refused and not fields and not may_be_empty:
         refused.append("items: nothing to change was given")
+        missed.append("")
     after = dataclasses.replace(
         plan, student=tuple(lists["student"]), points=tuple(lists["points"]),
         question=next(iter(lists["question"]), None), **fields)
-    return Filled(after, tuple(dict.fromkeys([*changed, *fields])), tuple(dict.fromkeys(filled)), tuple(refused))
+    return Filled(after, tuple(dict.fromkeys([*changed, *fields])), tuple(dict.fromkeys(filled)), tuple(refused),
+                  tuple(missed))
 
 
 def _entries(args: Mapping[str, Any]) -> Optional[List[Any]]:

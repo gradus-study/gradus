@@ -164,7 +164,7 @@ def test_what_cannot_be_decided_never_refuses_a_plan():
 def test_a_change_that_was_not_made_is_not_submitted():
     result, gateway = loop([reply((OUTLINE, plan())), reply(set_("7", say="x"), (SUBMIT, {})), reply((SUBMIT, {}))])
     edited, submitted = told(gateway)[1:3]
-    assert "Not done, entry 1: no item has the id 7;" in edited and submitted.startswith("Not submitted: the change")
+    assert "Not done, entry 1: no item has the id 7;" in edited and submitted.startswith("Not submitted: a change")
     assert result.completed_after == ""
 
 
@@ -527,8 +527,53 @@ def test_submit_alone_hands_in_the_draft_that_is_there():
 def test_a_change_not_made_whole_is_not_submitted_with_it():
     half = FILL, {"items": [{"id": "1", "say": "new"}, {"id": "9", "say": "x"}]}
     result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(handing_in(half)), reply((SUBMIT, {}))])
-    assert "Not done, entry 2" in told(gateway)[-1] and "Not submitted: the change before it" in told(gateway)[-1]
+    assert "Not done, entry 2" in told(gateway)[-1] and "Not submitted: a change before it" in told(gateway)[-1]
     assert result.completed_after == "" and result.plan.points[0].say == "new"
+
+
+@pytest.mark.parametrize("failed", [(FILL, '{"items": [{"id": "2", "say": "a "new" one"}]}'), set_("9", say="NEW")])
+@pytest.mark.parametrize("together", [True, False])
+def test_a_later_change_does_not_hide_one_that_failed_in_the_same_reply(failed, together):
+    later = set_("3", say="THREE")
+    calls = [handing_in(later)] if together else [later, (SUBMIT, {})]
+    result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(failed, *calls),
+                            reply(handing_in(set_("2", say="TWO")))])
+    assert "Not submitted: a change before it in this reply was not made" in "\n".join(told(gateway))
+    assert result.completed_after == "" and [p.say for p in result.plan.points] == ["one", "TWO", "THREE", "four"]
+    # Nor is the draft in between one to fall back on.
+    result, _ = loop([reply(OUTLINED), reply(FILLED), reply(failed, *calls), ({}, "content_filtered")])
+    assert result.completed_after and result.plan.points[2].say == "three"
+
+
+def test_what_failed_is_made_good_by_the_same_item_or_a_new_outline():
+    result, gateway = loop([reply(OUTLINED), reply(FILLED),
+                            reply((FILL, {"items": [{"id": "2", "action": "swap"}]}), handing_in(set_("2", say="TWO")))])
+    assert result.completed_after == "" and len(gateway.calls) == 3 and result.plan.points[1].say == "TWO"
+    result, gateway = loop([reply(OUTLINED), reply(FILLED), reply((FILL, "{broken"), OUTLINED, handing_in(FILLED))])
+    assert result.completed_after == "" and len(gateway.calls) == 3
+
+
+def test_after_a_new_outline_filling_point_by_point_is_not_cut_short_either():
+    first = plan(item("1", "old"))
+    long = plan(*[item(str(n), f"say {n}") for n in range(1, 10)])
+    one_by_one = [reply((FILL, {"items": [row]})) for row in filling(long)["items"]]
+    result, gateway = loop([reply((OUTLINE, outline(first))), reply((FILL, filling(first))),
+                            reply((OUTLINE, outline(long))), *one_by_one, reply((SUBMIT, {}))])
+    assert result.completed_after == "" and len(result.plan.points) == 9
+    # Outlines themselves are counted, so this too comes to an end.
+    again = [reply((OUTLINE, outline(first))), reply((FILL, filling(first)))] * 9
+    result, gateway = loop(again)
+    assert result.completed_after == "revision_limit" and len(gateway.calls) == 2 * pd.MAX_REVISIONS - 1
+
+
+def test_a_handoff_is_not_lost_with_a_missing_bracket():
+    whole = json.dumps({"student": [], "question": None, "shape": None, "point_closed": None,
+                        "points": [{"id": "1", "gist": "a", "from": []}], "handoff": "academic_affairs",
+                        "handoff_request": "x"})
+    result, gateway = loop([reply((OUTLINE, whole.replace('"from": []}]', '"from": []') + "]")),
+                            reply((OUTLINE, whole), (SUBMIT, {}))])
+    assert '>>>"handoff' in told(gateway)[0] or "valid JSON" in told(gateway)[0]
+    assert result.plan.handoff == "academic_affairs"
 
 
 def test_without_tools_submit_changes_nothing():

@@ -464,15 +464,16 @@ def _received_calls(items: Dict[int, Dict[str, Any]], finished: set,
     reasoning item that is not there. So nothing after the last call is kept, and when a reasoning item did
     not arrive whole, all of them go, with the ids of the rest.
     """
-    required = {tool.get("name"): (tool.get("parameters") or {}).get("required") or () for tool in tools}
+    schemas = {tool.get("name"): tool.get("parameters") or {} for tool in tools}
     kept: List[Dict[str, Any]] = []
     end, lost, lost_before_end = 0, False, False
     for index in range(max(items, default=-1) + 1):
         item = items.get(index) or {}
         if item.get("type") == "function_call":
-            arguments = read_arguments(item.get("arguments") or "").value
+            arguments = read_arguments(item.get("arguments") or "", schemas.get(item.get("name"))).value
             if (index not in finished or item.get("status") == "incomplete" or not item.get("call_id")
-                    or item.get("name") not in required or arguments is None or not set(required[item["name"]]) <= set(arguments)):
+                    or item.get("name") not in schemas or arguments is None
+                    or not set(schemas[item["name"]].get("required") or ()) <= set(arguments)):
                 break
             # The finished arguments can come without the finished item, which would say so itself.
             kept.append({**item, "status": "completed"} if "status" in item else item)

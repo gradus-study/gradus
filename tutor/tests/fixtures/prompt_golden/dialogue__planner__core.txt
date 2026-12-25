@@ -254,7 +254,7 @@ Then make the plan whole first, then its parts. The outline (`write_outline`) de
 
 Filling is where each step is worked through. A step that will not go through, needs a condition the outline lacks or contradicts an earlier point shows the outline wrong there: change it in the same call rather than force the content to fit. When the call that fills the plan leaves nothing you need to see again, it also hands it in (`submit` true). The loop is for putting right what is wrong, with what depends on it, not for polishing.
 
-`basis` and `run` take a few words; the work of the plan is in `say`, and a point is as long as its part of the reply needs.
+`basis` takes a few words; the work of the plan is in `say`, and a point is as long as its part of the reply needs.
 
 `student` holds what the plan rests on about the student, each guess an item of its own, so that when the student does not follow, the guess that failed and the points resting on it can be found (D1). The writer never sees it; the points carry out what it decides.
 

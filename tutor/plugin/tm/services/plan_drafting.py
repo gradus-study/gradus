@@ -26,9 +26,10 @@ FILL = "fill_plan"
 SUBMIT = "submit_plan"
 TOOL_NAMES = (OUTLINE, FILL, SUBMIT)
 _ACTIONS = {OUTLINE: "outline", FILL: "fill", SUBMIT: "submit"}
-#: ``write_outline`` and ``fill_plan`` calls of one turn together, those that changed something in part included. Until all is filled
-#: once, a call after which less is left to fill does not count, so filling point by point is never cut short.
-#: Nor does one that changed nothing because it could not be read or done; a reply of these is ``unread``.
+#: ``write_outline`` and ``fill_plan`` calls of one turn together, those that changed something in part included.
+#: Until all of an outline is filled, a call after which less is left to fill does not count, so filling point by
+#: point is never cut short. Nor does one that changed nothing because it could not be read or done; a reply of
+#: these is ``unread``.
 MAX_REVISIONS = 6
 #: Seconds a turn may go on improving a draft it could already use.
 REVISION_SECONDS = 60.0
@@ -62,7 +63,8 @@ class PlanDrafting:
         self._usable_since: Optional[float] = None
         self._refused: Optional[TurnPlan] = None
         self._same_again = False
-        self._change_failed = False
+        # The ids and fields this reply failed to change and has not changed since, "" for one that is not known.
+        self._missed: Set[str] = set()
         self._listed = False
         self._outlined_now = False
         # What the last call of this reply was told, when that call filled and submitted.
@@ -83,7 +85,8 @@ class PlanDrafting:
 
     def begin_reply(self) -> None:
         """A new model reply starts: what a failed change held back may now be submitted."""
-        self._change_failed = self._listed = self._outlined_now = self._stalled = False
+        self._missed = set()
+        self._listed = self._outlined_now = self._stalled = False
         self._changes = self._lost = 0
         self._submitted_with_fill = ""
         self._filled_now, self._outdated = set(), set()
@@ -124,8 +127,8 @@ class PlanDrafting:
         """The draft to take, with its course report.
 
         The submitted one or the last without a problem, else the last of usable form, else what can be
-        used of the current one, with the gist of a point that was never filled. A draft whose last change was
-        made only in part is none of the first two until it is submitted: nobody meant it to read like that.
+        used of the current one, with the gist of a point that was never filled. A draft of a reply whose
+        changes were not all made is none of the first two until it is submitted: nobody meant it to read like that.
         """
         if self._sound or self._usable:
             return self._sound or self._usable
@@ -191,7 +194,7 @@ class PlanDrafting:
 
     async def _change(self, name: str, args: Union[Mapping[str, Any], str], given: Given,
                       deadline: Optional[float], entry: Dict[str, Any]) -> str:
-        before, left_out = self._plan, ()
+        before, left_out, missed = self._plan, (), ()
         if name == FILL and before is None:
             return self._unread(entry, f"There is no plan to fill: its outline is missing. Write it with {OUTLINE}.")
         if isinstance(args, str):
@@ -200,6 +203,7 @@ class PlanDrafting:
             focus = args.get(FOCUS_FIELD) if self._has_course else None
             filled = fill_plan(before, args, may_be_empty=focus is not None or _submits(args))
             plan, changed, left_out = filled.plan, filled.changed, filled.refused
+            missed = filled.refused_ids
             if focus is not None:
                 self._focus, changed = focus, (*changed, FOCUS_FIELD)
             self._filled_now.update(filled.filled)
@@ -214,14 +218,16 @@ class PlanDrafting:
             known = {item.id: item for item in before.items} if before else {}
             changed = tuple(item.id for item in plan.items if known.get(item.id) != item)
             self._outlined_now, self._before_reply = True, None
+            # The outline stands for all of the plan: what failed before it no longer matters, and it is to be filled.
+            self._missed, self._was_filled = set(), False
             if any(item.say for item in plan.items):
                 entry["with_outline"] = len(plan.points)
         self._plan = plan
-        self._change_failed = bool(left_out)
+        self._missed = self._missed - set(changed) | set(missed)
         results = await self._run_claims(plan, deadline)
         reminders = self._remind(plan)
         problems = self._problems(given)
-        if not format_problems(plan) and not left_out:
+        if not format_problems(plan) and not self._missed:
             self._usable = (plan, self._focus)
             if not problems:
                 self._sound = self._usable
@@ -270,7 +276,7 @@ class PlanDrafting:
         return lines
 
     def _unread(self, entry: Dict[str, Any], message: str) -> str:
-        self._change_failed = True
+        self._missed.add("")
         entry["outcome"] = "unreadable"
         return message
 
@@ -300,8 +306,8 @@ class PlanDrafting:
         unfilled = self._plan.handoff == NONE_MARK and bool(self._plan.unfilled)
         self._stalled = (unfilled and self._left_before is not None and not self._filled_now
                          and self._to_fill() >= self._left_before)
-        if self._change_failed:
-            return "Not submitted: the change before it was not made, or not all of it.", False
+        if self._missed:
+            return "Not submitted: a change before it in this reply was not made, or not all of it.", False
         problems = self._problems(given)
         if problems:
             entry["problems"] = dict(Counter(p.code for p in problems))

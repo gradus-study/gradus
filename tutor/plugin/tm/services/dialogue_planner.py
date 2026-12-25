@@ -14,7 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optio
 
 from tm.host.ports import BridgeFatalError
 from tm.infra.model_gateway import STREAM_INCOMPLETE, ModelGateway
-from tm.infra.model_json import read_arguments
+from tm.infra.model_json import Arguments, read_arguments
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services.bridge import BridgeSource, BridgeSourceFormatter
 from tm.services.calculation import (
@@ -117,6 +117,11 @@ def _tool(protocol: str, name: str, description: str, parameters: Dict[str, Any]
     function = {"name": name, "description": description, "parameters": parameters}
     return ({"type": "function", "function": function} if protocol == "chat"
             else {"type": "function", **function})
+
+
+def _parameters(definition: Callable[..., Dict[str, Any]], *args: Any) -> Dict[str, Any]:
+    """The schema of the arguments of the tool that ``definition`` describes."""
+    return definition("responses", *args)["parameters"]
 
 
 def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
@@ -296,7 +301,7 @@ def parse_search_request(raw: str) -> Tuple[RetrievalRequest, Tuple[str, ...]]:
     Raises:
         UnusableSearch: there is no telling what to search, or where.
     """
-    read = read_arguments(raw)
+    read = read_arguments(raw, _parameters(search_tool_definition))
     args = read.value
     if args is None:
         raise UnusableSearch(["arguments:not_json"], advice=read.problem)
@@ -466,7 +471,7 @@ class CalculationChecker:
 
     async def invoke(self, raw: str, *, deadline: Optional[float] = None) -> Dict[str, Any]:
         started = time.monotonic()
-        read = read_arguments(raw)
+        read = read_arguments(raw, _parameters(calculation_tool_definition))
         arguments = read.value
         if self.calls >= self.max_calls:
             self.calls += 1
@@ -885,7 +890,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             if unconfirmed:
                 log.warning("planner_pictures_refused")
                 unconfirmed = False
-            plan_calls = reply.plan_calls()
+            plan_calls = reply.plan_calls(context.course)
             raws.append([args for _id, _name, args in plan_calls] if plan_calls else reply.text)
             # A citation counts only for what the planner had when it wrote this reply.
             given = Given(frozenset(shown), frozenset([*wiki.opened, *wiki.attached]))
@@ -994,7 +999,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     return failure("invalid_plan", "no_plan_call")
             if not plan_calls:
                 conversation = reply.answer(
-                    conversation, _NOT_JSON.format(problem=reply.problem()) if mode == "json" else _NO_CALL)
+                    conversation, _NOT_JSON.format(problem=reply.problem(context.course)) if mode == "json" else _NO_CALL)
                 stale.append((before, len(conversation)))
                 continue
             drafting.begin_reply()
@@ -1059,11 +1064,16 @@ class _Reply:
         """Whether the plan, if any, is in the text: the model has no tools or did not use them."""
         return not self.calls
 
-    def problem(self) -> str:
-        """Why no plan could be read in the text."""
-        return read_arguments(self.text).problem or "Nothing could be read."
+    def _read_text(self, course: Optional[CoursePoints]) -> Arguments:
+        return read_arguments(self.text, {"type": "object", "required": ["outline"], "properties": {
+            "outline": _parameters(outline_tool_definition, course),
+            "fill": _parameters(fill_tool_definition, course)}})
 
-    def plan_calls(self) -> List[_PlanCall]:
+    def problem(self, course: Optional[CoursePoints] = None) -> str:
+        """Why no plan could be read in the text."""
+        return self._read_text(course).problem or "Nothing could be read."
+
+    def plan_calls(self, course: Optional[CoursePoints] = None) -> List[_PlanCall]:
         """The calls to the plan tools as ``(call id, name, arguments)``, in order.
 
         Arguments that cannot be read are replaced by what to tell the model about them.
@@ -1072,15 +1082,17 @@ class _Reply:
         hold what the two tools take, or everything stands in one object (:func:`_calls_of_text`).
         """
         if self.wrote_text():
-            plan = read_arguments(self.text).value
+            plan = self._read_text(course).value
             if plan is None or self.mode != "json" and not set(plan) & {"outline", "fill", "points", "handoff"}:
                 return []
             return _calls_of_text(plan)
+        schemas = {OUTLINE: _parameters(outline_tool_definition, course),
+                   FILL: _parameters(fill_tool_definition, course), SUBMIT: _parameters(submit_tool_definition)}
         found = []
         for call in self.calls:
             function = call.get("function") or {}
             if function.get("name") in TOOL_NAMES:
-                read = read_arguments(str(function.get("arguments") or ""))
+                read = read_arguments(str(function.get("arguments") or ""), schemas[function["name"]])
                 found.append((str(call.get("id") or call.get("call_id") or ""), str(function["name"]),
                               read.problem if read.value is None else read.value))
         return found
