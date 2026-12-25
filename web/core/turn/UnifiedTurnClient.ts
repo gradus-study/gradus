@@ -102,14 +102,22 @@ export class UnifiedTurnClient {
   private connectionState: RuntimeConnectionState = "idle";
   private closeNotified = false;
 
-  constructor(onEvent: (event: StreamEvent) => void, onClose?: () => void) {
+  /** `onClose`: it has given up connecting. `onInterrupted`: an open connection was lost, and it
+   *  is trying again. */
+  constructor(
+    onEvent: (event: StreamEvent) => void,
+    onClose?: () => void,
+    onInterrupted?: () => void,
+  ) {
     this.runtime = new TurnRuntimeClient({
       onEvent(event) {
         const streamEvent = toStreamEvent(event);
         if (streamEvent) onEvent(streamEvent);
       },
       onStateChange: (state) => {
+        const interrupted = this.connectionState === "connected" && state !== "stopped";
         this.connectionState = state;
+        if (interrupted) onInterrupted?.();
         if (state === "idle" && !this.closeNotified) {
           this.closeNotified = true;
           onClose?.();
