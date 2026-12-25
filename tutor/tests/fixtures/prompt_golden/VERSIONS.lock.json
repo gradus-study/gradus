@@ -20,16 +20,16 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "63762376a5e645d62a2abf897c3a8fe938d12087145bde0799a9ec4873fe0fbc",
-    "version": 57
+    "sha256": "5e8afc30227904cde3a8f31c381e8e9ec73ccd91d3f368c59579743be1fde78c",
+    "version": 58
   },
   "dialogue/planner/runtime/course_points": {
     "sha256": "f3d9d7e66569642cf85f0db3485bb5b7f14875ea4879843b08e8465d82333111",
     "version": 7
   },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "ad9d3548788e5ae71dbaf8f87c76395da3cfe405835370bb38c3a50f6dc6f5ea",
-    "version": 12
+    "sha256": "537470c6c57a9722614b10bda33c989fd14adfde03720738618f800426975d84",
+    "version": 13
   },
   "dialogue/planner/runtime/turn_user": {
     "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",
@@ -136,24 +136,24 @@
     "version": 4
   },
   "dialogue/planner/wiki/T6-using-retrieved-material": {
-    "sha256": "459c9e3af77ded9919c7ed719d6d094aad63cfeca015169f6a5fc830b129444c",
-    "version": 23
+    "sha256": "9a85b9a6f7fca16e540d24765fe5a3ee960bf52d72786b3fcadf7b53c5f7cf9d",
+    "version": 24
   },
   "dialogue/planner/wiki/T7-checking-calculations": {
-    "sha256": "3db4d82e57e8e3c786731518cb43b20c60a5722a8346594f798d359e7507ac68",
-    "version": 7
+    "sha256": "333f7ed97a692b9d51020894f4a794f3039594d8085c6d87b26e6fdc27cc1596",
+    "version": 8
   },
   "dialogue/planner/wiki/T8-analogies": {
-    "sha256": "329bac15d8abf8a5f098d936364a9d59cd6d97278072dd6bc42abfbc708177e3",
-    "version": 5
+    "sha256": "057e5ab64c1728b03f4cee3339e14a71c1402d39f1d249e9e3848cbf87ddd3b4",
+    "version": 6
   },
   "dialogue/planner/wiki/index": {
     "sha256": "b6e2c3a492969d52f6ade2c41adfacd42cb70b516e648fb8f72866f66c0d1ab1",
     "version": 8
   },
   "dialogue/writer/core": {
-    "sha256": "af2b2c5d779d5e457f5fc124c980f1cf4973037679240c3eebe47ea7ca224e58",
-    "version": 29
+    "sha256": "f2f03c77fbf5492a77b134239886725c92845f24fb0574f1afaf37da62ecdad2",
+    "version": 30
   },
   "dialogue/writer/runtime/notation_context": {
     "sha256": "9733c1d4c3c7698f0835b7d9145b419da0e6651e86644443cccb57900ff35284",

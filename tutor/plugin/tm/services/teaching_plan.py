@@ -127,9 +127,9 @@ OUTLINE_SCHEMA: Dict[str, Any] = {
                         "their course does). Points that rest on one name it in from.")},
         "points": {"type": "array", "items": _outline_item(
             "What the student can say for themselves after reading this point and could not before, as one definite "
-            "statement in English that is true or false, one step from what they know: not \"zero padding and "
-            "frequency resolution\" but \"more lines in the spectrum are not more frequencies in the signal, only its "
-            "values worked out at more frequencies; a line is not a peak\". English is the language its notes are filled "
+            "statement in English that is true or false, one step from what they know: not \"boiling point and "
+            "pressure\" but \"water boils at a lower temperature on a mountain because the air presses less on it, and "
+            "its vapour reaches that lower pressure sooner as it heats\". English is the language its notes are filled "
             "in, whatever the language of the student and the sources (their terms may stay quoted). No calculation and "
             "no citation; those come when it is filled. It is for you and for later turns; the writer does not read it."),
                    "description": "The reply's content in the order it is taught."},

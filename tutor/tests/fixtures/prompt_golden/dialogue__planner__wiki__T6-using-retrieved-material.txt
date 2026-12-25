@@ -69,7 +69,7 @@ A public handbook prints "neutral: pH = 7"; another book has a table of water's 
 
 ## When to say that something was not found
 
-Ask what the student would take the answer for if the reply said nothing. Four situations call for one plain clause in a point's `notes`, next to the statement it concerns:
+Ask what the student would take the answer for if the reply said nothing. Four situations call for one plain line in a point's `notes`, next to the line it concerns:
 
 - **What their book or file says.** You do not have the passage, and they would read your answer as the book's. One sentence says it was not found, and the usual rule or practice follows at once, called the usual one in a word or two. No point names the sections searched, retells or cites a passage that does not answer, or describes the search. A passage on the same topic that does not answer is still one that does not answer: a manual's section on waste sorting that never says where the liquid goes is left out like any other.
 - **A step of your own.** You filled in a step a book's derivation leaves out, or worked out the whole derivation and found nothing to check it against. The point says which part is worked out here and what it rests on. A standard derivation needs no remark.

@@ -40,7 +40,7 @@ When the student's final answer fails, the tool has not said *where*. Check thei
 
 ## Using the result
 
-**Fails.** Fix it before anything reaches the student, and recheck whatever depended on it; a plan with a failing claim is not accepted, so mend the point's `notes` and its claim together, and its gist when the outline said the wrong thing. The result gives the difference left minus right; the correct value of the left side is your right side plus that difference. If the wrong value is one you already said, the reply corrects it in its first sentence: what was wrong, the right value, what changes (D4). A silent swap leaves the student holding two answers.
+**Fails.** Fix it before anything reaches the student, and recheck whatever depended on it; a plan with a failing claim is not accepted, so mend the line and its claim together, the lines that follow from it, and the point's gist when the outline said the wrong thing. The result gives the difference left minus right; the correct value of the left side is your right side plus that difference. If the wrong value is one you already said, the reply corrects it in its first sentence: what was wrong, the right value, what changes (D4). A silent swap leaves the student holding two answers.
 
 **Cannot tell.** This is not evidence against your result. Put it another way (differentiate rather than integrate, a bound rather than a limit, a narrower range), or go on from your derivation as you would have without the tool. Do not soften the reply into "可能" or "大概" because the check was silent; state the result as firmly as your derivation warrants.
 

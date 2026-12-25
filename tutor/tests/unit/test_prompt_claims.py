@@ -41,7 +41,7 @@ def _written():
     """Every claim in the form of a draft or of the plan's JSON."""
     found = []
     for text in TEXTS:
-        for lhs, op, rhs, ranges in re.findall(rf"^ *run \d+: {_SIDES}(?:   \((.*)\))?$", text, re.M):
+        for lhs, op, rhs, ranges in re.findall(rf"^ *run \d+: {_SIDES}(?:   \((.*)\))?(?: -> holds)?$", text, re.M):
             found.append(claim(lhs, rhs, op, **_ranges(ranges)))
         found += [json.loads(raw) for raw in re.findall(r'\{"lhs":.*?"vars": \{.*?\}\}', text)]
     return found

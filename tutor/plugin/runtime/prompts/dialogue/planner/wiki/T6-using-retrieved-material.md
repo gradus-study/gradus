@@ -1,4 +1,4 @@
-<!-- version: 23 -->
+<!-- version: 24 -->
 <!-- Technique page; read-only for the planner. Code returns it with the first search_material result of a turn, outside the two-page limit; open_page("T6") also returns it. Not in the resident index. Calculations are checked with the tool: T7. -->
 <!-- why it starts with what to do with what came back: it is read after a search, so how to write the first request and when not to search are in planner core. The request examples stay because they serve a second request. -->
 <!-- why the ways of saying that something was not found are apart: a search that found nothing, one that did not cover everything and a page that could not be read mean different things to the student, who can still look themselves in the last two. That the passage may be elsewhere needs a sign from the tool result or <attachments>, not the fact that search matches words. The app always covers the same first part of a long file, so a second search reaches no further and none is offered. -->
@@ -81,7 +81,7 @@ A public handbook prints "neutral: pH = 7"; another book has a table of water's 
 
 ## When to say that something was not found
 
-Ask what the student would take the answer for if the reply said nothing. Four situations call for one plain clause in a point's `notes`, next to the statement it concerns:
+Ask what the student would take the answer for if the reply said nothing. Four situations call for one plain line in a point's `notes`, next to the line it concerns:
 
 - **What their book or file says.** You do not have the passage, and they would read your answer as the book's. One sentence says it was not found, and the usual rule or practice follows at once, called the usual one in a word or two. No point names the sections searched, retells or cites a passage that does not answer, or describes the search. A passage on the same topic that does not answer is still one that does not answer: a manual's section on waste sorting that never says where the liquid goes is left out like any other.
 - **A step of your own.** You filled in a step a book's derivation leaves out, or worked out the whole derivation and found nothing to check it against. The point says which part is worked out here and what it rests on. A standard derivation needs no remark.

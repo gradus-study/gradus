@@ -1,4 +1,4 @@
-<!-- version: 5 -->
+<!-- version: 6 -->
 <!-- Technique page, opened through links from situation pages and planner core; read-only for the planner; returned by open_page("T8"). -->
 <!-- why the page must be open before an analogy, metaphor or figurative name goes into a plan: when an analogy helps and how it is written is more exact than "none by default" and too long for planner core. T4 keeps another representation of the same object and same-form systems. -->
 <!-- why these counter-examples: each is an image that a planner added without this page and that cost the reply its reader; each stands here with a rewrite. A reply that starts from a real application (a filter taking out a hum) is another matter, and so is "the membrane is a capacitor, Q = CV": the same law, not an analogy. Five cases are public-domain passages (Fleming twice, Marshall, Huxley, Maxwell); the manifold and lens cases are written for this page, because no public-domain passage was found for them. -->
@@ -89,15 +89,24 @@ The first five are passages teachers wrote for students about a century ago; how
 >
 > This same action takes place with waves. If a wave meets obliquely a boundary separating two regions, in one of which it moves slower than in the other, then, for the same reason that the direction of the row of soldiers in the above illustration is bent by reason of the retardation of velocity experienced by each man in turn as he steps over the dividing line, so the wave-line or wave-front is bent by passing from a place where it moves quickly to a place where it moves more slowly. The ratio of the velocities or speeds of the wave in the two regions is called the *index of refraction*.
 
-The student has the fact and lacks the reason, and the picture is the reason: one end of the row is slowed first. It has real numbers (300 feet against 400), three pairs (the row and the wavefront, the marching speed on each ground and the wave speed in each region, the men crossing one after another and the parts of the front reaching the boundary at different times), and its second paragraph is back on the wavefront and ends on the index. A row of people walking in step is something every student has seen, and been part of. Fleming does not say where it stops; with three pairs, a reply says one thing. The `notes` of the points would read:
+The student has the fact and lacks the reason, and the picture is the reason: one end of the row is slowed first. It has real numbers (300 feet against 400), three pairs (the row and the wavefront, the marching speed on each ground and the wave speed in each region, the men crossing one after another and the parts of the front reaching the boundary at different times), and its second paragraph is back on the wavefront and ends on the index. A row of people walking in step is something every student has seen, and been part of. Fleming does not say where it stops; with three pairs, a reply says one thing. The points would read, each gist with its lines and the basis after each:
 
-1. start from what the student has: light changes speed at the water surface, turns there → the question: why a change of speed turns it
-2. picture: a row of soldiers, smooth grass → rough ground, boundary oblique to the row; 4 miles an hour on grass, 3 on rough ground; one end crosses first, slows, other end still on grass → in the same time 300 ft against 400 ft → the row swings round
-3. pairs: row ↔ wavefront; marching speed on each ground ↔ wave speed in each medium; men crossing one after another ↔ parts of the front reaching the boundary one after another
-4. where it stops: soldiers turn because they keep square to their row; a wave has no such rule, but in a uniform medium it travels perpendicular to its front → its direction turns with the front
-5. back in optics: light slower in water than in air → part of the front that enters first slows first → front turns toward the normal; ratio of the two speeds = refractive index (new: the ratio of the speeds of light in the two media), $n=v_1/v_2$
+1. A row that reaches slower ground at one end first swings round, because in the same time that end covers less ground.
+   - the student has it that light changes speed at the water surface and turns there, and asks why a change of speed turns it ("我没看出速度变了，方向为什么就要变")
+   - picture: a row of soldiers marching from smooth grass onto rough ground, the boundary oblique to the row (own knowledge)
+   - 4 miles an hour on grass, 3 on rough ground (own knowledge)
+   - one end crosses first and slows, while the other end is still on grass ([line 2])
+   - so in the same time the slowed end goes 300 ft and the other 400 ft, and the row swings round ([line 3], [line 4]); run: `3/4*400 = 300`
+2. A wavefront turns the same way, though for another reason: its parts reach the slower medium one after another, and a wave travels perpendicular to its front.
+   - pairs: row ↔ wavefront; marching speed on each ground ↔ wave speed in each medium; men crossing one after another ↔ parts of the front reaching the boundary one after another ([point 1])
+   - where it stops: soldiers turn because they keep square to their row, and a wave has no such rule (own knowledge)
+   - but in a uniform medium a wave travels perpendicular to its front, so its direction turns with the front (own knowledge)
+3. Light is slower in water than in air, so its front turns toward the normal as it enters, and the ratio of the two speeds is the refractive index.
+   - light is slower in water than in air (own knowledge)
+   - so the part of the front that enters first slows first, and the front turns toward the normal ([point 2], [line 1])
+   - the ratio of the two speeds is the refractive index (new: the ratio of the speeds of light in the two media), $n=v_1/v_2$ (own knowledge)
 
-Point 2 is arithmetic a claim in `run` can calculate (4 and 3 miles an hour in the same time give 400 ft against 300 ft); 3 and 4 stand or fall with the wave picture of refraction that point 5 states, and 5 rests on a textbook's account of refraction.
+The run under the last line of point 1 checks its arithmetic. Points 2 and 3 stand or fall with the wave picture of refraction, which rests on a textbook's account and has nothing code can run. What the student already says, that light changes speed and turns, is not a point of its own; it is the first line, where the argument starts from it.
 
 <!-- Source: Alfred Marshall (1842–1924), Principles of Economics, 8th ed., Macmillan, 1920, Book V, ch. III, § 7, pp. 348–349; archive.org in.ernet.dli.2015.149776. Public domain. Machine-read scan, checked against the page images on archive.org. Changes: the paragraph letter and running head dropped; one cut marked with an ellipsis ("Their desire to have it ... cost of production."); no words changed. -->
 ### Economics: the two blades of a pair of scissors (one relation, and how far a loose statement may go)
