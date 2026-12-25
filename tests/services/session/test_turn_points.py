@@ -31,11 +31,11 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("real_history")]
 
 
 def points(name: str) -> dict[str, Any]:
-    check = {"run": [], "judge": "By hand."}
+    notes = [{"note": "By hand.", "basis": "own knowledge"}]
     return {
-        "schema": "tm.turn_points.v1",
+        "schema": "tm.turn_points.v2",
         "student": [],
-        "points": [{"id": "1", "say": f"points of {name}", "basis": "", "check": check}],
+        "points": [{"id": "1", "gist": f"points of {name}", "from": [], "notes": notes}],
         "question": None,
         "materials": [],
     }
@@ -58,7 +58,7 @@ def listed(body: dict[str, Any]) -> list[tuple[int, str]]:
         assert item["points"] == points(asked)
         assert item["student"] == ""
     return [
-        (item["turns_ago"], item["points"]["points"][0]["say"].removeprefix("points of "))
+        (item["turns_ago"], item["points"]["points"][0]["gist"].removeprefix("points of "))
         for item in body["earlier_turns"]
     ]
 

@@ -1,9 +1,9 @@
-<!-- version: 7 -->
+<!-- version: 8 -->
 <!-- Resident index of the teaching wiki, loaded into every planner call; not shown to the student. One line per situation page: the student's situation and how to recognise it. Page ids are what open_page takes. Technique pages T1–T8 are deliberately absent; they are reached through links from situation pages and from planner core. An exam coming up is a section of A5; "returning after a gap" is a section of E1; "obvious but can't prove" is a section of B2. -->
 <!-- why some lines quote what students say: a page is opened only if its line is recognised. Lines name the requests that are easily missed: a bare "tell me about X" (A1), what the student's sheet says (A5), "not how my book does it" (A6), whether a standard has changed (B1), a limited reply (C1), a hint ruled out or a limit set earlier (C4), one word or step of the last reply and "I haven't learned X" (D1), a named route or viewpoint (D3). -->
 
 <teaching_wiki_index>
-Each page describes how experienced human teachers handle a student in one situation, with cases from several subjects, and how that varies between students. Find the line that matches where this student is this turn; open it with `open_page` if you want to see how teachers handle it. Many turns need no page. At most two pages per turn.
+Each page describes how experienced human teachers handle a student in one situation, with cases from several subjects, and how that varies between students. Find the line that matches where this student is this turn; open it with `open_page` if you want to see how teachers handle it. A turn needs no page only when you already know how to handle the situation it is in. At most two pages per turn.
 
 Meeting something new:
 - A1 Meeting it for the first time, without the background: "never learned this", everyday words for a technical idea, no notation of the field, records silent on prerequisites, a whole page sent with no specific question, or "tell me about X" and nothing more.

@@ -17,6 +17,8 @@ _RUN = re.compile(r"(?<![\]\\])(?:\[\d+(?:\s*[,，]\s*\d+)*\])+")
 #: A run right after one of these is indexing (``x[0]``, ``A[1][2]``), unless a measured value ends there.
 _GLUED = re.compile(r"[A-Za-z0-9_]")
 _BRACKET = re.compile(r"\[(\d+(?:\s*[,，]\s*\d+)*)\]")
+#: The same in every way a model writes several numbers, ranges included.
+_ANY_NUMBERS = re.compile(r"(?<!\\)\[\s*(\d+(?:\s*[,，、;；–—~～-]\s*\d+)*)\s*\]")
 #: Spans whose brackets are not citations: code and math.
 _PROTECTED = re.compile(r"```.*?```|`[^`\n]*`|\$\$.*?\$\$|(?<!\\)\$[^$\n]*\$|\\\(.*?\\\)"
                         r"|\\\[.*?\\\]", re.S)
@@ -88,6 +90,42 @@ def citation_marks(text: str, given: Collection[int], *, plan: str = "",
     return [CitationMark(start, end, ids)
             for start, end, ids in _brackets(text, values=given & planned)
             if _cites(text, start, end, ids, given, planned, content)]
+
+
+@dataclasses.dataclass(frozen=True)
+class NumberBracket:
+    """One bracket of whole numbers outside math and code.
+
+    Attributes:
+        numbers: what stands between the brackets, as written.
+        indexes: whether it belongs to the name or number it is glued to.
+    """
+
+    start: int
+    end: int
+    ids: Tuple[int, ...]
+    numbers: str
+    indexes: bool
+
+
+def number_brackets(text: str, given: Collection[int]) -> List[NumberBracket]:
+    """Every bracket of ``text`` that a reader could take for a citation, wherever it stands.
+
+    :func:`citation_marks` decides what the student is shown as one; this leaves out only what cannot be
+    one: a bracket with a 0 in it, and several numbers that are said to be a set.
+    """
+    values, found = frozenset(given), []
+    protected = [span.span() for span in _PROTECTED.finditer(text)]
+    for match in _ANY_NUMBERS.finditer(text):
+        start, end = match.span()
+        ids = tuple(int(number) for number in re.findall(r"\d+", match[1]))
+        if (0 in ids or any(first < end and start < last for first, last in protected)
+                or len(ids) > 1 and _IS_A_SET.search(text[max(0, start - 40):start])):
+            continue
+        indexes = (found[-1].indexes if found and found[-1].end == start
+                   else _indexes(text, start, match[0], values))
+        found.append(NumberBracket(start, end, ids, match[1], indexes))
+    return found
 
 
 def _cites(text: str, start: int, end: int, ids: Tuple[int, ...], given: FrozenSet[int],
@@ -162,4 +200,4 @@ def _closes_clause(text: str, end: int) -> bool:
         _BRACKET.match(after) is not None)
 
 
-__all__ = ["CitationMark", "citation_marks"]
+__all__ = ["CitationMark", "NumberBracket", "citation_marks", "number_brackets"]

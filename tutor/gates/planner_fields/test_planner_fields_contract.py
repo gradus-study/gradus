@@ -123,47 +123,159 @@ def events(response: Any) -> list:
 
 # ---- cases --------------------------------------------------------------------------------------------
 
-def test_dialogue_plan_has_seven_required_fields_and_an_optional_one():
-    from dataclasses import asdict
-
-    from tm.services.dialogue_planner import PLAN_SCHEMA, TurnPlan, validate_plan
-
-    fields = ["reading", "content_notes", "shape", "question_goal", "point", "point_closed", "handoff"]
-    assert PLAN_SCHEMA["required"] == fields
-    assert list(PLAN_SCHEMA["properties"]) == [*fields, "handoff_request"]
-    assert PLAN_SCHEMA["properties"]["handoff"]["enum"] == ["none", "academic_affairs"]
-    assert PLAN_SCHEMA["additionalProperties"] is False
-    raw = {**dict.fromkeys(fields, ""), "handoff": "none"}
-    result = validate_plan(raw)
-    assert isinstance(result, TurnPlan)
-    assert list(asdict(result)) == [*fields, "handoff_request"]
-    for field in fields:
-        missing = dict(raw)
-        del missing[field]
-        assert [(v.code, v.field) for v in validate_plan(missing)] == [("missing_field", field)]
-        assert [(v.code, v.field) for v in validate_plan({**raw, field: []})] == [
-            ("wrong_type", field)]
+PLAN_FIELDS = ["student", "points", "question", "shape", "point_closed", "handoff"]
 
 
-def test_dialogue_plan_rejects_retired_action_fields():
-    from tm.services.dialogue_planner import PLAN_SCHEMA, validate_plan
-
-    raw = {**dict.fromkeys(PLAN_SCHEMA["required"], ""), "handoff": "none"}
-    for field in ("student_state", "move", "answer", "why_this_move", "verdict", "ahead",
-                  "device", "wrap_up", "student_can_answer", "answer_evidence", "case"):
-        assert [(v.code, v.field) for v in validate_plan({**raw, field: ""})] == [
-            ("unknown_field", field)]
+def plan_item(id_: str, **cells: Any) -> dict:
+    return {"id": id_, "gist": "合成骨架", "from": [], "notes": [note("合成要点")], **cells}
 
 
-def test_dialogue_plan_does_not_enforce_teaching_choices():
-    from tm.services.dialogue_planner import TurnPlan, validate_plan
+def note(text: str, basis: str = "own knowledge", run: Any = ()) -> dict:
+    return {"note": text, "basis": basis, "run": list(run)}
+
+
+def assumption(id_: str, **cells: Any) -> dict:
+    return {"id": id_, "gist": "合成猜测", "basis": "", **cells}
+
+
+def outline(plan: dict) -> dict:
+    """What the first tool takes of a whole plan."""
+    def bare(row: dict) -> dict:
+        return {name: row[name] for name in ("id", "gist", "from")}
+
+    return {**plan, "points": [bare(row) for row in plan["points"]],
+            "question": bare(plan["question"]) if plan["question"] else None}
+
+
+def raw_plan(**fields: Any) -> dict:
+    return {"student": [], "points": [plan_item("1")], "question": None, "shape": None, "point_closed": None,
+            "handoff": "none", **fields}
+
+
+def test_teaching_plan_has_these_fields_and_an_item_these_cells_in_outline_and_filled():
+    from dataclasses import fields
+
+    from tm.services.teaching_plan import (
+        FILL_SCHEMA,
+        OUTLINE_SCHEMA,
+        TurnPlan,
+        format_problems,
+        read_plan,
+    )
+
+    assert OUTLINE_SCHEMA["required"] == PLAN_FIELDS
+    assert list(OUTLINE_SCHEMA["properties"]) == [*PLAN_FIELDS, "handoff_request"]
+    assert [field.name for field in fields(TurnPlan)] == [*PLAN_FIELDS, "handoff_request"]
+    assert OUTLINE_SCHEMA["properties"]["handoff"]["enum"] == ["none", "academic_affairs"]
+    assert OUTLINE_SCHEMA["additionalProperties"] is FILL_SCHEMA["additionalProperties"] is False
+    properties = OUTLINE_SCHEMA["properties"]
+    # The outline has no cell for what a point says in full, for a calculation or for a source.
+    for item, cells in ((properties["student"]["items"], ["id", "gist", "basis"]),
+                        (properties["points"]["items"], ["id", "gist", "from"]),
+                        (properties["question"]["anyOf"][1], ["id", "gist", "from"])):
+        assert item["required"] == list(item["properties"]) == cells and item["additionalProperties"] is False
+    entry = FILL_SCHEMA["properties"]["items"]["items"]
+    assert list(entry["properties"])[:2] == ["id", "notes"] and entry["required"] == ["id"]
+    # One thing to a line, each with what it rests on and what code can check of it.
+    line = entry["properties"]["notes"]["items"]
+    assert line["required"] == ["note", "basis", "run"] and list(line["properties"]) == ["note", "basis", "run", "line"]
+    claim = line["properties"]["run"]["items"]
+    assert claim["required"] == list(claim["properties"]) == ["lhs", "op", "rhs", "vars"]
+    assert entry["additionalProperties"] is line["additionalProperties"] is claim["additionalProperties"] is False
+    # Absence is null, so that no code has to recognise a word for it.
+    for name in ("shape", "point_closed", "handoff_request"):
+        assert properties[name]["type"] == ["string", "null"]
+    whole = raw_plan(student=[assumption("s1")], question=plan_item("q1"))
+    Draft202012Validator(OUTLINE_SCHEMA).validate(outline(whole))
+    plan = read_plan(whole)
+    assert isinstance(plan, TurnPlan) and format_problems(plan) == []
+
+
+def test_teaching_plan_is_refused_only_for_what_code_can_know():
+    from tm.services.teaching_plan import Given, citation_problems, format_problems, read_plan
+
+    def found(*points: dict) -> list:
+        plan = read_plan(raw_plan(points=list(points)))
+        return [(p.code, p.where) for p in (*format_problems(plan), *citation_problems(plan, Given()))]
+
+    assert found(plan_item("1", notes=[])) == [("not_filled", "1")]
+    assert found(plan_item("1", **{"from": ["9"]})) == [("missing_citation", "1")]
+    assert found(plan_item("1"), plan_item("1")) == [("repeated_id", "1")]
+    assert found(plan_item("1", notes=[note("合成", "[material 1]")])) == [("missing_citation", "1")]
+    assert found(plan_item("1", notes=[note("合成", "[wiki T7]，[point 9]，[line 1]")])) == [("missing_citation", "1")] * 3
+    # A basis is made of fixed labels, because code cannot tell from other words what they rest on.
+    assert found(plan_item("1", notes=[note("合成", "《合成教材》第 3 章")])) == [("wrong_label", "1")]
+    # The words themselves are not read: neither a book named in passing nor a guess not marked as one.
+    assert found(plan_item("1", notes=[note("根据教材"), note("合成", "[line 1]")])) == []
+
+
+def test_teaching_plan_is_refused_until_it_is_filled_and_no_claim_in_it_fails():
+    from tm.services.plan_claims import ClaimRunner
+    from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, PlanDrafting
+    from tm.services.teaching_plan import Given
+
+    def filled(rhs: str) -> dict:
+        return {"items": [{"id": "1", "notes": [
+            note("合成要点", run=[{"lhs": "2+2", "op": "=", "rhs": rhs, "vars": {}}])]}]}
+
+    async def drafts() -> list:
+        drafting, submitted = PlanDrafting(ClaimRunner()), []
+        for name, args in ((OUTLINE, outline(raw_plan())), (SUBMIT, {}), (FILL, filled("5")), (SUBMIT, {}),
+                           (FILL, filled("4")), (SUBMIT, {})):
+            submitted.append((await drafting.handle(name, args, Given(), None))[1])
+        return submitted
+
+    assert asyncio.run(drafts()) == [False] * 5 + [True]
+
+
+def test_a_point_changed_only_in_the_outline_is_not_submitted_before_the_planner_was_told():
+    from tm.services.plan_claims import ClaimRunner
+    from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, PlanDrafting
+    from tm.services.teaching_plan import Given
+
+    async def drafts() -> list:
+        drafting, answers = PlanDrafting(ClaimRunner()), []
+        # The writer reads only the notes, so the change would be lost without a word.
+        for reply in (((OUTLINE, raw_plan()),), ((FILL, {"items": [{"id": "1", "gist": "合成改动"}]}), (SUBMIT, {})),
+                      ((SUBMIT, {}),)):
+            drafting.begin_reply()
+            answers += [await drafting.handle(name, args, Given(), None) for name, args in reply]
+        return answers
+
+    _written, (changed, _), (_held, first), (_submitted, second) = asyncio.run(drafts())
+    assert "No problem found" not in changed and (first, second) == (False, True)
+
+
+def test_teaching_plan_drops_retired_fields():
+    from tm.services.teaching_plan import read_plan
+
+    for field in ("reading", "content_notes", "question_goal", "point", "student_state", "move", "answer",
+                  "why_this_move", "verdict", "ahead", "device", "wrap_up", "student_can_answer",
+                  "answer_evidence", "case"):
+        assert read_plan(raw_plan(**{field: "合成"})) == read_plan(raw_plan())
+
+
+def test_teaching_plan_does_not_enforce_teaching_choices():
+    from tm.services.teaching_plan import format_problems, read_plan
 
     # Point closure and a further question can coexist; teaching guidance is not a gate.
-    raw = {"reading": "The student wants a comparison.", "content_notes": "Two cases.",
-           "shape": "Small table.", "question_goal": "Ask for another example.",
-           "point": "A comparison.", "point_closed": "The student explained the difference.",
-           "handoff": "none"}
-    assert isinstance(validate_plan(raw), TurnPlan)
+    plan = read_plan(raw_plan(question=plan_item("q1"), point_closed="The student explained the difference."))
+    assert format_problems(plan) == []
+
+
+def test_the_writer_gets_the_notes_and_where_the_student_is_and_nothing_of_how_it_is_known():
+    from tm.services.dialogue_writer import plan_text
+    from tm.services.teaching_plan import read_plan
+
+    hidden = {"gist": "HIDDEN"}
+
+    def said(text: str) -> dict:
+        return note(text, "HIDDEN", [{"lhs": "HIDDEN", "op": "=", "rhs": "HIDDEN", "vars": {}}])
+
+    text = plan_text(read_plan(raw_plan(
+        student=[assumption("s1", gist="READING", basis="HIDDEN")], points=[plan_item("1", notes=[said("SAID ONE"), said("SAID TWO")], **hidden)],
+        question=plan_item("q1", notes=[said("ASKED")], **hidden), shape="SHAPE", point_closed="CLOSED")))
+    assert text.split("\n") == ["SAID ONE", "SAID TWO", "ASKED", "SHAPE", "CLOSED", "READING"]
 
 
 def test_blueprint_schema_exported():

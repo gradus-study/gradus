@@ -852,109 +852,49 @@
       "title": "LearningEventPayload",
       "type": "object"
     },
-    "PointCheck": {
-      "additionalProperties": false,
-      "description": "How a point can be verified: ``run`` by calculation, ``judge`` in words for the rest.",
-      "properties": {
-        "judge": {
-          "title": "Judge",
-          "type": "string"
-        },
-        "run": {
-          "items": {
-            "$ref": "#/$defs/PointClaim"
-          },
-          "maxItems": 4,
-          "title": "Run",
-          "type": "array"
-        }
-      },
-      "required": [
-        "run",
-        "judge"
-      ],
-      "title": "PointCheck",
-      "type": "object"
-    },
-    "PointClaim": {
-      "additionalProperties": false,
-      "description": "A statement the calculation tool can check, written as for ``check_calculation``.",
-      "properties": {
-        "lhs": {
-          "maxLength": 4096,
-          "minLength": 1,
-          "title": "Lhs",
-          "type": "string"
-        },
-        "op": {
-          "enum": [
-            "=",
-            ">",
-            ">=",
-            "<",
-            "<="
-          ],
-          "title": "Op",
-          "type": "string"
-        },
-        "rhs": {
-          "maxLength": 4096,
-          "minLength": 1,
-          "title": "Rhs",
-          "type": "string"
-        },
-        "vars": {
-          "additionalProperties": true,
-          "maxProperties": 12,
-          "title": "Vars",
-          "type": "object"
-        }
-      },
-      "required": [
-        "lhs",
-        "op",
-        "rhs",
-        "vars"
-      ],
-      "title": "PointClaim",
-      "type": "object"
-    },
     "PointItem": {
       "additionalProperties": false,
-      "description": "One point (要点): what to explain, what it rests on, and how to verify it.",
+      "description": "One point (要点), or the closing question: what it comes to, and the notes (笔记) under it.",
       "properties": {
-        "basis": {
-          "description": "Free words, may be empty. Citations are written [material n], [point N], [student sN] and [wiki TN].",
-          "title": "Basis",
-          "type": "string"
+        "from": {
+          "description": "The ids of the items it follows from.",
+          "items": {
+            "type": "string"
+          },
+          "title": "From",
+          "type": "array"
         },
-        "check": {
-          "$ref": "#/$defs/PointCheck"
+        "gist": {
+          "description": "One sentence: of a point what the student can say after reading it, of the question what it is to find out.",
+          "title": "Gist",
+          "type": "string"
         },
         "id": {
           "minLength": 1,
           "title": "Id",
           "type": "string"
         },
-        "say": {
-          "description": "A material is written [n], with its number in materials.",
-          "minLength": 1,
-          "title": "Say",
-          "type": "string"
+        "notes": {
+          "description": "Empty when the item was never worked out, because time ran out.",
+          "items": {
+            "$ref": "#/$defs/PointNote"
+          },
+          "title": "Notes",
+          "type": "array"
         }
       },
       "required": [
         "id",
-        "say",
-        "basis",
-        "check"
+        "gist",
+        "from",
+        "notes"
       ],
       "title": "PointItem",
       "type": "object"
     },
     "PointMaterial": {
       "additionalProperties": false,
-      "description": "The material behind ``[n]`` in ``say`` and ``[material n]`` in ``basis``. The numbers belong to that turn's planning and are not the\n``[n]`` of its reply. No passage text is kept.",
+      "description": "The material behind ``[n]`` in ``note`` and ``[material n]`` in ``basis``. The numbers belong to that turn's\nplanning and are not the ``[n]`` of its reply. No passage text is kept.",
       "properties": {
         "chunk_ids": {
           "items": {
@@ -1010,6 +950,29 @@
         "chunk_ids"
       ],
       "title": "PointMaterial",
+      "type": "object"
+    },
+    "PointNote": {
+      "additionalProperties": false,
+      "description": "One line of the notes the reply was written from: a fact, a step, a formula, an example.",
+      "properties": {
+        "basis": {
+          "description": "Labels: [material n], [wiki TN], [line n] of the same notes, [point N], made up, own knowledge, or the student's words in quotation marks. Empty when the planner gave none before its time ran out.",
+          "title": "Basis",
+          "type": "string"
+        },
+        "note": {
+          "description": "A material is written [n], with its number in materials.",
+          "minLength": 1,
+          "title": "Note",
+          "type": "string"
+        }
+      },
+      "required": [
+        "note",
+        "basis"
+      ],
+      "title": "PointNote",
       "type": "object"
     },
     "PracticeRequestData": {
@@ -1506,6 +1469,34 @@
       "title": "StreamEventEnvelope",
       "type": "object"
     },
+    "StudentItem": {
+      "additionalProperties": false,
+      "description": "What the plan took to be so about the student.",
+      "properties": {
+        "basis": {
+          "description": "The student's own words, quoted, or that it is a guess; may be empty.",
+          "title": "Basis",
+          "type": "string"
+        },
+        "gist": {
+          "minLength": 1,
+          "title": "Gist",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "gist",
+        "basis"
+      ],
+      "title": "StudentItem",
+      "type": "object"
+    },
     "TurnEvents": {
       "description": "All lines of one finished response, in order. Only a turn with a ``handoff`` is restricted here:\nstatus lines, then one ``handoff``, then ``done`` as the last line, and nothing else.",
       "if": {
@@ -1657,7 +1648,7 @@
     },
     "TurnPointsData": {
       "additionalProperties": false,
-      "description": "``data`` of the ``turn_points`` stream event: what the tutor planned to explain in this turn.\n\n``student`` holds what the plan assumed about the student, in the same form as a point. The student must\nnever see any of this.",
+      "description": "``data`` of the ``turn_points`` stream event: what the tutor planned to explain in this turn.\n\nThe student must never see any of this.",
       "properties": {
         "materials": {
           "items": {
@@ -1685,13 +1676,13 @@
           ]
         },
         "schema": {
-          "const": "tm.turn_points.v1",
+          "const": "tm.turn_points.v2",
           "title": "Schema",
           "type": "string"
         },
         "student": {
           "items": {
-            "$ref": "#/$defs/PointItem"
+            "$ref": "#/$defs/StudentItem"
           },
           "title": "Student",
           "type": "array"

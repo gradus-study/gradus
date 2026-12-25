@@ -259,7 +259,6 @@ WHOLE_RANGE = [
     ("integrate(ka*D/(V*(ka-k))*(exp(-k*t)-exp(-ka*t)),t,0,oo)", "=", "D/(V*k)", ORAL_DOSE),
     ("integrate(exp(-a*abs(t)),t,-1,1)", "=", "2*(1-exp(-a))/a", {"a": "positive"}),
     ("integrate(x,x,0,a)", ">=", "0", {"a": "real"}),
-    ("limit(integrate(exp(-a*t),t,0,T),T,oo)", "=", "1/a", {"a": "positive"}),
     ("diff(integrate(sin(t),t,0,x),x)", "=", "sin(x)", {"x": "real"}),
     ("integrate(abs(t),t,-1,1)", "=", "1", {"t": "positive"}),
     ("summ(binomial(n,k),k,0,n)", "=", "2**n", {"n": "intpos"}),
@@ -313,6 +312,23 @@ def test_an_exception_at_one_whole_number_is_never_missed_for_lack_of_time(claim
     problem, _ = problem_from_claim({"lhs": lhs, "op": op, "rhs": rhs, "vars": variables})
     result = verify(problem, timeout_seconds=seconds, symbolic_budget_seconds=seconds, maxima_command=MAXIMA)
     assert result.verdict != HOLDS, result
+
+
+@pytest.mark.parametrize("domain", ["complex", "real", ["interval", 1, "oo"]], ids=str)
+@pytest.mark.parametrize(("expansion", "verdict"), [
+    ("1/(1-z**(-1)) - 0.5/(1-0.5*z**(-1))", FAILS), ("2/(1-z**(-1)) - 1/(1-0.5*z**(-1))", HOLDS)])
+def test_partial_fractions_in_powers_of_1_over_z_are_told_apart(expansion, verdict, domain):
+    problem, _ = problem_from_claim({"lhs": "1/((1-z**(-1))*(1-0.5*z**(-1)))", "op": "=", "rhs": expansion,
+                                     "vars": {"z": domain}})
+    result = verify(problem, timeout_seconds=10, symbolic_budget_seconds=10, maxima_command=MAXIMA)
+    assert result.verdict == verdict, result
+
+
+@pytest.mark.parametrize("seconds", [0.5, 1.1, 2])
+def test_a_limit_of_an_integral_that_is_right_is_not_refuted_for_lack_of_time(seconds):
+    problem = eq("limit(integrate(exp(-a*t),t,0,T),T,oo)", "1/a", {"a": "positive"})
+    result = verify(problem, timeout_seconds=seconds, symbolic_budget_seconds=seconds, maxima_command=MAXIMA)
+    assert result.verdict != FAILS, result
 
 
 def test_nothing_is_confirmed_when_the_time_ran_out_before_the_points_were_compared(monkeypatch):

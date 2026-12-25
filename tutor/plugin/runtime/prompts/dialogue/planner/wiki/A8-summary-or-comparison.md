@@ -1,4 +1,4 @@
-<!-- version: 2 -->
+<!-- version: 3 -->
 <!-- src: Alfieri et al. 2013 (comparison of cases); Rittle-Johnson & Star (side-by-side comparison). Richland & Simms 2015 (PDF p.5, p.7–8): aligned, simultaneous presentation. Mayer signalling principle; Hartley, instructional text design. -->
 <!-- cases: written for this page, synthetic. Checked: nephrotic, proteinuria > 3.5 g/day, hypoalbuminaemia, hyperlipidaemia, oedema; nephritic, haematuria with red cell casts, hypertension, oliguria, proteinuria usually below 3.5 g/day; the two can overlap (Merck Manual, StatPearls; search extracts, 2026-12-21). Contracts: Civil Code of the PRC arts. 146, 147–151, 152 (one year; ninety days for material mistake; from the end of the duress; five years at most), 153–155, 157; confirmation of invalidity outside limitation periods is the prevailing court view, not the wording of the code. First World War: German assurance to Austria-Hungary, ultimatum and declaration of war on Serbia, Russian general mobilisation, German demand that Russia stop, all in July 1914. -->
 
@@ -12,7 +12,7 @@ The student asks for something to keep. It is common in knowledge-heavy subjects
 
 ## What experienced teachers do
 
-They give it whole, in one reply, laid out to be reused: a table when several things are compared on the same dimensions, a short list when it is a sequence, a few labelled paragraphs when it is a mechanism with context. This is not a case for taking things one step at a time.
+They give it whole, in one reply, laid out to be reused: a table when several things are compared on the same dimensions, a short list when it is a sequence, a few labelled paragraphs when it is a mechanism with context. Here the layout is part of what is taught, so a point of the plan says which one. This is not a case for taking things one step at a time.
 
 What makes such a summary good:
 
@@ -98,7 +98,7 @@ Comparing cases side by side, aligned on the same dimensions, helps students see
 - **Splitting the summary across several turns** when the student asked for all of it.
 - **A reorganised textbook structure** in place of the one the student built in the conversation.
 - **New content** introduced inside a summary of the conversation.
-- **Long prose** where a table would do.
+- **A plan that leaves the layout unsaid,** so a comparison comes back as long prose where a table would do.
 
 ## When not to use
 

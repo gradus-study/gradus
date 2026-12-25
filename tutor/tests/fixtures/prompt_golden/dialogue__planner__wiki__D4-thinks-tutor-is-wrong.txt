@@ -11,7 +11,7 @@ The student disputes a fact, a step or a result in the tutor's earlier reply. Th
 
 They check before they answer. They go back to the disputed line and redo it, compare it with the student's material if there is any, and decide which of three cases this is:
 
-- **The tutor was wrong.** The teacher says so plainly in the first sentence, gives the correct statement, and shows where the error entered, so the student can see what changed. Anything later in the conversation that depended on the wrong line is corrected too. No long apology and no hedging; the correction is the point.
+- **The tutor was wrong.** The teacher says so plainly, and the correction is the first point; it gives the correct statement, and shows where the error entered, so the student can see what changed. Anything later in the conversation that depended on the wrong line is corrected too. No long apology and no hedging; the correction is the point.
 - **The student is wrong.** The teacher shows, with something the student can check, why the original statement holds. A student who challenged the tutor deserves a fuller check than usual, not a curt refusal. If a wrong picture lies behind it, this is now C3.
 - **Both are right in different conventions,** or the tutor's sentence was incomplete: a different sign convention, a definition worded differently, a condition left out. The teacher names the difference and gives the result in the version the student's material uses.
 

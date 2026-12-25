@@ -1,4 +1,4 @@
-"""Seven-field plans and bounded teaching-wiki tools (offline, fake gateway)."""
+"""The planner's run and its bounded tools (offline, fake gateway)."""
 
 import asyncio
 import json
@@ -7,15 +7,18 @@ from types import SimpleNamespace
 
 import httpx2
 import pytest
+from plans import is_plan, item, teaching_plan
 
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.prompt_registry import PromptRegistry
 from tm.infra.registry import ModelRegistry
+from tm.infra.model_json import parse_json_object
 from tm.services import dialogue_planner as dp
 from tm.services.calculation import InvalidProblem
 from tm.services.calculation.syntax import BINDERS, FUNCTIONS
 from tm.services.calculation.types import Evidence, Result
 from tm.services.dialogue_arms import EffectiveArm
+from tm.services.plan_drafting import SUBMIT, OUTLINE
 from tm.services.turn_support import valid_retrieval_request
 
 PROMPTS = PromptRegistry()
@@ -24,18 +27,12 @@ PROMPTS = PromptRegistry()
 def situation_ids(prompts=PROMPTS):
     return [page for page in dp.wiki_pages(prompts) if not page.startswith("T")]
 
-GOOD = {
-    "reading": "The student asks why sampling aliases; no evidence about prerequisites.",
-    "content_notes": "Samples of f and f+fs coincide; fs: sampling frequency [1]",
-    "shape": "One explanation with a formula",
-    "question_goal": "none",
-    "point": "Aliasing",
-    "point_closed": "", "handoff": "none",
-}
+GOOD = teaching_plan("Samples of f and f+fs coincide; fs: sampling frequency")
 
 
-def plan(**changes):
-    return {**GOOD, **changes}
+def plan(notes=GOOD["points"][0]["notes"][0]["note"], **fields):
+    return teaching_plan(notes, **fields)
+
 
 def _registry():
     provider = {"p": {"base_url": "http://stub/v1", "api_key_fallback": "k"}}
@@ -87,18 +84,34 @@ class FakeGateway:
         return await self._next("responses", args, kwargs)
 
 
+def planned_calls(plan, call_id):
+    """The calls that write ``plan`` and submit it, as ``(name, call id, arguments)``."""
+    return [(OUTLINE, call_id, json.dumps(plan, ensure_ascii=False)), (SUBMIT, call_id + "_submit", "{}")]
+
+
 def responses_call(arguments, call_id="call_1"):
+    """One call with these arguments, or the two that hand in a plan."""
+    if is_plan(arguments):
+        calls = planned_calls(arguments, call_id)
+        return ({"output": [{"type": "function_call", "id": "fc_" + ident, "call_id": ident, "name": name,
+                             "arguments": args, "status": "completed"} for name, ident, args in calls],
+                 "tool_calls": [{"id": ident, "type": "function", "function": {"name": name, "arguments": args}}
+                                for name, ident, args in calls]}, None)
     args = arguments if isinstance(arguments, str) else json.dumps(arguments, ensure_ascii=False)
-    item = {"type": "function_call", "id": "fc_1", "call_id": call_id, "name": dp.TOOL_NAME,
+    item = {"type": "function_call", "id": "fc_1", "call_id": call_id, "name": "a_tool",
             "arguments": args, "status": "completed"}
     return ({"output": [{"type": "reasoning", "id": "rs_1", "summary": []}, item],
              "tool_calls": [{"id": call_id, "type": "function",
-                             "function": {"name": dp.TOOL_NAME, "arguments": args}}]}, None)
+                             "function": {"name": "a_tool", "arguments": args}}]}, None)
 
 
 def chat_call(arguments, call_id="call_1"):
+    if is_plan(arguments):
+        return {"role": "assistant", "content": None, "tool_calls": [
+            {"id": ident, "type": "function", "function": {"name": name, "arguments": args}}
+            for name, ident, args in planned_calls(arguments, call_id)]}, None
     args = json.dumps(arguments, ensure_ascii=False)
-    function = {"name": dp.TOOL_NAME, "arguments": args}
+    function = {"name": "a_tool", "arguments": args}
     call = {"id": call_id, "type": "function", "function": function}
     return {"role": "assistant", "content": None, "tool_calls": [call]}, None
 
@@ -148,27 +161,27 @@ LATEX_CASES = [r"$\theta$", r"$a \times b$", r"$\nabla f$", r"$\underline{x}$", 
 @pytest.mark.parametrize("latex", LATEX_CASES)
 def test_parse_json_object_keeps_single_backslash_latex(latex):
     raw = '{"content_notes": "%s", "ahead": ["%s"]}' % (latex, latex)
-    assert dp.parse_json_object(raw) == {"content_notes": latex, "ahead": [latex]}
+    assert parse_json_object(raw) == {"content_notes": latex, "ahead": [latex]}
 
 
 def test_parse_json_object_keeps_intended_escapes():
-    parsed = dp.parse_json_object('{"a": "第一\\n第二", "b": "a\\n1"}')
+    parsed = parse_json_object('{"a": "第一\\n第二", "b": "a\\n1"}')
     assert parsed == {"a": "第一\n第二", "b": "a\n1"}
     # A real line break before CJK survives next to LaTeX that forces the repair.
-    mixed = dp.parse_json_object('{"a": "$\\theta$\\n第二", "b": "\\u4e2d \\"q\\""}')
+    mixed = parse_json_object('{"a": "$\\theta$\\n第二", "b": "\\u4e2d \\"q\\""}')
     assert mixed == {"a": "$\\theta$\n第二", "b": '中 "q"'}
     # Correctly escaped LaTeX is untouched.
-    assert dp.parse_json_object('{"a": "$\\\\theta$"}') == {"a": "$\\theta$"}
+    assert parse_json_object('{"a": "$\\\\theta$"}') == {"a": "$\\theta$"}
 
 
 def test_parse_json_object_handles_fences_prose_and_latex():
-    assert dp.parse_json_object('```json\n{"a": 1}\n```') == {"a": 1}
-    assert dp.parse_json_object('好的：{"a": "x"} 以上') == {"a": "x"}
-    assert dp.parse_json_object(r'{"a": "$\omega_0$"}') == {"a": r"$\omega_0$"}
+    assert parse_json_object('```json\n{"a": 1}\n```') == {"a": 1}
+    assert parse_json_object('好的：{"a": "x"} 以上') == {"a": "x"}
+    assert parse_json_object(r'{"a": "$\omega_0$"}') == {"a": r"$\omega_0$"}
     latex = r"$\frac{1}{2}$ and \beta"
-    assert dp.parse_json_object('{"a": "%s"}' % latex) == {"a": latex}
-    assert dp.parse_json_object("no json") is None
-    assert dp.parse_json_object("[1, 2]") is None
+    assert parse_json_object('{"a": "%s"}' % latex) == {"a": latex}
+    assert parse_json_object("no json") is None
+    assert parse_json_object("[1, 2]") is None
 
 
 def page_call(page, protocol="responses", call_id="page_1"):
@@ -178,33 +191,6 @@ def page_call(page, protocol="responses", call_id="page_1"):
     if protocol != "chat":
         reply["output"][-1]["name"] = dp.PAGE_TOOL_NAME
     return reply, error
-
-
-def test_schema_matches_approved_sample_exactly():
-    output = re.search(r"<output>(.*?)</output>", PROMPTS.get(dp.SYSTEM_ASSET), re.S).group(1)
-    fields = re.findall(r'^\s*"([a-z_]+)":', output, re.M)
-    assert fields == list(dp.PLAN_SCHEMA["properties"]) == [*GOOD, "handoff_request"]
-    assert dp.PLAN_SCHEMA["required"] == list(GOOD)
-
-
-@pytest.mark.parametrize("old_field", [
-    "move", "wrap_up", "student_can_answer", "answer_evidence", "case", "student_state",
-    "answer", "why_this_move", "verdict", "ahead", "device",
-])
-def test_no_legacy_field_compatibility(old_field):
-    result = dp.validate_plan(plan(**{old_field: ""}))
-    assert [(v.code, v.field) for v in result] == [("unknown_field", old_field)]
-
-
-def test_only_transport_types_are_validated():
-    assert isinstance(dp.validate_plan({**{name: "" for name in GOOD}, "handoff": "none"}), dp.TurnPlan)
-    assert isinstance(dp.validate_plan(plan(point_closed="Student's own words",
-                                          question_goal="ask the student to generalize")), dp.TurnPlan)
-    assert dp.validate_plan([])[0].code == "not_an_object"
-    assert dp.validate_plan(plan(shape=[]))[0].code == "wrong_type"
-    raw = plan()
-    del raw["reading"]
-    assert dp.validate_plan(raw)[0].code == "missing_field"
 
 
 def test_page_budget_counts_each_call_and_strips_comments():
@@ -268,13 +254,6 @@ def test_index_is_resident_and_reading_pages_is_optional(model):
     assert "<!--" not in system
 
 
-@pytest.mark.parametrize("value", ["", "none", " None ", "无", "无。", "n/a"])
-def test_point_closed_none_is_normalized(value):
-    validated = dp.validate_plan(plan(point_closed=value))
-    assert isinstance(validated, dp.TurnPlan)
-    assert validated.point_closed == dp.NONE_MARK
-
-
 def test_empty_reply_language_omits_the_runtime_tag():
     gateway = FakeGateway([responses_call(GOOD)])
     run(gateway, reply_language="")
@@ -297,35 +276,23 @@ def test_third_page_is_refused_without_interrupting_submission(protocol, caplog)
         assert PROMPTS.get(dp.INDEX_ASSET) in system
 
 
-def test_budget_is_not_reset_by_schema_repair_or_a_new_run():
+def test_budget_is_not_reset_by_a_refused_plan_or_a_new_run():
     reader = dp.WikiReader(PROMPTS)
-    bad = plan(old="private text")
+    bad = plan(points=[item("1", "a point", "[wiki A3]")])
     result = run(FakeGateway([page_call("A1"), responses_call(bad),
                               page_call("T1"), page_call("A3"), responses_call(GOOD)]),
                  wiki=reader)
     assert isinstance(result, dp.PlannerResult) and result.wiki_opened == ("A1", "T1")
-    assert result.violations_first == ("unknown_field:old",)
     second = FakeGateway([page_call("E1"), responses_call(GOOD)])
     assert isinstance(run(second, wiki=reader), dp.PlannerResult)
     assert reader.opened == ["A1", "T1"] and "Wiki page limit" in str(second.calls[-1])
 
 
 def test_repeated_calls_are_bounded_even_without_a_deadline():
-    # Seventeen tool exchanges, then two submission attempts with no other tool on offer.
+    # Seventeen tool exchanges, then two replies that call none of the tools left.
     result = run(FakeGateway([page_call("A1")] * 20))
     assert isinstance(result, dp.PlannerFailure) and result.attempts == 19
-    assert result.detail == "submission_limit"
-
-
-def test_repairs_once_and_records_only_diagnostic_names():
-    raw = plan(**{"copied student text!": "PRIVATE"})
-    result = run(FakeGateway([responses_call(raw), responses_call(GOOD)]))
-    assert isinstance(result, dp.PlannerResult)
-    assert result.violations_first == ("unknown_field:(other)",)
-    assert "PRIVATE" not in repr(result.violations_first)
-    raw.pop("point")
-    failed = run(FakeGateway([responses_call(raw)] * 2))
-    assert isinstance(failed, dp.PlannerFailure) and failed.attempts == 2
+    assert result.detail == "no_plan_call"
 
 
 @pytest.mark.parametrize("reply,reason", [(({}, "upstream"), "call_failed"), (HANG, "timeout")])
@@ -425,7 +392,7 @@ def test_calculation_tool_can_be_called_before_plan_in_responses():
                                     Result("成立", (Evidence("sympy", "成立", "identity"),)))
     result = run(gateway, calculation=checker)
     assert isinstance(result, dp.PlannerResult)
-    assert result.plan.reading == GOOD["reading"]
+    assert result.plan.said() == GOOD["points"][0]["notes"][0]["note"]
     assert result.calculation_checks[0]["verdict"] == "holds"
     replay = gateway.calls[1][1][3]
     assert any(item.get("type") == "function_call_output"
@@ -454,7 +421,7 @@ def calculation_call(problem, protocol="responses", call_id="calc_1"):
 def test_disabled_calculation_is_an_auxiliary_exchange(protocol):
     submit = chat_call if protocol == "chat" else responses_call
     gateway = FakeGateway([calculation_call({}, protocol, f"calc_{i}") for i in range(3)]
-                          + [submit(plan(extra="invalid")), submit(GOOD)])
+                          + [submit(plan(points=[item("1", "")])), submit(GOOD)])
     checker = dp.CalculationChecker(verify_fn=lambda *a, **kw: pytest.fail("disabled"))
     result = run(gateway, model="chat" if protocol == "chat" else "resp",
                  calculation=checker, calculation_enabled=False)
@@ -475,7 +442,7 @@ def test_auxiliary_budget_leaves_two_submissions_after_calculation_refusal(proto
         calculation_call(problem, protocol, "calc_2"),
         calculation_call(problem, protocol, "calc_3"),
         calculation_call(problem, protocol, "calc_4"),
-        submit(plan(extra="invalid"), "submit_1"), submit(GOOD, "submit_2"),
+        submit(plan(points=[item("1", "")]), "submit_1"), submit(GOOD, "submit_2"),
     ])
     verified = []
 
@@ -490,8 +457,7 @@ def test_auxiliary_budget_leaves_two_submissions_after_calculation_refusal(proto
     assert len(verified) == 3 and checker.calls == 4
     assert result.calculation_checks[-1]["reason_code"] == "call_limit"
     assert "Calculation check limit" in str(gateway.calls[-2])
-    assert result.violations_first == ("unknown_field:extra",)
-    assert result.violations_last == ()
+    assert [row["outcome"] for row in result.revisions] == ["changed", "refused", "changed", "submitted"]
 
 
 @pytest.mark.parametrize("remaining", [0, 5, 10, 10.25, 16, 30, None])
@@ -531,17 +497,8 @@ def test_calculation_outer_timeout_preserves_reserved_time(monkeypatch):
         timeouts.append(seconds)
         return Timeout()
 
-    async def operation(*args, **kwargs):
-        pytest.fail("timed out")
-
-    # Return an awaitable with no unawaited coroutine when __aenter__ times out.
-    class Pending:
-        def __await__(self):
-            return operation().__await__()
-
     monkeypatch.setattr(dp.asyncio, "timeout", timeout)
-    monkeypatch.setattr(dp.asyncio, "to_thread", lambda *a, **kw: Pending())
-    result = run_async(dp.CalculationChecker().invoke(
+    result = run_async(dp.CalculationChecker(verify_fn=lambda *a, **kw: pytest.fail("timed out")).invoke(
         '{"lhs":"1","op":"=","rhs":"1","vars":{}}', deadline=112.0))
     assert timeouts == [2.0] and result["verdict"] == "cannot tell"
     assert result["evidence"][0]["detail"] == "calculation timed out"
@@ -629,7 +586,7 @@ def test_search_tool_passes_request_and_material_to_planner(protocol):
         return {"sources": '<sources><source id="1">[学生课程用的·答案] fact</source></sources>'}
 
     submit = chat_call if protocol == "chat" else responses_call
-    gateway = FakeGateway([search_call(protocol=protocol), submit(plan(content_notes="fact [1]"))])
+    gateway = FakeGateway([search_call(protocol=protocol), submit(plan(points=[item("1", "fact [1]", "[material 1]")]))])
     result = run(gateway, model="chat" if protocol == "chat" else "resp", search=search)
     assert isinstance(result, dp.PlannerResult)
     assert seen[0].content == SEARCH_REQUEST["content"]
@@ -639,7 +596,7 @@ def test_search_tool_passes_request_and_material_to_planner(protocol):
     tool = next(t.get("function", t) for t in tools
                 if t.get("function", t)["name"] == dp.SEARCH_TOOL_NAME)
     assert "include_answer" not in str(tool)
-    assert result.plan.content_notes == "fact [1]"
+    assert result.plan.said() == "fact [1]"
 
 
 @pytest.mark.parametrize("protocol", ["responses", "chat"])
@@ -1031,7 +988,8 @@ def test_the_fixed_part_of_a_planner_request_fits_its_reserve():
 
     pages = {page: TokenEstimate.of(PROMPTS.get("dialogue/planner/wiki/" + name))
              for page, name in dp.wiki_pages(PROMPTS).items()}
-    tools = [dp.tool_definition("responses"), dp.wiki_tool_definition("responses"),
+    tools = [dp.outline_tool_definition("responses"), dp.fill_tool_definition("responses"),
+             dp.submit_tool_definition("responses"), dp.wiki_tool_definition("responses"),
              dp.search_tool_definition("responses"), dp.calculation_tool_definition("responses"),
              dp.earlier_turn_tool_definition("responses")]
     fixed = (TokenEstimate.of(PROMPTS.get(dp.SYSTEM_ASSET)) + TokenEstimate.of(PROMPTS.get(dp.INDEX_ASSET))

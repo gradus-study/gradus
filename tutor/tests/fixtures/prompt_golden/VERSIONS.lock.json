@@ -20,24 +20,20 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "da1e59ca49f93aa03fc1e3055da2ba825bd16f621774f65d12c4813e85d93b04",
-    "version": 46
+    "sha256": "64c8fb9c129edaede0e0594719e270edf6831ed9f9072b0c2b229279c74b72ac",
+    "version": 59
   },
   "dialogue/planner/runtime/course_points": {
-    "sha256": "374e34264a76d9dbc13af0f72b875a2f7a9fd9c6a35b7de8359a35a7fd61ef69",
-    "version": 3
+    "sha256": "f3d9d7e66569642cf85f0db3485bb5b7f14875ea4879843b08e8465d82333111",
+    "version": 7
   },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "147f0f7f579d56fce218e888fe535afc2b48624fe6badb6df64949e33a9931f7",
-    "version": 4
-  },
-  "dialogue/planner/runtime/repair": {
-    "sha256": "9a6ac2df5d5ee2def7374382289778ac99459567b6efe4df99e5ee6ee443d841",
-    "version": 1
+    "sha256": "dbdc98222bfba8d724f41b22f0ae7330cace2a91ad22859f080e9a20d80cb8e7",
+    "version": 14
   },
   "dialogue/planner/runtime/turn_user": {
     "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",
-    "version": 4
+    "version": 5
   },
   "dialogue/planner/wiki/A1-first-contact": {
     "sha256": "9e2b66cf4ade7893e268a7bccdf9a98e9ff4dfa71f114ee2db6bbf7e89eaa381",
@@ -64,8 +60,8 @@
     "version": 7
   },
   "dialogue/planner/wiki/A8-summary-or-comparison": {
-    "sha256": "826c4f7761befb1e5e1683e507c2cad7634b6ccb6461a2b02a7ae07d2c9e2ebe",
-    "version": 2
+    "sha256": "9194410f5b18b8a177fe345a20136db767d062d875198557829d5fb1ccc27d27",
+    "version": 3
   },
   "dialogue/planner/wiki/B1-fact-or-answer": {
     "sha256": "bcf0cb83d7ebc105649d91e3ceda606e31d0a1065ddd7f14bbb012fe00d58a2c",
@@ -108,8 +104,8 @@
     "version": 5
   },
   "dialogue/planner/wiki/D4-thinks-tutor-is-wrong": {
-    "sha256": "93ef876fef3231073d986f82b79982dc0ed45caa76af4dae955c07ad3a3fb98e",
-    "version": 5
+    "sha256": "6549344f3636f8745ab92e6e0dacb4d67106cc0f179896766eb9203baf55cd10",
+    "version": 6
   },
   "dialogue/planner/wiki/D5-got-it-wrapping-up": {
     "sha256": "c78d8666521457cc9c9a317b09544d16f4602212a403388281242d6d269303b4",
@@ -132,32 +128,32 @@
     "version": 6
   },
   "dialogue/planner/wiki/T4-compare-with-known": {
-    "sha256": "590f8c4b08cbfac85be7ad596034b16cdccca9dc1b3fc1e92d0d04ef973b53a0",
-    "version": 3
+    "sha256": "662e6056214926aeff9aa171cca259a32842fff894d40e1819e2e21149d55ee5",
+    "version": 4
   },
   "dialogue/planner/wiki/T5-scaffold-toward-insight": {
     "sha256": "ae9f4c731af7b7789957ec524bd0863f29404f5d563643c6e362fcd21c40f3cd",
     "version": 4
   },
   "dialogue/planner/wiki/T6-using-retrieved-material": {
-    "sha256": "d2b8708e1162eee75e4eeb306c6f396b156bebf291fe527635577f6a54336f2f",
-    "version": 21
+    "sha256": "7b09e37cd729ececd2698a2bb1d2c3e372a66f9170731415e71805f8ab8ea0c7",
+    "version": 25
   },
   "dialogue/planner/wiki/T7-checking-calculations": {
-    "sha256": "781bf60bf72684cd37b2b9cb1ac5797851748cc198325f36986b8533baae37a9",
-    "version": 3
+    "sha256": "f852adde4b63dff814218ea5ca4a4cfbaea9cd311da1671bd174741ee26faad5",
+    "version": 9
   },
   "dialogue/planner/wiki/T8-analogies": {
-    "sha256": "3eed9a873191a9058416e0ae7652971eff6182f0cef7807a340ccd2723303acb",
-    "version": 1
+    "sha256": "057e5ab64c1728b03f4cee3339e14a71c1402d39f1d249e9e3848cbf87ddd3b4",
+    "version": 6
   },
   "dialogue/planner/wiki/index": {
-    "sha256": "050a53687dc9d050bb185a8013791281fe06b68d0110a460397b715fa14f76f3",
-    "version": 7
+    "sha256": "b6e2c3a492969d52f6ade2c41adfacd42cb70b516e648fb8f72866f66c0d1ab1",
+    "version": 8
   },
   "dialogue/writer/core": {
-    "sha256": "d6a14c71baa4831746ab962271e9bdbde2914aaf075cb1d4ac7d06235244db5b",
-    "version": 26
+    "sha256": "67f107df46411c4e21c61076822a977299adfd9280e22bcd401405908ab864a4",
+    "version": 31
   },
   "dialogue/writer/runtime/notation_context": {
     "sha256": "9733c1d4c3c7698f0835b7d9145b419da0e6651e86644443cccb57900ff35284",
@@ -169,7 +165,7 @@
   },
   "dialogue/writer/runtime/turn_plan": {
     "sha256": "ce3fe5d9a4a1cef7db4583f806ebafb87923e68237fdfac1d17ba481a4d29036",
-    "version": 3
+    "version": 6
   },
   "dialogue/writer/voice/default": {
     "sha256": "f62950fb9324c1219606999a5b1f05839db268d3d35e50f4ab5cf309f2cdbc44",

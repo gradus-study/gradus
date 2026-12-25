@@ -1,7 +1,7 @@
 """Per-turn dialogue writer: message building and one streamed writer call.
 
 Dialogue tutoring writes one reply per turn from the
-planner's :class:`~tm.services.dialogue_planner.TurnPlan`. This module owns:
+planner's :class:`~tm.services.teaching_plan.TurnPlan`. This module owns:
 
 * :func:`build_writer_messages` (pure): the system prompt ``dialogue/writer/core``, the
   reply language, default voice card, the ``<notation_context>`` facts,
@@ -34,9 +34,9 @@ from tm.infra.prompt_registry import PromptRegistry
 from tm.services.bridge import BridgeSource, BridgeSourceFormatter
 from tm.services.dialogue_arms import EffectiveArm
 from tm.services.dialogue_attachments import NO_WORDS, AttachmentSet, refuses_pictures, without_pictures
-from tm.services.dialogue_planner import NONE_MARK, TurnPlan
 from tm.services import turn_outcome, writer_truncation
 from tm.services.notation import NotationConvention
+from tm.services.teaching_plan import NONE_MARK, PlanItem, TurnPlan, cited_materials
 from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
 from tm.services.writer_budget import budget_sources
 
@@ -51,14 +51,6 @@ DEFAULT_VOICE_ASSET = "dialogue/writer/voice/default"
 #: ``apply_gen_responses``). Models whose thinking cannot be switched off (MiniMax-M4)
 #: still think least at this level.
 WRITER_EFFORT = "minimal"
-
-#: The core explains these six rows; empty and ``none`` values are omitted.
-#: Names map the planner's transport fields to the writer's content and question rows.
-PLAN_ROWS: Tuple[Tuple[str, str], ...] = (
-    ("reading", "reading"), ("point", "point"), ("shape", "shape"),
-    ("content", "content_notes"), ("question", "question_goal"),
-    ("point_closed", "point_closed"),
-)
 
 #: The gateway's error for a call that reached ``max_tokens`` (thinking included).
 OUTPUT_TOO_LONG = "output_too_long"
@@ -305,12 +297,31 @@ def _notation_block(registry: PromptRegistry, notation: CourseNotation,
 # ── plan and sources ───────────────────────────────────────────────────────────────
 
 
+def _plan_rows(plan: TurnPlan) -> Dict[str, str]:
+    """The rows the writer reads.
+
+    The gist of a point, what a line or an assumption about the student rests on and how it is verified stay with
+    the planner: words like "a guess" in them would find their way into the reply.
+    """
+    return {"reading": "".join(f"\n- {item.gist}" for item in plan.student),
+            "shape": plan.shape,
+            "content": "".join(f"\n{item.id}.{_listed(item)}" for item in plan.points),
+            "question": _question(plan.question) if plan.question else "",
+            "point_closed": plan.point_closed}
+
+
+def _listed(item: PlanItem) -> str:
+    """The notes of an item, each on a line of its own; the further rows of a table are set in under the first."""
+    return "".join("\n- " + line.note.replace("\n", "\n  ") for line in item.notes if line.note)
+
+
+def _question(item: PlanItem) -> str:
+    return _listed(item) if len(item.notes) > 1 else item.text
+
+
 def _plan_block(registry: PromptRegistry, plan: TurnPlan) -> str:
-    rows = []
-    for name, attribute in PLAN_ROWS:
-        value = str(getattr(plan, attribute) or "").strip()
-        if value and value != NONE_MARK:
-            rows.append(f"{name}: {escape(value, quote=False)}")
+    rows = [f"{name}: {escape(value, quote=False)}" for name, value in _plan_rows(plan).items()
+            if value]
     return registry.render(PLAN_ASSET, rows="\n".join(rows)).strip()
 
 
@@ -326,13 +337,12 @@ _MAX_RANGE = 50
 
 
 def plan_text(plan: TurnPlan) -> str:
-    """The fields the writer reads, the notes first."""
-    attributes = ["content_notes"] + [attribute for _name, attribute in PLAN_ROWS]
-    return "\n".join(str(getattr(plan, attribute) or "") for attribute in dict.fromkeys(attributes))
+    """What the writer reads of the plan, the points first."""
+    return "\n".join(filter(None, [plan.said(), plan.shape, plan.point_closed, plan.reading()]))
 
 
 def plan_source_ids(plan: TurnPlan) -> Tuple[int, ...]:
-    """The source ids the plan cites: those in its notes first, then any other field's.
+    """The source ids the plan cites: those the writer reads first, then those only a basis names.
 
     Only a budget priority: a bracket that is an interval or an index merely moves an id up.
     """
@@ -343,7 +353,7 @@ def plan_source_ids(plan: TurnPlan) -> Tuple[int, ...]:
             ends = [int(number) for number in re.findall(r"\d+", entry)]
             within = 0 <= ends[-1] - ends[0] <= _MAX_RANGE
             ids += range(ends[0], ends[-1] + 1) if within else ends
-    return tuple(dict.fromkeys(ids))
+    return tuple(dict.fromkeys([*ids, *cited_materials(plan)]))
 
 
 def _sources_xml(sources: Sequence[BridgeSource], limit: int, *,
@@ -697,7 +707,6 @@ def _add_usage(total: Dict[str, int], usage: Optional[Mapping[str, Any]]) -> Non
 __all__ = [
     "CourseNotation",
     "EVIDENCE_TOKENS",
-    "PLAN_ROWS",
     "WRITER_EFFORT",
     "WriterContext",
     "WriterFailure",

@@ -35,13 +35,16 @@ from test_tm_bridge import (  # noqa: F401, I001
     model_backend,
     service_files,
 )
+import dialogue_tool_protocol  # noqa: E402
 import local_teaching_backend  # noqa: E402
 import teaching_pipe  # noqa: E402
 from service.tm_service.contracts import TurnEvents  # noqa: E402
 from retrieval_turn_fixtures import SEARCH_PATH, _dt, _chunk, source_text_example  # noqa: E402
 import snapshot_v3 as V3  # noqa: E402
+from plans import assumption, handed_over, teaching_plan  # noqa: E402
 
-from tm.services import dialogue_turn  # noqa: E402
+from tm.services import dialogue_turn, turn_points  # noqa: E402
+from tm.services.teaching_plan import read_plan  # noqa: E402
 from tm.services.presentation import closing_delimiters  # noqa: E402
 from tm.services.dialogue_arms import resolve_arm  # noqa: E402
 from tm.services.dialogue_attachments import NO_WORDS  # noqa: E402
@@ -72,15 +75,9 @@ def experiment(accounts: list[str], **arms: dict[str, Any]) -> dict[str, Any]:
     return {"salt": "t5", "accounts": accounts, "arms": arms or {"a": ARM}}
 
 
-def plan(**overrides: Any) -> dict[str, Any]:
-    out = {
-        "reading": "The student asks for a definition; their prerequisite knowledge is unknown.",
-        "point": "二次函数的定义", "shape": "Short explanation",
-        "content_notes": "一般形式 $f(x)=ax^2+bx+c$；条件 $a\\ne 0$",
-        "question_goal": "问学生 $a=0$ 时还是不是二次函数", "point_closed": "", "handoff": "none",
-    }
-    out.update(overrides)
-    return out
+def plan(notes: str = "quadratic function (new: 二次函数): general form $f(x)=ax^2+bx+c$; condition $a\\ne 0$", *,
+         asks: Optional[str] = "whether they see that $a=0$ is no longer quadratic", **fields: Any) -> dict[str, Any]:
+    return teaching_plan(notes, asks=asks, **{"shape": "Short explanation", **fields})
 
 
 class Script:
@@ -151,10 +148,7 @@ class Script:
         args = self.plans.pop(0) if self.plans else None
         if args is None:  # no tool call: the planner re-asks once, then fails
             return [{"type": "response.completed", "response": {"status": "completed", "output": []}}]
-        item = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "submit_plan",
-                "arguments": json.dumps(args, ensure_ascii=False)}
-        return [{"type": "response.output_item.done", "output_index": 0, "item": item},
-                {"type": "response.completed", "response": {"status": "completed", "output": [item]}}]
+        return dialogue_tool_protocol.plan_events(args)
 
 
 def _turn(sf: SimpleNamespace, script: Script, *, valves: Optional[dict[str, Any]] = None,
@@ -164,7 +158,8 @@ def _turn(sf: SimpleNamespace, script: Script, *, valves: Optional[dict[str, Any
           fixture_dir: Optional[Any] = None,
           about_me: Optional[dict[str, Any]] = None,
           archives: Optional[dict[str, Any]] = None,
-          attachments: Any = None, refs: tuple[dict[str, Any], ...] = ()) -> SimpleNamespace:
+          attachments: Any = None, refs: tuple[dict[str, Any], ...] = (),
+          earlier: tuple[dict[str, Any], ...] = ()) -> SimpleNamespace:
     settings = {"dialogue_experiment": {}}
     settings.update(valves or {})
     _configure_service_valves(sf, **settings)
@@ -172,6 +167,7 @@ def _turn(sf: SimpleNamespace, script: Script, *, valves: Optional[dict[str, Any
     body["messages"] = messages or [{"role": "user", "content": QUESTION}]
     body["metadata"]["deeptutor"] = {"citation_sources": True, **(deeptutor or {})}
     body["attachments"] = list(refs)
+    body["earlier_turns"] = list(earlier)
     log_path = sf.config.runtime_dir / "logs" / "tm.log"
     offset = len(log_path.read_text(encoding="utf-8").splitlines()) if log_path.exists() else 0
     with _dt(chunks=CHUNKS if chunks is None else chunks, archives=archives,
@@ -447,7 +443,7 @@ def test_intervals_and_lists_reach_the_student_as_written(service_files) -> None
 
 def test_no_closing_question_is_appended(service_files) -> None:  # noqa: F811
     statement = "二次函数就是形如 $f(x)=ax^2+bx+c$ 的函数，其中 $a\\ne 0$ [1]。"
-    script = Script([plan(question_goal="none")], writer=[statement])
+    script = Script([plan(asks=None)], writer=[statement])
     turn = _turn(service_files, script, valves=_dialogue())
     prose = turn.text.split(":::references[")[0].strip()
     assert prose.endswith("。") and "？" not in prose and "?" not in prose
@@ -459,12 +455,11 @@ def test_no_closing_question_is_appended(service_files) -> None:  # noqa: F811
 
 
 def test_structured_answer_is_written_in_dialogue(service_files) -> None:  # noqa: F811
-    structured = plan(shape="Small comparison table", content_notes="对比一次与二次函数",
-                      question_goal="问学生两者的区别")
+    structured = plan("对比一次与二次函数", asks="问学生两者的区别", shape="Small comparison table")
     script = Script([structured])
     turn = _turn(service_files, script, valves=_dialogue())
     assert script.kinds() == ["planner", "writer"]
-    assert structured["content_notes"] in script.bodies("writer")[0]
+    assert "对比一次与二次函数" in script.bodies("writer")[0]
     assert "handoff" not in _record(turn)
 
 
@@ -780,7 +775,7 @@ UNRELATED = "SYNTH 无关检索：光合作用的暗反应"
 
 
 def test_normal_retrieval_uses_planner_tool_query_during_planning(service_files) -> None:  # noqa: F811
-    script = Script([plan(point="SYNTH plan point", content_notes="SYNTH plan notes")])
+    script = Script([plan("SYNTH plan notes")])
     turn = _turn(service_files, script, valves=_dialogue(retrieval="normal"))
     (search,) = turn.searches
     assert search["query"] == "二次函数的定义，独立对照核对"
@@ -891,7 +886,7 @@ ASKED = "把学过的二次函数串起来，看看还缺什么"
 
 
 def test_a_planner_handoff_is_passed_on_and_nothing_is_written(service_files):  # noqa: F811
-    script = Script([plan(handoff="academic_affairs", handoff_request=ASKED)], search=False)
+    script = Script([handed_over(ASKED)], search=False)
     # With the debug channel on, every stage of a turn reaches the stream.
     turn = _turn(service_files, script, valves={**_dialogue(), "debug": True})
     assert _handed_over(turn) == ASKED
@@ -905,25 +900,23 @@ def test_a_planner_handoff_is_passed_on_and_nothing_is_written(service_files):  
 
 
 def test_a_handoff_after_a_search_shows_no_sources(service_files):  # noqa: F811
-    turn = _turn(service_files, Script([plan(handoff="academic_affairs", handoff_request=ASKED)]),
+    turn = _turn(service_files, Script([handed_over(ASKED)]),
                  valves=_dialogue())
     assert _handed_over(turn) == ASKED and turn.searches
 
 
 @pytest.mark.parametrize("fields, origin, request_text", [
-    ({}, "reading", "They want an overview."),
-    ({"handoff_request": " None "}, "reading", "They want an overview."),
-    ({"handoff_request": "N/A。", "reading": "None."}, "student", QUESTION),
-    ({"handoff_request": "无。", "reading": " n/a "}, "student", QUESTION),
-    ({"handoff_request": 3}, "reading", "They want an overview."),
-    ({"handoff_request": ["a"], "reading": "  "}, "student", QUESTION),
+    ({}, "student", QUESTION),
+    ({"handoff_request": None}, "student", QUESTION),
+    ({"handoff_request": "  "}, "student", QUESTION),
+    ({"handoff_request": 3}, "student", QUESTION),
     ({"handoff_request": "先看\n\n 进度"}, "plan", "先看 进度"),
     ({"handoff_request": "长" * 801}, "plan", "长" * 799 + "…"),
     ({"handoff_request": "长" * 800}, "plan", "长" * 800),
 ])
 def test_a_poor_handoff_request_costs_neither_the_turn_nor_a_call(
         service_files, fields, origin, request_text):  # noqa: F811
-    submitted = {**plan(handoff="academic_affairs", reading="They want an overview."), **fields}
+    submitted = {**handed_over(), **fields}
     script = Script([submitted], search=False)
     turn = _turn(service_files, script, valves=_dialogue())
     assert _handed_over(turn) == request_text
@@ -938,7 +931,7 @@ def test_a_turn_that_fails_after_its_handoff_hands_nothing_over(service_files): 
             yield chunk
         raise RuntimeError("SYNTH")
 
-    turn = _turn(service_files, Script([plan(handoff="academic_affairs")], search=False), valves=_dialogue(),
+    turn = _turn(service_files, Script([handed_over()], search=False), valves=_dialogue(),
                  patches=(patch.object(teaching_pipe.Pipe, "_flow", broken),))
     assert "handoff" not in turn.types and turn.types[-2:] == ["error", "done"]
 
@@ -954,7 +947,7 @@ def test_retrieved_identity_and_answer_labels_reach_plan_and_writer(service_file
     chunks = copy.deepcopy(CHUNKS)
     chunks[0].update(source_identity="course_material", material_role="answer")
     chunks[1].update(source_identity="public_reference", material_role="question")
-    script = Script([plan(content_notes="Use reference [1]; compare [2].")])
+    script = Script([plan("Use reference [1]; compare [2].")])
     turn = _turn(service_files, script, valves=_dialogue(), chunks=chunks)
     for label in ("[学生课程用的·答案]", "[公共参考书，不是学生的课本·题目]"):
         assert label in _planner_sources(script)
@@ -981,7 +974,7 @@ def _passage(query: str, rank: int, length: int) -> dict[str, Any]:
 def test_each_search_shows_its_own_material_and_the_writer_gets_what_the_plan_cites(
         service_files, length) -> None:  # noqa: F811
     queries = ["甲", "乙", "丙"]
-    script = Script([plan(content_notes="一般形式 [12]；条件 [21]；图像 [23]")], queries=queries,
+    script = Script([plan("一般形式 [12]；条件 [21]；图像 [23]")], queries=queries,
                     writer=["二次函数是 $f(x)=ax^2+bx+c$ [12]，$a\\ne 0$ [21]，图像是抛物线 [23]。"])
     turn = _turn(service_files, script, valves=_dialogue(),
                  chunks=lambda body: [_passage(body["query"], n, length) for n in range(1, 11)])
@@ -1037,7 +1030,7 @@ def test_files_of_one_name_in_two_libraries_open_their_own_original(service_file
     book = {**CHUNKS[0], "title": "signals.pdf", "document_key": "signals.pdf", "library_ref": "textbooks"}
     own = {**book, "source_identity": "own_material", "library_ref": "account:kb:notes",
            "text": "SYNTH 学生笔记：二次函数的图像是抛物线。"}
-    script = Script([plan(content_notes="定义 [1]；笔记 [2]")], queries=["一", "二"],
+    script = Script([plan("定义 [1]；笔记 [2]")], queries=["一", "二"],
                     writer=["二次函数是 $f(x)=ax^2+bx+c$ [1]，图像是抛物线 [2]。"])
     turn = _turn(service_files, script, valves=_dialogue(),
                  chunks=lambda body: [book, own] if body["query"] == "一" else [own, book])
@@ -1073,7 +1066,7 @@ def test_the_page_attached_to_a_search_stays_with_the_planner(service_files) -> 
 def test_the_page_attached_to_a_search_leaves_the_labels_of_the_sources_alone(service_files) -> None:  # noqa: F811
     own = {**CHUNKS[0], "chunk_id": "note-1", "source_identity": "own_material", "library_ref": "account:kb:notes",
            "text": "SYNTH 学生笔记：二次函数的图像是抛物线。"}
-    script = Script([plan(content_notes="定义 [1]")], queries=["一", "二"])
+    script = Script([plan("定义 [1]")], queries=["一", "二"])
     turn = _turn(service_files, script, valves=_dialogue(),
                  chunks=lambda body: [CHUNKS[0], own] if body["query"] == "一" else [])
     body = json.loads(script.bodies("planner")[0])
@@ -1178,7 +1171,7 @@ def _figure(name: str, page: int, **row: Any) -> dict[str, Any]:
 
 def _figure_turn(sf, writer: str | list[str], *, notes: str = "抛物线的开口 [fig-1]", history=(), queries=("一",), **kwargs):
     found = {"一": [_figure("parabola", 15)], "二": [_figure("parabola", 15), _figure("roots", 16)]}
-    script = Script([plan(content_notes=notes, question_goal="none")], queries=list(queries),
+    script = Script([plan(notes, asks=None)], queries=list(queries),
                     writer=[writer] if isinstance(writer, str) else writer)
     turn = _turn(sf, script, valves=_dialogue(), chunks=lambda body: {
         **_search_response([{**row, "library_ref": "admin:kb:synth"} for row in CHUNKS], "results", "retrieved"),
@@ -1507,7 +1500,7 @@ def test_a_request_with_unusable_criteria_is_searched_within_the_contract(servic
 
 
 def test_a_mark_glued_to_a_unit_reaches_the_student_as_a_citation(service_files) -> None:  # noqa: F811
-    script = Script([plan(content_notes="数值 [1]；另一本 [2]")], queries=["一"],
+    script = Script([plan("数值 [1]；另一本 [2]")], queries=["一"],
                     writer=["正常约为 8～16 mmol/L[1][2]，而 x[2] 是第二项。"])
     turn = _turn(service_files, script, valves=_dialogue())
     assert "8～16 mmol/L:cite[1]" in turn.text and "x[2] 是第二项" in turn.text
@@ -1517,7 +1510,7 @@ def test_a_mark_glued_to_a_unit_reaches_the_student_as_a_citation(service_files)
 def test_a_citation_of_the_students_file_names_the_file_and_its_page(service_files) -> None:  # noqa: F811
     own = {k: v for k, v in CHUNKS[0].items() if k != "library_ref"} | {
         "source_identity": "from_student", "title": "SYNTH-LONG.pdf"}
-    script = Script([plan(content_notes="定义 [1]；学生文件 [3]")], queries=["一", ("from_student", "二")],
+    script = Script([plan("定义 [1]；学生文件 [3]")], queries=["一", ("from_student", "二")],
                     writer=["二次函数是 $f(x)=ax^2+bx+c$ [1]，你的文件里也这样写 [3]。"])
     turn = _turn(service_files, script, valves=_dialogue(), attachments=_long_file,
                  refs=(_ref("f", "SYNTH-LONG.pdf", "file"),),
@@ -1590,7 +1583,7 @@ def test_a_graded_card_answer_is_an_ordinary_turn(service_files, grade) -> None:
 
 
 def test_cited_material_that_did_not_fit_the_writer_is_counted(service_files) -> None:  # noqa: F811
-    script = Script([plan(content_notes="整段推导 [1]–[10]")])
+    script = Script([plan("整段推导 [1]–[10]")])
     turn = _turn(service_files, script, valves=_dialogue(),
                  chunks=lambda body: [_passage(body["query"], n, 2000) for n in range(1, 11)])
     record, writer = _record(turn), script.bodies("writer")[0]
@@ -1653,7 +1646,7 @@ def test_notation_agreed_in_a_summarised_turn_reaches_planner_and_writer(service
 
 
 def test_planner_reads_the_exchange_behind_a_summary_note(service_files) -> None:  # noqa: F811
-    script = Script([plan(content_notes="学生停在 $\\alpha(x-h)^2$ [hs-tutor-16]；补上减去的一项 [1]")],
+    script = Script([plan("学生停在 $\\alpha(x-h)^2$ [hs-tutor-16]；补上减去的一项 [1]")],
                     reads=("hs-tutor-16", "hs-tutor-99"))
     turn = _turn(service_files, script, valves=_dialogue(), messages=_long_session(),
                  archives={"hs-tutor-16": ARCHIVE_16})
@@ -1694,12 +1687,53 @@ def test_the_apps_pointer_to_an_oversized_turn_is_not_the_students_message(
     assert _record(turn)["session_summary"]["missing_turn"] is True
 
 
+def _earlier(turns_ago: int, reply_index: Optional[int], say: str, student: str = "") -> dict[str, Any]:
+    points = turn_points.event_data(read_plan(teaching_plan(say, student=[assumption("s1", "学过配方", "猜的")])), ())
+    return {"turns_ago": turns_ago, "archive_id": f"hs-tutor-{turns_ago}", "reply_index": reply_index,
+            "student": student, "points": points}
+
+
+THREE_TURNS = [{"role": "user", "content": "什么是二次函数？"}, {"role": "assistant", "content": "REPLY TWO AGO"},
+               {"role": "user", "content": "顶点怎么找？"}, {"role": "assistant", "content": "REPLY ONE AGO"},
+               {"role": "user", "content": QUESTION}]
+
+
+def test_the_planner_reads_earlier_turns_by_their_points_and_the_writer_by_their_replies(
+        service_files) -> None:  # noqa: F811
+    script = Script([plan()], reads=("hs-tutor-3",))
+    turn = _turn(service_files, script, valves=_dialogue(), messages=THREE_TURNS, earlier=(
+        _earlier(3, None, "POINT THREE AGO", "抛物线是什么？"), _earlier(2, 1, "POINT TWO AGO"),
+        _earlier(1, 3, "POINT ONE AGO")), archives={"hs-tutor-3": ARCHIVE_16})
+    told = script.bodies("planner")[0]
+    order = [told.index(text) for text in ("抛物线是什么？", "POINT THREE AGO", "什么是二次函数？", "POINT TWO AGO",
+                                            "顶点怎么找？", "POINT ONE AGO", "REPLY ONE AGO")]
+    assert order == sorted(order) and "REPLY TWO AGO" not in told
+    # Without a summary too, the words of a turn that shows only its points can be opened.
+    assert _search_results(script)[0]["text"].startswith("Student: 配方我只做到")
+    writer = script.bodies("writer")[0]
+    assert "REPLY TWO AGO" in writer and "REPLY ONE AGO" in writer
+    assert "AGO" not in writer.replace("REPLY TWO AGO", "").replace("REPLY ONE AGO", "") and "学过配方" not in writer
+    assert "none in the turns shown here" in writer
+    shown = _record(turn)["earlier_points"]
+    assert (shown["listed"], shown["shown"]) == (3, 3)
+    assert "POINT" not in json.dumps(turn.logs, ensure_ascii=False)
+
+
+def test_a_turn_reports_the_points_it_was_written_from(service_files) -> None:  # noqa: F811
+    turn = _turn(service_files, Script([plan("一般形式 [1]", student=[assumption("s1", "学过配方", "猜的")])]),
+                 valves=_dialogue())
+    (points,) = [event["data"] for event in turn.events if event["type"] == "turn_points"]
+    assert points["schema"] == "tm.turn_points.v2" and points["student"][0]["gist"] == "学过配方"
+    assert [row["n"] for row in points["materials"]] == [1] and points["question"]["id"] == "q1"
+    assert "学过配方" not in turn.text
+
+
 def test_ids_next_to_chinese_text_do_not_reach_the_writer(service_files) -> None:  # noqa: F811
     messages = _long_session()
     summary = json.loads(messages[0]["content"])
     summary["learner_state"][0]["note"] = "学生在hs-tutor-14中把符号搞反"
     messages[0]["content"] = json.dumps(summary, ensure_ascii=False)
-    script = Script([plan(content_notes="学生在hs-tutor-16里停在第二步；补上减去的一项 [1, hs-tutor-16]")])
+    script = Script([plan("学生在hs-tutor-16里停在第二步；补上减去的一项 [1, hs-tutor-16]")])
     _turn(service_files, script, valves=_dialogue(), messages=messages)
     writer = script.bodies("writer")[0]
     assert "hs-tutor" not in writer
@@ -1833,7 +1867,7 @@ def test_a_planner_without_vision_gets_no_picture_and_neither_does_the_writer(se
 
 @pytest.mark.parametrize("words", ["帮我把这份讲义转成 Word", ""])
 def test_a_handoff_says_nothing_about_unread_attachments(service_files, words) -> None:  # noqa: F811
-    script = Script([plan(handoff="academic_affairs", reading="none")], search=False)
+    script = Script([handed_over()], search=False)
     turn = _turn(service_files, script, valves=_dialogue(), attachments=_photo_answer,
                  messages=[{"role": "user", "content": words}], refs=(_ref("gone", "a.jpg"),))
     assert _handed_over(turn) == (words or "See the student's latest message.")

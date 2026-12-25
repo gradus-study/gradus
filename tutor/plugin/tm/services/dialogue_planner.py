@@ -14,12 +14,13 @@ from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optio
 
 from tm.host.ports import BridgeFatalError
 from tm.infra.model_gateway import STREAM_INCOMPLETE, ModelGateway
-from tm.infra.model_json import parse_json_object
+from tm.infra.model_json import Arguments, read_arguments
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services.bridge import BridgeSource, BridgeSourceFormatter
 from tm.services.calculation import (
     CLAIM_CODES,
     REASON_CODES,
+    InvalidClaim,
     InvalidProblem,
     problem_from_claim,
     verify,
@@ -28,7 +29,11 @@ from tm.services.dialogue_arms import EffectiveArm
 from tm.services.dialogue_attachments import NO_WORDS, TURN_DEGREES, AttachmentSet, refuses_pictures
 from tm.services.dialogue_focus import FIELD as FOCUS_FIELD, CoursePoints, plan_schema
 from tm.services.dialogue_memory import EarlierTurns, SessionMemory
+from tm.services.plan_claims import CHECK_POOL, CLAIM_SECONDS, ClaimRunner
+from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, TOOL_NAMES, PlanDrafting
 from tm.services.source_identity import MaterialKind
+from tm.services.teaching_plan import FILL_SCHEMA, OUTLINE_SCHEMA, SUBMIT_FIELD, Given, TurnPlan
+from tm.services.turn_points import POINTS_ROLE
 from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
 from tm.services.writer_budget import evidence
 from tm.services.turn_model import RetrievalRequest, RequestCriteria
@@ -36,7 +41,6 @@ from tm.services.discipline import DisciplineVerdict
 from tm.services.retrieval_types import VALID_TYPES
 
 EVIDENCE_TOKENS = 12000
-TOOL_NAME = "submit_plan"
 PAGE_TOOL_NAME = "open_page"
 CALCULATION_TOOL_NAME = "check_calculation"
 SEARCH_TOOL_NAME = "search_material"
@@ -55,7 +59,8 @@ MAX_SEARCH_CHARS = 800
 MAX_PICTURE_TURNS = 6
 PICTURE_TURN_SECONDS = 8.0
 PLANNER_BUDGET_RESERVE_SECONDS = 10.0
-#: With less than this left (at most a quarter of the budget) the planner is offered submission only.
+#: With less than this left (at most a quarter of the budget) a usable draft is taken as it is, and a
+#: planner without one is offered only the tools that write and submit it.
 SUBMIT_ONLY_SECONDS = 20.0
 #: How long one call may bring no output before it is asked again. A call that answers nearly always
 #: starts sooner; waiting longer costs more than a second try.
@@ -70,9 +75,15 @@ LAST_STALL_SECONDS = 30.0
 #: One call to a model whose answer comes in one piece, so that nothing shows whether it is at work.
 #: Longer than almost every answer takes.
 UNSTREAMED_CALL_SECONDS = 45.0
-#: What a plan that is being written when the budget ends gets on top of it. Broken off there, the turn
-#: would have no plan and the student nothing for the whole wait.
+#: What a plan that is being written when the budget ends gets on top of it, its claims included. Broken
+#: off there, the turn would have no plan and the student nothing for the whole wait.
 PLAN_GRACE_SECONDS = 30.0
+#: Replies of one run that get no nearer to a plan: they call no tool on offer, fill or submit without an
+#: outline, or submit again an outline of which they fill nothing. At this many the run ends with what it has.
+MAX_IDLE_REPLIES = 2
+#: Replies of one run whose changes to the plan could not be read or done, none of them. They count apart from
+#: the idle ones: told where the mistake is, a model mostly puts it right, but not always the first time.
+MAX_UNREAD_REPLIES = 4
 #: Failed model calls repeated in one run: a dropped connection, a busy relay, a silent or cut-off
 #: response.
 MAX_CALL_RETRIES = 2
@@ -89,21 +100,9 @@ SEARCH_FAILED = ("This search did not finish, so it says nothing about whether t
                  "knowledge; if the student asked what a particular book or file says, the reply has to "
                  "tell them it could not be looked up this time rather than report its contents.")
 CALCULATION_REASON_CODES = REASON_CODES | CLAIM_CODES
-NONE_MARK = "none"
 SYSTEM_ASSET = "dialogue/planner/core"
 INDEX_ASSET = "dialogue/planner/wiki/index"
 USER_ASSET = "dialogue/planner/runtime/turn_user"
-REPAIR_ASSET = "dialogue/planner/runtime/repair"
-PLAN_SCHEMA: Dict[str, Any] = {
-    "type": "object", "additionalProperties": False,
-    "properties": {name: {"type": "string"} for name in (
-        "reading", "content_notes", "shape", "question_goal", "point", "point_closed", "handoff",
-        "handoff_request")},
-    "required": ["reading", "content_notes", "shape", "question_goal", "point", "point_closed", "handoff"],
-}
-ACADEMIC_AFFAIRS = "academic_affairs"
-_HANDOFFS = (NONE_MARK, ACADEMIC_AFFAIRS)
-PLAN_SCHEMA["properties"]["handoff"]["enum"] = list(_HANDOFFS)
 log = logging.getLogger(__name__)
 
 
@@ -114,45 +113,61 @@ def _failure_detail(detail: str) -> str:
     return ("difference evidence unavailable from this engine; " + detail)[:400]
 
 
-@dataclasses.dataclass(frozen=True)
-class Violation:
-    code: str
-    field: str
-    message: str
-
-
-@dataclasses.dataclass(frozen=True)
-class TurnPlan:
-    """``handoff_request`` is optional: a tutoring turn has none, and a handoff without one is still a handoff."""
-
-    reading: str
-    content_notes: str
-    shape: str
-    question_goal: str
-    point: str
-    point_closed: str
-    handoff: str = NONE_MARK
-    handoff_request: str = ""
-
-    @property
-    def asks_question(self) -> bool:
-        return self.question_goal != NONE_MARK
-
-
 def _tool(protocol: str, name: str, description: str, parameters: Dict[str, Any]) -> Dict[str, Any]:
     function = {"name": name, "description": description, "parameters": parameters}
     return ({"type": "function", "function": function} if protocol == "chat"
             else {"type": "function", **function})
 
 
-def tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
-    return _tool(protocol, TOOL_NAME, "Submit this turn's plan as described in <output>.",
-                 plan_schema(PLAN_SCHEMA, course))
+def _parameters(definition: Callable[..., Dict[str, Any]], *args: Any) -> Dict[str, Any]:
+    """The schema of the arguments of the tool that ``definition`` describes."""
+    return definition("responses", *args)["parameters"]
 
 
-def forced_tool_choice(protocol: str) -> Dict[str, Any]:
-    return ({"type": "function", "function": {"name": TOOL_NAME}} if protocol == "chat"
-            else {"type": "function", "name": TOOL_NAME})
+def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
+    return _tool(protocol, OUTLINE,
+                 "Write the outline of this turn's plan, whole: every item in one sentence, with the items it "
+                 "follows from. It replaces everything "
+                 "written so far; to change part of a plan, use fill_plan. The result lists the outline; read it "
+                 "there as a whole, then fill it with fill_plan. What there is none of is null or [], not a word for"
+                 " it. With handoff academic_affairs, student and points may be [], nothing is checked, and "
+                 "submit_plan hands it in.",
+                 plan_schema(OUTLINE_SCHEMA, course))
+
+
+def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
+    return _tool(protocol, FILL,
+                 "Fill the items of the outline: the notes of every point and of the question, line by line, each "
+                 "line with its basis and run, all in one call. Items about the student need no filling. The same "
+                 "call changes the outline where filling shows that it does not hold: gist or from of an"
+                 " item, or the action add, delete or move. Only the cells given are replaced, and notes whose lines"
+                 " have their number in line change only these lines, so one line can be put right alone; entries "
+                 "are applied in order, and ids stay as they are. The result is the whole plan, with what the "
+                 "program found: whether each claim in run holds, fails (difference is lhs−rhs), cannot be told or "
+                 "could not be read, whether each basis is made of its labels and what it cites and from names "
+                 "exists, and, when a gist or from changed, which filled items still have the notes from before, "
+                 "their own or one resting on that gist. Of a point the writer reads only the notes, so a change of "
+                 "its gist alone does not reach it. Only claims that changed are calculated again. Set submit to "
+                 "true when this call completes the plan and you do not need to see it again: without a problem the "
+                 "plan is handed in and planning ends, and with one it comes back as from submit_plan. Leave submit "
+                 "out when you want to read the whole plan or the results of the claims before you decide. In an "
+                 "item null is a cell not given. shape, point_closed and handoff_request are taken away by null."
+                 + (f" After changing or deleting points, see whether {FOCUS_FIELD} still says what this turn "
+                    "explains; when it does not, give it here again, whole." if course else ""),
+                 plan_schema(FILL_SCHEMA, course, required=False))
+
+
+def submit_tool_definition(protocol: str) -> Dict[str, Any]:
+    return _tool(protocol, SUBMIT,
+                 "Hand in the current plan as it was last shown to you and end planning; it takes no arguments. A "
+                 "plan completed by a fill_plan call is handed in by that call with submit true instead. Both are "
+                 "refused while a point or the question is not filled, a claim fails, a basis is not made of its "
+                 "labels, a citation or a from points to nothing, an id is used twice, "
+                 "an item about the student has an empty gist, or there is nothing to teach or ask, and when a"
+                 " change made in the same reply was not carried out or not all of it. Held back once for a change "
+                 "of gist or from in the same reply when an item it touches keeps the notes from before: look at "
+                 "those items, then submit. A claim that cannot be told does not hold it back.",
+                 {"type": "object", "additionalProperties": False, "properties": {}})
 
 
 def wiki_tool_definition(protocol: str) -> Dict[str, Any]:
@@ -243,8 +258,8 @@ def search_tool_definition(protocol: str) -> Dict[str, Any]:
 def earlier_turn_tool_definition(protocol: str) -> Dict[str, Any]:
     return _tool(protocol, EARLIER_TURN_TOOL_NAME,
                  "Read one earlier exchange of this conversation word for word, by an archive_id shown in "
-                 "<session_summary> or <missing_turn>. Use it when the plan depends on what exactly was said "
-                 "then and the summary note does not settle it. A call returns up to 4000 characters of the "
+                 "<session_summary>, <earlier_points> or <missing_turn>. Use it when the plan depends on what "
+                 "exactly was said then and the summary note or the points do not settle it. A call returns up to 4000 characters of the "
                  "exchange's total_chars: its beginning, or for the <missing_turn> exchange its end. For "
                  "another part, call again with an offset. At most three calls per turn.", {
         "type": "object", "additionalProperties": False, "required": ["archive_id"],
@@ -265,11 +280,14 @@ def picture_tool_definition(protocol: str, labels: Sequence[str]) -> Dict[str, A
 
 
 class UnusableSearch(ValueError):
-    """A search request without a usable ``material`` or ``content``; ``reasons`` hold no content."""
+    """A search request without a usable ``material`` or ``content``.
 
-    def __init__(self, reasons: Sequence[str], material: str = "") -> None:
+    ``reasons`` hold no content; ``advice`` is for the model only, as it may quote the request.
+    """
+
+    def __init__(self, reasons: Sequence[str], material: str = "", advice: str = "") -> None:
         super().__init__(", ".join(reasons))
-        self.reasons, self.material = tuple(reasons), material
+        self.reasons, self.material, self.advice = tuple(reasons), material, advice
 
 
 def parse_search_request(raw: str) -> Tuple[RetrievalRequest, Tuple[str, ...]]:
@@ -282,9 +300,10 @@ def parse_search_request(raw: str) -> Tuple[RetrievalRequest, Tuple[str, ...]]:
     Raises:
         UnusableSearch: there is no telling what to search, or where.
     """
-    args = parse_json_object(raw)
+    read = read_arguments(raw, _parameters(search_tool_definition))
+    args = read.value
     if args is None:
-        raise UnusableSearch(["arguments:not_json"])
+        raise UnusableSearch(["arguments:not_json"], advice=read.problem)
     unusable: List[str] = []
     material, content = args.get("material"), args.get("content")
     if material not in MATERIAL_KINDS:
@@ -392,7 +411,8 @@ class WikiReader:
         return "attached" if page in self.attached else "opened" if page in self.opened else ""
 
     def invoke(self, raw: str) -> Dict[str, Any]:
-        args = parse_json_object(raw)
+        read = read_arguments(raw)
+        args = read.value
         if args and set(args) == {"id"} and args["id"] in self.attached:
             return {"id": args["id"], "note": ALREADY_GIVEN_PAGE}
         self.calls += 1
@@ -400,7 +420,7 @@ class WikiReader:
             return {"error": "Wiki page limit reached (two calls per turn). Submit the plan now."}
         page = args.get("id") if args else None
         if not isinstance(page, str) or page not in self.pages or set(args) != {"id"}:
-            return {"error": "Unknown page id. Choose an available id.",
+            return {"error": f"{read.problem or 'Unknown page id.'} Choose an available id.",
                     "available_ids": [page for page in self.pages if not page.startswith("T")]}
         text = self.prompts.get("dialogue/planner/wiki/" + self.pages[page])
         self.opened.append(page)
@@ -450,7 +470,8 @@ class CalculationChecker:
 
     async def invoke(self, raw: str, *, deadline: Optional[float] = None) -> Dict[str, Any]:
         started = time.monotonic()
-        arguments = parse_json_object(raw)
+        read = read_arguments(raw, _parameters(calculation_tool_definition))
+        arguments = read.value
         if self.calls >= self.max_calls:
             self.calls += 1
             result = {"error": "Calculation check limit reached (three calls per turn). "
@@ -458,6 +479,8 @@ class CalculationChecker:
             self._record(arguments, "error", time.monotonic() - started, "call_limit")
             return result
         try:
+            if read.problem:
+                raise InvalidClaim("problem_type", read.problem)
             problem, rewritten = problem_from_claim(arguments)
         except InvalidProblem as exc:
             return self._format_error(arguments, started, exc)
@@ -471,20 +494,20 @@ class CalculationChecker:
                 {"engine": "coordinator", "method": "timeout", "detail": "planner budget reserved"}]}
             self._record(problem, "cannot tell", time.monotonic() - started, "planner_budget_reserved")
             return result
-        try:
+
+        def check() -> Any:
             # Keep ten seconds for the planner's submission. The per-engine cap
             # is five seconds, while the symbolic cascade may use eight across
             # engines; shrinking both to one engine's cap cuts off fallback work.
-            verify_timeout = min(5.0, available) if available is not None else 5.0
-            symbolic_budget = min(8.0, available) if available is not None else 8.0
-            operation = asyncio.to_thread(
-                self.verify_fn, problem, timeout_seconds=verify_timeout,
-                symbolic_budget_seconds=symbolic_budget)
-            if available is None:
-                verified = await operation
-            else:
-                async with asyncio.timeout(available):
-                    verified = await operation
+            left = stop - time.monotonic() - PLANNER_BUDGET_RESERVE_SECONDS if stop is not None else float("inf")
+            if left <= 0:
+                raise TimeoutError
+            return self.verify_fn(problem, timeout_seconds=min(5.0, left), symbolic_budget_seconds=min(8.0, left))
+
+        try:
+            async with asyncio.timeout(available):
+                # It may wait there for a slot, and is taken out when its time is up before it got one.
+                verified = await asyncio.get_running_loop().run_in_executor(CHECK_POOL, check)
         except InvalidProblem as exc:
             self.calls -= 1
             return self._format_error(problem, started, exc)
@@ -538,7 +561,7 @@ class MaterialSearch:
 
     def skip(self, raw: str, reason: str) -> None:
         """Note a call that is dropped unanswered."""
-        material = (parse_json_object(raw) or {}).get("material")
+        material = (read_arguments(raw).value or {}).get("material")
         self._note("not_run", material if material in MATERIAL_KINDS else "", [reason])
 
     def _refuse(self, exc: UnusableSearch) -> Dict[str, Any]:
@@ -548,7 +571,7 @@ class MaterialSearch:
             return {"error": "No search request could be read in several calls, so nothing was searched. "
                              "Submit the plan now."}
         self._note("refused", exc.material, exc.reasons)
-        needed = {"arguments": "The arguments must be one JSON object with material and content.",
+        needed = {"arguments": f"{exc.advice} It needs material and content.",
                   "material": f"material must be {' or '.join(MATERIAL_KINDS)}.",
                   "content": "content must be a non-empty string that describes the passage."}
         return {"error": "Nothing was searched, and this call does not count. "
@@ -613,7 +636,10 @@ class PictureTurner:
         self.calls += 1
         if not labels:
             return False, {"error": "No picture can be turned any more this turn. Plan with what you can read."}
-        args = parse_json_object(raw)
+        read = read_arguments(raw)
+        if read.problem:
+            return False, {"error": f"Nothing was turned. {read.problem}"}
+        args = read.value
         if (not args or set(args) != {"picture", "top_is_at"} or args["picture"] not in labels
                 or args["top_is_at"] not in tuple(TURN_DEGREES)):
             return False, {"error": f"Nothing was turned. picture is one of {', '.join(labels)}; top_is_at is "
@@ -625,83 +651,6 @@ class PictureTurner:
             return True, {}
         return False, {"error": "The picture could not be turned this time; it is shown as before. Read it as "
                                 "it lies, and rely only on what you can make out."}
-
-
-_NOTHING = ("", NONE_MARK, "无", "n/a")
-_END_MARKS = " \t\r\n.,;:!?。，、；：！？"
-_QUOTES = "`'\"‘’“”"
-
-
-def says_nothing(text: str) -> bool:
-    """Whether a field holds no words of its own: blank, ``None.``, ``n/a``, ``无。``."""
-    return text.strip().lower().rstrip(_END_MARKS) in _NOTHING
-
-
-def validate_plan(raw: Any) -> Union[TurnPlan, List[Violation]]:
-    """Validate the transport shape only; teaching choices are not code-enforced."""
-    if not isinstance(raw, Mapping):
-        return [Violation("not_an_object", "(root)", "Submit one JSON object with the plan.")]
-    errors = []
-    for name in PLAN_SCHEMA["required"]:
-        if name not in raw:
-            errors.append(Violation("missing_field", name, "This field is required."))
-        elif not isinstance(raw[name], str):
-            errors.append(Violation("wrong_type", name, "Must be a string."))
-    for name in raw:
-        if name not in PLAN_SCHEMA["properties"]:
-            errors.append(Violation("unknown_field", str(name), "Not a field of the plan."))
-    handoff = _handoff_named(raw.get("handoff"))
-    if isinstance(raw.get("handoff"), str) and not handoff:
-        errors.append(Violation("invalid_value", "handoff", "Use none or academic_affairs."))
-    if errors:
-        return errors
-    values = {name: raw[name].strip() for name in PLAN_SCHEMA["required"]}
-    values["handoff"] = handoff
-    for name in ("content_notes", "shape", "question_goal", "point_closed"):
-        if says_nothing(values[name]):
-            values[name] = NONE_MARK
-    # Never a violation: dialogue_turn.handoff_request has other words for what the student asks.
-    asked = raw.get("handoff_request")
-    asked = asked.strip() if isinstance(asked, str) else ""
-    return TurnPlan(**values, handoff_request="" if says_nothing(asked) else asked)
-
-
-#: Fields whose usual value is ``none``: a plan that lacks one still says what to teach.
-_SPARE_FIELDS = ("question_goal", "point_closed", "handoff")
-
-
-def complete_plan(raw: Any) -> Optional[TurnPlan]:
-    """An invalid submission as a plan, if its teaching part is whole; otherwise ``None``.
-
-    Unknown fields are dropped and a missing or invalid :data:`_SPARE_FIELDS` entry becomes
-    ``none``. Nothing is made up for the reading, content notes, shape or point of a turn that
-    teaches; a handed-over turn teaches nothing, so it needs none of them.
-    """
-    if not isinstance(raw, Mapping):
-        return None
-    fields = {name: raw[name] for name in PLAN_SCHEMA["properties"] if name in raw}
-    # When it is unclear whose a turn is, the tutor keeps it.
-    fields["handoff"] = handoff = _handoff_named(fields.get("handoff")) or NONE_MARK
-    spare = _SPARE_FIELDS if handoff == NONE_MARK else PLAN_SCHEMA["required"]
-    invalid = validate_plan(fields)
-    if not isinstance(invalid, TurnPlan):
-        for violation in invalid:
-            if violation.field in spare:
-                fields[violation.field] = NONE_MARK
-        invalid = validate_plan(fields)
-    if not isinstance(invalid, TurnPlan) or (
-            invalid.handoff == NONE_MARK
-            and says_nothing(invalid.point) and invalid.content_notes == NONE_MARK):
-        return None
-    return invalid
-
-
-def _handoff_named(value: Any) -> str:
-    """The handoff a loosely written value names (``"`Academic affairs`."``); empty when it names none."""
-    if not isinstance(value, str):
-        return ""
-    word = re.sub(r"[\s_-]+", "_", value.lower().strip(_END_MARKS + _QUOTES))
-    return word if word in _HANDOFFS else ""
 
 
 Mode = Literal["responses_tools", "chat_tools", "json"]
@@ -737,8 +686,14 @@ class PlannerContext:
 
 @dataclasses.dataclass(frozen=True)
 class PlannerResult:
-    """``completed_after`` names the failure after which :func:`complete_plan` supplied the plan.
+    """``completed_after`` is empty for a submitted plan, else why the last usable draft was taken:
+    ``revision_limit``, ``revision_time``, ``same_draft``, ``not_filled``, ``unreadable``, ``no_plan_call``,
+    ``tool_limit``, ``short_of_time`` or the :data:`FailureReason` of a model call.
 
+    ``gist_used`` counts the points that were never filled and so have only their sentence of the outline.
+
+    ``revisions`` and ``claim_runs`` hold counts, times and kinds of result only
+    (:class:`~tm.services.plan_drafting.PlanDrafting`, :class:`~tm.services.plan_claims.ClaimRunner`).
     ``turn_focus`` is what the planner declared with this plan, unchecked: a bad declaration is
     never worth another model call. ``t6`` says how the planner came to have :data:`MATERIAL_PAGE`,
     which ``wiki_opened`` lists only when the planner opened it.
@@ -751,17 +706,15 @@ class PlannerResult:
     usage: Dict[str, int]
     latency_seconds: float
     raw: Tuple[Any, ...]
-    violations: Tuple[Violation, ...] = ()
     input_chars: int = 0
     wiki_opened: Tuple[str, ...] = ()
     t6: str = ""
     calculation_checks: Tuple[Mapping[str, Any], ...] = ()
     search_notes: Tuple[Mapping[str, Any], ...] = ()
-    violations_first: Tuple[str, ...] = ()
-    violations_last: Tuple[str, ...] = ()
-    keys_first: Tuple[str, ...] = ()
-    keys_last: Tuple[str, ...] = ()
+    revisions: Tuple[Mapping[str, Any], ...] = ()
+    claim_runs: Tuple[Mapping[str, Any], ...] = ()
     completed_after: str = ""
+    gist_used: int = 0
     turn_focus: Any = None
 
 
@@ -775,16 +728,13 @@ class PlannerFailure:
     usage: Dict[str, int]
     latency_seconds: float
     raw: Tuple[Any, ...] = ()
-    violations: Tuple[Violation, ...] = ()
     input_chars: int = 0
     wiki_opened: Tuple[str, ...] = ()
     t6: str = ""
     calculation_checks: Tuple[Mapping[str, Any], ...] = ()
     search_notes: Tuple[Mapping[str, Any], ...] = ()
-    violations_first: Tuple[str, ...] = ()
-    violations_last: Tuple[str, ...] = ()
-    keys_first: Tuple[str, ...] = ()
-    keys_last: Tuple[str, ...] = ()
+    revisions: Tuple[Mapping[str, Any], ...] = ()
+    claim_runs: Tuple[Mapping[str, Any], ...] = ()
 
 
 class _CallError(Exception):
@@ -795,11 +745,12 @@ class _CallError(Exception):
 
 async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], user_text: str,
                       context: PlannerContext) -> Union[PlannerResult, PlannerFailure]:
-    """Resident core/index, optional pages, then one submission and one schema repair.
+    """Resident core/index, optional pages, then a plan that is outlined, filled and submitted.
 
-    When the tool budget is spent or time runs short, submission is the only tool left. A call
-    that failed in passing is repeated, at most :data:`MAX_CALL_RETRIES` times in the run.
-    When no valid plan comes, the latest submission :func:`complete_plan` accepts is used.
+    When the tool budget is spent or time runs short, a usable draft is taken as it is; without one
+    only the plan tools are left. A call that failed in passing is repeated, at most
+    :data:`MAX_CALL_RETRIES` times in the run. When no plan is submitted, the last usable draft
+    stands in for it, whatever ended the run.
 
     A picture the model has turned upright replaces the one in the first message, and what the
     model made of it as it lay is dropped; search results stay. Kept, that reasoning went on and
@@ -815,14 +766,19 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
     wiki = context.wiki if context.wiki is not None else WikiReader(context.prompts)
     calculation = (context.calculation if context.calculation is not None
                    else CalculationChecker()) if context.calculation_enabled else None
+    ends = (started + context.budget_seconds
+            if context.budget_seconds and context.budget_seconds > 0 else None)
+    # What tools may use: the rest is kept for the call that ends the plan.
+    tools_end = ends - PLANNER_BUDGET_RESERVE_SECONDS if ends is not None else None
+    # A plan that was being written when the budget ended is still checked once.
+    plan_end = ends + PLAN_GRACE_SECONDS if ends is not None else None
     if calculation is not None:
-        calculation.deadline = (started + context.budget_seconds
-                                if context.budget_seconds and context.budget_seconds > 0 else None)
+        calculation.deadline = ends
     searcher = MaterialSearch(context)
-    diagnostics: Dict[str, Tuple[str, ...]] = {}
-    first_violations: List[Violation] = []
-    completed: Optional[TurnPlan] = None
-    completed_focus: Any = None
+    claims = ClaimRunner(verify_fn=calculation.verify_fn if calculation else verify,
+                         enabled=calculation is not None)
+    drafting = PlanDrafting(claims, has_course=context.course is not None)
+    unconfirmed = False  # pictures were left out, and no call has succeeded since
 
     def fields() -> Dict[str, Any]:
         return dict(model=model_id, mode=mode, attempts=attempts, usage=usage,
@@ -830,15 +786,22 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     input_chars=input_chars, wiki_opened=tuple(wiki.opened),
                     t6=wiki.origin(MATERIAL_PAGE),
                     calculation_checks=tuple(calculation.checks) if calculation else (),
-                    search_notes=tuple(searcher.notes), **diagnostics)
+                    search_notes=tuple(searcher.notes),
+                    revisions=tuple(drafting.revisions), claim_runs=tuple(claims.runs))
 
-    def failure(reason: FailureReason, detail: str,
-                violations: Sequence[Violation] = ()) -> Union[PlannerResult, PlannerFailure]:
-        if completed is not None:
-            log.warning("planner_plan_completed after=%s", reason)
-            return PlannerResult(plan=completed, violations=tuple(first_violations),
-                                 completed_after=reason, turn_focus=completed_focus, **fields())
-        return PlannerFailure(reason=reason, detail=detail, violations=tuple(violations), **fields())
+    def failure(reason: FailureReason, detail: str) -> Union[PlannerResult, PlannerFailure]:
+        """The run ends without a submitted plan: the best draft, or the failure when there is none."""
+        if unconfirmed:
+            # It fails without the pictures too, so they were not the reason.
+            context.attachments.show_pictures()
+        best = drafting.best()
+        if best is None:
+            return PlannerFailure(reason=reason, detail=detail, **fields())
+        why = detail if reason == "invalid_plan" else reason
+        plan, focus = best
+        stand_ins = sum(item.stand_in for item in plan.items)
+        log.warning("planner_plan_completed after=%s gist_used=%d", why, stand_ins)
+        return PlannerResult(plan=plan, completed_after=why, gist_used=stand_ins, turn_focus=focus, **fields())
 
     base, key, model, protocol = registry.provider_of(model_id) if model_id else ("",) * 4
     if not base or not model:
@@ -864,13 +827,13 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
 
     opening = first_message()
     input_chars = len(system) + len(_message_text(opening["content"]))
+    shown = _shown_sources(_message_text(opening["content"]) if context.sources else "")
     call = _Caller(context, registry.gen_for_model(model_id), base, key, model, protocol,
                    mode, started, turner)
     conversation: List[Dict[str, Any]] = [opening]
     # Spans of the conversation that rest on a picture as it lay and hold no tool result.
     stale: List[Tuple[int, int]] = []
-    unconfirmed = False  # pictures were left out, and no call has succeeded since
-    invalid_attempts = 0
+    idle_replies = unread_replies = 0
     auxiliary_calls_used = 0
     call_retries = 0
     asked_at_once = False
@@ -882,16 +845,24 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                        + (1 if can_search else 0)
                        + (4 if can_read else 0)
                        + (MAX_PICTURE_TURNS + 1 if turner.labels() else 0))
-    # Page/check/search exchanges (including refusals) have their own budget.
-    # Always leave two submission attempts, even after all auxiliary calls.
+    # Page/check/search exchanges (including refusals) have their own budget, apart from the plan's.
     try:
-        while invalid_attempts < 2:
-            submit_only = auxiliary_calls_used >= auxiliary_limit or call.short_of_time()
+        while True:
+            if why := drafting.over():
+                return failure("invalid_plan", why)
+            tools_used_up = auxiliary_calls_used >= auxiliary_limit
+            plan_only = tools_used_up or call.short_of_time()
+            if plan_only and drafting.usable():
+                # Another call could only submit this draft, or change it with no time to check it.
+                return failure("invalid_plan", "tool_limit" if tools_used_up else "short_of_time")
             attempts += 1
             try:
-                reply = await call(system, conversation, submit_only=submit_only,
+                reply = await call(system, conversation, plan_only=plan_only,
+                                   within=drafting.seconds_left(),
                                    last_try=call_retries >= MAX_CALL_RETRIES)
             except _CallError as exc:
+                if drafting.usable() and drafting.over():
+                    return failure(exc.reason, exc.detail)
                 last = not exc.retry or call_retries >= MAX_CALL_RETRIES
                 if (exc.reason == "call_failed" and context.attachments is not None
                         and context.attachments.pictures and call.can_retry()
@@ -903,9 +874,6 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     conversation[0] = first_message()
                     continue
                 if last or not call.can_retry():
-                    if unconfirmed:
-                        # It fails without them too, so they were not the reason.
-                        context.attachments.show_pictures()
                     return failure(exc.reason, exc.detail)
                 call_retries += 1
                 log.warning("planner_call_retry reason=%s retry=%d",
@@ -921,7 +889,10 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             if unconfirmed:
                 log.warning("planner_pictures_refused")
                 unconfirmed = False
-            raws.append(reply.parsed if reply.parsed is not None else reply.text)
+            plan_calls = reply.plan_calls(context.course)
+            raws.append([args for _id, _name, args in plan_calls] if plan_calls else reply.text)
+            # A citation counts only for what the planner had when it wrote this reply.
+            given = Given(frozenset(shown), frozenset([*wiki.opened, *wiki.attached]))
             page_calls = [c for c in reply.calls
                           if (c.get("function") or {}).get("name") == PAGE_TOOL_NAME]
             calculation_calls = [c for c in reply.calls
@@ -934,17 +905,17 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                              if (c.get("function") or {}).get("name") == PICTURE_TOOL_NAME]
             auxiliary_calls = page_calls + calculation_calls + search_calls + earlier_calls + picture_calls
             over_limit = auxiliary_calls_used + len(auxiliary_calls) > auxiliary_limit
-            if submit_only or over_limit:
+            if plan_only or over_limit:
                 for c in search_calls:
                     searcher.skip(str(c["function"].get("arguments") or ""),
                                   "tool_limit" if over_limit else "short_of_time")
-            if submit_only:
-                # Nothing but submission was offered: a call to anything else is an invalid plan.
+            if plan_only:
+                # Only the plan tools were offered: a call to anything else counts as none.
                 page_calls = calculation_calls = search_calls = earlier_calls = auxiliary_calls = []
                 picture_calls = []
             elif over_limit:
                 auxiliary_calls_used = auxiliary_limit
-                if reply.parsed is None:
+                if not plan_calls:
                     conversation = reply.replay(conversation, {})
                     continue
                 page_calls = calculation_calls = search_calls = earlier_calls = auxiliary_calls = []
@@ -966,8 +937,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             for c in earlier_calls:
                 result = (await context.earlier_turns.read(
                     str(c["function"].get("arguments") or ""),
-                    started + context.budget_seconds - PLANNER_BUDGET_RESERVE_SECONDS
-                    if context.budget_seconds and context.budget_seconds > 0 else None)
+                    tools_end)
                     if context.earlier_turns is not None else
                     {"error": "Earlier turns cannot be read this turn; plan from the conversation."})
                 encoded = json.dumps(result, ensure_ascii=False)
@@ -977,8 +947,8 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             for c in search_calls:
                 result = await searcher.invoke(
                     str(c["function"].get("arguments") or ""),
-                    deadline=started + context.budget_seconds
-                    if context.budget_seconds and context.budget_seconds > 0 else None)
+                    deadline=ends)
+                shown |= _shown_sources(result.get("sources"))
                 # Whatever came back: an empty or failed search is what the page is needed for most.
                 page = wiki.attach(MATERIAL_PAGE) if can_search else None
                 if page is not None:
@@ -991,8 +961,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             for c in picture_calls:
                 replaced, result = await turner.invoke(
                     str(c["function"].get("arguments") or ""),
-                    deadline=started + context.budget_seconds
-                    if context.budget_seconds and context.budget_seconds > 0 else None)
+                    deadline=ends)
                 turned = turned or replaced
                 for call_id in (c.get("id"), c.get("call_id")):
                     if call_id:
@@ -1004,71 +973,131 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     item for i, item in enumerate(conversation)
                     if i and not any(start <= i < end for start, end in stale)]
                 stale = []
+                drafting.forget()
                 rest = reply.only({PAGE_TOOL_NAME, CALCULATION_TOOL_NAME, SEARCH_TOOL_NAME,
                                    EARLIER_TURN_TOOL_NAME})
                 if rest is not None:
                     conversation = rest.replay(conversation, results)
                 continue
-            if reply.parsed is None and auxiliary_calls and len(auxiliary_calls) == len(reply.calls):
-                before = len(conversation)
+            before = len(conversation)
+            if not plan_calls and auxiliary_calls:
                 conversation = reply.replay(conversation, results)
                 if len(picture_calls) == len(reply.calls):
                     stale.append((before, len(conversation)))
                 continue
-            submitted, focus = _split_focus(reply.parsed, context.course)
-            outcome = (validate_plan(submitted) if submitted is not None
-                       else [reply.parse_error])
-            violations = (() if isinstance(outcome, TurnPlan) else tuple(sorted({
-                f"{v.code}:{_diagnostic_field(v.field)}" for v in outcome})[:32]))
-            keys = (tuple(sorted({_diagnostic_field(name) for name in reply.parsed})[:32])
-                    if reply.parsed else ())
-            if "violations_first" not in diagnostics:
-                diagnostics.update(violations_first=violations, keys_first=keys)
-            diagnostics.update(violations_last=violations, keys_last=keys)
-            if isinstance(outcome, TurnPlan):
-                return PlannerResult(plan=outcome, violations=tuple(first_violations),
-                                     turn_focus=focus, **fields())
-            whole = complete_plan(submitted)
-            if whole is not None:
-                completed, completed_focus = whole, focus
-            invalid_attempts += 1
-            if not first_violations:
-                first_violations = list(outcome)
-            repair = context.prompts.render(REPAIR_ASSET, errors=_error_lines(outcome))
-            before = len(conversation)
-            conversation = (reply.replay(conversation, results, default=repair) if results
-                            else reply.repair_conversation(conversation, repair))
-            if not results:
+            # Filling or submitting nothing gets no nearer to a plan than calling nothing.
+            idle = not plan_calls or not drafting.has_draft() and all(name != OUTLINE for _id, name, _args in plan_calls)
+            if mode == "json" and not plan_calls and "{" in reply.text:
+                # A plan was meant, and the answer says where it cannot be read.
+                unread_replies += 1
+                if unread_replies >= MAX_UNREAD_REPLIES:
+                    return failure("invalid_plan", "unreadable")
+            elif idle:
+                idle_replies += 1
+                if idle_replies >= MAX_IDLE_REPLIES:
+                    return failure("invalid_plan", "no_plan_call")
+            if not plan_calls:
+                conversation = reply.answer(
+                    conversation, _NOT_JSON.format(problem=reply.problem(context.course)) if mode == "json" else _NO_CALL)
                 stale.append((before, len(conversation)))
-        return failure("invalid_plan", "submission_limit", first_violations)
+                continue
+            drafting.begin_reply([name for _id, name, _args in plan_calls], whole=mode == "json")
+            may_wait = auxiliary_calls_used < auxiliary_limit and not call.short_of_time()
+            texts = []
+            for call_id, name, args in plan_calls:
+                text, submitted = await drafting.handle(name, args, given, plan_end, may_wait=may_wait)
+                if submitted:
+                    plan, focus = drafting.best()
+                    return PlannerResult(plan=plan, turn_focus=focus, **fields())
+                texts.append(text)
+                results[call_id] = text
+            if drafting.unread():
+                if not idle:
+                    unread_replies += 1
+                    if unread_replies >= MAX_UNREAD_REPLIES:
+                        return failure("invalid_plan", "unreadable")
+            elif drafting.stalled():
+                idle_replies += 1
+                if idle_replies >= MAX_IDLE_REPLIES:
+                    return failure("invalid_plan", "not_filled")
+            if reply.wrote_text():
+                texts += [_AGAIN_AS_JSON] if mode == "json" else []
+                conversation = reply.answer(conversation, "\n".join(texts))
+            else:
+                conversation = reply.replay(conversation, results)
+            if len(plan_calls) == len(reply.calls) or not reply.calls:
+                stale.append((before, len(conversation)))
     finally:
         # Only known ids, never page prose, plan text or supplied unknown ids.
         log.info("planner_wiki_opened ids=%s", ",".join(wiki.opened))
         if calculation is not None:
             for check in calculation.checks:
                 log.info("planner_calculation_check %s", json.dumps(check, sort_keys=True))
+        for revision in drafting.revisions:
+            log.info("planner_plan_revision %s", json.dumps(revision, sort_keys=True))
+        for claim_run in claims.runs:
+            log.info("planner_claims %s", json.dumps(claim_run, sort_keys=True))
 
 
-def _split_focus(parsed: Optional[Dict[str, Any]],
-                 course: Optional[CoursePoints]) -> Tuple[Optional[Dict[str, Any]], Any]:
-    """The plan's own fields, and the course report when this turn asked for one."""
-    if parsed is None or course is None:
-        return parsed, None
-    return {k: v for k, v in parsed.items() if k != FOCUS_FIELD}, parsed.get(FOCUS_FIELD)
+#: A source whose text was given; an omitted one is only named.
+_GIVEN_SOURCE = re.compile(r'<source id="(\d+)"(?! status="omitted")')
+
+
+def _shown_sources(xml: Any) -> "set[int]":
+    return {int(number) for number in _GIVEN_SOURCE.findall(xml)} if isinstance(xml, str) else set()
+
+
+#: ``(call id, tool name, arguments)``; a text instead of the arguments says why they cannot be read.
+_PlanCall = Tuple[str, str, Union[Dict[str, Any], str]]
 
 
 @dataclasses.dataclass
 class _Reply:
     mode: Mode
     text: str
-    parsed: Optional[Dict[str, Any]]
-    parse_error: Violation
     output_items: List[Dict[str, Any]] = dataclasses.field(default_factory=list)
     assistant: Optional[Dict[str, Any]] = None
     calls: List[Mapping[str, Any]] = dataclasses.field(default_factory=list)
 
+    def wrote_text(self) -> bool:
+        """Whether the plan, if any, is in the text: the model has no tools or did not use them."""
+        return not self.calls
+
+    def _read_text(self, course: Optional[CoursePoints]) -> Arguments:
+        return read_arguments(self.text, {"type": "object", "required": ["outline"], "properties": {
+            "outline": _parameters(outline_tool_definition, course),
+            "fill": _parameters(fill_tool_definition, course)}})
+
+    def problem(self, course: Optional[CoursePoints] = None) -> str:
+        """Why no plan could be read in the text."""
+        return self._read_text(course).problem or "Nothing could be read."
+
+    def plan_calls(self, course: Optional[CoursePoints] = None) -> List[_PlanCall]:
+        """The calls to the plan tools as ``(call id, name, arguments)``, in order.
+
+        Arguments that cannot be read are replaced by what to tell the model about them.
+
+        A plan written out as JSON instead counts as outlined, filled and submitted: ``outline`` and ``fill``
+        hold what the two tools take, or everything stands in one object (:func:`_calls_of_text`).
+        """
+        if self.wrote_text():
+            plan = self._read_text(course).value
+            if plan is None or self.mode != "json" and not set(plan) & {"outline", "fill", "points", "handoff"}:
+                return []
+            return _calls_of_text(plan)
+        schemas = {OUTLINE: _parameters(outline_tool_definition, course),
+                   FILL: _parameters(fill_tool_definition, course), SUBMIT: _parameters(submit_tool_definition)}
+        found = []
+        for call in self.calls:
+            function = call.get("function") or {}
+            if function.get("name") in TOOL_NAMES:
+                read = read_arguments(str(function.get("arguments") or ""), schemas[function["name"]])
+                found.append((str(call.get("id") or call.get("call_id") or ""), str(function["name"]),
+                              read.problem if read.value is None else read.value))
+        return found
+
     def replay(self, conversation: List[Dict[str, Any]], results: Dict[str, str], *,
-               default: str = "Unknown tool. Submit the plan.") -> List[Dict[str, Any]]:
+               default: str = "Unknown tool. Write and submit the plan.") -> List[Dict[str, Any]]:
         if self.mode == "responses_tools":
             return conversation + self.output_items + [
                 {"type": "function_call_output", "call_id": item["call_id"],
@@ -1095,14 +1124,37 @@ class _Reply:
         assistant = {"role": "assistant", "content": None, "tool_calls": calls} if self.assistant else None
         return dataclasses.replace(self, calls=calls, output_items=items, assistant=assistant)
 
-    def repair_conversation(self, conversation: List[Dict[str, Any]],
-                            repair: str) -> List[Dict[str, Any]]:
+    def answer(self, conversation: List[Dict[str, Any]], words: str) -> List[Dict[str, Any]]:
+        """The conversation with this reply and one answer to all of it."""
         # Relays require a result for every replayed call id, including unknown tools.
         if self.calls:
-            return self.replay(conversation, {}, default=repair)
+            return self.replay(conversation, {}, default=words)
         follow = (list(self.output_items) if self.mode == "responses_tools" else
                   [{"role": "assistant", "content": self.text}] if self.text.strip() else [])
-        return conversation + follow + [{"role": "user", "content": repair}]
+        return conversation + follow + [{"role": "user", "content": words}]
+
+
+def _calls_of_text(plan: Mapping[str, Any]) -> List[_PlanCall]:
+    """The calls a plan written out as one JSON object stands for.
+
+    What belongs in the outline may stand beside it. A plan that has only ``fill`` fills the outline that is
+    there already; :func:`~tm.services.teaching_plan.fill_plan` says what of a filling can be read.
+    """
+    outline, fill = plan.get("outline"), plan.get("fill")
+    beside = {name: value for name, value in plan.items() if name not in ("outline", "fill")}
+    calls: List[_PlanCall] = []
+    if isinstance(outline, Mapping):
+        given = {name: value for name, value in outline.items() if value is not None}
+        calls.append(("", OUTLINE, {**beside, **given}))
+    elif outline is not None:
+        calls.append(("", OUTLINE, "outline must be one JSON object."))
+    elif beside or fill is None:
+        calls.append(("", OUTLINE, beside))
+    if isinstance(fill, Mapping) and any(value not in (None, [], {}) for value in fill.values()):
+        calls.append(("", FILL, {name: value for name, value in fill.items() if name != SUBMIT_FIELD}))
+    elif fill and not isinstance(fill, Mapping):
+        calls.append(("", FILL, {"items": fill}))
+    return [*calls, ("", SUBMIT, {})]
 
 
 class _Caller:
@@ -1136,13 +1188,16 @@ class _Caller:
         return self._remaining() - TRANSIENT_RETRY_DELAY_SECONDS >= PLANNER_BUDGET_RESERVE_SECONDS
 
     async def __call__(self, system: str, conversation: List[Dict[str, Any]], *,
-                       submit_only: bool = False, last_try: bool = False) -> _Reply:
-        """Ask the model once. A plan that is being written when the budget ends has :data:`PLAN_GRACE_SECONDS`.
+                       plan_only: bool = False, within: float = float("inf"),
+                       last_try: bool = False) -> _Reply:
+        """Ask the model once.
 
         Args:
+            within: seconds after which no answer is wanted any more. Like the end of the budget, it leaves
+                a plan that is being written by then its :data:`PLAN_GRACE_SECONDS`.
             last_try: a failure would not be followed by another call, so a slow answer is waited for longer.
         """
-        left = self._remaining()
+        left = min(within, self._remaining())
         if left <= 0:
             raise _CallError("timeout", "out_of_time")
         streamed = self.mode == "responses_tools"
@@ -1158,24 +1213,26 @@ class _Caller:
 
         def on_output(name: str) -> None:
             nonlocal writing, planning
-            writing, planning = writing or bool(name), planning or name == TOOL_NAME
-            latest = end + PLAN_GRACE_SECONDS if planning else end
+            writing, planning = writing or bool(name), planning or name in TOOL_NAMES
+            latest = end + PLAN_GRACE_SECONDS - CLAIM_SECONDS if planning else end
             timer.reschedule(min(clock() + (stall if writing else silence), latest))
 
         try:
             async with asyncio.timeout(min(silence, left)) as timer:
                 return await self._send(system, conversation, self._call_timeout if streamed else min(silence, left),
-                                        submit_only, on_output, arrived.append)
+                                        plan_only, on_output, arrived.append)
         except TimeoutError as exc:
             why = "out_of_time" if clock() >= end else "stalled" if writing else "no_output"
             if arrived:
                 return self._streamed_reply(arrived[0], why)
             raise _CallError("timeout", why, retry=True) from exc
 
-    def _tools(self, protocol: str, submit_only: bool) -> List[Dict[str, Any]]:
-        if submit_only:
-            return [tool_definition(protocol, self._course)]
-        tools = [tool_definition(protocol, self._course), wiki_tool_definition(protocol)]
+    def _tools(self, protocol: str, plan_only: bool) -> List[Dict[str, Any]]:
+        tools = [outline_tool_definition(protocol, self._course), fill_tool_definition(protocol, self._course),
+                 submit_tool_definition(protocol)]
+        if plan_only:
+            return tools
+        tools.append(wiki_tool_definition(protocol))
         if self._search_enabled:
             tools.append(search_tool_definition(protocol))
         if self._calculation_enabled:
@@ -1190,19 +1247,19 @@ class _Caller:
         """The reply of a stream. One that did not come to its end holds the calls that did, and ``why`` is logged."""
         if reply.get("broke_off"):
             log.warning("planner_reply_broke_off reason=%s calls=%d", why, len(reply["tool_calls"]))
-        return _tool_reply(self.mode, reply.get("tool_calls") or [], _output_text(reply.get("output") or []),
-                           output_items=list(reply.get("output") or []))
+        return _Reply(self.mode, _output_text(reply.get("output") or []),
+                      calls=list(reply.get("tool_calls") or []), output_items=list(reply.get("output") or []))
 
     async def _send(self, system: str, conversation: List[Dict[str, Any]],
-                    timeout: float, submit_only: bool,
+                    timeout: float, plan_only: bool,
                     on_output: Callable[[str], None],
                     on_cancelled: Callable[[Dict[str, Any]], None]) -> _Reply:
         sizes = (self._max_tokens, self._temperature, timeout, self._gen)
         if self.mode == "responses_tools":
             reply, error = await self._gateway.responses_tools(
                 *self._args, conversation, *sizes, instructions=system,
-                tools=self._tools("responses", submit_only),
-                tool_choice="required", parallel_tool_calls=False, on_output=on_output,
+                tools=self._tools("responses", plan_only),
+                tool_choice="required", parallel_tool_calls=True, on_output=on_output,
                 on_cancelled=on_cancelled)
             _raise_on(error)
             return self._streamed_reply(reply, "broke_off")
@@ -1210,21 +1267,26 @@ class _Caller:
         if self.mode == "chat_tools":
             message, error = await self._gateway.chat_tools(
                 *self._args, messages, *sizes,
-                tools=self._tools("chat", submit_only),
-                tool_choice="required", parallel_tool_calls=False)
+                tools=self._tools("chat", plan_only),
+                tool_choice="required", parallel_tool_calls=True)
             _raise_on(error)
-            return _tool_reply(self.mode, message.get("tool_calls") or [],
-                               _message_text(message.get("content")), assistant=message)
+            return _Reply(self.mode, _message_text(message.get("content")),
+                          calls=list(message.get("tool_calls") or []), assistant=message)
         send = self._gateway.chat if self._protocol == "chat" else self._gateway.responses
         text, error = await send(*self._args, messages, *sizes)
         _raise_on(error)
-        return _Reply("json", text, parse_json_object(text), _NOT_JSON)
+        return _Reply("json", text)
 
 
-_NOT_JSON = Violation("not_json", "(root)", "Return the plan as one JSON object and nothing else.")
-_NO_CALL = Violation("no_tool_call", "(root)", f"Submit the plan by calling {TOOL_NAME}.")
-_BAD_ARGUMENTS = Violation("arguments_not_json", "(root)",
-                           f"The {TOOL_NAME} arguments must be one JSON object.")
+_JSON_FORM = ('{"outline": {"student": [], "points": [{"id", "gist", "from"}], "question": null, ...}, '
+              '"fill": {"items": [{"id", "notes": [{"note", "basis", "run"}]}]}}')
+_NOT_JSON = "{problem} Return the plan as one JSON object and nothing else: " + _JSON_FORM.replace(
+    "{", "{{").replace("}", "}}")
+_AGAIN_AS_JSON = ("Return the whole plan again as one JSON object, with these problems corrected. What is said of "
+                  f"{OUTLINE} and {FILL} is meant for its parts outline and fill: {_JSON_FORM}")
+_NO_CALL = (f"No plan was received. Outline it with {OUTLINE}, fill it with {FILL} and hand it in, with {SUBMIT_FIELD} true "
+            f"or {SUBMIT}; "
+            "text outside a call is not read.")
 
 
 def _raise_on(error: Optional[str]) -> None:
@@ -1234,19 +1296,6 @@ def _raise_on(error: Optional[str]) -> None:
         # one. A filtered one (``content_filtered``) would only be filtered again.
         raise _CallError("call_failed", detail, retry=is_transient(detail) or detail.startswith(
             ("tool_response_incomplete", "output_too_long", "JSONDecodeError")))
-
-
-def _tool_reply(mode: Mode, calls: List[Mapping[str, Any]], text: str, *,
-                output_items: Optional[List[Dict[str, Any]]] = None,
-                assistant: Optional[Dict[str, Any]] = None) -> _Reply:
-    plans = [c for c in calls if (c.get("function") or {}).get("name") == TOOL_NAME]
-    if plans:
-        raw = str((plans[0].get("function") or {}).get("arguments") or "")
-        parsed, error = parse_json_object(raw), _BAD_ARGUMENTS
-    else:
-        raw, parsed, error = text, parse_json_object(text) if text.strip() else None, _NO_CALL
-    return _Reply(mode, raw, parsed, error, output_items=output_items or [],
-                  assistant=assistant, calls=calls)
 
 
 def _output_text(items: Sequence[Mapping[str, Any]]) -> str:
@@ -1265,15 +1314,24 @@ def _message_text(content: Any) -> str:
 
 
 
+#: What stands before each kind of history row; the points of an earlier turn carry their own tag.
+_SPEAKERS = {"user": "Student: ", "assistant": "Tutor: ", POINTS_ROLE: ""}
+#: The tags this message is built from. Written in the conversation they would pass for the program's; any other
+#: ``<`` is the student's mathematics or code.
+_OWN_TAG = re.compile(r"<(?=/?(?:sources|earlier_points|missing_turn|session_summary|attachments|student_information"
+                      r"|about_me|learning_records|reply_language|notation_context|course_points|turn_focus)\b"
+                      r"|source\s+id\b|/source\b)", re.I)
+
+
 def _user_message(prompts: PromptRegistry, history: Sequence[Mapping[str, Any]], user_text: str,
                   context: PlannerContext, *, can_search: bool = True, can_read: bool = False) -> str:
     lines = []
     for message in history:
-        label = {"user": "Student: ", "assistant": "Tutor: "}.get(str(message.get("role") or ""))
+        label = _SPEAKERS.get(str(message.get("role") or ""))
         text = _message_text(message.get("content")).strip()
-        if label and text:
-            lines.append(label + text)
-    words = str(user_text or "").strip()
+        if label is not None and text:
+            lines.append(label + (text if message.get("role") == POINTS_ROLE else _OWN_TAG.sub("&lt;", text)))
+    words = _OWN_TAG.sub("&lt;", str(user_text or "").strip())
     if not words and context.attachments:
         words = NO_WORDS
     lines.append("Student (latest): " + words)
@@ -1298,14 +1356,6 @@ def _user_message(prompts: PromptRegistry, history: Sequence[Mapping[str, Any]],
         prefix += attached + "\n"
     return prefix + prompts.render(
         USER_ASSET, conversation="\n\n".join(lines), sources=sources + "\n\n").rstrip("\n")
-
-
-def _error_lines(violations: Sequence[Violation]) -> str:
-    return "\n".join(f"- {v.field}: {v.message}" for v in violations)
-
-
-def _diagnostic_field(name: str) -> str:
-    return name if name == "(root)" or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name) else "(other)"
 
 
 def _add_usage(total: Dict[str, int], usage: Optional[Mapping[str, Any]]) -> None:

@@ -11,7 +11,6 @@ import pytest
 
 from test_tm_bridge import model_backend, service_files  # noqa: F401
 import snapshot_v3 as V3
-from contracts_examples import TURN_POINTS
 from contracts_helpers import CONTRACTS, errors
 from test_dialogue_turn import Script, _dialogue, _record, _turn, plan
 from tm.services import dialogue_turn
@@ -137,22 +136,13 @@ def test_a_reply_that_may_be_cut_off_completes_no_point(service_files, flags) ->
     assert event["payload"]["points"][0]["coverage"] == "partial"
 
 
-def test_sources_come_before_the_report(service_files) -> None:  # noqa: F811
-    turn, (_event,), _ = _run(service_files, None, script=Script([_plan(_point())]))
-    assert turn.types[-3:] == ["sources", "learning_event", "done"]
-
-
 def test_points_are_sent_between_sources_and_the_report(service_files) -> None:  # noqa: F811
-    finish = dialogue_turn.finish
-
-    async def finishing(owner: Any, emitter: Any, reply: Any) -> None:
-        await finish(owner, emitter, dataclasses.replace(reply, points=TURN_POINTS))
-
-    turn, (_event,), _ = _run(service_files, _plan(_point()), patches=(
-        patch.object(dialogue_turn, "finish", finishing),))
-    assert turn.types[-3:] == ["turn_points", "learning_event", "done"]
-    assert [e["data"] for e in turn.events if e["type"] == "turn_points"] == [TURN_POINTS]
-    assert TURN_POINTS["points"][0]["say"] not in turn.text
+    planned = _plan(_point())
+    turn, (_event,), _ = _run(service_files, None, script=Script([planned]))
+    assert turn.types[-4:] == ["sources", "turn_points", "learning_event", "done"]
+    (data,) = [e["data"] for e in turn.events if e["type"] == "turn_points"]
+    assert [[row["note"] for row in p["notes"]] for p in data["points"]] == [
+        [row["note"] for row in p["notes"]] for p in planned["points"]] and "turn_focus" not in data
 
 
 def test_a_reply_broken_off_in_the_middle_reports_nothing(service_files) -> None:  # noqa: F811

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 import snapshot_v3 as V3
+from plans import item
 from test_dialogue_planner import GOOD, PROMPTS, FakeGateway, chat_call, plan, responses_call, run
 from tm.services import dialogue_planner as dp
 from tm.services.dialogue_focus import FIELD, CoursePoints, FocusRejected
@@ -244,7 +245,7 @@ def test_without_a_course_the_planner_request_does_not_change(snapshot):
     result = run(gateway, course=none)
     assert result.attempts == 1 and result.turn_focus is None
     assert FIELD not in _sent(gateway) and "course_points" not in _sent(gateway)
-    assert dp.tool_definition("chat", None)["function"]["parameters"] == dp.PLAN_SCHEMA
+    assert dp.outline_tool_definition("chat", None)["function"]["parameters"] == dp.OUTLINE_SCHEMA
 
 
 def test_the_planner_sees_each_point_and_what_was_explained_before():
@@ -283,10 +284,28 @@ def test_a_bad_declaration_never_costs_a_second_call(focus):
     assert isinstance(result, dp.PlannerResult) and result.attempts == 1
 
 
-def test_a_plan_completed_after_failed_repairs_keeps_its_own_declaration():
-    raw = plan(turn_focus=declared(point()), extra="x")
-    result = run(FakeGateway([responses_call(raw), responses_call({"extra": "x"})]), course=course())
-    assert result.completed_after == "invalid_plan" and result.turn_focus == raw["turn_focus"]
+def test_a_draft_taken_without_its_submission_keeps_its_own_declaration():
+    raw = plan(points=[item("1", "a point", "[material 9]")], turn_focus=declared(point()))
+    result = run(FakeGateway([responses_call(raw), responses_call(raw)]), course=course())
+    assert result.completed_after == "same_draft" and result.turn_focus == raw["turn_focus"]
+
+
+@pytest.mark.parametrize("edits", [[{"action": "delete", "id": "2"}], []])
+def test_an_edit_can_change_the_declaration(edits):
+    after = declared(point(coverage="partial"), navigation="next")
+    calls = [{"output": [{"type": "function_call", "id": f"f{n}", "call_id": f"c{n}", "name": name, "arguments": args}
+                         for n, (name, args) in enumerate(rows)],
+              "tool_calls": [{"id": f"c{n}", "type": "function", "function": {"name": name, "arguments": args}}
+                             for n, (name, args) in enumerate(rows)]} for rows in (
+        [("write_outline", json.dumps(plan(points=[item("1", "a"), item("2", "b")], turn_focus=declared(point()))))],
+        [("fill_plan", json.dumps({"items": edits, "turn_focus": after})), ("submit_plan", "{}")])]
+    gateway = FakeGateway([(call, None) for call in calls])
+    result = run(gateway, course=course())
+    assert result.completed_after == "" and result.turn_focus == after
+    assert len(result.plan.points) == 2 - len(edits)
+    edit = gateway.calls[0][2]["tools"][1]
+    assert FIELD in edit["parameters"]["properties"] and FIELD not in edit["parameters"]["required"]
+    assert FIELD in edit["description"]
 
 
 def test_candidates_with_ambiguous_ids_offer_no_report():

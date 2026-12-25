@@ -190,12 +190,13 @@ def _sentence(value: Any, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
 
 
-def plan_schema(base: Mapping[str, Any], course: CoursePoints | None) -> dict[str, Any]:
+def plan_schema(base: Mapping[str, Any], course: CoursePoints | None, *, required: bool = True) -> dict[str, Any]:
     """``base``, with the :data:`FIELD` field when the turn has course points."""
     schema = json.loads(json.dumps(base))
     if course is not None:
         schema["properties"][FIELD] = course.schema()
-        schema["required"].append(FIELD)
+        if required:
+            schema["required"].append(FIELD)
     return schema
 
 

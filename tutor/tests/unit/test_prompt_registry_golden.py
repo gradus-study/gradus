@@ -48,7 +48,7 @@ def test_every_prompt_asset_is_read_by_a_golden_case(monkeypatch: pytest.MonkeyP
 
     registry = PromptRegistry()
     assets = PromptLayout.logical_names(registry.prompts_dir)
-    assert len(assets) == 65
+    assert len(assets) == 64
     assert assets <= seen, "prompt assets without a golden read: %s" % sorted(assets - seen)
 
 
@@ -57,7 +57,7 @@ def test_every_prompt_asset_is_readable_through_the_registry() -> None:
     names = sorted(PromptLayout.logical_names(registry.prompts_dir))
     assert names, f"no prompt assets under {registry.prompts_dir}"
     # Every prompt is a file; the inventory records the same total.
-    assert len(names) == 65, f"expected 65 prompt assets, found {len(names)}"
+    assert len(names) == 64, f"expected 64 prompt assets, found {len(names)}"
     for name in names:
         assert registry.exists(name)
         text = registry.get(name)

@@ -1,4 +1,4 @@
-<!-- version: 3 -->
+<!-- version: 4 -->
 <!-- Technique page, opened only through links from situation pages and planner core; read-only for the planner; returned by open_page("T4"). -->
 <!-- why the page opens on who should make the connection: such links are mostly found by the student. One who holds the structure and is at a point (stuck, asking why, remarking on a coincidence) gets T5's step and recognises it, and this page then checks and completes it. The tutor lays it out when asked for a comparison, another angle or to be told, or after a step has missed; neither when the structure is not the student's. -->
 <!-- why the conditions: features of the source that do not apply are carried onto the target too, so the reply names where the comparison stops. "Same form of equation, and where it stops" beats bare substitution, which leads students to use the spring formula for any oscillation. A source the student holds a wrong idea about carries the wrong idea over; "exactly corresponds" or "is just" needs an equation or a causal or quantitative relation behind the pair; a student who refused metaphors has not refused another representation. Everyday metaphors are on T8, and medical mechanisms get none. -->
@@ -9,7 +9,7 @@
 
 # T4 Comparing with what the student already knows
 
-Technique page. Situation pages link here: A4 (structure of a whole area), A8 (side-by-side distinctions), B3 (intuition through another representation), C3 (bridging cases), D3 (another angle); planner core names it too. It describes who should make a comparison of these two kinds, and how to make it well. Anything brought in from outside the subject, an everyday thing, a scene or a figurative name, is on T8.
+Technique page. Situation pages link here: A4 (structure of a whole area), A8 (side-by-side distinctions), B3 (intuition through another representation), D3 (another angle); planner core names it too. It describes who should make a comparison of these two kinds, and how to make it well. Anything brought in from outside the subject, an everyday thing, a scene or a figurative name, is on T8.
 
 ## When it is used
 
@@ -141,5 +141,5 @@ The student has not shown the source; the student turned down this kind of compa
 
 ## Links
 
-- Used from: A4, A8, B3, C3, D3; planner core.
+- Used from: A4, A8, B3, D3; planner core.
 - See also: T5 (the step that lets the student see the connection first); T8 (analogies from outside the subject); T2 (a concrete case of the same thing is a different device from a second system).
