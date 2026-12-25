@@ -4,13 +4,15 @@
 /** What a conversation asks the server, apart from the turns themselves. */
 import { browserReturnPath, loginHref } from "../account/return-url";
 import { invalidateClientCache, withClientCache } from "../client-cache";
-import { apiFetch, apiUrl } from "../http/client";
+import { apiFetch, apiUrl, requestJson } from "../http/client";
+import { fetchList } from "../http/try-again";
 import { scopedUrl } from "../workspace";
 import type { AnswerStepsServer } from "./answer-steps";
 import { AttachmentsRefusedError, isAttachmentRefusal } from "./attachments";
 import type { ConversationChangesServer } from "./conversation-changes";
 import type { ConversationReaderServer } from "./conversation-reader";
 import { uploadInlineFiles } from "./file-uploads";
+import { normalizeMasteryMode, type MasteryMode } from "./mastery-mode";
 import type { MessageSenderServer } from "./message-sender";
 import {
   ConversationChangedError,
@@ -18,6 +20,7 @@ import {
   type SessionDetail,
   type SubmissionReplacementReceipt,
 } from "./session-message";
+import { studentToolsOf, type StudentTools } from "./web-search";
 
 export type ConversationServer = ConversationReaderServer & ConversationChangesServer &
   AnswerStepsServer & MessageSenderServer;
@@ -166,6 +169,24 @@ export async function updateBranchSelection(
   await expectJson<{ selected_branches: Record<string, number> }>(response);
 }
 
+export async function readStudentTools(signal?: AbortSignal): Promise<StudentTools> {
+  return studentToolsOf(await expectJson(await fetchList(apiUrl("/api/tools"), { signal })));
+}
+
+/** Resolves with the mode the conversation is in then. The server can refuse, as when there is
+ *  nothing to study yet; the message of the error is its reason. */
+export async function changeLearningMode(
+  pathId: string, sessionId: string, mode: MasteryMode,
+): Promise<MasteryMode> {
+  const answer = await requestJson<{ mode: string }>(apiUrl(
+    `/api/mastery-paths/topics/${encodeURIComponent(pathId)}/sessions/${
+      encodeURIComponent(sessionId)}/mode`,
+  ), {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mode }),
+  });
+  return normalizeMasteryMode(answer.mode);
+}
+
 /** The server this page came from. */
 export const conversationServer: ConversationServer = {
   getSession,
@@ -177,3 +198,5 @@ export const conversationServer: ConversationServer = {
   updateSessionTitle,
   deleteMessage,
 };
+
+export const turnSettingsServer = { readStudentTools, changeLearningMode };

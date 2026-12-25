@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 
 import { AttachmentsRefusedError } from "../../core/turn/attachments";
-import { conversationServer } from "../../core/turn/conversation-server";
+import { conversationServer, turnSettingsServer } from "../../core/turn/conversation-server";
 import { ConversationChangedError } from "../../core/turn/session-message";
 import { createTurnFlow } from "../../core/turn/turn-flow";
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
@@ -13,7 +13,7 @@ interface Asked { method: string; path: string; body: unknown }
 
 const realFetch = globalThis.fetch;
 let asked: Asked[] = [];
-let answer: (request: Asked) => { status?: number; body: unknown };
+let answer: (request: Asked) => { status?: number; headers?: Record<string, string>; body: unknown };
 
 beforeEach(() => {
   asked = [];
@@ -24,8 +24,8 @@ beforeEach(() => {
       body: init?.body ? JSON.parse(String(init.body)) : undefined,
     };
     asked.push(request);
-    const { status = 200, body } = answer(request);
-    return new Response(JSON.stringify(body), { status });
+    const { status = 200, headers, body } = answer(request);
+    return new Response(JSON.stringify(body), { status, headers });
   };
 });
 afterEach(() => {
@@ -86,4 +86,43 @@ test("takes a server that cannot be asked for one that cannot replace a message"
   assert.equal(await conversationServer.supportsSubmissionReplacement(), true);
   answer = () => ({ status: 503, body: {} });
   assert.equal(await conversationServer.supportsSubmissionReplacement(), false);
+});
+
+test("reads which tools the student has chosen", async () => {
+  answer = () => ({ body: {
+    tools: [{ name: "web_search", toggleable: true }], enabled_optional_tools: ["reason", 1],
+  } });
+  assert.deepEqual(await turnSettingsServer.readStudentTools(),
+    { enabled: ["reason"], canSearchWeb: true });
+  answer = () => ({ body: {
+    tools: [{ name: "web_search", toggleable: true, available: false }],
+  } });
+  assert.deepEqual(await turnSettingsServer.readStudentTools(),
+    { enabled: [], canSearchWeb: false });
+  answer = () => ({ status: 500, body: {} });
+  await assert.rejects(turnSettingsServer.readStudentTools());
+});
+
+test("asks again for the tools when the server cannot say yet which the student may use", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  answer = () => asked.length === 1
+    ? { status: 503, headers: { "Retry-After": "1" }, body: {} }
+    : { body: { enabled_optional_tools: ["reason"] } };
+  const reading = turnSettingsServer.readStudentTools();
+  await new Promise((resolve) => setImmediate(resolve));
+  mock.timers.tick(1_200);
+  assert.deepEqual((await reading).enabled, ["reason"]);
+  assert.equal(asked.length, 2);
+});
+
+test("changes what a conversation in learning mode is for, or says why not", async () => {
+  answer = () => ({ body: { session_id: "s/1", mode: "review" } });
+  assert.equal(await turnSettingsServer.changeLearningMode("a b", "s/1", "review"), "review");
+  assert.deepEqual(asked, [{
+    method: "PUT", path: "/api/mastery-paths/topics/a%20b/sessions/s%2F1/mode",
+    body: { mode: "review" },
+  }]);
+  answer = () => ({ status: 409, body: { detail: "There is no outline yet." } });
+  await assert.rejects(turnSettingsServer.changeLearningMode("a", "s1", "study"),
+    { message: "There is no outline yet." });
 });

@@ -34,6 +34,7 @@ import {
   type TurnRequest,
 } from "./turn-request";
 import { askInTime } from "./time-limit";
+import type { ToolChoice } from "./turn-settings";
 import type { TurnRequests } from "./turn-requests";
 import {
   draftFailedSubmissionKey,
@@ -63,6 +64,7 @@ export interface MessageSenderOptions {
   queue: TurnQueue;
   requests: TurnRequests;
   server: MessageSenderServer;
+  toolChoice?: ToolChoice;
   report: TurnReport;
   /** The composer takes this message back. */
   giveBack(message: ReturnedMessage): void;
@@ -160,6 +162,12 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       }
       if (isVoid()) return false;
     }
+    // One that is sent again has its own.
+    const own = options.toolChoice && {
+      tools: replayed?.enabledTools !== undefined
+        ? replayed.enabledTools : options.toolChoice.toolsFor(session),
+    };
+    options.toolChoice?.refresh();
     const tracked = isTracked(message, files);
     const submissionId = how.retrySubmissionId ?? (tracked ? randomUuid() : undefined);
     const replaces = how.replacesSubmissionId ?? replayed?.replacesSubmissionId;
@@ -176,7 +184,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
         : edited ? newestSeenBelow(messages, seen, edited.parentMessageId) : editTarget;
     }
     const request = composeTurnRequest({
-      message, session, language, files, submissionId, newestSeenMessageId,
+      message, session, language, files, submissionId, newestSeenMessageId, own,
     });
     const begin = (snapshot: MessageRequestSnapshot, isPending = true) => requests.begin(key, {
       capability: request.capability,

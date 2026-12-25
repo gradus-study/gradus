@@ -21,6 +21,7 @@ import {
 } from "./conversation-state";
 import { buildVisiblePath, nearestSavedId, tipMessageId } from "./message-branches";
 import { buildStartTurnInput } from "./start-turn-command";
+import { masteryCapabilityForMode } from "./mastery-capability";
 import { isRepeatable } from "./unsent-message";
 import { MASTERY_WORKSPACE_MODE } from "./workspace-mode";
 
@@ -83,21 +84,33 @@ export function editTargetOf(
   };
 }
 
+/** What the core has worked out itself. Without it the interface has put into the conversation what
+ *  its mode asks for: the tools, the tutor, and that learning mode has no model of its own. */
+export interface OwnSettings {
+  /** See `MessageRequestSnapshot.enabledTools`. */
+  tools: string[] | null;
+}
+
 /** The settings a message is sent with: those it was first sent with when it is sent again,
  *  otherwise the conversation's. */
-function settingsOf(message: OutgoingMessage, session: SessionEntry, language: string) {
+function settingsOf(
+  message: OutgoingMessage, session: SessionEntry, language: string, own: OwnSettings | undefined,
+) {
   const { options } = message;
   const replayed = options.requestSnapshotOverride;
   const workspaceMode = (replayed ? replayed.workspaceMode : session.workspaceMode) ?? null;
+  const isLearning = workspaceMode === MASTERY_WORKSPACE_MODE;
+  const tutor = own && isLearning
+    ? masteryCapabilityForMode(session.masterySessionMode) : session.activeCapability;
   return {
-    capability: (replayed ? replayed.capability : options.capability ?? session.activeCapability) ??
-      null,
+    capability: (replayed ? replayed.capability : options.capability ?? tutor) ?? null,
     capabilityOnce: replayed ? replayed.capabilityOnce === true : Boolean(options.capability),
     workspaceMode,
-    tools: replayed?.enabledTools ?? session.enabledTools,
-    knowledgeBases: workspaceMode === MASTERY_WORKSPACE_MODE
-      ? [] : replayed?.knowledgeBases ?? session.knowledgeBases,
-    llmSelection: (replayed ? replayed.llmSelection : session.llmSelection) ?? null,
+    tools: replayed?.enabledTools !== undefined
+      ? replayed.enabledTools : own ? own.tools : session.enabledTools,
+    knowledgeBases: isLearning ? [] : replayed?.knowledgeBases ?? session.knowledgeBases,
+    llmSelection: own && isLearning
+      ? null : (replayed ? replayed.llmSelection : session.llmSelection) ?? null,
     masteryPathId: (replayed ? replayed.masteryPathId : session.masteryPathId) ?? null,
     masterySessionMode:
       (replayed ? replayed.masterySessionMode : session.masterySessionMode) ?? null,
@@ -138,7 +151,7 @@ function snapshotOf(
     capability: settings.capability,
     workspaceMode: settings.workspaceMode,
     workspaceId: session.workspaceId ?? null,
-    enabledTools: [...settings.tools],
+    enabledTools: settings.tools && [...settings.tools],
     knowledgeBases: [...settings.knowledgeBases],
     language: settings.language,
     ...(files?.length ? { attachments: files } : {}),
@@ -172,7 +185,7 @@ const recordOrNull = (value: unknown) =>
   value && typeof value === "object" ? value as Record<string, unknown> : null;
 
 export function composeTurnRequest({
-  message, session, language, files, submissionId, newestSeenMessageId,
+  message, session, language, files, submissionId, newestSeenMessageId, own,
 }: {
   message: OutgoingMessage;
   session: SessionEntry;
@@ -181,10 +194,11 @@ export function composeTurnRequest({
   files: MessageAttachment[] | undefined;
   submissionId: string | undefined;
   newestSeenMessageId: number | undefined;
+  own?: OwnSettings;
 }): TurnRequest {
   const { content, options } = message;
   const replayed = options.requestSnapshotOverride;
-  const settings = settingsOf(message, session, language);
+  const settings = settingsOf(message, session, language, own);
   const { editedMessageId, resentRequest } = editTargetOf(message, session, submissionId);
   // Below what is on screen, unless the caller names another place.
   const tipId = tipMessageId(buildVisiblePath(session.messages, session.selectedBranches).messages);
@@ -247,6 +261,11 @@ export function composeTurnRequest({
     editedMessageId,
     newestSeenMessageId,
   });
+  if (own && session.sessionId) {
+    // The server keeps the course path of a saved conversation, also when it is filed under another
+    // course outside this page. An empty one here would count as another.
+    delete command.mastery_path_id;
+  }
   if (resentRequest) {
     // The server compares it with what it may have under this id, so everything stays as it was,
     // even what was left out. Only these two do not count.

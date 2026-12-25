@@ -34,11 +34,16 @@ import { createTurnQueue, type TurnQueue } from "./turn-queue";
 import { createDelayedReport, type TurnReport } from "./turn-report";
 import { createTurnRequests } from "./turn-requests";
 import { createTurnRoom, type TurnRoom } from "./turn-room";
+import { createToolChoice, type TurnSettingsServer } from "./turn-settings";
 import type { ReturnedMessage } from "./unsent-message";
 
 export interface TurnFlowOptions extends TurnReport {
   /** Answers what is asked beside the turns. The usual one is where this page came from. */
   server?: ConversationServer;
+  /** With it the core works out what a question is sent with: the tools, the tutor of learning mode,
+   *  and which course it belongs to. Without it the interface keeps all of that in the
+   *  conversation's settings. */
+  turnSettings?: TurnSettingsServer;
   /** Opens a connection. The usual one goes to the server this page came from. */
   connect?: ConnectTurn;
   /** The language answers are asked for. Read when it is needed, because it can change. */
@@ -150,9 +155,10 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
   const queue = createTurnQueue({
     conversations, connections, sendMessage: (...message) => void sender.send(...message),
   });
+  const toolChoice = options.turnSettings && createToolChoice(options.turnSettings);
   const sender = createMessageSender({
     conversations, connections, reader, queue, requests, server, report,
-    giveBack: setReturned, newDraftKey, isRunning, generation: getGeneration, language,
+    toolChoice, giveBack: setReturned, newDraftKey, isRunning, generation: getGeneration, language,
   });
   const actions = createTurnActions({
     conversations, connections, reader, queue, requests, sender, report,
@@ -198,6 +204,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     queue.reset();
     actions.reset();
     room.reset();
+    toolChoice?.reset();
     drop();
     conversations.dispatch({ type: "RESET_ACCOUNT" });
     setReturned(null);
@@ -219,7 +226,10 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     const before = store.get();
     deliver();
     const { selectedKey } = conversations.get();
-    if (selectedKey && selectedKey !== shownKey) steps.hideOthers(selectedKey);
+    if (selectedKey && selectedKey !== shownKey) {
+      steps.hideOthers(selectedKey);
+      if (users > 0) toolChoice?.refresh();
+    }
     shownKey = selectedKey;
     if (users > 0) {
       reader.readMissedTurns();
@@ -269,6 +279,8 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
       wasStarted = true;
       users += 1;
       if (users === 1) {
+        // The student may come from the settings.
+        toolChoice?.refresh();
         watch = setInterval(() => connections.resumeSilent(answerTimeoutMs()), SILENCE_CHECK_MS);
       }
       let isUsed = true;
