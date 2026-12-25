@@ -7,6 +7,7 @@
 | `presentation/types.ts` 的 `presentationMode()` | 选渲染方式 |
 | `presentation/parse.ts` 的 `preparePresentation()` | 解析前修补正文 |
 | `presentation/registry.ts` | 认得哪些指令，各要什么属性 |
+| `broken-math.ts` | 多写或少写一个 `$$` 时，把错误留在那一条公式里，只用于普通 Markdown |
 | `markdown-display.ts`、`latex.ts`、`latex-normalize.ts` | 普通 Markdown 和公式怎么修补 |
 | `display-text.ts` | 回答边生成边修补，学习模式的回答不修补 |
 | `sources.ts` | 正文里的出处（`[1]`）各指哪本书的哪一页、哪个附件或哪个网址 |

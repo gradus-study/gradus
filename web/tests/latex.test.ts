@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -181,10 +182,10 @@ test("display math: fences already on their own lines are left alone", () => {
   assert.equal(processMarkdownContent(input).trim(), input);
 });
 
-test("display math: an unclosed $$ across a blank line is not rewritten", () => {
+test("display math: an unclosed $$ takes nothing from below the blank line", () => {
   const input = "$$x = 1\n\nprice is 5$ tomorrow";
   const result = processMarkdownContent(input);
-  assert.ok(result.includes("$$x = 1"));
+  assert.equal(result, "$$\nx = 1\n$$\n\nprice is 5$ tomorrow");
 });
 
 // ---------------------------------------------------------------------------
