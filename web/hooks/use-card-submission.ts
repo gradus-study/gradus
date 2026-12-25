@@ -1,9 +1,12 @@
+// Modified by the Gradus project, 2026.
 import { COMMAND_CONFIRMATION_FAILED } from "@/features/chat/transport/command-delivery";
 import { useCallback, useState } from "react";
 
 export interface UserReplyPayload {
   text?: string;
   answers?: Array<{ questionId: string; text: string }>;
+  /** The turn that asked, when the card knows it. */
+  turnId?: string;
 }
 
 /** What a host does with a card's answers, and whether they landed. */

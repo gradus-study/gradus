@@ -18,10 +18,11 @@ import type { TurnQueue } from "./turn-queue";
 import type { TurnReport } from "./turn-report";
 import type { TurnRequests } from "./turn-requests";
 
-/** Free text, or one answer for each question asked. */
+/** Free text, or one answer for each question asked. `turnId` is the turn that asked: another version
+ *  of the answer can be the one that waits. */
 export type TutorReply =
   | string
-  | { text?: string; answers?: Array<{ questionId: string; text: string }> };
+  | { text?: string; answers?: Array<{ questionId: string; text: string }>; turnId?: string };
 
 export interface TurnActionsOptions {
   conversations: Conversations;
@@ -124,7 +125,8 @@ export function createTurnActions(options: TurnActionsOptions): TurnActions {
     if (!open || !turnId || (!open.session.isStreaming &&
         !hasPendingAskUserInMessages(open.session.messages, turnId))) return false;
     const { key, session } = open;
-    const { text, answers } = typeof given === "string" ? { text: given } : given;
+    const { text, answers, turnId: askedIn } = typeof given === "string" ? { text: given } : given;
+    if (askedIn && askedIn !== turnId) return false;
     const message: SubmitUserReplyMessage = {
       type: "submit_user_reply",
       turn_id: turnId,

@@ -811,6 +811,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       | {
           text?: string;
           answers?: Array<{ questionId: string; text: string }>;
+          turnId?: string;
         },
   ) => void | boolean | Promise<void | boolean>;
   /**
@@ -904,6 +905,7 @@ export const AssistantMessage = memo(function AssistantMessage({
     (reply: {
       text?: string;
       answers?: Array<{ questionId: string; text: string }>;
+      turnId?: string;
     }) => (onSubmitUserReply ? onSubmitUserReply(reply) : false),
     [onSubmitUserReply],
   );
@@ -915,6 +917,8 @@ export const AssistantMessage = memo(function AssistantMessage({
       const grade = masteryGrades?.get(question.questionId) ?? null;
       return (
         <MasteryQuestionCard
+          // Another version of the answer shows its question in the same place.
+          key={question.questionId}
           question={question}
           grade={grade}
           answered={Boolean(grade) && grade?.complete !== false && grade?.final !== false}
@@ -2241,6 +2245,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       | {
           text?: string;
           answers?: Array<{ questionId: string; text: string }>;
+          turnId?: string;
         },
   ) => void | boolean | Promise<void | boolean>;
   /**
