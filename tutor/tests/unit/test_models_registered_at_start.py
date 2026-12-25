@@ -57,13 +57,13 @@ def test_an_unregistered_model_stops_the_start(tmp_path, valves, registry, setti
 
 def test_every_wrong_setting_is_named_at_once(tmp_path) -> None:
     with pytest.raises(RuntimeError) as caught:
-        _start(tmp_path, {"planner_model": "gone-1", "writer_model": "gone-2"})
-    assert "planner_model='gone-1'; writer_model='gone-2'" in str(caught.value)
+        _start(tmp_path, {"planner_model": "gone-1", "writer_model": "gone-2", "planner_second_model": "gone-3"})
+    assert "planner_model='gone-1'; writer_model='gone-2'; planner_second_model='gone-3'" in str(caught.value)
 
 
 @pytest.mark.parametrize("valves, registry", [
     ({}, {}),
-    ({"planner_model": REGISTERED, "writer_model": REGISTERED,
+    ({"planner_model": REGISTERED, "writer_model": REGISTERED, "planner_second_model": REGISTERED,
       **_experiment(planner_model=REGISTERED, writer_model=REGISTERED)}, {}),
     # The gateway-side name addresses the entry too.
     ({"planner_model": "some-provider/m"}, {"models": [

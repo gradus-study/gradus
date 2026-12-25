@@ -43,6 +43,8 @@ curl -N -H "Authorization: Bearer $TM_SERVICE_TOKEN" -H 'Content-Type: applicati
 
 在 `valves.json` 里写 `planner_model` 和 `writer_model`，值是注册表里的 `id`，不是供应商的模型名；空着用注册表的默认值。
 
+规划器的一次调用发出 8 秒还没有输出，就再发一份相同的请求，先有输出的那份算数，另一份停掉。`planner_second_model` 可以让第二份走另一家供应商；空着就用规划器自己的模型。日志里的 `second_requests` 记着哪份先到；被停掉的那份用了多少，供应商不返回，写作 `unknown`。
+
 - 注册表里没有的 `id`，服务拒绝启动，报错里写明是哪一项。
 - 两个文件每轮都重新读。运行中写错，这一轮在规划前失败，日志 `turn_outcome` 里有 `reason=model_not_registered`。
 - 已经停用的设置项会被忽略，启动日志里有 `retired_valve_ignored`。

@@ -62,8 +62,13 @@ PLANNER_BUDGET_RESERVE_SECONDS = 10.0
 #: With less than this left (at most a quarter of the budget) a usable draft is taken as it is, and a
 #: planner without one is offered only the tools that write and submit it.
 SUBMIT_ONLY_SECONDS = 20.0
-#: How long one call may bring no output before it is asked again. A call that answers nearly always
-#: starts sooner; waiting longer costs more than a second try.
+#: How long a call may bring no output before the same request is sent once more beside it. The first of the two
+#: to bring output is used and the other is stopped. Of 485 answers measured in December 2026, half began
+#: within 4.1 seconds and nine in ten within 9.9; one in six began after 8. Output is the first piece of reasoning,
+#: text or a tool call, never the headers or a status event.
+SECOND_REQUEST_SECONDS = 8.0
+#: How long one call, both its requests together, may bring no output before it is asked again. A call that
+#: answers nearly always starts sooner; waiting longer costs more than another try.
 FIRST_OUTPUT_SECONDS = 25.0
 #: The same between two pieces of output once the model writes: then they come many times a second. A
 #: call that keeps writing is never cut for its length, because what it wrote would be lost whole.
@@ -682,6 +687,9 @@ class PlannerContext:
     course: Optional[CoursePoints] = None
     #: What the student attached; its pictures go with the first message.
     attachments: Optional[AttachmentSet] = None
+    #: The registered model a second request goes to (:data:`SECOND_REQUEST_SECONDS`). Empty, or one that cannot
+    #: stream tool calls, means the planner's own.
+    second_model: str = ""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -697,6 +705,8 @@ class PlannerResult:
     ``turn_focus`` is what the planner declared with this plan, unchecked: a bad declaration is
     never worth another model call. ``t6`` says how the planner came to have :data:`MATERIAL_PAGE`,
     which ``wiki_opened`` lists only when the planner opened it.
+    ``second_requests`` has a row for each call that was sent twice. ``usage`` adds up both requests as far as the
+    provider said what they used; it does not for one that was stopped, whose row says ``unknown``.
     """
 
     plan: TurnPlan
@@ -713,6 +723,7 @@ class PlannerResult:
     search_notes: Tuple[Mapping[str, Any], ...] = ()
     revisions: Tuple[Mapping[str, Any], ...] = ()
     claim_runs: Tuple[Mapping[str, Any], ...] = ()
+    second_requests: Tuple[Mapping[str, Any], ...] = ()
     completed_after: str = ""
     gist_used: int = 0
     turn_focus: Any = None
@@ -735,6 +746,7 @@ class PlannerFailure:
     search_notes: Tuple[Mapping[str, Any], ...] = ()
     revisions: Tuple[Mapping[str, Any], ...] = ()
     claim_runs: Tuple[Mapping[str, Any], ...] = ()
+    second_requests: Tuple[Mapping[str, Any], ...] = ()
 
 
 class _CallError(Exception):
@@ -778,6 +790,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
     claims = ClaimRunner(verify_fn=calculation.verify_fn if calculation else verify,
                          enabled=calculation is not None)
     drafting = PlanDrafting(claims, has_course=context.course is not None)
+    second_requests: List[Dict[str, Any]] = []
     unconfirmed = False  # pictures were left out, and no call has succeeded since
 
     def fields() -> Dict[str, Any]:
@@ -787,7 +800,8 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     t6=wiki.origin(MATERIAL_PAGE),
                     calculation_checks=tuple(calculation.checks) if calculation else (),
                     search_notes=tuple(searcher.notes),
-                    revisions=tuple(drafting.revisions), claim_runs=tuple(claims.runs))
+                    revisions=tuple(drafting.revisions), claim_runs=tuple(claims.runs),
+                    second_requests=tuple(second_requests))
 
     def failure(reason: FailureReason, detail: str) -> Union[PlannerResult, PlannerFailure]:
         """The run ends without a submitted plan: the best draft, or the failure when there is none."""
@@ -828,8 +842,13 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
     opening = first_message()
     input_chars = len(system) + len(_message_text(opening["content"]))
     shown = _shown_sources(_message_text(opening["content"]) if context.sources else "")
-    call = _Caller(context, registry.gen_for_model(model_id), base, key, model, protocol,
-                   mode, started, turner)
+    planner = _Model(model_id, (base, key, model), registry.gen_for_model(model_id))
+    second = planner
+    if context.second_model and registry.is_registered(context.second_model) and registry.supports_tools(context.second_model):
+        *address, second_protocol = registry.provider_of(context.second_model)
+        if second_protocol == "responses":
+            second = _Model(context.second_model, tuple(address), registry.gen_for_model(context.second_model))
+    call = _Caller(context, planner, second, protocol, mode, started, turner, usage, second_requests)
     conversation: List[Dict[str, Any]] = [opening]
     # Spans of the conversation that rest on a picture as it lay and hold no tool result.
     stale: List[Tuple[int, int]] = []
@@ -884,8 +903,6 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 else:
                     await asyncio.sleep(TRANSIENT_RETRY_DELAY_SECONDS)
                 continue
-            finally:
-                _add_usage(usage, context.gateway.take_usage())
             if unconfirmed:
                 log.warning("planner_pictures_refused")
                 unconfirmed = False
@@ -1037,6 +1054,8 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             log.info("planner_plan_revision %s", json.dumps(revision, sort_keys=True))
         for claim_run in claims.runs:
             log.info("planner_claims %s", json.dumps(claim_run, sort_keys=True))
+        for row in second_requests:
+            log.info("planner_second_request %s", json.dumps(row, sort_keys=True))
 
 
 #: A source whose text was given; an omitted one is only named.
@@ -1157,10 +1176,32 @@ def _calls_of_text(plan: Mapping[str, Any]) -> List[_PlanCall]:
     return [*calls, ("", SUBMIT, {})]
 
 
+@dataclasses.dataclass(frozen=True)
+class _Model:
+    id: str
+    #: Base URL, key and the provider's name for the model.
+    address: Tuple[str, ...]
+    gen: Dict[str, Any]
+
+
+@dataclasses.dataclass(eq=False)
+class _Request:
+    model: _Model
+    sent: float
+    task: "Optional[asyncio.Task[_Reply]]" = None
+    first_output_seconds: Optional[float] = None
+    usage: Optional[Dict[str, int]] = None
+
+    def logged(self) -> Dict[str, Any]:
+        return {"model": self.model.id, "first_output_seconds": self.first_output_seconds,
+                "usage": self.usage or "unknown"}
+
+
 class _Caller:
-    def __init__(self, context: PlannerContext, gen: Dict[str, Any], base: str, key: str,
-                 model: str, protocol: str, mode: Mode, started: float,
-                 turner: PictureTurner) -> None:
+    def __init__(self, context: PlannerContext, planner: _Model, second: _Model, protocol: str, mode: Mode,
+                 started: float, turner: PictureTurner, usage: Dict[str, int],
+                 second_requests: List[Dict[str, Any]]) -> None:
+        """``usage`` and ``second_requests`` are added to with each call."""
         self._gateway = context.gateway
         self._call_timeout = float(context.call_timeout)
         self._calculation_enabled = context.calculation_enabled
@@ -1171,10 +1212,8 @@ class _Caller:
         budget = context.budget_seconds
         self._budget = budget if budget is not None and budget > 0 else None
         self._deadline = started + self._budget if self._budget is not None else None
-        self._gen, self._args, self._protocol, self.mode = gen, (base, key, model), protocol, mode
-        self._max_tokens = int(gen.get("max_tokens") or 16000)
-        temperature = gen.get("temperature")
-        self._temperature = float(temperature if temperature is not None else 0.2)
+        self._planner, self._second, self._protocol, self.mode = planner, second, protocol, mode
+        self._usage, self._second_requests = usage, second_requests
 
     def _remaining(self) -> float:
         return float("inf") if self._deadline is None else self._deadline - time.monotonic()
@@ -1190,7 +1229,10 @@ class _Caller:
     async def __call__(self, system: str, conversation: List[Dict[str, Any]], *,
                        plan_only: bool = False, within: float = float("inf"),
                        last_try: bool = False) -> _Reply:
-        """Ask the model once.
+        """Ask the model once, with a second request when the first brings nothing (:data:`SECOND_REQUEST_SECONDS`).
+
+        Only a stream shows whether anything comes, so a model that answers in one piece is sent one request.
+        However the call ends, no request is left running.
 
         Args:
             within: seconds after which no answer is wanted any more. Like the end of the budget, it leaves
@@ -1211,16 +1253,75 @@ class _Caller:
         end, writing, planning = clock() + left, False, False
         arrived: List[Dict[str, Any]] = []
 
-        def on_output(name: str) -> None:
-            nonlocal writing, planning
-            writing, planning = writing or bool(name), planning or name in TOOL_NAMES
-            latest = end + PLAN_GRACE_SECONDS - CLAIM_SECONDS if planning else end
-            timer.reschedule(min(clock() + (stall if writing else silence), latest))
+        requests: List[_Request] = []
+        winner: Optional[_Request] = None
+
+        def choose(request: _Request) -> None:
+            nonlocal winner
+            if request.first_output_seconds is None:
+                request.first_output_seconds = round(clock() - request.sent, 3)
+            if winner is None:
+                winner = request
+                for other in requests:
+                    if other is not request:
+                        other.task.cancel()
+
+        async def ask(request: _Request) -> _Reply:
+            def on_output(name: str) -> None:
+                nonlocal writing, planning
+                choose(request)
+                if request is not winner or timer.expired():
+                    return
+                writing, planning = writing or bool(name), planning or name in TOOL_NAMES
+                latest = end + PLAN_GRACE_SECONDS - CLAIM_SECONDS if planning else end
+                timer.reschedule(min(clock() + (stall if writing else silence), latest))
+
+            try:
+                return await self._send(request.model, system, conversation,
+                                        self._call_timeout if streamed else min(silence, left),
+                                        plan_only, on_output, arrived.append)
+            finally:
+                # Each task has its own copy of the context the gateway keeps the usage in.
+                request.usage = self._gateway.take_usage()
+
+        def send(model: _Model) -> "asyncio.Task[_Reply]":
+            request = _Request(model, clock())
+            requests.append(request)
+            request.task = asyncio.create_task(ask(request))
+            return request.task
+
+        async def answer() -> _Reply:
+            """The reply of the request that wins; when none does, how the planner's own ended."""
+            waiting = {send(self._planner)}
+            if streamed:
+                await asyncio.wait(waiting, timeout=SECOND_REQUEST_SECONDS)
+                if winner is None and not requests[0].task.done():
+                    waiting.add(send(self._second))
+            while True:
+                done, waiting = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+                ended = [request for request in requests if request.task in done]
+                for request in ended:
+                    if winner is None and not request.task.cancelled() and request.task.exception() is None:
+                        choose(request)
+                    if request is winner:
+                        return request.task.result()
+                if not waiting:
+                    return requests[0].task.result()
 
         try:
-            async with asyncio.timeout(min(silence, left)) as timer:
-                return await self._send(system, conversation, self._call_timeout if streamed else min(silence, left),
-                                        plan_only, on_output, arrived.append)
+            try:
+                async with asyncio.timeout(min(silence, left)) as timer:
+                    return await answer()
+            finally:
+                for request in requests:
+                    request.task.cancel()
+                await asyncio.gather(*(request.task for request in requests), return_exceptions=True)
+                for request in requests:
+                    _add_usage(self._usage, request.usage)
+                if len(requests) > 1:
+                    self._second_requests.append({
+                        "won": requests.index(winner) + 1 if winner else None,
+                        "requests": [request.logged() for request in requests]})
         except TimeoutError as exc:
             why = "out_of_time" if clock() >= end else "stalled" if writing else "no_output"
             if arrived:
@@ -1247,17 +1348,23 @@ class _Caller:
         """The reply of a stream. One that did not come to its end holds the calls that did, and ``why`` is logged."""
         if reply.get("broke_off"):
             log.warning("planner_reply_broke_off reason=%s calls=%d", why, len(reply["tool_calls"]))
-        return _Reply(self.mode, _output_text(reply.get("output") or []),
-                      calls=list(reply.get("tool_calls") or []), output_items=list(reply.get("output") or []))
+        items = list(reply.get("output") or [])
+        if self._second.address != self._planner.address:
+            # Another provider cannot read this one's reasoning, nor find an item by its id.
+            items = [{key: value for key, value in item.items() if key != "id"} for item in items
+                     if item.get("type") != "reasoning"]
+        return _Reply(self.mode, _output_text(items), calls=list(reply.get("tool_calls") or []), output_items=items)
 
-    async def _send(self, system: str, conversation: List[Dict[str, Any]],
+    async def _send(self, model: _Model, system: str, conversation: List[Dict[str, Any]],
                     timeout: float, plan_only: bool,
                     on_output: Callable[[str], None],
                     on_cancelled: Callable[[Dict[str, Any]], None]) -> _Reply:
-        sizes = (self._max_tokens, self._temperature, timeout, self._gen)
+        temperature = model.gen.get("temperature")
+        sizes = (int(model.gen.get("max_tokens") or 16000), float(temperature if temperature is not None else 0.2),
+                 timeout, model.gen)
         if self.mode == "responses_tools":
             reply, error = await self._gateway.responses_tools(
-                *self._args, conversation, *sizes, instructions=system,
+                *model.address, conversation, *sizes, instructions=system,
                 tools=self._tools("responses", plan_only),
                 tool_choice="required", parallel_tool_calls=True, on_output=on_output,
                 on_cancelled=on_cancelled)
@@ -1266,14 +1373,14 @@ class _Caller:
         messages = [{"role": "system", "content": system}, *conversation]
         if self.mode == "chat_tools":
             message, error = await self._gateway.chat_tools(
-                *self._args, messages, *sizes,
+                *model.address, messages, *sizes,
                 tools=self._tools("chat", plan_only),
                 tool_choice="required", parallel_tool_calls=True)
             _raise_on(error)
             return _Reply(self.mode, _message_text(message.get("content")),
                           calls=list(message.get("tool_calls") or []), assistant=message)
         send = self._gateway.chat if self._protocol == "chat" else self._gateway.responses
-        text, error = await send(*self._args, messages, *sizes)
+        text, error = await send(*model.address, messages, *sizes)
         _raise_on(error)
         return _Reply("json", text)
 
