@@ -82,6 +82,9 @@ export interface MessageSender {
   send(...message: Parameters<SendMessage>): Promise<boolean>;
   /** The same for a failed question; `previousAnswer` comes back when the server refuses it. */
   sendAgain(message: OutgoingMessage, previousAnswer?: MessageItem): Promise<boolean>;
+  /** The same for a message that waited. The composer does not have it any more, so it goes back
+   *  there when its files cannot be uploaded. */
+  sendWaiting(...message: Parameters<SendMessage>): Promise<boolean>;
   /** Ask a question again in other words, as another version of it. False: nothing was sent. */
   edit(messageId: number, text: string): Promise<boolean>;
   retryUnsent(messageId: number): Promise<boolean>;
@@ -146,6 +149,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     session: SessionEntry,
     message: OutgoingMessage,
     previousAnswer: MessageItem | undefined,
+    hasWaited: boolean,
   ): Promise<boolean> {
     const asked = generation();
     const isVoid = () => asked !== generation();
@@ -157,7 +161,9 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       try {
         files = await server.uploadInlineFiles(files);
       } catch {
-        if (!isVoid()) report.onProblem({ code: "filesNotUploaded" });
+        if (isVoid()) return false;
+        report.onProblem({ code: "filesNotUploaded" });
+        if (hasWaited) giveBack({ sessionKey: key, content, attachments: files, missing: [] });
         return false;
       }
       if (isVoid()) return false;
@@ -335,7 +341,9 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     }
   }
 
-  function sendAgain(message: OutgoingMessage, previousAnswer?: MessageItem): Promise<boolean> {
+  function sendAgain(
+    message: OutgoingMessage, previousAnswer?: MessageItem, hasWaited = false,
+  ): Promise<boolean> {
     if (!options.isRunning()) return Promise.resolve(false);
     if (!conversations.get().selectedKey) {
       dispatch({ type: "NEW_SESSION", key: options.newDraftKey() });
@@ -344,12 +352,14 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     const key = selectedKey!;
     if (previousAnswer) requests.previousAnswers.set(key, previousAnswer);
     return queue.holdDuring(async () => {
-      const sent = await deliver(key, sessions[key], message, previousAnswer);
+      const sent = await deliver(key, sessions[key], message, previousAnswer, hasWaited);
       if (!sent) putBack(key, previousAnswer);
       return sent;
     });
   }
   const send: MessageSender["send"] = (...message) => sendAgain(outgoingMessage(...message));
+  const sendWaiting: MessageSender["sendWaiting"] = (...message) =>
+    sendAgain(outgoingMessage(...message), undefined, true);
 
   /** To ask after waiting: `send` uses the conversation that is open then, and the student may have
    *  gone to another one, or have asked something else here. */
@@ -502,5 +512,5 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     return true;
   }
 
-  return { send, sendAgain, edit, retryUnsent, discardUnsent };
+  return { send, sendAgain, sendWaiting, edit, retryUnsent, discardUnsent };
 }

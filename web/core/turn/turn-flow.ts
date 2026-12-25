@@ -63,7 +63,7 @@ export interface TurnFlowState {
 }
 
 export interface TurnFlow
-  extends ConversationChanges, Omit<MessageSender, "sendAgain">,
+  extends ConversationChanges, Omit<MessageSender, "sendAgain" | "sendWaiting">,
      Omit<TurnActions, "reset" | "endTurn">,
     Pick<TurnQueue, "add" | "withdraw"> {
   state: Readable<TurnFlowState>;
@@ -162,7 +162,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     conversations, connections, reader, requests, report, giveBack: setReturned,
   });
   const queue = createTurnQueue({
-    conversations, connections, sendMessage: (...message) => void sender.send(...message),
+    conversations, connections, sendMessage: (...message) => void sender.sendWaiting(...message),
   });
   const toolChoice = options.turnSettings && createToolChoice(options.turnSettings);
   const sender = createMessageSender({

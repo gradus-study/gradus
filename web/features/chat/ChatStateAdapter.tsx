@@ -119,6 +119,10 @@ function showProblem(problem: TurnProblem): void {
     case "deleteFailed":
       // The question is still on screen.
       return;
+    case "replyUnconfirmed":
+    case "learningModeNotChanged":
+      // This interface tells of these where it asks for them.
+      return;
   }
 }
 
@@ -265,7 +269,7 @@ export function ChatStateAdapterProvider({
         notifySessionsChanged();
       } else if (notice.code === "accountChanged") {
         writeStoredActiveSessionId(null);
-      } else if (!reportPageRefused() && !outdatedNoticeShownRef.current) {
+      } else if (notice.code === "pageOutdated" && !reportPageRefused() && !outdatedNoticeShownRef.current) {
         // Only a refresh helps, so once is enough for the life of the page.
         outdatedNoticeShownRef.current = true;
         notify(i18n.t("This page has been updated. Please refresh."), {

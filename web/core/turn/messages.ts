@@ -134,6 +134,12 @@ const PART_KINDS = {
   source_view: "pages", user_input: "added",
 } as const satisfies Record<MessageSegment["kind"], Part["kind"]>;
 
+/** The key of a question. In the rare case that two on screen have the same, the later one has its
+ *  id behind it. */
+export const questionKey = (
+  { id, failedSubmissionId }: Pick<MessageItem, "id" | "failedSubmissionId">,
+) => `question:${failedSubmissionId ?? id}`;
+
 function versionsOf(siblings: SiblingInfo | undefined): Message["versions"] {
   if (!siblings) return null;
   const { index, total, siblingIds } = siblings;
@@ -458,16 +464,16 @@ export function createMessageList():
 
     const before = new Map(drawn.map((message) => [message.key, message]));
     const used = new Set<string>();
-    let questionKey = "";
+    let lastQuestion = "";
     let soFar: UsageSummary = {};
     const next = path.flatMap((item, index): Message[] => {
       const isQuestion = item.role === "user";
-      let key = isQuestion ? `question:${item.failedSubmissionId ?? item.id}`
-        : item.role === "assistant" && questionKey ? `answer:${questionKey}`
+      let key = isQuestion ? questionKey(item)
+        : item.role === "assistant" && lastQuestion ? `answer:${lastQuestion}`
           : `${item.role}:${item.id}`;
       if (used.has(key)) key = `${key}:${item.id}`;
       used.add(key);
-      if (isQuestion) questionKey = key;
+      if (isQuestion) lastQuestion = key;
       if (outlines.has(index) || isSyntheticUserMessage(item) ||
         (item.role === "system" && !item.draftNotice)) return [];
       const base = {
