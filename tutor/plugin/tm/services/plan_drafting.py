@@ -2,10 +2,11 @@
 """One turn's plan while the planner outlines, fills and submits it.
 
 A plan is refused for four reasons only: a point that is not filled, a claim that fails, a citation of
-something that does not exist, and a form that cannot be used. A submission is also held back once when
-points that were filled earlier rest on one whose gist has just changed: until then the planner has not been
-told. A planner that does not get past these is stopped here, and the last draft without a problem is taken,
-or else the last of usable form, because the student is waiting for an answer.
+something that does not exist, and a form that cannot be used. A submission is also held back once when a
+point keeps a ``say`` written before its gist, what it follows from, or the gist of a point it rests on was
+changed in the same reply: until then the planner has not been told. A planner that does not get past these is
+stopped here, and the last draft without a problem is taken, or else the last of usable form, because the
+student is waiting for an answer.
 """
 
 from __future__ import annotations
@@ -25,7 +26,8 @@ FILL = "fill_plan"
 SUBMIT = "submit_plan"
 TOOL_NAMES = (OUTLINE, FILL, SUBMIT)
 _ACTIONS = {OUTLINE: "outline", FILL: "fill", SUBMIT: "submit"}
-#: ``write_outline`` and ``fill_plan`` calls of one turn together, unusable ones included.
+#: ``write_outline`` and ``fill_plan`` calls of one turn together, unusable ones included. Until all is filled
+#: once, a call after which less is left to fill does not count, so filling point by point is never cut short.
 MAX_REVISIONS = 6
 #: Seconds a turn may go on improving a draft it could already use.
 REVISION_SECONDS = 60.0
@@ -42,7 +44,7 @@ class PlanDrafting:
         revisions: one entry per call for the turn record. It holds ids, counts, times and kinds of
             result, never what an item or a claim says. ``with_outline`` counts the points of a plan that was
             filled in the reply that outlined it, ``dependents`` those a submission was held back for, or
-            would have been with more time.
+            would have been with more time, those whose own gist or ``from`` changed included.
     """
 
     def __init__(self, claims: ClaimRunner, *, has_course: bool = False) -> None:
@@ -62,8 +64,13 @@ class PlanDrafting:
         self._listed = False
         self._outlined_now = False
         self._filled_now: Set[str] = set()
-        self._reminders: Set[Tuple[str, str]] = set()
-        self._reminded: Set[Tuple[str, str]] = set()
+        # The plan when this reply began; ``None`` too once the reply has written a new outline.
+        self._before_reply: Optional[TurnPlan] = None
+        self._outdated: Set[str] = set()
+        self._left_before: Optional[int] = None
+        self._stalled = False
+        self._drafts = 0
+        self._was_filled = False
         self._written = 0
         self.revisions: List[Dict[str, Any]] = []
 
@@ -71,14 +78,18 @@ class PlanDrafting:
 
     def begin_reply(self) -> None:
         """A new model reply starts: what a failed change held back may now be submitted."""
-        self._change_failed = self._listed = self._outlined_now = False
-        self._filled_now = set()
-        self._reminded |= self._reminders
-        self._reminders = set()
+        self._change_failed = self._listed = self._outlined_now = self._stalled = False
+        self._filled_now, self._outdated = set(), set()
+        self._before_reply = self._plan
+        self._left_before = self._to_fill() if self._plan is not None else None
 
     def has_draft(self) -> bool:
         """Whether there is an outline or a draft to fill, change or submit."""
         return self._plan is not None
+
+    def stalled(self) -> bool:
+        """Whether this reply submitted a plan that was there before it, not filled, and filled none of it."""
+        return self._stalled
 
     def usable(self) -> bool:
         """Whether some draft was filled and had a usable form."""
@@ -136,17 +147,26 @@ class PlanDrafting:
         if name == SUBMIT:
             text, submitted = self._submit(given, entry, may_wait and not self.over())
         else:
-            self._written += 1
+            left = self._to_fill()
+            self._drafts += 1
             text, submitted = await self._change(name, args, given, deadline, entry), False
+            # Each call that is not counted leaves less to fill, so their number is limited as well.
+            if name != FILL or self._was_filled or not self._to_fill() < left:
+                self._written += 1
+            if self._plan is not None and self._plan.said() and not self._plan.unfilled:
+                self._was_filled = True
         entry["seconds"] = round(time.monotonic() - started, 3)
         self.revisions.append(entry)
         return text, submitted
+
+    def _to_fill(self) -> int:
+        return len(self._plan.unfilled) if self._plan is not None else 0
 
     async def _change(self, name: str, args: Optional[Mapping[str, Any]], given: Given,
                       deadline: Optional[float], entry: Dict[str, Any]) -> str:
         before, left_out = self._plan, ()
         if name == FILL and before is None:
-            return self._unread(entry, f"There is no plan to fill. Write its outline with {OUTLINE}.")
+            return self._unread(entry, f"There is no plan to fill: its outline is missing. Write it with {OUTLINE}.")
         if args is None:
             return self._unread(entry, "Nothing was changed: the arguments must be one JSON object.")
         if name == FILL:
@@ -166,14 +186,13 @@ class PlanDrafting:
             self._focus = args.get(FOCUS_FIELD) if self._has_course else None
             known = {item.id: item for item in before.items} if before else {}
             changed = tuple(item.id for item in plan.items if known.get(item.id) != item)
-            self._outlined_now, before = True, None
-            self._reminders, self._reminded = set(), set()
+            self._outlined_now, self._before_reply = True, None
             if any(item.say for item in plan.items):
                 entry["with_outline"] = len(plan.points)
         self._plan = plan
         self._change_failed = bool(left_out)
         results = await self._run_claims(plan, deadline)
-        reminders = self._remind(before, plan)
+        reminders = self._remind(plan)
         problems = self._problems(given)
         if not format_problems(plan) and not left_out:
             self._usable = (plan, self._focus)
@@ -186,36 +205,42 @@ class PlanDrafting:
         entry.update(outcome="changed", items=[_logged(id_) for id_ in changed], left_out=len(left_out),
                      unfilled=len(unfilled), problems=dict(Counter(p.code for p in found)))
         self._listed = True
-        head = "Outline." if unfilled and not any(item.say for item in plan.items) else f"Draft {self._written}."
+        head = "Outline." if unfilled and not any(item.say for item in plan.items) else f"Draft {self._drafts}."
         if unfilled:
             head += f" To fill: {', '.join(unfilled)}."
         if found:
             head += f" Cannot be submitted yet: {_places(found)}."
-        elif not unfilled:
+        elif not unfilled and not reminders:
             head += " No problem found."
         lines = [head, *reminders, *(f"Not done, {reason}." for reason in left_out)]
         lines += [f"PROBLEM: {p.message}" for p in found if p.where == "points"]
         return "\n".join([*lines, plan_listing(plan, results, problems)])
 
-    def _remind(self, before: Optional[TurnPlan], plan: TurnPlan) -> List[str]:
-        """What to say of points filled earlier that rest on one whose gist has just changed."""
-        old = {item.id: item.gist for item in before.items} if before else {}
-        changed = [item.id for item in plan.items if item.id in old and old[item.id] != item.gist]
+    def _remind(self, plan: TurnPlan) -> List[str]:
+        """What to say of the points whose ``say`` is older than a change this reply made under it."""
+        before = {item.id: item for item in self._before_reply.items} if self._before_reply else {}
+        if plan.handoff != NONE_MARK:
+            before = {}  # nothing of it reaches the student
         old_words = {item.id for item in plan.items if item.say} - self._filled_now
+        changed = [item.id for item in plan.items if item.id in before and before[item.id].gist != item.gist]
+        own = [item.id for item in plan.items if item.id in old_words and item.id in before and (
+            item.id in changed or set(before[item.id].rests_on) != set(item.rests_on))]
         resting: Dict[str, str] = {}
-        self._reminders = {(source, id_) for source, id_ in self._reminders if id_ in old_words}
         for source in changed:
             for id_, through in plan.resting_on(source).items():
-                if id_ in old_words:
-                    self._reminders.add((source, id_))
-                    if not through or id_ not in resting:
-                        resting[id_] = through
-        if not resting:
-            return []
-        named = ", ".join(f"{item.id} (through {resting[item.id]})" if resting[item.id] else item.id
-                          for item in plan.items if item.id in resting)
-        return [f"The gist of {', '.join(changed)} changed. Already filled and resting on it: {named}. "
-                "See whether they still hold."]
+                if id_ in old_words and (not through or id_ not in resting):
+                    resting[id_] = through
+        self._outdated = {*own, *resting}
+        lines = []
+        if own:
+            lines.append(f"The gist or from of {', '.join(own)} changed and the say did not. The writer reads only "
+                         "say: write it again where it no longer fits.")
+        if resting:
+            named = ", ".join(f"{item.id} (through {resting[item.id]})" if resting[item.id] else item.id
+                              for item in plan.items if item.id in resting)
+            lines.append(f"The gist of {', '.join(changed)} changed. Already filled and resting on it: {named}. "
+                         "See whether they still hold.")
+        return lines
 
     def _unread(self, entry: Dict[str, Any], message: str) -> str:
         self._change_failed = True
@@ -245,23 +270,25 @@ class PlanDrafting:
         entry["outcome"] = "refused"
         if self._plan is None:
             return f"Not submitted: there is no plan yet. Write its outline with {OUTLINE}.", False
+        unfilled = self._plan.handoff == NONE_MARK and bool(self._plan.unfilled)
+        self._stalled = (unfilled and self._left_before is not None and not self._filled_now
+                         and self._to_fill() >= self._left_before)
         if self._change_failed:
             return "Not submitted: the change before it was not made, or not all of it.", False
         problems = self._problems(given)
         if problems:
             entry["problems"] = dict(Counter(p.code for p in problems))
-            self._same_again = self._refused == self._plan
-            self._refused = self._plan
+            if not unfilled:
+                self._same_again = self._refused == self._plan
+                self._refused = self._plan
             return self._refusal(problems), False
-        new = self._reminders - self._reminded
-        if new:
-            entry["dependents"] = len({id_ for _source, id_ in new})
+        if self._outdated:
+            entry["dependents"] = len(self._outdated)
             if may_wait:
                 entry["outcome"] = "held"
-                resting = {id_ for _source, id_ in new}
-                named = ", ".join(item.id for item in self._plan.items if item.id in resting)
-                return (f"Not submitted yet. Filled before you changed, in this reply, a gist they rest on: {named}. "
-                        f"Fill again what no longer holds; when all of it does, call {SUBMIT} again."), False
+                named = ", ".join(item.id for item in self._plan.items if item.id in self._outdated)
+                return ("Not submitted yet. Filled before a change this reply made to them or to what they rest on: "
+                        f"{named}. Fill again what no longer holds; when all of it does, call {SUBMIT} again."), False
         entry["outcome"] = "submitted"
         self._sound = (self._plan, self._focus)
         return "Submitted.", True
@@ -269,7 +296,8 @@ class PlanDrafting:
     def _refusal(self, problems: List[Problem]) -> str:
         unfilled = [p.where for p in problems if p.code == "not_filled"]
         found = [p for p in problems if p.code != "not_filled"]
-        parts = [f"Not submitted. Not filled: {', '.join(unfilled)}."] if unfilled else []
+        parts = [f"Not submitted. Not filled: {', '.join(unfilled)}. Fill them now with {FILL}, the say, basis "
+                 f"and run of each, and then call {SUBMIT}."] if unfilled else []
         if found and self._listed:
             parts.append(f"Not submitted: {_places(found)}, as shown with the draft.")
         elif found:

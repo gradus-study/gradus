@@ -106,6 +106,11 @@ OUTLINE_SCHEMA: Dict[str, Any] = {
 
 #: Fields of the plan outside its items, which an edit may replace.
 _TEXT_FIELDS = ("shape", "point_closed", "handoff_request")
+#: What a call that fills the plan may hold beside ``items``.
+_OUTSIDE_ITEMS = (*_TEXT_FIELDS, "handoff", "turn_focus", "items")
+#: Said of a filling that cannot be read.
+ENTRIES_FORM = ('items: must be a list with one object for each item to fill, '
+                '{"id": "1", "say": "...", "basis": "...", "run": []}')
 
 FILL_SCHEMA: Dict[str, Any] = {
     "type": "object", "additionalProperties": False, "required": ["items"],
@@ -372,7 +377,8 @@ def _text(value: Any) -> str:
 
 def _item(raw: Any, default_id: str) -> PlanItem:
     if isinstance(raw, str):
-        return PlanItem(default_id, raw.strip())
+        # One sentence is what the outline asks for; whether the point is worked out in it, nobody said.
+        return PlanItem(default_id, gist=raw.strip())
     if not isinstance(raw, Mapping):
         return PlanItem(default_id, "")
     return PlanItem(_id(raw.get("id")) or default_id, _text(raw.get("say")), _text(raw.get("basis")),
@@ -480,9 +486,10 @@ def fill_plan(plan: TurnPlan, raw: Any, *, may_be_empty: bool = False) -> Filled
     changed: List[str] = []
     refused: List[str] = []
     filled: List[str] = []
-    entries = args.get("items")
-    for place, entry in enumerate([entries] if isinstance(entries, Mapping) else entries
-                                  if isinstance(entries, list) else [], 1):
+    entries = _entries(args)
+    if entries is None:
+        refused.append(ENTRIES_FORM)
+    for place, entry in enumerate(entries or (), 1):
         try:
             id_ = _apply(lists, entry)
         except _EntryRefused as exc:
@@ -501,6 +508,34 @@ def fill_plan(plan: TurnPlan, raw: Any, *, may_be_empty: bool = False) -> Filled
         plan, student=tuple(lists["student"]), points=tuple(lists["points"]),
         question=next(iter(lists["question"]), None), **fields)
     return Filled(after, tuple(dict.fromkeys([*changed, *fields])), tuple(dict.fromkeys(filled)), tuple(refused))
+
+
+def _entries(args: Mapping[str, Any]) -> Optional[List[Any]]:
+    """The entries of a call, also where they do not stand in a list; ``None`` when it is unclear what they are."""
+    value = args.get("items")
+    if value is None:
+        # Some models leave ``items`` out and write what belongs in it.
+        value = {name: cell for name, cell in args.items() if name not in _OUTSIDE_ITEMS and cell is not None}
+    if isinstance(value, list):
+        return value
+    if not isinstance(value, Mapping):
+        return None
+    if not value or "id" in value:
+        return [value] if value else []
+    found: List[Any] = []
+    for name, cell in value.items():
+        rows = cell if isinstance(cell, list) else [cell]
+        if not all(isinstance(row, Mapping) for row in rows):
+            return None
+        if name in LISTS:  # filled in the shape of the outline
+            if not all(_id(row.get("id")) for row in rows):
+                return None
+        elif isinstance(cell, list) or _id(cell.get("id")) not in ("", name):
+            return None
+        else:
+            rows = [{**cell, "id": name}]
+        found += rows
+    return found
 
 
 def _apply(lists: Dict[str, List[PlanItem]], edit: Any) -> str:
@@ -623,7 +658,7 @@ def plan_listing(plan: TurnPlan, results: Mapping[str, Sequence[str]], problems:
 
 
 __all__ = [
-    "ACADEMIC_AFFAIRS", "CITATION", "FILL_SCHEMA", "Filled", "Given", "HANDOFFS", "LISTS", "MAX_CLAIMS_PER_ITEM",
+    "ACADEMIC_AFFAIRS", "CITATION", "ENTRIES_FORM", "FILL_SCHEMA", "Filled", "Given", "HANDOFFS", "LISTS", "MAX_CLAIMS_PER_ITEM",
     "NONE_MARK", "OUTLINE_SCHEMA", "PlanItem", "Problem", "STAND_IN_BASIS", "TurnPlan", "citation_problems",
     "citations", "cited_materials", "fill_plan", "format_problems", "handoff_named", "plan_listing", "read_plan",
     "salvage",

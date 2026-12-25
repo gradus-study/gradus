@@ -77,7 +77,8 @@ UNSTREAMED_CALL_SECONDS = 45.0
 #: What a plan that is being written when the budget ends gets on top of it, its claims included. Broken
 #: off there, the turn would have no plan and the student nothing for the whole wait.
 PLAN_GRACE_SECONDS = 30.0
-#: Replies of one run that call no tool on offer; at this many the run ends with what it has.
+#: Replies of one run that get no nearer to a plan: they call no tool on offer, fill or submit without an
+#: outline, or submit again an outline of which they fill nothing. At this many the run ends with what it has.
 MAX_IDLE_REPLIES = 2
 #: Failed model calls repeated in one run: a dropped connection, a busy relay, a silent or cut-off
 #: response.
@@ -662,7 +663,7 @@ class PlannerContext:
 @dataclasses.dataclass(frozen=True)
 class PlannerResult:
     """``completed_after`` is empty for a submitted plan, else why the last usable draft was taken:
-    ``revision_limit``, ``revision_time``, ``same_draft``, ``no_plan_call``, ``tool_limit``,
+    ``revision_limit``, ``revision_time``, ``same_draft``, ``not_filled``, ``no_plan_call``, ``tool_limit``,
     ``short_of_time`` or the :data:`FailureReason` of a model call.
 
     ``gist_used`` counts the points that were never filled and so say only their sentence of the outline.
@@ -960,8 +961,8 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 if len(picture_calls) == len(reply.calls):
                     stale.append((before, len(conversation)))
                 continue
-            # Submitting nothing gets no nearer to a plan than calling nothing.
-            if not plan_calls or not drafting.has_draft() and all(name == SUBMIT for _id, name, _args in plan_calls):
+            # Filling or submitting nothing gets no nearer to a plan than calling nothing.
+            if not plan_calls or not drafting.has_draft() and all(name != OUTLINE for _id, name, _args in plan_calls):
                 idle_replies += 1
                 if idle_replies >= MAX_IDLE_REPLIES:
                     return failure("invalid_plan", "no_plan_call")
@@ -979,6 +980,10 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     return PlannerResult(plan=plan, turn_focus=focus, **fields())
                 texts.append(text)
                 results[call_id] = text
+            if drafting.stalled():
+                idle_replies += 1
+                if idle_replies >= MAX_IDLE_REPLIES:
+                    return failure("invalid_plan", "not_filled")
             if reply.wrote_text():
                 texts += [_AGAIN_AS_JSON] if mode == "json" else []
                 conversation = reply.answer(conversation, "\n".join(texts))
@@ -1022,19 +1027,13 @@ class _Reply:
         """The calls to the plan tools as ``(call id, name, arguments)``, in order.
 
         A plan written out as JSON instead counts as outlined, filled and submitted: ``outline`` and ``fill``
-        hold what the two tools take, or everything stands in one object.
+        hold what the two tools take, or everything stands in one object (:func:`_calls_of_text`).
         """
         if self.wrote_text():
             plan = parse_json_object(self.text) if self.text.strip() else None
-            if plan is None or self.mode != "json" and not set(plan) & {"outline", "points", "handoff"}:
+            if plan is None or self.mode != "json" and not set(plan) & {"outline", "fill", "points", "handoff"}:
                 return []
-            if "outline" not in plan:
-                return [("", OUTLINE, plan), ("", SUBMIT, {})]
-            outline, fill = plan["outline"], plan.get("fill")
-            fill = {"items": fill} if isinstance(fill, list) else fill
-            return [("", OUTLINE, outline if isinstance(outline, dict) else None),
-                    *([("", FILL, fill)] if isinstance(fill, dict) and fill.get("items") else []),
-                    ("", SUBMIT, {})]
+            return _calls_of_text(plan)
         found = []
         for call in self.calls:
             function = call.get("function") or {}
@@ -1079,6 +1078,29 @@ class _Reply:
         follow = (list(self.output_items) if self.mode == "responses_tools" else
                   [{"role": "assistant", "content": self.text}] if self.text.strip() else [])
         return conversation + follow + [{"role": "user", "content": words}]
+
+
+def _calls_of_text(plan: Mapping[str, Any]) -> List[Tuple[str, str, Optional[Dict[str, Any]]]]:
+    """The calls a plan written out as one JSON object stands for.
+
+    What belongs in the outline may stand beside it. A plan that has only ``fill`` fills the outline that is
+    there already; :func:`~tm.services.teaching_plan.fill_plan` says what of a filling can be read.
+    """
+    outline, fill = plan.get("outline"), plan.get("fill")
+    beside = {name: value for name, value in plan.items() if name not in ("outline", "fill")}
+    calls: List[Tuple[str, str, Optional[Dict[str, Any]]]] = []
+    if isinstance(outline, Mapping):
+        given = {name: value for name, value in outline.items() if value is not None}
+        calls.append(("", OUTLINE, {**beside, **given}))
+    elif outline is not None:
+        calls.append(("", OUTLINE, None))
+    elif beside or fill is None:
+        calls.append(("", OUTLINE, beside))
+    if isinstance(fill, Mapping) and any(value not in (None, [], {}) for value in fill.values()):
+        calls.append(("", FILL, dict(fill)))
+    elif fill and not isinstance(fill, Mapping):
+        calls.append(("", FILL, {"items": fill}))
+    return [*calls, ("", SUBMIT, {})]
 
 
 class _Caller:
@@ -1202,8 +1224,11 @@ class _Caller:
         return _Reply("json", text)
 
 
-_NOT_JSON = "Nothing could be read. Return the plan as one JSON object and nothing else."
-_AGAIN_AS_JSON = "Return the whole plan again as one JSON object, with these problems corrected."
+_JSON_FORM = ('{"outline": {"student": [], "points": [{"id", "gist", "from"}], "question": null, ...}, '
+              '"fill": {"items": [{"id", "say", "basis", "run"}]}}')
+_NOT_JSON = f"Nothing could be read. Return the plan as one JSON object and nothing else: {_JSON_FORM}"
+_AGAIN_AS_JSON = ("Return the whole plan again as one JSON object, with these problems corrected. What is said of "
+                  f"{OUTLINE} and {FILL} is meant for its parts outline and fill: {_JSON_FORM}")
 _NO_CALL = (f"No plan was received. Outline it with {OUTLINE}, fill it with {FILL} and hand it in with {SUBMIT}; "
             "text outside a call is not read.")
 

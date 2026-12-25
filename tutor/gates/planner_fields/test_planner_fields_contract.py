@@ -219,6 +219,24 @@ def test_teaching_plan_is_refused_until_it_is_filled_and_no_claim_in_it_fails():
     assert asyncio.run(drafts()) == [False] * 5 + [True]
 
 
+def test_a_point_changed_only_in_the_outline_is_not_submitted_before_the_planner_was_told():
+    from tm.services.plan_claims import ClaimRunner
+    from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, PlanDrafting
+    from tm.services.teaching_plan import Given
+
+    async def drafts() -> list:
+        drafting, answers = PlanDrafting(ClaimRunner()), []
+        # The writer reads only say, so the change would be lost without a word.
+        for reply in (((OUTLINE, raw_plan()),), ((FILL, {"items": [{"id": "1", "gist": "合成改动"}]}), (SUBMIT, {})),
+                      ((SUBMIT, {}),)):
+            drafting.begin_reply()
+            answers += [await drafting.handle(name, args, Given(), None) for name, args in reply]
+        return answers
+
+    _written, (changed, _), (_held, first), (_submitted, second) = asyncio.run(drafts())
+    assert "No problem found" not in changed and (first, second) == (False, True)
+
+
 def test_teaching_plan_drops_retired_fields():
     from tm.services.teaching_plan import read_plan
 

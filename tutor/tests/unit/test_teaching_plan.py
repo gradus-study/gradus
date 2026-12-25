@@ -48,7 +48,8 @@ def test_what_is_stored_keeps_the_contract_and_says_what_a_point_rests_on():
 def test_what_is_missing_or_unknown_costs_nothing():
     plan = read_plan({"points": [{"say": "one", "run": TRUE, "from": "s1, 4"}, "two"], "reading": "old", "shape": 3})
     assert [(p.id, p.say, p.run, p.rests_on) for p in plan.points] == [
-        ("1", "one", (TRUE,), ("s1", "4")), ("2", "two", (), ())]
+        ("1", "one", (TRUE,), ("s1", "4")), ("2", "", (), ())]
+    assert plan.points[1].gist == "two"
     assert (plan.shape, plan.point_closed, plan.handoff, plan.question) == (None, None, "none", None)
 
 
@@ -179,7 +180,7 @@ def test_an_edit_that_cannot_be_made_is_named_and_the_others_stand(edit, reason)
     assert [p.say for p in edited.plan.points] == ["one", "two", "THREE"]
 
 
-@pytest.mark.parametrize("raw", [{}, {"items": []}, [], {"items": "1"}])
+@pytest.mark.parametrize("raw", [{}, {"items": []}, [], {"items": {}}])
 def test_an_edit_of_nothing_says_so(raw):
     edited = fill_plan(three(), raw)
     assert edited.plan == three() and edited.refused == ("items: nothing to change was given",)
