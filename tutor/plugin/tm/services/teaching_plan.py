@@ -396,7 +396,7 @@ _QUOTATION = r"\"[^\"]+\"|“[^“”]+”|「[^「」]+」|『[^『』]+』|‘
 _QUOTED = re.compile(_QUOTATION)
 _QUOTED_OR_BRACKET = re.compile(_QUOTATION + r"|\[[^\[\]\n]*")
 _NUMBERED_SOURCE = re.compile(r"\bsources?(?=[\s:：#-]*\d)", re.I)
-_SOURCE_IN_NOTE = re.compile(r"\[(?:source|material)s?[\s:：#]*(\d[\d\s,，、–-]*)\]", re.I)
+_SOURCE_IN_NOTE = re.compile(_QUOTATION + r"|\[(?:source|material)s?[\s:：#]*(\d[\d\s,，、–-]*)\]", re.I)
 #: The other labels: what a line rests on that has no number, and the student's words.
 _OTHER_LABEL = re.compile(rf"\b(?:{MADE_UP}|{OWN_KNOWLEDGE})\b".replace(" ", r"[\s-]+")
                           + "|" + _QUOTATION, re.I)
@@ -525,7 +525,7 @@ def _basis(value: Any) -> str:
 
 def _note(value: Any) -> str:
     """The note, in which a source is cited by its number alone, as the writer knows it."""
-    return _SOURCE_IN_NOTE.sub(r"[\1]", _text(value))
+    return _SOURCE_IN_NOTE.sub(lambda match: f"[{match[1]}]" if match[1] else match[0], _text(value))
 
 
 def _item(raw: Any, default_id: str) -> PlanItem:

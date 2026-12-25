@@ -198,7 +198,8 @@ def test_a_source_that_is_not_there_is_missing_whatever_it_is_called():
 
 @pytest.mark.parametrize("written, stored", [
     ("low [source 9]", "low [9]"), ("low [source 6] [Sources 2, 5]", "low [6] [2, 5]"), ("low [material 9]", "low [9]"),
-    ("the [source term], a[3]", "the [source term], a[3]"), ("[point 1]", "[point 1]")])
+    ("the [source term], a[3]", "the [source term], a[3]"), ("[point 1]", "[point 1]"),
+    ("they wrote “见 [source 9]” of it [source 2]", "they wrote “见 [source 9]” of it [2]")])
 def test_a_note_cites_a_source_by_its_number(written, stored):
     plan = read_plan(teaching_plan(points=[item("1", written, run=[TRUE])]))
     assert plan.points[0].notes[0].note == stored
