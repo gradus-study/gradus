@@ -1494,3 +1494,48 @@ for (const does of ["rewords it", "tries it again", "asks something else"]) {
     at.stop();
   });
 }
+
+for (const [does, ms] of [["is asked about", 210_000], ["had a message withdrawn", 15_000]] as const) {
+  test(`finishes an answer that ${does} while the network was away`, async () => {
+    const at = await page([]);
+    await at.ask("Why?");
+    const socket = last();
+    socket.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+    socket.receive(2, "content", {}, "Because ");
+    if (ms < 100_000) {
+      at.flow.add({ content: "Next", send: ["Next"], steerable: true });
+      await pass(100);
+    }
+    Socket.reachable = false;
+    socket.drop();
+    if (ms < 100_000) at.flow.withdraw(at.open.queuedMessages![0].id);
+    await pass(ms);
+    Socket.reachable = true;
+    await pass(10_000);
+
+    const again = last();
+    const resumed = again.commands.find(({ type }) => type === "resume_from");
+    assert.deepEqual([resumed?.turn_id, resumed?.seq], ["t1", 2]);
+    again.receive(3, "content", {}, "it is.");
+    again.receive(4, "done", {
+      status: "completed", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+    });
+    await pass(0);
+    assert.deepEqual([at.open.messages.at(-1)!.content, at.open.status, at.open.isStreaming],
+      ["Because it is.", "completed", false]);
+    at.stop();
+  });
+}
+
+test("does not send a message that was stopped before it left with the next one", async () => {
+  const at = await page([]);
+  Socket.reachable = false;
+  await at.ask("First");
+  await pass(300);
+  Socket.reachable = true;
+  void at.flow.stop();
+  void at.flow.send("Second");
+  await pass(3_000);
+  assert.deepEqual(asked(), ["Second"]);
+  at.stop();
+});

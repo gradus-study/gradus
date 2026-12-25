@@ -122,8 +122,9 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
     hasPendingAskUserInMessages(messages, activeTurnId);
   const failed = (key: string, problem: ConnectionProblem, submissionFailed = false) => {
     // What is sent next begins anew: this one has used up its attempts, and would first send
-    // what it still holds.
-    close(key);
+    // what it still holds. That of a turn the server has named goes on trying, and shows the rest
+    // of the answer once it is back.
+    if (!sessionOf(key)?.activeTurnId) close(key);
     conversations.dispatch({ type: "STREAM_END", key, status: "failed", problem, submissionFailed });
     onProblem(
       problem === "unreachable" ? { code: problem, turnEnded: true } : { code: problem },
@@ -231,6 +232,8 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
     return new Promise((resolve) => {
       later(() => {
         awaited.delete(client);
+        // The student has stopped it, and may have sent something else already.
+        if (connections.get(key)?.client !== client) return resolve(false);
         resolve(send(key, command, sendOptions, attempt + 1));
       }, SUBMIT_CONNECT_RETRY_INTERVAL_MS);
     });
