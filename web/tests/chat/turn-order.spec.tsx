@@ -912,3 +912,35 @@ it.each([false, true])(
     if (waiting) expect(lastStarted().command).toMatchObject({ parent_message_id: 3 });
   },
 );
+
+it("does not answer a turn of another page again when it appears while the server is asked", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => void chat.cancelStreamingTurn());
+  await confirmStop(first);
+  let answer = () => {};
+  server.read = new Promise((resolve) => void (answer = resolve));
+  await step(() => void chat.regenerateLastMessage());
+  server.read = Promise.resolve();
+  server.session = {
+    id: "s1", session_id: "s1", status: "completed", preferences: {},
+    messages: [
+      {
+        ...saved(1, "user", "One", null),
+        metadata: { client_submission_id: lastStarted().command.client_submission_id },
+      },
+      saved(2, "assistant", "Answer one", 1),
+      saved(3, "user", "Elsewhere", 2), saved(4, "assistant", "Answer elsewhere", 3),
+    ],
+  };
+  await step(() => chat.loadSession("s1", { revalidate: true }));
+  await step(() => answer());
+  await pass(1_000);
+
+  expect(retries()).toEqual([]);
+  expect(chat.state.isStreaming).toBe(false);
+  expect(chat.state.messages.map(({ content }) => content)).toEqual([
+    "One", "Answer one", "Elsewhere", "Answer elsewhere",
+  ]);
+});
