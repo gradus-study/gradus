@@ -94,7 +94,7 @@ def test_a_wrong_claim_is_named_and_correcting_it_runs_that_claim_alone(model):
 
 def test_changing_the_words_of_a_point_runs_no_claim():
     engine = Engine()
-    result, _ = loop([reply((OUTLINE, plan(item("1", "one", run=[RIGHT])))), reply(set_("1", say="ONE"), (SUBMIT, {}))],
+    result, _ = loop([reply((OUTLINE, plan(item("1", "one", run=[RIGHT])))), reply(set_("1", notes="ONE"), (SUBMIT, {}))],
                      engine=engine)
     assert result.plan.said() == "ONE" and len(engine.seen) == 1
 
@@ -107,8 +107,8 @@ def test_a_plan_may_be_submitted_in_a_later_reply():
 
 def test_the_full_text_comes_back_once_for_each_change():
     result, gateway = loop([reply((OUTLINE, plan())),
-                            reply(set_("1", say="CHANGED WORDS")), reply((SUBMIT, {}))])
-    assert result.completed_after == "" and "".join(told(gateway)).count("say: CHANGED WORDS") == 1
+                            reply(set_("1", notes="CHANGED WORDS")), reply((SUBMIT, {}))])
+    assert result.completed_after == "" and "".join(told(gateway)).count("notes: CHANGED WORDS") == 1
 
 
 def test_a_citation_of_a_source_that_was_not_given_is_refused_until_it_is_right():
@@ -146,7 +146,7 @@ def test_a_page_that_was_opened_may_be_cited():
 
 def test_deleting_a_point_names_the_one_that_still_cites_it():
     result, gateway = loop([reply((OUTLINE, plan())), reply((FILL, {"items": [{"action": "delete", "id": "1"}]}),
-                                                          (SUBMIT, {})), reply(set_("2", **{"from": []}, say="TWO"), (SUBMIT, {}))])
+                                                          (SUBMIT, {})), reply(set_("2", **{"from": []}, notes="TWO"), (SUBMIT, {}))])
     assert "Cannot be submitted yet: 2." in told(gateway)[1] and "from: 1 is not in this plan" in told(gateway)[1]
     assert [p.id for p in result.plan.points] == ["2"] and result.completed_after == ""
 
@@ -162,14 +162,14 @@ def test_what_cannot_be_decided_never_refuses_a_plan():
 
 
 def test_a_change_that_was_not_made_is_not_submitted():
-    result, gateway = loop([reply((OUTLINE, plan())), reply(set_("7", say="x"), (SUBMIT, {})), reply((SUBMIT, {}))])
+    result, gateway = loop([reply((OUTLINE, plan())), reply(set_("7", notes="x"), (SUBMIT, {})), reply((SUBMIT, {}))])
     edited, submitted = told(gateway)[1:3]
     assert "Not done, entry 1: no item has the id 7;" in edited and submitted.startswith("Not submitted: a change")
     assert result.completed_after == ""
 
 
 @pytest.mark.parametrize("calls, answer", [
-    ([(SUBMIT, {})], "there is no plan yet"), ([set_("1", say="x")], "no plan to fill"),
+    ([(SUBMIT, {})], "there is no plan yet"), ([set_("1", notes="x")], "no plan to fill"),
     ([(OUTLINE, "{broken")], "Expecting property name enclosed in double quotes"), ([(OUTLINE, {"points": "x"})], "points: must be a list")])
 def test_a_call_that_makes_no_plan_says_why_and_the_next_can(calls, answer):
     result, gateway = loop([reply(*calls), reply((OUTLINE, plan()), (SUBMIT, {}))])
@@ -212,51 +212,51 @@ def test_what_is_not_filled_is_named_and_holds_the_plan_back():
 
 def test_an_outline_can_change_while_it_is_filled():
     fill = {"items": [{"action": "delete", "id": "2"}, {"id": "3", "from": ["1"], "gist": "now third"},
-                      {"action": "add", "id": "5", "gist": "new", "from": ["4"], "say": "five"},
+                      {"action": "add", "id": "5", "gist": "new", "from": ["4"], "notes": "five"},
                       *[row for row in filling(CHAIN)["items"] if row["id"] != "2"]]}
     result, _ = loop([reply(OUTLINED), reply((FILL, fill), (SUBMIT, {}))])
     assert result.completed_after == "" and [p.id for p in result.plan.points] == ["1", "3", "4", "5"]
 
 
 def test_a_submission_that_could_not_know_what_rests_on_a_changed_gist_is_held_back_once():
-    change = set_("1", gist="other", say="ONE")
+    change = set_("1", gist="other", notes="ONE")
     result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(change, (SUBMIT, {})), reply((SUBMIT, {}))])
     changed, held = told(gateway)[2:4]
     assert "The gist of 1 changed. Already filled and resting on it: 2, 3 (through 2), q1 (through 3)." in changed
     assert held.startswith("Not submitted yet.") and "rest on: 2, 3, q1." in held
     # Told of it, the planner may leave them as they are.
-    assert result.completed_after == "" and result.plan.points[1].say == "two"
+    assert result.completed_after == "" and result.plan.points[1].notes == "two"
     assert [row["outcome"] for row in result.revisions[-2:]] == ["held", "submitted"]
     assert result.revisions[-2]["dependents"] == 3
 
 
 def test_a_change_holds_the_plan_back_once_and_the_next_change_once_more():
-    again = OUTLINED, FILLED, set_("3", gist="other", say="NEW")
+    again = OUTLINED, FILLED, set_("3", gist="other", notes="NEW")
     # Told, the planner fills what rests on it; then the gist changes again.
-    result, gateway = loop([reply(again[0]), reply(again[1]), reply(again[2], (SUBMIT, {})), reply(set_("q1", say="WHY")),
-                            reply(set_("3", gist="another", say="NEWER"), (SUBMIT, {})), reply((SUBMIT, {}))])
+    result, gateway = loop([reply(again[0]), reply(again[1]), reply(again[2], (SUBMIT, {})), reply(set_("q1", notes="WHY")),
+                            reply(set_("3", gist="another", notes="NEWER"), (SUBMIT, {})), reply((SUBMIT, {}))])
     assert [row["outcome"] for row in result.revisions if row["action"] == "submit"] == ["held", "held", "submitted"]
     # A reminder that was read before the submission counts as given, and so does one of a change before that.
     result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(set_("3", gist="other")),
-                            reply(set_("4", say="new"), (SUBMIT, {}))])
+                            reply(set_("4", notes="new"), (SUBMIT, {}))])
     assert result.completed_after == "" and len(gateway.calls) == 4
 
 
 def test_a_point_whose_own_gist_changed_does_not_go_out_with_its_old_words_unseen():
     result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(set_("4", gist="the opposite"), (SUBMIT, {})),
-                            reply(set_("4", say="FOUR"), (SUBMIT, {}))])
+                            reply(set_("4", notes="FOUR"), (SUBMIT, {}))])
     changed, held = told(gateway)[2:4]
-    assert "No problem found" not in changed and "The gist or from of 4 changed and the say did not." in changed
+    assert "No problem found" not in changed and "The gist or from of 4 changed and the notes did not." in changed
     assert held.startswith("Not submitted yet.") and "rest on: 4." in held
-    assert result.completed_after == "" and result.plan.points[3].say == "FOUR"
+    assert result.completed_after == "" and result.plan.points[3].notes == "FOUR"
     # Seen and submitted as it is, it is what the planner wants.
     result, _ = loop([reply(OUTLINED), reply(FILLED), reply(set_("4", gist="the same"), (SUBMIT, {})), reply((SUBMIT, {}))])
-    assert result.completed_after == "" and result.plan.points[3].say == "four"
+    assert result.completed_after == "" and result.plan.points[3].notes == "four"
 
 
 @pytest.mark.parametrize("items", [
     [{"id": "3", "from": ["4"]}],
-    [{"action": "delete", "id": "2"}, {"action": "add", "id": "5", "gist": "instead", "say": "five", "from": ["1"]},
+    [{"action": "delete", "id": "2"}, {"action": "add", "id": "5", "gist": "instead", "notes": "five", "from": ["1"]},
      {"id": "3", "from": ["5"]}]])
 def test_a_filled_point_that_now_follows_from_something_else_is_named(items):
     result, gateway = loop([reply(OUTLINED), reply(FILLED), reply((FILL, {"items": items}), (SUBMIT, {})),
@@ -285,10 +285,10 @@ def test_filling_point_by_point_is_not_cut_short():
 
 def test_calls_that_leave_as_much_to_fill_are_still_counted():
     # Changing what is filled, or adding as much as is filled, could go on for ever.
-    same = [reply(set_("1", say=f"version {n}")) for n in range(9)]
+    same = [reply(set_("1", notes=f"version {n}")) for n in range(9)]
     result, gateway = loop([reply(OUTLINED), *same])
     assert result.completed_after == "revision_limit" and len(gateway.calls) == pd.MAX_REVISIONS + 1
-    grows = [reply((FILL, {"items": [{"id": str(n), "say": "x"}, {"action": "add", "id": str(n + 1), "gist": "more"}]}))
+    grows = [reply((FILL, {"items": [{"id": str(n), "notes": "x"}, {"action": "add", "id": str(n + 1), "gist": "more"}]}))
              for n in range(1, 12)]
     result, gateway = loop([reply((OUTLINE, outline(plan(item("1", "one"))))), *grows])
     assert result.completed_after == "revision_limit" and len(gateway.calls) == pd.MAX_REVISIONS
@@ -312,16 +312,16 @@ def test_filling_without_an_outline_uses_up_the_idle_replies():
 
 def test_a_point_written_as_one_sentence_is_outlined_and_not_filled():
     result, gateway = loop([reply((OUTLINE, {"points": ["first", "second"], "question": "whether"}), (SUBMIT, {})),
-                            reply((FILL, {"items": [{"id": i, "say": f"say {i}"} for i in ("1", "2", "q1")]}), (SUBMIT, {}))])
+                            reply((FILL, {"items": [{"id": i, "notes": f"say {i}"} for i in ("1", "2", "q1")]}), (SUBMIT, {}))])
     assert told(gateway)[0].startswith("Outline. To fill: 1, 2, q1.\n") and "1. first\n2. second" in told(gateway)[0]
     assert result.completed_after == "" and result.plan.said() == "say 1\nsay 2\nsay q1"
 
 
 @pytest.mark.parametrize("calls", [
-    [(FILL, {"items": [{"id": "3", "gist": "other", "say": "THREE"}, {"id": "q1", "say": "WHY"}]})],
-    [set_("3", gist="other", say="THREE"), set_("q1", say="WHY")],
-    [set_("4", gist="other", say="FOUR")],
-    [(FILL, {"items": [{"id": "3", "gist": "other", "say": "THREE"}, {"action": "delete", "id": "q1"}]})],
+    [(FILL, {"items": [{"id": "3", "gist": "other", "notes": "THREE"}, {"id": "q1", "notes": "WHY"}]})],
+    [set_("3", gist="other", notes="THREE"), set_("q1", notes="WHY")],
+    [set_("4", gist="other", notes="FOUR")],
+    [(FILL, {"items": [{"id": "3", "gist": "other", "notes": "THREE"}, {"action": "delete", "id": "q1"}]})],
 ])
 def test_a_changed_gist_holds_nothing_back_when_all_that_rests_on_it_was_filled_again(calls):
     result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(*calls, (SUBMIT, {}))])
@@ -406,7 +406,7 @@ def test_an_outline_and_its_filling_written_out_as_text_are_a_plan():
 
 @pytest.mark.parametrize("fill", [
     filling(CHAIN)["items"], {"items": filling(CHAIN)["items"]},
-    {row["id"]: {"say": row["say"]} for row in filling(CHAIN)["items"]},
+    {row["id"]: {"notes": row["notes"]} for row in filling(CHAIN)["items"]},
     {"items": {row["id"]: row for row in filling(CHAIN)["items"]}},
     {"points": filling(CHAIN)["items"][:4], "question": filling(CHAIN)["items"][4]},
 ], ids=["list", "items", "by id", "items by id", "as the outline"])
@@ -416,7 +416,7 @@ def test_a_filling_is_read_in_any_shape_that_is_clear(fill):
 
 
 def test_one_entry_alone_is_a_filling():
-    whole = {"outline": {"points": ["first"]}, "fill": {"id": "1", "say": "one"}}
+    whole = {"outline": {"points": ["first"]}, "fill": {"id": "1", "notes": "one"}}
     result, _ = loop([as_json(whole)], model="json-resp")
     assert result.completed_after == "" and result.plan.said() == "one"
 
@@ -425,7 +425,7 @@ def last_words(gateway):
     return gateway.calls[-1][1][3][-1]["content"]
 
 
-@pytest.mark.parametrize("fill", ["say one", {"1": "one", "2": "two"}, {"say": "one"}, {"1": {"id": "2", "say": "x"}}])
+@pytest.mark.parametrize("fill", ["say one", {"1": "one", "2": "two"}, {"notes": "one"}, {"1": {"id": "2", "notes": "x"}}])
 def test_a_filling_that_is_not_clear_is_answered_with_its_form(fill):
     bare = {"outline": outline(CHAIN)}
     result, gateway = loop([as_json({**bare, "fill": fill}), as_json({**bare, "fill": filling(CHAIN)})], model="json-resp")
@@ -437,7 +437,7 @@ def test_what_stands_beside_the_outline_belongs_to_it():
     beside = {"question": whole.pop("question"), "shape": "a table", "point_closed": "I see", "handoff_request": None}
     result, _ = loop([as_json({"outline": {**whole, "shape": None, "point_closed": None}, **beside,
                                "fill": filling(CHAIN)})], model="json-resp")
-    assert result.completed_after == "" and result.plan.question.say == "why?"
+    assert result.completed_after == "" and result.plan.question.notes == "why?"
     assert (result.plan.shape, result.plan.point_closed) == ("a table", "I see")
     handed = {"outline": {"student": [], "points": []}, "handoff": "academic_affairs", "handoff_request": "看看进度"}
     result, _ = loop([as_json(handed)], model="json-resp")
@@ -489,14 +489,14 @@ def test_without_submit_the_filled_plan_is_only_shown(value):
 
 
 @pytest.mark.parametrize("cells, answer", [
-    ({"say": "x", "run": [WRONG]}, "Not submitted: 1, as shown with the draft."),
-    ({"say": "x", "basis": "[material 9]"}, "Not submitted: 1, as shown with the draft."),
-    ({"say": ""}, "Not submitted. Not filled: 1. Fill them now with fill_plan"),
+    ({"notes": "x", "run": [WRONG]}, "Not submitted: 1, as shown with the draft."),
+    ({"notes": "x", "basis": "[material 9]"}, "Not submitted: 1, as shown with the draft."),
+    ({"notes": ""}, "Not submitted. Not filled: 1. Fill them now with fill_plan"),
     ({"gist": "the opposite"}, "Not submitted yet. Filled before a change this reply made"),
 ])
 def test_filled_and_submitted_with_a_problem_it_comes_back_as_from_a_submission(cells, answer):
     draft = plan(item("1", "one", gist="first"))
-    ends = [reply(handing_in(set_("1", say="right", run=[], basis="")))]
+    ends = [reply(handing_in(set_("1", notes="right", run=[], basis="")))]
     together, gateway = loop([reply((OUTLINE, draft)), reply(handing_in(set_("1", **cells))), *ends])
     apart, other = loop([reply((OUTLINE, draft)), reply(set_("1", **cells), (SUBMIT, {})), *ends])
     said = told(gateway)[1]
@@ -525,30 +525,30 @@ def test_submit_alone_hands_in_the_draft_that_is_there():
 
 
 def test_a_change_not_made_whole_is_not_submitted_with_it():
-    half = FILL, {"items": [{"id": "1", "say": "new"}, {"id": "9", "say": "x"}]}
+    half = FILL, {"items": [{"id": "1", "notes": "new"}, {"id": "9", "notes": "x"}]}
     result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(handing_in(half)), reply((SUBMIT, {}))])
     assert "Not done, entry 2" in told(gateway)[-1] and "Not submitted: a change before it" in told(gateway)[-1]
-    assert result.completed_after == "" and result.plan.points[0].say == "new"
+    assert result.completed_after == "" and result.plan.points[0].notes == "new"
 
 
-@pytest.mark.parametrize("failed", [(FILL, '{"items": [{"id": "2", "say": "a "new" one"}]}'), set_("9", say="NEW")])
+@pytest.mark.parametrize("failed", [(FILL, '{"items": [{"id": "2", "notes": "a "new" one"}]}'), set_("9", notes="NEW")])
 @pytest.mark.parametrize("together", [True, False])
 def test_a_later_change_does_not_hide_one_that_failed_in_the_same_reply(failed, together):
-    later = set_("3", say="THREE")
+    later = set_("3", notes="THREE")
     calls = [handing_in(later)] if together else [later, (SUBMIT, {})]
     result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(failed, *calls),
-                            reply(handing_in(set_("2", say="TWO")))])
+                            reply(handing_in(set_("2", notes="TWO")))])
     assert "Not submitted: a change before it in this reply was not made" in "\n".join(told(gateway))
-    assert result.completed_after == "" and [p.say for p in result.plan.points] == ["one", "TWO", "THREE", "four"]
+    assert result.completed_after == "" and [p.notes for p in result.plan.points] == ["one", "TWO", "THREE", "four"]
     # Nor is the draft in between one to fall back on.
     result, _ = loop([reply(OUTLINED), reply(FILLED), reply(failed, *calls), ({}, "content_filtered")])
-    assert result.completed_after and result.plan.points[2].say == "three"
+    assert result.completed_after and result.plan.points[2].notes == "three"
 
 
 def test_what_failed_is_made_good_by_the_same_item_or_a_new_outline():
     result, gateway = loop([reply(OUTLINED), reply(FILLED),
-                            reply((FILL, {"items": [{"id": "2", "action": "swap"}]}), handing_in(set_("2", say="TWO")))])
-    assert result.completed_after == "" and len(gateway.calls) == 3 and result.plan.points[1].say == "TWO"
+                            reply((FILL, {"items": [{"id": "2", "action": "swap"}]}), handing_in(set_("2", notes="TWO")))])
+    assert result.completed_after == "" and len(gateway.calls) == 3 and result.plan.points[1].notes == "TWO"
     result, gateway = loop([reply(OUTLINED), reply(FILLED), reply((FILL, "{broken"), OUTLINED, handing_in(FILLED))])
     assert result.completed_after == "" and len(gateway.calls) == 3
 
@@ -600,23 +600,23 @@ def test_calls_that_stay_unreadable_end_the_run():
     result, gateway = loop([reply(OUTLINED), *[reply((FILL, BROKEN))] * 9])
     assert result.completed_after == "unreadable" and len(gateway.calls) == 1 + dp.MAX_UNREAD_REPLIES
     # An entry that points to nothing changes nothing either.
-    result, gateway = loop([reply(OUTLINED), reply(FILLED), *[reply(set_("9", say="x"))] * 9])
+    result, gateway = loop([reply(OUTLINED), reply(FILLED), *[reply(set_("9", notes="x"))] * 9])
     assert result.completed_after == "unreadable" and len(gateway.calls) == 2 + dp.MAX_UNREAD_REPLIES
     result, gateway = loop([reply((OUTLINE, "{broken"))] * 9)
     assert result.detail == "unreadable" and len(gateway.calls) == dp.MAX_UNREAD_REPLIES
 
 
 def test_a_call_that_changed_something_is_counted_as_before():
-    half = FILL, {"items": [{"id": "1", "say": "new"}, {"id": "9", "say": "x"}]}
+    half = FILL, {"items": [{"id": "1", "notes": "new"}, {"id": "9", "notes": "x"}]}
     result, gateway = loop([reply(OUTLINED), reply(FILLED), *[reply(half)] * 9])
     assert result.completed_after == "revision_limit" and len(gateway.calls) == pd.MAX_REVISIONS + 1
 
 
 def test_without_tools_a_broken_plan_is_told_the_place():
     whole = {"outline": outline(CHAIN), "fill": filling(CHAIN)}
-    broken = json.dumps(whole).replace('"say": "one"', '"say": "the "one" here"'), None
+    broken = json.dumps(whole).replace('"notes": "one"', '"notes": "the "one" here"'), None
     result, gateway = loop([broken] * 3 + [as_json(whole)], model="json-resp")
-    assert '"say": "the ">>>one" here"' in last_words(gateway) and '{"outline": {"student"' in last_words(gateway)
+    assert '"notes": "the ">>>one" here"' in last_words(gateway) and '{"outline": {"student"' in last_words(gateway)
     assert result.completed_after == ""
 
 
@@ -640,14 +640,14 @@ def test_a_plan_written_out_as_text_is_still_a_plan():
 
 
 def test_a_planner_that_keeps_editing_is_stopped_at_the_limit_with_its_last_draft():
-    edits = [reply(set_("1", say=f"version {n}")) for n in range(2, pd.MAX_REVISIONS + 1)]
+    edits = [reply(set_("1", notes=f"version {n}")) for n in range(2, pd.MAX_REVISIONS + 1)]
     result, gateway = loop([reply((OUTLINE, plan())), *edits])
     assert result.completed_after == "revision_limit" and len(gateway.calls) == pd.MAX_REVISIONS
-    assert result.plan.points[0].say == f"version {pd.MAX_REVISIONS}"
+    assert result.plan.points[0].notes == f"version {pd.MAX_REVISIONS}"
 
 
 def test_at_the_limit_a_draft_of_unusable_form_gives_way_to_the_last_usable_one():
-    edits = [reply(set_("1", say="")) for _ in range(pd.MAX_REVISIONS - 1)]
+    edits = [reply(set_("1", notes="")) for _ in range(pd.MAX_REVISIONS - 1)]
     result, _ = loop([reply((OUTLINE, plan(item("1", "one", "[material 9]")))), *edits])
     assert result.completed_after == "revision_limit" and result.plan.said() == "one"
 
@@ -674,12 +674,12 @@ def test_submitting_without_a_plan_uses_up_the_idle_replies():
 
 def test_at_the_limit_a_draft_without_problems_is_taken_before_a_later_one_with_some():
     result, _ = loop([reply((OUTLINE, plan(item("1", "right", run=[RIGHT])))),
-                      reply(set_("1", say="wrong", run=[WRONG]), (SUBMIT, {})), reply((SUBMIT, {}))])
+                      reply(set_("1", notes="wrong", run=[WRONG]), (SUBMIT, {})), reply((SUBMIT, {}))])
     assert result.completed_after == "same_draft" and result.plan.said() == "right"
 
 
 def test_an_edit_made_in_part_is_not_the_plan_that_is_taken():
-    half = FILL, {"items": [{"action": "delete", "id": "1"}, {"action": "add", "id": "3", "say": "new", "after": "9"}]}
+    half = FILL, {"items": [{"action": "delete", "id": "1"}, {"action": "add", "id": "3", "notes": "new", "after": "9"}]}
     draft = plan(item("1", "one"), item("2", "two"))
     result, _ = loop([reply((OUTLINE, draft)), reply(half), ({}, "content_filtered")])
     assert result.completed_after and result.plan.said() == "one\ntwo"
@@ -752,7 +752,7 @@ def test_the_record_says_what_happened_and_nothing_that_was_said(caplog):
     secret = claim("SECRET_X", "SECRET_X+1", SECRET_X="real")
     draft = plan(item("1", "SECRET words", "SECRET basis [material 9]", [secret]), item("SECRET id", "SECRET too"))
     result, _ = loop([reply((OUTLINE, draft), (SUBMIT, {})),
-                      reply((FILL, {"items": [{"action": "set", "id": "SECRET id", "say": "SECRET"},
+                      reply((FILL, {"items": [{"action": "set", "id": "SECRET id", "notes": "SECRET"},
                                               {"action": "delete", "id": "1"}]}), (SUBMIT, {}))])
     first = result.revisions[0]
     assert first["items"] == ["1", "(other)"] and first["problems"] == {"missing_citation": 1}

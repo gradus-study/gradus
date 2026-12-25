@@ -166,7 +166,7 @@ def test_a_filtered_plan_is_not_asked_for_again_a_cut_off_one_is(protocol, reaso
     upstream = Upstream(first, planned(PLAN, protocol))
     result = run_planner(upstream, protocol)
     assert len(upstream.bodies) == calls
-    assert (result.detail if error else result.plan.said()) == (error or PLAN["points"][0]["say"])
+    assert (result.detail if error else result.plan.said()) == (error or PLAN["points"][0]["notes"])
 
 
 def test_one_silent_call_leaves_time_to_ask_again(monkeypatch):
@@ -332,7 +332,7 @@ def test_whatever_fails_after_a_usable_draft_the_draft_is_used(failure):
     draft = tool("write_outline", PLAN, "responses")
     result, seconds = planner_seconds(Upstream(draft, *[failure() for _ in range(5)]), budget_seconds=120)
     assert isinstance(result, dp.PlannerResult) and result.completed_after
-    assert result.plan.said() == PLAN["points"][0]["say"]
+    assert result.plan.said() == PLAN["points"][0]["notes"]
     assert seconds < 120 + dp.PLAN_GRACE_SECONDS
 
 
@@ -420,7 +420,7 @@ def test_a_call_after_one_that_did_not_arrive_is_not_carried_out():
     for rows in ([*lost, *finished_call(2, "submit_plan", {})], finished_call(2, "submit_plan", {})):
         upstream = Upstream(tool("write_outline", older, "responses", 9), cut(*thinking(), *rows), planned(number=2))
         result = run_planner(upstream)
-        assert isinstance(result, dp.PlannerResult) and result.plan.said() == PLAN["points"][0]["say"]
+        assert isinstance(result, dp.PlannerResult) and result.plan.said() == PLAN["points"][0]["notes"]
         assert upstream.bodies[1] == upstream.bodies[2]
 
 
@@ -485,7 +485,7 @@ def test_a_stream_that_fell_silent_leaves_the_calls_that_arrived():
     rows = [*thinking(), *finished_call(1, "write_outline", PLAN), *finished_call(2, "submit_plan", {})]
     upstream = Upstream(timed(*[(0, row) for row in rows], 300))
     result, seconds = planner_seconds(upstream, budget_seconds=120)
-    assert isinstance(result, dp.PlannerResult) and result.completed_after == "" and result.plan.said() == PLAN["points"][0]["say"]
+    assert isinstance(result, dp.PlannerResult) and result.completed_after == "" and result.plan.said() == PLAN["points"][0]["notes"]
     assert len(upstream.bodies) == 1 and seconds == pytest.approx(dp.STALL_SECONDS)
     # The same when the connection finds it out, and for a page, which is opened and answered.
     assert run_planner(Upstream(cut(*rows, end=httpx2.ReadTimeout("silent")))).attempts == 1

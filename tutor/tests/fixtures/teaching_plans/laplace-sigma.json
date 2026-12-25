@@ -23,7 +23,7 @@
    "from": [
     "s1"
    ],
-   "say": "take the Fourier transform as known and say so in the reply; $X(j\\omega)=\\int_{-\\infty}^{\\infty}x(t)e^{-j\\omega t}dt$",
+   "notes": "take the Fourier transform as known and say so in the reply; $X(j\\omega)=\\int_{-\\infty}^{\\infty}x(t)e^{-j\\omega t}dt$",
    "basis": "",
    "run": []
   },
@@ -33,7 +33,7 @@
    "from": [
     "1"
    ],
-   "say": "the two-sided Laplace transform $X(s)=\\int_{-\\infty}^{\\infty}x(t)e^{-st}dt$, $s=\\sigma+j\\omega$, with σ and ω real",
+   "notes": "the two-sided Laplace transform $X(s)=\\int_{-\\infty}^{\\infty}x(t)e^{-st}dt$, $s=\\sigma+j\\omega$, with σ and ω real",
    "basis": "",
    "run": []
   },
@@ -44,7 +44,7 @@
     "1",
     "2"
    ],
-   "say": "$e^{-st}=e^{-\\sigma t}e^{-j\\omega t}$, so $X(\\sigma+j\\omega)$ is the Fourier transform of $x(t)e^{-\\sigma t}$",
+   "notes": "$e^{-st}=e^{-\\sigma t}e^{-j\\omega t}$, so $X(\\sigma+j\\omega)$ is the Fourier transform of $x(t)e^{-\\sigma t}$",
    "basis": "",
    "run": [
     {
@@ -65,7 +65,7 @@
    "from": [
     "3"
    ],
-   "say": "what σ does: the signal is first multiplied by $e^{-\\sigma t}$, then Fourier transformed; for $\\sigma>0$ the factor gets smaller as t grows",
+   "notes": "what σ does: the signal is first multiplied by $e^{-\\sigma t}$, then Fourier transformed; for $\\sigma>0$ the factor gets smaller as t grows",
    "basis": "",
    "run": [
     {
@@ -86,7 +86,7 @@
     "s2",
     "s3"
    ],
-   "say": "example: $x(t)=e^{2t}u(t)$. Fourier transformed directly, the integrand has modulus $e^{2t}$ for $t\\ge0$, and $\\int_0^\\infty e^{2t}dt$ diverges: there is no Fourier transform",
+   "notes": "example: $x(t)=e^{2t}u(t)$. Fourier transformed directly, the integrand has modulus $e^{2t}$ for $t\\ge0$, and $\\int_0^\\infty e^{2t}dt$ diverges: there is no Fourier transform",
    "basis": "made up",
    "run": [
     {
@@ -113,7 +113,7 @@
     "4",
     "5"
    ],
-   "say": "multiplied by $e^{-\\sigma t}$ the modulus is $e^{(2-\\sigma)t}$: for $\\sigma>2$ it converges, $X(s)=1/(s-2)$; for $\\sigma\\le2$ it does not",
+   "notes": "multiplied by $e^{-\\sigma t}$ the modulus is $e^{(2-\\sigma)t}$: for $\\sigma>2$ it converges, $X(s)=1/(s-2)$; for $\\sigma\\le2$ it does not",
    "basis": "",
    "run": [
     {
@@ -151,7 +151,7 @@
     "3",
     "s2"
    ],
-   "say": "convergence depends on σ alone, not on ω: $|x(t)e^{-st}|=|x(t)|e^{-\\sigma t}$",
+   "notes": "convergence depends on σ alone, not on ω: $|x(t)e^{-st}|=|x(t)|e^{-\\sigma t}$",
    "basis": "",
    "run": [
     {
@@ -174,7 +174,7 @@
     "6",
     "7"
    ],
-   "say": "region of convergence (ROC, new: the σ for which the integral converges); here $\\sigma>2$",
+   "notes": "region of convergence (ROC, new: the σ for which the integral converges); here $\\sigma>2$",
    "basis": "",
    "run": []
   },
@@ -186,7 +186,7 @@
     "5",
     "8"
    ],
-   "say": "at $\\sigma=0$ it is the Fourier transform; for a signal whose region contains 0, $s=j\\omega$ gives its Fourier transform. Here the region leaves 0 out, which is what 5 found",
+   "notes": "at $\\sigma=0$ it is the Fourier transform; for a signal whose region contains 0, $s=j\\omega$ gives its Fourier transform. Here the region leaves 0 out, which is what 5 found",
    "basis": "",
    "run": []
   }

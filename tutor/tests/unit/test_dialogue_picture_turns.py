@@ -119,7 +119,7 @@ def test_other_calls_in_the_turning_reply_keep_their_results(model):
 def test_a_plan_sent_together_with_a_turn_is_not_used():
     replies = [reply("resp", turn_call(), (OUTLINE, plan("misread")), (SUBMIT, {})), submit("resp")]
     result, gateway = plan_with(replies, loaded())
-    assert result.plan.said() == GOOD["points"][0]["say"] and len(gateway.calls) == 2
+    assert result.plan.said() == GOOD["points"][0]["notes"] and len(gateway.calls) == 2
 
 
 @pytest.mark.parametrize("arguments", ["{", "[]", {"picture": "picture 7", "top_is_at": "left"},
@@ -293,4 +293,4 @@ def test_a_plan_from_before_a_turn_is_the_last_resort():
     kept, _ = plan_with([reply("resp", (OUTLINE, early)), *failing], loaded())
     assert type(failed) is type(kept) is dp.PlannerResult and failed.plan.said() == "from the picture as it lay"
     result, _ = plan_with([*first, submit("resp")], loaded())
-    assert result.plan.said() == GOOD["points"][0]["say"]
+    assert result.plan.said() == GOOD["points"][0]["notes"]

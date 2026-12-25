@@ -2,7 +2,7 @@
 """The plan of one teaching turn: its outline, its points, what code checks in it, and how it is changed.
 
 A plan begins as an outline: for every point (要点) one sentence, the gist, and the items it follows from.
-Then each point is filled with what the writer is to say, what that rests on and the claims the program
+Then each point is filled with notes for the writer, what they rest on and the claims the program
 can run. Code checks only what it can know: the form, the claims, and whether a cited number exists. It
 reads no meaning from the words. How to teach is the planner's.
 """
@@ -59,12 +59,17 @@ def _outline_item(gist: str) -> Dict[str, Any]:
 
 #: The cells that fill an item of the outline.
 _FILLING: Dict[str, Any] = {
-    "say": _text_schema(
-        "This part of the reply's content in note form, with its layout where that is part of the teaching (a table "
-        "to compare); your checking and your notes to yourself do not belong in it. The writer reads nothing else of the point, not its gist "
-        "either. [N] where the student sees source N cited; (new: its meaning in a few words) after a term or "
-        "symbol new to the student; [fig-1] to show that figure from <figures>, with what to find in it. Of the "
-        "question: what it must find out, not its wording."),
+    "notes": _text_schema(
+        "Notes in English for the writer, another model that writes the reply from them; not sentences for the "
+        "student. Short phrases and arrows, with every step of a derivation, every formula, number and example in "
+        "full, because the writer works nothing out; the student's own words and terms stay in their language. "
+        "Leave out what another point's notes have already, your checking and your notes to yourself. For example: "
+        "\"why 1, 4, 9, 16 go up by 3, 5, 7: n×n square of tiles → (n+1)×(n+1): add n on the right, n on top, 1 in "
+        "the corner, so (n+1)² − n² = 2n + 1; n = 3: 9 + 7 = 16; the student's \"每次多加两块\" is true of the "
+        "step, not of the total\". A table only where setting things side by side is the teaching. [N] where the "
+        "student sees source N cited; (new: its meaning in a few words) after a term or symbol new to the student; "
+        "[fig-1] to show that figure from <figures>, with what to find in it. Of the question: what it must find "
+        "out, not its wording. Of a point the writer reads only the notes, not its gist."),
     "basis": _text_schema(
         "Only what can be looked up: [material 2] for source 2 of this turn; [wiki D1] for a page you opened or "
         "were given; \"made up\" for an example or numbers of your own; the student's own words, quoted. Else \"\"."),
@@ -87,18 +92,21 @@ OUTLINE_SCHEMA: Dict[str, Any] = {
         "student": {"type": "array", "items": {
             "type": "object", "additionalProperties": False, "required": ["id", "gist", "basis"],
             "properties": {"id": {"type": "string"},
-                           "gist": {**_text_schema("One short sentence: the fact or the guess, and what it decides."),
-                                    "minLength": 1},
-                           "basis": _text_schema("The student's own words, quoted, or \"guess\".")}},
+                           "gist": {**_text_schema(
+                               "One short sentence in English, which the writer reads too: what the student asks, "
+                               "where they are stuck, or what they know or are taken to know, and where the "
+                               "explanation starts because of it."), "minLength": 1},
+                           "basis": _text_schema("The student's own words, quoted, or \"guess\"; the writer does not read it.")}},
                     "description": (
-                        "What this plan rests on about the student, one item each: what they said or showed, and "
+                        "What this plan rests on about the student, one item each: what they ask, said or showed, and "
                         "what you take for granted but cannot see (that they have met a theorem, read a symbol as "
                         "their course does). Points that rest on one name it in from.")},
         "points": {"type": "array", "items": _outline_item(
-            "One sentence: what this point establishes or shows. No formula worked out, no calculation, no "
+            "One sentence in English: what this point establishes or shows. No formula worked out, no calculation, no "
             "citation; those come when it is filled."),
                    "description": "The reply's content in the order it is taught."},
-        "question": {"anyOf": [{"type": "null"}, _outline_item("One sentence: what the question must find out.")],
+        "question": {"anyOf": [{"type": "null"}, _outline_item(
+            "One sentence in English: what the question must find out.")],
                      "description": "The closing question, or null."},
         "shape": {**_TEXT_OR_NULL, "description": "What the student asked about the reply's length or format, "
                                                   "passed on to the writer; null when they asked nothing about it."},
@@ -120,7 +128,7 @@ _TEXT_FIELDS = ("shape", "point_closed", "handoff_request")
 _OUTSIDE_ITEMS = (*_TEXT_FIELDS, "handoff", "turn_focus", "items", SUBMIT_FIELD)
 #: Said of a filling that cannot be read.
 ENTRIES_FORM = ('items: must be a list with one object for each item to fill, '
-                '{"id": "1", "say": "...", "basis": "...", "run": []}')
+                '{"id": "1", "notes": "...", "basis": "...", "run": []}')
 
 FILL_SCHEMA: Dict[str, Any] = {
     "type": "object", "additionalProperties": False, "required": ["items"],
@@ -156,17 +164,17 @@ FILL_SCHEMA: Dict[str, Any] = {
 class PlanItem:
     """One point, one assumption about the student, or the closing question.
 
-    An assumption is whole with its gist; a point and the question also need their ``say``.
+    An assumption is whole with its gist; a point and the question also need their ``notes``.
 
     Attributes:
         run: the claims as the planner wrote them, readable or not.
         gist: the item's sentence in the outline.
         rests_on: ids of the items it follows from.
-        stand_in: ``say`` is only the gist, because time ran out before the item was filled.
+        stand_in: ``notes`` is only the gist, because time ran out before the item was filled.
     """
 
     id: str
-    say: str = ""
+    notes: str = ""
     basis: str = ""
     run: Tuple[Any, ...] = ()
     gist: str = ""
@@ -176,7 +184,7 @@ class PlanItem:
 
 @dataclasses.dataclass(frozen=True)
 class TurnPlan:
-    """What the planner hands in. The writer reads only :meth:`said`, ``shape`` and ``point_closed``.
+    """What the planner hands in. The writer reads only :meth:`reading`, :meth:`said`, ``shape`` and ``point_closed``.
 
     ``handoff_request`` is optional: a tutoring turn has none, and a handoff without one is still a handoff.
     """
@@ -200,8 +208,8 @@ class TurnPlan:
 
     @property
     def unfilled(self) -> Tuple[str, ...]:
-        """The ids of the points, and of the question, that have no ``say`` yet."""
-        return tuple(item.id for item in self.items[len(self.student):] if not item.say)
+        """The ids of the points, and of the question, that have no ``notes`` yet."""
+        return tuple(item.id for item in self.items[len(self.student):] if not item.notes)
 
     def resting_on(self, changed: str) -> Dict[str, str]:
         """The items that follow from the ``changed`` one, directly or through others.
@@ -217,9 +225,13 @@ class TurnPlan:
                     reached.append(item.id)
         return {item.id: found[item.id] for item in self.items if item.id in found and item.id != changed}
 
+    def reading(self) -> str:
+        """What the student asks, where they are and where to start, for the writer to go by, not to pass on."""
+        return "\n".join(item.gist for item in self.student)
+
     def said(self) -> str:
-        """What the student is to be told and asked, in order."""
-        return "\n".join(item.say for item in (*self.points, *((self.question,) if self.question else ())))
+        """The notes on what the student is to be told and asked, in order."""
+        return "\n".join(item.notes for item in (*self.points, *((self.question,) if self.question else ())))
 
     def stored_points(self) -> Dict[str, Any]:
         """``student``, ``points`` and ``question`` in the form of ``tm.turn_points.v1``.
@@ -236,7 +248,7 @@ class TurnPlan:
             basis += [STAND_IN_BASIS] if item.stand_in else []
             # Without claims that are unreadable, over the limit or not valid JSON.
             run = [dict(claim) for claim in item.run if _well_formed(claim) and _is_json(claim)]
-            return {"id": item.id, "say": item.say or item.gist, "basis": " ".join(basis),
+            return {"id": item.id, "say": item.notes or item.gist, "basis": " ".join(basis),
                     "check": {"run": run[:_MAX_STORED_CLAIMS], "judge": ""}}
 
         return {"student": [stored(item) for item in self.student],
@@ -246,7 +258,7 @@ class TurnPlan:
     def with_text(self, change: Callable[[str], str]) -> "TurnPlan":
         """The plan with ``change`` applied to its words; ids and claims stay as they are."""
         def item(old: PlanItem) -> PlanItem:
-            return dataclasses.replace(old, say=change(old.say),
+            return dataclasses.replace(old, notes=change(old.notes),
                                        basis=change(old.basis), gist=change(old.gist))
 
         return dataclasses.replace(
@@ -296,7 +308,7 @@ def format_problems(plan: TurnPlan) -> List[Problem]:
     for item in plan.student:
         if not item.gist:
             problems.append(Problem("empty", item.id, "gist is empty: write it, or delete the item"))
-    problems += [Problem("not_filled", id_, "it is not filled: give its say, or delete it") for id_ in plan.unfilled]
+    problems += [Problem("not_filled", id_, "it is not filled: give its notes, or delete it") for id_ in plan.unfilled]
     for item in plan.items:
         if item.id in seen:
             problems.append(Problem("repeated_id", item.id,
@@ -394,14 +406,14 @@ def _item(raw: Any, default_id: str) -> PlanItem:
         return PlanItem(default_id, gist=raw.strip())
     if not isinstance(raw, Mapping):
         return PlanItem(default_id, "")
-    return PlanItem(_id(raw.get("id")) or default_id, _text(raw.get("say")), _text(raw.get("basis")),
+    return PlanItem(_id(raw.get("id")) or default_id, _text(raw.get("notes")), _text(raw.get("basis")),
                     _claims(raw.get("run")), _text(raw.get("gist")), _ids(raw.get("from")))
 
 
 def _assumption(raw: Any, default_id: str) -> PlanItem:
     """An item about the student. Its sentence is the gist, wherever the model put it."""
     item = _item(raw, default_id)
-    return dataclasses.replace(item, gist=item.gist or item.say, say="", run=())
+    return dataclasses.replace(item, gist=item.gist or item.notes, notes="", run=())
 
 
 def _id(value: Any) -> str:
@@ -428,7 +440,7 @@ def handoff_named(value: Any) -> str:
 def salvage(plan: TurnPlan) -> Optional[TurnPlan]:
     """An unfinished or badly formed plan as one the writer can use, or ``None`` when it says nothing.
 
-    A point that was not filled says its gist, so that no step is missing from the middle of an argument; it
+    A point that was not filled has its gist for notes, so that no step is missing from the middle of an argument; it
     is marked, and its claims go, because nothing of it was worked out. Items without words go and a repeated
     id gets the next free number; nothing is made up.
     """
@@ -438,9 +450,9 @@ def salvage(plan: TurnPlan) -> Optional[TurnPlan]:
     def kept(items: Iterable[PlanItem], spoken: bool = True) -> Tuple[PlanItem, ...]:
         result = []
         for item in items:
-            if spoken and not item.say:
-                item = dataclasses.replace(item, say=item.gist, run=(), stand_in=True)
-            if not (item.say or item.gist):
+            if spoken and not item.notes:
+                item = dataclasses.replace(item, notes=item.gist, run=(), stand_in=True)
+            if not (item.notes or item.gist):
                 continue
             if item.id in used:
                 item = dataclasses.replace(item, id=_free_id(taken, ""))
@@ -470,7 +482,7 @@ class Filled:
 
     Attributes:
         changed: the ids and fields touched.
-        filled: the ids whose ``say`` was given.
+        filled: the ids whose ``notes`` were given.
         refused: for the model, each entry that was left out, and why.
         refused_ids: the ids and fields these were meant for, "" where that is not known.
     """
@@ -514,7 +526,7 @@ def fill_plan(plan: TurnPlan, raw: Any, *, may_be_empty: bool = False) -> Filled
             missed.append(_id(entry.get("id")) if isinstance(entry, Mapping) else "")
         else:
             changed.append(id_)
-            filled += [id_] if _text(entry.get("say")) else []
+            filled += [id_] if _text(entry.get("notes")) else []
     fields = {name: _text(args[name]) or None for name in _TEXT_FIELDS if name in args}
     if args.get("handoff") is not None:
         fields["handoff"] = handoff_named(args["handoff"]) or plan.handoff
@@ -588,16 +600,16 @@ def _apply(lists: Dict[str, List[PlanItem]], edit: Any) -> str:
 
 def _with_cells(item: PlanItem, edit: Mapping[str, Any], *, assumption: bool) -> PlanItem:
     # Some models fill every field with ``null``: that is a cell not given.
-    cells: Dict[str, Any] = {name: _text(edit[name]) for name in ("say", "basis", "gist") if edit.get(name) is not None}
+    cells: Dict[str, Any] = {name: _text(edit[name]) for name in ("notes", "basis", "gist") if edit.get(name) is not None}
     if edit.get("run") is not None:
         cells["run"] = _claims(edit["run"])
     if edit.get("from") is not None:
         cells["rests_on"] = _ids(edit["from"])
     if assumption:
         cells.pop("run", None)
-        said = cells.pop("say", "")
-        if said:
-            cells.setdefault("gist", said)
+        notes = cells.pop("notes", "")
+        if notes:
+            cells.setdefault("gist", notes)
     if not cells:
         raise _EntryRefused(f"{item.id} is given nothing to fill or change")
     return dataclasses.replace(item, **cells)
@@ -662,7 +674,7 @@ def plan_listing(plan: TurnPlan, results: Mapping[str, Sequence[str]], problems:
         for item in items:
             rests_on = f"  <- {', '.join(item.rests_on)}" if item.rests_on else ""
             lines.append(f"{item.id}. {item.gist}{rests_on}")
-            lines += [f"   {name}: {text}" for name, text in (("say", item.say), ("basis", item.basis)) if text]
+            lines += [f"   {name}: {text}" for name, text in (("notes", item.notes), ("basis", item.basis)) if text]
             outcomes = [*results.get(item.id, ()), *[""] * len(item.run)]
             lines += [f"   run {n}: {_claim_line(claim)} -> {outcome}" if outcome else
                       f"   run {n}: {_claim_line(claim)}"

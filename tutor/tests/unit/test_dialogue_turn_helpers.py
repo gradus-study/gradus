@@ -18,8 +18,8 @@ from tm.services.teaching_plan import read_plan
 from tm.services.turn_model import RequestCriteria, RetrievalRequest
 
 
-def _plan(say="笔记", basis="", **fields):
-    return read_plan(teaching_plan(points=[item("1", say, basis)], **{"shape": "short answer", **fields}))
+def _plan(notes="笔记", basis="", **fields):
+    return read_plan(teaching_plan(points=[item("1", notes, basis)], **{"shape": "short answer", **fields}))
 
 
 def test_post_write_never_calls_a_claim_checker():

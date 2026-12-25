@@ -141,7 +141,7 @@ def test_points_are_sent_between_sources_and_the_report(service_files) -> None: 
     turn, (_event,), _ = _run(service_files, None, script=Script([planned]))
     assert turn.types[-4:] == ["sources", "turn_points", "learning_event", "done"]
     (data,) = [e["data"] for e in turn.events if e["type"] == "turn_points"]
-    assert [p["say"] for p in data["points"]] == [p["say"] for p in planned["points"]] and "turn_focus" not in data
+    assert [p["say"] for p in data["points"]] == [p["notes"] for p in planned["points"]] and "turn_focus" not in data
 
 
 def test_a_reply_broken_off_in_the_middle_reports_nothing(service_files) -> None:  # noqa: F811

@@ -31,7 +31,7 @@ def test_a_worked_plan_outlined_and_then_filled_is_the_plan_written_whole():
     assert bare.unfilled == tuple(p["id"] for p in SAMPLE["points"])
     filled = fill_plan(bare, filling(SAMPLE))
     assert filled.plan == plan and filled.filled == bare.unfilled and filled.refused == ()
-    assert plan.said().split("\n") == [p["say"] for p in SAMPLE["points"]]
+    assert plan.said().split("\n") == [p["notes"] for p in SAMPLE["points"]]
 
 
 def test_what_is_stored_keeps_the_contract_and_says_what_a_point_rests_on():
@@ -46,8 +46,8 @@ def test_what_is_stored_keeps_the_contract_and_says_what_a_point_rests_on():
 
 
 def test_what_is_missing_or_unknown_costs_nothing():
-    plan = read_plan({"points": [{"say": "one", "run": TRUE, "from": "s1, 4"}, "two"], "reading": "old", "shape": 3})
-    assert [(p.id, p.say, p.run, p.rests_on) for p in plan.points] == [
+    plan = read_plan({"points": [{"notes": "one", "run": TRUE, "from": "s1, 4"}, "two"], "reading": "old", "shape": 3})
+    assert [(p.id, p.notes, p.run, p.rests_on) for p in plan.points] == [
         ("1", "one", (TRUE,), ("s1", "4")), ("2", "", (), ())]
     assert plan.points[1].gist == "two"
     assert (plan.shape, plan.point_closed, plan.handoff, plan.question) == (None, None, "none", None)
@@ -106,7 +106,7 @@ def test_what_a_point_follows_from_has_to_be_in_the_plan():
     (problem,) = citation_problems(plan, Given())
     assert (problem.code, problem.where) == ("missing_citation", "2") and "from: 7 is not in this plan" in problem.message
     # An item named before it comes is pointed out and refuses nothing.
-    assert "1. OUTLINED  <- 2, s1\n   say: a\n   note: from names 2, which does not come before it" in plan_listing(plan, {}, [])
+    assert "1. OUTLINED  <- 2, s1\n   notes: a\n   note: from names 2, which does not come before it" in plan_listing(plan, {}, [])
 
 
 # ── filling and changing ──
@@ -116,20 +116,20 @@ def test_one_cell_changes_and_the_rest_stays():
     before = read_plan(teaching_plan(points=[item("1", "a", "b", [TRUE], ["2"]), item("2", "d")]))
     edited = fill_plan(before, {"items": [{"id": "1", "gist": "new"}]})
     first = edited.plan.points[0]
-    assert (first.say, first.basis, first.run, first.gist, first.rests_on) == ("a", "b", (TRUE,), "new", ("2",))
+    assert (first.notes, first.basis, first.run, first.gist, first.rests_on) == ("a", "b", (TRUE,), "new", ("2",))
     assert edited.plan.points[1] is before.points[1] and (edited.changed, edited.filled, edited.refused) == (("1",), (), ())
 
 
 def test_several_places_change_in_one_call():
     edited = fill_plan(three(), {"shape": "a table", "items": [
-        {"action": "set", "id": "1", "say": "ONE"},
-        {"action": "add", "id": "", "say": "new", "after": "1"},
+        {"action": "set", "id": "1", "notes": "ONE"},
+        {"action": "add", "id": "", "notes": "new", "after": "1"},
         {"action": "move", "id": "3", "after": ""},
-        {"action": "add", "id": "q", "list": "question", "say": "why?"},
-        {"action": "add", "id": "", "list": "student", "say": "knows it"},
+        {"action": "add", "id": "q", "list": "question", "notes": "why?"},
+        {"action": "add", "id": "", "list": "student", "notes": "knows it"},
         {"action": "delete", "id": "2"}]})
     plan = edited.plan
-    assert [(p.id, p.say) for p in plan.points] == [("3", "three"), ("1", "ONE"), ("4", "new")]
+    assert [(p.id, p.notes) for p in plan.points] == [("3", "three"), ("1", "ONE"), ("4", "new")]
     assert plan.question.id == "q" and (plan.student[0].id, plan.student[0].gist) == ("s1", "knows it") and plan.shape == "a table"
     assert edited.changed == ("1", "4", "3", "q", "s1", "2", "shape") and edited.refused == ()
 
@@ -145,9 +145,9 @@ def test_null_in_an_edit_is_a_cell_that_was_not_given():
     before = read_plan(teaching_plan(points=[item("1", "a", "b", [TRUE], ["1"])]))
     nulls = {"action": "set", "id": "1", "basis": None, "run": None, "gist": None, "from": None,
              "list": None, "after": None}
-    edited = fill_plan(before, {"items": [{**nulls, "say": "ONE"}], "handoff": None})
+    edited = fill_plan(before, {"items": [{**nulls, "notes": "ONE"}], "handoff": None})
     [point] = edited.plan.points
-    assert (point.say, point.basis, point.run, point.rests_on) == ("ONE", "b", (TRUE,), ("1",))
+    assert (point.notes, point.basis, point.run, point.rests_on) == ("ONE", "b", (TRUE,), ("1",))
     assert (edited.changed, edited.refused, edited.plan.handoff) == (("1",), (), "none")
     assert "is given nothing to fill or change" in fill_plan(before, {"items": [nulls]}).refused[0]
     [point] = fill_plan(before, {"items": [{"action": "set", "id": "1", "basis": "", "run": [], "from": []}]}).plan.points
@@ -162,22 +162,22 @@ def test_deleting_an_item_says_who_still_follows_from_it():
 
 
 @pytest.mark.parametrize("edit, reason", [
-    ({"action": "set", "id": "9", "say": "x"}, "no item has the id 9"),
+    ({"action": "set", "id": "9", "notes": "x"}, "no item has the id 9"),
     ({"action": "set", "id": "1"}, "is given nothing to fill or change"),
     ({"action": "rename", "id": "1"}, "action must be"),
-    ({"action": "add", "id": "2", "say": "x"}, "2 is in use"),
-    ({"action": "add", "id": "7", "say": "x", "list": "notes"}, "list must be"),
-    ({"action": "add", "id": "7", "say": "x", "list": "question"}, "there is a question already"),
+    ({"action": "add", "id": "2", "notes": "x"}, "2 is in use"),
+    ({"action": "add", "id": "7", "notes": "x", "list": "notes"}, "list must be"),
+    ({"action": "add", "id": "7", "notes": "x", "list": "question"}, "there is a question already"),
     ({"action": "move", "id": "1", "after": "q1"}, "not in the same list"),
     ({"action": "move", "id": "1", "after": "1"}, "after itself"),
     ("delete 1", "must be an object"),
 ])
 def test_an_edit_that_cannot_be_made_is_named_and_the_others_stand(edit, reason):
     before = three(asks="why?")
-    edited = fill_plan(before, {"items": [edit, {"action": "set", "id": "3", "say": "THREE"}]})
+    edited = fill_plan(before, {"items": [edit, {"action": "set", "id": "3", "notes": "THREE"}]})
     (refused,) = edited.refused
     assert refused.startswith("entry 1: ") and reason in refused
-    assert [p.say for p in edited.plan.points] == ["one", "two", "THREE"]
+    assert [p.notes for p in edited.plan.points] == ["one", "two", "THREE"]
 
 
 @pytest.mark.parametrize("raw", [{}, {"items": []}, [], {"items": {}}])
@@ -197,7 +197,7 @@ def test_an_id_that_is_there_twice_cannot_be_edited():
 def test_what_can_be_used_of_a_badly_formed_plan_is_kept():
     plan = read_plan(teaching_plan(points=[item("1", "a"), item("1", "b"), item("2", "", gist="", run=[TRUE])]))
     whole = salvage(plan)
-    assert [(p.id, p.say) for p in whole.points] == [("1", "a"), ("3", "b")] and whole.question is None
+    assert [(p.id, p.notes) for p in whole.points] == [("1", "a"), ("3", "b")] and whole.question is None
     assert salvage(read_plan(teaching_plan([]))) is None
 
 
@@ -221,9 +221,9 @@ def test_the_listing_shows_every_item_once_with_its_results_beside_it():
     problems = citation_problems(plan, Given())
     assert plan_listing(plan, {"1": ["holds"]}, problems).split("\n") == [
         "student:", "s1. knows it", "   basis: guess",
-        "points:", "1. g  <- s1", "   say: a", "   basis: [material 9]", "   run 1: x = x  (x: real) -> holds",
+        "points:", "1. g  <- s1", "   notes: a", "   basis: [material 9]", "   run 1: x = x  (x: real) -> holds",
         "   PROBLEM: [material 9] is not a source you were given this turn",
-        "question:", "q1. OUTLINED", "   say: why?", "shape: a table"]
+        "question:", "q1. OUTLINED", "   notes: why?", "shape: a table"]
 
 
 def test_the_schemas_say_what_the_reader_accepts():
@@ -231,11 +231,11 @@ def test_the_schemas_say_what_the_reader_accepts():
     point = OUTLINE_SCHEMA["properties"]["points"]["items"]
     assert point["required"] == list(point["properties"]) == ["id", "gist", "from"]
     cells = FILL_SCHEMA["properties"]["items"]["items"]["properties"]
-    assert set(cells) == {"id", "say", "basis", "run", "gist", "from", "action", "list", "after"}
+    assert set(cells) == {"id", "notes", "basis", "run", "gist", "from", "action", "list", "after"}
 
 
 def test_more_claims_are_run_than_are_kept_for_later_turns():
     claims = [{"lhs": str(n), "op": "=", "rhs": str(n), "vars": {}} for n in range(8)]
-    plan = read_plan({"points": [{"id": "1", "say": "a", "run": claims}]})
+    plan = read_plan({"points": [{"id": "1", "notes": "a", "run": claims}]})
     assert list(plan.points[0].run) == claims
     assert plan.stored_points()["points"][0]["check"]["run"] == claims[:4]

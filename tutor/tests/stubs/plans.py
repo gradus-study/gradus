@@ -1,11 +1,11 @@
 """Teaching plans in the shape the planner writes them, for tests that need one."""
 
-FILLING = ("say", "basis", "run")
+FILLING = ("notes", "basis", "run")
 
 
-def item(id_, say, basis="", run=(), rests_on=(), gist="OUTLINED"):
+def item(id_, notes, basis="", run=(), rests_on=(), gist="OUTLINED"):
     """One item, outlined and filled."""
-    return {"id": id_, "gist": gist, "from": list(rests_on), "say": say, "basis": basis, "run": list(run)}
+    return {"id": id_, "gist": gist, "from": list(rests_on), "notes": notes, "basis": basis, "run": list(run)}
 
 
 def assumption(id_, gist, basis="guess"):
@@ -16,9 +16,9 @@ def claim(lhs, rhs, op="=", **ranges):
     return {"lhs": lhs, "op": op, "rhs": rhs, "vars": ranges}
 
 
-def teaching_plan(say="Samples of $f$ and $f+f_s$ coincide", *, asks=None, **fields):
-    """A plan that teaches ``say`` (one text, or one for each point) and may ask ``asks``."""
-    said = [say] if isinstance(say, str) else say
+def teaching_plan(notes="Samples of $f$ and $f+f_s$ coincide", *, asks=None, **fields):
+    """A plan that teaches ``notes`` (one text, or one for each point) and may ask ``asks``."""
+    said = [notes] if isinstance(notes, str) else notes
     return {"student": [], "points": [item(str(n), text) for n, text in enumerate(said, 1)],
             "question": item("q1", asks) if asks else None,
             "shape": None, "point_closed": None, "handoff": "none", **fields}

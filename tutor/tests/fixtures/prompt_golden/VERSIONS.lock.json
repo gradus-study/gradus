@@ -20,16 +20,16 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "4f0348fe37de988a11cc1e578311e1adcb482905c2a87a0fce2f070edf584f46",
-    "version": 55
+    "sha256": "a71ecab6cf67926bc3993b0df141ee89b54514587009b1bdb064dfd840e18314",
+    "version": 56
   },
   "dialogue/planner/runtime/course_points": {
     "sha256": "cbae8566f2df88b8039269ae6685a6d4f89f565f2efe4e7922ae3f18d4c0addb",
     "version": 6
   },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "a546cbb77deeb38cecc2c25ea2c88d342dee957d5c1825c94defdde2713cf650",
-    "version": 10
+    "sha256": "3fdc30ef1ab7207dd14412ced1e82686886a89a996d2e817165599bfe7d3cd65",
+    "version": 11
   },
   "dialogue/planner/runtime/turn_user": {
     "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",
@@ -136,24 +136,24 @@
     "version": 4
   },
   "dialogue/planner/wiki/T6-using-retrieved-material": {
-    "sha256": "56d9487256b6040d46231ce7482d5857af61c2ca2ef88bb0801dc09fe6e6d32c",
-    "version": 22
+    "sha256": "459c9e3af77ded9919c7ed719d6d094aad63cfeca015169f6a5fc830b129444c",
+    "version": 23
   },
   "dialogue/planner/wiki/T7-checking-calculations": {
-    "sha256": "63ed5e95cd1855243100d2eee8bd15569a9f04d17a71455d71e69869519d9119",
-    "version": 6
+    "sha256": "3db4d82e57e8e3c786731518cb43b20c60a5722a8346594f798d359e7507ac68",
+    "version": 7
   },
   "dialogue/planner/wiki/T8-analogies": {
-    "sha256": "4de3818300b23df0ce7f18ae0390b2c0ead2e86306f2f30eb318d4bb61eaa491",
-    "version": 3
+    "sha256": "02dd61848b29f23980a15d4470191a5a6ae46e74abd5c3d181a80b6a83e942d3",
+    "version": 4
   },
   "dialogue/planner/wiki/index": {
     "sha256": "b6e2c3a492969d52f6ade2c41adfacd42cb70b516e648fb8f72866f66c0d1ab1",
     "version": 8
   },
   "dialogue/writer/core": {
-    "sha256": "d22682aa975fe2d6c2729fdbc0595988df5a2707d84f62fec16ca6c2c8cf3441",
-    "version": 27
+    "sha256": "380886c56b257e1ea0f99832819cced6435094d3889893886d4f88df47203c4a",
+    "version": 28
   },
   "dialogue/writer/runtime/notation_context": {
     "sha256": "9733c1d4c3c7698f0835b7d9145b419da0e6651e86644443cccb57900ff35284",
@@ -165,7 +165,7 @@
   },
   "dialogue/writer/runtime/turn_plan": {
     "sha256": "ce3fe5d9a4a1cef7db4583f806ebafb87923e68237fdfac1d17ba481a4d29036",
-    "version": 4
+    "version": 5
   },
   "dialogue/writer/voice/default": {
     "sha256": "f62950fb9324c1219606999a5b1f05839db268d3d35e50f4ab5cf309f2cdbc44",

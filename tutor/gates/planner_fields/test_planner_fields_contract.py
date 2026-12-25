@@ -127,7 +127,7 @@ PLAN_FIELDS = ["student", "points", "question", "shape", "point_closed", "handof
 
 
 def plan_item(id_: str, **cells: Any) -> dict:
-    return {"id": id_, "gist": "合成骨架", "from": [], "say": "合成要点", "basis": "", "run": [], **cells}
+    return {"id": id_, "gist": "合成骨架", "from": [], "notes": "合成要点", "basis": "", "run": [], **cells}
 
 
 def assumption(id_: str, **cells: Any) -> dict:
@@ -171,7 +171,7 @@ def test_teaching_plan_has_these_fields_and_an_item_these_cells_in_outline_and_f
                         (properties["question"]["anyOf"][1], ["id", "gist", "from"])):
         assert item["required"] == list(item["properties"]) == cells and item["additionalProperties"] is False
     entry = FILL_SCHEMA["properties"]["items"]["items"]
-    assert list(entry["properties"])[:4] == ["id", "say", "basis", "run"] and entry["required"] == ["id"]
+    assert list(entry["properties"])[:4] == ["id", "notes", "basis", "run"] and entry["required"] == ["id"]
     claim = entry["properties"]["run"]["items"]
     assert claim["required"] == list(claim["properties"]) == ["lhs", "op", "rhs", "vars"]
     assert entry["additionalProperties"] is claim["additionalProperties"] is False
@@ -191,13 +191,13 @@ def test_teaching_plan_is_refused_only_for_what_code_can_know():
         plan = read_plan(raw_plan(points=list(points)))
         return [(p.code, p.where) for p in (*format_problems(plan), *citation_problems(plan, Given()))]
 
-    assert found(plan_item("1", say="")) == [("not_filled", "1")]
+    assert found(plan_item("1", notes="")) == [("not_filled", "1")]
     assert found(plan_item("1", **{"from": ["9"]})) == [("missing_citation", "1")]
     assert found(plan_item("1"), plan_item("1")) == [("repeated_id", "1")]
     assert found(plan_item("1", basis="[material 1]")) == [("missing_citation", "1")]
     assert found(plan_item("1", basis="[wiki T7]，[point 9]")) == [("missing_citation", "1")] * 2
     # The words themselves are not read: neither a book named in passing nor a guess not marked as one.
-    assert found(plan_item("1", say="根据教材", basis="《合成教材》第 3 章")) == []
+    assert found(plan_item("1", notes="根据教材", basis="《合成教材》第 3 章")) == []
 
 
 def test_teaching_plan_is_refused_until_it_is_filled_and_no_claim_in_it_fails():
@@ -206,7 +206,7 @@ def test_teaching_plan_is_refused_until_it_is_filled_and_no_claim_in_it_fails():
     from tm.services.teaching_plan import Given
 
     def filled(rhs: str) -> dict:
-        return {"items": [{"id": "1", "say": "合成要点", "basis": "",
+        return {"items": [{"id": "1", "notes": "合成要点", "basis": "",
                            "run": [{"lhs": "2+2", "op": "=", "rhs": rhs, "vars": {}}]}]}
 
     async def drafts() -> list:
@@ -226,7 +226,7 @@ def test_a_point_changed_only_in_the_outline_is_not_submitted_before_the_planner
 
     async def drafts() -> list:
         drafting, answers = PlanDrafting(ClaimRunner()), []
-        # The writer reads only say, so the change would be lost without a word.
+        # The writer reads only the notes, so the change would be lost without a word.
         for reply in (((OUTLINE, raw_plan()),), ((FILL, {"items": [{"id": "1", "gist": "合成改动"}]}), (SUBMIT, {})),
                       ((SUBMIT, {}),)):
             drafting.begin_reply()
@@ -254,16 +254,16 @@ def test_teaching_plan_does_not_enforce_teaching_choices():
     assert format_problems(plan) == []
 
 
-def test_the_writer_gets_what_to_say_and_nothing_of_how_it_is_known():
+def test_the_writer_gets_the_notes_and_where_the_student_is_and_nothing_of_how_it_is_known():
     from tm.services.dialogue_writer import plan_text
     from tm.services.teaching_plan import read_plan
 
     hidden = {"gist": "HIDDEN", "basis": "HIDDEN",
               "run": [{"lhs": "HIDDEN", "op": "=", "rhs": "HIDDEN", "vars": {}}]}
     text = plan_text(read_plan(raw_plan(
-        student=[assumption("s1", gist="HIDDEN")], points=[plan_item("1", say="SAID ONE", **hidden)],
-        question=plan_item("q1", say="ASKED", **hidden), shape="SHAPE", point_closed="CLOSED")))
-    assert text.split("\n") == ["SAID ONE", "ASKED", "SHAPE", "CLOSED"]
+        student=[assumption("s1", gist="READING", basis="HIDDEN")], points=[plan_item("1", notes="SAID ONE", **hidden)],
+        question=plan_item("q1", notes="ASKED", **hidden), shape="SHAPE", point_closed="CLOSED")))
+    assert text.split("\n") == ["SAID ONE", "ASKED", "SHAPE", "CLOSED", "READING"]
 
 
 def test_blueprint_schema_exported():

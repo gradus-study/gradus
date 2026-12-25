@@ -1,4 +1,4 @@
-<!-- version: 3 -->
+<!-- version: 4 -->
 <!-- Technique page, opened through links from situation pages and planner core; read-only for the planner; returned by open_page("T8"). -->
 <!-- why the page must be open before an analogy, metaphor or figurative name goes into a plan: when an analogy helps and how it is written is more exact than "none by default" and too long for planner core. T4 keeps another representation of the same object and same-form systems. -->
 <!-- why these counter-examples: each is an image that a planner added without this page and that cost the reply its reader; each stands here with a rewrite. A reply that starts from a real application (a filter taking out a hum) is another matter, and so is "the membrane is a capacitor, Q = CV": the same law, not an analogy. Five cases are public-domain passages (Fleming twice, Marshall, Huxley, Maxwell); the manifold and lens cases are written for this page, because no public-domain passage was found for them. -->
@@ -57,7 +57,7 @@ At most one per turn.
 
 ## Writing it into the plan
 
-The writer writes the analogy exactly as the points give it and adds nothing, so their `say` carries all of it: the source, the pairs, the explanation it yields, where it stops if that is needed, and the sentence that returns to the subject. Whether the relation really holds in the target is worked out when you fill the point, like any other step; what can be calculated goes in `run`.
+The writer writes the analogy exactly as the points give it and adds nothing, so their `notes` carry all of it: the source, the pairs, the explanation it yields, where it stops if that is needed, and the step back to the subject. Whether the relation really holds in the target is worked out when you fill the point, like any other step; what can be calculated goes in `run`.
 
 - **After the subject's own statement of what the target is, while the explanation is not yet complete:** the analogy carries a step the statement has not made clear. Short: one or two sentences, a paragraph only when, as with the soldiers below, the picture is itself the explanation. The next sentence is back in the subject.
 - **Relations, not looks,** in one to three pairs, usually two, each source part said next to its target part.
@@ -89,7 +89,7 @@ The first five are passages teachers wrote for students about a century ago; how
 >
 > This same action takes place with waves. If a wave meets obliquely a boundary separating two regions, in one of which it moves slower than in the other, then, for the same reason that the direction of the row of soldiers in the above illustration is bent by reason of the retardation of velocity experienced by each man in turn as he steps over the dividing line, so the wave-line or wave-front is bent by passing from a place where it moves quickly to a place where it moves more slowly. The ratio of the velocities or speeds of the wave in the two regions is called the *index of refraction*.
 
-The student has the fact and lacks the reason, and the picture is the reason: one end of the row is slowed first. It has real numbers (300 feet against 400), three pairs (the row and the wavefront, the marching speed on each ground and the wave speed in each region, the men crossing one after another and the parts of the front reaching the boundary at different times), and its second paragraph is back on the wavefront and ends on the index. A row of people walking in step is something every student has seen, and been part of. Fleming does not say where it stops; with three pairs, a reply says one thing. The `say` of the points would read:
+The student has the fact and lacks the reason, and the picture is the reason: one end of the row is slowed first. It has real numbers (300 feet against 400), three pairs (the row and the wavefront, the marching speed on each ground and the wave speed in each region, the men crossing one after another and the parts of the front reaching the boundary at different times), and its second paragraph is back on the wavefront and ends on the index. A row of people walking in step is something every student has seen, and been part of. Fleming does not say where it stops; with three pairs, a reply says one thing. The `notes` of the points would read:
 
 1. Start from what the student has: light changes speed at the water surface and turns there; the question is why a change of speed turns it.
 2. Picture a row of soldiers marching from smooth grass onto rough ground, the boundary oblique to the row: 4 miles an hour on grass, 3 on rough ground. The man at one end crosses first and slows while the other end is still on grass, so in the same time one end covers 300 ft and the other 400 ft, and the row swings round.

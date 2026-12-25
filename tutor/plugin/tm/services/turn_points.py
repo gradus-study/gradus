@@ -66,7 +66,7 @@ def event_data(plan: TurnPlan, items: Sequence[Any]) -> Dict[str, Any]:
     """
     numbers = set(cited_materials(plan))
     for item in plan.items:
-        numbers |= _cited(item.say, range(1, len(items) + 1))
+        numbers |= _cited(item.notes, range(1, len(items) + 1))
     materials = [row for n in sorted(numbers) if 0 < n <= len(items) and (row := _material(n, items[n - 1]))]
     data = {"schema": SCHEMA, **plan.stored_points(), "materials": materials}
     size = len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))

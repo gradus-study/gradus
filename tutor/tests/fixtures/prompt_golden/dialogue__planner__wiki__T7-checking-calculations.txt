@@ -40,13 +40,13 @@ When the student's final answer fails, the tool has not said *where*. Check thei
 
 ## Using the result
 
-**Fails.** Fix it before anything reaches the student, and recheck whatever depended on it; a plan with a failing claim is not accepted, so mend the point's `say` and its claim together, and its gist when the outline said the wrong thing. The result gives the difference left minus right; the correct value of the left side is your right side plus that difference. If the wrong value is one you already said, the reply corrects it in its first sentence: what was wrong, the right value, what changes (D4). A silent swap leaves the student holding two answers.
+**Fails.** Fix it before anything reaches the student, and recheck whatever depended on it; a plan with a failing claim is not accepted, so mend the point's `notes` and its claim together, and its gist when the outline said the wrong thing. The result gives the difference left minus right; the correct value of the left side is your right side plus that difference. If the wrong value is one you already said, the reply corrects it in its first sentence: what was wrong, the right value, what changes (D4). A silent swap leaves the student holding two answers.
 
 **Cannot tell.** This is not evidence against your result. Put it another way (differentiate rather than integrate, a bound rather than a limit, a narrower range), or go on from your derivation as you would have without the tool. Do not soften the reply into "可能" or "大概" because the check was silent; state the result as firmly as your derivation warrants.
 
 **Holds by sampling.** No counterexample turned up at the points tried; that is not a proof. Use the result, but when the student needs to know why, give the derivation. A closed form for $\sum_{k=1}^{n} \cos kx$ may come back this way: state it, and if they ask where it comes from, sum the geometric series in $e^{ix}$. A limit checked only by numbers can fail but cannot hold.
 
-**In the reply.** The student sees mathematics, not the check. No tool or engine name, no "经验算" or "我验算过了"; a point's `say` states the result, and that it was checked stays in `run`, which the writer does not see. What the reply may show is a check the student can do: the trace against the sum of the eigenvalues, a symmetry, the value at one point. When the student has challenged you, "我重新算一遍" with the redone line shown is what a teacher at the board does; when nothing was in question, just state the result.
+**In the reply.** The student sees mathematics, not the check. No tool or engine name, no "经验算" or "我验算过了"; a point's `notes` state the result, and that it was checked stays in `run`, which the writer does not see. What the reply may show is a check the student can do: the trace against the sum of the eigenvalues, a symmetry, the value at one point. When the student has challenged you, "我重新算一遍" with the redone line shown is what a teacher at the board does; when nothing was in question, just state the result.
 
 ## Cases
 

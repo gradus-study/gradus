@@ -300,12 +300,13 @@ def _notation_block(registry: PromptRegistry, notation: CourseNotation,
 def _plan_rows(plan: TurnPlan) -> Dict[str, str]:
     """The rows the writer reads.
 
-    What a point rests on, how it is verified and what was assumed about the student stay with the
+    What a point or an assumption about the student rests on and how a point is verified stay with the
     planner: words like "a guess" in them would find their way into the reply.
     """
-    return {"shape": plan.shape,
-            "content": "".join(f"\n{item.id}. {item.say}" for item in plan.points),
-            "question": plan.question.say if plan.question else "",
+    return {"reading": "".join(f"\n- {item.gist}" for item in plan.student),
+            "shape": plan.shape,
+            "content": "".join(f"\n{item.id}. {item.notes}" for item in plan.points),
+            "question": plan.question.notes if plan.question else "",
             "point_closed": plan.point_closed}
 
 
@@ -328,7 +329,7 @@ _MAX_RANGE = 50
 
 def plan_text(plan: TurnPlan) -> str:
     """What the writer reads of the plan, the points first."""
-    return "\n".join(filter(None, [plan.said(), plan.shape, plan.point_closed]))
+    return "\n".join(filter(None, [plan.said(), plan.shape, plan.point_closed, plan.reading()]))
 
 
 def plan_source_ids(plan: TurnPlan) -> Tuple[int, ...]:

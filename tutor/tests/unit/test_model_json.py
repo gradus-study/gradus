@@ -15,7 +15,7 @@ SENT = json.loads((Path(__file__).parents[1] / "fixtures/teaching_plans/fill-arg
 
 
 @pytest.mark.parametrize("name, place, reason", [
-    ("bracket_missing_inside", '["interval", "a", "oo", "(]">>>}}], "say"', "Expected there: , or ]."),
+    ("bracket_missing_inside", '["interval", "a", "oo", "(]">>>}}], "notes"', "Expected there: , or ]."),
     ("quotation_marks_in_text", '除以 n 的版本也不是">>>错"的', 'belongs to the text, write it \\".'),
     ("interval_closed_by_a_parenthesis", '["interval", 0, 1>>>), "n": "intpos"}}]}]}', "Expected there: , or ]."),
     ("interval_closed_by_a_parenthesis_then_wrong_bracket", '["interval", 0, 1>>>), "n"', "Expected there: , or ]."),
@@ -34,8 +34,8 @@ def test_brackets_missing_at_the_very_end_are_added():
 
 
 @pytest.mark.parametrize("raw, still_open", [
-    ('{"items": [{"id": "1", "say": "cut o', ""),
-    ('{"items": [{"id": "1", "say": "a"', "}]}"), ('{"items": [{"id": "1"},', "]}"),
+    ('{"items": [{"id": "1", "notes": "cut o', ""),
+    ('{"items": [{"id": "1", "notes": "a"', "}]}"), ('{"items": [{"id": "1"},', "]}"),
 ])
 def test_what_may_be_cut_off_or_missing_elsewhere_is_not_completed(raw, still_open):
     read = read_arguments(raw, FILL_SCHEMA)
@@ -85,14 +85,14 @@ _STUDENT = '{"student": [], "points": [{"id": "1", "gist": "a", "from": []}, {"i
     (_STUDENT + ', "question": null, "shape": null, "handoff": "academic_affairs", "x": {}}', OUTLINE_SCHEMA, '>>>"question"'),
     ('{"student": [], "points": [], "question": {"id": "q1", "gist": "a", "from": [], "handoff": "none", "shape": []}',
      OUTLINE_SCHEMA, '>>>"handoff"'),
-    ('{"items": [{"id": "1", "say": "a", "run": [], "submit": true}]', FILL_SCHEMA, '>>>"submit"'),
+    ('{"items": [{"id": "1", "notes": "a", "run": [], "submit": true}]', FILL_SCHEMA, '>>>"submit"'),
     ('{"items": [{"id": "1", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {}, "basis": "made up"}]}', FILL_SCHEMA,
      '>>>"basis"'),
     ('{"items": [{"id": "1", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {"x": "real", "basis": ""}}]}',
      FILL_SCHEMA, '>>>"basis"'),
-    ('{"items": [{"id": "1", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {}}, {"id": "2", "say": "b"}]}',
+    ('{"items": [{"id": "1", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {}}, {"id": "2", "notes": "b"}]}',
      FILL_SCHEMA, '>>>"id": "2"'),
-    ('{"items": [{"id": "1", "from": ["s1", {"id": "2", "say": "b"}]}', FILL_SCHEMA, '>>>"id": "2"'),
+    ('{"items": [{"id": "1", "from": ["s1", {"id": "2", "notes": "b"}]}', FILL_SCHEMA, '>>>"id": "2"'),
 ])
 def test_nothing_is_completed_when_a_field_would_end_up_in_the_wrong_place(raw, schema, place):
     # As they stand they lack only brackets, and with these at the end they are JSON.
@@ -108,20 +108,20 @@ def test_an_outline_that_stops_before_its_required_fields_is_not_completed():
 @pytest.mark.parametrize("text", ["one.\nBut two", "a\nThese", "a\nnow", "a\nnumber", "a\ne.g. b", "a\ni = 1", "a\nu[n] = 1",
                                   "a\n\nnotes", "name\tvalue", "a\r\nThen", "$a$\nexists", "$x = 1$\nThe rest"])
 def test_a_line_break_before_a_word_stays_one(text):
-    raw = json.dumps({"say": text})
-    assert parse_json_object(raw) == {"say": text}
+    raw = json.dumps({"notes": text})
+    assert parse_json_object(raw) == {"notes": text}
     # Also beside LaTeX that has to be mended: only that place changes.
-    assert parse_json_object(raw[:-2] + r' $\sigma \theta \nu$"}') == {"say": text + r" $\sigma \theta \nu$"}
+    assert parse_json_object(raw[:-2] + r' $\sigma \theta \nu$"}') == {"notes": text + r" $\sigma \theta \nu$"}
 
 
 @pytest.mark.parametrize("latex", [
     r"\nu", r"$\nu = 3$", r"\(\nu\)", r"a \neq b", r"$a \ne b$", r"\nabla f", r"\text{s}", r"\theta", r"a \times b",
     r"\rho", r"\right)", r"\beta", r"\bar x", r"\frac{1}{2}", r"\forall x", r"$x \notin A$", r"$\neg p$", r"\tan x"])
 def test_a_single_backslash_before_a_command_is_latex(latex):
-    assert parse_json_object('{"say": "%s"}' % latex) == {"say": latex}
-    assert parse_json_object('{"say": "one.\\nBut %s"}' % ("$" + latex.strip("$") + "$")) == {
-        "say": "one.\nBut $" + latex.strip("$") + "$"}
-    assert parse_json_object(json.dumps({"say": latex})) == {"say": latex}
+    assert parse_json_object('{"notes": "%s"}' % latex) == {"notes": latex}
+    assert parse_json_object('{"notes": "one.\\nBut %s"}' % ("$" + latex.strip("$") + "$")) == {
+        "notes": "one.\nBut $" + latex.strip("$") + "$"}
+    assert parse_json_object(json.dumps({"notes": latex})) == {"notes": latex}
 
 
 @pytest.mark.parametrize("text", [
@@ -129,7 +129,7 @@ def test_a_single_backslash_before_a_command_is_latex(latex):
     "$\\sigma$ costs $5\nu[n]", "$$a = \\sigma\ne^{x}$$", "$\\alpha$\nu = 1", "\\text{a}\n\nu(t)",
     "$x$ and $\nu$ \\beta"])
 def test_valid_json_with_formulas_keeps_its_line_breaks(text):
-    assert parse_json_object(json.dumps({"say": text})) == {"say": text}
+    assert parse_json_object(json.dumps({"notes": text})) == {"notes": text}
 
 
 def test_all_arguments_together_show_how_backslashes_are_written():
@@ -143,7 +143,7 @@ def test_all_arguments_together_show_how_backslashes_are_written():
 @pytest.mark.parametrize("latex", [r"\textup{d}x", r"\textnormal{a}", r"\textquoteleft", r"\rlap{x}", r"\rarr", r"\rbrace",
                                    r"$$x \ne 0$$", r"\[x \ni 1\]", r"$2\nu$", r"$a \neq b$ and $c \ne d$"])
 def test_more_commands_with_a_single_backslash(latex):
-    assert parse_json_object('{"say": "%s"}' % latex) == {"say": latex}
+    assert parse_json_object('{"notes": "%s"}' % latex) == {"notes": latex}
 
 
 @pytest.mark.parametrize("raw", ['{"arguments":[{}]', '{"arguments": [{"id": "1"}]', '{"arguments": [[]]'])

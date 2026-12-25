@@ -3,7 +3,7 @@
 
 A plan is refused for four reasons only: a point that is not filled, a claim that fails, a citation of
 something that does not exist, and a form that cannot be used. A submission is also held back once when a
-point keeps a ``say`` written before its gist, what it follows from, or the gist of a point it rests on was
+point keeps ``notes`` written before its gist, what it follows from, or the gist of a point it rests on was
 changed in the same reply: until then the planner has not been told. A planner that does not get past these is
 stopped here, and the last draft without a problem is taken, or else the last of usable form, because the
 student is waiting for an answer.
@@ -220,7 +220,7 @@ class PlanDrafting:
             self._outlined_now, self._before_reply = True, None
             # The outline stands for all of the plan: what failed before it no longer matters, and it is to be filled.
             self._missed, self._was_filled = set(), False
-            if any(item.say for item in plan.items):
+            if any(item.notes for item in plan.items):
                 entry["with_outline"] = len(plan.points)
         self._plan = plan
         self._missed = self._missed - set(changed) | set(missed)
@@ -238,7 +238,7 @@ class PlanDrafting:
         entry.update(outcome="changed", items=[_logged(id_) for id_ in changed], left_out=len(left_out),
                      unfilled=len(unfilled), problems=dict(Counter(p.code for p in found)))
         self._listed = True
-        head = "Outline." if unfilled and not any(item.say for item in plan.items) else f"Draft {self._drafts}."
+        head = "Outline." if unfilled and not any(item.notes for item in plan.items) else f"Draft {self._drafts}."
         if unfilled:
             head += f" To fill: {', '.join(unfilled)}."
         if found:
@@ -250,11 +250,11 @@ class PlanDrafting:
         return "\n".join([*lines, plan_listing(plan, results, problems)])
 
     def _remind(self, plan: TurnPlan) -> List[str]:
-        """What to say of the points whose ``say`` is older than a change this reply made under it."""
+        """What to say of the points whose ``notes`` are older than a change this reply made under it."""
         before = {item.id: item for item in self._before_reply.items} if self._before_reply else {}
         if plan.handoff != NONE_MARK:
             before = {}  # nothing of it reaches the student
-        old_words = {item.id for item in plan.items if item.say} - self._filled_now
+        old_words = {item.id for item in plan.items if item.notes} - self._filled_now
         changed = [item.id for item in plan.items if item.id in before and before[item.id].gist != item.gist]
         own = [item.id for item in plan.items if item.id in old_words and item.id in before and (
             item.id in changed or set(before[item.id].rests_on) != set(item.rests_on))]
@@ -266,8 +266,8 @@ class PlanDrafting:
         self._outdated = {*own, *resting}
         lines = []
         if own:
-            lines.append(f"The gist or from of {', '.join(own)} changed and the say did not. The writer reads only "
-                         "say: write it again where it no longer fits.")
+            lines.append(f"The gist or from of {', '.join(own)} changed and the notes did not. The writer reads "
+                         "only the notes: write them again where they no longer fit.")
         if resting:
             named = ", ".join(f"{item.id} (through {resting[item.id]})" if resting[item.id] else item.id
                               for item in plan.items if item.id in resting)
@@ -329,7 +329,7 @@ class PlanDrafting:
     def _refusal(self, problems: List[Problem]) -> str:
         unfilled = [p.where for p in problems if p.code == "not_filled"]
         found = [p for p in problems if p.code != "not_filled"]
-        parts = [f"Not submitted. Not filled: {', '.join(unfilled)}. Fill them now with {FILL}, the say, basis "
+        parts = [f"Not submitted. Not filled: {', '.join(unfilled)}. Fill them now with {FILL}, the notes, basis "
                  f"and run of each, with {SUBMIT_FIELD} true."] if unfilled else []
         if found and self._listed:
             parts.append(f"Not submitted: {_places(found)}, as shown with the draft.")

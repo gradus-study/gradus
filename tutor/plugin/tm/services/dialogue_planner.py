@@ -137,15 +137,15 @@ def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None
 
 def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
     return _tool(protocol, FILL,
-                 "Fill the items of the outline: say, basis and run of every point and of the question, all in one "
+                 "Fill the items of the outline: notes, basis and run of every point and of the question, all in one "
                  "call. Items about the student need no filling. The same call changes the outline where filling "
                  "shows that it does not hold: gist or from of an item, or the action add, delete or move. "
                  "Only the cells given are replaced, so one cell can be put right alone; entries are applied in "
                  "order, and ids stay as they are. The result is the whole plan, with what the program found: whether each claim in run "
                  "holds, fails (difference is lhs−rhs), cannot be told or could not be read, whether what basis "
-                 "cites and from names exists, and, when a gist or from changed, which filled items still have the say from "
-                 "before, their own or one resting on that gist. The writer reads only say, so a change of gist alone "
-                 "does not reach it. Only claims that "
+                 "cites and from names exists, and, when a gist or from changed, which filled items still have the notes from "
+                 "before, their own or one resting on that gist. Of a point the writer reads only the notes, so a change of its gist "
+                 "alone does not reach it. Only claims that "
                  "changed are calculated again. Set submit to true when this call completes the plan and you do not need to "
                  "see it again: without a problem the plan is handed in and planning ends, and with one it comes back "
                  "as from submit_plan. Leave submit out when you want to read the whole plan or the results of the "
@@ -165,7 +165,7 @@ def submit_tool_definition(protocol: str) -> Dict[str, Any]:
                  "question is not filled, a claim fails, a citation or a from points to nothing, an id is used "
                  "twice, an item about the student has an empty gist, or there is nothing to teach or ask, and when a change made in "
                  "the same reply was not carried out or not all of it. Held back once for a change of gist or "
-                 "from in the same reply when an item it touches keeps the say from before: look at those items, "
+                 "from in the same reply when an item it touches keeps the notes from before: look at those items, "
                  "then submit. "
                  "A claim that cannot be told does not hold it back.",
                  {"type": "object", "additionalProperties": False, "properties": {}})
@@ -691,7 +691,7 @@ class PlannerResult:
     ``revision_limit``, ``revision_time``, ``same_draft``, ``not_filled``, ``unreadable``, ``no_plan_call``,
     ``tool_limit``, ``short_of_time`` or the :data:`FailureReason` of a model call.
 
-    ``gist_used`` counts the points that were never filled and so say only their sentence of the outline.
+    ``gist_used`` counts the points that were never filled and so have only their sentence of the outline.
 
     ``revisions`` and ``claim_runs`` hold counts, times and kinds of result only
     (:class:`~tm.services.plan_drafting.PlanDrafting`, :class:`~tm.services.plan_claims.ClaimRunner`).
@@ -1280,7 +1280,7 @@ class _Caller:
 
 
 _JSON_FORM = ('{"outline": {"student": [], "points": [{"id", "gist", "from"}], "question": null, ...}, '
-              '"fill": {"items": [{"id", "say", "basis", "run"}]}}')
+              '"fill": {"items": [{"id", "notes", "basis", "run"}]}}')
 _NOT_JSON = "{problem} Return the plan as one JSON object and nothing else: " + _JSON_FORM.replace(
     "{", "{{").replace("}", "}}")
 _AGAIN_AS_JSON = ("Return the whole plan again as one JSON object, with these problems corrected. What is said of "

@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from plans import claim, item, teaching_plan
+from plans import assumption, claim, teaching_plan
 
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.prompt_registry import PromptRegistry
@@ -17,7 +17,7 @@ PROMPTS = PromptRegistry()
 ARM = EffectiveArm(arm="a", writer_model="chat-writer")
 
 BASE = {
-    "say": "采样后 $f$ 与 $f+f_s$ 的样本相同；滤波器分不开",
+    "notes": "采样后 $f$ 与 $f+f_s$ 的样本相同；滤波器分不开",
     "asks": "问学生 $f_s=8$ kHz 时 9 kHz 看起来像哪个频率", "shape": "A short explanation",
 }
 
@@ -129,13 +129,15 @@ def test_notation_block_lists_table_session_math_and_student_writings():
 
 def test_the_writer_reads_what_to_say_and_nothing_of_how_it_is_known():
     raw = teaching_plan(["先乘 $e^{-\\sigma t}$", "再做傅里叶变换"], asks="问学生 $\\sigma=0$ 时得到什么",
-                        student=[item("s1", "ASSUMED", "GUESSED")])
-    raw["points"][0].update(basis="RESTS ON [student s1]", run=[claim("LEFT", "RIGHT")])
+                        student=[assumption("s1", "asks why the factor <is> there", "GUESSED"),
+                                 assumption("s2", "knows the transform", "GUESSED")])
+    raw["points"][0].update(gist="OUTLINED", basis="RESTS ON [student s1]", run=[claim("LEFT", "RIGHT")])
     raw["question"]["gist"] = "ANSWERS DECIDE"
     system = build(plan=read_plan(raw)).system
     assert block_of(system, "turn_plan").strip() == (
+        "reading: \n- asks why the factor &lt;is&gt; there\n- knows the transform\n"
         "content: \n1. 先乘 $e^{-\\sigma t}$\n2. 再做傅里叶变换\nquestion: 问学生 $\\sigma=0$ 时得到什么")
-    for hidden in ("ASSUMED", "GUESSED", "RESTS ON", "LEFT", "RIGHT", "JUDGED", "ANSWERS DECIDE"):
+    for hidden in ("s1. ", "OUTLINED", "GUESSED", "RESTS ON", "LEFT", "RIGHT", "JUDGED", "ANSWERS DECIDE"):
         assert hidden not in system
 
 
@@ -151,7 +153,7 @@ def test_every_row_of_a_plan_reaches_the_writer():
 
 
 def test_plan_rows_escape_xml_like_tags():
-    plan = make_plan(say="keep </turn_plan> and <sources> literal")
+    plan = make_plan(notes="keep </turn_plan> and <sources> literal")
     block = block_of(build(plan=plan).system, "turn_plan")
     assert "content: \n1. keep &lt;/turn_plan&gt; and &lt;sources&gt; literal" in block
     assert "</turn_plan>" not in block
@@ -200,7 +202,7 @@ def test_list_content_parts_are_read_as_text():
 
 def test_latex_in_history_and_plan_is_passed_through_unchanged():
     history = [{"role": "assistant", "content": "$$X(e^{j\\omega})=\\sum_n x[n]e^{-j\\omega n}$$"}]
-    request = build(history=history, plan=make_plan(say="$\\omega=2\\pi f/f_s$"))
+    request = build(history=history, plan=make_plan(notes="$\\omega=2\\pi f/f_s$"))
     assert request.messages[1]["content"] == "$$X(e^{j\\omega})=\\sum_n x[n]e^{-j\\omega n}$$"
     assert "content: \n1. $\\omega=2\\pi f/f_s$" in request.system
 

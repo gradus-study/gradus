@@ -75,9 +75,9 @@ def experiment(accounts: list[str], **arms: dict[str, Any]) -> dict[str, Any]:
     return {"salt": "t5", "accounts": accounts, "arms": arms or {"a": ARM}}
 
 
-def plan(say: str = "二次函数的定义：一般形式 $f(x)=ax^2+bx+c$；条件 $a\\ne 0$", *,
+def plan(notes: str = "二次函数的定义：一般形式 $f(x)=ax^2+bx+c$；条件 $a\\ne 0$", *,
          asks: Optional[str] = "问学生 $a=0$ 时还是不是二次函数", **fields: Any) -> dict[str, Any]:
-    return teaching_plan(say, asks=asks, **{"shape": "Short explanation", **fields})
+    return teaching_plan(notes, asks=asks, **{"shape": "Short explanation", **fields})
 
 
 class Script:
