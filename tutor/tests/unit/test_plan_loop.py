@@ -220,6 +220,42 @@ def test_submitting_the_same_wrong_draft_again_ends_the_run():
     assert result.completed_after == "same_draft" and result.plan.said() == "one" and len(gateway.calls) == 2
 
 
+def test_submitting_without_a_plan_uses_up_the_idle_replies():
+    result, gateway = loop([reply((SUBMIT, {}))] * 5)
+    assert isinstance(result, dp.PlannerFailure) and result.detail == "no_plan_call"
+    assert len(gateway.calls) == dp.MAX_IDLE_REPLIES
+
+
+def test_at_the_limit_a_draft_without_problems_is_taken_before_a_later_one_with_some():
+    result, _ = loop([reply((WRITE, plan(item("1", "right", run=[RIGHT])))),
+                      reply(set_("1", say="wrong", check={"run": [WRONG]}), (SUBMIT, {})), reply((SUBMIT, {}))])
+    assert result.completed_after == "same_draft" and result.plan.said() == "right"
+
+
+def test_an_edit_made_in_part_is_not_the_plan_that_is_taken():
+    half = EDIT, {"edits": [{"action": "delete", "id": "1"}, {"action": "add", "id": "3", "say": "new", "after": "9"}]}
+    draft = plan(item("1", "one"), item("2", "two"))
+    result, _ = loop([reply((WRITE, draft)), reply(half), ({}, "content_filtered")])
+    assert result.completed_after and result.plan.said() == "one\ntwo"
+    # Shown to the planner and submitted by it, the same draft is what it wants.
+    result, _ = loop([reply((WRITE, draft)), reply(half), reply((SUBMIT, {}))])
+    assert result.completed_after == "" and result.plan.said() == "two"
+
+
+def test_starting_again_gives_the_new_draft_its_own_time_and_the_first_word():
+    async def drafts():
+        drafting = pd.PlanDrafting(ClaimRunner(verify_fn=Engine()))
+        await drafting.handle(WRITE, plan(item("1", "old")), Given(), None)
+        drafting._usable_since -= pd.REVISION_SECONDS
+        assert drafting.over() == "revision_time"
+        drafting.forget()
+        assert drafting.over() == "" and drafting.best()[0].said() == "old"
+        await drafting.handle(WRITE, plan(item("1", "new", run=[WRONG])), Given(), None)
+        assert drafting.seconds_left() > pd.REVISION_SECONDS - 5 and drafting.best()[0].said() == "new"
+
+    asyncio.run(drafts())
+
+
 def test_a_draft_that_was_good_enough_is_not_improved_forever(monkeypatch):
     monkeypatch.setattr(pd, "REVISION_SECONDS", pd.LEAST_CALL_SECONDS - 1)
     result, gateway = loop([reply((WRITE, plan(item("1", "one", "[material 9]"))), (SUBMIT, {}))])

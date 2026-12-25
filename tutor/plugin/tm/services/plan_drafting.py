@@ -3,7 +3,8 @@
 
 A draft is refused for three reasons only: a claim that fails, a citation of something that does not
 exist, and a form that cannot be used. A planner that does not get past them is stopped here, and the
-last draft with a usable form is taken, because the student is waiting for an answer.
+last draft without a problem is taken, or else the last of usable form, because the student is
+waiting for an answer.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ _LOGGED_ID = re.compile(r"[a-z]?\d{1,3}|shape|point_closed|handoff|handoff_reque
 
 
 class PlanDrafting:
-    """The current draft, the last one of usable form, and what became of every call.
+    """The current draft, those that could be taken instead, and what became of every call.
 
     Attributes:
         revisions: one entry per call for the turn record. It holds ids, counts, times and kinds of
@@ -47,6 +48,7 @@ class PlanDrafting:
         self._focus: Any = None
         self._claim_problems: List[Problem] = []
         self._usable: Optional[Tuple[TurnPlan, Any]] = None
+        self._sound: Optional[Tuple[TurnPlan, Any]] = None
         self._usable_since: Optional[float] = None
         self._refused: Optional[TurnPlan] = None
         self._same_again = False
@@ -60,6 +62,10 @@ class PlanDrafting:
     def begin_reply(self) -> None:
         """A new model reply starts: what a failed change held back may now be submitted."""
         self._change_failed = self._listed = False
+
+    def has_draft(self) -> bool:
+        """Whether there is a draft to edit or submit."""
+        return self._plan is not None
 
     def usable(self) -> bool:
         """Whether some draft had a usable form."""
@@ -80,16 +86,21 @@ class PlanDrafting:
         return "revision_time" if self.seconds_left() < LEAST_CALL_SECONDS else ""
 
     def best(self) -> Optional[Tuple[TurnPlan, Any]]:
-        """The last draft of usable form with its course report, else what can be used of the current one."""
-        if self._usable is not None:
-            return self._usable
+        """The draft to take, with its course report.
+
+        The submitted one or the last without a problem, else the last of usable form, else what can be
+        used of the current one. A draft whose last edit was made only in part is none of the first two
+        until it is submitted: nobody meant it to read like that.
+        """
+        if self._sound or self._usable:
+            return self._sound or self._usable
         whole = salvage(self._plan) if self._plan is not None else None
         return (whole, self._focus) if whole is not None else None
 
     def forget(self) -> None:
         """Start again from nothing; the draft so far stays only for :meth:`best`."""
         self._usable = self.best()
-        self._plan = self._refused = None
+        self._sound = self._usable_since = self._plan = self._refused = None
 
     # ── the calls ──
 
@@ -138,8 +149,10 @@ class PlanDrafting:
         self._change_failed = bool(left_out)
         results = await self._run_claims(plan, deadline)
         problems = self._problems(given)
-        if not format_problems(plan):
+        if not format_problems(plan) and not left_out:
             self._usable = (plan, self._focus)
+            if not problems:
+                self._sound = self._usable
             if self._usable_since is None:
                 self._usable_since = time.monotonic()
         entry.update(outcome="changed", items=[id_ if _LOGGED_ID.fullmatch(id_) else "(other)" for id_ in changed],
@@ -184,6 +197,7 @@ class PlanDrafting:
         problems = self._problems(given)
         if not problems:
             entry["outcome"] = "submitted"
+            self._sound = (self._plan, self._focus)
             return "Submitted.", True
         entry["problems"] = dict(Counter(p.code for p in problems))
         self._same_again = self._refused == self._plan

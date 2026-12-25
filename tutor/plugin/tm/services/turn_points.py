@@ -11,7 +11,7 @@ import re
 from html import escape
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
-from .citation_marks import citation_marks
+from .citation_marks import number_brackets
 from .source_identity import MODEL_LABELS
 from .teaching_plan import CITATION, TurnPlan, cited_materials
 
@@ -23,10 +23,9 @@ POINTS_ROLE = "points"
 _MAX_TITLE_CHARS = 300
 _MAX_CHUNK_IDS = 32
 
-#: ``[3]–[5]`` cites source 4 as well.
-_RANGE = re.compile(r"\[(\d+)\]\s*[-–—~～至到]\s*\[(\d+)\]")
+#: ``[3]–[5]`` and ``[3–5]`` cite source 4 as well.
+_RANGE = re.compile(r"\[(\d+)(?:\]\s*[-–—~～至到]\s*\[|\s*[-–—~～]\s*)(\d+)\]")
 _OF_THAT_TURN = {"material": "its material", "point": "its point", "student": "its assumption", "wiki": "wiki page"}
-_OWN_TAG = re.compile(r"<(?=/?earlier_points\b)", re.I)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -67,11 +66,11 @@ def event_data(plan: TurnPlan, items: Sequence[Any]) -> Dict[str, Any]:
 
 
 def _cited(say: str, given: Sequence[int]) -> Set[int]:
-    marks = {number for mark in citation_marks(say, given) for number in mark.ids}
+    marks = {number for bracket in number_brackets(say, given) if not bracket.indexes for number in bracket.ids}
     for first, last in ((int(a), int(b)) for a, b in _RANGE.findall(say)):
         if {first, last} <= marks:
             marks |= set(given) & set(range(first, last))
-    return marks
+    return marks & set(given)
 
 
 def _material(n: int, item: Any) -> Optional[Dict[str, Any]]:
@@ -90,28 +89,30 @@ def _material(n: int, item: Any) -> Optional[Dict[str, Any]]:
 def for_planner(turn: EarlierTurn, *, can_read: bool) -> str:
     """The points of an earlier turn as the planner reads them.
 
-    Its citations are put into words. Written as they were, ``[point 2]`` or ``[2]`` would name an item of the
-    new draft or a source of this turn. The claims are left out; what the other points were judged by stays.
+    Its citations are put into words, and every other number in brackets outside math loses them. Written as
+    they were, ``[point 2]`` or ``[2]`` would name an item of the new draft or a source of this turn. Nothing in
+    it can pass for a tag, or for a line on which somebody speaks. The claims are left out; what the other points were judged by stays.
 
     Args:
         can_read: whether the turn's words can be opened, so that its id is of use.
     """
     data = turn.points
     materials = data["materials"]
-    given = [row["n"] for row in materials]
+    given = {row["n"] for row in materials}
 
     def words(text: str) -> str:
-        for mark in reversed(citation_marks(text, given)):
-            if set(mark.ids) <= set(given):
-                named = f"({_OF_THAT_TURN['material']} {', '.join(map(str, mark.ids))})"
-                text = text[:mark.start] + named + text[mark.end:]
-        return CITATION.sub(lambda m: f"({_OF_THAT_TURN[m[1].lower()]} {m[2].strip()})"
+        for bracket in reversed(number_brackets(text, given)):
+            cites = not bracket.indexes and given.issuperset(bracket.ids)
+            named = f"({_OF_THAT_TURN['material'] + ' ' if cites else ''}{bracket.numbers})"
+            text = text[:bracket.start] + named + text[bracket.end:]
+        text = CITATION.sub(lambda m: f"({_OF_THAT_TURN[m[1].lower()]} {m[2].strip()})"
                             if re.search(r"\d", m[2]) else m[0], text)
+        return "\n   ".join(_plain(text).splitlines())
 
     def listed(items: Sequence[Mapping[str, Any]]) -> List[str]:
         lines = []
         for item in items:
-            lines.append(f"{item['id']}. {words(item['say'])}")
+            lines.append(f"{_line(item['id'])}. {words(item['say'])}")
             lines += [f"   {name}: {words(text)}" for name, text in (
                 ("basis", item["basis"]), ("judge", item["check"]["judge"])) if text]
         return lines
@@ -124,10 +125,18 @@ def for_planner(turn: EarlierTurn, *, can_read: bool) -> str:
     if materials:
         lines.append("materials of that turn, not retrieved in this one:")
         lines += [f"{row['n']}. " + ", ".join(part for part in (
-            MODEL_LABELS[row["source_identity"]], row["title"], f"p. {row['page']}" if row["page"] else "") if part)
+            MODEL_LABELS[row["source_identity"]], _line(row["title"]), f"p. {row['page']}" if row["page"] else "") if part)
             for row in materials]
-    body = _OWN_TAG.sub("‹", "\n".join(lines))
-    return f'<earlier_points turns_ago="{turn.turns_ago}"{archive}>\n{body}\n</earlier_points>'
+    return "\n".join([f'<earlier_points turns_ago="{turn.turns_ago}"{archive}>', *lines, "</earlier_points>"])
+
+
+def _plain(text: str) -> str:
+    """``text`` without tags. ``&`` stays as it is: it aligns formulas in LaTeX."""
+    return text.replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _line(text: str) -> str:
+    return " ".join(_plain(text).split())
 
 
 async def emit(emitter: Any, points: Optional[Mapping[str, Any]]) -> None:

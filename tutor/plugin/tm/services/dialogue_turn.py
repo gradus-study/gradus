@@ -326,12 +326,13 @@ def planner_history(messages: Sequence[Mapping[str, Any]], earlier: Sequence[tur
                     can_read: bool) -> List[Dict[str, str]]:
     """The history as the planner reads it: earlier turns by the points they were written from.
 
-    Points stand in place of the reply, except that the turn before this one keeps its reply too: the student
-    goes on from its words, and only they show what the writer made of the points. A turn without points keeps
-    its reply. Turns listed without a place are older than everything in ``messages``.
+    Points stand in place of the reply, except that the last reply stays beside its points: the student goes on
+    from its words, and only they show what the writer made of the points. It is the last one in the
+    conversation, however many questions after it were never answered. A turn without points keeps its reply. Turns listed without a place are older than everything in ``messages``.
     """
     history, _latest, places = _placed_conversation(messages)
     by_place = {turn.reply_index: turn for turn in earlier if turn.reply_index is not None}
+    last_reply = max(places, default=None)
     rows: List[Dict[str, str]] = []
     for turn in earlier:
         if turn.reply_index is None:
@@ -341,7 +342,7 @@ def planner_history(messages: Sequence[Mapping[str, Any]], earlier: Sequence[tur
         turn = by_place.get(places[index]) if index in places else None
         if turn is not None:
             rows.append({"role": POINTS_ROLE, "content": turn_points.for_planner(turn, can_read=can_read)})
-        if turn is None or turn.turns_ago == 1:
+        if turn is None or index == last_reply:
             rows.append(row)
     return rows
 

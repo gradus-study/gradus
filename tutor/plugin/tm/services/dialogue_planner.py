@@ -115,7 +115,9 @@ def edit_tool_definition(protocol: str) -> Dict[str, Any]:
                  "Change parts of the current draft, several in one call; they are applied in order. set replaces only "
                  "the cells given (say, basis, check.run, check.judge) of one item; add puts in a new item; delete "
                  "takes one out; move changes its place. Ids stay as they are. The result is the whole draft again; "
-                 "only claims that changed are calculated again. submit_plan may follow in the same reply.",
+                 "only claims that changed are calculated again. submit_plan may follow in the same reply. In an item null "
+                 "is a cell not given; [] takes its claims away and \"\" its basis. shape, point_closed and "
+                 "handoff_request are taken away by null.",
                  EDIT_SCHEMA)
 
 
@@ -918,10 +920,12 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 if len(picture_calls) == len(reply.calls):
                     stale.append((before, len(conversation)))
                 continue
-            if not plan_calls:
+            # Submitting nothing gets no nearer to a plan than calling nothing.
+            if not plan_calls or not drafting.has_draft() and all(name == SUBMIT for _id, name, _args in plan_calls):
                 idle_replies += 1
                 if idle_replies >= MAX_IDLE_REPLIES:
                     return failure("invalid_plan", "no_plan_call")
+            if not plan_calls:
                 conversation = reply.answer(conversation, _NOT_JSON if mode == "json" else _NO_CALL)
                 stale.append((before, len(conversation)))
                 continue
@@ -1194,6 +1198,11 @@ def _loads(body: str) -> Optional[Dict[str, Any]]:
 
 #: What stands before each kind of history row; the points of an earlier turn carry their own tag.
 _SPEAKERS = {"user": "Student: ", "assistant": "Tutor: ", POINTS_ROLE: ""}
+#: The tags this message is built from. Written in the conversation they would pass for the program's; any other
+#: ``<`` is the student's mathematics or code.
+_OWN_TAG = re.compile(r"<(?=/?(?:sources|earlier_points|missing_turn|session_summary|attachments|student_information"
+                      r"|about_me|learning_records|reply_language|notation_context|course_points|turn_focus)\b"
+                      r"|source\s+id\b|/source\b)", re.I)
 
 
 def _user_message(prompts: PromptRegistry, history: Sequence[Mapping[str, Any]], user_text: str,
@@ -1203,8 +1212,8 @@ def _user_message(prompts: PromptRegistry, history: Sequence[Mapping[str, Any]],
         label = _SPEAKERS.get(str(message.get("role") or ""))
         text = _message_text(message.get("content")).strip()
         if label is not None and text:
-            lines.append(label + text)
-    words = str(user_text or "").strip()
+            lines.append(label + (text if message.get("role") == POINTS_ROLE else _OWN_TAG.sub("&lt;", text)))
+    words = _OWN_TAG.sub("&lt;", str(user_text or "").strip())
     if not words and context.attachments:
         words = NO_WORDS
     lines.append("Student (latest): " + words)

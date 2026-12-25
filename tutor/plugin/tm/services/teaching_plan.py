@@ -310,14 +310,14 @@ def _id(value: Any) -> str:
 
 
 def _check(raw: Any) -> Tuple[Optional[Tuple[Any, ...]], Optional[str]]:
-    """``run`` and ``judge`` as given, ``None`` for the one that is not."""
+    """``run`` and ``judge`` as given, ``None`` for the one that is not: some models fill every field with ``null``."""
     if isinstance(raw, str):
         return None, raw.strip()
     if not isinstance(raw, Mapping):
         return None, None
     run, judge = raw.get("run"), raw.get("judge")
     claims = (run,) if isinstance(run, Mapping) else tuple(run) if isinstance(run, list) else ()
-    return claims if "run" in raw else None, _text(judge) if "judge" in raw else None
+    return claims if run is not None else None, _text(judge) if judge is not None else None
 
 
 def handoff_named(value: Any) -> str:
@@ -395,7 +395,7 @@ def edit_plan(plan: TurnPlan, raw: Any) -> Edited:
         except _EditRefused as exc:
             refused.append(f"edit {place}: {exc}")
     fields = {name: _text(args[name]) or None for name in _TEXT_FIELDS if name in args}
-    if "handoff" in args:
+    if args.get("handoff") is not None:
         fields["handoff"] = handoff_named(args["handoff"]) or plan.handoff
         if not handoff_named(args["handoff"]):
             refused.append("handoff: use none or academic_affairs")
@@ -435,7 +435,7 @@ def _apply(lists: Dict[str, List[PlanItem]], edit: Any) -> str:
 
 
 def _with_cells(item: PlanItem, edit: Mapping[str, Any]) -> PlanItem:
-    cells: Dict[str, Any] = {name: _text(edit[name]) for name in ("say", "basis") if name in edit}
+    cells: Dict[str, Any] = {name: _text(edit[name]) for name in ("say", "basis") if edit.get(name) is not None}
     run, judge = _check(edit.get("check"))
     cells.update({name: value for name, value in (("run", run), ("judge", judge)) if value is not None})
     if not cells:

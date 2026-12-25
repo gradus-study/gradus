@@ -122,6 +122,18 @@ def test_null_takes_the_shape_and_the_closed_point_away():
     assert edited.changed == ("shape", "point_closed") and edited.refused == ()
 
 
+def test_null_in_an_edit_is_a_cell_that_was_not_given():
+    before = read_plan(teaching_plan(points=[item("1", "a", "b", [TRUE], "c")]))
+    nulls = {"action": "set", "id": "1", "basis": None, "check": {"run": None, "judge": None}, "list": None, "after": None}
+    edited = edit_plan(before, {"edits": [{**nulls, "say": "ONE"}], "handoff": None})
+    [point] = edited.plan.points
+    assert (point.say, point.basis, point.run, point.judge) == ("ONE", "b", (TRUE,), "c")
+    assert (edited.changed, edited.refused, edited.plan.handoff) == (("1",), (), "none")
+    assert "gives no say, basis or check" in edit_plan(before, {"edits": [nulls]}).refused[0]
+    [point] = edit_plan(before, {"edits": [{"action": "set", "id": "1", "basis": "", "check": {"run": []}}]}).plan.points
+    assert (point.basis, point.run, point.judge) == ("", (), "c")
+
+
 def test_deleting_an_item_says_who_still_cites_it():
     plan = edit_plan(three(), {"edits": [{"action": "delete", "id": "1"}]}).plan
     problems = citation_problems(plan, Given())
