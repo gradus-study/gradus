@@ -913,6 +913,36 @@ it.each([false, true])(
   },
 );
 
+it.each([
+  ["cannot be read", null],
+  ["does not have the question yet", []],
+  ["names it by a string", [{ ...saved(1, "user", "B", null), id: "1" }]],
+])("answers a card's answer again though its turn ends while the server %s", async (_, messages) => {
+  await open();
+  await send("B", undefined, undefined, undefined, { masteryAnswer: { question_id: "q", text: "B" } });
+  expect(lastStarted().command.client_submission_id).toBeUndefined();
+  const first = await admit("t1", "Right");
+  await step(() => void chat.cancelStreamingTurn());
+  await confirmStop(first);
+  server.session = { id: "s1", session_id: "s1", status: "cancelled", preferences: {}, messages };
+  let answer = () => {};
+  server.read = new Promise((resolve, reject) => {
+    answer = () => (messages ? resolve() : reject(new Error("offline")));
+  });
+  await step(() => void chat.regenerateLastMessage());
+  await step(() =>
+    first.receive(event("t1", "done", {
+      status: "cancelled", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+    })),
+  );
+  await step(() => answer());
+  await pass(1_000);
+
+  expect(retries()).toHaveLength(1);
+  expect(retries()[0].commands.find(({ type }) => type === "regenerate"))
+    .toMatchObject({ message_id: 2 });
+});
+
 it("does not answer a turn of another page again when it appears while the server is asked", async () => {
   await open();
   await send("One");
