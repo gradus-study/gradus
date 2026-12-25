@@ -88,7 +88,7 @@ export function createChat(options: ChatOptions): Chat {
   flow.state.subscribe(look);
 
   function show(key: string, id: string | null): OpenedConversation {
-    // The one before stays as it is now.
+    // Reading it takes in what came last; from here on the one before no longer changes.
     current?.conversation.status.get();
     const opened: OpenedConversation = openConversation({
       key, id, flow, language, isCurrent: () => current === opened,

@@ -19,6 +19,8 @@ const toHtml = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(rem
 const drawn = new Map<string, string>();
 function draw(block: string): string {
   const html = drawn.get(block) ?? String(toHtml.processSync(block));
+  // Each stage of an answer leaves one behind.
+  if (drawn.size > 500) drawn.clear();
   drawn.set(block, html);
   return html;
 }

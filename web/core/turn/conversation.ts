@@ -214,7 +214,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     isOutdated = true;
     // Each time goes through all of the answer, which grows by many small pieces.
     const wait = session?.isStreaming && drawn.status.phase === "answering"
-      ? toldAt + ANSWER_STEP_MS - Date.now() : 0;
+      ? Math.min(toldAt + ANSWER_STEP_MS - Date.now(), ANSWER_STEP_MS) : 0;
     if (wait <= 0) tell();
     else telling ??= setTimeout(tell, wait);
   };

@@ -17,14 +17,24 @@ const settings = follow(talk.settings);
 const text = ref("");
 const files = ref<MessageAttachment[]>([]);
 
+let isSending = false;
 async function send() {
+  // The words stay in the box until they are on screen.
+  if (isSending) return;
+  isSending = true;
   const sent = { text: text.value, files: files.value };
-  const taken = await talk.ask(sent);
+  const taken = await talk.ask(sent).finally(() => void (isSending = false));
   // What was added while this was on its way is still to be sent.
   if (taken.text && text.value.startsWith(sent.text)) {
     text.value = text.value.slice(sent.text.length).trimStart();
   }
   if (taken.files) files.value = files.value.filter((file) => !sent.files.includes(file));
+}
+/** Enter can also choose a word while typing Chinese. */
+function onEnter(event: KeyboardEvent) {
+  if (event.isComposing) return;
+  event.preventDefault();
+  void send();
 }
 watch(() => status.value.returned, (back) => {
   if (!back) return;
@@ -76,7 +86,7 @@ watch(() => status.value.id, (id, before) => {
     附件：{{ files.map(({ filename }) => filename).join("、") }} <button @click="files = []">去掉</button>
   </p>
   <form @submit.prevent="send">
-    <textarea v-model="text" rows="3" aria-label="输入框" @keydown.enter.exact.prevent="send" />
+    <textarea v-model="text" rows="3" aria-label="输入框" @keydown.enter.exact="onEnter" />
     <label><input type="checkbox" :checked="settings.webSearch"
       @change="talk.change({ webSearch: !settings.webSearch })" /> 联网搜索</label>
     <button>发送</button>

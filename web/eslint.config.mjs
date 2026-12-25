@@ -73,6 +73,7 @@ const config = [
       ".next/**",
       ".next-*/**",
       "dist/**",
+      "probe/dist/**",
       "out/**",
       "tmp/**",
       "coverage/**",
