@@ -36,7 +36,7 @@ export interface Message {
   state: "sending" | "unsent" | "sent" | "writing" | "done" | "stopped" | "failed";
   /** Why it failed, in the server's words. Absent when it gave no reason. */
   problem?: string;
-  /** It is unsent or has failed, and trying again can help. Only the last one can be tried again. */
+  /** It is unsent or has failed, and may be tried again. Only the last one can be. */
   canRetry: boolean;
   /** Only when unsent. `review`: its files or settings were lost, so it has to be looked at before
    *  it is sent. `notSaved`: the browser could not store it, and it is gone with the page. */
@@ -112,7 +112,7 @@ function endOf({ content, attachments, events = [] }: MessageItem): End {
     type === "done" && metadata?.status === "cancelled")) return { state: "stopped", canRetry: false };
   if (error) {
     return {
-      state: "failed", canRetry: Boolean(error.metadata?.retryable),
+      state: "failed", canRetry: true,
       ...(error.content ? { problem: error.content } : {}),
     };
   }
@@ -134,19 +134,20 @@ function piecesOf(item: MessageItem, isWriting: boolean, before: readonly Part[]
   const work = new Set(buildMessageBlocks(
     segments, isMasteryCapability(item.capability) && !item.answeredBy,
   ).flatMap((block) => block.kind === "process" ? block.segments : []));
-  const stepKeys = new Map<string, string>();
+  // A round has several keys when text stands between its runs of steps.
+  const stepKeys = new Map<string, string[]>();
   for (const part of before) {
     if (part.kind !== "steps") continue;
-    for (const id of stepIds(part.events)) if (!stepKeys.has(id)) stepKeys.set(id, part.key);
+    for (const id of stepIds(part.events)) stepKeys.set(id, [...(stepKeys.get(id) ?? []), part.key]);
   }
   const used = new Set<string>();
   const keyOf = (segment: MessageSegment) => {
     const kind = PART_KINDS[segment.kind];
-    const isFree = (key: string | undefined) => key !== undefined && !used.has(key);
+    const isFree = (key: string) => !used.has(key);
     if (segment.kind === "trace") {
       const ids = stepIds(segment.events);
       // A round can go on below its text, so two runs of steps can name the same one.
-      const key = ids.map((id) => stepKeys.get(id)).find(isFree) ??
+      const key = ids.flatMap((id) => stepKeys.get(id) ?? []).find(isFree) ??
         ids.map((id) => `${kind}-${id}`).find(isFree);
       if (key !== undefined) return key;
     }

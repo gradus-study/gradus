@@ -389,11 +389,23 @@ test("keeps the key of each run of steps whatever else is read of the work", () 
   // The same on a page that has never seen the turn.
   const fresh = page(saved(1, "user", "Why?", null),
     saved(2, "assistant", "One.Two.Three.", 1, { events: [call("c1", 0), call("c2", 8)] }));
-  const keysOf = () => part(fresh.drawn[1], "steps").key;
+  const keysOf = () => fresh.drawn[1].parts.flatMap((item) => item.kind === "steps" &&
+    item.events.some(({ type }) => type === "tool_call") ? [item.key] : []);
   const before = keysOf();
+  assert.equal(before.length, 2);
   fresh.read(saved(1, "user", "Why?", null),
     saved(2, "assistant", "One.Two.Three.", 1, { events: full }));
-  assert.equal(keysOf(), before);
+  assert.deepEqual(keysOf(), before);
+});
+
+test("keeps the key of steps that a round goes on with below its text", () => {
+  const at = page();
+  at.ask("Why?");
+  at.get(event("thinking", { call_id: "r1" }, "Hm."), said("One."),
+    event("thinking", { call_id: "r1" }, "Wait."));
+  const live = keys(at.drawn);
+  at.get(event("tool_call", { call_id: "c1" }, "rag"));
+  assert.deepEqual(keys(at.drawn), live);
 });
 
 test("does not take text back when a step follows it", () => {
@@ -415,15 +427,22 @@ test("says what can be tried again", () => {
   for (const retryable of [true, false]) {
     const at = page(saved(1, "user", "Why?", null, { metadata: failure(retryable) }));
     assert.equal(at.drawn[0].canRetry, retryable);
-    at.read(saved(1, "user", "Why?", null), saved(2, "assistant", "So", 1, {
-      events: [event("error", { turn_terminal: true, retryable }, "No model.")],
+  }
+  // An answer that failed can be tried again whatever the server says, and mostly it says nothing.
+  for (const told of [{ retryable: true }, { retryable: false }, {}]) {
+    const at = page(saved(1, "user", "Why?", null), saved(2, "assistant", "So", 1, {
+      events: [event("error", { turn_terminal: true, ...told }, "No model.")],
     }));
-    assert.deepEqual(at.drawn.map(({ canRetry }) => canRetry), [false, retryable]);
+    assert.deepEqual(at.drawn.map(({ canRetry }) => canRetry), [false, true]);
   }
   const at = page();
   at.ask("Why?", "sub");
   at.do({ type: "STREAM_END", key: "s1", status: "failed", submissionFailed: true });
   assert.equal(at.drawn[0].canRetry, true);
+  // Its files or settings are lost, so sending the same again is not possible.
+  const messages = at.session.messages.map((item) => ({ ...item, failedSubmissionNeedsReview: true }));
+  const [question] = createMessageList()({ ...at.session, messages });
+  assert.deepEqual([question.caution, question.canRetry], ["review", false]);
 });
 
 test("tells the work from the answer", () => {
@@ -444,6 +463,8 @@ test("tells the work from the answer", () => {
     saved(2, "assistant", "A lesson.", 1, { events: searched(9), ...over })).drawn[1];
   assert.deepEqual(isWork(lesson({ capability: "chat" })), [["text", true], ["steps", true]]);
   assert.deepEqual(isWork(lesson({ capability: "tm_mastery" })), [["text", false], ["steps", true]]);
+  assert.deepEqual(isWork(lesson({ capability: "tm_mastery", metadata: { answered_by: "academic" } })),
+    [["text", true], ["steps", true]]);
 });
 
 test("tells two runs of steps of the same round apart", () => {
