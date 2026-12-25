@@ -8,6 +8,7 @@ import { AttachmentsRefusedError } from "../../core/turn/attachments";
 import { buildVisiblePath } from "../../core/turn/message-branches";
 import { createMessageList } from "../../core/turn/messages";
 import { buildDeepResearchMerge, researchFollowupStatus } from "../../core/turn/research";
+import { readFailedSubmissions } from "../../core/turn/failed-submissions";
 import { describeOpenConversation } from "../../core/turn/open-conversation";
 import {
   ConversationChangedError,
@@ -1707,15 +1708,87 @@ test("an unsent question that left the tools to the student goes out again the s
   at.stop();
 });
 
-test("does not wait long for the student's tools", async () => {
-  const at = await page([], {
-    turnSettings: { readStudentTools: () => new Promise(() => {}) },
-  });
-  at.flow.change({ webSearch: true });
+const never = { turnSettings: { readStudentTools: () => new Promise<never>(() => {}) } };
+const unsentCopies = () => readFailedSubmissions("s1").map(({ content }) => content);
+
+test("a question shows and is kept at once, whether the student's tools are known or not", async () => {
+  const at = await page([], never);
   void at.flow.send("Why?");
-  await pass(1_000);
-  assert.equal(started().length, 0);
-  await pass(3_000);
+  assert.deepEqual(at.open.messages.map(({ content }) => content), ["Why?", ""]);
+  assert.deepEqual(unsentCopies(), ["Why?"]);
+  // The page is closed.
+  at.stop();
+  const again = await page([]);
+  assert.deepEqual(
+    again.open.messages.map(({ content, failedSubmission }) => [content, failedSubmission]),
+    [["Why?", true]]);
+  again.stop();
+});
+
+test("a question stopped before it could go is not sent, and stays as unsent", async () => {
+  const at = await page([], never);
+  void at.flow.send("Why?");
+  await at.flow.stop();
+  await pass(5_000);
+  assert.deepEqual(started(), []);
+  assert.deepEqual(at.open.messages.map(({ content, failedSubmission }) =>
+    [content, failedSubmission]), [["Why?", true]]);
+  assert.deepEqual(unsentCopies(), ["Why?"]);
+  at.stop();
+});
+
+test("the student's tools are read when a conversation opens, and again with each question", async () => {
+  let enabled = ["reason"];
+  const at = await page([], {
+    turnSettings: { readStudentTools: async () => ({ enabled, canSearchWeb: true }) },
+  });
+  await pass(0);
+  enabled = ["brainstorm"];
+  for (const [index, text] of ["One", "Two"].entries()) {
+    await at.ask(text);
+    last().receive(1, "done", {
+      status: "completed", user_message_id: 2 * index + 1, assistant_message_id: 2 * index + 2,
+    }, "", { turn_id: `t${index}` });
+    await pass(200);
+  }
+  assert.deepEqual(started().map(({ tools }) => tools), [["reason"], ["brainstorm"]]);
+  at.stop();
+});
+
+test("the tools of one account are not sent for the next", async () => {
+  let isDown = false;
+  const at = await page([], {
+    turnSettings: {
+      readStudentTools: async () => {
+        if (isDown) throw new Error("down");
+        return { enabled: ["reason"], canSearchWeb: true };
+      },
+    },
+  });
+  await pass(0);
+  isDown = true;
+  anotherAccount(at);
+  await at.ask("Mine");
   assert.deepEqual(started().map(({ tools }) => tools), [null]);
   at.stop();
+});
+
+test("back from the settings, and for the next account, the first question has the new tools", async () => {
+  let enabled = ["reason"];
+  const at = await page([], {
+    turnSettings: { readStudentTools: async () => ({ enabled, canSearchWeb: true }) },
+  });
+  await pass(0);
+  at.stop();
+  enabled = ["brainstorm"];
+  const leave = at.flow.start();
+  await pass(0);
+  await at.ask("Mine");
+  enabled = ["paper_search"];
+  anotherAccount(at);
+  await pass(0);
+  await at.ask("Theirs");
+  assert.deepEqual(started().map(({ tools }) => tools),
+    [["brainstorm"], ["paper_search", "web_search"]]);
+  leave();
 });

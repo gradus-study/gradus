@@ -9,26 +9,43 @@ export interface TurnSettingsServer {
   readStudentTools(signal?: AbortSignal): Promise<StudentTools>;
 }
 
-/** A question does not wait longer than this for them. */
-const TOOLS_LIMIT_MS = 3_000;
-
 /** Whether the next question can search the web. On in a new conversation; one read from the
  *  server goes on as its last question was sent, until the student changes it here. */
 export const searchesWeb = ({ webSearch, enabledTools }: SessionEntry): boolean =>
   webSearch ?? enabledTools.includes(WEB_SEARCH_TOOL);
 
-/** `null` stands for the student's own choice, which the server then looks up. An empty list is no
- *  tools at all, and learning mode has none to choose from. */
-export function createToolChoice(server: TurnSettingsServer) {
+export interface ToolChoice {
+  /** `null` stands for the student's own choice, which the server then looks up; an empty list is
+   *  no tools at all. Learning mode has no switch for web search, so there the choice always stands.
+   *  Never waits: a question on its way has to be on screen and kept in the browser. */
+  toolsFor(session: SessionEntry): string[] | null;
+  /** Read again what the student has chosen, for the questions after that. */
+  refresh(): void;
+  /** The account has changed. */
+  reset(): void;
+}
+
+export function createToolChoice(server: TurnSettingsServer): ToolChoice {
   let known: StudentTools | undefined;
-  return async (session: SessionEntry): Promise<string[] | null> => {
-    if (session.workspaceMode === MASTERY_WORKSPACE_MODE) return [];
-    known = await askInTime((signal) => server.readStudentTools(signal), TOOLS_LIMIT_MS)
-      .catch(() => known);
-    const isOn = searchesWeb(session);
-    // Without the list only one of the two can be kept, and off is what the student asked for.
-    if (!known) return isOn ? null : [];
-    return applyWebSearchSwitch(
-      known.enabled, known.canSearchWeb ? isOn : null, [WEB_SEARCH_TOOL]);
+  let latest = 0;
+  return {
+    toolsFor(session) {
+      if (session.workspaceMode === MASTERY_WORKSPACE_MODE) return null;
+      const isOn = searchesWeb(session);
+      // Without the list only one of the two can be kept, and off is what the student asked for.
+      if (!known) return isOn ? null : [];
+      return applyWebSearchSwitch(
+        known.enabled, known.canSearchWeb ? isOn : null, [WEB_SEARCH_TOOL]);
+    },
+    refresh() {
+      const asked = ++latest;
+      askInTime((signal) => server.readStudentTools(signal)).then((tools) => {
+        if (asked === latest) known = tools;
+      }, () => {});
+    },
+    reset() {
+      latest += 1;
+      known = undefined;
+    },
   };
 }

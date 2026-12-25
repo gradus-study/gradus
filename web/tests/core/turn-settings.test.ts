@@ -31,21 +31,21 @@ test("in learning mode the tutor follows the mode, and there is no model and no 
   ] as const) {
     // What the last mode has left behind does not count.
     const { command, snapshot } = compose(
-      learning({ masterySessionMode: mode, activeCapability: "tm_mastery" }), {}, []);
+      learning({ masterySessionMode: mode, activeCapability: "tm_mastery" }));
     assert.deepEqual(
       [command.capability, command.llm_selection, command.knowledge_bases, command.tools,
         command.mastery_session_mode],
-      [capability, null, [], [], mode]);
+      [capability, null, [], null, mode]);
     assert.equal(snapshot.capability, capability);
   }
 });
 
 test("a message sent again keeps the tutor and the tools it had", () => {
-  const { snapshot } = compose(learning({ masterySessionMode: "outline" }), {}, []);
+  const { snapshot } = compose(learning({ masterySessionMode: "outline" }), {}, ["reason"]);
   const { command } = compose(
     learning({ masterySessionMode: "study" }), { requestSnapshotOverride: snapshot }, null);
   assert.deepEqual([command.capability, command.mastery_session_mode, command.tools],
-    ["mastery_path", "outline", []]);
+    ["mastery_path", "outline", ["reason"]]);
 });
 
 test("the course path goes out with the first message only", () => {
@@ -69,48 +69,74 @@ test("without a list of tools the student's own choice stands, also once kept in
 });
 
 const chosen = (enabled: string[], canSearchWeb = true): StudentTools => ({ enabled, canSearchWeb });
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+/** With what the server says read already. */
+async function choiceOf(read: () => Promise<StudentTools>) {
+  const choice = createToolChoice({ readStudentTools: read });
+  choice.refresh();
+  await settle();
+  return choice;
+}
 
 test("web search is on in a new conversation, and off once it was turned off", async () => {
-  const toolsFor = createToolChoice({ readStudentTools: async () => chosen(["reason"]) });
+  const { toolsFor } = await choiceOf(async () => chosen(["reason"]));
   const session = createSessionEntry("draft", "en");
-  assert.deepEqual(await toolsFor(session), ["reason", "web_search"]);
-  assert.deepEqual(await toolsFor({ ...session, webSearch: false }), ["reason"]);
+  assert.deepEqual(toolsFor(session), ["reason", "web_search"]);
+  assert.deepEqual(toolsFor({ ...session, webSearch: false }), ["reason"]);
   // One read from the server goes on as its last question was sent.
   const saved = createSessionEntry("s1", "en", "s1");
-  assert.deepEqual(await toolsFor({ ...saved, enabledTools: ["web_search"] }),
-    ["reason", "web_search"]);
-  assert.deepEqual(await toolsFor(saved), ["reason"]);
+  assert.deepEqual(toolsFor({ ...saved, enabledTools: ["web_search"] }), ["reason", "web_search"]);
+  assert.deepEqual(toolsFor(saved), ["reason"]);
 });
 
-test("off also holds against the student's own choice, and learning mode asks for nothing", async () => {
-  let reads = 0;
-  const toolsFor = createToolChoice({
-    readStudentTools: async () => (reads += 1, chosen(["web_search", "reason"])),
-  });
-  assert.deepEqual(
-    await toolsFor({ ...createSessionEntry("draft", "en"), webSearch: false }), ["reason"]);
-  assert.deepEqual(await toolsFor(learning()), []);
-  assert.equal(reads, 1);
+test("off also holds against the student's own choice", async () => {
+  const { toolsFor } = await choiceOf(async () => chosen(["web_search", "reason"]));
+  assert.deepEqual(toolsFor({ ...createSessionEntry("draft", "en"), webSearch: false }), ["reason"]);
+});
+
+test("in learning mode the student's own choice stands, whatever the switch says", async () => {
+  const { toolsFor } = await choiceOf(async () => chosen(["paper_search"]));
+  for (const masterySessionMode of ["outline", "study", "review"]) {
+    assert.equal(toolsFor(learning({ masterySessionMode })), null);
+    assert.equal(toolsFor(learning({ masterySessionMode, webSearch: false })), null);
+  }
 });
 
 test("where web search cannot be used, the student's own choice stands", async () => {
-  const toolsFor = createToolChoice({ readStudentTools: async () => chosen(["reason"], false) });
-  assert.deepEqual(await toolsFor(createSessionEntry("draft", "en")), ["reason"]);
+  const { toolsFor } = await choiceOf(async () => chosen(["reason"], false));
+  assert.deepEqual(toolsFor(createSessionEntry("draft", "en")), ["reason"]);
 });
 
-test("when the choice cannot be read, the last one counts, and off stays off", async () => {
-  let isDown = true;
-  const toolsFor = createToolChoice({
-    readStudentTools: async () => {
-      if (isDown) throw new Error("down");
-      return chosen(["reason"]);
-    },
-  });
+test("until the choice is read the server looks it up, and off stays off", async () => {
+  let answer: Promise<StudentTools> = Promise.reject(new Error("down"));
+  const { toolsFor, refresh } = await choiceOf(() => answer);
   const on = createSessionEntry("draft", "en");
   const off = { ...on, webSearch: false };
-  assert.deepEqual([await toolsFor(on), await toolsFor(off)], [null, []]);
-  isDown = false;
-  await toolsFor(on);
-  isDown = true;
-  assert.deepEqual([await toolsFor(on), await toolsFor(off)], [["reason", "web_search"], ["reason"]]);
+  assert.deepEqual([toolsFor(on), toolsFor(off)], [null, []]);
+  answer = Promise.resolve(chosen(["reason"]));
+  refresh();
+  await settle();
+  // A choice that cannot be read again counts as it was.
+  answer = Promise.reject(new Error("down"));
+  refresh();
+  await settle();
+  assert.deepEqual([toolsFor(on), toolsFor(off)], [["reason", "web_search"], ["reason"]]);
+});
+
+test("another account gets nothing of the last one's choice, not even one that comes late", async () => {
+  let answer = (_: StudentTools) => {};
+  const { toolsFor, refresh, reset } = await choiceOf(async () => chosen(["reason"]));
+  const late = createToolChoice({
+    readStudentTools: () => new Promise((resolve) => void (answer = resolve)),
+  });
+  const session = createSessionEntry("draft", "en");
+  reset();
+  assert.equal(toolsFor(session), null);
+  refresh();
+  late.refresh();
+  late.reset();
+  answer(chosen(["reason"]));
+  await settle();
+  assert.deepEqual(toolsFor(session), ["reason", "web_search"]);
+  assert.equal(late.toolsFor(session), null);
 });
