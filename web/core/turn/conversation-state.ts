@@ -37,6 +37,8 @@ export interface SendMessageOptions {
    *  turns after that message are discarded; a send without it never
    *  discards any. */
   editedMessageId?: number;
+  /** The same as in the snapshot. */
+  editedSubmissionId?: string;
   /** Only for an edit whose page rows had to be looked up first; see
    *  ``newestSeenBelow``. Otherwise worked out when the edit is sent. */
   newestSeenMessageId?: number;
@@ -209,6 +211,8 @@ export interface MessageRequestSnapshot {
   replacesSubmissionId?: string;
   replacementRootSubmissionId?: string;
   replacementRequest?: Record<string, unknown>;
+  /** The question this is a new wording of, whose id on this page can be a temporary one. */
+  editedSubmissionId?: string;
   resourceSelection?: ResourceSelection;
   content: string;
   capability?: string | null;

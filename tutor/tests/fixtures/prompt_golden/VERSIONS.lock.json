@@ -76,44 +76,44 @@
     "version": 5
   },
   "dialogue/planner/wiki/C1-own-work-or-conjecture": {
-    "sha256": "3b6003a64fce34f4da435cc3396c75355c1be2b026bf2ba2cbdd574958e028a4",
-    "version": 8
+    "sha256": "5abbdc561c171447ea1545f618cd9fbf448441df1919a0b969d66b143ff972ca",
+    "version": 9
   },
   "dialogue/planner/wiki/C2-noticed-a-contradiction": {
-    "sha256": "27b3ebb5aa21c6b1dc805d96b8021d035fdf2d78c4e752c872bb17030dea4929",
-    "version": 4
+    "sha256": "620f2b5da544cbcaa6d2cb565299f956625a345d92acc3568c34b3405d1223aa",
+    "version": 5
   },
   "dialogue/planner/wiki/C3-says-something-wrong": {
-    "sha256": "852a07c9efb531d705d428ff0acb9079a2f958b6d03b9c9e94fdd2cb7403fc44",
-    "version": 8
+    "sha256": "ad17a6cf63b6563387b4ee40047096155a7b68afa728038235f2948640dc4545",
+    "version": 9
   },
   "dialogue/planner/wiki/C4-wants-to-do-it": {
     "sha256": "fb3c63006ebde4f5318ec0188a6167aa9b98fad8b790663d18ff7c9a968a065b",
     "version": 3
   },
   "dialogue/planner/wiki/D1-did-not-follow": {
-    "sha256": "89af61b7c85eca3fe84a8d7836871a417577e2dab3c2c76851ad6951a84865fd",
-    "version": 6
+    "sha256": "3d7d6ac6cdc3a985ab21f40168ebd2c126f3ea3feb975a62ffac0bb717ea4ab6",
+    "version": 7
   },
   "dialogue/planner/wiki/D2-stuck-again": {
-    "sha256": "65d46245b7107cf32f27ba6ccb59614d28eff5b6c905308cf347e5f51dcfc0b1",
-    "version": 3
-  },
-  "dialogue/planner/wiki/D3-asks-for-a-different-way": {
-    "sha256": "ed879fa487db2383f4acd272b2c8316bdaea2fad5843398433c2d8a9f0be8d44",
-    "version": 5
-  },
-  "dialogue/planner/wiki/D4-thinks-tutor-is-wrong": {
-    "sha256": "6549344f3636f8745ab92e6e0dacb4d67106cc0f179896766eb9203baf55cd10",
-    "version": 6
-  },
-  "dialogue/planner/wiki/D5-got-it-wrapping-up": {
-    "sha256": "c78d8666521457cc9c9a317b09544d16f4602212a403388281242d6d269303b4",
+    "sha256": "3b2e562198d3027beadfa82f8b1fb05b7a2e7f2f9c21cb8909e53e8a1e48442e",
     "version": 4
   },
+  "dialogue/planner/wiki/D3-asks-for-a-different-way": {
+    "sha256": "35abe4e6a9ffc1e601bd4531b7ca9dd3488c608d87e69d992f2c6c506030eecc",
+    "version": 6
+  },
+  "dialogue/planner/wiki/D4-thinks-tutor-is-wrong": {
+    "sha256": "2b5fc0877813c00964ff15ba7a6ad799a52fcd6f9dfe0aed3fed47bbf4e8c189",
+    "version": 7
+  },
+  "dialogue/planner/wiki/D5-got-it-wrapping-up": {
+    "sha256": "63f7adcc8c31548ce57dbbeb5d7c643f81060bb035c56bfd144359e66c957f7e",
+    "version": 5
+  },
   "dialogue/planner/wiki/E1-unclear-start": {
-    "sha256": "48e7ce242025cd7447a7bb99a19a18087fe12b01b306cd4f1fd43fc2c7d64099",
-    "version": 2
+    "sha256": "2bfd3503149e3dbee42e8645d8019f4fb3aa3f90458391fcd92c6ce4d2c82ff3",
+    "version": 3
   },
   "dialogue/planner/wiki/T1-names-and-notation": {
     "sha256": "03dd176312cf0f9710957f7ae785c7225586a38df46912ff686cee45ea4b4f9b",
@@ -124,8 +124,8 @@
     "version": 3
   },
   "dialogue/planner/wiki/T3-how-much-per-turn": {
-    "sha256": "e0bed791eeaf4ace6fa11f096e7fdeac9664807473196bfafb9042a7a6ec45d6",
-    "version": 6
+    "sha256": "f40a3382ad1b3c8279aa094d6ba47b14b65b5587ba027b347cdf23074290f4ff",
+    "version": 7
   },
   "dialogue/planner/wiki/T4-compare-with-known": {
     "sha256": "662e6056214926aeff9aa171cca259a32842fff894d40e1819e2e21149d55ee5",

@@ -1,6 +1,6 @@
-<!-- version: 4 -->
+<!-- version: 5 -->
 <!-- src: Chi, Siler & Jeong 2004: tutors overestimate understanding. Person et al. 1995 (p.187): tutors assume "explained" means "understood". Ahtisham et al. 2026: "checking understanding" responses have the lowest recovery (7.9–13.6%). Gick & Holyoak 1983 (p.33): stated structure is recalled in new settings. Barnett & Ceci 2002: transfer by distance. Adesope et al. 2017: practice testing g≈.61, one is enough. Metcalfe 2017 (p.6.6–6.7): asking for the correct reasoning helps; errors shown by others harm — the student does the variant. "Got it" ends the explaining but does not show understanding. Point closed → one line in the student's words to the record (point_closed). -->
-<!-- cases: written for this page, except the calculus case. Checked: clearance > GFR if filtered and secreted (PAH), ≈ 0 if filtered and fully reabsorbed (glucose); x and −x are both infinitely large as x → ∞ and sum to 0. Moon: rotation and revolution both about 27.3 days (sidereal). Comparative advantage: cloth costs A 6/2 = 12/4 = 3 loaves, B 3/3 = 1; at first B is faster at cloth (3 > 2), in the variant A is (4 > 3). -->
+<!-- cases: Optics: Jane Marcet, Conversations on Natural Philosophy, Philadelphia, John Grigg, 1826, Conversation XVI (https://www.gutenberg.org/ebooks/36691, public domain, read 2026-12-25); taken: an object at the bottom of a cup hidden by the rim and seen again once water is poured in, the pupil explaining it herself, the teacher saying she has it and adding that the image is seen higher than the object, the pupil drawing the consequence for the bottom of a stream, the teacher confirming and adding that water is deeper than it looks; changed: a flower painted in a cup replaced by a coin in a mug, wording new, nothing translated, the remark on the Sun's position left out. The optics used is current. Checked: refraction away from the normal on leaving water, so a ray from the coin that cleared the rim and passed above the eye is bent down into it, while the ray the rim blocked stays blocked; apparent depth for near-vertical viewing d/n = 1.33/1.33 = 1.0 m (n = 1.33). Finance: MIT OpenCourseWare 15.401, Andrew Lo, fall 2008, "Risk and Return, Part II", transcript p.9–10 (https://ocw.mit.edu/courses/15-401-finance-theory-i-fall-2008/resources/part-ii-of-risk-and-return/, CC BY-NC-SA 4.0, found 2026-12-25); taken: after the co-movement of one stock and the index, a student asks whether it would hold with that stock taken out of the index, the teacher says yes with the reason that it is one stock among many, and uses the moment to separate same-month co-movement from predicting next month; changed: the company and index replaced by an unnamed stock at about 1% of a three-hundred-stock index, wording new. Checked: a stock at about 1% weight changes the index little when removed, and common news drives the co-movement; monthly returns show strong same-month correlation with the market and little predictability from the previous month. Cosmology: MIT OpenCourseWare 8.286, Alan Guth, fall 2013, lecture 5, transcript p.10 (https://ocw.mit.edu/courses/8-286-the-early-universe-fall-2013/resources/lecture-5-cosmological-redshift-and-the-dynamics-of-homogeneous-expansion/, CC BY-NC-SA 4.0, found 2026-12-25); taken: "we would get a blue shift if a(t) were decreasing, right?", "that's right", and nothing more; changed: the student first states the redshift relation in their own words, the variant is put as a number (a twice today's value at emission) rather than as a contracting universe, wording new. Checked: 1 + z = a(received)/a(emitted); a doubling gives z = 1; a at emission twice today's gives 1 + z = 1/2, z = −1/2, a blue shift. Calculus: see provenance below. Checked: x and −x are both infinitely large as x → ∞ and sum to 0. -->
 <!-- provenance (calculus case): derived from a student-written handout, rewritten, used with permission; no handout text excerpted. -->
 
 # D5 The student says they've got it, or has the answer
@@ -26,37 +26,37 @@ How much of this to do depends on the student. Some answer closing questions and
 
 ## Cases
 
-### Astronomy: the student has the answer
+### Optics: the student has the answer, and carries it one step
 
-The student came asking why we always see the same side of the Moon.
+The student came asking why a coin at the bottom of an empty mug, hidden by the rim, comes into view when water is poured in.
 
-> **学生：** 我明白了：它绕地球转一圈的时间里，自己也正好转了一圈，所以朝着我们的总是那一面。
+> **学生：** 我想明白了：光从水里出来进到空气会偏折，原来从我眼睛上方过去的光，往下折了一点，正好越过杯沿进到眼睛里了。
 >
-> **导师：** 对，就是这样，两个都是大约 27.3 天。
-
-That is the whole turn. Why the two periods came to be equal is a good question, and the student has not asked it.
-
-### Economics: one variant that discriminates
-
-In an hour A makes 6 loaves or 2 pieces of cloth, and B makes 3 loaves or 3 pieces of cloth. The student has worked out who should make what.
-
-> **学生：** 懂了，谁放弃的少谁来做。做一块布，甲要放弃 3 个面包，乙只放弃 1 个，所以布归乙，面包归甲。
+> **导师：** 对，就是这样。顺着这个再多一点：眼睛是顺着进来的光往回看的，所以看到的硬币比它实际的位置高一些。
 >
-> **导师：** 对，比的是做一块布要放弃几个面包。想再试一下的话，改一个数，不做也行：甲学会了新手艺，一小时能做 12 个面包或 4 块布，乙不变。现在布该归谁？
-
-In the first version B is also the faster one at cloth, so a student who thinks "whoever is faster" got it right by luck. In the variant that student gives the cloth to A; the student's own sentence still gives it to B, because A's cloth still costs 3 loaves. The teacher does not say this in advance.
-
-### Renal physiology: a variant that changes one thing
-
-> **学生：** 清楚了：清除率就是每分钟把多少血浆里的某种物质完全清掉，$UV/P$。肌酐基本上只是被滤过，所以它的清除率约等于肾小球滤过率。
+> **学生：** 那池塘底看着也比实际浅？
 >
-> **导师：** 对。想再试一下的话，换一种物质，不做也行：它被滤过以后，肾小管还会把血里剩下的再往尿里送。它的清除率比肾小球滤过率高，低，还是一样？
->
-> **学生：** 高。送进尿里的更多，被清干净的血浆也就更多。
->
-> **导师：** 对。
+> **导师：** 对。从正上方看，1.33 米深的池底看上去大约在 1 米处，水比看上去深。
 
-A student who had only kept the last clause, that clearance is the filtration rate, would have answered that they are the same.
+The confirmation came first, in the student's terms. The one point added follows from the student's own sentence, and the next step after it came from the student; the teacher only confirmed it and gave its size.
+
+### Finance: the variant came from the student
+
+The student had seen that, month by month, the return on one company's stock, about 1% of an index of three hundred stocks, and the return on the index move closely together.
+
+> **学生：** 懂了，它跟着大盘涨跌，是因为大家受同样的经济消息影响。那要是把它从指数里拿掉，这个关系应该还在吧？
+>
+> **导师：** 在。它只占指数的 1% 左右，拿掉以后指数几乎不变；它和其他股票一起涨跌的原因，就是你说的同一批消息，跟它在不在指数里没关系。要分清的只有一点：这是同一个月里的关系。拿这个月的指数去猜它下个月涨不涨，就看不出什么关系了。
+
+The student changed one thing themselves and gave the reason with it, so the teacher had no variant to offer. The confirmation keeps their reason, and the one line added is the distinction their sentence left open.
+
+### Cosmology: one change, and nothing more to add
+
+> **学生：** 懂了：$a$ 是宇宙的尺度因子，光在路上时 $a$ 变大，波长跟着拉长，$1+z=a_{收}/a_{发}$，发出时 $a$ 是现在的一半，$z=1$。反过来，要是发出时 $a$ 是现在的两倍，$z$ 就成了 $-1/2$，波长变短了？
+>
+> **导师：** 对，波长变短就是蓝移，宇宙收缩时会这样。
+
+That is the whole turn. The student's own variant changed one thing, and a student who had only kept "far away means red" would have got it wrong.
 
 ### Calculus: a true-or-false at the edge
 

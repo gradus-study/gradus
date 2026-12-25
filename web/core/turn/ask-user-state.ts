@@ -1,6 +1,7 @@
 // Modified by the Gradus project, 2026.
 // SPDX-License-Identifier: Apache-2.0
 // Derived from DeepTutor: web/lib/ask-user-state.ts.
+import type { AskUserAnswer } from "./ask-user-card";
 import type { StreamEvent } from "./protocol";
 import {
   MASTERY_QUESTION_KIND,
@@ -130,6 +131,36 @@ export function pendingAskUserKeyInMessages(
   return JSON.stringify(messages
     .map((message) => [...pendingCards(message.events, turnId, false)])
     .filter((keys) => keys.length > 0));
+}
+
+/** The last question that waits for the student among these events. */
+export const pendingAskUserCard = (events: StreamEvent[] | undefined, turnId?: string | null) =>
+  [...pendingCards(events, turnId, false)].at(-1);
+
+/** The server repeats the answers, or this many characters of a text. */
+const REPEATED = 200;
+export const isRepeatedWhole = (text: string) => Array.from(text).length <= REPEATED;
+
+/** Whether the answer that this question has is `said`, as far as the server repeats it. Undefined
+ *  when none is among these messages. */
+export function isAskUserAnswer(
+  said: { text?: string; answers?: AskUserAnswer[] },
+  messages: MessageWithEvents[], card: string, turnId?: string | null,
+): boolean | undefined {
+  const events = messages.flatMap((message) => message.events ?? []);
+  const asked = events.filter(({ type }) => type === "tool_result");
+  if (pendingCards(events, turnId, false).has(card) ||
+      !pendingCards(asked, turnId, false).has(card)) return undefined;
+  const { answers, reply_preview: preview } = events.findLast((event) => {
+    const { type, metadata } = event;
+    return type === "progress" && metadata?.ask_user_resolved === true &&
+      eventBelongsToTurn(event, turnId) &&
+      ["", card.slice("id:".length)].includes(String(metadata.ask_user_tool_call_id ?? "").trim());
+  })?.metadata ?? {};
+  const words = (all: unknown) => JSON.stringify(Array.isArray(all) && all.length
+    ? all.map(({ questionId, text }) => [questionId, text]) : null);
+  return words(answers) === words(said.answers) && (Boolean(said.answers?.length) ||
+    Array.from(said.text ?? "").slice(0, REPEATED).join("") === preview);
 }
 
 /**

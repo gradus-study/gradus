@@ -1,7 +1,7 @@
-<!-- version: 6 -->
+<!-- version: 7 -->
 <!-- src: no separate dialogue/handout forms; default about one screen; longer content gets an outline first or steps; proofs and derivations stepwise or whole by student information. Mayer segmenting principle (d≈0.98). VanLehn et al. 2003 (p.226–227): with difficulty controlled, shorter explanations go with learning. VanLehn 2011 (p.208–212): step-level feedback (0.76) beats answer-level (0.31); finer than a step (sub-step, 0.40; sub-step vs step 0.16, none significant) adds nothing. Ahtisham et al. 2026 (PDF p.11–12): each extra stuck turn lowers recovery odds — over-fine splitting has a cost. The page lists when a question earns its place, because a planner otherwise sets one in nearly every turn. -->
 <!-- note: questions stand before a concept, after a full unit or at a fork, and none between steps, because only there does the answer decide what comes next. -->
-<!-- cases: written for this page. Checked: U = xy, budget p_x x + p_y y = m: MU_x/p_x = MU_y/p_y gives p_x x = p_y y, so x = m/(2p_x), y = m/(2p_y). RAAS order: renal perfusion ↓ → renin → angiotensin I → (ACE) angiotensin II → vasoconstriction, aldosterone → Na+ retention. Epidemiology: 10·0.05·5 = 2.5; 4·0.05·5 = 1; immune share above 1 − 1/2.5 = 60% (homogeneous mixing, fully protective immunity). -->
+<!-- cases: Genetics, worked whole: Jane Marcet, Conversations on Political Economy, London, Longman, 1839, "On Value and Price" (https://archive.org/details/conversationson00haldgoog, public domain, read 2026-12-25); taken: the teacher states the structure, works one item through whole and stops; the pupil asks to try the next item herself, the teacher confirms, and the pupil's next question goes a level down; changed: the decomposition of a price (the same source is used on C1) replaced by Mendelian crosses, nothing translated; the source's economics is not used. Checked: Aa × Aa gives AA : Aa : aa = 1 : 2 : 1, phenotypes 3 : 1; Aa × aa gives Aa : aa = 1 : 1 (enumerated by program); genes multiply separately only when inherited independently, not when linked. Genetics, over-split: Plato, Meno, the passage with the boy and the square (82b–85b, by the usual numbering), Jowett translation (https://www.gutenberg.org/ebooks/1643, public domain, read 2026-12-25); taken: the form, where each step of the reasoning sits in the teacher's question and the boy answers "yes", "true", "certainly"; changed: the same cross as the case above, nothing translated. Thermodynamics: MIT OpenCourseWare 5.60, Moungi Bawendi, spring 2008, lecture 5, transcript p.11–12 (https://ocw.mit.edu/courses/5-60-thermodynamics-kinetics-spring-2008/resources/lecture-5-adiabatic-changes/, CC BY-NC-SA 4.0, found 2026-12-25); taken: before the comparison, a prediction asked for; one fact already learnt given as a hint (the irreversible path does less work); a second try; when that does not get there, the teacher stops asking and finishes it; changed: a class vote turned into one student, the reminder about the last vote and the limiting case left out, wording new. Checked: adiabatic, ΔU = −W; against a constant external pressure equal to the final pressure less work is done than on the reversible path; monatomic, 300 K, 2 → 1 atm: reversible 300 · 0.5^0.4 = 227.4 K, irreversible (C_v + R/2)/(C_v + R) · 300 = 240 K (by program). Physiology: written for this page, synthetic. Checked: RAAS order: renal perfusion ↓ → renin → angiotensin I → (ACE) angiotensin II → vasoconstriction, aldosterone → Na+ retention. -->
 
 # T3 How much to put in one turn, and where to stop
 
@@ -33,49 +33,45 @@ They do not come between two lines of a calculation. When the student asked to b
 
 ## Cases
 
-### Economics: a derivation in steps
+### Genetics: one cross worked whole, the next one theirs
 
-The student's earlier messages show they can compute marginal utility.
+> **学生：** 给了亲本的基因型，后代各种类型的比例怎么推？
+>
+> **导师：** 分三步：写出每个亲本能产生哪些配子、各占多少；把两边的配子两两配对；按基因型归类，再看表现型。
+>
+> 拿 $Aa\times Aa$ 走一遍，$A$ 对 $a$ 显性。每个亲本产生 $A$ 和 $a$ 两种配子，各占一半。两两配对有四种，各占 1/4：$AA$、$Aa$、$aA$、$aa$。中间两种是同一个基因型，所以 $AA:Aa:aa=1:2:1$；$AA$ 和 $Aa$ 看起来一样，表现型是显性 : 隐性 $=3:1$。
+>
+> **学生：** 我拿 $Aa\times aa$ 试一下：一边是 $A$、$a$ 各一半，另一边只有 $a$，配起来 $Aa:aa=1:1$，表现型也是 1:1。
+>
+> **导师：** 对。
+>
+> **学生：** 那两对基因的时候，是不是也能一对一对分开算，再乘起来？
 
-> **学生：** 效用 $U=xy$，收入 $m$，价格 $p_x$、$p_y$，两种商品的需求函数怎么推出来？
->
-> **导师：** 分三步：先写出最优时要满足的条件，再和预算合在一起，最后解出 $x$ 和 $y$。
->
-> 第一步。最优时，最后一元钱花在哪种商品上，增加的效用都一样；不一样的话，把钱挪过去还能更好。写成边际效用除以价格：
->
-> $$\frac{MU_x}{p_x}=\frac{MU_y}{p_y}$$
->
-> 这里 $MU_x=y$，$MU_y=x$，代进去整理，得 $p_xx=p_yy$，也就是两种商品上花的钱一样多。
->
-> 第二步是把它代进预算 $p_xx+p_yy=m$。你来接，还是我往下写？
->
-> **学生：** $2p_xx=m$，所以 $x=\frac{m}{2p_x}$，$y=\frac{m}{2p_y}$。第三步也一起出来了。
->
-> **导师：** 对，两个需求函数都有了。
+The outline came first, one cross was given whole, and the turn stopped at the end of that unit, where the next cross was within the student's reach. The student took it without being asked, so one word was enough in reply. Their next question goes a level down, and the explanation goes there next: yes, when the two genes are inherited independently, and not when they are linked.
 
-The outline came first, the step with the new idea was given whole, and the turn stopped where the rest was within the student's reach. They took two steps at once, so nothing more was split.
+A student who wrote that the exam is tomorrow and asked for the method in full would get the three steps and several crosses in one turn, under the same three headings.
 
-A student who wrote that the exam is tomorrow and asked for the whole derivation would get all three steps in one turn, under the same three headings.
+### Genetics: what over-splitting looks like
 
-### Economics: what over-splitting looks like
+The same cross, cut into questions:
 
-The same first step, cut too fine:
+> **导师：** $Aa$ 产生的配子有 $A$ 和 $a$ 两种，对吧？
+>
+> **学生：** 对。
+>
+> **导师：** 各占一半，是吧？
+>
+> **学生：** 是。
+>
+> **导师：** 另一个亲本也一样，对吗？
+>
+> **学生：** 对。
+>
+> **导师：** 那 $A$ 和 $A$ 配到一起的概率就是 $\tfrac12\times\tfrac12$，对不对？
+>
+> **学生：** 对。
 
-> **导师：** 最优时要满足什么条件？
->
-> **学生：** 边际效用除以价格相等。
->
-> **导师：** 那 $MU_x$ 是多少？
->
-> **学生：** $y$。
->
-> **导师：** $MU_y$ 呢？
->
-> **学生：** $x$。
->
-> **导师：** 好，代进去是什么？
-
-Four questions for one line that the student could have written, or read, in one turn.
+The reasoning is all in the tutor's questions; the student's part is to agree. Four turns, and nothing in them shows whether the student could do the next cross. The version above gave one cross whole and left the next to them.
 
 ### Physiology: a long regulatory chain
 
@@ -91,17 +87,23 @@ Four questions for one line that the student could have written, or read, in one
 
 The full chain has about eight links. The turn stops where it branches, and the answer shows which branch needs explaining and which does not.
 
-### Epidemiology: stopping at a fork
+### Thermodynamics: a prediction before the idea
 
-The student can already say why an outbreak grows: each case passes the infection to more than one other person.
+The student has the first law and knows that an ideal gas's internal energy depends only on its temperature. Next comes comparing a reversible and an irreversible adiabatic expansion, and the tutor stops before it:
 
-> **导师：** 平均一个病人传给几个人，可以写成：每天接触几个人 × 每次接触传染的概率 × 传染期有几天。这里是 $10\times0.05\times5=2.5$。要让疫情停下来，得把它压到 1 以下。你会动哪一项？
+> **导师：** 同一份理想气体，从同一个状态绝热膨胀到同一个末压，一次可逆，一次不可逆。你先猜：哪一次末温更低？
 >
-> **学生：** 减少接触。每天 4 个人就是 $4\times0.05\times5=1$，还要再少一点。打疫苗也行吧，是不是让传染期变短？
+> **学生：** 不可逆吧，不可逆损失多。
 >
-> **导师：** 减少接触，对。疫苗也行，不过主要不是靠缩短传染期：病人每天还是接触 10 个人，其中有免疫力的人不会被传染。如果一半人有免疫力，2.5 就变成 $2.5\times0.5=1.25$；要低于 1，有免疫力的人得超过 60%。
+> **导师：** 给你一条学过的：膨胀到同样的压强，不可逆过程对外做的功比可逆的少。再想想？
+>
+> **学生：** 做功少……那跟温度怎么连起来？我还是不知道。
 
-The turn stopped where the student had what they needed to propose the next move, and what came next followed their two proposals, one right and one half right.
+The guess showed the picture the student brought ("irreversible loses more"), which was worth knowing before the explanation. One fact moved them half way; the second reply stalls. The teacher does not ask again, and finishes it:
+
+> **导师：** 绝热没有热量进出，$\Delta U=-W$，$W$ 是气体对外做的功。做的功少，内能就降得少；理想气体的内能只看温度，所以不可逆的末温更高，可逆的那次更冷。你开始那个“损失”的感觉放在这里不对：不可逆少的是对外做的功，这部分没有从内能里拿走。
+
+The question stood where the answer decided what came next, and the stall was dealt with at that step.
 
 ## Why
 

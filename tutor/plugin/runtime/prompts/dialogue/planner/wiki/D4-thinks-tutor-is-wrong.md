@@ -1,6 +1,6 @@
-<!-- version: 6 -->
+<!-- version: 7 -->
 <!-- src: Chi, Siler & Jeong 2004: tutors rarely check their own model of the student; the same applies to checking their own statements. The student's attachment outranks course material and model knowledge; conflicts are stated. Metcalfe 2017 (p.6.5–6.8): correction should state the correct answer and keep the error's context; corrections of confidently held errors are remembered well (hypercorrection), which applies to the tutor's own corrections as seen by the student. -->
-<!-- cases: written for this page, synthetic. Checked: carrier probability of an unaffected sibling 2/3 (parents both Aa); child with a carrier 2/3 · 1/4 = 1/6. Python 3: round(2.5) = 2, round(3.5) = 4 (ties to even; both values are exact in binary). Glucose clearance ≈ 0 below the renal threshold. 70 × 70 mL = 4.9 L/min; textbook resting ranges vary (5–6, 4–8 L/min). -->
+<!-- cases: all four take only a situation and the teaching moves from a real class; problems, numbers and wording are new, nothing quoted or translated. Finance: Open Yale Courses, John Geanakoplos, ECON 251, fall 2009, lecture 26 (https://oyc.yale.edu/economics/econ-251/lecture-26, CC BY-NC-SA 3.0, found 2026-12-25); taken: a first question about a wrong value, answered by the teacher as confusion with an explanation of something correct; a second "I'm still confused" that says where the doubt is; the teacher admits the error, thanks the student, says which two quantities were mixed up, and redoes the later consequence with the corrected value; changed: the collateral model replaced by monthly compounding, the error is now simple addition of monthly rates, the teacher's second slip while correcting and the repeated thanks left out, one student instead of two. Checked: 1.01¹² = 1.126825, effective rate 12.68%; 10000 × 1.01¹² = 11268.25 (by program); 10000 × 1.12 = 11200. Physics: Open Yale Courses, Ramamurti Shankar, PHYS 200, fall 2006, lecture 7 (https://oyc.yale.edu/physics/phys-200/lecture-7, CC BY-NC-SA 3.0, found 2026-12-25); taken: "shouldn't that be positive?" about U = −GMm/r, "no", a check on the spot by differentiating, then the doubt turned to mgh and the different zero points; changed: the class question turned into a one-to-one explanation, the ΔU ≈ mgh line added, wording new. Checked: F = −dU/dr = −GMm/r², attractive (numerical derivative agrees at r = 7·10⁶ m); −GMm/(R+h) + GMm/R = GMmh/(R(R+h)) ≈ mgh with g = GM/R² (h = 100 m: 981.94 against 981.95 J for 1 kg). Renal physiology: MIT OpenCourseWare 9.13, Nancy Kanwisher, spring 2019, lecture 10, transcript p.21 (https://ocw.mit.edu/courses/9-13-the-human-brain-spring-2019/resources/lecture-10-development-nature-nurture-i/, CC BY-NC-SA 4.0, found 2026-12-25); taken: a student sets an earlier statement of the teacher's against a later one, the teacher adds the one missing qualifier and both stand; changed: brain wiring replaced by glucose in urine, the qualifier is "final urine". Checked: glucose is freely filtered at the glomerulus and in health fully reabsorbed in the proximal tubule; glucosuria appears when plasma glucose exceeds the renal threshold. Algorithms: MIT OpenCourseWare 6.006, fall 2011, recitation 3, transcript p.12–13 (https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-fall-2011/resources/recitation-3-document-distance-insertion-and-merge-sort/, CC BY-NC-SA 4.0, found 2026-12-25); taken: a student says a line runs at most a larger number of times, the teacher restates the claim and its reason, agrees it is a bound, explains why their own is tighter, and says both are right; changed: document distance replaced by breadth-first search. Checked: with marking on enqueue each vertex enters the queue at most once (≤ V − 1 inside the loop, V with the start); neighbour checks 2E for an undirected graph; V is the tighter bound only when E exceeds V (a sparse or disconnected graph can have E < V); total O(V + E); random graphs checked by program. -->
 
 # D4 Thinks the tutor said something wrong
 
@@ -24,41 +24,59 @@ How firmly to answer depends on what the check shows, not on how confident the s
 
 ## Cases
 
-### Genetics: the tutor was wrong, and a later line used it
+### Finance: the tutor was wrong, and a later line used it
 
-The question was about a healthy woman whose brother has an autosomal recessive disease and whose parents are both healthy. The tutor said she is a carrier with probability 1/2, and that her child with a carrier would be affected with probability 1/8.
+The question was a loan at 12% a year, compounded monthly. The tutor wrote that the monthly rate is 1%, that over a year this comes to 12%, and so a loan of 10000 yuan means repaying 11200 yuan after a year.
 
-> **学生：** 她是携带者的概率，我算的是 2/3，不是 1/2。
+> **学生：** 为什么一年下来是 12%？
 
-Redoing it: both parents must be $Aa$, so their children are $AA:Aa:aa=1:2:1$, and she is known not to be $aa$. The student is right.
+The tutor took it as a question about the monthly rate:
 
-> **导师：** 你是对的，是 2/3，我写的 1/2 错了。父母都是 $Aa$，孩子里 $AA:Aa:aa=1:2:1$，1/2 是 $Aa$ 在全部孩子里的比例。可是已经知道她没有发病，$aa$ 要先去掉，剩下 $AA:Aa=1:2$，所以是 2/3。
+> **导师：** 年利率 12% 按月计，每个月就是 $12\%\div12=1\%$，一年 12 个月，合起来是 12%。
 >
-> 后面那一步也要跟着改：她和一位携带者生的孩子，患病的概率是 $\frac23\times\frac14=\frac16$，不是 1/8。
+> **学生：** 我还是不太明白。每个月 1% 是利滚利啊，一年不应该是 $1.01^{12}$ 吗？那就不止 12% 了吧。
 
-The student had not noticed the 1/8. Left alone, it would have gone into their homework.
+The first message was a doubt put as a question, and the reply explained the part that was right. The second says where the doubt is. Redoing it: the student is right.
 
-### Programming: the student is wrong
+> **导师：** 你说得对，是我错了，谢谢你追问。每月 1% 按月复利，一年是 $1.01^{12}\approx1.1268$，实际年利率约 12.68%，不是 12%。错在我把按月利滚利当成了 12 个 1% 直接相加。
+>
+> 后面那一步也要跟着改：借 10000 元，一年后要还约 11268 元，不是 11200 元。
 
-> **学生：** 你说 `round(2.5)` 得 2，错了吧，四舍五入明明是 3。
+The student had not asked about the 11200. Left alone, it would have gone into their homework.
 
-The teacher checks it first; it stands. The reply gives something the student can run, not only an assurance:
+### Physics: the student is wrong
 
-> **导师：** 是 2，你可以运行一下 `round(2.5)` 和 `round(3.5)`，结果是 2 和 4。Python 3 的 `round` 不是四舍五入：正好在两个整数中间时，它取偶数的那个。2.5 在 2 和 3 正中间，取 2；3.5 在 3 和 4 正中间，取 4。
+The tutor had written the gravitational potential energy of a satellite as $U=-\dfrac{GMm}{r}$.
+
+> **学生：** $U$ 前面怎么有个负号？我以为势能都是正的。
+
+The teacher checks it first; it stands. The reply gives something the student can check, not only an assurance, and then takes up what is likely behind the doubt:
+
+> **导师：** 是负的，可以当场验一下。力是势能对 $r$ 求导再取负号：$F=-\dfrac{dU}{dr}=-\dfrac{GMm}{r^2}$，负号表示指向地心，是吸引，对得上。要是 $U$ 取正号，算出来的力就朝外了。
+>
+> 你觉得奇怪，可能是因为地面附近的 $mgh$ 是正的。两个式子的零点取得不一样：$mgh$ 把地面算作 0，$-GMm/r$ 把无穷远算作 0。势能整体加减一个常数没有影响，有意义的是两处的差。从地面升高 $h$，用这个式子算差值，$h$ 远小于地球半径时约等于 $mgh$。
 
 ### Renal physiology: the tutor's sentence was missing a word
 
-> **学生：** 你说清除率是肾把一种物质从血浆里清掉有多快。可是我书上说葡萄糖的清除率是 0，葡萄糖明明会被滤过啊。
+Earlier the tutor had said that glucose does not appear in urine. Several turns later, on filtration, they said that small molecules, glucose among them, pass freely through the glomerulus.
+
+> **学生：** 你前面说葡萄糖不会出现在尿里，可刚才又说它能被滤过。滤过去不就进尿里了吗？
 
 Both can stand once the missing word is back:
 
-> **导师：** 书上是对的，我那句话漏了“最后”两个字：清除率看的是最后随尿排出去多少，$C=UV/P$，$U$ 是尿里的浓度，$V$ 是每分钟的尿量，$P$ 是血浆浓度。葡萄糖滤过以后，在肾小管里又全部被吸收回血液，血糖不太高时尿里没有葡萄糖，$U=0$，所以 $C=0$。它被滤过了，但没有被清除。
+> **导师：** 两句都对，是我前面那句漏了一个字：应该是“终尿”里没有。葡萄糖滤过以后在原尿里，到了近端小管又被全部吸收回血液，血糖不太高时，最后排出去的尿里基本没有葡萄糖。血糖高过肾能吸收的限度，终尿里才会出现。
 
-### Cardiovascular physiology: a range, not an error
+### Algorithms: two bounds, both right
 
-> **学生：** 心率 70，每搏 70 mL，你算出心输出量 4.9 L/min，不对吧？我笔记上正常值是 5 到 6。
+The tutor had analysed breadth-first search on a graph with $V$ vertices and $E$ edges, and said that the line which puts a newly found vertex into the queue runs at most $V$ times.
+
+> **学生：** 入队那一行在遍历邻居的循环里面，那不应该是 $E$ 次吗？
+
+The teacher restates the student's claim and checks it. It is a bound too:
+
+> **导师：** 你的意思是：这一行在边的循环里，每条边最多让它执行常数次，所以最多 $O(E)$ 次。这个上界是对的。边比顶点多的时候，我说的 $V$ 次更紧：这一行只在邻居还没被访问过时才执行，入队时就标记，每个顶点最多入队一次。
 >
-> **导师：** 算得没错：$70\times70=4900$ mL，就是 4.9 L/min。笔记上的 5 到 6 是成年人的大致范围，4.9 和 5 在这里没有区别。两边都不用改。
+> 两个都对。算总时间时，检查邻居本身就要 $O(E)$，按哪个界算，结果都是 $O(V+E)$。
 
 ## Why
 

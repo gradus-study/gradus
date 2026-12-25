@@ -1,9 +1,9 @@
-<!-- version: 8 -->
+<!-- version: 9 -->
 <!-- Situation page; read-only for the planner; returned by open_page("C3"). -->
 <!-- scope of the evidence: Brown & Clement 1989 is two case studies. -->
 <!-- src: Butterfield & Metcalfe 2001 (p.1491, p.1493–1494) and Metcalfe 2017 (p.6.6–6.11): high-confidence errors are corrected most readily once the right answer is given (hypercorrection), also on delayed tests; "wrong" alone does almost nothing, the correct answer and why must be given. Van Loon et al. 2015 via Metcalfe 2017 (p.6.12): conceptual errors also hypercorrect under refutation (state the student's idea, then refute), not under plain correct text. Grimaldi & Karpicke 2012 via Metcalfe 2017 (p.6.7): errors presented by someone else harm memory of the right answer — refute only what the student said. Brown & Clement 1989 (p.237–240, p.253–257): a conviction the student "already understands" needs an anchor case they already reason about correctly, explicit comparison, bridging cases when needed, and a new explanatory model; the failed cases accepted the mapping but had no new model. Person et al. 1995 (p.172–174, p.186–187): vague positive feedback on wrong answers is common and harmful; say plainly what is wrong. -->
 <!-- src: Chi, Slotta & de Leeuw 1994 (p.27, p.35–36): misconceptions within the right ontological category are not robust (73% corrected by reading a passage); process-as-substance misconceptions are robust, similar across students and persist after courses; teach the category first. -->
-<!-- cases: written for this page. Physiology checked: pyrogens → PGE2 in the preoptic hypothalamus → set point raised; during the rise the body generates and conserves heat (shivering, vasoconstriction, feeling cold); when the set point falls, sweating and vasodilation; antipyretics do not help in heat stroke. Anatomy checked: right recurrent laryngeal nerve hooks under the right subclavian artery (6th arch artery regresses on the right), left under the aortic arch at the ligamentum arteriosum (6th arch artery persists as the ductus). The spring/table bridge follows the idea in Brown & Clement 1989, rewritten, no excerpt. -->
+<!-- cases: each takes a situation and the teaching moves from a real class or a public-domain dialogue; problems and wording are new. Anatomy: Open Yale Courses, Michael McBride, CHEM 125a, fall 2008, lecture 16 (https://oyc.yale.edu/chemistry/chem-125a/lecture-16, CC BY-NC-SA 3.0, found 2026-12-25); taken: a student states two things the wrong way round, the teacher says "backwards", the student asks "do I?", the teacher repeats "yes" and gives one reason; changed: acids and bases to the main bronchi, nothing quoted or translated. Checked: the right main bronchus is wider, shorter and more vertical; the left passes under the aortic arch to a hilum further from the midline, longer and more oblique; aspirated foreign bodies lodge more often on the right. Chemistry: Jane Marcet, Conversations on Chemistry, 5th ed., 1817, conversation I (https://www.gutenberg.org/ebooks/26908, public domain); taken: the student takes decomposing to mean dividing into the smallest parts, the teacher names the misconceived idea, separates the two, gives a homely example, and the student restates it and applies it to a question of their own; changed: rewritten rather than translated, the bread example replaced by steam on a cold lid (an anchor the student already reasons about), the student's question is now about water. Checked: boiling is a physical change, steam is still H2O; electrolysis gives hydrogen and oxygen, which do not turn back into water on cooling; water is a compound, not an element. Mechanics: Jane Marcet, Conversations on Natural Philosophy, Philadelphia, John Grigg, 1826, conversation II (https://www.gutenberg.org/ebooks/36691, public domain); taken: "the heavier a body, the more readily it falls", a bodily anchor (moving a heavier load needs more force), the student accepts the reasoning but not the conclusion because of everyday experience, and only air resistance settles it; changed: the physics rewritten in present terms (the source's account of force is dated), the anchor given by the teacher instead of a second student, a cart instead of pulling weights. Checked: weight ∝ mass, so a = mg/m = g without air; a crumpled sheet and a book dropped together land almost together; a sheet laid on a book falls with it; a hammer and a feather fell together on the Moon (Apollo 15); with drag, of two bodies of the same shape and size the heavier falls slightly faster. -->
 
 # C3 The student says something wrong
 
@@ -44,45 +44,47 @@ The teacher refutes only what the student said; listing other common misconcepti
 
 ### Anatomy: a swapped fact
 
-> **学生：** 复习颈部：左喉返神经绕过左锁骨下动脉，再往上走到喉。
+> **学生：** 复习呼吸系统：右主支气管比左边的细长、更斜，所以误吸的异物多半掉进左边，对吧？
 >
-> **导师：** 不对，绕锁骨下动脉的是右边那条，左喉返神经绕的是主动脉弓。
+> **导师：** 说反了。右主支气管更粗、更短、更陡直，细长偏斜的是左边那条，所以异物多掉进右边。
 >
-> 原因在发育。两边的神经本来都绕在第六弓动脉下面。左边的这条动脉留了下来，成为动脉导管，出生后变成动脉韧带，连着主动脉弓，所以神经停在那里。右边的消失了，神经就往上移，到锁骨下动脉才被挡住。
+> **学生：** 啊？是吗？
+>
+> **导师：** 是。心脏偏左，左主支气管要从主动脉弓下面横着伸到更远的左肺门，所以长而斜；右边的几乎顺着气管往下走。
 
-One correction, one reason, back to the revision.
+Asked "really?", the teacher repeats the verdict once, without softening it, and gives the one reason. Then back to the revision.
 
-### Pathophysiology: a wrong picture of fever
+### Chemistry: a wrong picture of decomposition
 
-> **学生：** 发烧就是感染产的热太多，身体散不掉。可是感染还在，退烧药怎么能退烧呢？
+> **学生：** 水烧开变成水蒸气，就是把水分解成很小的颗粒了吧？那书上为什么说水要电解才能分解？
 >
-> **导师：** 照你的想法，身体在被动挨热，应该拼命散热才对。想想刚开始发烧的时候，人有什么感觉，皮肤是什么样？
+> **导师：** 你是把“分解”理解成“分成很小的部分”。先看一个你熟悉的：锅里的水蒸气碰到冷的锅盖，会变成什么？
 >
-> **学生：** 怕冷，打寒战，手脚冰凉……打寒战是在产热，手脚凉是血管收缩，在保热。身体自己在升温？
+> **学生：** 水珠。……那水蒸气里还是水，只是散开了。
 >
-> **导师：** 对。下丘脑管着一个体温的目标值。感染时，下丘脑里的前列腺素 $\text{E}_2$ 增多，把目标值调高，比如调到 39 °C。这时 37 °C 就算偏冷，身体于是产热、保热，一直升到 39 °C。
+> **导师：** 对，这就是分开和分解的区别。分开是同一种东西变成小块或者散开，东西本身没变，水蒸气冷下来还是水。分解是变成了别的东西：电解水得到氢气和氧气，它们怎么冷也变不回水，因为每个水分子都拆成了氢和氧。
 >
-> 退烧药减少前列腺素 $\text{E}_2$ 的合成，目标值降回来，人就出汗、皮肤发红，把热散掉。所以感染还在，体温也能降。
+> **学生：** 那水就不是元素了，因为它还能分解成氢和氧？
 >
-> 你原来的想法用在中暑上是对的：目标值没有变，热真的散不掉。所以中暑吃退烧药没有用。
+> **导师：** 对。
 
-The anchor, how a fever begins, was something the student already knew correctly. The new account answers the question they came with, and the last lines say where the old idea holds.
+The anchor, steam on a cold lid, was something the student already reasoned about correctly. The new distinction answers the question they came with, and the student used it at once on a question of their own.
 
-### Mechanics: a bridge when the anchor is too far
+### Mechanics: understood, still not believed
 
-> **学生：** 桌子怎么会往上推书？它只是挡在那里。
+> **学生：** 重的东西受的重力大，所以落得更快。
 >
-> **导师：** 把书放在一根竖着的弹簧上，弹簧推书吗？
+> **导师：** 你是说力越大，落得越快。用同样的力推一辆空购物车和一辆装满的，哪辆起步快？
 >
-> **学生：** 推，弹簧被压短了。可是桌子又不是弹簧。
+> **学生：** 空的。装满的要用更大的力才能一样快。
 >
-> **导师：** 那换成一块薄木板，两头架起来，书放中间，板被压弯了。板推书吗？
+> **导师：** 下落也是这样。10 kg 的球受的重力是 1 kg 的十倍，可它要推动的质量也是十倍，两边抵掉，加速度一样，都是 $g$。
 >
-> **学生：** 推吧，它弯了，想弹回去。
+> **学生：** 道理我听懂了，可是书和纸一起放手，明明书先落地。
 >
-> **导师：** 板越厚，弯得越少，最后就是桌面。桌面也弯了一点，只是小得看不见，它往上推书的力就是这样来的。
+> **导师：** 那是空气。把纸揉成一团再和书一起放，几乎同时落地；把纸平放在书上面，它跟着书一起落。在月球上没有空气，有人让锤子和羽毛一起落下，同时着地。你原来的想法在空气里对一部分：形状、大小都一样时，重的受空气影响小一些，会落得稍快。
 
-Spring to table was too long a step; the sagging board shares something with each.
+The cart was an anchor the student reasons about correctly, and the reasoning was accepted; the belief was not, because the book and the sheet still stood against it. The crumpled sheet connects the reasoning to what they see, and the last line says where the old idea holds.
 
 ## Why
 

@@ -190,7 +190,7 @@ test("ignores what comes late for an account that has left", async () => {
   const before = at.flow.state.get();
   const { selectedKey, sessions } = before.conversations;
   assert.deepEqual(Object.keys(sessions), [selectedKey]);
-  assert.deepEqual([sessions[selectedKey!].messages, before.returned], [[], null]);
+  assert.deepEqual([sessions[selectedKey!].messages, before.returned], [[], {}]);
   assert.equal(socket.readyState, 3);
   socket.receive(2, "session_meta", { title: "Theirs" });
   assert.equal(at.flow.state.get(), before);
@@ -357,7 +357,7 @@ test("forgets a returned message and what was still to be said with the account"
   const at = await page([]);
   await at.ask("Why?");
   refuse("attachment_unavailable");
-  assert.equal(at.flow.state.get().returned?.content, "Why?");
+  assert.equal(at.flow.state.get().returned.s1?.content, "Why?");
   await at.ask("Why not?");
   const before = at.problems.length;
   at.flow.conversations.step(() => {
@@ -365,7 +365,7 @@ test("forgets a returned message and what was still to be said with the account"
     anotherAccount(at);
   });
 
-  assert.equal(at.flow.state.get().returned, null);
+  assert.deepEqual(at.flow.state.get().returned, {});
   assert.equal(at.problems.length, before);
   at.stop();
 });
@@ -537,7 +537,7 @@ for (const leaves of ["conversation", "account"]) {
     await pass(1_000);
 
     assert.equal(await retried, false);
-    assert.equal(at.flow.state.get().returned, null);
+    assert.deepEqual(at.flow.state.get().returned, {});
     if (leaves === "account") {
       assert.deepEqual(at.open.messages, []);
       // The browser still has it for the account that wrote it.
@@ -705,7 +705,7 @@ for (const outcome of ["is taken", "is held back", "needs another file"]) {
     isLast = true;
     assert.equal(await at.flow.edit(id!, "Wording 4"), true);
     assert.equal(requests.length, 5);
-    const returned = at.flow.state.get().returned?.content;
+    const returned = at.flow.state.get().returned.s1?.content;
     await at.flow.reader.read("s1");
 
     // The browser's copy of the last one stays until the server is seen to have it.

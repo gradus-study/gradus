@@ -30,6 +30,12 @@ export type TurnProblem =
   | { code: "editNotSent"; title: string }
   /** A question is still there, or may be. */
   | { code: "deleteFailed" }
+  /** Nobody knows whether an answer to the tutor's question has arrived. It can be given again. */
+  | { code: "replyUnconfirmed" }
+  /** What the tutor asked has another answer by now, so this one was not taken. */
+  | { code: "alreadyAnswered" }
+  /** The server could not be asked to change the learning mode. */
+  | { code: "learningModeNotChanged" }
   /** The server refused a request and says why. */
   | { code: "refused"; message: string };
 
@@ -41,6 +47,8 @@ export type TurnNotice =
   | { code: "filesTaken"; sessionId: string; files: MessageAttachment[] }
   /** A question was deleted, so lists of conversations and side chats are out of date. */
   | { code: "conversationsChanged" }
+  /** The tutor's question was over, so the words meant for it went as a message of their own. */
+  | { code: "sentAsMessage" }
   /** Another account has taken over the page, and nothing of the last one is open any more. */
   | { code: "accountChanged" };
 

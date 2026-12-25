@@ -2398,7 +2398,7 @@ export default function ChatWorkspace() {
     const prefill = prefillInputRef.current;
     if (!prefill) return;
     acceptReturnedMessage?.();
-    const { content, attachments: kept, missing, edit } = returnedMessage;
+    const { content, attachments: kept, missing, isRefused, edit } = returnedMessage;
     if (edit) {
       setRetryingTurn({
         sessionKey: state.sessionKey,
@@ -2408,7 +2408,7 @@ export default function ChatWorkspace() {
     }
     takeBackAttachments(kept);
     prefill(content, { keep: true });
-    showAttachmentError(refusedFilesMessage(missing, t));
+    if (isRefused) showAttachmentError(refusedFilesMessage(missing, t));
     focusComposerRef.current?.();
   }, [
     acceptReturnedMessage, returnedMessage, showAttachmentError, state.sessionKey, t,
