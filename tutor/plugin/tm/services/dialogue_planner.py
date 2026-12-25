@@ -137,7 +137,9 @@ def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -
                  "Only the cells given are replaced, so one cell can be put right alone; entries are applied in "
                  "order, and ids stay as they are. The result is the whole plan, with what the program found: whether each claim in run "
                  "holds, fails (difference is lhs−rhs), cannot be told or could not be read, whether what basis "
-                 "cites and from names exists, and, when a gist changed, which filled items rest on it. Only claims that "
+                 "cites and from names exists, and, when a gist or from changed, which filled items still have the say from "
+                 "before, their own or one resting on that gist. The writer reads only say, so a change of gist alone "
+                 "does not reach it. Only claims that "
                  "changed are calculated again. submit_plan may follow in the same reply. In an item null is a "
                  "cell not given; [] takes its claims away and \"\" its basis. shape, point_closed and "
                  "handoff_request are taken away by null."
@@ -151,8 +153,9 @@ def submit_tool_definition(protocol: str) -> Dict[str, Any]:
                  "Hand in the current plan and end planning; it takes no arguments. Refused while a point or the "
                  "question is not filled, a claim fails, a citation or a from points to nothing, an id is used "
                  "twice, an item about the student has an empty gist, or there is nothing to teach or ask, and when the change before "
-                 "it in the same reply was not made or not all of it. Held back once when points filled earlier "
-                 "rest on a gist changed in the same reply: look at them, then submit again. "
+                 "it in the same reply was not made or not all of it. Held back once for a change of gist or "
+                 "from in the same reply when an item it touches keeps the say from before: look at those items, "
+                 "then submit again. "
                  "A claim that cannot be told does not hold it back.",
                  {"type": "object", "additionalProperties": False, "properties": {}})
 
