@@ -24,31 +24,60 @@ Either way the conflict is resolved in this turn or the next, with the corrected
 
 ## Cases
 
-### Statistics: better in every group, worse overall
+### Demography: richer, yet more deaths
 
-> **学生：** 比较两种药的治愈率。轻症里新药 90%、旧药 80%，重症里新药 60%、旧药 50%，都是新药高。可是全部病人合起来，新药 66%，旧药 74%。我算了两遍，哪里不对？
+> **学生：** 作业里的表，甲国穷，乙国富，可甲国的粗死亡率是 4.9‰，乙国 9.35‰。乙国医疗好那么多，死的人反而多？是不是表印错了？
 
-The arithmetic is right, and the student has every number needed. What they have not looked at is who took which drug, so the step points there:
+Before treating it as a contradiction, the teacher checks the table is not misread; then the two beliefs go side by side.
 
-> **导师：** 数都没算错。撞在一起的是这两句：“每一组都更高”和“所以合起来也更高”。两种药各有 100 个病人，把其中轻症、重症各有多少写出来看看。
+> **导师：** 表没印错，按表里分年龄的两栏算，合计就是这两个数。撞在一起的是这两句：“乙国医疗好，人更不容易死”和“所以乙国的死亡率更低”。
 >
-> **学生：** 新药 20 个轻症、80 个重症，旧药 80 个轻症、20 个重症……新药收的大多是重症，重症本来就难治。所以要两边轻重的比例一样，“每组更高”才能推出“合起来更高”。
+> **学生：** 是不是乙国把婴儿也算进去了？
 >
-> **导师：** 对。病情相同的病人里，新药的治愈率都更高；66% 对 74% 比的是两群轻重不同的病人。
-
-The belief that needed a condition was the second one, and the student named the condition.
-
-### Physiology: retention without swelling
-
-> **学生：** 醛固酮让肾留住钠，留住钠就留住水，应该水肿才对。可是原发性醛固酮增多症的病人血压高、血钾低，却一般不水肿，为什么？
-
-The reasoning is sound as far as it goes, and nothing in the conversation shows the piece that would stop it. The teacher supplies it:
-
-> **导师：** 你的推理前半段是对的。要改的是没说出来的那一句：留下的钠会一直积累。
+> **导师：** 两国都算了，粗死亡率是所有年龄加在一起。把两国分年龄的死亡率和人口比例并排看看。
 >
-> 钠和水留下来，血容量增加，血压升高。血压高了，肾排出的钠也会增加；心房被撑大，还会放出心房钠尿肽（atrial natriuretic peptide），一种促进排钠的激素。几天以后，排出的钠重新赶上吃进去的钠，体液只多了一点就不再增加，到不了水肿的程度。这叫醛固酮逃逸（aldosterone escape）。
+> **学生：** 年轻人乙国 0.5‰、甲国 1‰，老年人乙国 30‰、甲国 40‰，乙国每组都低……可是乙国老年人占 30%，甲国才 10%。老人本来就死得多，乙国老人多，合计就被拉上去了。
 >
-> 血压高，是因为体液停在了偏多的水平。血钾低，是因为醛固酮促进排钾的作用没有逃逸，流到远端肾小管的钠又变多了，钾继续丢。
+> **导师：** 对。同一个年龄组里，乙国的人都更不容易死；9.35‰ 对 4.9‰ 比的是年龄结构不同的两群人。“医疗好，所以死亡率低”，要年龄结构相同才推得出来。
+
+The student's first guess at the hidden condition was wrong; the teacher answered it and pointed at the columns where the right one was. The belief that needed a condition was the second one, and the student found it.
+
+### Immunology: memory, and still a booster
+
+> **学生：** 既然有记忆细胞，第二次碰到反应快很多，那破伤风为什么还要隔十年打加强针？
+>
+> **导师：** 你是问为什么要隔十年再打？因为抗体会慢慢减少，十年左右就可能不够了。
+>
+> **学生：** 这个我知道。抗体少了，记忆细胞还在啊，真感染的时候它自己就会快速反应，那加强针不就多余了？
+
+The first reading took it as a question about the interval; the student was asking why a booster is needed at all. The second message holds both beliefs plainly. The teacher states them back, grants the half that is right, and supplies the missing piece, which nothing in the conversation shows the student has:
+
+> **导师：** 明白了，你的两句是“记忆细胞让二次应答很快”和“所以有记忆就够了”。前一句对，感染时确实会有二次应答。缺的是：快，是不是快到来得及。
+>
+> 破伤风致病的是细菌放出的毒素，很少一点就够，潜伏期平均八天左右，短的只有几天。毒素一旦和神经结合，抗体就中和不了。记忆细胞重新造出大量抗体也要好几天，常常赶不上，所以要靠血里本来就有的抗体，加强针就是让它一直够。
+>
+> 乙肝不一样，潜伏期一般两三个月，抗体降下去以后，记忆细胞也来得及，所以健康人打完全程一般不用加强。有记忆够不够，要看病来得多快。
+
+### Statistics: isn't that the gambler's fallacy?
+
+> **学生：** 刚才说每次抛硬币都独立，前面正面多了，后面不会多出反面来补回来。现在又说极端的结果后面往往没那么极端，回归均值。这不就是赌徒谬误吗？
+>
+> **导师：** 不矛盾，回归均值正是因为每次独立才成立：下一轮不受上一轮影响，照常落在平均附近，看上去就“回来了”。
+>
+> **学生：** 还是觉得是一回事，都是说后面会往回走。
+
+The general statement did not separate the two for this student. The next step is more specific: one set of numbers, both claims side by side.
+
+> **导师：** 用同一组数看。抛 10 次得了 9 次正面，再抛 10 次：
+>
+> - 赌徒谬误说：正面太多了，后面要少于 5 次，才补得回来。
+> - 回归均值说：后面多半不会再有 9 次，期望是 5 次，和前面无关。
+>
+> 两轮合起来期望是 $(9+5)/20=70\%$，比 90% 更接近一半，可前面多出来的 4 次一次也没抵掉。往回走是新的一轮把旧的稀释了，不是在补。
+>
+> **学生：** 哦，一个说下一轮少于 5，一个说下一轮就是 5。
+
+Both beliefs were right; what clashed was reading "less extreme" as "pushed back", and the numbers pulled the two apart.
 
 ### Combinatorics: is it chance?
 
