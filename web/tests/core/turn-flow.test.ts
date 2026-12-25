@@ -6,6 +6,8 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 
 import { AttachmentsRefusedError } from "../../core/turn/attachments";
 import { buildVisiblePath } from "../../core/turn/message-branches";
+import { createMessageList } from "../../core/turn/messages";
+import { buildDeepResearchMerge, researchFollowupStatus } from "../../core/turn/research";
 import { describeOpenConversation } from "../../core/turn/open-conversation";
 import {
   ConversationChangedError,
@@ -207,13 +209,19 @@ test("runs a turn from the question to its end, through a lost connection", asyn
 
 test("says so when the server cannot be reached, and leaves the words to the interface", async () => {
   const at = await page([]);
-  Socket.reachable = false;
   await at.ask("Why?");
+  Socket.reachable = false;
+  last().drop();
   await pass(20_000);
 
   assert.deepEqual(at.problems, [{ code: "connectionLost" }]);
   assert.equal(at.open.isStreaming, false);
   assert.equal(at.open.messages.at(-1)!.events?.at(-1)?.metadata.problem, "connectionLost");
+
+  // Whether the lost one has arrived is not known, so it does not go again by itself.
+  Socket.reachable = true;
+  await at.ask("Something else");
+  assert.deepEqual(last().commands.map(({ content }) => content), ["Something else"]);
   at.stop();
 });
 
@@ -1425,5 +1433,203 @@ test("does not go back to a conversation to delete a question that has no saved 
 
   assert.deepEqual((await deleted).deletedMessageIds, [1]);
   assert.equal(at.flow.conversations.get().selectedKey, draft().key);
+  at.stop();
+});
+
+const reportText = "# Filters\n\n## 1. A\n\na\n\n## 2. B\n\nb\n\n## 3. C\n\nc.";
+/** A page on which the student confirms the outline of a research. */
+async function researchPage() {
+  const outline = {
+    ...saved(2, "assistant", "1. Poles", 1), capability: "deep_research",
+    events: [{
+      type: "result", source: "", stage: "", content: "", timestamp: 1, metadata: {
+        outline_preview: true, topic: "Filters", sub_topics: [{ title: "Poles", overview: "" }],
+      },
+    }],
+  } as unknown as SessionMessage;
+  const at = await page([{ ...saved(1, "user", "Filters", null), capability: "deep_research" }, outline]);
+  const list = createMessageList();
+  return {
+    at,
+    async confirm() {
+      const requestSnapshot = at.open.messages[0].requestSnapshot!;
+      void at.flow.send("Filters", [], { confirmed_outline: [] }, undefined, {
+        displayUserMessage: false, persistUserMessage: false,
+        requestSnapshotOverride: {
+          ...requestSnapshot, content: "Filters", capability: "deep_research",
+        },
+      });
+      await pass(300);
+    },
+    /** The state of the answer and of the card in it, and that of the card in the old interface. */
+    shown() {
+      const messages = list(at.open);
+      const [, answer] = messages;
+      const card = answer.parts.find((part) => part.kind === "research");
+      const { messages: path } = buildVisiblePath(at.open.messages, at.open.selectedBranches);
+      const report = [...buildDeepResearchMerge(path).followupIndices].at(-1);
+      return [messages.length, answer.state, card?.state, answer.text,
+        report === undefined ? "editing" : researchFollowupStatus(path[report].events)];
+    },
+  };
+}
+const finishReport = (socket: Socket, seq: number, turn_id: string) => {
+  socket.receive(seq, "result", { response: reportText }, "", { turn_id });
+  socket.receive(seq + 1, "done", {
+    status: "completed", user_message_id: null, assistant_message_id: 3, parent_message_id: 2,
+  }, "", { turn_id });
+};
+
+test("shows a report as done once it is written, before the conversation is read again", async () => {
+  const { at, confirm, shown } = await researchPage();
+  assert.deepEqual(shown(), [2, "done", "editing", "1. Poles", "editing"]);
+  await confirm();
+  assert.deepEqual(shown(), [2, "writing", "researching", "", "researching"]);
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  last().receive(2, "stage_start", {}, "", { stage: "researching" });
+  finishReport(last(), 3, "t1");
+  await pass(0);
+  assert.deepEqual(shown(), [2, "done", "done", reportText, "done"]);
+  at.stop();
+});
+
+test("shows a report as done that came after the page had given it up", async () => {
+  const { at, confirm, shown } = await researchPage();
+  await confirm();
+  const first = last();
+  first.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  first.receive(2, "stage_start", {}, "", { stage: "researching" });
+  Socket.reachable = false;
+  first.drop();
+  await pass(210_000);
+  assert.deepEqual(shown(), [2, "failed", "failed", "", "failed"]);
+  Socket.reachable = true;
+  await pass(10_000);
+  finishReport(last(), 3, "t1");
+  await pass(0);
+  assert.deepEqual(shown(), [2, "done", "done", reportText, "done"]);
+  at.stop();
+});
+
+test("puts a report that is tried again from its outline in the place of the failed one", async () => {
+  const { at, confirm, shown } = await researchPage();
+  await confirm();
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  last().receive(2, "error", { turn_terminal: true, status: "failed" }, "No model.");
+  last().receive(3, "done", { status: "failed" });
+  await pass(200);
+  assert.deepEqual(shown(), [2, "failed", "failed", "", "failed"]);
+  await confirm();
+  assert.deepEqual(shown(), [2, "writing", "researching", "", "researching"]);
+  last().receive(1, "session", { session_id: "s1", turn_id: "t2" }, "", { turn_id: "t2" });
+  finishReport(last(), 2, "t2");
+  await pass(0);
+  assert.deepEqual(shown(), [2, "done", "done", reportText, "done"]);
+  at.stop();
+});
+
+/** A page whose turn is over just before the network goes, with a message waiting behind it. */
+async function pageGoingOffline(server: Partial<ConversationServer> = {}) {
+  const at = await page([saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)], {
+    server: { supportsSubmissionReplacement: async () => true, ...server },
+  });
+  await at.ask("And then?");
+  const socket = last();
+  socket.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  at.flow.add({ content: "Next", send: ["Next"], steerable: false });
+  Socket.reachable = false;
+  socket.receive(2, "done", {
+    status: "completed", user_message_id: 3, assistant_message_id: 4, parent_message_id: 2,
+  });
+  return at;
+}
+
+test("sends a waiting message once the network is back after a few seconds", async () => {
+  const at = await pageGoingOffline();
+  await pass(6_000);
+  assert.deepEqual([at.open.isStreaming, at.problems], [true, []]);
+  Socket.reachable = true;
+  await pass(1_500);
+  assert.deepEqual(asked(), ["And then?", "Next"]);
+  assert.deepEqual(at.problems, []);
+  at.stop();
+});
+
+for (const does of ["rewords it", "tries it again", "asks something else"]) {
+  test(`marks what never left as unsent, and goes on when the student ${does} later`, async () => {
+    const replaced: Json[] = [];
+    const at = await pageGoingOffline({
+      replaceSubmission: async (_, request) => {
+        replaced.push(request as Json);
+        return { turn: { id: "t2" } } as SubmissionReplacementReceipt;
+      },
+    });
+    const before = Socket.all.length;
+    await pass(20_000);
+    const attempts = Socket.all.length - before;
+    assert.ok(attempts >= 10 && attempts <= 20, `${attempts} attempts`);
+    assert.deepEqual(at.problems, [{ code: "unreachable", turnEnded: true }]);
+    const { id, content, failedSubmission } = at.open.messages.at(-1)!;
+    assert.deepEqual([content, failedSubmission], ["Next", true]);
+    assert.deepEqual(asked(), ["And then?"]);
+
+    Socket.reachable = true;
+    await pass(5_000);
+    if (does === "tries it again") void at.flow.retryUnsent(id!);
+    else if (does === "asks something else") void at.flow.send("Else");
+    else void at.flow.edit(id!, "Better");
+    await pass(1_000);
+    if (does === "rewords it") {
+      assert.deepEqual(replaced.map((request) => request.content), ["Better"]);
+      assert.equal(last().commands.at(-1)!.type, "subscribe_turn");
+    } else assert.deepEqual(asked(), ["And then?", does === "tries it again" ? "Next" : "Else"]);
+    assert.equal(at.open.isStreaming, true);
+    assert.equal(at.problems.length, 1);
+    at.stop();
+  });
+}
+
+for (const [does, ms] of [["is asked about", 210_000], ["had a message withdrawn", 15_000]] as const) {
+  test(`finishes an answer that ${does} while the network was away`, async () => {
+    const at = await page([]);
+    await at.ask("Why?");
+    const socket = last();
+    socket.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+    socket.receive(2, "content", {}, "Because ");
+    if (ms < 100_000) {
+      at.flow.add({ content: "Next", send: ["Next"], steerable: true });
+      await pass(100);
+    }
+    Socket.reachable = false;
+    socket.drop();
+    if (ms < 100_000) at.flow.withdraw(at.open.queuedMessages![0].id);
+    await pass(ms);
+    Socket.reachable = true;
+    await pass(10_000);
+
+    const again = last();
+    const resumed = again.commands.find(({ type }) => type === "resume_from");
+    assert.deepEqual([resumed?.turn_id, resumed?.seq], ["t1", 2]);
+    again.receive(3, "content", {}, "it is.");
+    again.receive(4, "done", {
+      status: "completed", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+    });
+    await pass(0);
+    assert.deepEqual([at.open.messages.at(-1)!.content, at.open.status, at.open.isStreaming],
+      ["Because it is.", "completed", false]);
+    at.stop();
+  });
+}
+
+test("does not send a message that was stopped before it left with the next one", async () => {
+  const at = await page([]);
+  Socket.reachable = false;
+  await at.ask("First");
+  await pass(300);
+  Socket.reachable = true;
+  void at.flow.stop();
+  void at.flow.send("Second");
+  await pass(3_000);
+  assert.deepEqual(asked(), ["Second"]);
   at.stop();
 });
