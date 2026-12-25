@@ -566,3 +566,15 @@ export function validateFiles(
 export function knowledgeBaseRef(kb: { id?: string; name: string; assigned?: boolean }): string {
   return kb.assigned && kb.id ? kb.id : kb.id?.startsWith('account:kb:') || kb.id?.startsWith('workspace:') ? kb.id : kb.name;
 }
+
+const GRANTED_LIBRARY = /^account:[^:]+:kb:/;
+
+/** Whether a reference names a library that another account granted: `account:<owner>:kb:<name>`. */
+export function isGrantedLibraryRef(ref: string): boolean {
+  return GRANTED_LIBRARY.test(ref);
+}
+
+/** What to call a library that the list does not have: never the number of its owner. */
+export function libraryRefName(ref: string): string {
+  return ref.replace(GRANTED_LIBRARY, "");
+}

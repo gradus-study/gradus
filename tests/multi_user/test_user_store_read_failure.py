@@ -246,7 +246,7 @@ async def test_failed_upgrade_of_an_old_record_gets_503_not_401(app, store, monk
     assert (await _request(app, "GET", "/api/auth/status", token)).json()["authenticated"] is True
 
 
-def test_websocket_closes_as_server_error(app, store):
+def test_websocket_asks_the_browser_to_come_back(app, store):
     from starlette.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
 
@@ -254,7 +254,7 @@ def test_websocket_closes_as_server_error(app, store):
 
     token = issue_session(store.load_users()["root"]["id"])
     store.USERS_FILE.write_bytes(CORRUPT["truncated"])
-    with pytest.raises(WebSocketDisconnect) as closed:
-        with TestClient(app).websocket_connect(f"/ws?token={token}"):
-            pass
-    assert closed.value.code == 1011
+    with TestClient(app).websocket_connect(f"/ws?token={token}") as ws:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            ws.receive_text()
+    assert closed.value.code == 1013

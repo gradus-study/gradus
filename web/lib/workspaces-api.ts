@@ -1,3 +1,5 @@
+// Modified by the Gradus project, 2026.
+import { fetchList } from '@/core/http/try-again'
 import { apiFetch, apiUrl } from '@/lib/api'
 import { invalidateClientCache, withClientCache } from '@/lib/client-cache'
 import { notifySessionsChanged } from '@/lib/session-events'
@@ -26,7 +28,9 @@ export type WorkspaceResourceCatalog = Record<keyof WorkspaceResources, Workspac
 
 export function getWorkspaceResources(workspaceId = ''): Promise<WorkspaceResourceCatalog> {
   return request(
-    `/api/settings/workspace/resources?workspace_id=${encodeURIComponent(workspaceId)}`
+    `/api/settings/workspace/resources?workspace_id=${encodeURIComponent(workspaceId)}`,
+    undefined,
+    fetchList
   )
 }
 
@@ -62,8 +66,12 @@ export function browseServerFolders(path = ''): Promise<ServerFolderListing> {
   return request(`/api/settings/workspace/folders?path=${encodeURIComponent(path)}`)
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await apiFetch(apiUrl(url), init)
+async function request<T>(
+  url: string,
+  init?: RequestInit,
+  read: typeof fetchList = apiFetch
+): Promise<T> {
+  const response = await read(apiUrl(url), init)
   const payload = await response.json()
   if (!response.ok) throw new Error(payload.detail || `Request failed (${response.status})`)
   return payload as T

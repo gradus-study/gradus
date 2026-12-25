@@ -128,3 +128,11 @@ it("displays 'Default' summary and lists knowledge bases when configured", () =>
   fireEvent.click(kbButton);
   expect(screen.getByText("Chemistry")).toBeInTheDocument();
 });
+
+it("names a selected library that the list leaves out without its owner's number", () => {
+  const { container } = render(<Harness selectedKnowledgeBases={["account:u-2:kb:Notes", "algebra"]} />);
+  screen.queryAllByRole("button", { expanded: false }).forEach((button) => fireEvent.click(button));
+  expect(container.ownerDocument.body).toHaveTextContent("Notes");
+  expect(container.ownerDocument.body).toHaveTextContent("algebra");
+  expect(container.ownerDocument.body.innerHTML).not.toContain("account:u-2");
+});

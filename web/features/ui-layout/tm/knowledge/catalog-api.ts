@@ -1,5 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
+import { fetchList } from "@/core/http/try-again";
 import { apiFetch, apiUrl } from "@/lib/api";
 
 import type { CatalogQuery, CatalogResponsePayload } from "./catalog-model";
@@ -28,7 +29,7 @@ export class KnowledgeCatalogClient {
     signal?: AbortSignal,
   ): Promise<CatalogResponsePayload> {
     const params = query.params();
-    const response = await apiFetch(
+    const response = await fetchList(
       apiUrl(`/api/kb-catalog/books?${params.toString()}`),
       { cache: "no-store", signal },
     );

@@ -94,7 +94,7 @@ type SpaceSelectionCounts = {
 };
 import type { ContextTreeItem } from "./ContextReferenceTree";
 import SelectedResources from "./SelectedResources";
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { knowledgeBaseRef, libraryRefName } from "@/lib/knowledge-helpers";
 import { ComposerInput, type ComposerInputHandle } from "./ComposerInput";
 import type { ComposeTabState } from "./ComposeTabContext";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
@@ -1141,7 +1141,7 @@ const AccountComposer = memo(function AccountComposer({
   const contextTreeItems: ContextTreeItem[] = [
     // Quotes are drawn as passages above the input, not listed as files.
     ...attachments.flatMap((file, index): ContextTreeItem[] => isQuoteAttachment(file) ? [] : [{key:`file-${file.uploadKey ?? file.stored?.id ?? file.sent?.id ?? index}`, icon:Paperclip, kind:t("Attach files"),label:pendingFile(file).filename,upload:pendingUpload(file),thumbnailUrl:hasThumbnail(file) ? pendingPreviewUrl(file) : undefined,onClick:()=>onPreviewAttachment?.(index),onRemove:()=>onRemoveAttachment(index)}]),
-    ...selectedKnowledgeBases.map((id): ContextTreeItem => ({key:`kb-${id}`,icon:Database,kind:t("Knowledge"),label:knowledgeBases.find(kb=>knowledgeBaseRef(kb)===id)?.name || id,onRemove:()=>onToggleKB(id)})),
+    ...selectedKnowledgeBases.map((id): ContextTreeItem => ({key:`kb-${id}`,icon:Database,kind:t("Knowledge"),label:knowledgeBases.find(kb=>knowledgeBaseRef(kb)===id)?.name || libraryRefName(id),onRemove:()=>onToggleKB(id)})),
     ...selectedHistorySessions.map((session): ContextTreeItem => ({
       key: `hist-${session.sessionId}`,
       icon: MessageSquare,

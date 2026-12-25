@@ -20,6 +20,16 @@ class Denied(RuntimeError):
     """A dependency failed; the message is a safe log category."""
 
 
+# Failures of the service or its queue. Any other category is a refusal that
+# asking again would repeat.
+_UNDECIDED = frozenset({"saturated", "deadline", "rpc_error", "http_error"})
+
+
+def is_undecided(exc: BaseException) -> bool:
+    """Whether the lookup failed without an answer, so that asking again may bring one."""
+    return isinstance(exc, TimeoutError) or (isinstance(exc, Denied) and str(exc) in _UNDECIDED)
+
+
 @dataclass(frozen=True)
 class Deadline:
     ends: float = field(default_factory=lambda: time.monotonic() + 3)

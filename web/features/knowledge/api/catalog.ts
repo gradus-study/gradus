@@ -10,6 +10,7 @@ export {
   deleteKnowledgeBase,
   getKnowledgeUploadPolicy,
   invalidateKnowledgeCaches,
+  isKnowledgeBaseGone,
   listImaKnowledgeBases,
   listKnowledgeBases,
   listRagProviders,

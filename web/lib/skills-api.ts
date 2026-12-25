@@ -1,4 +1,5 @@
 // Modified by the Gradus project, 2026.
+import { fetchList } from "@/core/http/try-again";
 import { apiFetch, apiUrl as baseApiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
 import { asJsonOrThrow as asJson } from "@/lib/api";
@@ -69,7 +70,7 @@ export async function listSkills(options?: {
   return withClientCache<SkillInfo[]>(
     `${SKILLS_CACHE_PREFIX}list:${skillWorkspace()}`,
     async () => {
-      const response = await apiFetch(apiUrl("/api/skills/list"), {
+      const response = await fetchList(apiUrl("/api/skills/list"), {
         cache: "no-store",
       });
       const data = await asJson(response);

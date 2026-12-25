@@ -48,12 +48,12 @@ export function RequireCapability({
   capability: Capability | null;
   children: React.ReactNode;
 }) {
-  const { has, loading, error, refresh } = useCapabilityAccess();
+  const { has, loading, retrying, error, refresh } = useCapabilityAccess();
   const { t } = useTranslation();
   if (capability && loading) {
     return (
       <div className="p-6" aria-busy="true">
-        {t("Loading...")}
+        {retrying ? t("Can't connect right now. Trying again…") : t("Loading...")}
       </div>
     );
   }

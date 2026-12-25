@@ -7,12 +7,20 @@ from ._delegation import _awaitable, _delegate
 
 @_delegate("deeptutor.multi_user.tool_access")
 def allowed_optional_tools() -> set[str] | None:
-    """Return optional tools; None follows defaults and an empty set denies all."""
+    """Return optional tools; None follows defaults and an empty set denies all.
+
+    Raises:
+        Busy: nothing was decided. A turn goes on without the tools.
+    """
 
 
 @_delegate("deeptutor.multi_user.tool_access")
 def allowed_mcp_tools() -> set[str] | None:
-    """Return MCP tools; missing user grants deny all, while admins return None."""
+    """Return MCP tools; missing user grants deny all, while admins return None.
+
+    Raises:
+        Busy: nothing was decided. A turn goes on without the tools.
+    """
 
 
 @_awaitable(allowed_optional_tools)

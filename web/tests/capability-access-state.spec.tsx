@@ -47,6 +47,7 @@ describe("capability access loading state", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     mocks.apiFetch.mockResolvedValue(settingsResponse({}));
     mocks.listLLMOptions.mockResolvedValue({ options: [{ id: "model" }] });
   });
@@ -326,5 +327,53 @@ describe("capability access loading state", () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
     expect(mocks.listLLMOptions).toHaveBeenCalledTimes(6);
+  });
+
+  const undecided = () => Object.assign(new Error("busy"), { status: 503 });
+
+  it("says that it tries again while the server cannot decide, and opens by itself", async () => {
+    vi.useFakeTimers();
+    mocks.listLLMOptions.mockRejectedValue(undecided());
+    renderGate();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(7_000);
+    });
+    expect(mocks.listLLMOptions).toHaveBeenCalledTimes(4);
+    expect(screen.getByText("Can't connect right now. Trying again…")).toBeInTheDocument();
+    expect(screen.queryByText("Feature locked")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    mocks.listLLMOptions.mockResolvedValue({ options: [{ id: "model" }] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(8_000);
+    });
+    expect(screen.getByText("Chat workspace")).toBeInTheDocument();
+  });
+
+  it.each([[0, 800], [1, 1_200]])("does not come back together with other pages (%s)", async (random, waitMs) => {
+    vi.useFakeTimers();
+    vi.mocked(Math.random).mockReturnValue(random);
+    mocks.listLLMOptions.mockRejectedValue(undecided());
+    renderGate();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(waitMs - 1);
+    });
+    expect(mocks.listLLMOptions).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(mocks.listLLMOptions).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops asking after a while and leaves it to the student", async () => {
+    vi.useFakeTimers();
+    mocks.listLLMOptions.mockRejectedValue(undecided());
+    renderGate();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(mocks.listLLMOptions).toHaveBeenCalledTimes(7);
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("Feature locked")).not.toBeInTheDocument();
   });
 });

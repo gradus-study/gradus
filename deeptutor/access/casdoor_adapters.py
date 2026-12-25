@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from deeptutor.core.errors import AccessError
+
 from .account import current_principal, principal_by_id
 from .entry import Action, Busy, Forbidden, Resource, ResourceType
 
@@ -15,9 +17,22 @@ def _principal(uid=None):
 
 def _busy():
     """A retryable refusal: it says nothing about whether the resource exists."""
-    from deeptutor.core.errors import AccessError
-
     return AccessError(status_code=503, detail="Access check is busy; retry shortly")
+
+
+class _ListingRefused(AccessError):
+    """The account may list nothing; asking again would not change that."""
+
+    def __init__(self):
+        super().__init__(status_code=503, detail="Knowledge listing unavailable")
+
+
+def knowledge_scope(backend, *, granted=True):
+    """The caller's knowledge scope, or None when refused; AccessError 503 when undecided."""
+    try:
+        return backend.knowledge_scope(_principal(), granted=granted)
+    except Busy:
+        raise _busy() from None
 
 
 def _model_principal(name, args, kwargs):
@@ -69,7 +84,9 @@ def _models(backend, name, args, kwargs):
         return args[0] if args else kwargs.get("selection")
     principal = _model_principal(name, args, kwargs)
     if name == "has_capability_access":
-        return backend.check(principal, Action.use, _model_resource(args, kwargs)).allowed
+        return backend.check(
+            principal, Action.use, _model_resource(args, kwargs), raise_busy=True
+        ).allowed
     return _project_models(name, args, kwargs, backend.models(principal))
 
 
@@ -78,7 +95,9 @@ async def _amodels(backend, name, args, kwargs):
         return args[0] if args else kwargs.get("selection")
     principal = _model_principal(name, args, kwargs)
     if name == "has_capability_access":
-        decision = await backend.acheck(principal, Action.use, _model_resource(args, kwargs))
+        decision = await backend.acheck(
+            principal, Action.use, _model_resource(args, kwargs), raise_busy=True
+        )
         return decision.allowed
     return _project_models(name, args, kwargs, await backend.amodels(principal))
 
@@ -95,12 +114,11 @@ def knowledge_scope_rows(backend):
         AccessError: 503 when the account, storage scope or policy is unavailable;
             a partial listing is never returned.
     """
-    from deeptutor.core.errors import AccessError
     from deeptutor.multi_user.knowledge_access import _manager_for
 
-    scope = backend.knowledge_scope(_principal())
+    scope = knowledge_scope(backend)
     if scope is None:
-        raise AccessError(status_code=503, detail="Knowledge listing unavailable")
+        raise _ListingRefused
     admin = scope.administrative
     items = [
         {
@@ -141,8 +159,6 @@ def knowledge_scope_rows(backend):
 
 
 def _knowledge(backend, name, args, kwargs, *, in_scope=False):
-    from deeptutor.core.errors import AccessError
-
     if name == "list_visible_knowledge_bases":
         from deeptutor.multi_user.knowledge_access import list_visible_knowledge_bases
 
@@ -150,9 +166,7 @@ def _knowledge(backend, name, args, kwargs, *, in_scope=False):
             # Workspace selection, moved aliases and account agents stay as in
             # legacy mode; only the per-scope listing is authorized by Casdoor.
             return list_visible_knowledge_bases(own_listing=lambda: knowledge_scope_rows(backend))
-        except AccessError as exc:
-            if exc.status_code != 503:
-                raise
+        except _ListingRefused:
             return []
     rid = args[0] if args else kwargs.get("kb_ref")
     if rid is None and name not in {"resolve_kb", "assert_writable"}:
@@ -318,8 +332,6 @@ def dispatch(backend, module, name, args, kwargs):
 
         return True, _manager_for(str(root.resolve()))
     if module.endswith(".skill_access"):
-        from deeptutor.core.errors import AccessError
-
         if name == "assert_skill_allowed":
             rid = args[0] if args else kwargs["name"]
             try:
@@ -336,7 +348,10 @@ def dispatch(backend, module, name, args, kwargs):
             for item in _admin_skill_service().list_skills()
             if item.name in visible
             and backend.check(
-                principal, Action.read, Resource(ResourceType.skill, "admin:skill:" + item.name)
+                principal,
+                Action.read,
+                Resource(ResourceType.skill, "admin:skill:" + item.name),
+                raise_busy=True,
             ).allowed
         ]
         return True, {row["name"] for row in rows} if name == "assigned_skill_ids" else rows
