@@ -9,7 +9,7 @@
 
 ## 汇总
 
-- 逻辑提示词资产：**65**，由运行时清单逐项校验（README 不算提示词）。
+- 逻辑提示词资产：**64**，由运行时清单逐项校验（README 不算提示词）。
 - 物理文件：**45**（对话规划器的 wiki 有 20 个处境页与 8 个技法页；README 与版本元数据不计）。
 - 版本规则：每个资产声明版本——`.md` 首行（或节首）`<!-- version: N -->`，`.json` 记在
   `_versions.json` 版本映射里；模型可见文本变更必须递增版本。
@@ -127,7 +127,6 @@ python tests/support/prompt_golden_cases.py tests/fixtures/prompt_golden
 | `dialogue/planner/wiki/T8-analogies` | `plugin/runtime/prompts/dialogue/planner/wiki/T8-analogies.md` | 技法 T8 | — |
 | `dialogue/planner/runtime/turn_user` | `plugin/runtime/prompts/dialogue/planner/runtime/turn_user.md` | 检索状态占位与对话；代码前置学生资料、回复语言与记号事实 | `{sources}`、`{conversation}` |
 | `dialogue/planner/runtime/course_points` | `plugin/runtime/prompts/dialogue/planner/runtime/course_points.md` | 绑定课程时附上：可上报的知识点与 `turn_focus` 字段的填法 | `{points}` |
-| `dialogue/planner/runtime/repair` | `plugin/runtime/prompts/dialogue/planner/runtime/repair.md` | 校验失败后的修复反馈 | `{errors}` |
 | `dialogue/planner/runtime/json_mode` | `plugin/runtime/prompts/dialogue/planner/runtime/json_mode.md` | 无工具模式不能开页、检索或验算，直接提交 JSON | — |
 | `dialogue/writer/core` | `plugin/runtime/prompts/dialogue/writer/core.md` | 写作、长度、形状、记号、引用规则 | — |
 | `dialogue/writer/voice/default` | `plugin/runtime/prompts/dialogue/writer/voice/default.md` | 每轮必带的默认口吻卡，只改措辞 | — |

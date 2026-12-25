@@ -5,7 +5,7 @@ import { startQuizJudge, type QuizJudgeRequest } from "@/lib/quiz-judge";
 
 vi.mock("@/lib/api", () => ({ wsUrl: (path: string) => path }));
 
-const sockets: { onopen?: () => void; send: ReturnType<typeof vi.fn>; close: () => void }[] = [];
+const sockets: { onopen?: () => void; onclose?: (event: { code: number }) => void; send: ReturnType<typeof vi.fn>; close: () => void }[] = [];
 beforeEach(() => {
   sockets.length = 0;
   vi.stubGlobal(
@@ -58,4 +58,15 @@ it.each([
   expect(sockets).toHaveLength(0);
   expect(onError).toHaveBeenCalledOnce();
   expect(onError).toHaveBeenCalledWith(expect.stringContaining("too large together"));
+});
+
+it.each([
+  [1013, "Access can't be looked up right now. Please try again later."],
+  [1006, "AI judge connection closed unexpectedly."],
+])("says why the connection ended (%s)", (code, message) => {
+  const onError = vi.fn();
+  startQuizJudge(request("?"), { onChunk: vi.fn(), onDone: vi.fn(), onError });
+  sockets[0].onopen?.();
+  sockets[0].onclose?.({ code });
+  expect(onError.mock.calls).toEqual([[message]]);
 });

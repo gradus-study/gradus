@@ -1,4 +1,5 @@
 // Modified by the Gradus project, 2026.
+import { fetchList } from "@/core/http/try-again";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
 import type { LLMSelection } from "@/features/chat/model/protocol";
@@ -42,10 +43,14 @@ export function sameLLMSelection(
  *  Cached so the many consumers that need the model list (composer, model
  *  picker, capability gate, partner forms) share one round-trip instead of
  *  each firing their own on mount. Editing a profile calls
- *  ``invalidateLLMOptionsCache``; pass ``force`` to bypass the cache. */
+ *  ``invalidateLLMOptionsCache``; pass ``force`` to bypass the cache.
+ *
+ *  When the server cannot say yet which models there are, it is asked again for a while. A caller
+ *  that shows the waiting itself passes ``waitForAnswer: false``. */
 export async function listLLMOptions(options?: {
   force?: boolean;
   timeoutMs?: number;
+  waitForAnswer?: boolean;
 }): Promise<LLMOptionsResponse> {
   return withClientCache<LLMOptionsResponse>(
     LLM_OPTIONS_CACHE_KEY,
@@ -56,7 +61,8 @@ export async function listLLMOptions(options?: {
         options?.timeoutMs ?? DEFAULT_LLM_OPTIONS_TIMEOUT_MS,
       );
       try {
-        const response = await apiFetch(apiUrl("/api/settings/llm-options"), {
+        const read = options?.waitForAnswer === false ? apiFetch : fetchList;
+        const response = await read(apiUrl("/api/settings/llm-options"), {
           cache: "no-store",
           signal: controller.signal,
         });

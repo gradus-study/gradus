@@ -21,9 +21,9 @@ class FakeSocket {
     this.onopen?.({} as Event);
   }
 
-  drop(): void {
+  drop(code = 1006): void {
     this.readyState = 3;
-    this.onclose?.({} as CloseEvent);
+    this.onclose?.({ code } as CloseEvent);
   }
 
   close(): void {
@@ -167,4 +167,15 @@ test("stop defers closing a connecting browser socket until it opens", () => {
   sockets[0].open();
   assert.equal(sockets[0].readyState, 3);
   assert.equal(sockets.length, 1);
+});
+
+test("being let in only to be asked to come back does not shorten the wait", () => {
+  const { client, sockets, scheduled } = createHarness();
+  client.start();
+  for (let refusal = 0; refusal < 3; refusal += 1) {
+    sockets[refusal].open();
+    sockets[refusal].drop(1013);
+    scheduled[refusal].callback();
+  }
+  assert.deepEqual(scheduled.map(({ delayMs }) => delayMs), [250, 500, 1000]);
 });

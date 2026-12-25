@@ -17,44 +17,50 @@
         ],
         "points": [
           {
-            "basis": "[student s1]；[material 2]",
-            "check": {
-              "judge": "",
-              "run": [
-                {
-                  "lhs": "(x-1)**2",
-                  "op": ">=",
-                  "rhs": "0",
-                  "vars": {
-                    "x": "real"
-                  }
-                }
-              ]
-            },
+            "from": [
+              "s1"
+            ],
+            "gist": "$(x-1)^2$ 不会是负数，最小是 0",
             "id": "1",
-            "say": "$(x-1)^2 \\ge 0$，$x=1$ 时取等号，见 [2]"
+            "notes": [
+              {
+                "basis": "[material 2]",
+                "note": "$(x-1)^2 \\ge 0$，见 [2]"
+              },
+              {
+                "basis": "[line 1]",
+                "note": "所以只在 $x=1$ 时等于 0"
+              }
+            ]
           },
           {
-            "basis": "由 [point 1]",
-            "check": {
-              "judge": "把 1 展开、移项就得到",
-              "run": []
-            },
+            "from": [
+              "1"
+            ],
+            "gist": "$x^2+1$ 不小于 $2x$，因为它们的差就是 $(x-1)^2$",
             "id": "2",
-            "say": "所以 $x^2+1 \\ge 2x$"
+            "notes": [
+              {
+                "basis": "own knowledge",
+                "note": "$x^2-2x+1=(x-1)^2$"
+              }
+            ]
           }
         ],
-        "question": null,
-        "schema": "tm.turn_points.v1",
+        "question": {
+          "from": [
+            "2"
+          ],
+          "gist": "学生能不能自己找出取等号的地方",
+          "id": "q1",
+          "notes": []
+        },
+        "schema": "tm.turn_points.v2",
         "student": [
           {
             "basis": "猜的：题目没有写",
-            "check": {
-              "judge": "他问为什么是正数，就是猜错了",
-              "run": []
-            },
-            "id": "s1",
-            "say": "知道负数的平方是正数"
+            "gist": "知道负数的平方是正数",
+            "id": "s1"
           }
         ]
       },
@@ -78,44 +84,50 @@
         ],
         "points": [
           {
-            "basis": "[student s1]；[material 2]",
-            "check": {
-              "judge": "",
-              "run": [
-                {
-                  "lhs": "(x-1)**2",
-                  "op": ">=",
-                  "rhs": "0",
-                  "vars": {
-                    "x": "real"
-                  }
-                }
-              ]
-            },
+            "from": [
+              "s1"
+            ],
+            "gist": "$(x-1)^2$ 不会是负数，最小是 0",
             "id": "1",
-            "say": "$(x-1)^2 \\ge 0$，$x=1$ 时取等号，见 [2]"
+            "notes": [
+              {
+                "basis": "[material 2]",
+                "note": "$(x-1)^2 \\ge 0$，见 [2]"
+              },
+              {
+                "basis": "[line 1]",
+                "note": "所以只在 $x=1$ 时等于 0"
+              }
+            ]
           },
           {
-            "basis": "由 [point 1]",
-            "check": {
-              "judge": "把 1 展开、移项就得到",
-              "run": []
-            },
+            "from": [
+              "1"
+            ],
+            "gist": "$x^2+1$ 不小于 $2x$，因为它们的差就是 $(x-1)^2$",
             "id": "2",
-            "say": "所以 $x^2+1 \\ge 2x$"
+            "notes": [
+              {
+                "basis": "own knowledge",
+                "note": "$x^2-2x+1=(x-1)^2$"
+              }
+            ]
           }
         ],
-        "question": null,
-        "schema": "tm.turn_points.v1",
+        "question": {
+          "from": [
+            "2"
+          ],
+          "gist": "学生能不能自己找出取等号的地方",
+          "id": "q1",
+          "notes": []
+        },
+        "schema": "tm.turn_points.v2",
         "student": [
           {
             "basis": "猜的：题目没有写",
-            "check": {
-              "judge": "他问为什么是正数，就是猜错了",
-              "run": []
-            },
-            "id": "s1",
-            "say": "知道负数的平方是正数"
+            "gist": "知道负数的平方是正数",
+            "id": "s1"
           }
         ]
       },

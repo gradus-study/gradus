@@ -22,6 +22,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
     "ja": {
         "api.content_required": "内容は必須です",
         "api.page_outdated": "ページが更新されました。再読み込みしてください。",
+        "api.access_busy": "一時的に接続できません。少し待ってからもう一度お試しください。",
         "api.conversation_busy": "この会話では回答を生成中です。終わってからもう一度お試しください。",
         "api.conversation_changed": "この会話には別の画面で追加された内容があります。最新の内容を表示しましたので、確認してからもう一度お試しください。",
         "api.connection_failed": "接続に失敗しました。もう一度お試しください。（番号：{reference}）",
@@ -110,6 +111,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
     "en": {
         "api.content_required": "content is required",
         "api.page_outdated": "This page has been updated. Please refresh.",
+        "api.access_busy": "Can't connect right now. Please try again in a moment.",
         "api.conversation_busy": "This conversation is still generating an answer. Please try again when it finishes.",
         "api.conversation_changed": "This conversation was changed on another page. It now shows the latest messages. Please check them before trying again.",
         "api.connection_failed": "The connection failed. Please try again. (Reference: {reference})",
@@ -200,6 +202,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
     "zh": {
         "api.content_required": "content 不能为空",
         "api.page_outdated": "页面已更新，请刷新",
+        "api.access_busy": "暂时连不上，请稍后再试",
         "api.conversation_busy": "这个对话正在生成回答，请等它完成后再试",
         "api.conversation_changed": "这个对话在别的页面上有了更新，已为你显示最新内容，请看过后再操作",
         "api.connection_failed": "连接失败，请重试。（编号：{reference}）",

@@ -206,47 +206,48 @@ class SourcesEventData(BaseModel):
 
 
 #: Format name of the points. It is stored with them, so a later tutor can tell which ones it reads.
-TURN_POINTS_SCHEMA = "tm.turn_points.v1"
+TURN_POINTS_SCHEMA = "tm.turn_points.v2"
 #: The whole event data as compact UTF-8 JSON; the app refuses more.
 TURN_POINTS_MAX_BYTES = 32 * 1024
 
 
-class PointClaim(BaseModel):
-    """A statement the calculation tool can check, written as for ``check_calculation``."""
+class PointNote(BaseModel):
+    """One line of the notes the reply was written from: a fact, a step, a formula, an example."""
 
     model_config = ConfigDict(extra="forbid")
 
-    lhs: Annotated[StrictStr, Field(min_length=1, max_length=4096)]
-    op: Literal["=", ">", ">=", "<", "<="]
-    rhs: Annotated[StrictStr, Field(min_length=1, max_length=4096)]
-    vars: Annotated[Dict[str, Any], Field(max_length=12)]
-
-
-class PointCheck(BaseModel):
-    """How a point can be verified: ``run`` by calculation, ``judge`` in words for the rest."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    run: Annotated[List[PointClaim], Field(max_length=4)]
-    judge: StrictStr
+    note: Annotated[StrictStr, Field(min_length=1, description="A material is written [n], with its number in "
+                                                               "materials.")]
+    basis: StrictStr = Field(description="Labels: [material n], [wiki TN], [line n] of the same notes, [point N], made "
+                                         "up, own knowledge, or the student's words in quotation marks. Empty when "
+                                         "the planner gave none before its time ran out.")
 
 
 class PointItem(BaseModel):
-    """One point (要点): what to explain, what it rests on, and how to verify it."""
+    """One point (要点), or the closing question: what it comes to, and the notes (笔记) under it."""
 
     model_config = ConfigDict(extra="forbid")
 
     id: Annotated[StrictStr, Field(min_length=1)]
-    say: Annotated[StrictStr, Field(min_length=1, description="A material is written [n], with its number in "
-                                                              "materials.")]
-    basis: StrictStr = Field(description="Free words, may be empty. Citations are written [material n], [point N], [student sN] and "
-                    "[wiki TN].")
-    check: PointCheck
+    gist: StrictStr = Field(description="One sentence: of a point what the student can say after reading it, of the "
+                                        "question what it is to find out.")
+    from_ids: List[StrictStr] = Field(alias="from", description="The ids of the items it follows from.")
+    notes: List[PointNote] = Field(description="Empty when the item was never worked out, because time ran out.")
+
+
+class StudentItem(BaseModel):
+    """What the plan took to be so about the student."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: Annotated[StrictStr, Field(min_length=1)]
+    gist: Annotated[StrictStr, Field(min_length=1)]
+    basis: StrictStr = Field(description="The student's own words, quoted, or that it is a guess; may be empty.")
 
 
 class PointMaterial(BaseModel):
-    """The material behind ``[n]`` in ``say`` and ``[material n]`` in ``basis``. The numbers belong to that turn's planning and are not the
-    ``[n]`` of its reply. No passage text is kept."""
+    """The material behind ``[n]`` in ``note`` and ``[material n]`` in ``basis``. The numbers belong to that turn's
+    planning and are not the ``[n]`` of its reply. No passage text is kept."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -261,13 +262,12 @@ class PointMaterial(BaseModel):
 class TurnPointsData(BaseModel):
     """``data`` of the ``turn_points`` stream event: what the tutor planned to explain in this turn.
 
-    ``student`` holds what the plan assumed about the student, in the same form as a point. The student must
-    never see any of this."""
+    The student must never see any of this."""
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    schema_name: Literal["tm.turn_points.v1"] = Field(alias="schema")
-    student: List[PointItem]
+    schema_name: Literal["tm.turn_points.v2"] = Field(alias="schema")
+    student: List[StudentItem]
     points: List[PointItem] = Field(description="Empty when the turn only asks; then there is a question.")
     question: Optional[PointItem]
     materials: List[PointMaterial]

@@ -32,8 +32,8 @@ from .dialogue_arms import EffectiveArm, resolve_arm
 from .dialogue_attachments import NO_WORDS, AttachmentRef, AttachmentSet
 from .dialogue_checks import Finding, metrics, restore_entities, run_checks
 from .dialogue_focus import CoursePoints, FocusRejected
-from .dialogue_planner import (NONE_MARK, PLAN_GRACE_SECONDS, SEARCH_FAILED, CalculationChecker, WikiReader,
-                               PlannerContext, PlannerFailure, PlannerResult, TurnPlan, run_planner, says_nothing)
+from .dialogue_planner import (PLAN_GRACE_SECONDS, SEARCH_FAILED, CalculationChecker, WikiReader, PlannerContext,
+                               PlannerFailure, PlannerResult, run_planner)
 from .dialogue_writer import (EVIDENCE_TOKENS, CourseNotation, WriterContext, WriterFailure,
                               WriterMessages, WriterResult, build_writer_messages,
                               course_notation, failure_code, plan_source_ids, plan_text, write_turn)
@@ -42,6 +42,8 @@ from .math_delimiters import (log_delimiter_stats, normalize_double_delimiters,
 from .notation_first_use import NotationPromptSections
 from .dialogue_memory import EarlierTurns, SessionMemory, strip_archive_ids
 from .turn_boundary import split_session_summary
+from .teaching_plan import NONE_MARK, TurnPlan
+from .turn_points import POINTS_ROLE
 from .turn_model import RetrievalRequest
 from .writer_budget import budget_sources, evidence, single_web_source_rows
 
@@ -146,7 +148,7 @@ class DialogueReply:
 
     ``focus`` is the turn's ``turn_focus`` event data; ``None`` without a course or a usable report.
     ``attachment_notes`` tell the student what of the files just sent was not read; they are not
-    part of ``text``. ``points`` is the ``turn_points`` event data, ``None`` when the plan has no points.
+    part of ``text``. ``points`` is the ``turn_points`` event data.
     """
 
     text: str
@@ -173,11 +175,11 @@ MAX_HANDOFF_REQUEST_CHARS = 800
 def handoff_request(plan: TurnPlan, latest: str) -> Tuple[str, str]:
     """What the student asks for, in 1 to 800 characters, and where the words are from.
 
-    The plan's own words for it, else its reading of the turn, else the student's message. Academic
-    affairs reads the conversation too, so weaker words cost less than failing the turn.
+    The plan's own words for it, else the student's message. Academic affairs reads the conversation
+    too, so weaker words cost less than failing the turn.
     """
-    for origin, text in (("plan", plan.handoff_request), ("reading", plan.reading), ("student", latest)):
-        if not says_nothing(text):
+    for origin, text in (("plan", plan.handoff_request), ("student", latest)):
+        if text and text.strip():
             break
     else:
         origin, text = "fixed", "See the student's latest message."
@@ -283,15 +285,24 @@ def conversation(messages: Sequence[Mapping[str, Any]]) -> Tuple[List[Dict[str, 
         ``(history, latest)``: history as ``{"role", "content"}`` dicts, oldest first;
         ``latest`` is ``""`` when the student's messages since the last reply have no text.
     """
+    history, latest, _places = _placed_conversation(messages)
+    return history, latest
+
+
+def _placed_conversation(messages: Sequence[Mapping[str, Any]],
+                         ) -> Tuple[List[Dict[str, str]], str, Dict[int, int]]:
+    """:func:`conversation`, and where each tutor reply of the history is in ``messages``."""
     _summary, rest = split_session_summary(messages)
-    rows = []
+    places = iter([index for index, message in enumerate(messages) if message.get("role") == "assistant"])
+    rows: List[Dict[str, Any]] = []
     for message in rest:
         if message.role not in ("user", "assistant"):
             continue
         text = history_math(message.text)
         if message.role == "assistant":
             text = strip_citation_markup(text)
-        rows.append({"role": message.role, "content": text.strip()})
+        rows.append({"role": message.role, "content": text.strip(),
+                     "place": next(places, None) if message.role == "assistant" else None})
     latest: List[str] = []
     while rows and rows[-1]["role"] == "user":
         latest.insert(0, rows.pop()["content"])
@@ -300,12 +311,40 @@ def conversation(messages: Sequence[Mapping[str, Any]]) -> Tuple[List[Dict[str, 
             for row in rows]
     rows = [row for row in rows if row["content"]]
     history: List[Dict[str, str]] = []
+    replies: Dict[int, int] = {}
     for row in rows:
         if history and history[-1]["role"] == row["role"] == "user":
             history[-1]["content"] += "\n\n" + row["content"]
         else:
-            history.append(dict(row))
-    return history, "\n\n".join(text for text in latest if text)
+            history.append({"role": row["role"], "content": row["content"]})
+            if row["place"] is not None:
+                replies[len(history) - 1] = row["place"]
+    return history, "\n\n".join(text for text in latest if text), replies
+
+
+def planner_history(messages: Sequence[Mapping[str, Any]], earlier: Sequence[turn_points.EarlierTurn], *,
+                    can_read: bool) -> List[Dict[str, str]]:
+    """The history as the planner reads it: earlier turns by the points they were written from.
+
+    Points stand in place of the reply, except that the last reply stays beside its points: the student goes on
+    from its words, and only they show what the writer made of the points. It is the last one in the
+    conversation, however many questions after it were never answered. A turn without points keeps its reply. Turns listed without a place are older than everything in ``messages``.
+    """
+    history, _latest, places = _placed_conversation(messages)
+    by_place = {turn.reply_index: turn for turn in earlier if turn.reply_index is not None}
+    last_reply = max(places, default=None)
+    rows: List[Dict[str, str]] = []
+    for turn in earlier:
+        if turn.reply_index is None:
+            rows.append({"role": "user", "content": history_math(turn.student).strip() or NO_WORDS})
+            rows.append({"role": POINTS_ROLE, "content": turn_points.for_planner(turn, can_read=can_read)})
+    for index, row in enumerate(history):
+        turn = by_place.get(places[index]) if index in places else None
+        if turn is not None:
+            rows.append({"role": POINTS_ROLE, "content": turn_points.for_planner(turn, can_read=can_read)})
+        if turn is None or index == last_reply:
+            rows.append(row)
+    return rows
 
 
 def history_budget(latest: str, window: int, evidence_tokens: int) -> int:
@@ -334,6 +373,22 @@ def fit_history(history: List[Dict[str, str]], latest: str, window: int,
     while kept and total > budget:
         total -= TokenEstimate.of(kept.pop(0)["content"])
     return kept
+
+
+def fit_planner_history(rows: List[Dict[str, str]], budget: int) -> List[Dict[str, str]]:
+    """Drop the oldest turns whole until the rest fits; of the last one, the reply goes before its points."""
+    turns: List[List[Dict[str, str]]] = []
+    for row in rows:
+        if row["role"] == "user" or not turns:
+            turns.append([])
+        turns[-1].append(row)
+    sizes = [sum(TokenEstimate.of(row["content"]) for row in turn) for turn in turns]
+    while len(turns) > 1 and sum(sizes) > budget:
+        del turns[0], sizes[0]
+    kept = [row for turn in turns for row in turn]
+    if sum(sizes) > budget and any(row["role"] == POINTS_ROLE for row in kept):
+        kept = [row for row in kept if row["role"] != "assistant"]
+    return kept if sum(TokenEstimate.of(row["content"]) for row in kept) <= budget else []
 
 
 # ── fixture selection and citations ────────────────────────────────────────────────
@@ -471,19 +526,29 @@ class _Turn:
         self.memory = fit_memory(memory, history_budget(latest, window, material_tokens))
         memory_tokens = TokenEstimate.of(self.memory.for_planner(can_read=True))
         history = fit_history(history, latest, window, material_tokens, memory_tokens)
-        self.earlier_history = memory.earlier_turns
+        self.earlier_history = memory.earlier_turns or any(
+            turn.reply_index is None for turn in inputs.earlier_turns)
         if memory.unread_chars:
             owner._log("warning", "session_summary_unreadable", chars=memory.unread_chars)
         if memory.notes or memory.missing:
             self.record["session_summary"] = {
                 "notes": len(self.memory.notes), "tokens": memory_tokens,
                 "dropped": self.memory != memory, "missing_turn": bool(memory.missing)}
-            if self._can_read_earlier_turns():
-                self.earlier_turns = EarlierTurns(owner, self.memory)
-                self.record["earlier_turns_read"] = self.earlier_turns.reads
-        self.record["history_messages"] = len(history)
         if inputs.earlier_turns:
-            self.record["earlier_points"] = len(inputs.earlier_turns)
+            self.memory = self.memory.opening(turn.archive_id for turn in inputs.earlier_turns)
+        if self._can_read_earlier_turns():
+            self.earlier_turns = EarlierTurns(owner, self.memory)
+            self.record["earlier_turns_read"] = self.earlier_turns.reads
+        self.record["history_messages"] = len(history)
+        planner_rows = history
+        if inputs.earlier_turns:
+            planner_rows = fit_planner_history(
+                planner_history(inputs.messages, inputs.earlier_turns, can_read=self.earlier_turns is not None),
+                history_budget(latest, window, material_tokens) - memory_tokens)
+            self.record["earlier_points"] = {
+                "listed": len(inputs.earlier_turns),
+                "shown": sum(row["role"] == POINTS_ROLE for row in planner_rows),
+                "tokens": sum(TokenEstimate.of(row["content"]) for row in planner_rows)}
 
         owner._bundle_meta = {}
         self.record["retrieval"] = {"mode": self.arm.retrieval, "kept": 0, "latency": 0.0}
@@ -491,7 +556,7 @@ class _Turn:
             self.record["retrieval"]["skipped"] = "disabled"
             await owner._emit(self.emitter, "④ 检索 → 跳过（未启用）", stage="retrieval")
         self.record["searches"] = self.record_searches
-        plan = await self._plan(history, latest, self.items, evidence_tokens)
+        plan = await self._plan(planner_rows, latest, self.items, evidence_tokens)
         if plan.handoff != NONE_MARK:
             request, origin = handoff_request(plan, latest)
             self.record["handoff"] = {"to": plan.handoff, "request_from": origin, "chars": len(request)}
@@ -504,7 +569,7 @@ class _Turn:
         notation = self._notation()
         from .about_me import student_information
         # Only what the plan names reaches the writer, so whether a figure is shown is the planner's choice.
-        named = book_figures.figure_ids(plan.content_notes)
+        named = book_figures.figure_ids(plan.said())
         figures = {fid: self.figures[fid] for fid in named if fid in self.figures}
         request = build_writer_messages(
             plan, history, latest, items, notation, self.arm, prompts=self.prompts,
@@ -547,6 +612,7 @@ class _Turn:
         await owner._emit(self.emitter, "⑦ 发出…", stage="output")
         await turn_outcome.delivery_status(owner, {"ok": True}, self.emitter)
         return DialogueReply(text=text, arm=self.arm, focus=self._focus(),
+                             points=turn_points.event_data(plan, items),
                              attachment_notes=self._attachment_notes(text))
 
     def _place_figures(self, reply: str, figures: Mapping[str, BridgeFigure],
@@ -654,11 +720,8 @@ class _Turn:
         if isinstance(first, PlannerFailure):
             self._fail("planner:" + first.reason, "planning_failed")
         self.declared_focus = first.turn_focus
-        # Archive ids are the planner's handles; in its notes the writer could copy one to the student.
-        return dataclasses.replace(first.plan, **{
-            field.name: strip_archive_ids(getattr(first.plan, field.name))
-            for field in dataclasses.fields(first.plan)
-            if isinstance(getattr(first.plan, field.name), str)})
+        # Archive ids are the planner's handles; in a point the writer could copy one to the student.
+        return first.plan.with_text(strip_archive_ids)
 
     def _can_read_earlier_turns(self) -> bool:
         port = getattr(self.owner, "_bridge_port", lambda: None)()
@@ -721,18 +784,15 @@ class _Turn:
                                   "wiki_opened": list(outcome.wiki_opened),
                                   "t6": outcome.t6 or None,
                                   "calculation_checks": list(outcome.calculation_checks),
-                                  "search_notes": list(outcome.search_notes)}
-        if outcome.violations_first or outcome.violations_last:
-            fields.update(violations_first=list(outcome.violations_first),
-                          violations_last=list(outcome.violations_last),
-                          keys_first=list(outcome.keys_first),
-                          keys_last=list(outcome.keys_last))
+                                  "search_notes": list(outcome.search_notes),
+                                  "revisions": list(outcome.revisions),
+                                  "claim_runs": list(outcome.claim_runs)}
         if isinstance(outcome, PlannerResult):
             plan = outcome.plan
             fields.update(completed_after=outcome.completed_after or None,
-                          asks=plan.asks_question,
-                          point_closed=bool(plan.point_closed and plan.point_closed != NONE_MARK),
-                          violations=",".join(sorted({v.code for v in outcome.violations})) or None)
+                          gist_used=outcome.gist_used,
+                          points=len(plan.points), asks=plan.asks_question,
+                          point_closed=bool(plan.point_closed))
         else:
             fields.update(failed=outcome.reason, detail=str(outcome.detail)[:MAX_ERROR_CHARS])
         self.record[key] = fields
@@ -1004,11 +1064,9 @@ class _Turn:
         """Recap of symbols the student met in earlier sessions that this plan uses."""
         if not bool(getattr(self.valves, "notation_first_use", True)):
             return ""
-        planned = "\n".join(part for part in (plan.point, plan.content_notes, plan.reading)
-                            if part and part != NONE_MARK)
         try:
             return NotationPromptSections.sections(
-                self.inputs.contract.get("notation"), planned,
+                self.inputs.contract.get("notation"), plan.said(),
                 runtime_dir=str(getattr(self.valves, "runtime_dir", "") or ""))
         except Exception as exc:  # noqa: BLE001 - an optional addition must not fail the turn
             self.owner._log("warning", "dialogue_first_use_skipped", err=type(exc).__name__)

@@ -127,7 +127,11 @@ def _python_command(home):
     return [sys.executable], None
 
 
-def run_process(command, timeout, *, payload=None, memory_limit_mb=512,
+#: What one engine may hold, in MB. Several run at once beside the service, inside its container's limit.
+ENGINE_MEMORY_MB = 384
+
+
+def run_process(command, timeout, *, payload=None, memory_limit_mb=ENGINE_MEMORY_MB,
                 capture_stderr=False):
     """Kill the entire session on deadlines, including inherited pipe holders."""
     deadline = time.monotonic() + timeout

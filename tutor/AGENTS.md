@@ -54,7 +54,7 @@
 - 不要把思考档位设成 `none`。网关不认识它，会退回默认的思考量。注册表里写作器都用 `minimal`。
 - 能不能看图写在 `plugin/runtime/model_capabilities.json`。规划器看不了图时，写作器也不给图。
 - 规划器的提示词是照着当前的模型调的，换模型要重新核对。
-- 各种次数和时限写在代码里，不在这里抄：规划器的在 `dialogue_planner.py`，写作器的在 `Valves`。验算见 [calculation](plugin/tm/services/calculation/README.md)。
+- 各种次数和时限写在代码里，不在这里抄：规划器的在 `dialogue_planner.py`，写和改计划的在 `plan_drafting.py`，计划里命题的在 `plan_claims.py`，写作器的在 `Valves`。验算见 [calculation](plugin/tm/services/calculation/README.md)。
 
 ## 4. 验证
 

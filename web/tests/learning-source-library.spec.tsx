@@ -2,9 +2,10 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
 import { hydrateTopicSource, useTopicSourceLibrary } from '@/hooks/useTopicSourceLibrary'
-import { apiFetch } from '@/lib/api'
+import { apiFetch } from '@/core/http/client'
 
-vi.mock('@/lib/api', () => ({ apiUrl: (path: string) => path, apiFetch: vi.fn() }))
+vi.mock('@/core/http/client', () => ({ apiFetch: vi.fn() }))
+vi.mock('@/lib/api', () => ({ apiUrl: (path: string) => path }))
 const translate = (key: string) => key
 
 it('reads the current workspace indexes and pins file expansion to their source', async () => {

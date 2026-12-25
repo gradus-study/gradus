@@ -192,6 +192,11 @@ def test_all_dialogue_prompt_assets_are_english():
             text = re.sub(r'^- "[^"\n]*" → ', "", text, flags=re.M)
             # What the student says and sends in the attachment examples, quoted as in the wiki.
             text = re.sub(r"^ *>.*$", "", text, flags=re.M)
+            # The basis of an item about the student quotes these words as they were written.
+            text = re.sub(r'^ *basis: (?:"[^"\n]*" ?)+$', "", text, flags=re.M)
+        elif name == "dialogue/planner/runtime/json_mode":
+            # The example of notes shows that the student's words stay in their language.
+            text = re.sub(r"the student's \"[^\"\n]*\"", "", text)
         elif name.startswith("dialogue/planner/wiki/"):
             # Wiki cases quote what a Chinese-speaking student or tutor says (T5 dialogues are in
             # the student's language); the narration stays English.

@@ -9,7 +9,10 @@ from ._delegation import _awaitable, _delegate
 
 @_delegate("deeptutor.multi_user.model_access")
 def allowed_llm_options() -> dict[str, Any]:
-    """Return the existing active selection and available model options."""
+    """Return the existing active selection and available model options.
+
+    Like the other listings here, raises ``Busy`` when nothing was decided.
+    """
 
 
 @_delegate("deeptutor.multi_user.model_access")

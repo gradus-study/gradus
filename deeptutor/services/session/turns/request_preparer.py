@@ -430,10 +430,14 @@ class TurnRequestPreparer:
             raise RuntimeError(str(exc)) from exc
         # Everyone but an administrator MUST end up with a concrete selection,
         # so that a turn never falls through to the site's default model.
+        from deeptutor.access.entry import Busy
+        from deeptutor.services.i18n import t
         from deeptutor.services.model_selection.granted import agranted_llm_selection
 
         try:
             llm_selection = await agranted_llm_selection(llm_selection) or {}
+        except Busy as exc:
+            raise RuntimeError(t("api.access_busy")) from exc
         except PermissionError as exc:
             raise RuntimeError(str(exc)) from exc
         if llm_selection:
@@ -476,7 +480,10 @@ class TurnRequestPreparer:
         # capability's turn.
         from deeptutor.access.tools import aallowed_optional_tools
 
-        allowed_tools = await aallowed_optional_tools()
+        try:
+            allowed_tools = await aallowed_optional_tools()
+        except Busy:
+            allowed_tools = set()  # Undecided: the turn runs without them.
         if allowed_tools is not None:
             payload = {
                 **payload,

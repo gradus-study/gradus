@@ -201,7 +201,13 @@ def _is_in_shared_library(original: Path) -> bool:
 def _find_shared(original: Path) -> tuple[str, str] | None:
     """The shared library that has exactly this content, and the name of the book in it."""
     digest = stream_sha256(original)
-    for row in list_visible_knowledge_bases():
+    try:
+        rows = list_visible_knowledge_bases()
+    except AccessError as exc:
+        if exc.status_code != 503:
+            raise
+        rows = []  # Undecided: a second copy does less harm than none.
+    for row in rows:
         if row.get("source") != "admin":
             continue
         ref = str(row["id"])

@@ -2,7 +2,8 @@
 // Modified by the Gradus project, 2026.
 
 import type { LearningOrigin } from '@/lib/learning-library'
-import { apiFetch, apiUrl } from '@/lib/api'
+import { fetchList } from '@/core/http/try-again'
+import { apiUrl } from '@/lib/api'
 import { scopedUrl } from '@/lib/workspace-scope'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 
@@ -348,7 +349,7 @@ async function hydrateSource(candidate: SourceCandidate): Promise<TopicSourceInp
 }
 
 export async function sourceRequest<T>(path: string, workspaceId?: string): Promise<T> {
-  const response = await apiFetch(apiUrl(scopedUrl(path, workspaceId)), { cache: 'no-store' })
+  const response = await fetchList(apiUrl(scopedUrl(path, workspaceId)), { cache: 'no-store' })
   if (!response.ok) throw new Error(`Could not load source (${response.status})`)
   return response.json() as Promise<T>
 }

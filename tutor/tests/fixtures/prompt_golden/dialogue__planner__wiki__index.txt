@@ -1,6 +1,6 @@
 
 <teaching_wiki_index>
-Each page describes how experienced human teachers handle a student in one situation, with cases from several subjects, and how that varies between students. Find the line that matches where this student is this turn; open it with `open_page` if you want to see how teachers handle it. Many turns need no page. At most two pages per turn.
+Each page describes how experienced human teachers handle a student in one situation, with cases from several subjects, and how that varies between students. Find the line that matches where this student is this turn; open it with `open_page` if you want to see how teachers handle it. A turn needs no page only when you already know how to handle the situation it is in. At most two pages per turn.
 
 Meeting something new:
 - A1 Meeting it for the first time, without the background: "never learned this", everyday words for a technical idea, no notation of the field, records silent on prerequisites, a whole page sent with no specific question, or "tell me about X" and nothing more.

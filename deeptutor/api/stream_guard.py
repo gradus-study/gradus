@@ -4,7 +4,7 @@ import asyncio
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from deeptutor.access.streams import registry
+from deeptutor.access.streams import TRY_AGAIN_LATER, registry
 
 
 class StreamGuardMiddleware:
@@ -21,6 +21,17 @@ class StreamGuardMiddleware:
         opened = False
         wire_closed = False
         send_lock = asyncio.Lock()
+
+        async def close_socket(code: int) -> None:
+            """Close with a code that the browser can see when it is to come back.
+
+            A close before the accept reaches the browser as a bare 403. Only
+            "try again later" is therefore accepted first; nothing is received
+            in between, so no message is handled.
+            """
+            if code == TRY_AGAIN_LATER and not opened:
+                await send({"type": "websocket.accept"})
+            await send({"type": "websocket.close", "code": code})
 
         async def guarded_send(message: Message) -> None:
             nonlocal lease, opened, wire_closed
@@ -49,7 +60,10 @@ class StreamGuardMiddleware:
             async with send_lock:
                 if wire_closed or stopped.is_set():
                     return
-                await send(message)
+                if kind == "websocket.close" and message.get("code") == TRY_AGAIN_LATER:
+                    await close_socket(TRY_AGAIN_LATER)
+                else:
+                    await send(message)
                 if streaming:
                     opened = True
                 if kind == "websocket.close" or (
@@ -73,16 +87,23 @@ class StreamGuardMiddleware:
                 app_task.cancel()
                 await asyncio.gather(app_task, return_exceptions=True)
                 async with send_lock:
+                    undecided = lease is not None and lease.undecided
                     if not wire_closed:
                         if scope["type"] == "websocket":
-                            await send({"type": "websocket.close", "code": 4001})
+                            # On an open socket something may have been handled already.
+                            is_untouched = undecided and not opened
+                            await close_socket(TRY_AGAIN_LATER if is_untouched else 4001)
                         elif opened:
                             await send(
                                 {"type": "http.response.body", "body": b"", "more_body": False}
                             )
                         else:
                             await send(
-                                {"type": "http.response.start", "status": 401, "headers": []}
+                                {
+                                    "type": "http.response.start",
+                                    "status": 503 if undecided else 401,
+                                    "headers": [(b"retry-after", b"1")] if undecided else [],
+                                }
                             )
                             await send({"type": "http.response.body", "body": b""})
             else:

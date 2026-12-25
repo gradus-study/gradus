@@ -2,25 +2,22 @@
 
 import pytest
 
+from plans import teaching_plan
+
 from tm.services import dialogue_checks as dc
-from tm.services import dialogue_planner as dp
+from tm.services.teaching_plan import read_plan
 
 BASE = {
-    "reading": "s", "point": "p", "shape": "short explanation", "point_closed": "", "handoff": "none",
-    "content_notes": "采样定理", "question_goal": "问学生 8 kHz 采样时最高能表示多少频率",
+    "notes": "采样定理", "asks": "问学生 8 kHz 采样时最高能表示多少频率", "shape": "short explanation",
 }
 
 
 def plan(**changes):
-    raw = dict(BASE)
-    raw.update(changes)
-    result = dp.validate_plan(raw)
-    assert isinstance(result, dp.TurnPlan), result
-    return result
+    return read_plan(teaching_plan(**{**BASE, **changes}))
 
 
 ASKS = plan()
-NO_QUESTION = plan(question_goal="none", content_notes="直接答")
+NO_QUESTION = plan(asks=None, notes="直接答")
 GOOD = "采样频率要大于信号最高频率的两倍，这就是采样定理。按这个说法，$f_s=8$ kHz 时最高能表示多少？"
 
 
@@ -107,7 +104,7 @@ def test_open_invitations(reply):
 
 
 def test_open_invitation_is_not_a_question():
-    wrap = plan(question_goal="none", point_closed="学生说出了答案", content_notes="确认")
+    wrap = plan(asks=None, point_closed="学生说出了答案", notes="确认")
     assert dc.run_checks(wrap, "对，就是采样那一步。还有哪里想再看看？") == []
 
 
@@ -130,7 +127,7 @@ def test_numbers_are_recorded_over_four():
 
 
 def test_math_and_whitespace_do_not_count():
-    probe = plan(content_notes="none")
+    probe = plan(notes=[])
     reply = "字" * 80 + " \n $x[n]=\\sum_k a_k$ $$X[k]=\\sum_n x[n]$$"
     assert dc.metrics(probe, reply)["prose_len"] == 80
     assert dc.run_checks(probe, reply) == []

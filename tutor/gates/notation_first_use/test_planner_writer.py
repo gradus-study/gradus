@@ -19,7 +19,7 @@ SERVICE_VALVES = ROOT / "service" / "tm_service" / "valves.json"
 
 
 from tm.services.blueprint import Blueprint  # noqa: E402
-from tm.services.dialogue_planner import TurnPlan  # noqa: E402
+from tm.services.teaching_plan import NoteLine, PlanItem, TurnPlan  # noqa: E402
 from tm.services.dialogue_turn import _Turn  # noqa: E402
 
 
@@ -56,7 +56,7 @@ def _dialogue_segments(pipe, notation, planned, logged=None):
         valves=pipe.valves, inputs=SimpleNamespace(contract={"notation": notation}),
         owner=SimpleNamespace(_log=lambda level, event, **_kw: (
             logged.append((level, event)) if logged is not None else None)))
-    return _Turn._first_use(turn, TurnPlan(planned, "none", "answer", "none", "none", "none"))
+    return _Turn._first_use(turn, TurnPlan(points=(PlanItem("1", (NoteLine(planned),)),)))
 
 
 SYMBOL_ITEM = {"notation_kind": "symbol", "symbol": r"$A^{\mathrm H}$", "meaning": "共轭转置"}

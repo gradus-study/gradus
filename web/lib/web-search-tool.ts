@@ -1,6 +1,8 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
+import { fetchList } from "@/core/http/try-again";
 import { studentToolsOf, WEB_SEARCH_TOOL } from "@/core/turn/web-search";
-import { apiFetch, apiUrl } from "./api";
+
+import { apiUrl } from "./api";
 
 export { applyWebSearchSwitch, WEB_SEARCH_TOOL } from "@/core/turn/web-search";
 
@@ -24,7 +26,7 @@ let cached: Promise<WebSearchTool> | null = null;
 
 export function fetchWebSearchTool(options?: { force?: boolean }): Promise<WebSearchTool> {
   if (options?.force || cached === null) {
-    cached = apiFetch(apiUrl("/api/tools"))
+    cached = fetchList(apiUrl("/api/tools"))
       .then(async (response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return webSearchToolOf(await response.json());

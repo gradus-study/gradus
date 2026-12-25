@@ -13,6 +13,7 @@ import {
 } from "@/components/settings/InlineSettingField";
 import { useSettings } from "@/features/settings/store/SettingsStore";
 import { SettingsPageHeader } from "@/components/settings/shared";
+import { fetchList } from "@/core/http/try-again";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { createSerialQueue } from "@/lib/serial-queue";
 import { invalidateEnabledOptionalToolsCache } from "@/lib/tools-settings";
@@ -106,7 +107,7 @@ export default function ToolsSettingsPage() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await apiFetch(apiUrl("/api/tools"));
+        const res = await fetchList(apiUrl("/api/tools"));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const payload = (await res.json()) as ToolsResponse;
         if (!cancelled) {
