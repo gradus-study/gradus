@@ -5,12 +5,10 @@ import { uploadInlineFiles } from "@/features/chat/api/file-uploads";
 import { refusedFilesMessage } from "@/features/chat/controllers/pending-attachments";
 import { releaseSentFiles } from "@/features/chat/controllers/uploads";
 import type { MessageAttachment } from "@/features/chat/model/attachments";
-import { readFailedSubmissions } from "@/lib/failed-submissions";
 
 import { flushSync } from "react-dom";
 import React, {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -36,20 +34,12 @@ import {
   supportsSubmissionReplacement,
   updateBranchSelection,
   updateSessionTitle,
-  type DeleteMessageResult,
 } from "@/lib/session-api";
-import {
-  persistedBranchSelections,
-} from "@/lib/message-branches";
-import { resolvePersistedMessage } from "@/lib/optimistic-id";
 import { reportPageRefused } from "@/lib/page-build";
-import { recoveryPrincipal, RECOVERY_PRINCIPAL_CHANGED } from "@/lib/recovery-principal";
-import { isFailedTurnVisible } from "@/lib/chat-resend";
 import { notify } from "@/lib/notifications";
 import i18n from "i18next";
 import {
   emptyResourceSelection,
-  ensureSelectedSession,
   type ChatState,
   type DraftNotice,
   type MessageItem,
@@ -60,16 +50,17 @@ import {
   type SendMessage,
   type SendMessageOptions,
   type SessionConfiguration,
-  type SessionRuntimeStatus,
 } from "@/core/turn/conversation-state";
+import type { ConversationChanges } from "@/core/turn/conversation-changes";
+import {
+  describeOpenConversation,
+  runningConversations,
+  type RunningConversation,
+} from "@/core/turn/open-conversation";
 import { hydrateMessageAttachments } from "@/core/turn/saved-conversation";
 import { createTurnFlow } from "@/core/turn/turn-flow";
 import type { ConnectionProblem, TurnProblem } from "@/core/turn/turn-report";
-import {
-  draftFailedSubmissionKey,
-  isUnsent,
-  type ReturnedMessage,
-} from "@/core/turn/unsent-message";
+import type { ReturnedMessage } from "@/core/turn/unsent-message";
 
 export type {
   ChatState,
@@ -114,6 +105,9 @@ function showProblem(problem: TurnProblem): void {
       return notify(i18n.t(
         "This unsent message could not be saved in your browser. Copy it before leaving this page.",
       ), { tone: "error", ...(problem.sent ? { durationMs: 10_000 } : {}) });
+    case "deleteFailed":
+      // The question is still on screen.
+      return;
   }
 }
 
@@ -123,13 +117,6 @@ function endsBeforeNextTurn(before: ProviderState, after: ProviderState): boolea
   if (!key || after.selectedKey !== key || !before.sessions[key]?.isStreaming) return false;
   const session = after.sessions[key];
   return Boolean(session && !session.isStreaming && session.queuedMessages?.length);
-}
-
-interface SessionStatusSnapshot {
-  sessionId: string;
-  status: SessionRuntimeStatus;
-  activeTurnId: string | null;
-  updatedAt: number;
 }
 
 interface ChatContextValue {
@@ -147,7 +134,6 @@ interface ChatContextValue {
   /** Create mode: the artifact kind this conversation authors towards, or
    *  null to leave it. */
   setCreateTarget: (createTarget: string | null) => void;
-  setLanguage: (lang: string) => void;
   sendMessage: SendMessage;
   /** Hold a message sent while a turn runs; ``send`` is the turn it becomes
    *  if the running turn never reads it (see ``QueuedMessage``). */
@@ -195,7 +181,7 @@ interface ChatContextValue {
    *  now; an unconfirmed submission is replayed with its own parameters so
    *  its idempotency key still matches. */
   resendLastMessage: () => void;
-  deleteTurn: (messageId: number) => Promise<DeleteMessageResult>;
+  deleteTurn: ConversationChanges["deleteQuestion"];
   /** Forget only this browser's unsent recovery copy; never mutate a server turn. */
   discardFailedSubmission: (messageId: number) => boolean;
   /** Re-send a user message under a new branch (sibling of the original).
@@ -229,7 +215,7 @@ interface ChatContextValue {
   /** Restore the compact preview when a full trace is collapsed. */
   releaseMessageTrace: (sessionId: string, messageId: number) => void;
   selectedSessionId: string | null;
-  sessionStatuses: Record<string, SessionStatusSnapshot>;
+  sessionStatuses: Record<string, RunningConversation>;
   sidebarRefreshToken: number;
 }
 
@@ -249,6 +235,8 @@ export function ChatStateAdapterProvider({
       replaceSubmission: (...request) => replaceSubmission(...request),
       supportsSubmissionReplacement: () => supportsSubmissionReplacement(),
       uploadInlineFiles: (...request) => uploadInlineFiles(...request),
+      updateSessionTitle: (...request) => updateSessionTitle(...request),
+      deleteMessage: (...request) => deleteMessage(...request),
     },
     language: readStoredResponseLanguage,
     answerTimeoutMs: () => readStoredChatResponseTimeout() * 1000,
@@ -257,6 +245,10 @@ export function ChatStateAdapterProvider({
     onNotice(notice) {
       if (notice.code === "filesTaken") {
         releaseSentFiles(notice.sessionId, notice.files);
+      } else if (notice.code === "conversationsChanged") {
+        notifySessionsChanged();
+      } else if (notice.code === "accountChanged") {
+        writeStoredActiveSessionId(null);
       } else if (!reportPageRefused() && !outdatedNoticeShownRef.current) {
         // Only a refresh helps, so once is enough for the life of the page.
         outdatedNoticeShownRef.current = true;
@@ -267,8 +259,8 @@ export function ChatStateAdapterProvider({
       }
     },
   }));
-  const { conversations, newDraftKey, reader, state: store, steps } = flow;
-  const { dispatch, step } = conversations;
+  const { reader, state: store, steps } = flow;
+  const { dispatch } = flow.conversations;
   const [{ conversations: state, returned }, setShown] = useState(store.get);
   useLayoutEffect(() => {
     let drawn = store.get().conversations;
@@ -284,29 +276,7 @@ export function ChatStateAdapterProvider({
     show();
     return store.subscribe(show);
   }, [store]);
-  const loadSession = reader.read;
-  const [firstPrincipal] = useState(recoveryPrincipal);
-  const principalRef = useRef(firstPrincipal);
-  const principalResolvedRef = useRef(firstPrincipal !== null);
-
-  useEffect(() => {
-    const onPrincipalChanged = () => step(() => {
-      const principal = recoveryPrincipal();
-      if (principal === principalRef.current) return;
-      const firstResolution = !principalResolvedRef.current && principalRef.current === null;
-      principalRef.current = principal;
-      if (principal !== null) principalResolvedRef.current = true;
-      if (!firstResolution) {
-        flow.changeAccount();
-        writeStoredActiveSessionId(null);
-      }
-      dispatch({ type: "ENSURE_DRAFT_SESSION", key: newDraftKey(),
-        failedRecords: readFailedSubmissions(draftFailedSubmissionKey()) });
-    });
-    window.addEventListener(RECOVERY_PRINCIPAL_CHANGED, onPrincipalChanged);
-    onPrincipalChanged();
-    return () => window.removeEventListener(RECOVERY_PRINCIPAL_CHANGED, onPrincipalChanged);
-  }, [dispatch, flow, newDraftKey, step]);
+  useEffect(() => flow.followAccount(), [flow]);
 
   useLayoutEffect(() => flow.start(), [flow]);
 
@@ -353,331 +323,65 @@ export function ChatStateAdapterProvider({
   // this runs — a plain NEW_SESSION here would throw that away (it is what
   // used to silently drop ``/chat?capability=…&mastery_path_id=…``). The
   // reducer decides on live state; this only supplies the key it may need.
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    dispatch({
-      type: "ENSURE_DRAFT_SESSION",
-      key: newDraftKey(),
-      failedRecords: readFailedSubmissions(draftFailedSubmissionKey()),
-    });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => flow.ensureConversation(), [flow]);
 
-  const derivedState = useMemo<ChatState>(() => {
-    const current = ensureSelectedSession(state, readStoredResponseLanguage);
-    return {
-      sessionKey: current.key,
-      boundFromKey: current.boundFromKey ?? null,
-      sessionId: current.sessionId,
-      sessionTitle: current.sessionTitle,
-      enabledTools: current.enabledTools,
-      activeCapability: current.activeCapability,
-      workspaceMode: current.workspaceMode,
-      knowledgeBases: current.knowledgeBases,
-      llmSelection: current.llmSelection,
-      masteryPathId: current.masteryPathId,
-      masterySessionMode: current.masterySessionMode,
-      tmCourse: current.tmCourse,
-      courseProposalUpdates: current.courseProposalUpdates,
-      createTarget: current.createTarget,
-      workspaceId: current.workspaceId,
-      personaSelection: current.personaSelection,
-      answerBy: current.answerBy,
-      resourceSelection: current.resourceSelection,
-      messages: current.messages,
-      isStreaming: current.isStreaming,
-      currentStage: current.currentStage,
-      language: readStoredResponseLanguage(),
-      selectedBranches: current.selectedBranches,
-      queuedMessages: current.queuedMessages ?? [],
-      lastTurnFailed: isFailedTurnVisible(
-        current.messages,
-        current.selectedBranches,
-        current.status,
-        current.isStreaming,
-      ),
-      submissionFailed: isUnsent(current),
-      submissionNeedsReview: (() => {
-        const tail = current.messages[current.messages.length - 1];
-        return tail?.role === "user" && tail.failedSubmissionNeedsReview === true;
-      })(),
-      submissionNotSaved: (() => {
-        const tail = current.messages[current.messages.length - 1];
-        return tail?.role === "user" && tail.failedSubmissionNotSaved === true;
-      })(),
-    };
-  }, [state]);
-
-  const sessionStatuses = useMemo<Record<string, SessionStatusSnapshot>>(() => {
-    const entries: Record<string, SessionStatusSnapshot> = {};
-    for (const session of Object.values(state.sessions)) {
-      if (!session.sessionId || session.status !== "running") continue;
-      entries[session.sessionId] = {
-        sessionId: session.sessionId,
-        status: session.status,
-        activeTurnId: session.activeTurnId,
-        updatedAt: session.updatedAt,
-      };
-    }
-    return entries;
-  }, [state.sessions]);
-
-  const setTools = useCallback((tools: string[]) => {
-    dispatch({ type: "SET_TOOLS", tools });
-  }, [dispatch]);
-
-  const setCapability = useCallback((cap: string | null) => {
-    dispatch({ type: "SET_CAPABILITY", cap });
-  }, [dispatch]);
-
-  const setKBs = useCallback((kbs: string[]) => {
-    dispatch({ type: "SET_KB", kbs });
-  }, [dispatch]);
-
-  const setLLMSelection = useCallback((selection: LLMSelection | null) => {
-    dispatch({ type: "SET_LLM_SELECTION", selection });
-  }, [dispatch]);
-
-  const setMasteryPathId = useCallback((masteryPathId: string | null) => {
-    const normalized = masteryPathId?.trim() || null;
-    dispatch({ type: "SET_MASTERY_PATH_ID", masteryPathId: normalized });
-  }, [dispatch]);
-
-  const setMasterySessionMode = useCallback((mode: string | null) => {
-    dispatch({
-      type: "SET_MASTERY_SESSION_MODE",
-      mode: mode?.trim() || null,
-    });
-  }, [dispatch]);
-
-  const setPersonaSelection = useCallback((persona: string) => {
-    dispatch({ type: "SET_PERSONA_SELECTION", persona });
-  }, [dispatch]);
-
-  const setAnswerBy = useCallback((answerBy: string | null) => {
-    dispatch({ type: "SET_ANSWER_BY", answerBy });
-  }, [dispatch]);
-
-  const setResourceSelection = useCallback((selection: ResourceSelection) => {
-    dispatch({ type: "SET_RESOURCE_SELECTION", selection });
-  }, [dispatch]);
-  const setCreateTarget = useCallback((createTarget: string | null) => {
-    dispatch({ type: "SET_CREATE_TARGET", createTarget });
-  }, [dispatch]);
-
-  const setLanguage = useCallback((lang: string) => {
-    dispatch({ type: "SET_LANGUAGE", lang });
-  }, [dispatch]);
-
-  const renameSessionTitle = useCallback(async (title: string) => {
-    const trimmed = title.trim();
-    if (!trimmed) return;
-    const currentState = conversations.get();
-    const key = currentState.selectedKey;
-    if (!key) return;
-    const session = currentState.sessions[key];
-    const sessionId = session?.sessionId;
-    if (!sessionId) return;
-    const updated = await updateSessionTitle(sessionId, trimmed);
-    dispatch({
-      type: "SET_SESSION_TITLE",
-      key,
-      title: updated.title || trimmed,
-    });
-  }, [dispatch, conversations]);
-
-  const newSession = useCallback(
-    (configuration?: SessionConfiguration) => {
-      const key = newDraftKey();
-      step(() => {
-        dispatch({ type: "NEW_SESSION", key, configuration });
-        // The provider stays mounted while /chat pages come and go. Restore
-        // unsent first turns every time a page creates a fresh draft, too.
-        dispatch({
-          type: "ENSURE_DRAFT_SESSION",
-          key,
-          failedRecords: readFailedSubmissions(draftFailedSubmissionKey()),
-        });
-      });
-      return key;
-    },
-    [dispatch, newDraftKey, step],
+  const derivedState = useMemo(
+    () => describeOpenConversation(state, readStoredResponseLanguage), [state],
   );
+  const sessionStatuses = useMemo(() => runningConversations(state.sessions), [state.sessions]);
 
-  const configureSession = useCallback(
-    (configuration: SessionConfiguration, sessionKey?: string) => {
-      dispatch({
-        type: "CONFIGURE_SESSION",
-        key: sessionKey,
-        configuration,
-      });
-    },
-    [dispatch],
-  );
-
-  const switchBranch = useCallback(
-    (parentMessageId: number | null, childId: number) => {
-      const currentState = conversations.get();
-      const key = currentState.selectedKey;
-      if (!key) return;
-      const session = currentState.sessions[key];
-      if (!session) return;
-      const parentKey =
-        parentMessageId == null ? "null" : String(parentMessageId);
-      dispatch({
-        type: "SET_SELECTED_BRANCH",
-        key,
-        parentKey,
-        childId,
-      });
-      const sessionId = session.sessionId;
-      if (!sessionId || childId < 0) return;
-      const nextSelections = persistedBranchSelections({
-        ...session.selectedBranches,
-        [parentKey]: childId,
-      });
-      if (Object.keys(nextSelections).length === 0) return;
-      // Fire-and-forget — local state is the source of truth for the UI;
-      // the server copy only matters for reload-time hydration.
-      updateBranchSelection(sessionId, nextSelections).catch((err) => {
-        console.warn("Failed to persist branch selection:", err);
-      });
-    },
-    [dispatch, conversations],
-  );
-
-  const deleteTurn = useCallback(
-    async (messageId: number): Promise<DeleteMessageResult> => {
-      const generation = flow.generation();
-      const currentState = conversations.get();
-      const key = currentState.selectedKey;
-      const empty = (): DeleteMessageResult => ({
-        detachedThreadIds: [],
-        deletedMessageIds: [],
-      });
-      if (!key) return empty();
-      const session = currentState.sessions[key];
-      if (!session || !session.sessionId) return empty();
-      if (session.isStreaming) return empty();
-      // The row may still have its temporary id (#739): look the message up
-      // in what the server returns.
-      let target: MessageItem | undefined;
-      try {
-        target = await resolvePersistedMessage(
-          session.messages,
-          messageId,
-          "user",
-          async () =>
-            session.sessionId
-              ? await loadSession(session.sessionId)
-              : undefined,
-        );
-      } catch {
-        return empty();
-      }
-      if (
-        !target ||
-        typeof target.id !== "number" ||
-        target.id < 0 ||
-        generation !== flow.generation()
-      ) {
-        return empty();
-      }
-      const effectiveId = target.id;
-      try {
-        const result = await deleteMessage(session.sessionId, effectiveId);
-        dispatch({ type: "DELETE_TURN", key, messageId: effectiveId });
-        // The server detached any Little Tutor thread filed under the deleted
-        // message. Both the thread list and the open side-chat tabs subscribe
-        // to this bus, so marker/popover/context state refresh together.
-        notifySessionsChanged();
-        return result;
-      } catch (err) {
-        console.error("Failed to delete turn:", err);
-        return empty();
-      }
-    },
-    [dispatch, flow, loadSession, conversations],
-  );
-
-  const queueMessage = useCallback(
-    (content: string, send: QueuedMessage["send"], steerable: boolean) =>
+  const operations = useMemo(() => ({
+    setTools: (enabledTools: string[]) => flow.change({ enabledTools }),
+    setCapability: (activeCapability: string | null) => flow.change({ activeCapability }),
+    setKBs: (knowledgeBases: string[]) => flow.change({ knowledgeBases }),
+    setLLMSelection: (llmSelection: LLMSelection | null) => flow.change({ llmSelection }),
+    setMasteryPathId: (masteryPathId: string | null) => flow.change({ masteryPathId }),
+    setMasterySessionMode: (masterySessionMode: string | null) =>
+      flow.change({ masterySessionMode }),
+    setPersonaSelection: (personaSelection: string) => flow.change({ personaSelection }),
+    setAnswerBy: (answerBy: string | null) => flow.change({ answerBy }),
+    setResourceSelection: (resourceSelection: ResourceSelection) =>
+      flow.change({ resourceSelection }),
+    setCreateTarget: (createTarget: string | null) => flow.change({ createTarget }),
+    sendMessage: flow.send,
+    queueMessage: (content: string, send: QueuedMessage["send"], steerable: boolean) =>
       flow.add({ content, send, steerable }),
-    [flow],
-  );
+    withdrawQueuedMessage: flow.withdraw,
+    acceptReturnedMessage: flow.acceptReturned,
+    cancelStreamingTurn: flow.stop,
+    submitUserReply: flow.reply,
+    regenerateLastMessage: flow.regenerate,
+    resendLastMessage: flow.retryFailed,
+    deleteTurn: flow.deleteQuestion,
+    discardFailedSubmission: flow.discardUnsent,
+    retryFailedSubmission: flow.retryUnsent,
+    editMessage: flow.edit,
+    switchBranch: flow.showVersion,
+    renameSessionTitle: flow.rename,
+    newSession: flow.startConversation,
+    configureSession: flow.configure,
+    loadSession: reader.read,
+    showCachedSession: reader.showCached,
+    loadMessageTrace: steps.show,
+    releaseMessageTrace: steps.hide,
+  }), [flow, reader, steps]);
 
   // Memoize the context value so consumers don't re-render on every render of
   // this provider. Without this wrap, every stream-event-driven reducer
   // dispatch produced a fresh object identity, cascading a re-render through
   // every adapter consumer (chat page, composer, sidebar) on each
-  // token. The callbacks below are already stable via useCallback; the only
-  // things that should change identity are derivedState, sessionStatuses,
-  // and sidebarRefreshToken.
+  // token. The operations never change; the only things that should change
+  // identity are derivedState, returned, sessionStatuses, and sidebarRefreshToken.
   const value = useMemo<ChatContextValue>(
     () => ({
+      ...operations,
       state: derivedState,
-      setTools,
-      setCapability,
-      setKBs,
-      setLLMSelection,
-      setMasteryPathId,
-      setMasterySessionMode,
-      setPersonaSelection,
-      setAnswerBy,
-      setResourceSelection,
-      setCreateTarget,
-      setLanguage,
-      sendMessage: flow.send,
-      queueMessage,
-      withdrawQueuedMessage: flow.withdraw,
       returnedMessage: returned,
-      acceptReturnedMessage: flow.acceptReturned,
-      cancelStreamingTurn: flow.stop,
-      submitUserReply: flow.reply,
-      regenerateLastMessage: flow.regenerate,
-      resendLastMessage: flow.retryFailed,
-      deleteTurn,
-      discardFailedSubmission: flow.discardUnsent,
-      retryFailedSubmission: flow.retryUnsent,
-      editMessage: flow.edit,
-      switchBranch,
-      renameSessionTitle,
-      newSession,
-      configureSession,
-      loadSession,
-      showCachedSession: reader.showCached,
-      loadMessageTrace: steps.show,
-      releaseMessageTrace: steps.hide,
       selectedSessionId: derivedState.sessionId,
       sessionStatuses,
       sidebarRefreshToken: state.sidebarRefreshToken,
     }),
-    [
-      derivedState,
-      setTools,
-      setCapability,
-      setKBs,
-      setLLMSelection,
-      setMasteryPathId,
-      setMasterySessionMode,
-      setPersonaSelection,
-      setAnswerBy,
-      setResourceSelection,
-      setCreateTarget,
-      setLanguage,
-      queueMessage,
-      returned,
-      deleteTurn,
-      switchBranch,
-      renameSessionTitle,
-      newSession,
-      configureSession,
-      loadSession,
-      flow,
-      reader,
-      steps,
-      sessionStatuses,
-      state.sidebarRefreshToken,
-    ],
+    [operations, derivedState, returned, sessionStatuses, state.sidebarRefreshToken],
   );
 
   return <ChatCtx.Provider value={value}>{children}</ChatCtx.Provider>;

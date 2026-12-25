@@ -22,6 +22,8 @@ export type TurnProblem =
   /** The browser's copies of unsent messages could not follow into the conversation the server
    *  made of the draft. A new chat still offers them. */
   | { code: "unsentNotMoved" }
+  /** A question is still there, or may be. */
+  | { code: "deleteFailed" }
   /** The server refused a request and says why. */
   | { code: "refused"; message: string };
 
@@ -30,7 +32,11 @@ export type TurnNotice =
   /** The server no longer speaks this page's protocol. Only loading the page again helps. */
   | { code: "pageOutdated" }
   /** The server has taken a message, and its files now belong to the conversation. */
-  | { code: "filesTaken"; sessionId: string; files: MessageAttachment[] };
+  | { code: "filesTaken"; sessionId: string; files: MessageAttachment[] }
+  /** A question was deleted, so lists of conversations and side chats are out of date. */
+  | { code: "conversationsChanged" }
+  /** Another account has taken over the page, and nothing of the last one is open any more. */
+  | { code: "accountChanged" };
 
 export interface TurnReport {
   onProblem(problem: TurnProblem): void;

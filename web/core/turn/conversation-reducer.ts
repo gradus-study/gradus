@@ -10,6 +10,7 @@ import {
   createSessionEntry,
   ensureSelectedSession,
   initialState,
+  type ConversationSettings,
   type MessageItem,
   type MessageRequestSnapshot,
   type ProviderState,
@@ -73,21 +74,14 @@ interface SessionSnapshot {
 
 export type Action =
   | { type: "RESET_ACCOUNT" }
-  | { type: "SET_TOOLS"; tools: string[] }
-  | { type: "SET_CAPABILITY"; cap: string | null }
-  | { type: "SET_KB"; kbs: string[] }
-  | { type: "SET_LLM_SELECTION"; selection: LLMSelection | null }
-  // ``key`` targets a specific conversation — a backend push belongs to the
-  // session that produced it, which may no longer be the selected one. The
-  // composer omits it and means "the one on screen".
-  | { type: "SET_MASTERY_PATH_ID"; masteryPathId: string | null; key?: string }
-  | { type: "SET_MASTERY_SESSION_MODE"; mode: string | null; key?: string }
+  /** For the conversation on screen. */
+  | { type: "CHANGE_SETTINGS"; settings: Partial<ConversationSettings> }
+  // A backend push belongs to the session that produced it, which may no
+  // longer be the selected one.
+  | { type: "SET_MASTERY_PATH_ID"; masteryPathId: string | null; key: string }
+  | { type: "SET_MASTERY_SESSION_MODE"; mode: string | null; key: string }
   | { type: "SET_TM_COURSE"; key: string; course: SessionCourseMeta | null }
   | { type: "MERGE_COURSE_PROPOSAL_UPDATE"; key: string; update: CourseProposalUpdate }
-  | { type: "SET_PERSONA_SELECTION"; persona: string }
-  | { type: "SET_ANSWER_BY"; answerBy: string | null }
-  | { type: "SET_RESOURCE_SELECTION"; selection: ResourceSelection }
-  | { type: "SET_CREATE_TARGET"; createTarget: string | null }
   | { type: "SET_LANGUAGE"; lang: string }
   | {
       type: "ADD_USER_MSG";
@@ -174,11 +168,6 @@ export type Action =
       key: string;
       parentKey: string;
       childId: number;
-    }
-  | {
-      type: "REPLACE_SELECTED_BRANCHES";
-      key: string;
-      selectedBranches: Record<string, number>;
     }
   | { type: "BUMP_SIDEBAR_REFRESH" };
 
@@ -368,36 +357,12 @@ function reduce(
 ): ProviderState {
   if (action.type === "RESET_ACCOUNT") return initialState;
   switch (action.type) {
-    case "SET_TOOLS":
+    case "CHANGE_SETTINGS":
       return updateSelectedSession(state, options, (session) => ({
         ...session,
-        enabledTools: action.tools,
-      }));
-    case "SET_CAPABILITY":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        activeCapability: action.cap,
-      }));
-    case "SET_KB":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        knowledgeBases: action.kbs,
-      }));
-    case "SET_LLM_SELECTION":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        llmSelection: action.selection,
+        ...action.settings,
       }));
     case "SET_MASTERY_SESSION_MODE": {
-      // ``key`` targets the conversation that produced the change: a backend
-      // push belongs to the session it came from, which may no longer be the
-      // one on screen. The mode buttons omit it and mean "the one I am in".
-      if (!action.key) {
-        return updateSelectedSession(state, options, (session) => ({
-          ...session,
-          masterySessionMode: action.mode,
-        }));
-      }
       const target = state.sessions[action.key];
       if (!target) return state;
       return {
@@ -441,12 +406,6 @@ function reduce(
       };
     }
     case "SET_MASTERY_PATH_ID": {
-      if (!action.key) {
-        return updateSelectedSession(state, options, (session) => ({
-          ...session,
-          masteryPathId: action.masteryPathId,
-        }));
-      }
       const target = state.sessions[action.key];
       if (!target) return state;
       return {
@@ -457,26 +416,6 @@ function reduce(
         },
       };
     }
-    case "SET_PERSONA_SELECTION":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        personaSelection: action.persona,
-      }));
-    case "SET_ANSWER_BY":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        answerBy: action.answerBy,
-      }));
-    case "SET_RESOURCE_SELECTION":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        resourceSelection: action.selection,
-      }));
-    case "SET_CREATE_TARGET":
-      return updateSelectedSession(state, options, (session) => ({
-        ...session,
-        createTarget: action.createTarget,
-      }));
     case "SET_LANGUAGE": {
       const nextSessions: Record<string, SessionEntry> = {};
       for (const [key, session] of Object.entries(state.sessions)) {
@@ -1178,21 +1117,6 @@ function reduce(
               ...session.selectedBranches,
               [action.parentKey]: action.childId,
             },
-            updatedAt: Date.now(),
-          },
-        },
-      };
-    }
-    case "REPLACE_SELECTED_BRANCHES": {
-      const session = state.sessions[action.key];
-      if (!session) return state;
-      return {
-        ...state,
-        sessions: {
-          ...state.sessions,
-          [action.key]: {
-            ...session,
-            selectedBranches: { ...action.selectedBranches },
             updatedAt: Date.now(),
           },
         },
