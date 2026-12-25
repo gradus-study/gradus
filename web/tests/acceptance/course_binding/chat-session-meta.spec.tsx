@@ -34,7 +34,7 @@ const transport = vi.hoisted(() => {
   return { state, MockUnifiedTurnClient };
 });
 
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: transport.MockUnifiedTurnClient,
 }));
 

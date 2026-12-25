@@ -6,7 +6,7 @@ import test from "node:test";
 
 const ROOT = process.cwd();
 const APP_ROOT = path.join(ROOT, "app");
-const SOURCE_ROOTS = ["app", "components", "context", "features", "hooks", "lib", "shared"];
+const SOURCE_ROOTS = ["app", "components", "context", "core", "features", "hooks", "lib", "shared"];
 
 function walk(directory: string): string[] {
   return readdirSync(directory).flatMap((name) => {

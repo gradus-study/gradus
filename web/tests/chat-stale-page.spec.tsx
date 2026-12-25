@@ -35,7 +35,7 @@ const fixture = vi.hoisted(() => ({
   refuseReplacement: "",
 }));
 
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
     closed = false;
     constructor(emit: (event: Record<string, unknown>) => void) {

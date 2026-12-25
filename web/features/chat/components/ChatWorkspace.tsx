@@ -56,8 +56,8 @@ import {
   clearOpeningChatSession,
   COMPOSER_OPEN_SLIDE_DURATION_MS,
   COMPOSER_SLIDE_EASING,
-  useOpeningChatSession,
 } from "@/lib/chat-opening";
+import { useOpeningChatSession } from "@/hooks/useOpeningChatSession";
 import { useSearchParams } from "next/navigation";
 import { useFreshPage } from "@/features/chat/controllers/useFreshPage";
 import { useChatRouteSession } from "@/features/chat/controllers/useChatRouteSession";
@@ -150,10 +150,10 @@ import {
   toDraftAttachment,
   toOutgoingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
-import { useCurrentUrl } from "@/features/chat/controllers/uploads";
+import { useCurrentUrl } from "@/features/chat/controllers/use-uploads";
 import { useAttachmentIntake } from "@/features/chat/controllers/useAttachmentIntake";
 import { readChatLaunchIntent } from "@/lib/chat-launch-intent";
-import { useAttachmentLimits } from "@/lib/attachment-limits";
+import { useAttachmentLimits } from "@/hooks/useAttachmentLimits";
 import {
   hasPendingAskUser,
   hasPendingUserCard,

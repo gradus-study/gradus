@@ -1,7 +1,4 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-"use client";
-
-import { useSyncExternalStore } from "react";
 
 export const COMPOSER_SLIDE_EASING = "cubic-bezier(0.16, 1, 0.3, 1)";
 export const COMPOSER_OPEN_SLIDE_DURATION_MS = 250;
@@ -22,17 +19,14 @@ function notify(): void {
   for (const listener of listeners) listener();
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeToOpeningChatSession(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
-function getSnapshot(): string | null {
+/** The conversation being opened, or null. */
+export function openingChatSession(): string | null {
   return openingSessionId;
-}
-
-function getServerSnapshot(): string | null {
-  return null;
 }
 
 /**
@@ -93,8 +87,4 @@ export function clearOpeningChatSession(sessionId?: string | null): void {
 
 export function clearOpeningChatRoute(path: string): void {
   clearOpeningChatSession(extractChatSessionId(path));
-}
-
-export function useOpeningChatSession(): string | null {
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

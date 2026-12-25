@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { useEffect } from "react";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -82,7 +83,7 @@ const transport = vi.hoisted(() => {
   return { MockUnifiedTurnClient, instances };
 });
 
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: transport.MockUnifiedTurnClient,
 }));
 

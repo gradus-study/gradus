@@ -27,7 +27,8 @@ import {
   type KnowledgeBaseFile,
 } from "@/features/knowledge/api/files";
 import { OcrQueueClient } from "@/features/knowledge/api/ocrQueue";
-import { docIconFor, formatBytes } from "@/lib/doc-attachments";
+import { docIconFor } from "@/components/common/doc-icon";
+import { formatBytes } from "@/lib/doc-attachments";
 
 interface KbDocumentListProps {
   kbName: string;

@@ -8,6 +8,7 @@ const SOURCE_ROOTS = [
   "app",
   "components",
   "context",
+  "core",
   "features",
   "hooks",
   "lib",
@@ -73,7 +74,7 @@ test("the frontend has no retired transport, URL, or compatibility surface", () 
 
 test("all chat entry points share the validated v8 runtime", () => {
   const adapter = fs.readFileSync(
-    path.resolve(process.cwd(), "features/chat/transport/UnifiedTurnClient.ts"),
+    path.resolve(process.cwd(), "core/turn/UnifiedTurnClient.ts"),
     "utf8",
   );
   assert.match(adapter, /TurnRuntimeClient/);

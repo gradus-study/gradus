@@ -5,7 +5,8 @@ import { memo, useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Check, Copy, Download, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { docIconFor, formatBytes } from "@/lib/doc-attachments";
+import { docIconFor } from "@/components/common/doc-icon";
+import { formatBytes } from "@/lib/doc-attachments";
 import { apiUrl } from "@/lib/api";
 import Tooltip from "@/shared/ui/Tooltip";
 import {

@@ -51,7 +51,7 @@ function auditFile(content, file) {
 }
 
 const webRoot = path.resolve(process.cwd());
-const targets = ["app", "components", "features", "hooks", "lib", "shared"]
+const targets = ["app", "components", "core", "features", "hooks", "lib", "shared"]
   .map((dir) => path.join(webRoot, dir))
   .filter((dir) => fs.existsSync(dir));
 
@@ -142,7 +142,7 @@ function reportUntranslatedKeys() {
   if (!english) return;
 
   const usedKeys = new Set();
-  const roots = ["app", "components", "features", "hooks", "lib", "shared"]
+  const roots = ["app", "components", "core", "features", "hooks", "lib", "shared"]
     .map((dir) => path.join(webRoot, dir))
     .filter((dir) => fs.existsSync(dir));
   for (const dir of roots) {

@@ -43,8 +43,8 @@ vi.mock("@/lib/subagents-api", async (importOriginal) => ({
   getSubagentSettings: vi.fn(async () => ({ consult_budget: 3 })),
 }));
 
-vi.mock("@/lib/attachment-limits", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/attachment-limits")>()),
+vi.mock("@/hooks/useAttachmentLimits", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hooks/useAttachmentLimits")>()),
   useAttachmentLimits: () => ({
     maxFileBytes: 50 * 1024 * 1024,
   }),

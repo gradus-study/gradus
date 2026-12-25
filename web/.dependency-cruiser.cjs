@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 module.exports = {
   forbidden: [
     {
@@ -11,6 +12,15 @@ module.exports = {
       severity: "error",
       from: { path: "^contracts/" },
       to: { path: "^(?!contracts/|node_modules/)" },
+    },
+    {
+      name: "core-is-plain-typescript",
+      comment:
+        "core/ serves every interface, so it may use only itself, contracts/ and the packages listed here. " +
+        "Pass anything from a framework, the browser page or another directory in as an argument.",
+      severity: "error",
+      from: { path: "^core/" },
+      to: { path: "^(?!(core|contracts)/|node_modules/(unified|remark-[^/]+|katex)/)" },
     },
     {
       name: "shared-does-not-depend-up",
@@ -42,7 +52,9 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: "node_modules" },
-    exclude: "(^|/)node_modules/|(^|/)\\.next/",
+    // Leave node_modules out of this: what is excluded here is invisible to the rules, and one that
+    // forbids a package would then always pass. doNotFollow already keeps the run from entering it.
+    exclude: "(^|/)\\.next/",
     tsConfig: { fileName: "tsconfig.json" },
     tsPreCompilationDeps: true,
     enhancedResolveOptions: {
