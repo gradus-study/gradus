@@ -33,6 +33,7 @@ import {
   type OutgoingMessage,
   type TurnRequest,
 } from "./turn-request";
+import { askInTime } from "./time-limit";
 import type { TurnRequests } from "./turn-requests";
 import {
   draftFailedSubmissionKey,
@@ -41,14 +42,16 @@ import {
   withCurrentGenerationSettings,
   type ReturnedMessage,
 } from "./unsent-message";
+import { runsInOtherVersion } from "./versions";
 
 export interface MessageSenderServer {
   /** Put a new message in the place of an unsent one that the server may or may not have. */
   replaceSubmission(
     submissionId: string,
     request: Record<string, unknown>,
+    signal?: AbortSignal,
   ): Promise<SubmissionReplacementReceipt>;
-  supportsSubmissionReplacement(): Promise<boolean>;
+  supportsSubmissionReplacement(signal?: AbortSignal): Promise<boolean>;
   /** Upload the files that older pages kept inside the message. */
   uploadInlineFiles(files: MessageAttachment[]): Promise<MessageAttachment[]>;
 }
@@ -99,8 +102,17 @@ const savedParent = ({ parentMessageId }: MessageItem) =>
 
 export function createMessageSender(options: MessageSenderOptions): MessageSender {
   const {
-    conversations, connections, reader, queue, requests, server, report, giveBack, generation,
+    conversations, connections, reader, queue, requests, report, giveBack, generation,
   } = options;
+  const server: MessageSenderServer = {
+    uploadInlineFiles: options.server.uploadInlineFiles,
+    // One that was taken without an answer is recognised when it comes again.
+    replaceSubmission: (id, request) =>
+      askInTime((signal) => options.server.replaceSubmission(id, request, signal)),
+    supportsSubmissionReplacement: () =>
+      askInTime((signal) => options.server.supportsSubmissionReplacement(signal))
+        .catch(() => false),
+  };
   const { dispatch, step } = conversations;
   /** The retries that are not finished, by account and unsent message. */
   const retries = new Map<string, Promise<boolean>>();
@@ -339,11 +351,11 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
   }
 
   /** What the student sees at this moment, with the unsent message in it. */
-  function findUnsent(messageId: number) {
+  function findUnsent(messageId: number, isBusy = (session: SessionEntry) => session.isStreaming) {
     const { selectedKey: key, sessions } = conversations.get();
     const session = key ? sessions[key] : undefined;
     const message = session?.messages.find(({ id }) => id === messageId);
-    if (!key || !session || session.isStreaming || message?.role !== "user" ||
+    if (!key || !session || isBusy(session) || message?.role !== "user" ||
         !message.failedSubmission || !message.failedSubmissionId) return undefined;
     const { failedSubmissionId, requestSnapshot } = message;
     const rootId = requestSnapshot?.replacementRootSubmissionId ?? failedSubmissionId;
@@ -466,7 +478,9 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
   }
 
   function discardUnsent(messageId: number): boolean {
-    const unsent = messageId < 0 ? findUnsent(messageId) : undefined;
+    const unsent = messageId < 0
+      ? findUnsent(messageId, (session) => session.isStreaming && !runsInOtherVersion(session))
+      : undefined;
     if (!unsent) return false;
     const { key, session, message, failedSubmissionId, rootId } = unsent;
     const storageKey = copiesOf(session);

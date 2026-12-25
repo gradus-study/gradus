@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 "use client";
 
 /**
@@ -44,11 +45,13 @@ export default function QueuedMessages({
             {message.content}
           </span>
           <span className="mt-px shrink-0 text-[11px] text-[var(--muted-foreground)]">
-            {!isStreaming
-              ? t("Sending…")
-              : message.steerable
-                ? t("Read after this step")
-                : t("Sent after this reply")}
+            {message.isForOtherVersion
+              ? t("Sent when you go back to that version")
+              : !isStreaming
+                ? t("Sending…")
+                : message.steerable
+                  ? t("Read after this step")
+                  : t("Sent after this reply")}
           </span>
           <Tooltip label={t("Remove from queue")}>
             <button

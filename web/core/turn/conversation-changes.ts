@@ -86,7 +86,9 @@ export function createConversationChanges(
     try {
       // The row may still have its temporary id: look the message up in what the server returns.
       savedId = (await resolvePersistedMessage(
-        session.messages, messageId, "user", () => reader.read(sessionId),
+        session.messages, messageId, "user",
+        // In the background: the student may have gone to another conversation.
+        () => reader.read(sessionId, { revalidate: true, transcriptOnly: true }),
       ))?.id;
     } catch {
       return failed();

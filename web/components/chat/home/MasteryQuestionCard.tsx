@@ -25,7 +25,7 @@ import { useTranslation } from "react-i18next";
 import { LearningText } from "@/components/common/LearningText";
 import InlineMarkdown from "@/components/common/InlineMarkdown";
 import { useCardSubmission } from "@/hooks/use-card-submission";
-import { REPLY_NOT_DELIVERED } from "@/lib/ask-user-state";
+import { MASTERY_ANSWER_NOT_SENT } from "@/lib/ask-user-state";
 import {
   MASTERY_ANSWER_REJECTED_MESSAGE,
   type MasteryGradeResult,
@@ -315,7 +315,7 @@ const SingleMasteryQuestionCard = memo(function SingleMasteryQuestionCard({
             {sending
               ? t("Sending your answers…")
               : sendFailed
-                ? t(rejectionKey ? MASTERY_ANSWER_REJECTED_MESSAGE : REPLY_NOT_DELIVERED)
+                ? t(rejectionKey ? MASTERY_ANSWER_REJECTED_MESSAGE : MASTERY_ANSWER_NOT_SENT)
                 : hasChoices
                   ? t("Pick the option you think is right.")
                   : t("Write your answer to continue.")}
@@ -410,7 +410,7 @@ function GroupedMasteryQuestionCard({
     {!settled ? <div className="mt-3 flex items-center justify-between gap-3">
       <span className={failed || skipFailed ? "text-xs text-[var(--destructive)]" : "text-xs text-[var(--muted-foreground)]"}>
         {sending ? t("Sending your answers…") : failed || skipFailed
-          ? t(failed && rejectionKey ? MASTERY_ANSWER_REJECTED_MESSAGE : REPLY_NOT_DELIVERED)
+          ? t(failed && rejectionKey ? MASTERY_ANSWER_REJECTED_MESSAGE : MASTERY_ANSWER_NOT_SENT)
           : t("Write your answer to continue.")}
       </span>
       <div className="flex shrink-0 items-center gap-1">

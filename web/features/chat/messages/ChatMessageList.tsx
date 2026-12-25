@@ -87,6 +87,7 @@ import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
 import type { SessionSummary } from "@/lib/session-api";
 import MessageThreadMarker from "./MessageThreadMarker";
+import type { UnsentEdit } from "@/core/turn/conversation-state";
 import { buildVisiblePath, type SiblingInfo } from "@/lib/message-branches";
 import {
   anchorOfTick,
@@ -1746,6 +1747,7 @@ export const UserMessage = memo(function UserMessage({
   index,
   row = "",
   edits,
+  onCancelEdit,
   onPreviewAttachment,
   onCopy,
   onEdit,
@@ -1765,6 +1767,7 @@ export const UserMessage = memo(function UserMessage({
   row?: string;
   /** Needed with `onEdit`. */
   edits?: QuestionEdits;
+  onCancelEdit?: (messageId: number) => void;
   onPreviewAttachment?: (attachment: MessageAttachment) => void;
   onCopy?: CopyHandler;
   onEdit?: (messageId: number, newContent: string) => void | boolean | Promise<void | boolean>;
@@ -1840,7 +1843,10 @@ export const UserMessage = memo(function UserMessage({
     if (!canEdit) return;
     setEdit({ id: randomUuid(), original: msg.content, draft: msg.content });
   };
-  const cancelEdit = () => setEdit(null);
+  const cancelEdit = () => {
+    setEdit(null);
+    if (typeof msg.id === "number") onCancelEdit?.(msg.id);
+  };
   const submitEdit = async () => {
     if (!editing || submittingEdit) return;
     const trimmed = draft.trim();
@@ -2165,6 +2171,9 @@ export type ChatMessageListHandle = {
 export const ChatMessageList = memo(function ChatMessageList({
   messages,
   isStreaming,
+  isConversationBusy = isStreaming,
+  unsentEdit,
+  onForgetUnsentEdit,
   sessionId,
   conversationKey,
   language,
@@ -2203,7 +2212,13 @@ export const ChatMessageList = memo(function ChatMessageList({
   ref,
 }: {
   messages: ChatMessageItem[];
+  /** The version on screen is being answered. */
   isStreaming: boolean;
+  /** Any version is. */
+  isConversationBusy?: boolean;
+  /** Another wording of a question that was not sent; its editor is open again. */
+  unsentEdit?: UnsentEdit | null;
+  onForgetUnsentEdit?: () => void;
   sessionId?: string | null;
   /** Tells conversations apart, and stays the same when a new one gets its `sessionId`. */
   conversationKey?: string;
@@ -2499,6 +2514,9 @@ export const ChatMessageList = memo(function ChatMessageList({
   const REVEAL_BATCH_SIZE = 4;
 
   const [prevStreaming, setPrevStreaming] = useState(isStreaming);
+  // Among all versions; it stays when the answer gets its saved id.
+  const answerPlace = messages.indexOf(visibleMessages[lastRenderedAssistantIndex]);
+  const [prevAnswerPlace, setPrevAnswerPlace] = useState(answerPlace);
   const [prevSession, setPrevSession] = useState(sessionId);
   const [prevRowCount, setPrevRowCount] = useState(messageRows.length);
   const [freshlyCompletedIndex, setFreshlyCompletedIndex] = useState<
@@ -2508,15 +2526,21 @@ export const ChatMessageList = memo(function ChatMessageList({
   if (prevSession !== sessionId) {
     setPrevSession(sessionId);
     setPrevStreaming(false);
+    setPrevAnswerPlace(answerPlace);
     setPrevRowCount(messageRows.length);
     setFreshlyCompletedIndex(null);
     setRenderedTailCount(INITIAL_TAIL_ROWS);
   } else {
     if (prevStreaming !== isStreaming) {
       setPrevStreaming(isStreaming);
-      if (!isStreaming && lastRenderedAssistantIndex >= 0) {
+      // Going to an older version ends nothing.
+      if (!isStreaming && lastRenderedAssistantIndex >= 0 &&
+          answerPlace === prevAnswerPlace) {
         setFreshlyCompletedIndex(lastRenderedAssistantIndex);
       }
+    }
+    if (prevAnswerPlace !== answerPlace) {
+      setPrevAnswerPlace(answerPlace);
     }
     if (prevRowCount !== messageRows.length) {
       if (messageRows.length > prevRowCount) {
@@ -2560,6 +2584,19 @@ export const ChatMessageList = memo(function ChatMessageList({
   // message just sent gets another id once it is saved.
   const rowKey = (role: string, index: number) => `${conversationKey ?? ""}:${role}-${index}`;
   const [edits] = useState<QuestionEdits>(() => createStore({}));
+  const unsentIndex = unsentEdit
+    ? visibleMessages.findIndex(({ id }) => id === unsentEdit.questionId) : -1;
+  const unsentOriginal = visibleMessages[unsentIndex]?.content;
+  const unsentRow = rowKey("user", unsentIndex);
+  useEffect(() => {
+    if (!unsentEdit || unsentOriginal === undefined || edits.get()[unsentRow]) return;
+    edits.set({
+      ...edits.get(),
+      [unsentRow]: {
+        id: randomUuid(), original: unsentOriginal, draft: unsentEdit.text, hasFailed: true,
+      },
+    });
+  }, [edits, unsentEdit, unsentOriginal, unsentRow]);
 
   const listAnchorRef = useRef<HTMLSpanElement>(null);
   const prevTailStateRef = useRef<{
@@ -2720,6 +2757,8 @@ export const ChatMessageList = memo(function ChatMessageList({
                 index={i}
                 row={row}
                 edits={edits}
+                onCancelEdit={unsentEdit && unsentEdit.questionId === msg.id
+                  ? onForgetUnsentEdit : undefined}
                 onPreviewAttachment={onPreviewAttachment}
                 onCopy={onCopyAssistantMessage}
                 onEdit={onEditMessage}
@@ -2817,7 +2856,9 @@ export const ChatMessageList = memo(function ChatMessageList({
             ? pairedUserMessage
             : null;
         const deletableTurnUserId =
-          msgDone && pairedUserMessage?.id != null && onDeleteTurn
+          msgDone && pairedUserMessage?.id != null && onDeleteTurn &&
+          // Nothing can be deleted while another version is answered.
+          (isStreaming || !isConversationBusy)
             ? pairedUserMessage.id
             : null;
         const showDelete = deletableTurnUserId != null;
@@ -2877,7 +2918,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 <CourseBindingNotices
                   proposals={courseProposalsByRow.get(i) ?? []}
                   sessionId={sessionId}
-                  disabled={isStreaming}
+                  disabled={isConversationBusy}
                 />
               ) : null}
             </InlineFileCardProvider>

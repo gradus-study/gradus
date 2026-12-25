@@ -105,6 +105,17 @@ function showProblem(problem: TurnProblem): void {
       return notify(i18n.t(
         "This unsent message could not be saved in your browser. Copy it before leaving this page.",
       ), { tone: "error", ...(problem.sent ? { durationMs: 10_000 } : {}) });
+    case "otherVersionNotStopped":
+      return notify(problem.hasWords
+        ? i18n.t("The other version has not stopped yet, so nothing was sent. What you wrote is still there. Please try again in a moment.")
+        : i18n.t("The other version has not stopped yet, so nothing was done. Please try again in a moment."), { tone: "error", durationMs: 10_000 });
+    case "editNotSent":
+      return notify(problem.title
+        ? i18n.t("Your reworded question in “{{title}}” was not sent. It is still there when you go back.", {
+          title: problem.title, interpolation: { escapeValue: false },
+        })
+        : i18n.t("Your reworded question was not sent. It is still there when you go back."),
+      { tone: "error", durationMs: 10_000 });
     case "deleteFailed":
       // The question is still on screen.
       return;
@@ -190,6 +201,11 @@ interface ChatContextValue {
    *  parent context. */
   editMessage: (messageId: number, newContent: string) => Promise<boolean>;
   retryFailedSubmission: (messageId: number) => Promise<boolean>;
+  /** Drop the new wording that was not sent (``state.unsentEdit``). */
+  forgetUnsentEdit?: () => void;
+  /** Stop the answer of another version, so that a message can be sent below the one on screen.
+   *  Undefined when nothing has to stop; false when it did not. */
+  prepareSend?: () => Promise<boolean> | undefined;
   /** Switch which sibling is currently visible at a branch point. */
   switchBranch: (parentMessageId: number | null, childId: number) => void;
   renameSessionTitle: (title: string) => Promise<void>;
@@ -233,7 +249,7 @@ export function ChatStateAdapterProvider({
       updateBranchSelection: (...request) => updateBranchSelection(...request),
       getMessageTrace: (...request) => getMessageTrace(...request),
       replaceSubmission: (...request) => replaceSubmission(...request),
-      supportsSubmissionReplacement: () => supportsSubmissionReplacement(),
+      supportsSubmissionReplacement: (...request) => supportsSubmissionReplacement(...request),
       uploadInlineFiles: (...request) => uploadInlineFiles(...request),
       updateSessionTitle: (...request) => updateSessionTitle(...request),
       deleteMessage: (...request) => deleteMessage(...request),
@@ -351,6 +367,8 @@ export function ChatStateAdapterProvider({
     cancelStreamingTurn: flow.stop,
     submitUserReply: flow.reply,
     regenerateLastMessage: flow.regenerate,
+    forgetUnsentEdit: flow.forgetEdit,
+    prepareSend: flow.makeRoom,
     resendLastMessage: flow.retryFailed,
     deleteTurn: flow.deleteQuestion,
     discardFailedSubmission: flow.discardUnsent,

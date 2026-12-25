@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 
 import { AttachmentsRefusedError } from "../../core/turn/attachments";
+import { buildVisiblePath } from "../../core/turn/message-branches";
+import { describeOpenConversation } from "../../core/turn/open-conversation";
 import {
   ConversationChangedError,
   type SessionDetail,
@@ -68,12 +70,12 @@ async function page(
     status: "completed", messages,
   };
   /** What the server says about the conversation. */
-  const reads = { answer: async () => session };
+  const reads: { answer: TurnFlowOptions["server"]["getSession"] } = { answer: async () => session };
   const problems: TurnProblem[] = [];
   const notices: TurnNotice[] = [];
   const flow = createTurnFlow({
     server: {
-      getSession: () => reads.answer(),
+      getSession: (...request) => reads.answer(...request),
       updateBranchSelection: async () => {},
       getMessageTrace: () => Promise.reject(new Error()),
       replaceSubmission: () => Promise.reject(new Error()),
@@ -953,5 +955,428 @@ test("takes a blank learning path or mode for none", async () => {
   assert.deepEqual(chosen(), ["path", "study"]);
   at.flow.change({ masteryPathId: " ", masterySessionMode: "" });
   assert.deepEqual(chosen(), [null, null]);
+  at.stop();
+});
+
+const cancels = () => Socket.all.flatMap(({ commands }) => commands)
+  .filter(({ type }) => type === "cancel_turn");
+/** What the server says about a request to stop. */
+const confirmStop = (accepted = true) => last().receive(0, "command_ack", {}, "", {
+  command_type: "cancel_turn", command_id: cancels().at(-1)!.command_id, accepted,
+  ...(accepted ? {} : { error_code: "turn_not_active" }),
+});
+const stopped = (seq: number) => last().receive(seq, "done", {
+  status: "cancelled", user_message_id: 3, assistant_message_id: 4, parent_message_id: null,
+});
+const askUser = (seq: number) => last().receive(seq, "tool_result", {
+  tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "Which?" }] } },
+});
+/** The parent of what the turns that were started asked. */
+const parents = () => Socket.all.flatMap(({ commands }) => commands)
+  .flatMap(({ type, content, parent_message_id }) =>
+    type === "start_turn" ? [[content, parent_message_id]] : []);
+
+/** The question was reworded, the new version is being answered, and the student has gone back to
+ *  the old one. */
+async function backInOldVersion({ isNamed = true, ...over }: Parameters<typeof page>[1] & {
+  isNamed?: boolean;
+} = {}) {
+  const at = await page(whyAndSo(), over);
+  const isSent = at.flow.edit(1, "Why really?");
+  await pass(1_000);
+  if (isNamed) {
+    last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+    last().receive(2, "content", {}, "Because");
+  }
+  at.flow.showVersion(null, 1);
+  assert.equal(await isSent, true);
+  const inView = () => at.open.messages.at(-1)!.content;
+  return { ...at, get open() { return at.open; }, inView };
+}
+
+test("stops the other version, waits for its end, and asks below the one on screen", async () => {
+  const at = await backInOldVersion();
+  const sent = at.flow.send("Go on");
+  at.flow.add({ content: "Later", send: ["Later"], steerable: false });
+  await pass(1_000);
+  assert.deepEqual(cancels().map(({ turn_id }) => turn_id), ["t1"]);
+  confirmStop();
+  await pass(1_000);
+  assert.deepEqual(asked(), ["Why really?"]);
+  stopped(3);
+  await pass(1_000);
+
+  assert.equal(await sent, true);
+  assert.deepEqual(parents(), [["Why really?", null], ["Go on", 2]]);
+  // What the other version had is still there.
+  assert.equal(at.open.messages.some(({ content }) => content === "Because"), true);
+  assert.deepEqual(at.problems, []);
+  at.stop();
+});
+
+test("stops another version that waits for an answer, and gives it none", async () => {
+  const at = await backInOldVersion();
+  askUser(3);
+  assert.equal(await at.flow.reply("The first"), false);
+  const sent = at.flow.send("The first");
+  await pass(0);
+  confirmStop();
+  stopped(4);
+  await pass(1_000);
+
+  assert.equal(await sent, true);
+  assert.equal(Socket.all.flatMap(({ commands }) => commands)
+    .some(({ type }) => type === "submit_user_reply"), false);
+  assert.deepEqual(asked(), ["Why really?", "The first"]);
+  at.stop();
+});
+
+test("stops another version that already waited when the page was opened", async () => {
+  const at = await page([]);
+  Object.assign(at.session, {
+    status: "waiting_input", active_turns: [{ id: "t1", turn_id: "t1" }],
+    messages: [...whyAndSo(), saved(3, "user", "Why really?", null)],
+    preferences: { selected_branches: { null: 1 } },
+  });
+  await at.flow.reader.read("s1");
+  await pass(1_000);
+  askUser(1);
+  assert.equal(at.open.isStreaming, false);
+  const sent = at.flow.send("Go on");
+  await pass(0);
+  assert.equal(cancels().length, 1);
+  confirmStop();
+  stopped(2);
+  await pass(1_000);
+
+  assert.equal(await sent, true);
+  assert.deepEqual(parents(), [["Go on", 2]]);
+  at.stop();
+});
+
+test("stops a version that has just been asked once the server has named its turn", async () => {
+  const at = await backInOldVersion({ isNamed: false });
+  const sent = at.flow.send("Go on");
+  await pass(1_000);
+  assert.deepEqual(cancels(), []);
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  await pass(0);
+  confirmStop();
+  stopped(2);
+  await pass(1_000);
+
+  assert.equal(await sent, true);
+  assert.deepEqual(asked(), ["Why really?", "Go on"]);
+  at.stop();
+});
+
+test("goes on at once when the server has no such turn any more", async () => {
+  const at = await backInOldVersion();
+  const sent = at.flow.send("Go on");
+  await pass(0);
+  confirmStop(false);
+  await pass(1_000);
+
+  assert.equal(await sent, true);
+  assert.deepEqual(asked(), ["Why really?", "Go on"]);
+  at.stop();
+});
+
+for (const confirms of [true, false]) {
+  test(`sends nothing when the other version ${confirms ? "does not end" : "is not confirmed to stop"
+  }, and says so within 15 seconds`, async () => {
+    const at = await backInOldVersion();
+    const started = Date.now();
+    let took = NaN;
+    const sent = at.flow.send("Go on").then((isSent) => (took = Date.now() - started, isSent));
+    await pass(0);
+    if (confirms) confirmStop();
+    await pass(20_000);
+
+    assert.equal(await sent, false);
+    assert.ok(took <= 15_000, `${took}`);
+    assert.deepEqual(at.problems, [{ code: "otherVersionNotStopped", hasWords: true }]);
+    assert.deepEqual(asked(), ["Why really?"]);
+    at.stop();
+  });
+}
+
+test("sends nothing for a student who has gone to another conversation or account", async () => {
+  for (const leave of [newConversation, anotherAccount]) {
+    const at = await backInOldVersion();
+    const before = asked().length;
+    const sent = at.flow.send("Go on");
+    await pass(0);
+    leave(at as never);
+    if (leave === newConversation) {
+      confirmStop();
+      stopped(3);
+    }
+    await pass(20_000);
+
+    assert.equal(await sent, false);
+    assert.deepEqual(at.problems, []);
+    assert.equal(asked().length, before);
+    at.stop();
+    updateRecoveryPrincipal({ enabled: false, authenticated: true });
+  }
+});
+
+test("asks below the version it was sent from, whatever is on screen by then", async () => {
+  const at = await backInOldVersion();
+  const sent = at.flow.send("Go on");
+  await pass(0);
+  at.flow.showVersion(null, at.open.messages.find(({ content }) => content === "Why really?")!.id!);
+  confirmStop();
+  stopped(3);
+  await pass(1_000);
+
+  assert.equal(await sent, true);
+  assert.deepEqual(parents().at(-1), ["Go on", 2]);
+  const { messages } = buildVisiblePath(at.open.messages, at.open.selectedBranches);
+  assert.deepEqual(messages.slice(0, 3).map(({ content }) => content), ["Why?", "So.", "Go on"]);
+  at.stop();
+});
+
+test("stops once and sends once for two clicks", async () => {
+  const at = await backInOldVersion();
+  const sent = [at.flow.send("Go on"), at.flow.send("Go on")];
+  await pass(0);
+  confirmStop();
+  stopped(3);
+  await pass(1_000);
+
+  assert.deepEqual(await Promise.all(sent), [true, false]);
+  assert.equal(cancels().length, 1);
+  assert.deepEqual(asked(), ["Why really?", "Go on"]);
+  at.stop();
+});
+
+test("writes an answer again, and rewords a question, after stopping the other version", async () => {
+  for (const again of ["regenerate", "answerAgain", "edit"] as const) {
+    const at = await backInOldVersion();
+    const done = again === "edit" ? at.flow.edit(1, "Why then?") : at.flow[again]();
+    await pass(0);
+    assert.equal(cancels().length, 1, again);
+    confirmStop();
+    stopped(3);
+    await pass(1_000);
+
+    const [{ type, message_id, content }] = last().commands;
+    assert.deepEqual([type, message_id ?? content],
+      again === "edit" ? ["start_turn", "Why then?"] : ["regenerate", 2]);
+    at.stop();
+    await done;
+    Socket.all = [];
+  }
+});
+
+test("tries a failed question again when there is no answer to write anew", async () => {
+  const at = await page([]);
+  await at.ask("Why?");
+  // The server has not saved it.
+  last().receive(1, "done", { status: "failed" });
+  await pass(1_000);
+  void at.flow.answerAgain();
+  await pass(1_000);
+  assert.deepEqual(asked(), ["Why?", "Why?"]);
+  at.stop();
+});
+
+test("keeps a waiting message for the version it was written in", async () => {
+  const at = await page(whyAndSo());
+  const isSent = at.flow.edit(1, "Why really?");
+  await pass(1_000);
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  assert.equal(await isSent, true);
+  at.flow.add({ content: "Then?", send: ["Then?"], steerable: false });
+  const waiting = () => describeOpenConversation(at.flow.conversations.get(), () => "en")
+    .queuedMessages.map(({ content, isForOtherVersion }) => [content, Boolean(isForOtherVersion)]);
+  assert.deepEqual(waiting(), [["Then?", false]]);
+  at.flow.showVersion(null, 1);
+  assert.deepEqual(waiting(), [["Then?", true]]);
+  at.session.messages = [
+    ...whyAndSo(), saved(3, "user", "Why really?", null), saved(4, "assistant", "Because.", 3),
+  ];
+  last().receive(2, "done", {
+    status: "completed", user_message_id: 3, assistant_message_id: 4, parent_message_id: null,
+  });
+  await pass(1_000);
+  assert.deepEqual(asked(), ["Why really?"]);
+  assert.deepEqual(waiting(), [["Then?", true]]);
+
+  at.flow.showVersion(null, 3);
+  await pass(1_000);
+  assert.deepEqual(asked(), ["Why really?", "Then?"]);
+  assert.deepEqual(waiting(), []);
+  at.stop();
+});
+
+for (const [kind, answer] of [
+  ["answer to a practice question", { masteryAnswer: { question_id: "q", text: "Four" } }],
+  ["skipped practice question", { masterySkip: { question_id: "q" } }],
+] as const) {
+  // Neither has a submission id to be recognised by.
+  for (const reports of [true, false]) {
+    test(`keeps what waits behind the ${kind} in its version, ${
+      reports ? "saved" : "read again"}`, async () => {
+      const at = await page([
+        ...whyAndSo(), saved(3, "user", "Why really?", null), saved(4, "assistant", "Hm.", 3),
+      ]);
+      void at.flow.send("Four", undefined, undefined, undefined, answer);
+      await pass(1_000);
+      last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+      last().receive(2, "content", {}, "Right.");
+      at.flow.add({ content: "Then?", send: ["Then?"], steerable: false });
+      at.flow.showVersion(null, 1);
+      at.session.preferences = { selected_branches: { null: 1 } };
+      at.session.messages = [
+        ...at.session.messages, saved(5, "user", "Four", 4), saved(6, "assistant", "Right.", 5),
+      ];
+      last().receive(3, "done", { status: "completed", ...(reports ? {
+        user_message_id: 5, assistant_message_id: 6, parent_message_id: 4,
+      } : {}) });
+      await pass(1_000);
+      const waiting = () => describeOpenConversation(at.flow.conversations.get(), () => "en")
+        .queuedMessages.map(({ isForOtherVersion }) => Boolean(isForOtherVersion));
+      assert.deepEqual([asked(), waiting()], [["Four"], [true]]);
+
+      at.flow.showVersion(null, 3);
+      await pass(1_000);
+      assert.deepEqual([asked(), waiting()], [["Four", "Then?"], []]);
+      at.stop();
+    });
+  }
+}
+
+for (const reports of [true, false]) {
+  test(`waits for the end of a stopped version ${
+    reports ? "that comes" : "that never comes"} after the connection was lost`, async () => {
+    const at = await backInOldVersion();
+    const sent = at.flow.send("Go on");
+    await pass(0);
+    confirmStop();
+    await pass(0);
+    last().drop();
+    await pass(5_000);
+    assert.deepEqual(asked(), ["Why really?"]);
+    if (reports) stopped(3);
+    await pass(12_000);
+
+    assert.equal(await sent, reports);
+    assert.deepEqual(asked(), ["Why really?", ...(reports ? ["Go on"] : [])]);
+    assert.equal(at.problems.length, reports ? 0 : 1);
+    if (!reports) {
+      // Nothing holds it back for good.
+      assert.equal(await Promise.race([at.flow.send("Go on"), pass(5_000).then(() => "late")]), true);
+    }
+    at.stop();
+  });
+}
+
+test("speaks of what was written only when something was", async () => {
+  for (const [act, hasWords] of [
+    [(flow) => flow.send("Go on"), true],
+    [(flow) => flow.edit(1, "Why then?"), true],
+    [(flow) => flow.regenerate(), false],
+    [(flow) => flow.answerAgain(), false],
+    [(flow) => flow.send("Skip", undefined, undefined, undefined, {
+      masterySkip: { question_id: "q" },
+    }), false],
+  ] as [(flow: Awaited<ReturnType<typeof page>>["flow"]) => Promise<unknown>, boolean][]) {
+    const at = await backInOldVersion();
+    void act(at.flow);
+    await pass(16_000);
+    assert.deepEqual(at.problems, [{ code: "otherVersionNotStopped", hasWords }]);
+    at.stop();
+  }
+});
+
+test("does not offer the running turn words that are for another version", async () => {
+  const at = await backInOldVersion();
+  at.flow.add({ content: "For the old one", send: ["For the old one"], steerable: true });
+  await pass(1_000);
+  assert.deepEqual(last().commands.map(({ type }) => type), ["start_turn"]);
+  at.flow.showVersion(null, at.open.messages.find(({ content }) => content === "Why really?")!.id!);
+  at.flow.add({ content: "For the new one", send: ["For the new one"], steerable: true });
+  await pass(1_000);
+  assert.deepEqual(last().commands.slice(1).map(({ content }) => content), ["For the new one"]);
+  at.stop();
+});
+
+test("keeps another wording that was not sent because the student had left", async () => {
+  const at = await backInOldVersion();
+  const isSent = at.flow.edit(1, "Why then?");
+  await pass(0);
+  newConversation(at);
+  confirmStop();
+  stopped(3);
+  await pass(1_000);
+
+  assert.equal(await isSent, false);
+  assert.deepEqual(at.problems, [{ code: "editNotSent", title: "Limits" }]);
+  await at.flow.reader.read("s1");
+  const unsent = () => describeOpenConversation(at.flow.conversations.get(), () => "en").unsentEdit;
+  assert.deepEqual([unsent()?.questionId, unsent()?.text], [1, "Why then?"]);
+  at.flow.forgetEdit();
+  assert.equal(unsent(), null);
+  at.stop();
+});
+
+test("forgets the wording that was not sent once the question is reworded again", async () => {
+  const at = await page(whyAndSo());
+  at.flow.conversations.dispatch({
+    type: "SET_UNSENT_EDIT", key: "s1", edit: { questionId: 1, text: "Why then?" },
+  });
+  const isSent = at.flow.edit(1, "Why really?");
+  await pass(1_000);
+  assert.equal(await isSent, true);
+  assert.equal(at.open.unsentEdit, null);
+  at.stop();
+});
+
+test("says so when the server does not answer in time, and asks again only when told to", async () => {
+  let asks = 0;
+  const signals: (AbortSignal | undefined)[] = [];
+  const at = await page([]);
+  await at.ask("Why?");
+  last().receive(1, "done", { status: "failed", user_message_id: 1, assistant_message_id: 2 });
+  await pass(1_000);
+  const real = at.reads.answer;
+  at.reads.answer = (_, signal) => {
+    asks += 1;
+    signals.push(signal);
+    return new Promise(() => {});
+  };
+  void at.flow.retryFailed();
+  void at.flow.retryFailed();
+  await pass(29_000);
+  assert.deepEqual([asks, at.problems.length], [1, 0]);
+  await pass(1_100);
+  assert.equal(at.problems.length, 1);
+  assert.equal(signals[0]?.aborted, true);
+  at.reads.answer = () => (asks += 1, real("s1"));
+  await at.flow.retryFailed();
+  assert.ok(asks > 1);
+  at.stop();
+});
+
+test("does not go back to a conversation to delete a question that has no saved id yet", async () => {
+  const at = await page([]);
+  await at.ask("Why?");
+  // The turn does not say what it saved.
+  last().receive(1, "done", { status: "completed" });
+  const slow = pending<SessionDetail>();
+  at.reads.answer = () => slow.promise;
+  const deleted = at.flow.deleteQuestion(at.open.messages[0].id!);
+  const draft = newConversation(at);
+  const [{ client_submission_id }] = last().commands;
+  at.session.messages = whyAndSo().map((message) =>
+    message.id === 1 ? { ...message, metadata: { client_submission_id } } : message);
+  slow.resolve(at.session);
+  await pass(0);
+
+  assert.deepEqual((await deleted).deletedMessageIds, [1]);
+  assert.equal(at.flow.conversations.get().selectedKey, draft().key);
   at.stop();
 });

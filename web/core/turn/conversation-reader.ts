@@ -28,6 +28,7 @@ import {
   normalizeSelectedBranches,
 } from "./saved-conversation";
 import type { SessionDetail } from "./session-message";
+import { askInTime } from "./time-limit";
 import { restoredFailedMessage } from "./unsent-message";
 import { normalizeWorkspaceMode } from "./workspace-mode";
 
@@ -98,7 +99,10 @@ export function createConversationReader({
 
   async function read(sessionId: string, options?: ReadOptions) {
     const started = generation();
-    const session = await server.getSession(sessionId, options?.signal);
+    const given = options?.signal;
+    const session = await (given
+      ? server.getSession(sessionId, given)
+      : askInTime((signal) => server.getSession(sessionId, signal)));
     if (options?.signal?.aborted || started !== generation()) return;
     const key = session.session_id || session.id;
     const activeTurn = Array.isArray(session.active_turns)
@@ -352,7 +356,8 @@ export function createConversationReader({
       }
       return { messages, seen, savedIds };
     };
-    return server.getSession(session.sessionId)
+    const { sessionId } = session;
+    return askInTime((signal) => server.getSession(sessionId, signal))
       .then((detail) => addOwnTurns(hydrateMessages(detail.messages ?? [])))
       .catch(() => ({ messages: session.messages, seen, savedIds }));
   }

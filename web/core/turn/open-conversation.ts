@@ -7,9 +7,30 @@ import {
   ensureSelectedSession,
   type ChatState,
   type ProviderState,
+  type QueuedMessage,
+  type SessionEntry,
   type SessionRuntimeStatus,
+  type UnsentEdit,
 } from "./conversation-state";
 import { isUnsent } from "./unsent-message";
+import { belongsTo, messagesInView, runsInOtherVersion } from "./versions";
+
+function describeQueue(session: SessionEntry): QueuedMessage[] {
+  const { queuedMessages = [] } = session;
+  if (!queuedMessages.length) return queuedMessages;
+  const inView = messagesInView(session);
+  return queuedMessages.map((queued) => belongsTo(queued, inView)
+    ? queued : { ...queued, isForOtherVersion: true });
+}
+
+function describeUnsentEdit({ unsentEdit, messages }: SessionEntry): UnsentEdit | null {
+  // Reading the conversation again can give the question another id.
+  const id = unsentEdit && messages.find((message) => message.id === unsentEdit.questionId ||
+    (unsentEdit.submissionId !== undefined &&
+      message.failedSubmissionId === unsentEdit.submissionId))?.id;
+  if (!unsentEdit || typeof id !== "number") return null;
+  return id === unsentEdit.questionId ? unsentEdit : { ...unsentEdit, questionId: id };
+}
 
 /** The open conversation; an empty one when there is none. */
 export function describeOpenConversation(state: ProviderState, language: () => string): ChatState {
@@ -40,7 +61,9 @@ export function describeOpenConversation(state: ProviderState, language: () => s
     currentStage: session.currentStage,
     language: language(),
     selectedBranches: session.selectedBranches,
-    queuedMessages: session.queuedMessages ?? [],
+    queuedMessages: describeQueue(session),
+    isOtherVersionRunning: runsInOtherVersion(session),
+    unsentEdit: describeUnsentEdit(session),
     lastTurnFailed: isFailedTurnVisible(
       session.messages, session.selectedBranches, session.status, session.isStreaming,
     ),
