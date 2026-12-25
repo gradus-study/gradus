@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import type { Capability } from "@/lib/capability-routes";
+import { spread } from "@/core/http/try-again";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { listLLMOptions } from "@/lib/llm-options";
 
@@ -139,7 +140,7 @@ export function CapabilityAccessProvider({
             timerRef.current = setTimeout(() => {
               timerRef.current = null;
               resolve();
-            }, delays[attempt]);
+            }, spread(delays[attempt]));
           });
           if (!mountedRef.current || requestId !== requestIdRef.current)
             return false;

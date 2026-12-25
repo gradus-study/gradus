@@ -642,6 +642,7 @@
   "Add another image": "继续添加图片",
   "Replace image": "更换图片",
   "Remove image": "移除图片",
+  "Access can't be looked up right now. Please try again later.": "暂时查不到权限，请稍后重试",
   "AI judge connection closed unexpectedly.": "AI 评判连接意外断开。",
   "The photos are too large together. Press Retry, remove some and try again.": "照片加起来太大了。请点「重试」，删掉几张再评判。",
   "Previous": "上一题",

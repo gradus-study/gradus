@@ -18,6 +18,8 @@ import { encodeReaderBookId } from '@/lib/reader'
 import { updateSessionOrganization } from '@/lib/session-api'
 import type { SessionSummary } from '@/lib/session-api'
 import * as photoUpload from '@/lib/photo-upload'
+import { isKnowledgeBaseGone, listKnowledgeBases } from '@/features/knowledge/api/catalog'
+import { getEnabledOptionalTools } from '@/lib/tools-settings'
 
 initI18n('en')
 
@@ -199,6 +201,7 @@ vi.mock('@/lib/session-api', () => ({
 }))
 
 vi.mock('@/features/knowledge/api/catalog', () => ({
+  isKnowledgeBaseGone: vi.fn(async () => false),
   listKnowledgeBases: vi.fn(async () => []),
 }))
 
@@ -413,6 +416,47 @@ describe('ChatWorkspace smoke', () => {
     await act(async () => pending[1].finish())
     await waitFor(() => expect(names()).toEqual(['b1.jpg']))
     expect(preparing()).toBe(false)
+  })
+
+  it('keeps the libraries and tools it has when asking again fails', async () => {
+    vi.mocked(listKnowledgeBases).mockResolvedValueOnce([{ name: 'calculus' }])
+    vi.mocked(getEnabledOptionalTools).mockResolvedValueOnce(['reason'])
+    applyState({ sessionId: 's1', knowledgeBases: ['calculus'] })
+    const view = renderWorkspace()
+    const shown = () => ({
+      libraries: fixture.composerProps?.knowledgeBases,
+      tools: fixture.adapter.setTools.mock.lastCall?.[0],
+    })
+    await waitFor(() => expect(shown()).toEqual({
+      libraries: [{ name: 'calculus' }], tools: ['reason'],
+    }))
+
+    applyState({ enabledTools: ['reason'] })
+    view.rerender(<ChatWorkspace />)
+
+    vi.mocked(listKnowledgeBases).mockRejectedValueOnce(new Error('busy'))
+    vi.mocked(getEnabledOptionalTools).mockRejectedValueOnce(new Error('busy'))
+    await act(async () => void window.dispatchEvent(new Event('focus')))
+    expect(getEnabledOptionalTools).toHaveBeenCalledTimes(2)
+    expect(shown()).toEqual({ libraries: [{ name: 'calculus' }], tools: ['reason'] })
+    expect(fixture.adapter.setKBs).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['cannot say', false, ['calculus', 'account:u-2:kb:Notes']],
+    ['says that it is gone', true, ['calculus']],
+  ])('with a library of another account missing from the list, the server %s', async (_, gone, kept) => {
+    vi.mocked(listKnowledgeBases).mockResolvedValueOnce([{ name: 'calculus' }])
+    vi.mocked(isKnowledgeBaseGone).mockResolvedValue(gone)
+    fixture.adapter.setKBs.mockImplementation((knowledgeBases: string[]) => applyState({ knowledgeBases }))
+    applyState({ sessionId: 's1', knowledgeBases: ['calculus', 'deleted', 'account:u-2:kb:Notes'] })
+    const { rerender } = renderWorkspace()
+    await act(async () => {})
+    await act(async () => rerender(<ChatWorkspace />))
+    await act(async () => rerender(<ChatWorkspace />))
+    expect(fixture.adapter.state.knowledgeBases).toEqual(kept)
+    expect(isKnowledgeBaseGone).toHaveBeenCalledWith('account:u-2:kb:Notes')
+    expect(isKnowledgeBaseGone).not.toHaveBeenCalledWith('deleted')
   })
 
   it('knows a new conversation by the same key once it is saved', async () => {

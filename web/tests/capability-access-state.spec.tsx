@@ -47,6 +47,7 @@ describe("capability access loading state", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.useRealTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
     mocks.apiFetch.mockResolvedValue(settingsResponse({}));
     mocks.listLLMOptions.mockResolvedValue({ options: [{ id: "model" }] });
   });
@@ -347,6 +348,21 @@ describe("capability access loading state", () => {
       await vi.advanceTimersByTimeAsync(8_000);
     });
     expect(screen.getByText("Chat workspace")).toBeInTheDocument();
+  });
+
+  it.each([[0, 800], [1, 1_200]])("does not come back together with other pages (%s)", async (random, waitMs) => {
+    vi.useFakeTimers();
+    vi.mocked(Math.random).mockReturnValue(random);
+    mocks.listLLMOptions.mockRejectedValue(undecided());
+    renderGate();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(waitMs - 1);
+    });
+    expect(mocks.listLLMOptions).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(mocks.listLLMOptions).toHaveBeenCalledTimes(2);
   });
 
   it("stops asking after a while and leaves it to the student", async () => {

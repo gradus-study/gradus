@@ -9,6 +9,11 @@ export function asksToComeBack(response: Response): boolean {
   return response.status === 503 && Boolean(response.headers?.get("retry-after"));
 }
 
+/** Pages that were refused together should not all come back together. */
+export function spread(delayMs: number): number {
+  return delayMs * (0.8 + Math.random() * 0.4);
+}
+
 function wait(delayMs: number, signal?: AbortSignal | null): Promise<void> {
   return new Promise((resolve, reject) => {
     const abort = () => {
@@ -30,8 +35,7 @@ export async function fetchList(path: string, init?: RequestInit): Promise<Respo
   for (const delayMs of WAITS_MS) {
     const response = await apiFetch(path, init);
     if (!asksToComeBack(response)) return response;
-    // Pages that were refused together should not all come back together.
-    await wait(delayMs * (0.8 + Math.random() * 0.4), init?.signal);
+    await wait(spread(delayMs), init?.signal);
   }
   return apiFetch(path, init);
 }

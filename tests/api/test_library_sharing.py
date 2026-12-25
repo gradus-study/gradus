@@ -7,7 +7,7 @@ import threading
 import httpx
 import pytest
 
-from deeptutor.access.casdoor_client import CasdoorClient, Deadline
+from deeptutor.access.casdoor_client import CasdoorClient, Deadline, Denied
 from deeptutor.api.routers.knowledge import run_upload_processing_task
 from tests._support.timing import HANG_GUARD_S
 from tests.api.test_library_access import library_api as library_api  # noqa: F401
@@ -262,6 +262,35 @@ def test_a_failed_grant_lookup_hides_only_granted_libraries(shared, monkeypatch)
         "access": kept,
         "ids": before["ids"] - {SHARED},
     }
+
+
+@pytest.mark.parametrize(("outage", "during"), [("get-permissions", 200), ("", 503)])
+def test_only_a_revoked_library_is_said_to_be_gone(shared, monkeypatch, outage, during):
+    """The chat page asks this before it drops a library that the list left out."""
+    from deeptutor.access import entry
+    from deeptutor.access.casdoor_backend import CasdoorBackend
+
+    shared.grant("bob")
+
+    def status():
+        return shared("bob", "GET", f"/{SHARED}").status_code
+
+    assert status() == 200
+
+    arguments = CasdoorClient._arguments
+
+    def broken(self, operation, value):
+        if outage in operation:
+            raise Denied("rpc_error")
+        return arguments(self, operation, value)
+
+    with monkeypatch.context() as patch:
+        # The stand-in takes every failure for a refusal; the real one tells them apart.
+        patch.setattr(type(entry._casdoor()), "_run", CasdoorBackend._run)
+        patch.setattr(CasdoorClient, "_arguments", broken)
+        assert status() == during
+    shared.revoke("bob")
+    assert status() in {403, 404}
 
 
 def test_a_slow_grant_lookup_does_not_hold_up_the_list(tmp_path, monkeypatch):

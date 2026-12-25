@@ -35,7 +35,7 @@ import { ReplyActions } from "@/features/ui-layout/tm/chat/ReplyActions";
 
 import { ResourceReuseContext, useResourceReusePolicy } from "@/components/chat/home/ResourceReuse";
 import { retainedKnowledgeBases } from "@/lib/resource-reuse";
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
+import { isGrantedLibraryRef, knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { moveWithinChat, navigateTask, scopedUrl } from "@/lib/workspace-scope";
 
 import { useChatWorkspaces } from "@/hooks/useChatWorkspaces";
@@ -182,7 +182,7 @@ import {
   type DeepResearchFormConfig,
   type OutlineItem,
 } from "@/lib/research-types";
-import { listKnowledgeBases } from "@/features/knowledge/api/catalog";
+import { isKnowledgeBaseGone, listKnowledgeBases } from "@/features/knowledge/api/catalog";
 import { getSubagentSettings } from "@/lib/subagents-api";
 import { useLLMOptions } from "@/hooks/useLLMOptions";
 import {
@@ -1841,8 +1841,8 @@ export default function ChatWorkspace() {
         setKnowledgeBases(list);
         setKnowledgeBasesLoaded(true);
       } catch {
+        // What was shown before is still the best guess.
         setKnowledgeBasesLoaded(false);
-        setKnowledgeBases([]);
       }
     },
     [],
@@ -1868,8 +1868,22 @@ export default function ChatWorkspace() {
   useEffect(() => {
     if (!knowledgeBasesLoaded) return;
     const selected = state.knowledgeBases;
-    const pruned = selected.filter((name) => availableKbNames.has(name));
-    if (pruned.length !== selected.length) setKBs(pruned);
+    const missing = selected.filter((name) => !availableKbNames.has(name));
+    const unsure = missing.filter(isGrantedLibraryRef);
+    if (missing.length > unsure.length) {
+      setKBs(selected.filter((name) => availableKbNames.has(name) || unsure.includes(name)));
+      return;
+    }
+    if (!unsure.length) return;
+    // The list may leave these out only because they could not be looked up.
+    let cancelled = false;
+    void Promise.all(unsure.map((ref) => isKnowledgeBaseGone(ref))).then((answers) => {
+      const gone = unsure.filter((_, index) => answers[index]);
+      if (!cancelled && gone.length) setKBs(selected.filter((name) => !gone.includes(name)));
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [availableKbNames, knowledgeBasesLoaded, state.knowledgeBases, setKBs]);
 
   const refreshUserEnabledTools = useCallback(
@@ -1878,7 +1892,8 @@ export default function ChatWorkspace() {
         const list = await getEnabledOptionalTools({ force: options?.force });
         setUserEnabledTools(list);
       } catch {
-        setUserEnabledTools([]);
+        // None are assumed only as long as nothing is known.
+        setUserEnabledTools((known) => known ?? []);
       }
     },
     [],

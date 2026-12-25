@@ -260,6 +260,19 @@ function normalizeUploadPolicy(data: unknown): KnowledgeUploadPolicy {
   };
 }
 
+/** Whether the server clearly says that this account cannot read the library, or that there is
+ *  none. Any other answer, or no answer, leaves it open. */
+export async function isKnowledgeBaseGone(ref: string): Promise<boolean> {
+  try {
+    const response = await apiFetch(apiUrl(`/api/knowledge-bases/${encodeURIComponent(ref)}`), {
+      cache: "no-store",
+    });
+    return response.status === 403 || response.status === 404;
+  } catch {
+    return false;
+  }
+}
+
 export async function listKnowledgeBases(options?: {
   force?: boolean;
   library?: boolean;

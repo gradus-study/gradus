@@ -4,7 +4,8 @@
 const BASE_DELAY_MS = 250;
 const MAX_DELAY_MS = 8_000;
 const IDLE_ATTEMPT_LIMIT = 5;
-/** The server is there and asks to come back: worth about 45 seconds. */
+/** The server is there and asks to come back. Without a message waiting to go out, this is
+ *  worth about 45 seconds; who sends one decides itself how long to wait. */
 const BUSY_ATTEMPT_LIMIT = 10;
 
 export function reconnectDelay(

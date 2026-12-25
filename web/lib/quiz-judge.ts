@@ -1,4 +1,5 @@
 // Modified by the Gradus project, 2026.
+import { TRY_AGAIN_LATER } from "@/core/turn/socket";
 import { wsUrl } from "@/lib/api";
 
 export interface QuizJudgeImage {
@@ -118,9 +119,14 @@ export function startQuizJudge(
     finalize("error", "AI judge connection error.");
   };
 
-  ws.onclose = () => {
+  ws.onclose = ({ code }) => {
     if (!finished) {
-      finalize("error", "AI judge connection closed unexpectedly.");
+      finalize(
+        "error",
+        code === TRY_AGAIN_LATER
+          ? "Access can't be looked up right now. Please try again later."
+          : "AI judge connection closed unexpectedly.",
+      );
     }
   };
 
