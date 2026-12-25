@@ -8,7 +8,7 @@ import type { Conversations } from "./conversation-reducer";
 import type { QueuedMessage, SendMessage, SessionEntry } from "./conversation-state";
 import type { TurnConnections } from "./turn-connections";
 import { isUnsent } from "./unsent-message";
-import { belongsTo, messagesInView, pathTo, questionInView } from "./versions";
+import { belongsTo, hasTurn, messagesInView, pathTo, questionInView } from "./versions";
 
 export interface TurnQueueOptions {
   conversations: Conversations;
@@ -71,7 +71,8 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
     const waiting = session.queuedMessages;
     if (
       !waiting?.length ||
-      session.isStreaming ||
+      // Also one that waits for the student, unless the server has completed it.
+      (hasTurn(session) && (session.isStreaming || session.status !== "completed")) ||
       session.status === "running" ||
       // A send the server never received is retried by hand, not queued past.
       isUnsent(session) ||
