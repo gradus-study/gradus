@@ -375,31 +375,28 @@ class Given:
     wiki: FrozenSet[str] = frozenset()
 
 
-_DASH = r"\s*(?:[-‐‑–—~～至到]|\bto\b|\bthrough\b)\s*"
 _KINDS = "material|point|student|wiki|line"
-#: A citation in a basis. One in which no number is found, "[point estimate]", is text.
+#: A label with a number in a note, whole.
 CITATION = re.compile(rf"\[({_KINDS})s?(?:[\s:：#]+|(?=[A-Za-z]?\d))([^\[\]\n]{{1,80}})\]", re.I)
+_RANGE = r"[-‐‑–—~～至到]|\b(?:to|through)\b"
+_IS_RANGE = re.compile(_RANGE, re.I)
 #: ``[material 2]–[material 4]``, which cites source 3 as well.
-_CITED_TO = re.compile(rf"\[({_KINDS})s?\s*([A-Za-z]?\d+)\]" + _DASH + r"\[(?:\1s?\s*)?([A-Za-z]?\d+)\]", re.I)
-_CITED_RANGE = re.compile(r"([A-Za-z]?)(\d+)" + _DASH + r"([A-Za-z]?)(\d+)(?![A-Za-z\d_]|\.\d)", re.I)
-#: What may stand between two numbers or ids of one citation. A number after it is one more, unless it is a page.
-_BETWEEN = r"\s,，、;；:：&+/()（）#和或与及"
-_BETWEEN_CITED = re.compile(rf"[{_BETWEEN}.\-‐‑–—~～]+|(?:{_KINDS})s?(?![A-Za-z])|[^\W\d_]+(?![\w.\-]*\d)", re.I)
-_PAGE = re.compile(r"(?:(?:p|pp|pg|pages?|ch|chap|chapters?|sec|sections?|fig|figures?|eq|equations?)\b\.?\s*|p|§+\s*|第\s*)"
-                   r"\d+(?:\.\d+)*(?:" + _DASH + r"\d+(?:\.\d+)*)?(?![A-Za-z\d])\s*[页章节]?", re.I)
+_CITED_TO = re.compile(rf"\[({_KINDS})s?\s*(\w+)\]\s*(?:{_RANGE})\s*\[(?:\1s?\s*)?(\w+)\]", re.I)
+_CITED = re.compile(rf"\[({_KINDS})s?(?:[\s:：#-]+|(?=[A-Za-z]?\d))", re.I)
 #: The planner names its points and what it assumes of the student as it likes.
-_OWN_ID = re.compile(rf"[^{_BETWEEN}]*\d(?:[^{_BETWEEN}]*[^{_BETWEEN}.])?")
-_ONE_CITED = {"material": re.compile(r"\d+(?![A-Za-z\d_]|\.\d)"), "line": re.compile(r"\d+(?![A-Za-z\d_]|\.\d)"),
-              "wiki": re.compile(r"[A-Za-z]*\d+(?![A-Za-z\d_]|\.\d)"), "point": _OWN_ID, "student": _OWN_ID}
+_NAME = r"[A-Za-z]*[-_]?\d+(?:[._]\d+)*[A-Za-z]?"
+#: The next number of a citation, with what joins it to the one before. At any other word the citation ends.
+_NEXT_CITED = {kind: re.compile(rf"((?:[\s,，、;；&+/和或与及]|\b(?:and|or|plus)\b|{_RANGE}|\b{kind}s?(?![A-Za-z]))*)"
+                                rf"({number})(?![A-Za-z\d_]|\.\d)", re.I)
+               for kind, number in (("material", r"\d+"), ("line", r"\d+"), ("wiki", _NAME), ("point", _NAME), ("student", _NAME))}
+_PREFIX_NUMBER = re.compile(r"(\D*)(\d+)")
 #: A wider span is no range of sources, lines or points.
 _MAX_RANGE = 50
 _QUOTATION = r"\"[^\"]+\"|“[^“”]+”|「[^「」]+」|『[^『』]+』|‘[^‘’]+’|(?<!\w)'(?:[^'\n]|(?<=\w)'(?=\w))+'(?!\w)"
+_QUOTED = re.compile(_QUOTATION)
 #: The other labels: what a line rests on that has no number, and the student's words.
 _OTHER_LABEL = re.compile(rf"\b(?:{MADE_UP}|{OWN_KNOWLEDGE})\b".replace(" ", r"[\s-]+")
                           + "|" + _QUOTATION, re.I)
-#: What is in quotation marks, and brackets that were meant to cite something.
-_QUOTED = re.compile(_QUOTATION)
-_MEANT_TO_CITE = re.compile(rf"\[(?:(?:{_KINDS})s?(?![A-Za-z])|\d[\d\s,，、;；–-]*\])", re.I)
 _LABELS_FORM = (f"write its basis as labels: [material 2], [wiki D1], [line 1], [point 1], {MADE_UP}, "
                 f"{OWN_KNOWLEDGE}, or the student's words in quotation marks")
 _CITATION_FORM = "a citation in its basis cannot be read: write its kind and number alone, [material 2] or [material 2, 5]"
@@ -407,48 +404,35 @@ _CITATION_FORM = "a citation in its basis cannot be read: write its kind and num
 
 def _label_problem(basis: str) -> str:
     """Why the basis of a line cannot be told from its labels, or nothing."""
-    if not citations(basis) and not _OTHER_LABEL.search(basis):
-        return _LABELS_FORM
-    left = CITATION.sub(lambda match: "" if _cited_numbers(match[1].lower(), match[2]) else match[0],
-                        _QUOTED.sub("", _CITED_TO.sub(r"[\1 \2-\3]", basis)))
-    return _CITATION_FORM if _MEANT_TO_CITE.search(left) else ""
+    read = _read_citations(basis)
+    if any(numbered and not numbers for _kind, numbers, numbered in read):
+        return _CITATION_FORM
+    return "" if any(numbers for _kind, numbers, _numbered in read) or _OTHER_LABEL.search(basis) else _LABELS_FORM
 
 
 def citations(basis: str) -> List[Tuple[str, str]]:
-    """The citations in a basis as ``(kind, number)``. Other bracketed words, "[point estimate]", are text."""
-    basis = _CITED_TO.sub(r"[\1 \2-\3]", basis)
-    return [(kind, number) for match in CITATION.finditer(basis) for kind in (match[1].lower(),)
-            for number in _cited_numbers(kind, match[2])]
+    """The citations in a basis as ``(kind, number)``. Quoted words and other brackets, "[point estimate]", are text."""
+    return [(kind, number) for kind, numbers, _numbered in _read_citations(basis) for number in numbers]
 
 
-def _cited_numbers(kind: str, text: str) -> List[str]:
-    """The numbers or ids a citation names, without its pages.
+def _read_citations(basis: str) -> List[Tuple[str, List[str], bool]]:
+    """Each bracket that begins like a citation: its kind, the numbers read, and whether a digit follows the kind."""
+    text = _CITED_TO.sub(r"[\1 \2-\3]", _QUOTED.sub(" ", basis))
+    return [(match[1].lower(), _cited_numbers(match[1].lower(), text, match.end()), text[match.end():match.end() + 1].isdigit())
+            for match in _CITED.finditer(text)]
 
-    What has a digit and is none of these is given as it stands: there is nothing of that name, so the
-    planner is told. A citation that begins with other words names nothing.
-    """
+
+def _cited_numbers(kind: str, text: str, place: int) -> List[str]:
+    """The numbers or ids from ``place`` on. What follows them, such as a page or a theorem, is not read."""
     found: List[str] = []
-    place = 0
-    while place < len(text):
-        if found and kind in ("material", "wiki", "line") and (page := _PAGE.match(text, place)):
-            place = page.end()
-        elif between := _BETWEEN_CITED.match(text, place):
-            if not found and between[0][-1].isalpha():
-                return []
-            place = between.end()
-        elif span := _CITED_RANGE.match(text, place):
-            prefix, first, last = span[1], int(span[2]), int(span[4])
-            if span[3].lower() in ("", prefix.lower()) and first <= last <= first + _MAX_RANGE:
-                found += [f"{prefix}{number}" for number in range(first, last + 1)]
-            else:
-                found += [prefix + span[2], (span[3] or prefix) + span[4]]
-            place = span.end()
+    while match := _NEXT_CITED[kind].match(text, place):
+        first = _PREFIX_NUMBER.fullmatch(found[-1]) if found and _IS_RANGE.search(match[1]) else None
+        last = _PREFIX_NUMBER.fullmatch(match[2])
+        if first and last and last[1] in ("", first[1]) and int(first[2]) < int(last[2]) <= int(first[2]) + _MAX_RANGE:
+            found += [f"{first[1]}{number}" for number in range(int(first[2]) + 1, int(last[2]) + 1)]
         else:
-            one = _ONE_CITED[kind].match(text, place) or re.compile(rf"[^{_BETWEEN}]+").match(text, place)
-            if not re.search(r"\d", one[0]):
-                return found
-            found.append(one[0])
-            place = one.end()
+            found.append(match[2])
+        place = match.end()
     return found
 
 

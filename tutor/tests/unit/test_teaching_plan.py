@@ -95,8 +95,12 @@ def test_a_citation_has_to_be_of_something_that_is_there(basis, missing):
     ("“每次多加两块”", True), ('"don\'t know"', True), ("", False), ("guess", False), ("the textbook, chapter 3", False), ("[material two]", False), ("don't rely on 'x", False),
     ("[material 2] says so", True), ("own-knowledge and made-up", True), ("(made up), [line1]", True), ("'I don't know'", True),
     ("[material 2, p. 12]", True), ("[material 2 (p. 12)]; own knowledge", True), ("[material 2] page 12", True),
-    ("[material two]; own knowledge", False), ("[wiki convolution], made up", False), ("own knowledge [9]", False),
-    ("[material 2], [9]", False), ("own knowledge [material-9]", False), ("“the [point estimate], in [0, 1]”", True)])
+    # What stands after the number of a label, and brackets that are no label, are not read.
+    ("[material two]; own knowledge", True), ("[point estimate], made up", True), ("[point estimate]", False), ("own knowledge [9]", True),
+    ("own knowledge, on [0, 1]", True), ("[line 1], n in [1, 5]", True), ("[line 1], x[3] = 1", True), ("[line 1, x[3] = 1]", True),
+    ("made up, [3,1,1]", True), ("[line 1 with x=100]", True), ("[material 2, Theorem 3.2]", True), ("[material 2, 图3]", True),
+    ("[material 2: " + "a long remark " * 9 + "3]", True), ('own knowledge, "[material 1.9]"', True),
+    ("own knowledge [material 1.9]", False), ("own knowledge [material 2nd]", False)])
 def test_the_basis_of_a_line_has_a_label(basis, right):
     plan = read_plan(teaching_plan(points=[item("1", "a"), item("2", [line("b"), line("c", basis)])]))
     problems = citation_problems(plan, Given(frozenset({2}), frozenset({"T7"})))
@@ -109,19 +113,21 @@ def test_the_basis_of_a_line_has_a_label(basis, right):
     ("[material 2] to [material 3], [line1]", [("material", "2"), ("material", "3"), ("line", "1")]),
     ("[point s1–s2]", [("point", "s1"), ("point", "s2")]),
     ("[material 2 and 5]", [("material", "2"), ("material", "5")]),
-    ("[material 2, p. 12, 13]", [("material", "2"), ("material", "13")]),
-    ("[material 1 9]", [("material", "1"), ("material", "9")]), ("[material 1 or 9]", [("material", "1"), ("material", "9")]),
-    ("[material 1 + 9]", [("material", "1"), ("material", "9")]), ("[materials 9]", [("material", "9")]),
-    ("[Materials 1/9]", [("material", "1"), ("material", "9")]), ("[material 1 (and 9)]", [("material", "1"), ("material", "9")]),
-    ("[material 1, material 9]", [("material", "1"), ("material", "9")]), ("[materials: 1 plus 9]", [("material", "1"), ("material", "9")]),
-    ("[material 1, pp. 5-7; 9]", [("material", "1"), ("material", "9")]), ("[material 1 第 5 页]", [("material", "1")]),
-    ("[material 1和9，第5页]", [("material", "1"), ("material", "9")]), ("[material 1 nr.9]", [("material", "1"), ("material", "nr.9")]),
-    ("[material 1, section 3.2, p5]", [("material", "1")]), ("[material 1.9]", [("material", "1.9")]),
-    ("[material 1, x9]", [("material", "1"), ("material", "x9")]), ("[materials 1]-[materials 3]", [("material", str(n)) for n in (1, 2, 3)]),
-    ("[points 1 or p2]", [("point", "1"), ("point", "p2")]), ("[point a-1]", [("point", "a-1")]), ("[wiki D1 section 3]", [("wiki", "D1")]),
+    *((f"[material {text}]", [("material", "1"), ("material", "9")]) for text in (
+        "1 9", "1, 9", "1、9", "1; 9", "1 or 9", "1 and 9", "1 plus 9", "1 + 9", "1/9", "1 & 9", "1和9", "1 或 9", "1与9", "1及9",
+        "1, material 9", "1 and materials 9", "1, 9, p. 5", "1和9，第5页")),
+    ("[materials 9]", [("material", "9")]), ("[Material: 9]", [("material", "9")]), ("[material-9]", [("material", "9")]),
+    *((f"[material 2{text}]", [("material", "2")]) for text in (
+        ", Theorem 3.2", ", 图3", ", Table 1", ", eq. (3)", ", 定理 3.2", ", example 1", ", p. 12, 13", " (p. 5)", " 第 5 页", ", section 3.2, p5",
+        ", 3.2", ", point 1", " - p. 5", ": 3 terms")),
+    ("[line 2 with n=3]", [("line", "2")]), ("[line 2, point 1]", [("line", "2")]), ("[line 1 with x=100]", [("line", "1")]),
+    ("[line 2, x[3] = 1]", [("line", "2")]), ("[wiki D1 section 3]", [("wiki", "D1")]),
+    ('[student s1: "2、2、4"]', [("student", "s1")]), ("[student s1]: “[line 3] 不对”", [("student", "s1")]),
+    ("[materials 1]-[materials 3]", [("material", str(n)) for n in (1, 2, 3)]),
+    ("[points 1 or p2]", [("point", "1"), ("point", "p2")]), ("[point a-1, 1.2, 3b]", [("point", "a-1"), ("point", "1.2"), ("point", "3b")]),
     ("[material 3-1]", [("material", "3"), ("material", "1")]),
     ("[material 1-999999999]", [("material", "1"), ("material", "999999999")]),
-    ("[pointless 3]", []), ("[point estimate, 2]", []),
+    ("[pointless 3]", []), ("[point estimate, 2]", []), ("x[3] = 1, [3,1,1], [0, 1]", []), ("[material 1.9]", []),
 ])
 def test_the_fixed_forms_of_a_citation_are_read(basis, read):
     assert citations(basis) == read
