@@ -94,7 +94,9 @@ def test_a_citation_has_to_be_of_something_that_is_there(basis, missing):
     ("own knowledge", True), ("Made up.", True), ("made up, [point 1]", True), ("[wiki T7]、[material 2]", True),
     ("“每次多加两块”", True), ('"don\'t know"', True), ("", False), ("guess", False), ("the textbook, chapter 3", False), ("[material two]", False), ("don't rely on 'x", False),
     ("[material 2] says so", True), ("own-knowledge and made-up", True), ("(made up), [line1]", True), ("'I don't know'", True),
-    ("[material 2, p. 12]", True), ("[material 2 (p. 12)]; own knowledge", True), ("[material 2] page 12", True)])
+    ("[material 2, p. 12]", True), ("[material 2 (p. 12)]; own knowledge", True), ("[material 2] page 12", True),
+    ("[material two]; own knowledge", False), ("[wiki convolution], made up", False), ("own knowledge [9]", False),
+    ("[material 2], [9]", False), ("own knowledge [material-9]", False), ("“the [point estimate], in [0, 1]”", True)])
 def test_the_basis_of_a_line_has_a_label(basis, right):
     plan = read_plan(teaching_plan(points=[item("1", "a"), item("2", [line("b"), line("c", basis)])]))
     problems = citation_problems(plan, Given(frozenset({2}), frozenset({"T7"})))
@@ -107,7 +109,16 @@ def test_the_basis_of_a_line_has_a_label(basis, right):
     ("[material 2] to [material 3], [line1]", [("material", "2"), ("material", "3"), ("line", "1")]),
     ("[point s1–s2]", [("point", "s1"), ("point", "s2")]),
     ("[material 2 and 5]", [("material", "2"), ("material", "5")]),
-    ("[material 2, p. 12, 13]", [("material", "2")]), ("[wiki D1 section 3]", [("wiki", "D1")]),
+    ("[material 2, p. 12, 13]", [("material", "2"), ("material", "13")]),
+    ("[material 1 9]", [("material", "1"), ("material", "9")]), ("[material 1 or 9]", [("material", "1"), ("material", "9")]),
+    ("[material 1 + 9]", [("material", "1"), ("material", "9")]), ("[materials 9]", [("material", "9")]),
+    ("[Materials 1/9]", [("material", "1"), ("material", "9")]), ("[material 1 (and 9)]", [("material", "1"), ("material", "9")]),
+    ("[material 1, material 9]", [("material", "1"), ("material", "9")]), ("[materials: 1 plus 9]", [("material", "1"), ("material", "9")]),
+    ("[material 1, pp. 5-7; 9]", [("material", "1"), ("material", "9")]), ("[material 1 第 5 页]", [("material", "1")]),
+    ("[material 1和9，第5页]", [("material", "1"), ("material", "9")]), ("[material 1 nr.9]", [("material", "1"), ("material", "nr.9")]),
+    ("[material 1, section 3.2, p5]", [("material", "1")]), ("[material 1.9]", [("material", "1.9")]),
+    ("[material 1, x9]", [("material", "1"), ("material", "x9")]), ("[materials 1]-[materials 3]", [("material", str(n)) for n in (1, 2, 3)]),
+    ("[points 1 or p2]", [("point", "1"), ("point", "p2")]), ("[point a-1]", [("point", "a-1")]), ("[wiki D1 section 3]", [("wiki", "D1")]),
     ("[material 3-1]", [("material", "3"), ("material", "1")]),
     ("[material 1-999999999]", [("material", "1"), ("material", "999999999")]),
     ("[pointless 3]", []), ("[point estimate, 2]", []),

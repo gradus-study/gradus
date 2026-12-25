@@ -81,6 +81,8 @@ class PlanDrafting:
         # The plan when this reply began; ``None`` too once the reply has written a new outline.
         self._before_reply: Optional[TurnPlan] = None
         self._outdated: Set[str] = set()
+        # The lines, "1 line 2", that this reply gave new words and no claims for those that went with the old ones.
+        self._unchecked: Set[str] = set()
         # What was sent back for its language, by kind and id: in this reply, and all that still reads as it did.
         self._sent_back_now: Dict[_Words, Tuple[str, ...]] = {}
         self._to_rewrite: Dict[_Words, Tuple[str, ...]] = {}
@@ -116,7 +118,7 @@ class PlanDrafting:
         self._submitted_with_fill = ""
         self._not_again = set(self._sent_back_kinds)
         self._filled_now, self._outdated, self._sent_back_now = set(), set(), {}
-        self._translated = set()
+        self._translated, self._unchecked = set(), set()
         self._before_reply = self._plan
         self._left_before = self._to_fill() if self._plan is not None else None
 
@@ -255,7 +257,7 @@ class PlanDrafting:
             changed = tuple(item.id for item in plan.items if known.get(item.id) != item)
             self._outlined_now, self._before_reply = True, None
             # The outline stands for all of the plan: what failed before it no longer matters, and it is to be filled.
-            self._missed, self._was_filled = set(), False
+            self._missed, self._was_filled, self._unchecked = set(), False, set()
             self._to_rewrite, self._sent_back_now = {}, {}
             # The gist of a point matters only while its notes are still to be written after it.
             open_ = [item for item in plan.items[len(plan.student):] if not item.notes and self._fills_ahead <= 0]
@@ -269,6 +271,8 @@ class PlanDrafting:
         self._missed = self._missed - set(changed) | set(missed)
         results = await self._run_claims(plan, deadline)
         reminders = self._remind(plan)
+        self._unchecked = {f"{item.id} line {number}" for item in plan.items for number, line in enumerate(item.notes, 1)
+                           if line.note and not line.run} & {*self._unchecked, *unchecked}
         if unchecked:
             reminders.append(f"The claims of {', '.join(unchecked)} were about its old words and are gone. To have the "
                              "new ones checked, give run for that line again.")
@@ -420,6 +424,13 @@ class PlanDrafting:
                 named = ", ".join(item.id for item in self._plan.items if item.id in self._outdated)
                 return ("Not submitted yet. Filled before a change this reply made to them or to what they rest on: "
                         f"{named}. Fill again what no longer holds; when all of it does, call {SUBMIT} again."), False
+        if self._unchecked and self._plan.handoff == NONE_MARK:
+            entry["unchecked"] = len(self._unchecked)
+            if may_wait:
+                entry["outcome"] = "held"
+                return ("Not submitted yet. New words without the claims of the old ones: "
+                        f"{', '.join(sorted(self._unchecked))}. Give run for what can be checked; when nothing is left "
+                        f"to check, call {SUBMIT} again."), False
         entry["outcome"] = "submitted"
         self._sound = (self._plan, self._focus)
         return "Submitted.", True
