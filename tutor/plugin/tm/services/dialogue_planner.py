@@ -1144,6 +1144,8 @@ class _Caller:
                 tools=self._tools("responses", plan_only),
                 tool_choice="required", parallel_tool_calls=True, on_output=on_output)
             _raise_on(error)
+            if reply.get("broke_off"):
+                log.warning("planner_reply_broke_off calls=%d", len(reply["tool_calls"]))
             return _Reply(self.mode, _output_text(reply.get("output") or []),
                           calls=list(reply.get("tool_calls") or []),
                           output_items=list(reply.get("output") or []))
