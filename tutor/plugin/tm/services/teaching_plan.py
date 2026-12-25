@@ -43,18 +43,23 @@ def item_cells(described: bool = False) -> Dict[str, Any]:
         return {"type": "string", **({"description": words} if described else {})}
 
     return {
-        "say": {**text("What to explain."), "minLength": 1},
+        "say": {**text(
+            "All the writer gets for this part of the reply: where it starts, why the argument goes this way, "
+            "and each formula, step, number, example and comparison in full, with [N] for a source the student "
+            "sees cited."), "minLength": 1},
         "basis": text(
-            "What it rests on, in free words; may be empty. A citation is written [material N] for source N, "
-            "[point 3] or [student s1] for another item of this plan, [wiki T7] for a wiki page, one number to a "
-            "bracket. It must be something you were given or opened this turn, or an item that exists."),
+            "What it rests on, in a short phrase; may be empty. \"made up\" for an example or numbers of your own. "
+            "A citation is written [material N] for source N, [point 3] or [student s1] for another item of this "
+            "plan, [wiki T7] for a wiki page, one number to a bracket; it must name something you were given or "
+            "opened this turn, or an item that exists."),
         "check": {
             "type": "object", "additionalProperties": False, "required": ["run", "judge"],
             "properties": {
                 "run": {"type": "array", "maxItems": MAX_CLAIMS_PER_ITEM, "items": _claim_schema(described),
                         **({"description": "Claims the program calculates, each lhs op rhs as for "
                                            "check_calculation; [] when none can be."} if described else {})},
-                "judge": text("How the rest can be judged, in words. Not empty when run is."),
+                "judge": text("What the rest is judged by, in a short phrase, not the say again. Not empty when "
+                              "run is."),
             }},
     }
 
@@ -71,7 +76,12 @@ PLAN_SCHEMA: Dict[str, Any] = {
     "type": "object", "additionalProperties": False,
     "required": ["student", "points", "question", "shape", "point_closed", "handoff"],
     "properties": {
-        "student": {"type": "array", "items": item_schema()},
+        "student": {"type": "array", "items": item_schema(),
+                    "description": (
+                        "What this plan rests on about the student, one item each: what they said or showed, and "
+                        "what you guess, marked as a guess. say: it, and how it decides where the reply starts and "
+                        "how it explains; basis: where it comes from; check.judge: what in their reply would show "
+                        "it wrong. The writer does not see these, so the points carry out what they decide.")},
         "points": {"type": "array", "items": item_schema(described=True)},
         "question": {"anyOf": [{"type": "null"}, item_schema()]},
         "shape": _TEXT_OR_NULL,
