@@ -273,7 +273,9 @@ class MasteryContextBuilder:
             result.conversation_history = [*self._build_history(summary, []), pointer]
             result.context_text = self.history.build_history_text(result.conversation_history)
             result.token_count = _memory_tokens(result.model_history, summary, self.history)
-            result.earlier_turns = earlier_turn_points(self._branch, {}, self._summarized)
+            result.earlier_turns = earlier_turn_points(
+                self._branch, {}, self._summarized if summary else 0
+            )
         return result
 
     def _expand(self, row):

@@ -277,3 +277,24 @@ async def test_an_exchange_too_long_to_send_still_gives_its_points(lesson: Lesso
     assert result.conversation_history[-1]["content"].startswith("[Tutoring history retained")
     [item] = result.earlier_turns
     assert item["reply_index"] is None and len(item["student"]) == 4000
+
+
+async def test_turns_whose_summary_is_not_sent_are_listed(
+    lesson: Lesson,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fails(*_args: Any, **_kwargs: Any) -> None:
+        raise ValueError("no summary this time")
+
+    monkeypatch.setattr(MasteryContextBuilder, "_summarize", fails)
+    for turn in range(1, 6):
+        await taught(lesson, f"Q{turn}")
+    first = (await answers(lesson))[0]
+    assert await lesson.turns.store.update_summary(lesson.sid, "memo " * 6000, first["id"])
+    await lesson.ask("word " * 9000, config={"stub_mode": "points", "stub_points": [points("Q6")]})
+    result = await MasteryContextBuilder(lesson.turns.store).build(
+        session_id=lesson.sid,
+        llm_config=SimpleNamespace(model="m", context_window=16000, max_tokens=1000),
+    )
+    assert not result.conversation_summary
+    assert [item["turns_ago"] for item in result.earlier_turns] == [6, 5, 4, 3, 2, 1]
