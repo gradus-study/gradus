@@ -10,7 +10,7 @@ import { questionKey, type Message } from "./messages";
 import { describeOpenConversation } from "./open-conversation";
 import type { LLMSelection } from "./protocol";
 import { searchesWeb } from "./turn-settings";
-import type { ReturnedMessage } from "./unsent-message";
+import { isEditOf, type ReturnedMessage } from "./unsent-message";
 import { hasTurn, messagesInView } from "./versions";
 import { MASTERY_WORKSPACE_MODE } from "./workspace-mode";
 
@@ -37,11 +37,13 @@ export interface Status {
   /** A message for the composer to take back. That can have other words by now, so add it to them.
    *  `refused`: the server did not take the message because of its files, and these have to be added
    *  again; empty when all are too large together. Null when it could just not go out.
-   *  `edits`: the key of the question it was a new wording of. Once it is taken back, the next one
-   *  asked goes there, until that question is not on screen any more. */
+   *  `edits`: the key of the question it was a new wording of. */
   returned: {
     text: string; files: MessageAttachment[]; refused: string[] | null; edits?: string;
   } | null;
+  /** The key of the question that the next one asked takes the place of: a wording of it was taken
+   *  back. Until that is sent or dropped, or the question is not on screen any more. */
+  rewording: string | null;
   /** As the tutor last said it. Null does not mean that there is none: after the conversation was
    *  read again, only the server's list of courses tells. */
   course: { id: string; name: string; discipline: string } | null;
@@ -67,6 +69,7 @@ export interface OwnState {
   isBusy: boolean;
   endedTurns: number;
   returned: ReturnedMessage | null;
+  rewording: ReturnedMessage["edit"];
 }
 
 /** The tutors whose last answer can be written again. */
@@ -107,7 +110,9 @@ export function statusOf(
   const phase = phaseNow();
   const keyOf = (questionId: number) =>
     questionKey(session.messages.find(({ id }) => id === questionId) ?? { id: questionId });
-  const { returned } = own;
+  const { returned, rewording } = own;
+  const editedKey = (edit: NonNullable<OwnState["rewording"]>) =>
+    questionKey(session.messages.find((row) => isEditOf(edit, row)) ?? { id: edit.messageId });
   return {
     id: sessionId,
     title: sessionTitle,
@@ -124,8 +129,9 @@ export function statusOf(
     returned: returned && {
       text: returned.content, files: returned.attachments,
       refused: returned.isRefused ? returned.missing : null,
-      ...(returned.edit ? { edits: keyOf(returned.edit.messageId) } : {}),
+      ...(returned.edit ? { edits: editedKey(returned.edit) } : {}),
     },
+    rewording: rewording ? editedKey(rewording) : null,
     course: tmCourse?.status === "bound" ? {
       id: tmCourse.course_id, name: tmCourse.canonical_name,
       discipline: tmCourse.discipline,

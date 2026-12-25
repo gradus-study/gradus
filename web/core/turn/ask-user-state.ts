@@ -1,6 +1,7 @@
 // Modified by the Gradus project, 2026.
 // SPDX-License-Identifier: Apache-2.0
 // Derived from DeepTutor: web/lib/ask-user-state.ts.
+import type { AskUserAnswer } from "./ask-user-card";
 import type { StreamEvent } from "./protocol";
 import {
   MASTERY_QUESTION_KIND,
@@ -136,14 +137,25 @@ export function pendingAskUserKeyInMessages(
 export const pendingAskUserCard = (events: StreamEvent[] | undefined, turnId?: string | null) =>
   [...pendingCards(events, turnId, false)].at(-1);
 
-/** Whether this question has its answer. Undefined when it is not in these messages. */
-export function isAskUserAnswered(
+/** Whether the answer that this question has is `said`. Undefined when none is among these
+ *  messages. */
+export function isAskUserAnswer(
+  said: { text?: string; answers?: AskUserAnswer[] },
   messages: MessageWithEvents[], card: string, turnId?: string | null,
 ): boolean | undefined {
   const events = messages.flatMap((message) => message.events ?? []);
-  if (pendingCards(events, turnId, false).has(card)) return false;
   const asked = events.filter(({ type }) => type === "tool_result");
-  return pendingCards(asked, turnId, false).has(card) || undefined;
+  if (pendingCards(events, turnId, false).has(card) ||
+      !pendingCards(asked, turnId, false).has(card)) return undefined;
+  const { answers, reply_preview: preview } = events.findLast(({ type, metadata }) =>
+    type === "progress" && metadata?.ask_user_resolved === true &&
+    ["", card.slice("id:".length)].includes(String(metadata.ask_user_tool_call_id ?? "").trim()),
+  )?.metadata ?? {};
+  const words = (all: unknown) => JSON.stringify(Array.isArray(all) && all.length
+    ? all.map(({ questionId, text }) => [questionId, text]) : null);
+  // The server repeats the answers, or the first 200 characters of a text.
+  return words(answers) === words(said.answers) && (Boolean(said.answers?.length) ||
+    Array.from(said.text ?? "").slice(0, 200).join("") === preview);
 }
 
 /**

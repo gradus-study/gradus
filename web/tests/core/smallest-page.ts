@@ -28,8 +28,9 @@ interface Screen {
   waiting(text: string, takeBack: () => void): void;
   /** Beside the composer: these have to be added again. None are named when all are too large. */
   filesRefused(names: string[]): void;
-  /** Beside the composer: what is in it takes the place of this question. */
-  rewording(question: string | undefined): void;
+  /** Beside the composer: what is in it takes the place of this question. With a way to drop
+   *  that. */
+  rewording(question: string | undefined, drop: () => void): void;
   buttons(on: { again?: () => void; stop?: () => void }): void;
   address(id: string): void;
 }
@@ -76,13 +77,14 @@ export function showConversation(chat: Chat, screen: Screen, id?: string) {
       ...(["sending", "answering", "waitingForStudent"].includes(status.phase)
         ? { stop: () => void talk.stop() } : {}),
     });
+    screen.rewording(talk.messages.get().find(({ key }) => key === status.rewording)?.text,
+      talk.forgetEdit);
     if (status.returned) {
-      const { text, files, refused, edits } = status.returned;
+      const { text, files, refused } = status.returned;
       // The student may have written something else by now.
       screen.text = [screen.text, text].filter(Boolean).join("\n\n");
       screen.files = [...screen.files, ...files];
       if (refused) screen.filesRefused(refused);
-      if (edits) screen.rewording(talk.messages.get().find(({ key }) => key === edits)?.text);
       talk.tookReturned();
     }
     // Only the address changes: this is the same conversation.
@@ -104,7 +106,6 @@ export function showConversation(chat: Chat, screen: Screen, id?: string) {
       if (taken.text && screen.text.startsWith(text)) {
         screen.text = screen.text.slice(text.length).trimStart();
       }
-      if (taken.text) screen.rewording(undefined);
       if (taken.files) screen.files = screen.files.filter((file) => !files.includes(file));
     },
     leave: () => stops.forEach((stop) => stop()),

@@ -35,7 +35,7 @@ import { createDelayedReport, type TurnReport } from "./turn-report";
 import { createTurnRequests } from "./turn-requests";
 import { createTurnRoom, type TurnRoom } from "./turn-room";
 import { createToolChoice, type TurnSettingsServer } from "./turn-settings";
-import type { ReturnedMessage } from "./unsent-message";
+import { bothReturned, type ReturnedMessage } from "./unsent-message";
 
 export interface TurnFlowOptions extends TurnReport {
   /** Answers what is asked beside the turns. The usual one is where this page came from. */
@@ -112,8 +112,11 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
   };
   const setReturned = (returned: TurnFlowState["returned"]) =>
     store.set({ ...store.get(), returned });
-  const giveBack = (message: ReturnedMessage) =>
-    setReturned({ ...store.get().returned, [message.sessionKey]: message });
+  const giveBack = (message: ReturnedMessage) => {
+    const { [message.sessionKey]: before, ...others } = store.get().returned;
+    const now = before ? bothReturned(before, message) : message;
+    setReturned({ ...others, [message.sessionKey]: now });
+  };
   const { report, deliver, drop } = createDelayedReport(options, step);
 
   let account = recoveryPrincipal();

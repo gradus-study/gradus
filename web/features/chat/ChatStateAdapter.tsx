@@ -120,6 +120,7 @@ function showProblem(problem: TurnProblem): void {
       // The question is still on screen.
       return;
     case "replyUnconfirmed":
+    case "alreadyAnswered":
     case "learningModeNotChanged":
       // This interface tells of these where it asks for them.
       return;

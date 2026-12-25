@@ -214,6 +214,40 @@ test("a message that waited comes back when its files do not arrive", async () =
   leave();
 });
 
+test("messages that come back one after another are all there", async () => {
+  const { at, leave } = await open("s1", { server: { uploadInlineFiles: down } });
+  await at.ask({ text: "One" });
+  await pass(200);
+  named();
+  const files = ["a", "b"].map((filename) => ({
+    type: "file", filename, mime_type: "image/png", base64: "AA==",
+  }));
+  await at.ask({ text: "Look", files: [files[0]] });
+  await at.ask({ text: "And here", files: [files[1]] });
+  done(2);
+  await pass(1_000);
+  assert.deepEqual(at.status.get().returned, { text: "Look\nAnd here", files, refused: null });
+  leave();
+
+  Socket.all = [];
+  const { at: other, leave: leaveOther } = await open("s3");
+  const question = keyOf(other, "Why not?");
+  for (const words of ["First", "Second"]) {
+    await other.editQuestion(question, words);
+    await pass(200);
+    refuse("attachment_unavailable");
+  }
+  assert.deepEqual(other.status.get().returned,
+    { text: "First\nSecond", files: [], refused: [], edits: question });
+  // Not all of it is about that question now.
+  await other.ask({ text: "Third", files: [file] });
+  await pass(200);
+  refuse("attachment_unavailable", { attachments: [{ id: "f1" }] });
+  assert.deepEqual(other.status.get().returned,
+    { text: "First\nSecond\nThird", files: [], refused: ["notes.pdf"] });
+  leaveOther();
+});
+
 test("what came back goes where it was to go only once, and not when that is dropped", async () => {
   for (const isDropped of [false, true]) {
     Socket.all = [];
@@ -263,6 +297,50 @@ test("a wording that came back is forgotten with the version or the question it 
     await pass(200);
     const sent = commands("start_turn").at(-1)!;
     assert.deepEqual([sent.content, sent.edited_message_id ?? null], ["Something else", null]);
+    leave();
+  }
+});
+
+test("a wording that came back knows a question the page has no saved id for", async () => {
+  const { at, chat, leave, rows } = await open();
+  await at.ask({ text: "And then?" });
+  await pass(200);
+  named();
+  // The end of the turn does not arrive, so the page does not learn the ids.
+  void at.stop();
+  await pass(0);
+  acknowledge("cancel_turn");
+  await pass(20_000);
+  const { client_submission_id } = commands("start_turn")[0];
+  rows.s1 = detail("s1", [...talk,
+    { ...saved(3, "user", "And then?", 2), metadata: { client_submission_id } }]);
+  const question = keyOf(at, "And then?");
+  assert.equal(at.messages.get().find(({ key }) => key === question)!.id, null);
+  assert.equal(await at.editQuestion(question, "Look"), true);
+  await pass(200);
+  refuse("attachment_unavailable");
+  assert.equal(at.status.get().returned?.edits, question);
+  at.tookReturned();
+  assert.equal(at.status.get().rewording, question);
+  await at.ask({ text: "Look again" });
+  await pass(200);
+  const sent = commands("start_turn").at(-1)!;
+  assert.deepEqual([sent.content, sent.edited_message_id], ["Look again", 3]);
+  assert.equal(at.status.get().rewording, null);
+  chat.open("s2");
+  leave();
+});
+
+test("tells which question the words in the composer are for", async () => {
+  for (const leaves of ["forget", "version", "conversation"]) {
+    Socket.all = [];
+    const { at, chat, leave } = await reworded();
+    assert.equal(at.status.get().rewording, keyOf(at, "Why not?"));
+    if (leaves === "forget") at.forgetEdit();
+    if (leaves === "version") at.showVersion(1);
+    if (leaves === "conversation") chat.open("s2");
+    const now = leaves === "conversation" ? chat.open("s3") : at;
+    assert.equal(now.status.get().rewording, null, leaves);
     leave();
   }
 });
@@ -601,21 +679,34 @@ test("words for a question that is over become a message, with their files", asy
   leave();
 });
 
-const resolved = { ask_user_resolved: true, ask_user_tool_call_id: "c" };
+const resolved = {
+  ask_user_resolved: true, ask_user_tool_call_id: "c", reply_preview: "The first",
+};
+const other = { ...resolved, reply_preview: "Something else" };
 /** What the server has when it says that nothing waits for the reply. */
 const outcomes: Record<string, {
   arrive(): void; row?: Json[]; isRunning?: boolean; taken: Taken; sent: string[];
+  problem?: "replyUnconfirmed" | "alreadyAnswered";
 }> = {
   "has it, and the page knows": { arrive: () => last().receive(3, "progress", resolved),
     taken: { text: true, files: false }, sent: [] },
+  "has it, and an answer to the next question": { arrive: () => {
+    last().receive(3, "progress", resolved);
+    last().receive(4, "progress", { ...other, ask_user_tool_call_id: "d" });
+  }, taken: { text: true, files: false }, sent: [] },
   "has it, and only the saved answer tells": { arrive: () => {}, row: [resolved],
     taken: { text: true, files: false }, sent: [] },
   "does not have it, as the saved answer tells": { arrive: () => {}, row: [], taken: all,
     sent: ["The first"] },
   "has nothing of that turn": { arrive: () => {}, taken: all, sent: ["The first"] },
-  "is still at that turn": { arrive: () => {}, isRunning: true, taken: nothing, sent: [] },
+  "is still at that turn": { arrive: () => {}, isRunning: true, taken: nothing, sent: [],
+    problem: "replyUnconfirmed" },
+  "has another one, and the page knows": { arrive: () => last().receive(3, "progress", other),
+    taken: nothing, sent: [], problem: "alreadyAnswered" },
+  "has another one, and only the saved answer tells": { arrive: () => {}, row: [other],
+    taken: nothing, sent: [], problem: "alreadyAnswered" },
 };
-for (const [name, { arrive, row, isRunning, taken, sent }] of Object.entries(outcomes)) {
+for (const [name, { arrive, row, isRunning, taken, sent, problem }] of Object.entries(outcomes)) {
   test(`a reply that is repeated after a lost connection, when the server ${name}`, async () => {
     const { at, leave, problems, rows } = await waiting();
     const answered = at.ask({ text: "The first", files: [file] });
@@ -639,10 +730,104 @@ for (const [name, { arrive, row, isRunning, taken, sent }] of Object.entries(out
     if (sent.length) done(3);
     await pass(500);
     assert.deepEqual(started(), ["And then?", ...sent]);
-    assert.deepEqual(problems, isRunning ? [{ code: "replyUnconfirmed" }] : []);
+    assert.deepEqual(problems, problem ? [{ code: problem }] : []);
     leave();
   });
 }
+
+test("an answer is only taken when it is the one the server has", async () => {
+  const long = "\u{1F600}".repeat(200);
+  const picked = [{ questionId: "q", text: "A" }];
+  const cases: [string | typeof picked, Json, "accepted" | "alreadyAnswered"][] = [
+    [picked, { reply_preview: "", answers: picked }, "accepted"],
+    [picked, { reply_preview: "", answers: [{ questionId: "q", text: "B" }] }, "alreadyAnswered"],
+    [picked, { reply_preview: "A" }, "alreadyAnswered"],
+    // The server repeats the first 200 characters.
+    [`${long}!`, { reply_preview: long }, "accepted"],
+    ["A", { reply_preview: "", answers: picked }, "alreadyAnswered"],
+  ];
+  for (const [said, has, outcome] of cases) {
+    Socket.all = [];
+    const { at, leave, problems } = await waiting();
+    const given = typeof said === "string"
+      ? at.ask({ text: said }) : at.replyToTutor(card(at), said);
+    await pass(0);
+    last().receive(3, "progress", { ...resolved, ...has });
+    acknowledge("submit_user_reply", false);
+    await pass(500);
+    const isTaken = outcome === "accepted";
+    assert.deepEqual(await given,
+      typeof said === "string" ? { text: isTaken, files: false } : outcome);
+    assert.deepEqual(problems, isTaken ? [] : [{ code: outcome }]);
+    leave();
+  }
+});
+
+test("words that were too late for the question can go out as a message", async () => {
+  const { at, leave, rows } = await waiting();
+  const answer = withEvent(saved(4, "assistant", "", 3), "tool_result", asksBack);
+  const [asked] = answer.events!.map((event) => ({ ...event, turn_id: "t1" }));
+  answer.events = [asked, { ...asked, type: "progress" as const, metadata: other }];
+  rows.s1 = detail("s1", [...talk, saved(3, "user", "And then?", 2), answer]);
+  const taken = at.ask({ text: "The first" });
+  await pass(0);
+  acknowledge("submit_user_reply", false);
+  await pass(500);
+  assert.deepEqual(await taken, nothing);
+  assert.deepEqual(await at.ask({ text: "The first" }), all);
+  assert.equal(commands("submit_user_reply").length, 1);
+  done(3);
+  await pass(500);
+  assert.deepEqual(started(), ["And then?", "The first"]);
+  leave();
+});
+
+test("an answer for another turn is not taken for one to this question", async () => {
+  const { at, leave, problems, rows } = await waiting();
+  rows.s1 = { ...rows.s1, active_turns: [{ id: "t1" }] } as SessionDetail;
+  const old = { ...card(at), turnId: "t0" };
+  assert.equal(await at.replyToTutor(old, [{ questionId: "q", text: "A" }]), "gone");
+  assert.deepEqual(problems, []);
+  leave();
+});
+
+test("another account does not hear of an answer that came too late", async () => {
+  let arrive = (_: SessionDetail) => {};
+  let isSlow = false;
+  const { at, leave, problems } = await open("s1", { server: { getSession: async () =>
+    isSlow ? new Promise<SessionDetail>((resolve) => void (arrive = resolve))
+      : detail("s1", talk) } });
+  await at.ask({ text: "And then?" });
+  await pass(200);
+  named();
+  asksTutor(2);
+  isSlow = true;
+  const taken = at.ask({ text: "The first" });
+  await pass(0);
+  acknowledge("submit_user_reply", false);
+  await pass(0);
+  updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "late" });
+  const answer = withEvent(saved(4, "assistant", "", 3), "tool_result", asksBack);
+  const [asked] = answer.events!.map((event) => ({ ...event, turn_id: "t1" }));
+  answer.events = [asked, { ...asked, type: "progress" as const, metadata: other }];
+  arrive(detail("s1", [...talk, answer]));
+  await pass(500);
+  assert.deepEqual([await taken, problems], [nothing, []]);
+  leave();
+});
+
+test("the conversation is not read again when no answer could be sent", async () => {
+  let reads = 0;
+  const row = detail("s1", [talk[0], withEvent(talk[1], "tool_result", asksBack)]);
+  const { at, leave } = await open("s1", { server: { getSession: async () => {
+    reads += 1;
+    return row;
+  } } });
+  const before = reads;
+  assert.deepEqual(await at.ask({ text: "Go on" }), all);
+  assert.equal(reads, before);
+  leave();
+});
 
 test("a card and typed words do not both answer the tutor", async () => {
   const { at, leave } = await waiting();

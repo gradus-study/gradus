@@ -22,7 +22,7 @@ export interface ReturnedMessage {
   /** The server took no part of it because of its files. */
   isRefused?: boolean;
   /** Where it was to go, when it was an edit. */
-  edit?: { parentMessageId: number | null; messageId: number };
+  edit?: { parentMessageId: number | null; messageId: number; submissionId?: string };
 }
 
 /** Whether a stored request can be repeated as it is; one of an older page cannot. */
@@ -30,16 +30,34 @@ export function isRepeatable(request: Record<string, unknown> | undefined): bool
   return request?.protocol_version === PROTOCOL_VERSION;
 }
 
+/** Whether a returned wording was for this question, which may have had no saved id then. */
+export const isEditOf = (
+  edit: ReturnedMessage["edit"], { id, failedSubmissionId }: MessageItem,
+) => edit !== undefined && (id === edit.messageId ||
+  (failedSubmissionId !== undefined && failedSubmissionId === edit.submissionId));
+
+/** For a composer that has not taken the first one yet. What is not all about one question goes
+ *  to none. */
+export const bothReturned = (first: ReturnedMessage, next: ReturnedMessage): ReturnedMessage => ({
+  sessionKey: next.sessionKey,
+  content: [first.content, next.content].filter(Boolean).join("\n"),
+  attachments: [...first.attachments, ...next.attachments],
+  missing: [...first.missing, ...next.missing],
+  isRefused: first.isRefused || next.isRefused,
+  edit: first.edit?.messageId === next.edit?.messageId ? next.edit : undefined,
+});
+
 export function returnedMessage(
   sessionKey: string,
   content: string,
-  request: Record<string, unknown> | undefined,
+  snapshot: MessageRequestSnapshot | undefined,
   attachments: MessageAttachment[],
   refusedItems: unknown,
 ): ReturnedMessage {
   const refused = refusedAttachmentIds(refusedItems);
   const isRefused = (item: MessageAttachment) => Boolean(item.id && refused.has(item.id));
-  const { edited_message_id: messageId, parent_message_id: parentMessageId } = request ?? {};
+  const { edited_message_id: messageId, parent_message_id: parentMessageId } =
+    snapshot?.submissionRequest ?? {};
   return {
     sessionKey,
     content,
@@ -50,6 +68,7 @@ export function returnedMessage(
       ? {
           edit: {
             messageId,
+            submissionId: snapshot?.editedSubmissionId,
             parentMessageId: typeof parentMessageId === "number" ? parentMessageId : null,
           },
         }

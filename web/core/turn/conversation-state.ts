@@ -209,6 +209,8 @@ export interface MessageRequestSnapshot {
   replacesSubmissionId?: string;
   replacementRootSubmissionId?: string;
   replacementRequest?: Record<string, unknown>;
+  /** The question this is a new wording of, whose id on this page can be a temporary one. */
+  editedSubmissionId?: string;
   resourceSelection?: ResourceSelection;
   content: string;
   capability?: string | null;

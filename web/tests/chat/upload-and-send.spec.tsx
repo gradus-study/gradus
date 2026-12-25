@@ -4,6 +4,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import type { TurnFlow } from "@/core/turn/turn-flow";
 import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
 import { initI18n } from "@/i18n/init";
 import { notify } from "@/lib/notifications";
@@ -39,6 +40,15 @@ vi.mock("@/hooks/useChatWorkspaces", () => ({
 }));
 vi.mock("@/features/knowledge/api/catalog", () => ({ listKnowledgeBases: async () => [] }));
 vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
+const page = vi.hoisted(() => ({ flow: null as unknown as TurnFlow }));
+vi.mock("@/core/turn/turn-flow", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/core/turn/turn-flow")>();
+  return {
+    ...original,
+    createTurnFlow: (options: Parameters<typeof original.createTurnFlow>[0]) =>
+      (page.flow = original.createTurnFlow(options)),
+  };
+});
 
 const { default: ChatWorkspace } = await import("@/features/chat/components/ChatWorkspace");
 
@@ -238,4 +248,15 @@ it.each([
     { tone: "error" },
   );
   expect(commands("start_turn")).toHaveLength(1);
+});
+
+it.each([true, undefined])("names the size of the files only for a refusal (%s)", async (isRefused) => {
+  const { input } = await openPage();
+  await act(async () => page.flow.giveBack({
+    sessionKey: page.flow.state.get().conversations.selectedKey!, content: "Look",
+    attachments: [], missing: [], isRefused,
+  }));
+  await waitFor(() => expect(composerText(input)).toBe("Look"));
+  const tooLarge = screen.queryByText(/the files of one message can be at most/);
+  expect(tooLarge === null).toBe(!isRefused);
 });

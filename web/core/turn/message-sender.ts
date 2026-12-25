@@ -309,7 +309,9 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
         forgetReplaced();
         step(() => {
           discardRow(key, replacedRow);
-          giveBack(returnedMessage(key, content, command, files, error.refused));
+          giveBack(returnedMessage(
+            key, content, { ...snapshot, submissionRequest: { ...command } }, files, error.refused,
+          ));
         });
         return true;
       }
@@ -330,7 +332,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
           begin(unsentSnapshot, false);
           dispatch({ type: "STREAM_END", key, status: "failed", submissionFailed: true });
         });
-        const { missing } = returnedMessage(key, content, command, files, error.refused);
+        const { missing } = returnedMessage(key, content, unsentSnapshot, files, error.refused);
         report.onProblem({ code: "filesRefused", missing });
         return true;
       }
@@ -436,7 +438,10 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       newestSeenMessageId: newestSeenBelow(messages, seen, original.parentMessageId),
       // A new turn with today's model and language, which replaces no unsent message.
       requestSnapshotOverride: snapshot && withCurrentGenerationSettings(
-        { ...snapshot, content, replacesSubmissionId: undefined, replacementRequest: undefined },
+        {
+          ...snapshot, content, replacesSubmissionId: undefined, replacementRequest: undefined,
+          editedSubmissionId: local?.failedSubmissionId,
+        },
         session, options.language(),
       ),
     });

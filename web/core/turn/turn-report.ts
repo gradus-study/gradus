@@ -32,6 +32,8 @@ export type TurnProblem =
   | { code: "deleteFailed" }
   /** Nobody knows whether an answer to the tutor's question has arrived. It can be given again. */
   | { code: "replyUnconfirmed" }
+  /** What the tutor asked has another answer by now, so this one was not taken. */
+  | { code: "alreadyAnswered" }
   /** The server could not be asked to change the learning mode. */
   | { code: "learningModeNotChanged" }
   /** The server refused a request and says why. */
