@@ -204,8 +204,9 @@ it("does not read it when the turn failed", async () => {
 });
 
 it("says so when it gives up connecting", async () => {
-  Socket.network = "down";
   await ask();
+  Socket.network = "down";
+  await step(() => last().drop());
   await pass(20_000);
 
   expect(chat.state.isStreaming).toBe(false);
@@ -215,8 +216,8 @@ it("says so when it gives up connecting", async () => {
   });
 });
 
-it("marks a message as unsent when no connection opens in time", async () => {
-  Socket.network = "silent";
+it.each(["silent", "down"] as const)("marks a message as unsent when the network is %s", async (network) => {
+  Socket.network = network;
   await ask();
   await pass(11_000);
   expect(chat.state.isStreaming).toBe(true);
