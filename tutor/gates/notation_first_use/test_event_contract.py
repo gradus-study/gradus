@@ -22,7 +22,7 @@ def _relay():
     from service.tm_service.schemas import TurnRequest
 
     turn = TurnRequest.model_validate({
-        "schema_version": "tm.turn_request.v5", "attachments": [],
+        "schema_version": "tm.turn_request.v6", "attachments": [], "earlier_turns": [],
         "style_card": {"description": "", "example": ""},
         "session_id": "s-notation",
         "turn_id": "t-notation",

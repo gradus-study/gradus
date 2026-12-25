@@ -148,7 +148,7 @@ async def test_academic_affairs_answers_in_the_same_stream(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_the_contract_example_is_accepted(monkeypatch):
-    lines = example("tm.stream_event.v6", "turn.handoff.json")
+    lines = example("tm.stream_event.v7", "turn.handoff.json")
     _teaching(monkeypatch, *lines)
     client = _academic(monkeypatch, "Done.")
     context = _context()

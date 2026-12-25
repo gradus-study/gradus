@@ -34,7 +34,7 @@ async def test_tutor_example_stream_is_ingested_as_one_ok_event(
     env = course_env
     bound = await bound_turn(env)
     sid, tid, cid = bound["session_id"], bound["turn_id"], bound["course_id"]
-    wire = example("tm.stream_event.v6", "event.learning_event.json")
+    wire = example("tm.stream_event.v7", "event.learning_event.json")
     event = wire["data"]
     event.update(session_id=sid, turn_id=tid, course_id=cid, move_vocab_version=version)
 

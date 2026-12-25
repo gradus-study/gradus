@@ -64,6 +64,9 @@ class TurnRuntimeContext:
     model_history: list[dict[str, Any]] | None = None
     model_turn: dict[str, Any] | None = None
     previous_model_turn: dict[str, Any] | None = None
+    # The points (要点) stored with earlier answers of this branch, oldest first, for the tutor's
+    # planner. Like the model history they are private and never published.
+    earlier_turns: list[dict[str, Any]] = field(default_factory=list, repr=False)
     subagent_consult_budget: int | None = None
     answer_by: str | None = None
     # What teaching understood the student to want when it passed this turn on to academic

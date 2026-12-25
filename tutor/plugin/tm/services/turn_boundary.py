@@ -10,7 +10,7 @@
     课程资料       course.books → inputs.course_materials.preferred_books（只加权）
     传输书库       knowledge_bases → inputs.course_materials.knowledge_bases（既有路由）
     本轮原话与前文 messages → inputs.turn_text、inputs.history
-    讲解进度       从会话摘要与最近原文读出
+    讲解进度       earlier_turns 的要点、会话摘要与最近原文
 
 输出映射
     证据           judgments.retrieval_requests → retrieval_request → dt.retrieval_search.v5
@@ -250,7 +250,7 @@ async def prepare_turn(
 ) -> TurnModel:
     """Translate one validated incoming turn and form requests before planning.
 
-    Input: existing tm.turn_request.v5 JSON, injected JEV port and
+    Input: existing tm.turn_request.v6 JSON, injected JEV port and
     the caller's one DeadlineCancelSearchBudget. Output: TurnModel with every
     input listed above and the typed result, retaining that same budget, never allocating another.
     RequestFormingPort resolves context and proposes retrieval requests; JEV chooses

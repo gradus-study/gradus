@@ -5,7 +5,7 @@
 - **掌握度只读**：学务在每轮请求的 `metadata.deeptutor.mastery_snapshot`
   （`deeptutor.mastery_snapshot.v3` 精简视图）里附上当前、前置与上一个知识点的事实；
   `MasterySnapshotView` 供本轮焦点、续学定题与题卡读取。
-- 练习归学务，讲解只转交（`tm.stream_event.v6`），不在讲解轮次选题。
+- 练习归学务，讲解只转交（`tm.stream_event.v7`），不在讲解轮次选题。
   保留的题卡载荷构造器不负责判断学生意图。
 
 `practice_request` 载荷**不含**答案、解析或期望答案：只说练什么、怎么练、证据在哪。

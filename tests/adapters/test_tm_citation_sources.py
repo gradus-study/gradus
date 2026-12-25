@@ -21,7 +21,7 @@ from tests.adapters.tm_service_stub import SYNTHETIC_TOKEN, TmServiceStub
 pytestmark = pytest.mark.usefixtures("no_turn_attachments")
 
 PUBLISHED_EXAMPLE = (
-    Path(__file__).resolve().parents[2] / "contracts/examples/tm.stream_event.v6/event.sources.json"
+    Path(__file__).resolve().parents[2] / "contracts/examples/tm.stream_event.v7/event.sources.json"
 )
 
 

@@ -109,7 +109,7 @@ class TestRequestFields:
         import json
         from jsonschema import Draft202012Validator
 
-        doc = json.loads((_ROOT.parent / "contracts" / "tm.turn_request.v5.json").read_text(encoding="utf-8"))
+        doc = json.loads((_ROOT.parent / "contracts" / "tm.turn_request.v6.json").read_text(encoding="utf-8"))
         root = {k: v for k, v in doc.items() if k != "x-roles"}
         root["$ref"] = "#/$defs/StyleCard"
         validator = Draft202012Validator(root)
@@ -121,7 +121,7 @@ class TestRequestFields:
     def test_removed_preference_definitions_are_absent(self):
         from service.tm_service.contracts import build_schema_documents
 
-        defs = build_schema_documents()["tm.turn_request.v5.json"]["$defs"]
+        defs = build_schema_documents()["tm.turn_request.v6.json"]["$defs"]
         assert "ExplanationPrefs" not in defs and "ExplanationItems" not in defs
         assert "required" not in defs["TurnMetadata"]
 

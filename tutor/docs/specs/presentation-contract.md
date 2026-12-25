@@ -1,6 +1,6 @@
 # 回答正文的格式：`tm.presentation.v2`
 
-学习模式的回答，正文由 `tm.stream_event.v6` 的 `content` 事件送出。这里规定正文里能有哪些元素、怎么写。普通模式的回答不受这份约定。
+学习模式的回答，正文由 `tm.stream_event.v7` 的 `content` 事件送出。这里规定正文里能有哪些元素、怎么写。普通模式的回答不受这份约定。
 
 讲解负责写（`plugin/tm/services/presentation.py`），界面负责显示（`web/lib/presentation/`）。
 

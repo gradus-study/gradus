@@ -95,13 +95,14 @@ def test_unconfigured_adapter_payload_has_no_retrieval_fields(monkeypatch) -> No
         reset_current_user(token)
 
     expected = {
-        "schema_version": "tm.turn_request.v5",
+        "schema_version": "tm.turn_request.v6",
         "session_id": "session-grant",
         "turn_id": "turn-grant",
         "user": {"id": "u_retrieval", "role": "student", "email": ""},
         "messages": [{"role": "user", "content": "Explain the mean value theorem"}],
         "style_card": {"description": "", "example": ""},
         "attachments": [],
+        "earlier_turns": [],
         "metadata": {
             "tm_params": {},
             "deeptutor": {
