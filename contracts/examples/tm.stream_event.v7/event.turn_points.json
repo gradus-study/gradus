@@ -1,0 +1,58 @@
+{
+  "data": {
+    "materials": [
+      {
+        "chunk_ids": [
+          "chunk-synthetic-1"
+        ],
+        "n": 2,
+        "page": 12,
+        "source_identity": "course_material",
+        "title": "合成教材"
+      }
+    ],
+    "points": [
+      {
+        "basis": "[student s1]；[material 2]",
+        "check": {
+          "judge": "",
+          "run": [
+            {
+              "lhs": "(x-1)**2",
+              "op": ">=",
+              "rhs": "0",
+              "vars": {
+                "x": "real"
+              }
+            }
+          ]
+        },
+        "id": "1",
+        "say": "$(x-1)^2 \\ge 0$，$x=1$ 时取等号，见 [2]"
+      },
+      {
+        "basis": "由 [point 1]",
+        "check": {
+          "judge": "把 1 展开、移项就得到",
+          "run": []
+        },
+        "id": "2",
+        "say": "所以 $x^2+1 \\ge 2x$"
+      }
+    ],
+    "question": null,
+    "schema": "tm.turn_points.v1",
+    "student": [
+      {
+        "basis": "猜的：题目没有写",
+        "check": {
+          "judge": "他问为什么是正数，就是猜错了",
+          "run": []
+        },
+        "id": "s1",
+        "say": "知道负数的平方是正数"
+      }
+    ]
+  },
+  "type": "turn_points"
+}

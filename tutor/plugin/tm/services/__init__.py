@@ -30,7 +30,7 @@ from .learning_moves import LearningMoveEmitter
 from .turn_focus import TurnFocus
 from .notation import NotationConvention, NotationEntry, NotationSelector, NotationTable, NotationVariant
 from . import citation_sources, moves
-from . import dialogue_attachments, dialogue_turn, presentation
+from . import dialogue_attachments, dialogue_turn, presentation, turn_points
 from .retrieval_types import IntentSpec
 
 __all__ = ["DisciplineResolver", "DisciplineVerdict",

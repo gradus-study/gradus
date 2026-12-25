@@ -8,15 +8,16 @@
       "turns_ago": 0
     }
   ],
+  "earlier_turns": [],
   "messages": [
     {
-      "content": "第 2 问怎么做？",
+      "content": "",
       "role": "user"
     }
   ],
   "metadata": {},
   "retrieval_grant": "synthetic-per-turn-grant",
-  "schema_version": "tm.turn_request.v5",
+  "schema_version": "tm.turn_request.v6",
   "session_id": "session-1",
   "style_card": {
     "description": "",

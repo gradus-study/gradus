@@ -12,7 +12,7 @@ class ContractBuilder:
 
     @staticmethod
     def attach_request_fields(contract: Dict[str, Any], metadata: Any) -> None:
-        """`tm.turn_request.v5` 的 `style_card` 仅给写作器，不进 JEV。
+        """`tm.turn_request.v6` 的 `style_card` 仅给写作器，不进 JEV。
         字段缺失不补默认值——服务层已拒收缺字段的请求，这里不静默回落。
         另记 `workspace_mode`：学习模式下写作器按它决定单个网页来源能否作为证据。"""
         meta = metadata if isinstance(metadata, dict) else {}
