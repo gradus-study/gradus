@@ -1,0 +1,340 @@
+// MIT-licensed project file (not derived from DeepTutor sources).
+// What a page draws of a conversation, made from the state the reducer keeps.
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { createConversationReducer, type Action } from "../../core/turn/conversation-reducer";
+import { ensureSelectedSession, initialState } from "../../core/turn/conversation-state";
+import { createMessageList, type Message, type Part } from "../../core/turn/messages";
+import type { StreamEvent } from "../../core/turn/protocol";
+import { hydrateMessages } from "../../core/turn/saved-conversation";
+import type { SessionMessage } from "../../core/turn/session-message";
+
+type Json = Record<string, unknown>;
+
+const saved = (
+  id: number, role: "user" | "assistant" | "system", content: string, parent: number | null,
+  over: Partial<SessionMessage> = {},
+): SessionMessage => ({
+  id, session_id: "s1", role, content, events: [], attachments: [], created_at: id,
+  parent_message_id: parent, ...over,
+});
+
+let seq = 0;
+const event = (
+  type: StreamEvent["type"], metadata: Json = {}, content = "", turn = "t1",
+): StreamEvent => ({
+  type, source: "chat", stage: "", content, metadata, session_id: "s1", turn_id: turn,
+  seq: ++seq, timestamp: 0,
+});
+const said = (content: string) => event("content", {}, content);
+const searched = (offset?: number) => [
+  event("tool_call", { call_id: "c1" }, "rag"),
+  event("tool_result", {
+    call_id: "c1", ...(offset === undefined ? {} : { assistant_content_offset: offset }),
+  }, "three pages"),
+];
+const card = (id: string, offset?: number) => event("tool_result", {
+  tool_call_id: id,
+  tool_metadata: { ask_user: { intro: "One thing.", questions: [{ id: "q1", prompt: "Which?" }] } },
+  ...(offset === undefined ? {} : { assistant_content_offset: offset }),
+});
+const answered = (id: string) => event("progress", {
+  ask_user_resolved: true, ask_user_tool_call_id: id, answers: [{ questionId: "q1", text: "B" }],
+});
+const posed = (id: string) => event("tool_result", {
+  tool_metadata: { mastery_question: { question_id: id, prompt: "2 + 2?" } },
+});
+const graded = (id: string) => event("tool_result", {
+  tool_metadata: { mastery_grade: { result: { question_id: id, is_correct: true } } },
+}, "", "t2");
+
+/** A page on the conversation, which says after each change what it draws. */
+function page(...messages: SessionMessage[]) {
+  const reduce = createConversationReducer({ responseLanguage: () => "en" });
+  const list = createMessageList();
+  let state = initialState;
+  let drawn: readonly Message[] = [];
+  const at = {
+    get drawn() { return drawn; },
+    get session() { return ensureSelectedSession(state, () => "en"); },
+    do(...actions: Action[]) {
+      for (const action of actions) state = reduce(state, action);
+      drawn = list(at.session);
+      return drawn;
+    },
+    read(...rows: SessionMessage[]) {
+      return at.do({
+        type: "LOAD_SESSION", key: "s1", sessionId: "s1", title: "", messages: hydrateMessages(rows),
+        selectedBranches: at.session.selectedBranches,
+      });
+    },
+    ask(content: string, submissionId?: string) {
+      const parentMessageId = at.session.messages.at(-1)?.id ?? null;
+      return at.do(
+        { type: "ADD_USER_MSG", key: "s1", content, parentMessageId,
+          failedSubmissionId: submissionId },
+        { type: "STREAM_START", key: "s1", startedAt: 1 },
+      );
+    },
+    get: (...events: StreamEvent[]) => at.do(
+      ...events.map((item) => ({ type: "STREAM_EVENT", key: "s1", event: item }) as const)),
+    end: (status: "completed" | "failed" | "cancelled" = "completed") =>
+      at.do({ type: "STREAM_END", key: "s1", status, turnId: "t1" }),
+  };
+  at.do({ type: "SELECT_SESSION", key: "s1" });
+  at.read(...messages);
+  return at;
+}
+const kinds = (message: Message) => message.parts.map(({ kind }) => kind);
+const keys = (messages: readonly Message[]) =>
+  messages.map(({ key, parts }) => [key, ...parts.map((part) => part.key)]);
+const part = <K extends Part["kind"]>(message: Message, kind: K) =>
+  message.parts.find((item): item is Extract<Part, { kind: K }> => item.kind === kind)!;
+
+const whyAndSo = () => [saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)];
+
+test("draws a question and its answer through a turn", () => {
+  const at = page(...whyAndSo());
+  const states = () => at.drawn.slice(2).map(({ from, state }) => [from, state]);
+  at.ask("And then?", "sub");
+  assert.deepEqual(states(), [["student", "sending"], ["tutor", "writing"]]);
+  assert.deepEqual(at.drawn[3].parts, []);
+  at.get(said("Let me look. "), ...searched(), said("Then this."));
+  assert.deepEqual(states(), [["student", "sent"], ["tutor", "writing"]]);
+  assert.deepEqual(kinds(at.drawn[3]), ["text", "steps", "text"]);
+  at.end();
+  assert.deepEqual(states(), [["student", "sent"], ["tutor", "done"]]);
+  assert.equal(at.drawn[2].text, "And then?");
+  assert.equal(at.drawn[3].text, "Let me look. Then this.");
+});
+
+test("keeps the object of every message that has not changed", () => {
+  const at = page(
+    ...whyAndSo(),
+    saved(3, "user", "How?", 2), saved(4, "assistant", "So.Thus.", 3, { events: searched(3) }),
+  );
+  const [first, second, third, fourth] = at.drawn;
+  assert.deepEqual(kinds(fourth), ["text", "steps", "text"]);
+  at.ask("And then?", "sub");
+  at.get(said("Let me look. "), ...searched());
+  const before = at.drawn;
+  assert.ok([first, second, third, fourth].every((message, index) => message === before[index]));
+  at.get(said("Then"));
+  at.get(said(" this."));
+  assert.ok(before.slice(0, 5).every((message, index) => message === at.drawn[index]));
+  const answer = at.drawn[5];
+  assert.notEqual(answer, before[5]);
+  // Within the answer only the text that grows is another object.
+  assert.deepEqual(answer.parts.slice(0, 2).map((item, index) => item === before[5].parts[index]),
+    [true, true]);
+
+  const all = at.drawn;
+  at.do({ type: "STREAM_TOUCH", key: "s1" });
+  assert.equal(at.drawn, all);
+});
+
+test("keeps the objects when the same conversation is read again", () => {
+  const rows = () => [
+    ...whyAndSo(),
+    saved(3, "user", "How?", 2, { attachments: [{ type: "image", id: "f", filename: "a.png" }] }),
+    saved(4, "assistant", "So.Thus.", 3, { events: [card("k", 3)].map((item) => ({ ...item, seq: 1 })) }),
+  ];
+  const at = page(...rows());
+  const before = at.drawn;
+  assert.equal(at.read(...rows()), before);
+  const more = at.read(...rows(), saved(5, "user", "Next", 4));
+  assert.ok(before.every((message, index) => message === more[index]));
+});
+
+test("keeps the keys when a turn is saved and when it is read again", () => {
+  const at = page(...whyAndSo());
+  at.ask("And then?", "sub");
+  at.get(said("Let me look."), ...searched(), said("Then "), card("k"), answered("k"), said("this."));
+  const live = keys(at.drawn);
+  assert.deepEqual(kinds(at.drawn[3]), ["text", "steps", "text", "question", "text"]);
+  assert.equal(new Set(live.map(([key]) => key)).size, 4);
+  at.end();
+  assert.deepEqual(keys(at.drawn), live);
+  at.do({
+    type: "RECONCILE_TURN", key: "s1", turnId: "t1", userMessageId: 3, assistantMessageId: 4,
+  });
+  assert.deepEqual([at.drawn[2].id, at.drawn[3].id], [3, 4]);
+  assert.deepEqual(keys(at.drawn), live);
+  // What the server keeps has no text events, only where each thing stood in the text.
+  at.read(
+    ...whyAndSo(),
+    saved(3, "user", "And then?", 2, { metadata: { client_submission_id: "sub" } }),
+    saved(4, "assistant", "Let me look.Then this.", 3, {
+      events: [...searched(12), card("k", 17), answered("k")],
+    }),
+  );
+  assert.deepEqual(kinds(at.drawn[3]), ["text", "steps", "text", "question", "text"]);
+  assert.deepEqual(keys(at.drawn), live);
+});
+
+test("tells the versions of a question, each with a key of its own", () => {
+  const at = page(
+    ...whyAndSo(), saved(3, "user", "Why really?", null), saved(4, "assistant", "Hm.", 3),
+    saved(5, "user", "Why then?", null), saved(6, "assistant", "Ah.", 5),
+  );
+  const show = (childId: number) => at.do({
+    type: "SET_SELECTED_BRANCH", key: "s1", parentKey: "null", childId,
+  });
+  const seen = [1, 3, 5].map((id) => {
+    show(id);
+    return [at.drawn[0].key, at.drawn[0].versions, at.drawn[1].versions];
+  });
+  assert.equal(new Set(seen.map(([key]) => key)).size, 3);
+  assert.deepEqual(seen.map(([, ...versions]) => versions), [
+    [{ index: 1, total: 3, previous: null, next: 3 }, null],
+    [{ index: 2, total: 3, previous: 1, next: 5 }, null],
+    [{ index: 3, total: 3, previous: 3, next: null }, null],
+  ]);
+});
+
+test("says whether a question of the tutor can still be answered", () => {
+  const at = page(...whyAndSo());
+  at.ask("And then?");
+  at.get(event("progress", {
+    ask_user_draft: { intro: "One thing.", questions: [] }, draft_call_id: "k",
+  }));
+  const question = () => part(at.drawn[3], "question").card;
+  const { key } = question();
+  assert.equal(question().state, "writing");
+  at.get(card("k"));
+  assert.deepEqual([question().state, question().turnId, question().intro, question().key],
+    ["open", "t1", "One thing.", key]);
+  at.get(answered("k"));
+  assert.deepEqual([question().state, question().answers],
+    ["answered", [{ questionId: "q1", text: "B" }]]);
+
+  // The turn is over, and nothing waits for the answer.
+  at.read(...whyAndSo(), saved(3, "user", "And then?", 2),
+    saved(4, "assistant", "", 3, { events: [card("k")] }));
+  assert.equal(question().state, "over");
+});
+
+test("shows the grade of a practice question that comes a turn later", () => {
+  const at = page(
+    saved(1, "user", "Ask me", null), saved(2, "assistant", "Here.", 1, { events: [posed("p")] }),
+  );
+  const practice = () => part(at.drawn[1], "practice");
+  assert.deepEqual([practice().question.prompt, practice().grade, practice().skipped],
+    ["2 + 2?", null, false]);
+  at.ask("4");
+  at.get(graded("p"));
+  assert.equal(practice().grade?.isCorrect, true);
+  const before = at.drawn[1];
+  at.get(said("Right."));
+  assert.equal(at.drawn[1], before);
+});
+
+test("reopens a practice question whose answer was refused", () => {
+  const at = page(
+    saved(1, "user", "Ask me", null), saved(2, "assistant", "Here.", 1, { events: [posed("p")] }),
+  );
+  at.ask("4");
+  const refused = () => event("tool_result", {
+    tool_metadata: { mastery_answer_rejected: { question_id: "p" } },
+  });
+  at.get(refused());
+  const first = part(at.drawn[1], "practice").refusal;
+  assert.ok(first);
+  at.get(refused());
+  assert.notEqual(part(at.drawn[1], "practice").refusal, first);
+});
+
+test("says why an answer ended", () => {
+  for (const [status, state, problem] of [
+    ["cancelled", "stopped", undefined], ["failed", "failed", "No model."],
+  ] as const) {
+    const at = page(...whyAndSo());
+    at.ask("And then?");
+    at.get(said("Then "), event("error", {}, "No model."));
+    at.end(status);
+    assert.deepEqual([at.drawn[3].state, at.drawn[3].problem], [state, problem]);
+  }
+  const at = page(...whyAndSo());
+  at.ask("And then?");
+  at.end();
+  assert.deepEqual([at.drawn[3].state, at.drawn[3].problem], ["failed", undefined]);
+});
+
+test("says what became of a question without an answer", () => {
+  const orphaned = { orphaned_failed_turn: {
+    turn_id: "t0", error: "No model.", failure_code: "", retryable: true, finished_at: 1,
+  } };
+  const at = page(...whyAndSo(), saved(3, "user", "How?", 2, { metadata: orphaned }));
+  assert.deepEqual([at.drawn[2].state, at.drawn[2].problem], ["failed", "No model."]);
+  at.read(...whyAndSo(), saved(3, "user", "How?", 2, { metadata: orphaned }),
+    saved(4, "assistant", "So.", 3));
+  assert.deepEqual([at.drawn[2].state, at.drawn[2].problem], ["sent", undefined]);
+
+  at.ask("And then?", "sub");
+  const { key } = at.drawn[4];
+  at.do({ type: "STREAM_END", key: "s1", status: "failed", submissionFailed: true });
+  assert.deepEqual([at.drawn[4].state, at.drawn[4].caution, at.drawn[4].key],
+    ["unsent", undefined, key]);
+  at.do({ type: "SET_SUBMISSION_PERSISTENCE", key: "s1", submissionId: "sub", saved: false });
+  assert.equal(at.drawn[4].caution, "notSaved");
+});
+
+test("places pages and what was said in between, and leaves out what nobody wrote", () => {
+  const source = { title: "Page 3", presentation: "teaching",
+    preview_url: "/api/knowledge-bases/kb/source-page?page=3" };
+  const other = { ...source, title: "Page 4", preview_url: `${source.preview_url}4` };
+  const at = page(
+    saved(1, "user", "[Quiz Performance] 3 of 4", null),
+    saved(2, "assistant", "See.", 1, { events: [
+      event("tool_call", { call_id: "c1" }, "rag"),
+      event("tool_result", { call_id: "c1", tool_metadata: { presented_sources: [source] } }),
+      event("progress", { trace_kind: "user_input", user_inputs: [{ content: "Shorter" }] }),
+      event("sources", { sources: [source, other] }),
+    ] }),
+    saved(3, "system", "Two sections moved", 2, {
+      metadata: { notice: "draft_edit_summary", version: 2 },
+    }),
+  );
+  assert.deepEqual(at.drawn.map(({ from }) => from), ["tutor", "notice"]);
+  const [answer, notice] = at.drawn;
+  assert.deepEqual(answer.parts.flatMap((item) => item.kind === "pages"
+    ? [item.pages.map(({ title }) => title)] : item.kind === "added" ? [item.texts] : []),
+  [["Page 3"], ["Shorter"], ["Page 4"]]);
+  assert.deepEqual([notice.text, notice.notice?.version], ["Two sections moved", 2]);
+});
+
+test("says when an answer is written in the format of teaching", () => {
+  const at = page(saved(1, "user", "Why?", null),
+    saved(2, "assistant", "So.", 1, { capability: "tm_mastery" }));
+  assert.equal(part(at.drawn[1], "text").format, "tm.presentation.v2");
+  assert.equal(part(page(...whyAndSo()).drawn[1], "text").format, undefined);
+});
+
+test("gives two answers below one question a key each", () => {
+  const { drawn } = page(...whyAndSo(), saved(3, "assistant", "And so.", 2));
+  assert.equal(new Set(drawn.map(({ key }) => key)).size, 3);
+});
+
+test("keeps the key of a card when the text before it is saved as one", () => {
+  const at = page(...whyAndSo());
+  at.ask("And then?", "sub");
+  at.get(said("One. "), event("progress", { trace_kind: "call_status", call_id: "r2" }),
+    said("Two."), card("k"));
+  assert.deepEqual(kinds(at.drawn[3]), ["text", "text", "question"]);
+  const { key } = part(at.drawn[3], "question");
+  at.read(...whyAndSo(),
+    saved(3, "user", "And then?", 2, { metadata: { client_submission_id: "sub" } }),
+    saved(4, "assistant", "One. Two.", 3, { events: [card("k", 9)] }));
+  assert.deepEqual(kinds(at.drawn[3]), ["text", "question"]);
+  assert.equal(part(at.drawn[3], "question").key, key);
+});
+
+test("notices that an answer is over when nothing in it has changed", () => {
+  const list = createMessageList();
+  const session = {
+    messages: hydrateMessages(whyAndSo()), selectedBranches: {}, activeTurnId: null,
+  };
+  assert.deepEqual([true, false].map((isStreaming) => list({ ...session, isStreaming })[1].state),
+    ["writing", "done"]);
+});

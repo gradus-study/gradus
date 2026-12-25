@@ -1,10 +1,8 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  extractAskUserPayload,
-  extractMessageSegments,
-  leadingTraceEvents,
-} from "../components/chat/home/AskUserOptions";
+import { extractAskUserPayload } from "../core/turn/ask-user-card";
+import { extractMessageSegments, leadingTraceEvents } from "../core/turn/message-segments";
 import type { StreamEvent } from "../features/chat/model/protocol";
 import { decodeEscapedUnicodeForDisplay } from "../lib/markdown-display";
 

@@ -13,32 +13,13 @@
  * a stable ``data-turn-key`` per row.
  */
 
+import { isSyntheticUserMessage } from "@/core/turn/message-content";
 import type { MessageItem } from "@/features/chat/ChatStateAdapter";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { buildVisiblePath } from "@/lib/message-branches";
 import { toolResultPayload } from "@/lib/tool-event";
 
-/**
- * Backend grounding the user never typed (quiz scoring hand-off). It is
- * filtered from the bubble list in ``UserMessage``, so it must not earn
- * a tick either.
- */
-const SYNTHETIC_USER_PREFIX = "[Quiz Performance]";
-
-/**
- * A backend-synthesised quiz hand-off. ``UserMessage`` renders nothing for
- * it, so it has no ``data-turn-key`` row anchor and must stay out of both the
- * outline and search — otherwise a match points at a row that cannot be
- * scrolled to.
- */
-export function isSyntheticUserMessage(
-  message: Pick<MessageItem, "role" | "content">,
-): boolean {
-  return (
-    message.role === "user" &&
-    message.content.startsWith(SYNTHETIC_USER_PREFIX)
-  );
-}
+export { isSyntheticUserMessage };
 
 export interface ChatOutlineEntry {
   /**

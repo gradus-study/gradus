@@ -2,36 +2,23 @@
 import { isAcademicEvent } from "@/features/chat/model/answered-by";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { formatProgressLabel, type ToolProvider } from "@/lib/trace-tools";
-import type {
-  StreamingMode,
-  TraceDisplayItem,
-  TraceItem,
-  TraceMetadata,
-} from "./model";
+import { getTraceMeta } from "@/core/turn/trace-steps";
+import type { StreamingMode } from "./model";
 
-export function getTraceMeta(event: StreamEvent): TraceMetadata {
-  return (event.metadata ?? {}) as TraceMetadata;
-}
-
-export function getTraceCallKind(events: StreamEvent[]): string {
-  for (const event of events) {
-    const value = getTraceMeta(event).call_kind;
-    if (value) return String(value);
-  }
-  return "";
-}
+export {
+  getTraceCallKind,
+  getTraceGroup,
+  getTraceMeta,
+  groupHasTraceSubstance,
+  groupTraceEvents,
+  hasRenderableCallTrace,
+  isChatLoopAnswerContent,
+  selectTraceDisplayItems,
+} from "@/core/turn/trace-steps";
 
 export function getTraceRole(events: StreamEvent[]): string {
   for (const event of events) {
     const value = getTraceMeta(event).trace_role;
-    if (value) return String(value);
-  }
-  return "";
-}
-
-export function getTraceGroup(events: StreamEvent[]): string {
-  for (const event of events) {
-    const value = getTraceMeta(event).trace_group;
     if (value) return String(value);
   }
   return "";
@@ -98,58 +85,6 @@ export function isTracePending(events: StreamEvent[]): boolean {
   return running && !terminal;
 }
 
-export function groupTraceEvents(events: StreamEvent[]): TraceItem[] {
-  const groups = new Map<string, StreamEvent[]>();
-  for (const event of events) {
-    // Older turns stored server log lines in this layer; never show them.
-    if (getTraceMeta(event).trace_layer === "raw") continue;
-    const callId = String(getTraceMeta(event).call_id || "");
-    if (!callId) continue;
-    const group = groups.get(callId);
-    if (group) group.push(event);
-    else groups.set(callId, [event]);
-  }
-  return [...groups].map(([callId, groupedEvents]) => ({
-    callId,
-    events: groupedEvents,
-  }));
-}
-
-export function isChatLoopAnswerContent(event: StreamEvent): boolean {
-  return (
-    event.type === "content" &&
-    getTraceMeta(event).call_kind === "agent_loop_round"
-  );
-}
-
-export function groupHasTraceSubstance(events: StreamEvent[]): boolean {
-  return events.some((event) => {
-    if (
-      event.type === "tool_call" ||
-      event.type === "tool_result" ||
-      event.type === "error"
-    ) {
-      return true;
-    }
-    if (event.type === "thinking" || event.type === "observation") {
-      return Boolean(event.content.trim());
-    }
-    if (event.type === "progress") {
-      return (
-        getTraceMeta(event).trace_kind !== "call_status" &&
-        Boolean(event.content.trim())
-      );
-    }
-    if (event.type === "content") {
-      return (
-        !isChatLoopAnswerContent(event) &&
-        Boolean(event.content.trim())
-      );
-    }
-    return false;
-  });
-}
-
 /**
  * Has a round completed as the turn's terminal one?
  *
@@ -172,56 +107,6 @@ export function hasSettledFinalRound(events: StreamEvent[]): boolean {
     }
   }
   return false;
-}
-
-export function selectTraceDisplayItems(
-  traceGroups: TraceItem[],
-): TraceDisplayItem[] {
-  const items: TraceDisplayItem[] = [];
-  let currentStep: string | null = null;
-  let stepTraces: TraceItem[] = [];
-  const flush = () => {
-    if (currentStep !== null && stepTraces.length) {
-      items.push({ kind: "step", stepId: currentStep, traces: stepTraces });
-    }
-    currentStep = null;
-    stepTraces = [];
-  };
-
-  for (const group of traceGroups) {
-    const meta = getTraceMeta(group.events[0]);
-    const groupType = getTraceGroup(group.events);
-    const stepId = meta.step_id ? String(meta.step_id) : "";
-    const kind = getTraceCallKind(group.events);
-    if (kind === "llm_final_response") continue;
-    if (
-      group.events.some(
-        (event) => getTraceMeta(event).absorbed_into_final === true,
-      )
-    )
-      continue;
-    if (!groupHasTraceSubstance(group.events)) continue;
-
-    if (groupType === "react_round" && stepId) {
-      if (currentStep === stepId) stepTraces.push(group);
-      else {
-        flush();
-        currentStep = stepId;
-        stepTraces = [group];
-      }
-    } else if (currentStep !== null && kind !== "llm_generation") {
-      stepTraces.push(group);
-    } else {
-      flush();
-      items.push({ kind: "trace", trace: group });
-    }
-  }
-  flush();
-  return items;
-}
-
-export function hasRenderableCallTrace(events: StreamEvent[]): boolean {
-  return selectTraceDisplayItems(groupTraceEvents(events)).length > 0;
 }
 
 export function detectStreamingMode(

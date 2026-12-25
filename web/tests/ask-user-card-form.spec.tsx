@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -6,7 +7,7 @@ import { AskUserOptions } from "@/components/chat/home/AskUserOptions";
 import type {
   AskUserCardData,
   AskUserQuestion,
-} from "@/components/chat/home/AskUserOptions";
+} from "@/core/turn/ask-user-card";
 import { initI18n } from "@/i18n/init";
 
 initI18n("en");

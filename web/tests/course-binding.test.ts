@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { extractMessageSegments } from "../components/chat/home/AskUserOptions";
+import { extractMessageSegments } from "../core/turn/message-segments";
 import type { StreamEvent } from "../features/chat/model/protocol";
 import type { Proposal } from "../lib/course-api";
 import {

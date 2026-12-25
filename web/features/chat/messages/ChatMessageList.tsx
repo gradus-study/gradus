@@ -100,13 +100,13 @@ import { useReaderTabOpener } from "@/context/ReaderTabContext";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { useImeComposing } from "@/lib/use-ime-composing";
 
+import { AskUserOptions } from "@/components/chat/home/AskUserOptions";
+import { extractAskUserPayload } from "@/core/turn/ask-user-card";
 import {
-  AskUserOptions,
-  extractAskUserPayload,
   extractMessageSegments,
   leadingTraceEvents,
   type MessageSegment,
-} from "@/components/chat/home/AskUserOptions";
+} from "@/core/turn/message-segments";
 import {
   collectMasteryAnswerRejections,
   collectMasteryGrades,

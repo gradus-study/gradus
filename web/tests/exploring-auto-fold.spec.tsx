@@ -1,8 +1,9 @@
+// Modified by the Gradus project, 2026.
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
 
-import { extractMessageSegments } from "@/components/chat/home/AskUserOptions";
+import { extractMessageSegments } from "@/core/turn/message-segments";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { TraceFlow } from "@/features/chat/trace/TracePresentation";
 import { initI18n } from "@/i18n/init";

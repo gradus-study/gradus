@@ -10,26 +10,9 @@ import {
 } from "@/components/chat/ChatImageGallery";
 import ImagePreview from "@/components/chat/preview/previewers/ImagePreview";
 import { useBinarySource } from "@/components/chat/preview/previewers/useBinarySource";
-import { isMasteryCapability } from "@/lib/mastery-capability";
-import { presentedPagesFromSources, type PresentedPage } from "@/lib/mastery-source-pages";
+import { presentedPagesLeft, type PresentedPage } from "@/lib/mastery-source-pages";
 
 type Page = PresentedPage;
-
-function presentedPages(events: StreamEvent[], placed: ReadonlySet<string>): Page[] {
-  const pages = new Map<string, Page>();
-  for (const event of events) {
-    if (
-      event.type !== "sources" ||
-      (event.source !== "chat" && !isMasteryCapability(event.source))
-    )
-      continue;
-    for (const page of presentedPagesFromSources(event.metadata.sources)) {
-      // A page already shown at its tool call is not stacked again below.
-      if (!placed.has(page.preview_url)) pages.set(page.preview_url, page);
-    }
-  }
-  return [...pages.values()].slice(0, 12);
-}
 
 function SourcePage({ page }: { page: Page }) {
   const { t } = useTranslation();
@@ -64,7 +47,7 @@ export function MasterySourcePresentation({ events, placed }: {
   placed?: ReadonlySet<string>;
 }) {
   return <ChatImageGalleryProvider>
-    {presentedPages(events, placed ?? NONE).map(page => <SourcePage key={page.preview_url} page={page} />)}
+    {presentedPagesLeft(events, placed ?? NONE).map(page => <SourcePage key={page.preview_url} page={page} />)}
   </ChatImageGalleryProvider>;
 }
 
