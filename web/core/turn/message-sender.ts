@@ -248,8 +248,12 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     }
     // Only once the server has answered is it certain that no earlier wording will run.
     const forgetReplaced = () => {
-      clearFailedSubmission(storageKey, replaces);
-      if (rootId !== replaces) clearFailedSubmission(storageKey, rootId);
+      const wordings = readFailedSubmissions(storageKey, true).filter(rewords(rootId))
+        .flatMap((record) => record.submissionId || []);
+      for (const id of new Set([rootId, replaces, ...wordings])) {
+        // The copy of this one stays until the server is seen to have it.
+        if (id !== submissionId) clearFailedSubmission(storageKey, id);
+      }
     };
     try {
       const receipt = await server.replaceSubmission(replaces, { ...command });

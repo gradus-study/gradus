@@ -641,16 +641,25 @@ for (const taken of [true, false]) {
 }
 
 for (const outcome of ["is taken", "is held back", "needs another file"]) {
-  test(`forgets the first wording once a later one ${outcome}`, async () => {
+  test(`forgets the earlier wordings once a later one ${outcome}`, async () => {
+    let isDown = true;
+    let isLast = false;
+    const requests: unknown[] = [];
     const at = await page([], {
       server: {
         supportsSubmissionReplacement: async () => true,
-        // The first try is lost, and is asked for again before the second.
+        // The first answer to each wording is lost, except for the last one. The one before is
+        // asked for again before the next.
         replaceSubmission: async (_, request) => {
-          tries += 1;
-          if (tries === 1) throw new Error("offline");
-          if (tries === 3 && outcome === "is held back") throw new ConversationChangedError();
-          if (tries === 3 && outcome !== "is taken") throw new AttachmentsRefusedError([]);
+          const isRepeated = requests.includes(request.client_submission_id);
+          requests.push(request.client_submission_id);
+          if (!isRepeated && isDown) throw new Error("offline");
+          if (isLast && !isRepeated && outcome === "is held back") {
+            throw new ConversationChangedError();
+          }
+          if (isLast && !isRepeated && outcome === "needs another file") {
+            throw new AttachmentsRefusedError([]);
+          }
           return {
             status: "started", session_id: "s1",
             submission_id: String(request.client_submission_id),
@@ -659,16 +668,26 @@ for (const outcome of ["is taken", "is held back", "needs another file"]) {
         },
       },
     });
-    let tries = 0;
-    await at.ask("Old words");
+    await at.ask("Wording 1");
     await at.flow.stop();
     const { id } = at.open.messages[0];
-    assert.equal(await at.flow.edit(id!, "New words"), false);
-    assert.equal(await at.flow.edit(id!, "Newer words"), true);
-    assert.equal(tries, 3);
+    for (const text of ["Wording 2", "Wording 3"]) {
+      assert.equal(await at.flow.edit(id!, text), false);
+      await pass(100);
+    }
+    isDown = false;
+    isLast = true;
+    assert.equal(await at.flow.edit(id!, "Wording 4"), true);
+    assert.equal(requests.length, 5);
+    const returned = at.flow.state.get().returned?.content;
     await at.flow.reader.read("s1");
 
-    assert.equal(at.open.messages.some(({ content }) => content === "Old words"), false);
+    // The browser's copy of the last one stays until the server is seen to have it.
+    assert.deepEqual(
+      at.open.messages.filter(({ role }) => role === "user").map(({ content }) => content),
+      outcome === "needs another file" ? [] : ["Wording 4"],
+    );
+    assert.equal(returned, outcome === "needs another file" ? "Wording 4" : undefined);
     at.stop();
   });
 }

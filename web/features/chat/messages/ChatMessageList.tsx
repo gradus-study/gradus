@@ -17,6 +17,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
   type Ref,
 } from "react";
@@ -136,6 +137,7 @@ import { supportsSubmissionReplacement, type OrphanedFailedTurn } from "@/lib/se
 import { agentGlyph } from "@/components/agents/agent-icons";
 import { useConnectedAgentKinds } from "@/hooks/useConnectedAgentKinds";
 import { randomUuid } from "@/core/random-uuid";
+import { createStore, type Store } from "@/core/store";
 import { AnswererMark } from "@/features/chat/trace/AnswererMark";
 import { answererOf, parseAnswerBy } from "@/features/chat/trace/answerer";
 import {
@@ -1719,10 +1721,27 @@ function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
   );
 }
 
+const subscribeToNothing = () => () => {};
+
+/** A question that is being reworded. */
+interface QuestionEdit {
+  id: string;
+  /** Another version of the question can take its place, and is not what is reworded. */
+  original: string;
+  draft: string;
+  isSubmitting?: boolean;
+  hasFailed?: boolean;
+}
+
+/** By row. Kept outside the rows, so that the words are still there when the student comes back to
+ *  the conversation, and typing draws only the row it is in. */
+type QuestionEdits = Store<Record<string, QuestionEdit>>;
+
 export const UserMessage = memo(function UserMessage({
   msg,
   index,
-  conversationKey,
+  row = "",
+  edits,
   onPreviewAttachment,
   onCopy,
   onEdit,
@@ -1738,7 +1757,10 @@ export const UserMessage = memo(function UserMessage({
 }: {
   msg: ChatMessageItem;
   index: number;
-  conversationKey?: string;
+  /** Names the row in `edits`. */
+  row?: string;
+  /** Needed with `onEdit`. */
+  edits?: QuestionEdits;
   onPreviewAttachment?: (attachment: MessageAttachment) => void;
   onCopy?: CopyHandler;
   onEdit?: (messageId: number, newContent: string) => void | boolean | Promise<void | boolean>;
@@ -1758,19 +1780,14 @@ export const UserMessage = memo(function UserMessage({
   onOpenConsultation?: () => void;
 }) {
   const { t } = useTranslation();
-  // The row is known by its place, and another conversation has a message in the same place. So an
-  // edit knows what it belongs to, and waits unseen while something else is shown here. An id
-  // would not do: a message just sent gets another one once it is saved.
-  const [edit, setEdit] = useState<{
-    id: string;
-    conversationKey?: string;
-    original: string;
-    draft: string;
-    isSubmitting?: boolean;
-    hasFailed?: boolean;
-  } | null>(null);
-  const editing = edit !== null && edit.conversationKey === conversationKey &&
-    edit.original.trim() === msg.content.trim();
+  const readEdit = () => edits?.get()[row] ?? null;
+  const edit = useSyncExternalStore(edits?.subscribe ?? subscribeToNothing, readEdit, readEdit);
+  const setEdit = (next: QuestionEdit | null) => {
+    if (!edits) return;
+    const { [row]: _, ...others } = edits.get();
+    edits.set(next ? { ...others, [row]: next } : others);
+  };
+  const editing = edit !== null && edit.original.trim() === msg.content.trim();
   const draft = editing ? edit.draft : msg.content;
   const submittingEdit = editing && Boolean(edit.isSubmitting);
   const editFailed = editing && Boolean(edit.hasFailed);
@@ -1817,7 +1834,7 @@ export const UserMessage = memo(function UserMessage({
   };
   const startEdit = () => {
     if (!canEdit) return;
-    setEdit({ id: randomUuid(), conversationKey, original: msg.content, draft: msg.content });
+    setEdit({ id: randomUuid(), original: msg.content, draft: msg.content });
   };
   const cancelEdit = () => setEdit(null);
   const submitEdit = async () => {
@@ -1835,9 +1852,10 @@ export const UserMessage = memo(function UserMessage({
     } catch {
       // The editor says so.
     }
-    // Another conversation can have its own editor here by now.
-    setEdit((current) => current?.id !== edit.id ? current
-      : sent ? null : { ...current, isSubmitting: false, hasFailed: true });
+    // Another version can have its own editor here by now.
+    const current = readEdit();
+    if (current?.id !== edit.id) return;
+    setEdit(sent ? null : { ...current, isSubmitting: false, hasFailed: true });
   };
 
   // Everything this turn carried — file attachments plus the request
@@ -2532,6 +2550,12 @@ export const ChatMessageList = memo(function ChatMessageList({
   const visibleMessageRows =
     startRowIndex === 0 ? messageRows : messageRows.slice(startRowIndex);
 
+  // What is open, picked or typed in a row must not end up under a message of another
+  // conversation, so the rows of each have their own keys. Within one the place counts, because a
+  // message just sent gets another id once it is saved.
+  const rowKey = (role: string, index: number) => `${conversationKey ?? ""}:${role}-${index}`;
+  const [edits] = useState<QuestionEdits>(() => createStore({}));
+
   const listAnchorRef = useRef<HTMLSpanElement>(null);
   const prevTailStateRef = useRef<{
     sessionId: string | null | undefined;
@@ -2653,7 +2677,7 @@ export const ChatMessageList = memo(function ChatMessageList({
                 : msg.content;
           return (
             <p
-              key={`draft-notice-${i}`}
+              key={rowKey("draft-notice", i)}
               data-draft-notice={msg.draftNotice.kind}
               className="my-3 text-center text-[12.5px] leading-relaxed text-[var(--muted-foreground)]"
             >
@@ -2672,9 +2696,10 @@ export const ChatMessageList = memo(function ChatMessageList({
           const consultationEvents = reply?.role === "assistant"
             ? (reply.events ?? []).filter(event => event.metadata?.trace_kind === "subagent_event")
             : [];
+          const row = rowKey(msg.role, i);
           return (
             <div
-              key={`${msg.role}-${i}`}
+              key={row}
               className={`w-full${isLiveRow ? "" : " dt-chat-row"}`}
               data-chat-row={isLiveRow ? "live" : "virtual"}
               data-turn-key={
@@ -2688,7 +2713,8 @@ export const ChatMessageList = memo(function ChatMessageList({
               <UserMessage
                 msg={msg}
                 index={i}
-                conversationKey={conversationKey}
+                row={row}
+                edits={edits}
                 onPreviewAttachment={onPreviewAttachment}
                 onCopy={onCopyAssistantMessage}
                 onEdit={onEditMessage}
@@ -2800,12 +2826,16 @@ export const ChatMessageList = memo(function ChatMessageList({
           />
         ) : null;
         const deleteButton = showDelete && !compactActions ? (
-          <DeleteTurnButton onDelete={() => onDeleteTurn?.(deletableTurnUserId)} />
+          <DeleteTurnButton
+            // Another version of the turn can take its place while it asks.
+            key={deletableTurnUserId}
+            onDelete={() => onDeleteTurn?.(deletableTurnUserId)}
+          />
         ) : null;
 
         return (
           <div
-            key={`${msg.role}-${i}`}
+            key={rowKey(msg.role, i)}
             className={`w-full${isLiveRow ? "" : " dt-chat-row"}`}
             data-chat-row={isLiveRow ? "live" : "virtual"}
             data-turn-key={turnAnchorKey(msg, i)}
