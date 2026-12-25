@@ -19,8 +19,11 @@ function describeQueue(session: SessionEntry): QueuedMessage[] {
   const { queuedMessages = [] } = session;
   if (!queuedMessages.length) return queuedMessages;
   const inView = messagesInView(session);
-  return queuedMessages.map((queued) => belongsTo(queued, inView)
-    ? queued : { ...queued, isForOtherVersion: true });
+  return queuedMessages.map((queued) => {
+    if (belongsTo(queued, inView)) return queued;
+    return belongsTo(queued, session.messages)
+      ? { ...queued, isForOtherVersion: true } : { ...queued, isQuestionGone: true };
+  });
 }
 
 function describeUnsentEdit({ unsentEdit, messages }: SessionEntry): UnsentEdit | null {

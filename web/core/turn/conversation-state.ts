@@ -101,6 +101,8 @@ export interface QueuedMessage {
   question?: { id: number; submissionId?: string };
   /** It is for a version that is not on screen, and waits until that is. */
   isForOtherVersion?: boolean;
+  /** Its question is no longer in the conversation, so it cannot be sent, only removed. */
+  isQuestionGone?: boolean;
 }
 
 /** Another wording of a question that was not sent, because the student went to another
