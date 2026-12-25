@@ -9,7 +9,8 @@
 | `presentation/registry.ts` | 认得哪些指令，各要什么属性 |
 | `markdown-display.ts`、`latex.ts`、`latex-normalize.ts` | 普通 Markdown 和公式怎么修补 |
 | `display-text.ts` | 回答边生成边修补，学习模式的回答不修补 |
-| `citation-targets.ts` | 正文里的出处（`[1]`）各通向哪一页或哪个网址 |
+| `sources.ts` | 正文里的出处（`[1]`）各指哪本书的哪一页、哪个附件或哪个网址 |
+| `citation-targets.ts` | 这些出处在阅读器或浏览器里的地址 |
 | `formula-text.ts` | 复制公式时得到的 LaTeX |
 | `web/components/common/presentation/` | 渲染组件，以及整轮共用的公式编号范围 |
 

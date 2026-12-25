@@ -117,8 +117,7 @@ it("keeps the page, and the library chosen for a message that could not be sent"
   await pass(0);
   fireEvent.click(screen.getByText("Send"));
   await pass(20_000);
-  // The connection gives up before the send does, which alone marks it unsent.
-  expect(vi.mocked(notify).mock.calls[0]?.[0]).toMatch(/^Connection lost/);
+  expect(vi.mocked(notify).mock.calls[0]?.[0]).toMatch(/^Couldn't reach the server/);
   expect(screen.getByText("calculus", { selector: "output" })).toBeVisible();
   await leave();
   expect(reload).not.toHaveBeenCalled();

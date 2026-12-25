@@ -75,12 +75,8 @@ import {
   SPEECH_PLAYBACK_FAILURE_MESSAGE,
   SPEECH_TIMEOUT_MESSAGE,
 } from "@/lib/voice-settings";
-import {
-  extractQuizQuestions,
-  extractQuizTurnId,
-  extractStreamingQuizQuestions,
-} from "@/lib/quiz-types";
-import { extractVisualizeResult } from "@/lib/visualize-types";
+import { quizOf } from "@/core/turn/quiz-questions";
+import { visualOf } from "@/core/turn/saved-visual";
 import type { AnsweredBy } from "@/features/chat/model/answered-by";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 import { hasVisibleMarkdownContent } from "@/lib/markdown-display";
@@ -125,8 +121,7 @@ import { extractCreationDraft } from "@/lib/creation-draft";
 import { extractMasteryHandoffs } from "@/lib/mastery-handoff";
 import type { Proposal } from "@/lib/course-api";
 import {
-  currentProposal,
-  proposalsWithOwner,
+  openProposals,
   type CourseProposalUpdate,
 } from "@/lib/course-binding";
 import ContextReferenceTree, {
@@ -144,9 +139,10 @@ import { AnswererMark } from "@/features/chat/trace/AnswererMark";
 import { answererOf, parseAnswerBy } from "@/features/chat/trace/answerer";
 import {
   buildDeepResearchMerge,
-  isConfirmedResearchFollowup,
   researchFollowupStatus,
-} from "@/lib/deep-research-report";
+  researchOutlineOf,
+  researchReports,
+} from "@/core/turn/research";
 
 function prepareUserMarkdown(content: string): string {
   // Raw HTML is not part of a student's Markdown input contract. Escape tags
@@ -758,47 +754,15 @@ export const AssistantMessage = memo(function AssistantMessage({
 }) {
   const { t } = useTranslation();
   const events = useMemo(() => msg.events ?? [], [msg.events]);
-  const resultEvent = useMemo(
-    () => msg.events?.find((event) => event.type === "result") ?? null,
-    [msg.events],
-  );
-
-  const outlinePreview = useMemo(() => {
-    if (msg.capability !== "deep_research" || !resultEvent) return null;
-    const meta = resultEvent.metadata as Record<string, unknown> | undefined;
-    if (!meta?.outline_preview) return null;
-    return {
-      sub_topics: (meta.sub_topics ?? []) as Array<{
-        title: string;
-        overview: string;
-      }>,
-      topic: String(meta.topic ?? ""),
-      research_config: (meta.research_config ?? null) as Record<
-        string,
-        unknown
-      > | null,
-    };
-  }, [msg.capability, resultEvent]);
-
-  const quizQuestions = useMemo(() => {
-    if (msg.capability !== "deep_question") return null;
-    // Historical quizzes may contain a final summary or only persisted streaming events.
-    // Keep both formats readable; the retired capability cannot generate new questions.
-    if (resultEvent) return extractQuizQuestions(resultEvent.metadata);
-    return extractStreamingQuizQuestions(msg.events ?? []);
-  }, [msg.capability, msg.events, resultEvent]);
-
-  // Historical turns without a final result still need their own identity so QuizViewer
-  // does not fall back to session-wide notebook state from another quiz (issue #677).
-  const quizTurnId = useMemo(() => {
-    if (msg.capability !== "deep_question") return null;
-    return extractQuizTurnId(msg.events);
-  }, [msg.capability, msg.events]);
-
-  const visualizeResult = useMemo(() => {
-    if (msg.capability !== "visualize" || !resultEvent) return null;
-    return extractVisualizeResult(resultEvent.metadata);
-  }, [msg.capability, resultEvent]);
+  const outlinePreview = useMemo(() => researchOutlineOf(
+    { capability: msg.capability, events: msg.events },
+  ), [msg.capability, msg.events]);
+  const quiz = useMemo(() => quizOf(
+    { capability: msg.capability, events: msg.events },
+  ), [msg.capability, msg.events]);
+  const visualizeResult = useMemo(() => visualOf(
+    { capability: msg.capability, events: msg.events },
+  ), [msg.capability, msg.events]);
 
 
   // Detect the ``ask_user`` terminator payload: when the assistant turn
@@ -905,7 +869,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const useInlineSegments =
     !outlinePreview &&
     !visualizeResult &&
-    !(quizQuestions && quizQuestions.length > 0);
+    !quiz;
   const messageSegments = useMemo(
     () =>
       useInlineSegments
@@ -1123,7 +1087,7 @@ export const AssistantMessage = memo(function AssistantMessage({
         </>
       ) : visualizeResult ? (
         <VisualizationViewer result={visualizeResult} />
-      ) : quizQuestions && quizQuestions.length > 0 ? (
+      ) : quiz ? (
         <>
           {/* The quiz preface (the "I researched X, now let me quiz you on Y"
               sentence the user watched stream in) rides along ABOVE the quiz
@@ -1143,9 +1107,9 @@ export const AssistantMessage = memo(function AssistantMessage({
             />
           ) : null}
           <QuizViewer
-            questions={quizQuestions}
+            questions={quiz.questions}
             sessionId={sessionId}
-            turnId={quizTurnId}
+            turnId={quiz.turnId}
             language={language}
           />
         </>
@@ -2310,29 +2274,18 @@ export const ChatMessageList = memo(function ChatMessageList({
       number,
       "editing" | "researching" | "done" | "failed"
     >();
-    for (let i = 0; i < visibleMessages.length; i++) {
-      const msg = visibleMessages[i];
-      if (msg.role !== "assistant" || msg.capability !== "deep_research")
-        continue;
-      const resultEv = msg.events?.find((e) => e.type === "result");
-      const meta = resultEv?.metadata as Record<string, unknown> | undefined;
-      if (!meta?.outline_preview) continue;
-      const followup = visibleMessages
-        .slice(i + 1)
-        .find(
-          (m) => m.role === "assistant" && m.capability === "deep_research",
-        );
-      if (followup && isConfirmedResearchFollowup(followup.events)) {
-        map.set(i, researchFollowupStatus(followup.events));
-      } else {
-        // The first deep_research turn only plans/rephrases/decomposes and
-        // returns an outline preview. While that turn is still flushing
-        // post-result events, the outline must already be editable; only the
-        // hidden follow-up turn created by "Start Research" means research is
-        // actually underway.
-        map.set(i, "editing");
-      }
-    }
+    const reports = researchReports(visibleMessages);
+    visibleMessages.forEach((msg, i) => {
+      if (msg.role !== "assistant" || !researchOutlineOf(msg)) return;
+      const report = reports.get(i)?.at(-1);
+      // The first deep_research turn only plans/rephrases/decomposes and
+      // returns an outline preview. While that turn is still flushing
+      // post-result events, the outline must already be editable; only the
+      // hidden follow-up turn created by "Start Research" means research is
+      // actually underway.
+      map.set(i, report === undefined ? "editing"
+        : researchFollowupStatus(visibleMessages[report].events));
+    });
     return map;
   }, [visibleMessages]);
 
@@ -2380,15 +2333,9 @@ export const ChatMessageList = memo(function ChatMessageList({
   // holding its latest copy, in the state the server now records.
   const courseProposalsByRow = useMemo(() => {
     const byRow = new Map<number, Proposal[]>();
-    if (!courseProposalLive) return byRow;
-    for (const { proposal, messageIndex } of proposalsWithOwner(visibleMessages)) {
-      const current = currentProposal(
-        proposal,
-        courseProposalLive[proposal.proposal_id],
-        courseProposalUpdates?.[proposal.proposal_id],
-      );
-      if (current.status !== "open") continue;
-      byRow.set(messageIndex, [...(byRow.get(messageIndex) ?? []), current]);
+    for (const { proposal, messageIndex } of
+      openProposals(visibleMessages, courseProposalLive, courseProposalUpdates)) {
+      byRow.set(messageIndex, [...(byRow.get(messageIndex) ?? []), proposal]);
     }
     return byRow;
   }, [courseProposalLive, courseProposalUpdates, visibleMessages]);

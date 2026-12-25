@@ -136,3 +136,17 @@ test('a deep research follow-up is searched through the bubble it merges into', 
   assert.equal(matches.length, 1)
   assert.equal(cues[matches[0]].key, 'm11')
 })
+
+test('a report that has not begun does not show the text of its outline', () => {
+  const outline: MessageItem = {
+    id: 11, role: 'assistant', capability: 'deep_research', content: 'Outline preview',
+    parentMessageId: null, events: [researchEvent('result', { metadata: { outline_preview: true } })],
+  }
+  const report: MessageItem = {
+    id: 12, role: 'assistant', capability: 'deep_research', content: '', parentMessageId: 11, events: [],
+  }
+  const texts = (...transcript: MessageItem[]) =>
+    buildChatSearchCues(transcript).map((cue) => cue.text)
+  assert.deepEqual(texts(outline), ['Outline preview'])
+  assert.deepEqual(texts(outline, report), [])
+})

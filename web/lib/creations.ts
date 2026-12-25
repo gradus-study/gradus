@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * The kinds of artifact create mode can author. A kind is an adapter: the
  * capability, tool, store and router never branch on it (see
@@ -6,8 +7,9 @@
  */
 
 import { UserRound, Wand2, type LucideIcon } from "lucide-react";
+import { isCreationKind, type CreationKind } from "@/core/turn/creation-draft";
 
-export type CreationKind = "skill" | "persona";
+export { isCreationKind, type CreationKind };
 
 export interface CreationKindDef {
   kind: CreationKind;
@@ -50,10 +52,6 @@ export const CREATE_KINDS: Record<CreationKind, CreationKindDef> = {
 };
 
 export const CREATION_KIND_ORDER: CreationKind[] = ["skill", "persona"];
-
-export function isCreationKind(value: unknown): value is CreationKind {
-  return value === "skill" || value === "persona";
-}
 
 export function creationKindDef(value: string | null | undefined): CreationKindDef | null {
   return isCreationKind(value) ? CREATE_KINDS[value] : null;

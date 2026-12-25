@@ -232,6 +232,11 @@ async def test_consult_streams_events_and_threads_session(monkeypatch) -> None:
     channels = {chan for _, _, chan in streamed}
     assert "tool" in channels and "result" in channels
 
+    # What a reader needs of the call is there without reading the text meant for the model.
+    assert res1.metadata["subagent_name"] == "myagent"
+    assert res1.metadata["success"] is True
+    assert "consult_remaining" in res1.metadata
+
     # Second consult resumes the same backend session.
     await tool.execute(question="Q2", _subagent=_spec(state), event_sink=sink)
     assert backend.calls[1] == ("Q2", "sess-1")
@@ -253,6 +258,7 @@ async def test_consult_budget_is_authoritative(monkeypatch) -> None:
     assert refused.success is False
     assert "budget" in refused.content.lower()
     assert len(backend.calls) == 1  # backend never invoked the second time
+    assert refused.metadata == {"subagent_name": "myagent", "success": False}
 
 
 @pytest.mark.asyncio
@@ -324,3 +330,22 @@ async def test_a_failed_run_tells_the_model_the_cause_and_the_learner_a_notice(m
     assert "/srv/agents/claude" in result.content
     assert shown == [result.public_result["content"]]
     assert "/srv" not in shown[0]
+    assert result.public_result["metadata"] == {
+        "subagent_name": "x",
+        "subagent_kind": "claude_code",
+        "consult_index": 1,
+        "success": False,
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_run_that_fails_after_some_text_says_so_beside_the_text(monkeypatch) -> None:
+    class _Cut(_FakeBackend):
+        async def consult(self, *_args, **_kwargs):
+            return ConsultResult(final_text="Half.", success=False)
+
+    monkeypatch.setattr("deeptutor.services.subagent.get_backend", lambda _kind: _Cut())
+    result = await ConsultSubagentTool().execute(question="q", _subagent=_spec({"count": 0}))
+    assert result.content.startswith("Half.")
+    assert result.success is False
+    assert result.metadata["success"] is False

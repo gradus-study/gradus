@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { StreamEvent } from "../features/chat/model/protocol";
@@ -92,4 +93,12 @@ test("a completed turn with a structurally truncated report is shown as failed",
 
   assert.equal(researchFollowupStatus(incomplete), "failed");
   assert.equal(researchFollowupStatus(complete), "done");
+});
+
+test("a report whose turn broke off without an end is shown as failed", () => {
+  const begun = event("stage_start", { stage: "researching" });
+  const broken = event("error", { metadata: { turn_terminal: true } });
+  assert.equal(researchFollowupStatus([begun]), "researching");
+  assert.equal(researchFollowupStatus([begun, event("error")]), "researching");
+  assert.equal(researchFollowupStatus([begun, broken]), "failed");
 });
