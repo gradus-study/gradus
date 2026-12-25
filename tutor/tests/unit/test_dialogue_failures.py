@@ -435,6 +435,19 @@ def test_a_reply_without_a_whole_call_is_asked_for_again():
         assert upstream.bodies[0] == upstream.bodies[1]
 
 
+@pytest.mark.parametrize("end", [
+    'event: response.completed\ndata: {"type":"response.completed","response":{"instr\n' + BROKEN,
+    'data: {"type":"response.completed","response":{"output":[{"arguments":"采'.encode()[:-1] + b"\n" + BROKEN.encode(),
+], ids=["completed cut", "cut inside a character"])
+def test_a_stream_that_ends_inside_an_event_is_asked_for_again_at_once(monkeypatch, end):
+    monkeypatch.setattr(dp, "TRANSIENT_RETRY_DELAY_SECONDS", 2.0)
+    broken = [cut(*thinking(), end=end) for _ in range(3)]
+    result, seconds = planner_seconds(Upstream(broken[0], planned(number=2)), budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(0, abs=0.01)
+    result, seconds = planner_seconds(Upstream(*broken[1:], planned(number=2)), budget_seconds=120)
+    assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(2)
+
+
 def test_what_is_sent_back_never_points_to_reasoning_that_did_not_arrive():
     call = finished_call(1, "open_page", {"id": "A1"})
     # Without its reasoning item the call goes back without its id, which would point to nothing.

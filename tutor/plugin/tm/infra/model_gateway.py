@@ -471,8 +471,8 @@ def _received_calls(items: Dict[int, Dict[str, Any]], finished: set,
         item = items.get(index) or {}
         if item.get("type") == "function_call":
             arguments = read_arguments(item.get("arguments") or "").value
-            if (index not in finished or item.get("status") == "incomplete" or not item.get("call_id") or item.get("name") not in required
-                    or arguments is None or not set(required[item["name"]]) <= set(arguments)):
+            if (index not in finished or item.get("status") == "incomplete" or not item.get("call_id")
+                    or item.get("name") not in required or arguments is None or not set(required[item["name"]]) <= set(arguments)):
                 break
             # The finished arguments can come without the finished item, which would say so itself.
             kept.append({**item, "status": "completed"} if "status" in item else item)
@@ -1032,8 +1032,11 @@ class ModelGateway:
             except Exception as exc:
                 if structured_result:
                     return structured("truncated", "stream_truncated")
-                if _broke_off(exc) and (reply := received()):
-                    return reply, None
+                if _broke_off(exc):
+                    if reply := received():
+                        return reply, None
+                    if isinstance(exc, ValueError):
+                        return {}, STREAM_INCOMPLETE
                 raise
             data = event.model_dump(exclude_none=True)
             kind = data.get("type")

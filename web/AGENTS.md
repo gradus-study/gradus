@@ -36,7 +36,7 @@
 - **从阅读器复制或保存图片，一律转成 PNG。**
 - **这里是旧界面，只修错误。** 新界面用 Vue 另写，只出静态页面，见 [ui.md](../docs/rules/ui.md#技术)。不加新功能，不新加 Next 的服务器端功能。除了下一条，不为整理而改。
 - **和后端通信、流式回答、公式处理抽成普通的 TypeScript，放进 `core/`，** 新界面还要用。里面不新写界面文字，只能引用自己、`contracts/` 和 `.dependency-cruiser.cjs` 里列出的包，`npm run architecture:check` 会检查。
-- **旧位置只剩转到 `core/` 的一行：** `shared/{api,storage,auth}`、`features/chat/transport`、`features/chat/model/{protocol,attachments,answered-by}.ts`、`features/chat/trace/memory.ts`，和 `lib/` 里的登录身份、公式、回答显示、书页编号、`random-uuid.ts`，以及和 `core/turn/` 同名的文件。只搬了一部分的，剩下的是页面或界面文字：`lib/` 里的 `workspace-scope.ts`、`learning-routes.ts`、`formula-copy.ts`、`reader/attachment-file.ts`、`ask-user-state.ts`、`mastery-question.ts`、`course-binding.ts`、`session-api.ts`。改内容去 `core/`；测试要模拟，也写 `core/` 的路径，写旧路径挡不住核心层内部的调用。
+- **旧位置只剩转到 `core/` 的一行：** `shared/{api,storage,auth}`、`features/chat/transport`、`features/chat/model/{protocol,attachments,answered-by}.ts`、`features/chat/trace/{memory,answerer}.ts`，和 `lib/` 里的登录身份、公式、回答显示、书页编号、`random-uuid.ts`、`chat-idle-recovery.ts`，以及和 `core/turn/` 同名的文件。只搬了一部分的，剩下的是页面或界面文字：`lib/` 里的 `workspace-scope.ts`、`learning-routes.ts`、`formula-copy.ts`、`reader/attachment-file.ts`、`ask-user-state.ts`、`mastery-question.ts`、`course-binding.ts`、`session-api.ts`。改内容去 `core/`；测试要模拟，也写 `core/` 的路径，写旧路径挡不住核心层内部的调用。
 
 交互上已经定下的几条：
 

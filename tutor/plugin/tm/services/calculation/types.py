@@ -12,6 +12,9 @@ class Evidence:
     verdict: Verdict
     detail: str
     method: str = "symbolic"
+    #: Every integral and series of the claim was shown to converge and to keep one formula over the range,
+    #: and enough points were compared to notice an exception to that formula.
+    defined: bool = False
 
 
 @dataclass(frozen=True)

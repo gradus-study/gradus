@@ -30,6 +30,8 @@ _ENGINE_SECONDS = 5.0
 #: What a claim leaves of the time for starting and stopping its processes.
 _MARGIN_SECONDS = 0.3
 _MAX_DETAIL_CHARS = 200
+#: Operations that can use up an engine's whole time.
+_SLOW = ("integrate(", "summ(", "limit(")
 
 # A thread cannot be interrupted, so a slot is held until its engines stop, also when the turn is
 # cancelled. Each is started with no more time than its draft has left, which bounds that.
@@ -114,7 +116,9 @@ class ClaimRunner:
         return json.dumps(problem, sort_keys=True), problem
 
     async def _run(self, problems: Dict[str, Any], stop: float) -> Dict[str, ClaimResult]:
-        futures = {key: CHECK_POOL.submit(self._check, problem, stop) for key, problem in problems.items()}
+        # The pool takes them in this order; the short ones first, so that a slow one does not keep them waiting.
+        ordered = sorted(problems.items(), key=lambda item: any(name in item[0] for name in _SLOW))
+        futures = {key: CHECK_POOL.submit(self._check, problem, stop) for key, problem in ordered}
         try:
             await asyncio.wait([asyncio.wrap_future(future) for future in futures.values()],
                                timeout=max(0.0, stop - time.monotonic()))

@@ -1,6 +1,7 @@
 """Running a plan's claims: what is reused, what is left out, and how long it may take."""
 
 import asyncio
+import concurrent.futures
 import json
 import pathlib
 import threading
@@ -197,9 +198,22 @@ def test_with_calculation_switched_off_nothing_runs_and_nothing_fails():
     assert engine.seen == []
 
 
-def test_the_worked_plans_claims_hold_and_a_wrong_sign_does_not():
+def test_the_worked_plans_claims_are_not_refuted_and_a_wrong_sign_is():
     points = json.loads(SAMPLE.read_text(encoding="utf-8"))["points"]
     claims = {point["id"]: point["run"] for point in points}
     wrong = dict(claims["3"][0], rhs="exp(-s*t)*exp(I*w*t)")
     results = run(pc.ClaimRunner(), [claims["3"][0], claims["6"][0], wrong])
-    assert verdicts(results) == ["holds", "holds", "fails"] and "counterexample" in results[2].detail
+    # The integral has a complex exponent, which the engines often cannot decide; it must not be refuted.
+    assert verdicts(results)[1] in ("holds", "cannot tell")
+    assert verdicts(results)[::2] == ["holds", "fails"] and "counterexample" in results[2].detail
+
+
+def test_claims_that_can_be_slow_wait_for_the_others(monkeypatch):
+    # With one slot the order of the calls is the order of the claims.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        monkeypatch.setattr(pc, "CHECK_POOL", pool)
+        engine = Engine()
+        slow = claim("integrate(x,x,0,1)", "1/2"), claim("summ(1/k**2,k,1,oo)", "pi**2/6")
+        results = run(pc.ClaimRunner(verify_fn=engine), [*slow, claim("1+1", "2")])
+    assert verdicts(results) == ["holds"] * 3
+    assert ["1+1" in engine.seen[0], "integrate" in engine.seen[1], "summ" in engine.seen[2]] == [True] * 3

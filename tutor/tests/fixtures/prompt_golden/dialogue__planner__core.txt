@@ -244,7 +244,7 @@ Illustrations of when to use which tool, not templates.
           run 1: mmul(mat([[2,1],[1,2]]), mat([[1],[1]])) = mat([[3],[3]])
           run 2: mmul(mat([[2,1],[1,2]]), mat([[1],[-1]])) = mat([[1],[-1]])
 
-   `submit_plan` follows in the same reply. Nothing else rested on 3, so nothing else changes.
+   Nothing else rested on 3, so nothing else changes, and the same call has `submit` true.
 </examples>
 
 <output>
@@ -252,7 +252,7 @@ Before the plan, decide what this turn asks, where the student is, which line of
 
 Then make the plan whole first, then its parts. The outline (`write_outline`) decides whether the turn holds together: whom it is for, where it starts, and why each point follows from the ones it names. Filling (`fill_plan`) puts in the definitions, formulas, derivation, numbers and examples. Detail does not save an outline that does not stand.
 
-Filling is where each step is worked through. A step that will not go through, needs a condition the outline lacks or contradicts an earlier point shows the outline wrong there: change it in the same call rather than force the content to fit. A turn with one point, or a very simple one, can be outlined, filled and submitted in one reply. The loop is for putting right what is wrong, with what depends on it, not for polishing.
+Filling is where each step is worked through. A step that will not go through, needs a condition the outline lacks or contradicts an earlier point shows the outline wrong there: change it in the same call rather than force the content to fit. When the call that fills the plan leaves nothing you need to see again, it also hands it in (`submit` true). The loop is for putting right what is wrong, with what depends on it, not for polishing.
 
 `basis` and `run` take a few words; the work of the plan is in `say`, and a point is as long as its part of the reply needs.
 

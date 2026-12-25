@@ -5,11 +5,21 @@ import { scopedUrl } from "@/lib/workspace-scope";
 import { notifySessionsChanged } from "@/lib/session-events";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
-import type { LLMSelection, StreamEvent } from "@/features/chat/model/protocol";
-import type { SessionMessage } from "@/core/turn/session-message";
+import type {
+  MessageTracePage,
+  SessionDetail,
+  SessionPreferences,
+} from "@/core/turn/session-message";
 import { browserReturnPath, loginHref } from "@/shared/auth/return-url";
 
-export type { OrphanedFailedTurn, SessionMessage } from "@/core/turn/session-message";
+export type {
+  ActiveTurnSummary,
+  MessageTracePage,
+  OrphanedFailedTurn,
+  SessionDetail,
+  SessionMessage,
+  SessionPreferences,
+} from "@/core/turn/session-message";
 export type { MessageTraceMetadata } from "@/core/turn/trace-memory";
 
 /** Fail closed when the configured backend cannot fence an uncertain send. */
@@ -23,69 +33,6 @@ export async function supportsSubmissionReplacement(): Promise<boolean> {
         "submission_replacement" in capabilities && capabilities.submission_replacement === true;
     });
   } catch { return false; }
-}
-
-export interface MessageTracePage {
-  session_id: string;
-  message_id: number;
-  turn_id?: string | null;
-  events: StreamEvent[];
-  total: number;
-  last_seq: number;
-  next_seq: number | null;
-  complete: boolean;
-}
-
-export interface SessionPreferences {
-  workspace_id?: string | null;
-  capability?: string;
-  /** Stable learning surface, independent of the action used for a turn. */
-  workspace_mode?: "mastery_path" | "";
-  tools?: string[];
-  knowledge_bases?: string[];
-  language?: string;
-  llm_selection?: LLMSelection | null;
-  /** Persistent mastery state associated with this conversation. */
-  mastery_path_id?: string;
-  /** "outline" | "study" | "review" — what this mastery conversation is for. */
-  mastery_session_mode?: string;
-  /** Create mode: the artifact kind ("skill" | "persona") every turn of this
-   *  conversation authors towards; "" / absent when not in create mode. */
-  create_target?: string;
-  /** Session-level persona preference; "" / absent = Default (no persona). */
-  persona?: string;
-  /** Who the conversation is handed to — `subagent:<name>`;
-   *  "" / absent when DeepTutor answers. Rewritten with every turn. */
-  answer_by?: string;
-  /** What this conversation narrowed its skill / MCP reach to. Absent or empty
-   *  means it inherits everything its workspace allows. */
-  skills?: string[];
-  mcp?: string[];
-  /** Edit-branching: maps a parent_message_id → the child id currently
-   *  shown at that branch point. Missing keys default to the latest
-   *  sibling (most recently created child). */
-  selected_branches?: Record<string, number>;
-  /** The conversation a side chat was opened beside. */
-  parent_session_id?: string;
-  /** ``selection_tutor`` marks a side chat (the name predates side chats). */
-  session_kind?: "chat" | "selection_tutor";
-  /** ``selection`` tutored one passage; ``conversation`` is about the whole
-   *  parent conversation. Written by the backend on each side-chat turn. */
-  tutor_scope?: "selection" | "conversation";
-  /** The passage a ``selection`` thread was opened from, clipped by the server. */
-  tutor_selected_text?: string;
-  /** The message a side chat was opened from; absent for a bare side chat and
-   *  for threads created before this was recorded. Drives the message-level
-   *  Little Tutor entry. */
-  tutor_source_message_id?: number | string | null;
-  /** Internal: the legacy-thread backfill has already run for this row, so a
-   *  detached thread is not attached again. */
-  tutor_source_backfill_attempted?: boolean;
-  /** The book page whose tutor chat this is, written with the book's own record. */
-  book_id?: string;
-  book_page_id?: string;
-  pinned?: boolean;
-  archived?: boolean;
 }
 
 export interface SessionSummary {
@@ -116,35 +63,6 @@ export interface SessionSearchPage {
   total: number;
   limit: number;
   offset: number;
-}
-
-export interface ActiveTurnSummary {
-  id: string;
-  turn_id: string;
-  session_id: string;
-  capability: string;
-  status: "running" | "completed" | "failed" | "cancelled" | "rejected";
-  error: string;
-  created_at: number;
-  updated_at: number;
-  finished_at?: number | null;
-  last_seq: number;
-}
-
-export interface SessionDetail {
-  id: string;
-  session_id: string;
-  title: string;
-  created_at: number;
-  updated_at: number;
-  status?:
-    "idle" | "running" | "completed" | "failed" | "cancelled" | "rejected";
-  active_turn_id?: string;
-  compressed_summary?: string;
-  summary_up_to_msg_id?: number | string;
-  preferences?: SessionPreferences;
-  messages: SessionMessage[];
-  active_turns?: ActiveTurnSummary[];
 }
 
 export interface QuizResultItem {

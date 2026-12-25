@@ -20,16 +20,16 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "c29534841c7a96dce24929341dc1b44f8825cf28a9e69c38b20cc1d3f4e07ea1",
-    "version": 53
+    "sha256": "00a2f83b15adb2301d67be75571d435d4022bac79fcc37d583902f825379a461",
+    "version": 54
   },
   "dialogue/planner/runtime/course_points": {
     "sha256": "cbae8566f2df88b8039269ae6685a6d4f89f565f2efe4e7922ae3f18d4c0addb",
     "version": 6
   },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "686f4805ee8034fbedcbe485f7f7988ef4bae4a8b52a362b0cfd747e871aaa3d",
-    "version": 7
+    "sha256": "607047b5cca7f5e343fcf7e423995d1e033d101435b9876ba378fc87dc5cdeb5",
+    "version": 8
   },
   "dialogue/planner/runtime/turn_user": {
     "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",

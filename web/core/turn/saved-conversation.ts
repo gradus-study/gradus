@@ -2,13 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from DeepTutor: web/features/chat/ChatStateAdapter.tsx.
 /** Reading what the server saved of a conversation into the state a page holds. */
+import { normalizeMarkdownForDisplay } from "../answer/markdown-display";
+import { presentationMode } from "../answer/presentation/types";
+import { storedAnsweredBy } from "./answered-by";
 import type { MessageAttachment } from "./attachments";
 import { normalizeBookReferences } from "./book-references";
 import type {
   DraftNotice,
+  MessageItem,
   MessageRequestSnapshot,
   QuestionNotebookReferencePayload,
 } from "./conversation-state";
+import { normalizeMessageContent } from "./message-content";
 import type { LLMSelection } from "./protocol";
 import type { SessionMessage } from "./session-message";
 import { normalizeWorkspaceMode } from "./workspace-mode";
@@ -104,7 +109,7 @@ function asQuestionReferences(
     : [];
 }
 
-export function hydrateRequestSnapshot(
+function hydrateRequestSnapshot(
   message: SessionMessage,
   content: string,
   attachments: MessageAttachment[],
@@ -187,4 +192,64 @@ export function hydrateRequestSnapshot(
   }
   if (stored.capabilityOnce === true) snapshot.capabilityOnce = true;
   return snapshot;
+}
+
+export function hydrateMessages(messages: SessionMessage[]): MessageItem[] {
+  return messages
+    // System rows are backend grounding (quiz follow-up context etc.) and normally never
+    // render; draft notices are the exception.
+    .filter((message) => message.role !== "system" || readDraftNotice(message) !== undefined)
+    // A row with no text, no attachments and no events has nothing to
+    // render — it comes out as an empty bubble. Worse, it still counts as
+    // a message, so a conversation holding only such a row shows neither
+    // a transcript nor the surface's own empty state: the chat page lost
+    // its opening suggestions.
+    // A turn interrupted before its first token leaves exactly this
+    // behind. A streaming assistant message is not affected: it is built
+    // locally as events arrive, never hydrated from the server.
+    .filter(
+      (message) =>
+        readDraftNotice(message) !== undefined ||
+        normalizeMessageContent(message.content as unknown).trim() !== "" ||
+        (message.attachments?.length ?? 0) > 0 ||
+        (Array.isArray(message.events) && message.events.length > 0),
+    )
+    .map((message) => {
+      const raw = normalizeMessageContent(message.content as unknown);
+      const draftNotice = readDraftNotice(message);
+      const answeredBy = storedAnsweredBy(message.metadata);
+      const attachments = hydrateMessageAttachments(message.attachments);
+      const requestSnapshot = hydrateRequestSnapshot(
+        message,
+        raw,
+        attachments,
+      );
+      return {
+        id: message.id,
+        role: message.role,
+        content:
+          draftNotice
+            ? raw
+            : message.role === "assistant" &&
+              presentationMode(message.capability, answeredBy) !== "tm.presentation.v2"
+            ? normalizeMarkdownForDisplay(raw)
+            : raw,
+        capability: message.capability || "",
+        ...(answeredBy ? { answeredBy } : {}),
+        events: Array.isArray(message.events) ? message.events : [],
+        attachments,
+        trace: message.trace,
+        parentMessageId:
+          message.parent_message_id === undefined
+            ? null
+            : message.parent_message_id,
+        ...(draftNotice ? { draftNotice } : {}),
+        ...(requestSnapshot ? { requestSnapshot } : {}),
+        ...(typeof message.metadata?.client_submission_id === "string"
+          ? { failedSubmissionId: message.metadata.client_submission_id } : {}),
+        ...(message.role === "user" && message.metadata?.orphaned_failed_turn
+          ? { orphanedFailedTurn: message.metadata.orphaned_failed_turn }
+          : {}),
+      };
+    });
 }
