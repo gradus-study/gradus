@@ -30,13 +30,15 @@ _CALL_RE = re.compile(r"\b(" + "|".join(_CALLS) + r")(?=\s*\()")
 _SINGLE_EQUALS = re.compile(r"(?<![<>=!])=(?!=)")
 _NAME = re.compile(r"\b([^\W\d]\w*)(\s*\()?")
 _QUOTED = re.compile(r"""(["'])([^"']*)\1""")
+_INFINITE_ENDS = {"∞": "oo", "+oo": "oo", "+∞": "oo", "-∞": "-oo", "−∞": "-oo", "−oo": "-oo"}
 _ADVICE = {
     "problem_type": "Send one JSON object with lhs, op, rhs and vars.",
     "variables": "vars must be an object giving a range for each variable, at most 12; use {} when there are none.",
     "variable_name": "A variable name in vars must start with a letter and must not be a constant "
                      f"({', '.join(sorted(CONSTANTS))}). Rename that variable.",
     "domain": 'A range in vars must be "real", "positive", "complex", "intpos", or ["interval", a, b] '
-              "with finite numbers a<b.",
+              'with numbers a<b, where a may be "-oo" and b "oo". Both ends are left out unless a fourth '
+              'item says otherwise: "(]", "[)" or "[]".',
     "expression_size": "An expression must be a non-empty string of at most 4096 characters.",
     "syntax": "This is not a Python expression. Write * for every product and ** for powers.",
     "function": "Only these functions are supported, each with its own number of arguments: "
@@ -76,14 +78,14 @@ def _unquoted(text):
 
 def _range(value):
     """A range sent as text: ``'"real"'`` or ``'["interval", 0, 1]'``."""
-    if not isinstance(value, str):
-        return value
-    if value.strip().startswith("["):
+    if isinstance(value, str) and value.strip().startswith("["):
         try:
-            return json.loads(value)
+            value = json.loads(value)
         except ValueError:
             return value
-    return _unquoted(value)
+    if isinstance(value, list):
+        return [_INFINITE_ENDS.get(item, item) if isinstance(item, str) else item for item in value]
+    return _unquoted(value) if isinstance(value, str) else value
 
 
 def _spelling(text):

@@ -168,11 +168,12 @@ def calculation_tool_definition(protocol: str) -> Dict[str, Any]:
     domain = {
         "type": ["string", "array"],
         "description": (
-            "real, positive, complex, intpos, or [\"interval\", a, b] with numeric a<b"
+            "real, positive, complex, intpos, or [\"interval\", a, b] with numeric a<b; a may be \"-oo\", "
+            "b \"oo\", and the ends are left out unless a fourth item includes them: \"(]\", \"[)\" or \"[]\""
         ),
         "items": {"type": ["string", "number"]},
         "minItems": 3,
-        "maxItems": 3,
+        "maxItems": 4,
     }
     side = {"type": "string", "minLength": 1, "maxLength": 4096}
     parameters = {

@@ -19,11 +19,13 @@ from pathlib import Path
 from typing import Any
 
 from . import maxima
-from .syntax import InvalidProblem, engine_order, validate
+from .syntax import InvalidProblem, engine_order, infinite_claim, validate
 from .types import Evidence, Result
 
 ROOT = Path(__file__).resolve().parents[4]
 WORKER = Path(__file__).with_name("worker.py")
+#: Left between the worker's own deadline and the one that kills it.
+OUTPUT_SECONDS = .4
 LAUNCHER = Path(__file__).with_name("sandbox.py")
 
 
@@ -206,6 +208,8 @@ def run_engine(engine, problem, trees, timeout, maxima_command):
         command = [
             sys.executable, "-I", str(WORKER),
             "--import-paths", json.dumps(_dependency_paths()), engine,
+            # A point on the monotonic clock, which parent and child share.
+            *([str(time.monotonic() + timeout - OUTPUT_SECONDS)] if timeout > 2 * OUTPUT_SECONDS else []),
         ]
         code, output, stderr = run_process(
             command, timeout,
@@ -218,7 +222,8 @@ def run_engine(engine, problem, trees, timeout, maxima_command):
         value = json.loads(output)
         if value["engine"] != engine or value["verdict"] not in ("成立", "不成立", "无法判断"):
             raise ValueError("worker_protocol")
-        return Evidence(engine, value["verdict"], str(value["detail"])[:400], value["method"])
+        return Evidence(engine, value["verdict"], str(value["detail"])[:400], value["method"],
+                        value.get("defined") is True)
     except subprocess.TimeoutExpired:
         return Evidence(engine, "无法判断", "timeout")
     except FileNotFoundError:
@@ -227,6 +232,19 @@ def run_engine(engine, problem, trees, timeout, maxima_command):
         return Evidence(engine, "无法判断", "memory_limit")
     except Exception as exc:  # noqa: BLE001 -- process/protocol failures are not mathematical results
         return Evidence(engine, "无法判断", f"engine_error:{type(exc).__name__}")
+
+
+def needs_convergence(evidence, numeric, has_limit):
+    """Take back a symbolic "holds" about integrals or series that may have no value in part of the range.
+
+    An algebra system integrates 1/(t-5)**2 from 0 to a letter by formula, past t = 5 as well, and may
+    keep one branch of abs(t-5) for all of it, or leave out that n = m is an exception. Either
+    the numeric worker ruled these out, or it computed and confirmed a claim without variables.
+    """
+    if numeric.defined or (numeric.verdict == "成立" and not has_limit):
+        return evidence
+    return [Evidence(e.engine, "无法判断", f"range_not_confirmed; {e.detail}"[:400], e.method)
+            if e.verdict == "成立" else e for e in evidence]
 
 
 def merge(symbolic, numeric):
@@ -279,10 +297,17 @@ def verify(
         isinstance(node, ast.Call) and node.func.id == "limit"
         for tree in trees for node in ast.walk(tree)
     )
+    if not infinite_claim(problem, trees) and any(
+            isinstance(node, ast.Call) and node.func.id in ("integrate", "summ")
+            for tree in trees for node in ast.walk(tree)):
+        evidence = needs_convergence(evidence, numeric_result, has_limit)
     if has_limit and numeric_result.verdict == "成立":
         numeric_result = Evidence(
-            "numeric", "无法判断", "limit_numeric_cannot_prove", "sampling",
+            "numeric", "无法判断", "limit_numeric_cannot_prove", "sampling", numeric_result.defined,
         )
+    if infinite_claim(problem, trees) and all(e.verdict == "无法判断" for e in evidence):
+        # A value that seems to settle may still grow slowly; sampling may only contradict a proof.
+        return Result("无法判断", (*evidence, numeric_result))
     has_residue = any(n.func.id == "residue" for t in trees for n in ast.walk(t) if isinstance(n, ast.Call))
     if has_residue and numeric_result.verdict == "无法判断":
         return Result("无法判断", (*evidence, numeric_result))
