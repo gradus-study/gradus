@@ -95,15 +95,19 @@ OUTLINE_SCHEMA: Dict[str, Any] = {
                            "gist": {**_text_schema(
                                "One short sentence in English, which the writer reads too: what the student asks, "
                                "where they are stuck, or what they know or are taken to know, and where the "
-                               "explanation starts because of it."), "minLength": 1},
+                               "explanation starts because of it. English also when the student writes in another "
+                               "language: the writer puts English into the reply language, and what reaches it in "
+                               "that language already it copies; their own words and terms may stay quoted as they "
+                               "wrote them."), "minLength": 1},
                            "basis": _text_schema("The student's own words, quoted, or \"guess\"; the writer does not read it.")}},
                     "description": (
                         "What this plan rests on about the student, one item each: what they ask, said or showed, and "
                         "what you take for granted but cannot see (that they have met a theorem, read a symbol as "
                         "their course does). Points that rest on one name it in from.")},
         "points": {"type": "array", "items": _outline_item(
-            "One sentence in English: what this point establishes or shows. No formula worked out, no calculation, no "
-            "citation; those come when it is filled."),
+            "One sentence in English, the language its notes are filled in, whatever the language of the student and "
+            "the sources (their terms may stay quoted): what this point establishes or shows. No formula worked out, "
+            "no calculation, no citation; those come when it is filled."),
                    "description": "The reply's content in the order it is taught."},
         "question": {"anyOf": [{"type": "null"}, _outline_item(
             "One sentence in English: what the question must find out.")],

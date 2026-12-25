@@ -20,16 +20,16 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "a71ecab6cf67926bc3993b0df141ee89b54514587009b1bdb064dfd840e18314",
-    "version": 56
+    "sha256": "63762376a5e645d62a2abf897c3a8fe938d12087145bde0799a9ec4873fe0fbc",
+    "version": 57
   },
   "dialogue/planner/runtime/course_points": {
-    "sha256": "cbae8566f2df88b8039269ae6685a6d4f89f565f2efe4e7922ae3f18d4c0addb",
-    "version": 6
+    "sha256": "f3d9d7e66569642cf85f0db3485bb5b7f14875ea4879843b08e8465d82333111",
+    "version": 7
   },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "3fdc30ef1ab7207dd14412ced1e82686886a89a996d2e817165599bfe7d3cd65",
-    "version": 11
+    "sha256": "ad9d3548788e5ae71dbaf8f87c76395da3cfe405835370bb38c3a50f6dc6f5ea",
+    "version": 12
   },
   "dialogue/planner/runtime/turn_user": {
     "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",
@@ -144,16 +144,16 @@
     "version": 7
   },
   "dialogue/planner/wiki/T8-analogies": {
-    "sha256": "02dd61848b29f23980a15d4470191a5a6ae46e74abd5c3d181a80b6a83e942d3",
-    "version": 4
+    "sha256": "329bac15d8abf8a5f098d936364a9d59cd6d97278072dd6bc42abfbc708177e3",
+    "version": 5
   },
   "dialogue/planner/wiki/index": {
     "sha256": "b6e2c3a492969d52f6ade2c41adfacd42cb70b516e648fb8f72866f66c0d1ab1",
     "version": 8
   },
   "dialogue/writer/core": {
-    "sha256": "380886c56b257e1ea0f99832819cced6435094d3889893886d4f88df47203c4a",
-    "version": 28
+    "sha256": "af2b2c5d779d5e457f5fc124c980f1cf4973037679240c3eebe47ea7ca224e58",
+    "version": 29
   },
   "dialogue/writer/runtime/notation_context": {
     "sha256": "9733c1d4c3c7698f0835b7d9145b419da0e6651e86644443cccb57900ff35284",

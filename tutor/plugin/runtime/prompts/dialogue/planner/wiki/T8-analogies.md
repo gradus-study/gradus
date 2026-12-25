@@ -1,4 +1,4 @@
-<!-- version: 4 -->
+<!-- version: 5 -->
 <!-- Technique page, opened through links from situation pages and planner core; read-only for the planner; returned by open_page("T8"). -->
 <!-- why the page must be open before an analogy, metaphor or figurative name goes into a plan: when an analogy helps and how it is written is more exact than "none by default" and too long for planner core. T4 keeps another representation of the same object and same-form systems. -->
 <!-- why these counter-examples: each is an image that a planner added without this page and that cost the reply its reader; each stands here with a rewrite. A reply that starts from a real application (a filter taking out a hum) is another matter, and so is "the membrane is a capacitor, Q = CV": the same law, not an analogy. Five cases are public-domain passages (Fleming twice, Marshall, Huxley, Maxwell); the manifold and lens cases are written for this page, because no public-domain passage was found for them. -->
@@ -91,11 +91,11 @@ The first five are passages teachers wrote for students about a century ago; how
 
 The student has the fact and lacks the reason, and the picture is the reason: one end of the row is slowed first. It has real numbers (300 feet against 400), three pairs (the row and the wavefront, the marching speed on each ground and the wave speed in each region, the men crossing one after another and the parts of the front reaching the boundary at different times), and its second paragraph is back on the wavefront and ends on the index. A row of people walking in step is something every student has seen, and been part of. Fleming does not say where it stops; with three pairs, a reply says one thing. The `notes` of the points would read:
 
-1. Start from what the student has: light changes speed at the water surface and turns there; the question is why a change of speed turns it.
-2. Picture a row of soldiers marching from smooth grass onto rough ground, the boundary oblique to the row: 4 miles an hour on grass, 3 on rough ground. The man at one end crosses first and slows while the other end is still on grass, so in the same time one end covers 300 ft and the other 400 ft, and the row swings round.
-3. The pairs: the row and the wavefront; the marching speed on each ground and the wave speed in each medium; the men crossing one after another and the parts of the front reaching the boundary one after another.
-4. Where it stops: the soldiers turn because they keep square to their row; a wave has no such rule, but in a uniform medium it travels perpendicular to its front, so its direction turns with the front.
-5. Back in optics: light is slower in water than in air, the part of the front that enters first slows first, and the front turns toward the normal; the ratio of the two speeds is the refractive index $n=v_1/v_2$ (refractive index is new to this student: the ratio of the speeds of light in the two media).
+1. start from what the student has: light changes speed at the water surface, turns there → the question: why a change of speed turns it
+2. picture: a row of soldiers, smooth grass → rough ground, boundary oblique to the row; 4 miles an hour on grass, 3 on rough ground; one end crosses first, slows, other end still on grass → in the same time 300 ft against 400 ft → the row swings round
+3. pairs: row ↔ wavefront; marching speed on each ground ↔ wave speed in each medium; men crossing one after another ↔ parts of the front reaching the boundary one after another
+4. where it stops: soldiers turn because they keep square to their row; a wave has no such rule, but in a uniform medium it travels perpendicular to its front → its direction turns with the front
+5. back in optics: light slower in water than in air → part of the front that enters first slows first → front turns toward the normal; ratio of the two speeds = refractive index (new: the ratio of the speeds of light in the two media), $n=v_1/v_2$
 
 Point 2 is arithmetic a claim in `run` can calculate (4 and 3 miles an hour in the same time give 400 ft against 300 ft); 3 and 4 stand or fall with the wave picture of refraction that point 5 states, and 5 rests on a textbook's account of refraction.
 

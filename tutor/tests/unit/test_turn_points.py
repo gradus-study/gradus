@@ -116,7 +116,7 @@ def earlier(turns_ago=2, points=TURN_POINTS, **fields):
 def test_an_earlier_turn_shows_its_guesses_its_grounds_and_no_live_citation():
     text = turn_points.for_planner(earlier(), can_read=True)
     assert text.split("\n") == [
-        '<earlier_points turns_ago="2" archive_id="hs-tutor-2">', "assumed about the student:",
+        '<earlier_points turns_ago="2" archive_id="hs-tutor-2">', "about the student:",
         "s1. 知道负数的平方是正数", "   basis: 猜的：题目没有写", "   judge: 他问为什么是正数，就是猜错了", "points:",
         "1. $(x-1)^2 \\ge 0$，$x=1$ 时取等号，见 (its material 2)",
         "   basis: (its assumption s1)；(its material 2)", "2. 所以 $x^2+1 \\ge 2x$", "   basis: 由 (its point 1)",

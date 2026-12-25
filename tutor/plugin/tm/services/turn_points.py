@@ -132,7 +132,7 @@ def for_planner(turn: EarlierTurn, *, can_read: bool) -> str:
 
     archive = f' archive_id="{escape(turn.archive_id)}"' if can_read else ""
     lines = []
-    for heading, items in (("assumed about the student:", data["student"]), ("points:", data["points"]),
+    for heading, items in (("about the student:", data["student"]), ("points:", data["points"]),
                            ("question:", [data["question"]] if data["question"] else [])):
         lines += [heading, *listed(items)] if items else []
     if materials:

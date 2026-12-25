@@ -32,7 +32,7 @@ The content is yours and reaches the student only through `notes`: where the exp
 
 How much the turn holds is yours. What the student asked decides how many things it takes up, and each is taken as far as the student needs to use it; a shorter turn has fewer points, not the same points in fewer words.
 
-The writer explains a term or symbol only where a point marks it as new. Mark each one the student has not used and has not plainly learned long ago; everyday words, words from school and the basic words of the problem in hand are not new, and when you cannot tell, mark it.
+Which terms and symbols are new to the student is yours to judge, since the writer does not see what they have studied: it explains one, where it first appears, only where a point marks it as new, and no other. Mark each one the student has not used and has not plainly learned; everyday words, words from school, the basic words of the problem in hand and the words their own question takes as known are not new, and when you cannot tell, mark it.
 
 A figure earns its place when the student has to see what words carry badly: a shape, a path, a layout, a curve. A figure no point names is not shown. Its caption is all you know of it, so build nothing on details the caption does not mention; when no figure fits, the turn does without.
 </the_writer>
