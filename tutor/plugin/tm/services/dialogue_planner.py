@@ -14,12 +14,13 @@ from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optio
 
 from tm.host.ports import BridgeFatalError
 from tm.infra.model_gateway import STREAM_INCOMPLETE, ModelGateway
-from tm.infra.model_json import parse_json_object
+from tm.infra.model_json import read_arguments
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services.bridge import BridgeSource, BridgeSourceFormatter
 from tm.services.calculation import (
     CLAIM_CODES,
     REASON_CODES,
+    InvalidClaim,
     InvalidProblem,
     problem_from_claim,
     verify,
@@ -31,7 +32,7 @@ from tm.services.dialogue_memory import EarlierTurns, SessionMemory
 from tm.services.plan_claims import CHECK_POOL, CLAIM_SECONDS, ClaimRunner
 from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, TOOL_NAMES, PlanDrafting
 from tm.services.source_identity import MaterialKind
-from tm.services.teaching_plan import FILL_SCHEMA, OUTLINE_SCHEMA, Given, TurnPlan
+from tm.services.teaching_plan import FILL_SCHEMA, OUTLINE_SCHEMA, SUBMIT_FIELD, Given, TurnPlan
 from tm.services.turn_points import POINTS_ROLE
 from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
 from tm.services.writer_budget import evidence
@@ -80,6 +81,9 @@ PLAN_GRACE_SECONDS = 30.0
 #: Replies of one run that get no nearer to a plan: they call no tool on offer, fill or submit without an
 #: outline, or submit again an outline of which they fill nothing. At this many the run ends with what it has.
 MAX_IDLE_REPLIES = 2
+#: Replies of one run whose changes to the plan could not be read or done, none of them. They count apart from
+#: the idle ones: told where the mistake is, a model mostly puts it right, but not always the first time.
+MAX_UNREAD_REPLIES = 4
 #: Failed model calls repeated in one run: a dropped connection, a busy relay, a silent or cut-off
 #: response.
 MAX_CALL_RETRIES = 2
@@ -119,13 +123,10 @@ def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None
     return _tool(protocol, OUTLINE,
                  "Write the outline of this turn's plan, whole: every item in one sentence, with the items it follows "
                  "from. It replaces everything written so far; to change part of a plan, use fill_plan. The result "
-                 "lists the outline for you to fill. "
-                 "A turn with one point, or a very simple one, takes write_outline, fill_plan and submit_plan in "
-                 "this order in the same reply. When the reply derives something over several steps, stop after the "
-                 "outline and fill it when you have seen it listed. "
+                 "lists the outline; read it there as a whole, then fill it with fill_plan. "
                  "What there is none of is null or [], not a word for it. "
                  "With handoff academic_affairs, student and points may be [], nothing is checked, and submit_plan "
-                 "follows in the same reply.",
+                 "hands it in.",
                  plan_schema(OUTLINE_SCHEMA, course))
 
 
@@ -140,7 +141,10 @@ def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -
                  "cites and from names exists, and, when a gist or from changed, which filled items still have the say from "
                  "before, their own or one resting on that gist. The writer reads only say, so a change of gist alone "
                  "does not reach it. Only claims that "
-                 "changed are calculated again. submit_plan may follow in the same reply. In an item null is a "
+                 "changed are calculated again. Set submit to true when this call completes the plan and you do not need to "
+                 "see it again: without a problem the plan is handed in and planning ends, and with one it comes back "
+                 "as from submit_plan. Leave submit out when you want to read the whole plan or the results of the "
+                 "claims before you decide. In an item null is a "
                  "cell not given; [] takes its claims away and \"\" its basis. shape, point_closed and "
                  "handoff_request are taken away by null."
                  + (f" After changing or deleting points, see whether {FOCUS_FIELD} still says what this turn "
@@ -150,12 +154,14 @@ def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -
 
 def submit_tool_definition(protocol: str) -> Dict[str, Any]:
     return _tool(protocol, SUBMIT,
-                 "Hand in the current plan and end planning; it takes no arguments. Refused while a point or the "
+                 "Hand in the current plan as it was last shown to you and end planning; it takes no arguments. A plan "
+                 "completed by a fill_plan call is handed in by that call with submit true instead. Both are refused "
+                 "while a point or the "
                  "question is not filled, a claim fails, a citation or a from points to nothing, an id is used "
-                 "twice, an item about the student has an empty gist, or there is nothing to teach or ask, and when the change before "
-                 "it in the same reply was not made or not all of it. Held back once for a change of gist or "
+                 "twice, an item about the student has an empty gist, or there is nothing to teach or ask, and when a change made in "
+                 "the same reply was not carried out or not all of it. Held back once for a change of gist or "
                  "from in the same reply when an item it touches keeps the say from before: look at those items, "
-                 "then submit again. "
+                 "then submit. "
                  "A claim that cannot be told does not hold it back.",
                  {"type": "object", "additionalProperties": False, "properties": {}})
 
@@ -270,11 +276,14 @@ def picture_tool_definition(protocol: str, labels: Sequence[str]) -> Dict[str, A
 
 
 class UnusableSearch(ValueError):
-    """A search request without a usable ``material`` or ``content``; ``reasons`` hold no content."""
+    """A search request without a usable ``material`` or ``content``.
 
-    def __init__(self, reasons: Sequence[str], material: str = "") -> None:
+    ``reasons`` hold no content; ``advice`` is for the model only, as it may quote the request.
+    """
+
+    def __init__(self, reasons: Sequence[str], material: str = "", advice: str = "") -> None:
         super().__init__(", ".join(reasons))
-        self.reasons, self.material = tuple(reasons), material
+        self.reasons, self.material, self.advice = tuple(reasons), material, advice
 
 
 def parse_search_request(raw: str) -> Tuple[RetrievalRequest, Tuple[str, ...]]:
@@ -287,9 +296,10 @@ def parse_search_request(raw: str) -> Tuple[RetrievalRequest, Tuple[str, ...]]:
     Raises:
         UnusableSearch: there is no telling what to search, or where.
     """
-    args = parse_json_object(raw)
+    read = read_arguments(raw)
+    args = read.value
     if args is None:
-        raise UnusableSearch(["arguments:not_json"])
+        raise UnusableSearch(["arguments:not_json"], advice=read.problem)
     unusable: List[str] = []
     material, content = args.get("material"), args.get("content")
     if material not in MATERIAL_KINDS:
@@ -397,7 +407,8 @@ class WikiReader:
         return "attached" if page in self.attached else "opened" if page in self.opened else ""
 
     def invoke(self, raw: str) -> Dict[str, Any]:
-        args = parse_json_object(raw)
+        read = read_arguments(raw)
+        args = read.value
         if args and set(args) == {"id"} and args["id"] in self.attached:
             return {"id": args["id"], "note": ALREADY_GIVEN_PAGE}
         self.calls += 1
@@ -405,7 +416,7 @@ class WikiReader:
             return {"error": "Wiki page limit reached (two calls per turn). Submit the plan now."}
         page = args.get("id") if args else None
         if not isinstance(page, str) or page not in self.pages or set(args) != {"id"}:
-            return {"error": "Unknown page id. Choose an available id.",
+            return {"error": f"{read.problem or 'Unknown page id.'} Choose an available id.",
                     "available_ids": [page for page in self.pages if not page.startswith("T")]}
         text = self.prompts.get("dialogue/planner/wiki/" + self.pages[page])
         self.opened.append(page)
@@ -455,7 +466,8 @@ class CalculationChecker:
 
     async def invoke(self, raw: str, *, deadline: Optional[float] = None) -> Dict[str, Any]:
         started = time.monotonic()
-        arguments = parse_json_object(raw)
+        read = read_arguments(raw)
+        arguments = read.value
         if self.calls >= self.max_calls:
             self.calls += 1
             result = {"error": "Calculation check limit reached (three calls per turn). "
@@ -463,6 +475,8 @@ class CalculationChecker:
             self._record(arguments, "error", time.monotonic() - started, "call_limit")
             return result
         try:
+            if read.problem:
+                raise InvalidClaim("problem_type", read.problem)
             problem, rewritten = problem_from_claim(arguments)
         except InvalidProblem as exc:
             return self._format_error(arguments, started, exc)
@@ -543,7 +557,7 @@ class MaterialSearch:
 
     def skip(self, raw: str, reason: str) -> None:
         """Note a call that is dropped unanswered."""
-        material = (parse_json_object(raw) or {}).get("material")
+        material = (read_arguments(raw).value or {}).get("material")
         self._note("not_run", material if material in MATERIAL_KINDS else "", [reason])
 
     def _refuse(self, exc: UnusableSearch) -> Dict[str, Any]:
@@ -553,7 +567,7 @@ class MaterialSearch:
             return {"error": "No search request could be read in several calls, so nothing was searched. "
                              "Submit the plan now."}
         self._note("refused", exc.material, exc.reasons)
-        needed = {"arguments": "The arguments must be one JSON object with material and content.",
+        needed = {"arguments": f"{exc.advice} It needs material and content.",
                   "material": f"material must be {' or '.join(MATERIAL_KINDS)}.",
                   "content": "content must be a non-empty string that describes the passage."}
         return {"error": "Nothing was searched, and this call does not count. "
@@ -618,7 +632,10 @@ class PictureTurner:
         self.calls += 1
         if not labels:
             return False, {"error": "No picture can be turned any more this turn. Plan with what you can read."}
-        args = parse_json_object(raw)
+        read = read_arguments(raw)
+        if read.problem:
+            return False, {"error": f"Nothing was turned. {read.problem}"}
+        args = read.value
         if (not args or set(args) != {"picture", "top_is_at"} or args["picture"] not in labels
                 or args["top_is_at"] not in tuple(TURN_DEGREES)):
             return False, {"error": f"Nothing was turned. picture is one of {', '.join(labels)}; top_is_at is "
@@ -666,8 +683,8 @@ class PlannerContext:
 @dataclasses.dataclass(frozen=True)
 class PlannerResult:
     """``completed_after`` is empty for a submitted plan, else why the last usable draft was taken:
-    ``revision_limit``, ``revision_time``, ``same_draft``, ``not_filled``, ``no_plan_call``, ``tool_limit``,
-    ``short_of_time`` or the :data:`FailureReason` of a model call.
+    ``revision_limit``, ``revision_time``, ``same_draft``, ``not_filled``, ``unreadable``, ``no_plan_call``,
+    ``tool_limit``, ``short_of_time`` or the :data:`FailureReason` of a model call.
 
     ``gist_used`` counts the points that were never filled and so say only their sentence of the outline.
 
@@ -812,7 +829,7 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
     conversation: List[Dict[str, Any]] = [opening]
     # Spans of the conversation that rest on a picture as it lay and hold no tool result.
     stale: List[Tuple[int, int]] = []
-    idle_replies = 0
+    idle_replies = unread_replies = 0
     auxiliary_calls_used = 0
     call_retries = 0
     asked_at_once = False
@@ -965,12 +982,19 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     stale.append((before, len(conversation)))
                 continue
             # Filling or submitting nothing gets no nearer to a plan than calling nothing.
-            if not plan_calls or not drafting.has_draft() and all(name != OUTLINE for _id, name, _args in plan_calls):
+            idle = not plan_calls or not drafting.has_draft() and all(name != OUTLINE for _id, name, _args in plan_calls)
+            if mode == "json" and not plan_calls and "{" in reply.text:
+                # A plan was meant, and the answer says where it cannot be read.
+                unread_replies += 1
+                if unread_replies >= MAX_UNREAD_REPLIES:
+                    return failure("invalid_plan", "unreadable")
+            elif idle:
                 idle_replies += 1
                 if idle_replies >= MAX_IDLE_REPLIES:
                     return failure("invalid_plan", "no_plan_call")
             if not plan_calls:
-                conversation = reply.answer(conversation, _NOT_JSON if mode == "json" else _NO_CALL)
+                conversation = reply.answer(
+                    conversation, _NOT_JSON.format(problem=reply.problem()) if mode == "json" else _NO_CALL)
                 stale.append((before, len(conversation)))
                 continue
             drafting.begin_reply()
@@ -983,7 +1007,12 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                     return PlannerResult(plan=plan, turn_focus=focus, **fields())
                 texts.append(text)
                 results[call_id] = text
-            if drafting.stalled():
+            if drafting.unread():
+                if not idle:
+                    unread_replies += 1
+                    if unread_replies >= MAX_UNREAD_REPLIES:
+                        return failure("invalid_plan", "unreadable")
+            elif drafting.stalled():
                 idle_replies += 1
                 if idle_replies >= MAX_IDLE_REPLIES:
                     return failure("invalid_plan", "not_filled")
@@ -1014,6 +1043,10 @@ def _shown_sources(xml: Any) -> "set[int]":
     return {int(number) for number in _GIVEN_SOURCE.findall(xml)} if isinstance(xml, str) else set()
 
 
+#: ``(call id, tool name, arguments)``; a text instead of the arguments says why they cannot be read.
+_PlanCall = Tuple[str, str, Union[Dict[str, Any], str]]
+
+
 @dataclasses.dataclass
 class _Reply:
     mode: Mode
@@ -1026,14 +1059,20 @@ class _Reply:
         """Whether the plan, if any, is in the text: the model has no tools or did not use them."""
         return not self.calls
 
-    def plan_calls(self) -> List[Tuple[str, str, Optional[Dict[str, Any]]]]:
+    def problem(self) -> str:
+        """Why no plan could be read in the text."""
+        return read_arguments(self.text).problem or "Nothing could be read."
+
+    def plan_calls(self) -> List[_PlanCall]:
         """The calls to the plan tools as ``(call id, name, arguments)``, in order.
+
+        Arguments that cannot be read are replaced by what to tell the model about them.
 
         A plan written out as JSON instead counts as outlined, filled and submitted: ``outline`` and ``fill``
         hold what the two tools take, or everything stands in one object (:func:`_calls_of_text`).
         """
         if self.wrote_text():
-            plan = parse_json_object(self.text) if self.text.strip() else None
+            plan = read_arguments(self.text).value
             if plan is None or self.mode != "json" and not set(plan) & {"outline", "fill", "points", "handoff"}:
                 return []
             return _calls_of_text(plan)
@@ -1041,8 +1080,9 @@ class _Reply:
         for call in self.calls:
             function = call.get("function") or {}
             if function.get("name") in TOOL_NAMES:
+                read = read_arguments(str(function.get("arguments") or ""))
                 found.append((str(call.get("id") or call.get("call_id") or ""), str(function["name"]),
-                              parse_json_object(str(function.get("arguments") or ""))))
+                              read.problem if read.value is None else read.value))
         return found
 
     def replay(self, conversation: List[Dict[str, Any]], results: Dict[str, str], *,
@@ -1083,7 +1123,7 @@ class _Reply:
         return conversation + follow + [{"role": "user", "content": words}]
 
 
-def _calls_of_text(plan: Mapping[str, Any]) -> List[Tuple[str, str, Optional[Dict[str, Any]]]]:
+def _calls_of_text(plan: Mapping[str, Any]) -> List[_PlanCall]:
     """The calls a plan written out as one JSON object stands for.
 
     What belongs in the outline may stand beside it. A plan that has only ``fill`` fills the outline that is
@@ -1091,16 +1131,16 @@ def _calls_of_text(plan: Mapping[str, Any]) -> List[Tuple[str, str, Optional[Dic
     """
     outline, fill = plan.get("outline"), plan.get("fill")
     beside = {name: value for name, value in plan.items() if name not in ("outline", "fill")}
-    calls: List[Tuple[str, str, Optional[Dict[str, Any]]]] = []
+    calls: List[_PlanCall] = []
     if isinstance(outline, Mapping):
         given = {name: value for name, value in outline.items() if value is not None}
         calls.append(("", OUTLINE, {**beside, **given}))
     elif outline is not None:
-        calls.append(("", OUTLINE, None))
+        calls.append(("", OUTLINE, "outline must be one JSON object."))
     elif beside or fill is None:
         calls.append(("", OUTLINE, beside))
     if isinstance(fill, Mapping) and any(value not in (None, [], {}) for value in fill.values()):
-        calls.append(("", FILL, dict(fill)))
+        calls.append(("", FILL, {name: value for name, value in fill.items() if name != SUBMIT_FIELD}))
     elif fill and not isinstance(fill, Mapping):
         calls.append(("", FILL, {"items": fill}))
     return [*calls, ("", SUBMIT, {})]
@@ -1229,10 +1269,12 @@ class _Caller:
 
 _JSON_FORM = ('{"outline": {"student": [], "points": [{"id", "gist", "from"}], "question": null, ...}, '
               '"fill": {"items": [{"id", "say", "basis", "run"}]}}')
-_NOT_JSON = f"Nothing could be read. Return the plan as one JSON object and nothing else: {_JSON_FORM}"
+_NOT_JSON = "{problem} Return the plan as one JSON object and nothing else: " + _JSON_FORM.replace(
+    "{", "{{").replace("}", "}}")
 _AGAIN_AS_JSON = ("Return the whole plan again as one JSON object, with these problems corrected. What is said of "
                   f"{OUTLINE} and {FILL} is meant for its parts outline and fill: {_JSON_FORM}")
-_NO_CALL = (f"No plan was received. Outline it with {OUTLINE}, fill it with {FILL} and hand it in with {SUBMIT}; "
+_NO_CALL = (f"No plan was received. Outline it with {OUTLINE}, fill it with {FILL} and hand it in, with {SUBMIT_FIELD} true "
+            f"or {SUBMIT}; "
             "text outside a call is not read.")
 
 

@@ -12,6 +12,7 @@ from plans import is_plan, item, teaching_plan
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.prompt_registry import PromptRegistry
 from tm.infra.registry import ModelRegistry
+from tm.infra.model_json import parse_json_object
 from tm.services import dialogue_planner as dp
 from tm.services.calculation import InvalidProblem
 from tm.services.calculation.syntax import BINDERS, FUNCTIONS
@@ -160,27 +161,27 @@ LATEX_CASES = [r"$\theta$", r"$a \times b$", r"$\nabla f$", r"$\underline{x}$", 
 @pytest.mark.parametrize("latex", LATEX_CASES)
 def test_parse_json_object_keeps_single_backslash_latex(latex):
     raw = '{"content_notes": "%s", "ahead": ["%s"]}' % (latex, latex)
-    assert dp.parse_json_object(raw) == {"content_notes": latex, "ahead": [latex]}
+    assert parse_json_object(raw) == {"content_notes": latex, "ahead": [latex]}
 
 
 def test_parse_json_object_keeps_intended_escapes():
-    parsed = dp.parse_json_object('{"a": "第一\\n第二", "b": "a\\n1"}')
+    parsed = parse_json_object('{"a": "第一\\n第二", "b": "a\\n1"}')
     assert parsed == {"a": "第一\n第二", "b": "a\n1"}
     # A real line break before CJK survives next to LaTeX that forces the repair.
-    mixed = dp.parse_json_object('{"a": "$\\theta$\\n第二", "b": "\\u4e2d \\"q\\""}')
+    mixed = parse_json_object('{"a": "$\\theta$\\n第二", "b": "\\u4e2d \\"q\\""}')
     assert mixed == {"a": "$\\theta$\n第二", "b": '中 "q"'}
     # Correctly escaped LaTeX is untouched.
-    assert dp.parse_json_object('{"a": "$\\\\theta$"}') == {"a": "$\\theta$"}
+    assert parse_json_object('{"a": "$\\\\theta$"}') == {"a": "$\\theta$"}
 
 
 def test_parse_json_object_handles_fences_prose_and_latex():
-    assert dp.parse_json_object('```json\n{"a": 1}\n```') == {"a": 1}
-    assert dp.parse_json_object('好的：{"a": "x"} 以上') == {"a": "x"}
-    assert dp.parse_json_object(r'{"a": "$\omega_0$"}') == {"a": r"$\omega_0$"}
+    assert parse_json_object('```json\n{"a": 1}\n```') == {"a": 1}
+    assert parse_json_object('好的：{"a": "x"} 以上') == {"a": "x"}
+    assert parse_json_object(r'{"a": "$\omega_0$"}') == {"a": r"$\omega_0$"}
     latex = r"$\frac{1}{2}$ and \beta"
-    assert dp.parse_json_object('{"a": "%s"}' % latex) == {"a": latex}
-    assert dp.parse_json_object("no json") is None
-    assert dp.parse_json_object("[1, 2]") is None
+    assert parse_json_object('{"a": "%s"}' % latex) == {"a": latex}
+    assert parse_json_object("no json") is None
+    assert parse_json_object("[1, 2]") is None
 
 
 def page_call(page, protocol="responses", call_id="page_1"):

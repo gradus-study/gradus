@@ -34,7 +34,9 @@ STAND_IN_BASIS = "only the outline's sentence, not worked out"
 def _claim_schema() -> Dict[str, Any]:
     ranges: Dict[str, Any] = {
         "type": "object", "maxProperties": _MAX_VARIABLES,
-        "description": "The range of every variable, written as for check_calculation; {} when there is none."}
+        "description": "The range of every variable, written as for check_calculation; {} when there is none. "
+                       "The ends of an interval are numbers, and which of them belong to it is said by a string: "
+                       '0 ≤ x < 1 is {"x": ["interval", 0, 1, "[)"]}.'}
     side = {"type": "string", "minLength": 1, "maxLength": _MAX_SIDE_CHARS}
     return {"type": "object", "additionalProperties": False, "required": ["lhs", "op", "rhs", "vars"],
             "properties": {"lhs": side, "op": {"type": "string", "enum": list(OPERATORS)}, "rhs": side,
@@ -104,10 +106,12 @@ OUTLINE_SCHEMA: Dict[str, Any] = {
     },
 }
 
+#: Filling and submitting in one call: a model that sends one call in a reply would need another for the second.
+SUBMIT_FIELD = "submit"
 #: Fields of the plan outside its items, which an edit may replace.
 _TEXT_FIELDS = ("shape", "point_closed", "handoff_request")
 #: What a call that fills the plan may hold beside ``items``.
-_OUTSIDE_ITEMS = (*_TEXT_FIELDS, "handoff", "turn_focus", "items")
+_OUTSIDE_ITEMS = (*_TEXT_FIELDS, "handoff", "turn_focus", "items", SUBMIT_FIELD)
 #: Said of a filling that cannot be read.
 ENTRIES_FORM = ('items: must be a list with one object for each item to fill, '
                 '{"id": "1", "say": "...", "basis": "...", "run": []}')
@@ -135,6 +139,9 @@ FILL_SCHEMA: Dict[str, Any] = {
         "point_closed": _TEXT_OR_NULL,
         "handoff": {"type": "string", "enum": list(HANDOFFS)},
         "handoff_request": _TEXT_OR_NULL,
+        SUBMIT_FIELD: {"type": "boolean",
+                       "description": "true hands the plan in with this call, as submit_plan would; false when left "
+                                      "out."},
     },
 }
 
@@ -659,7 +666,7 @@ def plan_listing(plan: TurnPlan, results: Mapping[str, Sequence[str]], problems:
 
 __all__ = [
     "ACADEMIC_AFFAIRS", "CITATION", "ENTRIES_FORM", "FILL_SCHEMA", "Filled", "Given", "HANDOFFS", "LISTS", "MAX_CLAIMS_PER_ITEM",
-    "NONE_MARK", "OUTLINE_SCHEMA", "PlanItem", "Problem", "STAND_IN_BASIS", "TurnPlan", "citation_problems",
+    "NONE_MARK", "OUTLINE_SCHEMA", "PlanItem", "Problem", "STAND_IN_BASIS", "SUBMIT_FIELD", "TurnPlan", "citation_problems",
     "citations", "cited_materials", "fill_plan", "format_problems", "handoff_named", "plan_listing", "read_plan",
     "salvage",
 ]

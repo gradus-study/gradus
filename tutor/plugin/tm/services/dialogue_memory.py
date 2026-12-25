@@ -15,6 +15,8 @@ import time
 from html import escape
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
+from tm.infra.model_json import read_arguments
+
 from .conversation_context import history_math, summary_archive_ids
 from .session_source import SessionSourceReader
 from .attachment_notes import without_notes
@@ -194,8 +196,11 @@ class EarlierTurns:
         """
         if len(self.reads) >= MAX_READS:
             return self._error("read_source_limit")
+        sent = read_arguments(raw)
+        if sent.problem:
+            return {"error": sent.problem}
         try:
-            args = SessionSourceArguments.model_validate(json.loads(raw))
+            args = SessionSourceArguments.model_validate(sent.value)
         except (ValueError, TypeError):
             return self._error("invalid_arguments")
         text = self._texts.get(args.archive_id)

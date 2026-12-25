@@ -3,6 +3,7 @@
 import asyncio
 import json
 import time
+from pathlib import Path
 
 import pytest
 from plans import assumption, claim, filling, handed_over, item, outline, plan_calls, teaching_plan
@@ -169,7 +170,7 @@ def test_a_change_that_was_not_made_is_not_submitted():
 
 @pytest.mark.parametrize("calls, answer", [
     ([(SUBMIT, {})], "there is no plan yet"), ([set_("1", say="x")], "no plan to fill"),
-    ([(OUTLINE, "{broken")], "must be one JSON object"), ([(OUTLINE, {"points": "x"})], "points: must be a list")])
+    ([(OUTLINE, "{broken")], "Expecting property name enclosed in double quotes"), ([(OUTLINE, {"points": "x"})], "points: must be a list")])
 def test_a_call_that_makes_no_plan_says_why_and_the_next_can(calls, answer):
     result, gateway = loop([reply(*calls), reply((OUTLINE, plan()), (SUBMIT, {}))])
     assert answer in told(gateway)[0] and result.completed_after == ""
@@ -461,6 +462,117 @@ def test_without_tools_an_outline_sent_twice_is_asked_for_its_filling():
     result, gateway = loop([as_json(bare), as_json(bare), as_json({**bare, "fill": filling(CHAIN)})], model="json-resp")
     assert "Not filled: 1, 2, 3, 4, q1." in last_words(gateway) and '"fill": {"items"' in last_words(gateway)
     assert result.completed_after == "" and result.gist_used == 0
+
+
+# ── filled and submitted in one call ──
+
+
+def handing_in(call, value=True):
+    name, args = call
+    return name, {**args, "submit": value}
+
+
+@pytest.mark.parametrize("model", ["resp", "chat"])
+@pytest.mark.parametrize("value", [True, "true"])
+def test_the_call_that_fills_the_plan_can_submit_it(model, value):
+    result, gateway = loop([reply(OUTLINED, model=model), reply(handing_in(FILLED, value), model=model)], model=model)
+    assert result.completed_after == "" and result.gist_used == 0 and len(gateway.calls) == 2
+    assert outcomes(result) == [("outline", "changed"), ("fill", "changed"), ("submit", "submitted")]
+    assert result.revisions[-1]["with_fill"] is True
+
+
+@pytest.mark.parametrize("value", [False, None])
+def test_without_submit_the_filled_plan_is_only_shown(value):
+    result, gateway = loop([reply(OUTLINED), reply(handing_in(FILLED, value)), reply((SUBMIT, {}))])
+    assert told(gateway)[-1].startswith("Draft 2. No problem found.") and len(gateway.calls) == 3
+    assert result.completed_after == "" and "with_fill" not in result.revisions[-1]
+
+
+@pytest.mark.parametrize("cells, answer", [
+    ({"say": "x", "run": [WRONG]}, "Not submitted: 1, as shown with the draft."),
+    ({"say": "x", "basis": "[material 9]"}, "Not submitted: 1, as shown with the draft."),
+    ({"say": ""}, "Not submitted. Not filled: 1. Fill them now with fill_plan"),
+    ({"gist": "the opposite"}, "Not submitted yet. Filled before a change this reply made"),
+])
+def test_filled_and_submitted_with_a_problem_it_comes_back_as_from_a_submission(cells, answer):
+    draft = plan(item("1", "one", gist="first"))
+    ends = [reply(handing_in(set_("1", say="right", run=[], basis="")))]
+    together, gateway = loop([reply((OUTLINE, draft)), reply(handing_in(set_("1", **cells))), *ends])
+    apart, other = loop([reply((OUTLINE, draft)), reply(set_("1", **cells), (SUBMIT, {})), *ends])
+    said = told(gateway)[1]
+    assert answer in said and said == "\n".join(told(other)[1:3])
+    assert outcomes(together) == outcomes(apart) and together.completed_after == apart.completed_after == ""
+
+
+def test_a_submission_beside_the_one_of_the_filling_is_not_a_second_one():
+    draft = plan(item("1", "one"))
+    result, gateway = loop([reply((OUTLINE, draft)), reply(handing_in(set_("1", run=[WRONG])), (SUBMIT, {})),
+                            reply(handing_in(set_("1", run=[RIGHT])), (SUBMIT, {}))])
+    assert result.completed_after == "" and len(gateway.calls) == 3
+    assert [row["outcome"] for row in result.revisions if row["action"] == "submit"] == ["refused", "submitted"]
+    assert told(gateway)[2] == "Not submitted: 1, as shown with the draft."
+    # After another change it is a new one.
+    result, gateway = loop([reply((OUTLINE, draft)), reply(handing_in(set_("1", run=[WRONG])), set_("1", run=[RIGHT]),
+                                                           (SUBMIT, {}))])
+    assert result.completed_after == "" and len(gateway.calls) == 2
+
+
+def test_submit_alone_hands_in_the_draft_that_is_there():
+    result, gateway = loop([reply(OUTLINED), reply(FILLED), reply((FILL, {"submit": True}))])
+    assert result.completed_after == "" and len(gateway.calls) == 3 and result.plan.said().startswith("one")
+    result, gateway = loop([reply((FILL, {"submit": True})), reply(OUTLINED), reply(handing_in(FILLED))])
+    assert told(gateway)[0].count("outline is missing") == 1 and result.completed_after == ""
+
+
+def test_a_change_not_made_whole_is_not_submitted_with_it():
+    half = FILL, {"items": [{"id": "1", "say": "new"}, {"id": "9", "say": "x"}]}
+    result, gateway = loop([reply(OUTLINED), reply(FILLED), reply(handing_in(half)), reply((SUBMIT, {}))])
+    assert "Not done, entry 2" in told(gateway)[-1] and "Not submitted: the change before it" in told(gateway)[-1]
+    assert result.completed_after == "" and result.plan.points[0].say == "new"
+
+
+def test_without_tools_submit_changes_nothing():
+    whole = {"outline": outline(CHAIN), "fill": filling(CHAIN)}
+    plain, _ = loop([as_json(whole)], model="json-resp")
+    marked, _ = loop([as_json({**whole, "fill": {**whole["fill"], "submit": False}})], model="json-resp")
+    assert outcomes(plain) == outcomes(marked) and "with_fill" not in marked.revisions[-1]
+
+
+# ── arguments that cannot be read ──
+
+BROKEN = json.loads((Path(__file__).parents[1] / "fixtures/teaching_plans/fill-arguments.json").read_text("utf-8"))["interval_closed_by_a_parenthesis"]
+
+
+def test_an_unreadable_call_is_told_the_place_and_costs_no_revision(monkeypatch):
+    monkeypatch.setattr(pd, "MAX_REVISIONS", 2)
+    result, gateway = loop([reply(OUTLINED), *[reply((FILL, BROKEN), (SUBMIT, {}))] * 3, reply(FILLED, (SUBMIT, {}))])
+    assert told(gateway)[-2].startswith("Nothing was changed. The arguments are not valid JSON.")
+    assert '["interval", 0, 1>>>), "n"' in told(gateway)[-2] and "Expected there: , or ]." in told(gateway)[-2]
+    assert result.completed_after == "" and result.gist_used == 0 and len(gateway.calls) == 5
+
+
+def test_calls_that_stay_unreadable_end_the_run():
+    result, gateway = loop([reply(OUTLINED), *[reply((FILL, BROKEN))] * 9])
+    assert result.completed_after == "unreadable" and len(gateway.calls) == 1 + dp.MAX_UNREAD_REPLIES
+    # An entry that points to nothing changes nothing either.
+    result, gateway = loop([reply(OUTLINED), reply(FILLED), *[reply(set_("9", say="x"))] * 9])
+    assert result.completed_after == "unreadable" and len(gateway.calls) == 2 + dp.MAX_UNREAD_REPLIES
+    result, gateway = loop([reply((OUTLINE, "{broken"))] * 9)
+    assert result.detail == "unreadable" and len(gateway.calls) == dp.MAX_UNREAD_REPLIES
+
+
+def test_a_call_that_changed_something_is_counted_as_before():
+    half = FILL, {"items": [{"id": "1", "say": "new"}, {"id": "9", "say": "x"}]}
+    result, gateway = loop([reply(OUTLINED), reply(FILLED), *[reply(half)] * 9])
+    assert result.completed_after == "revision_limit" and len(gateway.calls) == pd.MAX_REVISIONS + 1
+
+
+def test_without_tools_a_broken_plan_is_told_the_place():
+    whole = {"outline": outline(CHAIN), "fill": filling(CHAIN)}
+    broken = json.dumps(whole).replace('"say": "one"', '"say": "the "one" here"'), None
+    result, gateway = loop([broken] * 3 + [as_json(whole)], model="json-resp")
+    assert '"say": "the ">>>one" here"' in last_words(gateway) and '{"outline": {"student"' in last_words(gateway)
+    assert result.completed_after == ""
 
 
 # ── ends without a submission ──

@@ -14,11 +14,11 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
-from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple, Union
 
 from .dialogue_focus import FIELD as FOCUS_FIELD
 from .plan_claims import ClaimRunner
-from .teaching_plan import (NONE_MARK, Given, Problem, TurnPlan, citation_problems, fill_plan, format_problems,
+from .teaching_plan import (NONE_MARK, SUBMIT_FIELD, Given, Problem, TurnPlan, citation_problems, fill_plan, format_problems,
                             plan_listing, read_plan, salvage)
 
 OUTLINE = "write_outline"
@@ -26,8 +26,9 @@ FILL = "fill_plan"
 SUBMIT = "submit_plan"
 TOOL_NAMES = (OUTLINE, FILL, SUBMIT)
 _ACTIONS = {OUTLINE: "outline", FILL: "fill", SUBMIT: "submit"}
-#: ``write_outline`` and ``fill_plan`` calls of one turn together, unusable ones included. Until all is filled
+#: ``write_outline`` and ``fill_plan`` calls of one turn together, those that changed something in part included. Until all is filled
 #: once, a call after which less is left to fill does not count, so filling point by point is never cut short.
+#: Nor does one that changed nothing because it could not be read or done; a reply of these is ``unread``.
 MAX_REVISIONS = 6
 #: Seconds a turn may go on improving a draft it could already use.
 REVISION_SECONDS = 60.0
@@ -44,7 +45,8 @@ class PlanDrafting:
         revisions: one entry per call for the turn record. It holds ids, counts, times and kinds of
             result, never what an item or a claim says. ``with_outline`` counts the points of a plan that was
             filled in the reply that outlined it, ``dependents`` those a submission was held back for, or
-            would have been with more time, those whose own gist or ``from`` changed included.
+            would have been with more time, those whose own gist or ``from`` changed included. ``with_fill``
+            marks a submission that came as the ``submit`` of a ``fill_plan`` call.
     """
 
     def __init__(self, claims: ClaimRunner, *, has_course: bool = False) -> None:
@@ -63,12 +65,15 @@ class PlanDrafting:
         self._change_failed = False
         self._listed = False
         self._outlined_now = False
+        # What the last call of this reply was told, when that call filled and submitted.
+        self._submitted_with_fill = ""
         self._filled_now: Set[str] = set()
         # The plan when this reply began; ``None`` too once the reply has written a new outline.
         self._before_reply: Optional[TurnPlan] = None
         self._outdated: Set[str] = set()
         self._left_before: Optional[int] = None
         self._stalled = False
+        self._changes = self._lost = 0
         self._drafts = 0
         self._was_filled = False
         self._written = 0
@@ -79,6 +84,8 @@ class PlanDrafting:
     def begin_reply(self) -> None:
         """A new model reply starts: what a failed change held back may now be submitted."""
         self._change_failed = self._listed = self._outlined_now = self._stalled = False
+        self._changes = self._lost = 0
+        self._submitted_with_fill = ""
         self._filled_now, self._outdated = set(), set()
         self._before_reply = self._plan
         self._left_before = self._to_fill() if self._plan is not None else None
@@ -90,6 +97,10 @@ class PlanDrafting:
     def stalled(self) -> bool:
         """Whether this reply submitted a plan that was there before it, not filled, and filled none of it."""
         return self._stalled
+
+    def unread(self) -> bool:
+        """Whether this reply meant to change the plan and nothing of it could be read or done."""
+        return bool(self._lost) and self._lost == self._changes
 
     def usable(self) -> bool:
         """Whether some draft was filled and had a usable form."""
@@ -129,12 +140,12 @@ class PlanDrafting:
 
     # ── the calls ──
 
-    async def handle(self, name: str, args: Optional[Mapping[str, Any]], given: Given,
+    async def handle(self, name: str, args: Union[Mapping[str, Any], str], given: Given,
                      deadline: Optional[float], *, may_wait: bool = True) -> Tuple[str, bool]:
         """Carry out one call.
 
         Args:
-            args: the parsed arguments, ``None`` when they were not a JSON object.
+            args: the parsed arguments, or what to tell the model when they could not be read.
             given: what the planner had been given when it wrote this reply.
             deadline: the monotonic time by which claims have to be finished.
             may_wait: whether there is time for another reply, so that a submission can be held back.
@@ -142,19 +153,35 @@ class PlanDrafting:
         Returns:
             What to tell the model, and whether the plan is submitted.
         """
+        if name == SUBMIT:
+            # The same submission twice in one reply is one.
+            return (self._submitted_with_fill, False) if self._submitted_with_fill else self._hand_in(given, may_wait)
         started = time.monotonic()
         entry: Dict[str, Any] = {"action": _ACTIONS[name]}
-        if name == SUBMIT:
-            text, submitted = self._submit(given, entry, may_wait and not self.over())
-        else:
-            left = self._to_fill()
-            self._drafts += 1
-            text, submitted = await self._change(name, args, given, deadline, entry), False
-            # Each call that is not counted leaves less to fill, so their number is limited as well.
-            if name != FILL or self._was_filled or not self._to_fill() < left:
-                self._written += 1
-            if self._plan is not None and self._plan.said() and not self._plan.unfilled:
-                self._was_filled = True
+        self._submitted_with_fill = ""
+        left = self._to_fill()
+        self._drafts += 1
+        self._changes += 1
+        text = await self._change(name, args, given, deadline, entry)
+        if entry["outcome"] == "unreadable" or entry.get("left_out") and not entry["items"]:
+            self._lost += 1
+        # Each call that is not counted leaves less to fill, so their number is limited as well.
+        elif name != FILL or self._was_filled or not self._to_fill() < left:
+            self._written += 1
+        if self._plan is not None and self._plan.said() and not self._plan.unfilled:
+            self._was_filled = True
+        entry["seconds"] = round(time.monotonic() - started, 3)
+        self.revisions.append(entry)
+        if name != FILL or self._plan is None or not _submits(args):
+            return text, False
+        answer, submitted = self._hand_in(given, may_wait, with_fill=True)
+        self._submitted_with_fill = answer
+        return f"{text}\n{answer}", submitted
+
+    def _hand_in(self, given: Given, may_wait: bool, **logged: bool) -> Tuple[str, bool]:
+        started = time.monotonic()
+        entry: Dict[str, Any] = {"action": _ACTIONS[SUBMIT], **logged}
+        text, submitted = self._submit(given, entry, may_wait and not self.over())
         entry["seconds"] = round(time.monotonic() - started, 3)
         self.revisions.append(entry)
         return text, submitted
@@ -162,16 +189,16 @@ class PlanDrafting:
     def _to_fill(self) -> int:
         return len(self._plan.unfilled) if self._plan is not None else 0
 
-    async def _change(self, name: str, args: Optional[Mapping[str, Any]], given: Given,
+    async def _change(self, name: str, args: Union[Mapping[str, Any], str], given: Given,
                       deadline: Optional[float], entry: Dict[str, Any]) -> str:
         before, left_out = self._plan, ()
         if name == FILL and before is None:
             return self._unread(entry, f"There is no plan to fill: its outline is missing. Write it with {OUTLINE}.")
-        if args is None:
-            return self._unread(entry, "Nothing was changed: the arguments must be one JSON object.")
+        if isinstance(args, str):
+            return self._unread(entry, f"Nothing was changed. {args}")
         if name == FILL:
             focus = args.get(FOCUS_FIELD) if self._has_course else None
-            filled = fill_plan(before, args, may_be_empty=focus is not None)
+            filled = fill_plan(before, args, may_be_empty=focus is not None or _submits(args))
             plan, changed, left_out = filled.plan, filled.changed, filled.refused
             if focus is not None:
                 self._focus, changed = focus, (*changed, FOCUS_FIELD)
@@ -297,12 +324,16 @@ class PlanDrafting:
         unfilled = [p.where for p in problems if p.code == "not_filled"]
         found = [p for p in problems if p.code != "not_filled"]
         parts = [f"Not submitted. Not filled: {', '.join(unfilled)}. Fill them now with {FILL}, the say, basis "
-                 f"and run of each, and then call {SUBMIT}."] if unfilled else []
+                 f"and run of each, with {SUBMIT_FIELD} true."] if unfilled else []
         if found and self._listed:
             parts.append(f"Not submitted: {_places(found)}, as shown with the draft.")
         elif found:
             parts.append("Not submitted. " + " ".join(f"{p.where}: {p.message}." for p in found))
         return " ".join(parts)
+
+
+def _submits(args: Union[Mapping[str, Any], str]) -> bool:
+    return isinstance(args, Mapping) and args.get(SUBMIT_FIELD) in (True, "true")
 
 
 def _logged(id_: str) -> str:
