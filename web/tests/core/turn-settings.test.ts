@@ -123,6 +123,23 @@ test("until the choice is read the server looks it up, and off stays off", async
   assert.deepEqual([toolsFor(on), toolsFor(off)], [["reason", "web_search"], ["reason"]]);
 });
 
+test("an answer counts although a later question about it found nothing", async () => {
+  const answers: { give: (tools: StudentTools) => void; fail: (error: Error) => void }[] = [];
+  const { toolsFor, refresh } = createToolChoice({
+    readStudentTools: () => new Promise((give, fail) => void answers.push({ give, fail })),
+  });
+  const session = { ...createSessionEntry("draft", "en"), webSearch: false };
+  for (let round = 0; round < 3; round += 1) refresh();
+  answers[2].fail(new Error("down"));
+  answers[1].give(chosen(["reason"]));
+  await settle();
+  assert.deepEqual(toolsFor(session), ["reason"]);
+  // But never an older one over a newer one.
+  answers[0].give(chosen(["paper_search"]));
+  await settle();
+  assert.deepEqual(toolsFor(session), ["reason"]);
+});
+
 test("another account gets nothing of the last one's choice, not even one that comes late", async () => {
   let answer = (_: StudentTools) => {};
   const { toolsFor, refresh, reset } = await choiceOf(async () => chosen(["reason"]));
