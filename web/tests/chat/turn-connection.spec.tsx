@@ -1,0 +1,274 @@
+// MIT-licensed project file (not derived from DeepTutor sources).
+// What the page does with the connection of a turn: when it opens, asks again, gives up and closes,
+// and what it tells the learner. The real chat state and turn client run over a stand-in network.
+import { act, render } from "@testing-library/react";
+import { useLayoutEffect } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { ChatStateAdapterProvider, useChatStateAdapter } from "@/features/chat/ChatStateAdapter";
+import { releaseSentFiles } from "@/features/chat/controllers/uploads";
+import { initI18n } from "@/i18n/init";
+import { notify } from "@/lib/notifications";
+import { updateRecoveryPrincipal } from "@/lib/recovery-principal";
+
+initI18n("zh");
+
+vi.mock("@/lib/notifications", () => ({ notify: vi.fn() }));
+vi.mock("@/features/chat/controllers/uploads", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  releaseSentFiles: vi.fn(),
+}));
+
+const LOST = "生成过程中连接已断开，请重新发送消息。";
+const UNREACHABLE = "无法连接到服务器，请检查网络后重试。";
+
+type Json = Record<string, unknown>;
+
+class Socket extends EventTarget {
+  static all: Socket[] = [];
+  /** What a new connection meets: a server, silence, or a refusal. */
+  static network: "up" | "silent" | "down" = "up";
+  readyState = 0;
+  commands: Json[] = [];
+  constructor() {
+    super();
+    Socket.all.push(this);
+    const { network } = Socket;
+    if (network === "silent") return;
+    queueMicrotask(() => {
+      if (network === "down") return this.drop();
+      this.readyState = 1;
+      this.dispatchEvent(new Event("open"));
+    });
+  }
+  send(raw: string) {
+    this.commands.push(JSON.parse(raw));
+  }
+  close() {
+    this.readyState = 3;
+  }
+  drop() {
+    this.readyState = 3;
+    this.dispatchEvent(new Event("close"));
+  }
+  receive(message: Json) {
+    this.dispatchEvent(
+      new MessageEvent("message", { data: JSON.stringify({ protocol_version: "8.0", ...message }) }),
+    );
+  }
+  sent(type: string) {
+    return this.commands.filter((command) => command.type === type);
+  }
+}
+
+let chat: ReturnType<typeof useChatStateAdapter>;
+let reads = 0;
+let session: Json;
+let unmount: () => void;
+
+function Page() {
+  const current = useChatStateAdapter();
+  useLayoutEffect(() => void (chat = current));
+  return null;
+}
+
+const step = (work: () => unknown) => act(async () => void (await work()));
+const pass = (ms: number) => step(() => vi.advanceTimersByTimeAsync(ms));
+const last = () => Socket.all.at(-1)!;
+const answer = () => chat.state.messages.at(-1)!;
+const said = () => vi.mocked(notify).mock.calls;
+const error = (durationMs: number) => ({ tone: "error", durationMs });
+
+const event = (seq: number, type: string, metadata: Json = {}, content = "") => ({
+  type, source: "chat", stage: "", content, metadata,
+  session_id: "s1", turn_id: "t1", seq, timestamp: seq,
+});
+const ids = { user_message_id: 1, assistant_message_id: 2, parent_message_id: null };
+
+async function ask() {
+  await step(() => void chat.sendMessage("Why?"));
+  await pass(200);
+}
+/** Ask, and get the beginning of an answer. */
+async function beginAnswer() {
+  await ask();
+  await step(() => {
+    last().receive(event(1, "session", { session_id: "s1", turn_id: "t1" }));
+    last().receive(event(2, "content", {}, "Because"));
+  });
+  return last();
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  updateRecoveryPrincipal({ enabled: false, authenticated: true });
+  localStorage.clear();
+  sessionStorage.clear();
+  Socket.all = [];
+  Socket.network = "up";
+  reads = 0;
+  session = { id: "s1", session_id: "s1", title: "", preferences: {}, messages: [] };
+  vi.mocked(notify).mockClear();
+  vi.mocked(releaseSentFiles).mockClear();
+  vi.stubGlobal("WebSocket", Socket);
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+    if (!/\/sessions\/s1(\?|$)/.test(String(input))) return Response.json({});
+    reads += 1;
+    return Response.json(session);
+  });
+  ({ unmount } = render(
+    <ChatStateAdapterProvider>
+      <Page />
+    </ChatStateAdapterProvider>,
+  ));
+  await step(() => void chat.newSession());
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("goes on with an answer where the connection was lost", async () => {
+  const first = await beginAnswer();
+  await step(() => first.drop());
+  await pass(1_000);
+
+  expect(last()).not.toBe(first);
+  expect(last().sent("start_turn")).toEqual([]);
+  expect(last().sent("resume_from")).toMatchObject([{ turn_id: "t1", seq: 2 }]);
+  await step(() => {
+    last().receive(event(3, "content", {}, " of this."));
+    last().receive(event(4, "done", { status: "completed", ...ids }));
+  });
+  expect([chat.state.isStreaming, answer().content]).toEqual([false, "Because of this."]);
+  expect(said()).toEqual([]);
+});
+
+it("asks again when a running turn has been silent for as long as the settings allow", async () => {
+  const socket = await beginAnswer();
+  await pass(170_000);
+  const before = socket.sent("resume_from").length;
+  await pass(30_000);
+  expect(socket.sent("resume_from").length).toBe(before + 1);
+  // Not on every look: it has just asked.
+  await pass(60_000);
+  expect(socket.sent("resume_from").length).toBe(before + 1);
+  expect(chat.state.isStreaming).toBe(true);
+});
+
+it("does not ask again while the turn waits for the student", async () => {
+  const socket = await beginAnswer();
+  await step(() => socket.receive(event(3, "tool_result", {
+    tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "Which?" }] } },
+  })));
+  await pass(10_000);
+  const before = socket.sent("resume_from").length;
+  await pass(400_000);
+  expect(socket.sent("resume_from").length).toBe(before);
+});
+
+it("keeps the connection of a finished turn a while, for the title that comes after it", async () => {
+  const socket = await beginAnswer();
+  await step(() => socket.receive(event(3, "done", { status: "completed", ...ids })));
+  const token = chat.sidebarRefreshToken;
+  await pass(4_900);
+  expect(chat.sidebarRefreshToken).toBe(token);
+  await pass(200);
+  expect(chat.sidebarRefreshToken).toBe(token + 1);
+  await step(() => socket.receive(event(4, "session_meta", { title: "Causes" })));
+  await pass(9_800);
+  expect(socket.readyState).toBe(1);
+  await pass(200);
+  expect(socket.readyState).toBe(3);
+});
+
+it("reads the conversation when a finished turn does not say what it saved", async () => {
+  const socket = await beginAnswer();
+  await step(() => socket.receive(event(3, "done", { status: "completed" })));
+  await pass(0);
+  expect(reads).toBe(1);
+});
+
+it("does not read it when the turn failed", async () => {
+  const socket = await beginAnswer();
+  await step(() => socket.receive(event(3, "done", { status: "failed" })));
+  await pass(0);
+  expect(reads).toBe(0);
+});
+
+it("says so when it gives up connecting", async () => {
+  Socket.network = "down";
+  await ask();
+  await pass(20_000);
+
+  expect(chat.state.isStreaming).toBe(false);
+  expect(said()).toEqual([[LOST, error(6_000)]]);
+  expect(answer().events?.at(-1)).toMatchObject({
+    type: "error", content: LOST, metadata: { status: "failed", turn_terminal: true },
+  });
+});
+
+it("marks a message as unsent when no connection opens in time", async () => {
+  Socket.network = "silent";
+  await ask();
+  await pass(11_000);
+  expect(chat.state.isStreaming).toBe(true);
+  await pass(2_000);
+
+  expect(answer()).toMatchObject({ content: "Why?", failedSubmission: true });
+  expect(said()).toEqual([[UNREACHABLE, error(6_000)]]);
+});
+
+it("puts the reason into an answer that could not be asked for again", async () => {
+  const socket = await beginAnswer();
+  await step(() => socket.receive(event(3, "done", { status: "completed", ...ids })));
+  Socket.network = "silent";
+  await step(() => void chat.regenerateLastMessage());
+  await pass(13_000);
+
+  expect(chat.state.isStreaming).toBe(false);
+  expect(answer().events?.at(-1)).toMatchObject({ type: "error", content: UNREACHABLE });
+  expect(said()).toEqual([[UNREACHABLE, error(6_000)]]);
+});
+
+it("hands over the files of a message once the server has taken it", async () => {
+  const file = { type: "file", filename: "a.pdf", id: "up-1", url: "/a", upload: true };
+  await step(() => void chat.sendMessage("Why?", [file]));
+  await pass(200);
+  expect(releaseSentFiles).not.toHaveBeenCalled();
+  await step(() => last().receive(event(1, "session", { session_id: "s1", turn_id: "t1" })));
+  expect(releaseSentFiles).toHaveBeenCalledExactlyOnceWith("s1", [
+    expect.objectContaining({ id: "up-1" }),
+  ]);
+});
+
+it("says so when the copy of an unsent message cannot follow into its conversation", async () => {
+  await ask();
+  localStorage.clear();
+  sessionStorage.clear();
+  await step(() => last().receive(event(1, "session", { session_id: "s1", turn_id: "t1" })));
+
+  expect(said()).toEqual([[expect.stringMatching(/^部分未发送的消息无法转入/), error(10_000)]]);
+  expect(chat.state.sessionId).toBe("s1");
+});
+
+it("keeps nothing of an account that is no longer signed in", async () => {
+  const socket = await beginAnswer();
+  await step(() => updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "u2" }));
+  expect(socket.readyState).toBe(3);
+  await step(() => socket.receive(event(3, "content", {}, " of")));
+
+  expect(chat.state).toMatchObject({ messages: [], isStreaming: false });
+  await pass(400_000);
+  expect(Socket.all).toHaveLength(1);
+});
+
+it("closes its connections when the page goes", async () => {
+  const socket = await beginAnswer();
+  await step(unmount);
+  expect(socket.readyState).toBe(3);
+  await pass(400_000);
+  expect(Socket.all).toHaveLength(1);
+});

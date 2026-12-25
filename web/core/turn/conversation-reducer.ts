@@ -31,12 +31,15 @@ import {
   type MessageTraceMetadata,
 } from "./trace-memory";
 import { reconcileTurnIds } from "./turn-reconcile";
+import type { ConnectionProblem } from "./turn-report";
 import { restoredFailedMessage } from "./unsent-message";
 import type { WorkspaceMode } from "./workspace-mode";
 
 export interface ConversationReducerOptions {
   /** The language answers are asked for. Read when it is needed, because it can change at any time. */
   responseLanguage: () => string;
+  /** The interface's words for why a turn ended, kept in its answer. */
+  problemText?: (problem: ConnectionProblem) => string;
 }
 
 /** A session as the server describes it. ``LOAD_SESSION`` applies it and
@@ -117,7 +120,7 @@ export type Action =
       type: "STREAM_END";
       key: string;
       status?: SessionRuntimeStatus;
-      errorMessage?: string;
+      problem?: ConnectionProblem;
       turnId?: string | null;
       /** The turn never left this tab: the WebSocket could not connect, so
        *  the server never saw the user's message (#1594). */
@@ -866,9 +869,14 @@ function reduce(
             source: "transport",
             stage: "",
             turn_id: action.turnId ?? undefined,
-            content: action.errorMessage ?? [...events].reverse().find((event) => event.type === "error")?.content ?? "",
+            content: action.problem
+              ? options.problemText?.(action.problem) ?? ""
+              : events.findLast((event) => event.type === "error")?.content ?? "",
             timestamp: Date.now() / 1000,
-            metadata: { turn_terminal: true, status: action.status, retryable: action.status !== "cancelled" },
+            metadata: {
+              turn_terminal: true, status: action.status, retryable: action.status !== "cancelled",
+              ...(action.problem ? { problem: action.problem } : {}),
+            },
           }];
         }
         if (repaired === last.content && trace === last.trace && events === last.events) return messages;

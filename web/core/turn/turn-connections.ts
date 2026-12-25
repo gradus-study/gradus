@@ -1,0 +1,283 @@
+// Modified by the Gradus project, 2026.
+// SPDX-License-Identifier: Apache-2.0
+// Derived from DeepTutor: web/features/chat/ChatStateAdapter.tsx.
+/** The connections turns run over: one for each conversation that needs it, opened when something is
+ *  sent or followed, and closed once its turn has reported everything. */
+import type { ClientCommand } from "@/contracts/generated/turn-protocol";
+import { hasPendingAskUserInMessages } from "./ask-user-state";
+import type { Conversations } from "./conversation-reducer";
+import type { SessionEntry } from "./conversation-state";
+import { decideIdleTurnRecovery } from "./idle-recovery";
+import type { ChatMessage, StreamEvent } from "./protocol";
+import { SUBMIT_CONNECT_RETRY_INTERVAL_MS, SUBMIT_CONNECT_RETRY_LIMIT } from "./send-retry";
+import type { ConnectionProblem, TurnReport } from "./turn-report";
+import { UnifiedTurnClient } from "./UnifiedTurnClient";
+
+export type TurnClient = Pick<
+  UnifiedTurnClient,
+  "connected" | "connect" | "disconnect" | "send" | "sendAwaitingAck" | "setResumeState"
+>;
+/** For the arguments see ``UnifiedTurnClient``. */
+export type ConnectTurn = (
+  ...handlers: ConstructorParameters<typeof UnifiedTurnClient>
+) => TurnClient;
+
+export interface TurnConnection {
+  /** The conversation it serves. */
+  key: string;
+  client: TurnClient;
+  /** The last answer to the tutor's question, with the id it is sent under. */
+  replyCommand?: { fingerprint: string; commandId: string };
+}
+
+export interface TurnConnectionsOptions {
+  conversations: Conversations;
+  connect?: ConnectTurn;
+  onProblem: TurnReport["onProblem"];
+  /** A connection has news of the turn it serves. Called in a step. */
+  receive(key: string, event: StreamEvent): void;
+  /** A turn that the page has already ended says under which ids it was saved. In a step. */
+  settleSavedRows(key: string, event: StreamEvent): void;
+  /** Changes when the account does, or when the page is gone: what was asked before is void. */
+  generation(): number;
+}
+
+export interface SendOptions {
+  /** Resolve with whether the server accepted it, not with whether it was handed over. */
+  awaitAck?: boolean;
+  /** False when the command itself asks for the turn's events: a new connection must not ask too. */
+  resume?: boolean;
+}
+
+export interface TurnConnections {
+  /** The connection of a conversation, if it has one. */
+  get(key: string): TurnConnection | undefined;
+  /** The same, opened if needed. */
+  open(key: string, options?: Pick<SendOptions, "resume">): TurnConnection;
+  /** Hand over a command for the turn that is running here, as soon as there is a connection.
+   *  Without one for too long, the turn ends as failed. */
+  send(key: string, command: ChatMessage | ClientCommand, options?: SendOptions): Promise<boolean>;
+  /** The conversation is known under another key now. */
+  move(key: string, newKey: string): void;
+  /** Ask again for the news of running turns that have had none for this long. */
+  resumeSilent(silentMs: number): void;
+
+  /** A turn starts here. If the one before is not over yet, its connection keeps to itself what
+   *  that one still reports. */
+  noteTurnStart(key: string): void;
+  /** How many turns this page has started here. */
+  startedTurns(key: string): number;
+  /** The turn has failed or was stopped but is not over: the server is still saving it and takes
+   *  no other. `client` will report its end. */
+  noteEnding(key: string, client: TurnClient): void;
+  isEnding(key: string): boolean;
+  /** The turn is over. Its connection stays a while for what the server sends after it. */
+  finish(key: string): void;
+  /** Let the next turn use a new connection. The old one stays a while: the DONE of its turn names
+   *  the rows the server saved, and without them the next message could not name its parent. */
+  retire(key: string, client: TurnClient): void;
+  close(key: string): void;
+
+  /** Close them all. */
+  stop(): void;
+  /** Close them all, and forget which turns are not over. */
+  reset(): void;
+}
+
+/** How long a connection outlives its turn: long enough for the title the server gives the
+ *  conversation, which comes after DONE. */
+const KEEP_AFTER_TURN_MS = 15_000;
+
+export function createTurnConnections(options: TurnConnectionsOptions): TurnConnections {
+  const { conversations, onProblem, generation } = options;
+  const connect = options.connect ?? ((...handlers) => new UnifiedTurnClient(...handlers));
+  const connections = new Map<string, TurnConnection>();
+  /** Connections of turns the page has ended by itself, held until the turn reports what it saved. */
+  const retired = new Set<TurnClient>();
+  /** The turns that are not over, with the connection that will report their end. */
+  const ending = new Map<string, TurnClient>();
+  const started = new Map<string, number>();
+  const timers = new Set<ReturnType<typeof setTimeout>>();
+
+  const sessionOf = (key: string) => conversations.get().sessions[key];
+  const later = (work: () => void, delay: number) => {
+    const timer = setTimeout(() => {
+      timers.delete(timer);
+      work();
+    }, delay);
+    timers.add(timer);
+  };
+  const waitsForStudent = ({ messages, activeTurnId }: SessionEntry) =>
+    hasPendingAskUserInMessages(messages, activeTurnId);
+  const failed = (key: string, problem: ConnectionProblem, submissionFailed = false) => {
+    conversations.dispatch({ type: "STREAM_END", key, status: "failed", problem, submissionFailed });
+    onProblem({ code: problem });
+  };
+
+  function retire(key: string, client: TurnClient): void {
+    if (connections.get(key)?.client === client) connections.delete(key);
+    retired.add(client);
+    later(() => {
+      if (!retired.delete(client)) return;
+      client.disconnect();
+      if (ending.get(key) === client) conversations.step(() => ending.delete(key));
+    }, KEEP_AFTER_TURN_MS);
+  }
+
+  function createConnection(key: string): TurnConnection {
+    const opened = generation();
+    const current = () => opened === generation();
+    const connection: TurnConnection = {
+      key,
+      client: connect(
+        (event) => {
+          if (!current()) return;
+          const { client } = connection;
+          if (!retired.has(client)) {
+            conversations.step(() => options.receive(connection.key, event));
+          } else if (event.type === "done") {
+            // The page already shows the turn as ended.
+            conversations.step(() => {
+              options.settleSavedRows(connection.key, event);
+              if (ending.get(connection.key) === client) ending.delete(connection.key);
+            });
+            retired.delete(client);
+            client.disconnect();
+          }
+        },
+        () => {
+          if (!current() || retired.has(connection.client)) return;
+          const session = sessionOf(connection.key);
+          if (session?.isStreaming && !waitsForStudent(session)) {
+            failed(connection.key, "connectionLost");
+          }
+        },
+        () => {
+          const { client } = connection;
+          // Nobody knows when its end will be reported now, so a waiting message goes.
+          if (!current() || ending.get(connection.key) !== client) return;
+          conversations.step(() => {
+            ending.delete(connection.key);
+            if (!retired.has(client)) retire(connection.key, client);
+          });
+        },
+      ),
+    };
+    return connection;
+  }
+
+  function open(key: string, { resume = true }: Pick<SendOptions, "resume"> = {}): TurnConnection {
+    const session = sessionOf(key);
+    const existing = connections.get(key);
+    if (existing) {
+      if (session) existing.client.setResumeState(session.activeTurnId, session.lastSeq);
+      if (!existing.client.connected) existing.client.connect();
+      return existing;
+    }
+    const connection = createConnection(key);
+    connections.set(key, connection);
+    if (resume && session?.activeTurnId) {
+      connection.client.setResumeState(session.activeTurnId, session.lastSeq);
+    }
+    connection.client.connect();
+    return connection;
+  }
+
+  function send(
+    key: string,
+    command: ChatMessage | ClientCommand,
+    sendOptions: SendOptions = {},
+    attempt = 0,
+  ): Promise<boolean> {
+    if (attempt > 0 && !sessionOf(key)?.isStreaming) return Promise.resolve(false);
+    const { client } = open(key, sendOptions);
+    // The client reconnects by itself and holds on to such a command, so failing to connect must
+    // not end the turn, which is already running.
+    if (sendOptions.awaitAck) return client.sendAwaitingAck(command);
+    if (client.connected) {
+      client.send(command);
+      return Promise.resolve(true);
+    }
+    if (attempt >= SUBMIT_CONNECT_RETRY_LIMIT) {
+      console.error("WebSocket failed to connect after retries");
+      // The command never left this page.
+      failed(key, "unreachable", true);
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      later(
+        () => resolve(send(key, command, sendOptions, attempt + 1)),
+        SUBMIT_CONNECT_RETRY_INTERVAL_MS,
+      );
+    });
+  }
+
+  function resumeSilent(silentMs: number): void {
+    for (const [key, session] of Object.entries(conversations.get().sessions)) {
+      const decision = decideIdleTurnRecovery({
+        isStreaming: session.isStreaming,
+        hasPendingUserInput: waitsForStudent(session),
+        activeTurnId: session.activeTurnId,
+        lastSeq: session.lastSeq,
+        updatedAt: session.updatedAt,
+        now: Date.now(),
+        idleTimeoutMs: silentMs,
+      });
+      if (decision.kind === "none") continue;
+      // Not again at the next look. Silence does not prove that a turn is over, so it goes on.
+      conversations.dispatch({ type: "STREAM_TOUCH", key });
+      if (decision.kind === "resubscribe") void send(key, decision.message);
+    }
+  }
+
+  function stop(): void {
+    connections.forEach(({ client }) => client.disconnect());
+    connections.clear();
+    retired.forEach((client) => client.disconnect());
+    retired.clear();
+    timers.forEach(clearTimeout);
+    timers.clear();
+  }
+
+  return {
+    get: (key) => connections.get(key),
+    open,
+    send,
+    move(key, newKey) {
+      const connection = connections.get(key);
+      if (key === newKey || !connection) return;
+      connections.delete(key);
+      connection.key = newKey;
+      connections.set(newKey, connection);
+    },
+    resumeSilent,
+    noteTurnStart(key) {
+      started.set(key, (started.get(key) ?? 0) + 1);
+      const client = ending.get(key);
+      ending.delete(key);
+      if (client && !retired.has(client)) retire(key, client);
+    },
+    startedTurns: (key) => started.get(key) ?? 0,
+    noteEnding: (key, client) => void ending.set(key, client),
+    isEnding: (key) => ending.has(key),
+    finish(key) {
+      ending.delete(key);
+      const connection = connections.get(key);
+      if (!connection) return;
+      connections.delete(key);
+      // Not one of `timers`: `stop` clears those, and no longer knows this connection.
+      setTimeout(() => connection.client.disconnect(), KEEP_AFTER_TURN_MS);
+    },
+    retire,
+    close(key) {
+      const connection = connections.get(key);
+      connections.delete(key);
+      connection?.client.disconnect();
+    },
+    stop,
+    reset() {
+      stop();
+      ending.clear();
+    },
+  };
+}

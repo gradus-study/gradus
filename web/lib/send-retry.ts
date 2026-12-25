@@ -1,2 +1,2 @@
-export const SUBMIT_CONNECT_RETRY_INTERVAL_MS = 200
-export const SUBMIT_CONNECT_RETRY_LIMIT = 60
+// Modified by the Gradus project, 2026.
+export * from "@/core/turn/send-retry";
