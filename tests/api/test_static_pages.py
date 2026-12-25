@@ -159,7 +159,13 @@ def test_a_signed_out_browser_goes_straight_to_the_unified_login(client):
     assert response.headers["cache-control"] == "no-store"
     # A browser drops a __Host- cookie without these, and then nothing stops a login loop.
     cookie = response.headers["set-cookie"].lower()
-    for attribute in ("__host-gradus_login_started=1", "secure", "httponly", "path=/", "max-age=15"):
+    for attribute in (
+        "__host-gradus_login_started=1",
+        "secure",
+        "httponly",
+        "path=/",
+        "max-age=15",
+    ):
         assert attribute in cookie
 
 
