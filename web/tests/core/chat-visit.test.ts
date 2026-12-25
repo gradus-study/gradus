@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { createChat } from "../../core/turn/chat";
-import { detail, talk } from "./chat-page";
+import { detail, page, talk } from "./chat-page";
 import { last, pass, standInBrowser, type Json } from "./stand-ins";
 
 standInBrowser();
@@ -109,5 +109,41 @@ test("a visit from opening a conversation to coming back after a lost connection
   assert.deepEqual([phase, shown.slice(-2)], ["idle", ["Once more?", "One thing."]]);
 
   assert.deepEqual([at.status.get().endedTurns, [...chat.answering.get()], problems], [4, [], []]);
+  leave();
+});
+
+test("an answer that comes faster than it can be read is not drawn piece by piece", async () => {
+  const { chat, leave } = page();
+  const at = chat.open("s1");
+  await pass(0);
+  await at.ask({ text: "And poles?" });
+  await pass(200);
+  const receive = (seq: number, type: string, metadata: Json = {}, text = "") =>
+    last().receive(seq, type, metadata, text, { turn_id: "t1" });
+  receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  let [drawn, phase] = [0, ""];
+  const stops = [
+    at.messages.subscribe(() => void (drawn += 1)),
+    at.status.subscribe(() => void (phase = at.status.get().phase)),
+  ];
+  for (let seq = 2; seq < 202; seq += 1) receive(seq, "content", {}, "a");
+  // Whoever asks has all of it, and always the same until there is more.
+  const all = at.messages.get();
+  assert.equal(all.at(-1)!.text.length, 200);
+  assert.equal(at.messages.get(), all);
+  assert.ok(drawn <= 1, `drawn ${drawn} times`);
+  await pass(100);
+  assert.ok(drawn >= 1 && drawn <= 2, `drawn ${drawn} times`);
+  // What is not the next words is told at once.
+  receive(202, "content", {}, "b");
+  receive(203, "done", {
+    status: "completed", user_message_id: 3, assistant_message_id: 4, parent_message_id: 2,
+  });
+  assert.equal(phase, "idle");
+  assert.equal(at.messages.get().at(-1)!.state, "done");
+  const before = drawn;
+  await pass(1_000);
+  assert.equal(drawn, before);
+  stops.forEach((stop) => stop());
   leave();
 });

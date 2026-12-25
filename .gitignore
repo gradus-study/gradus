@@ -302,3 +302,8 @@ dmypy.json
 *.mp3
 *.wav
 *.ogg
+
+# ============================================
+# Local certificate of the small Vue page
+# ============================================
+web/probe/*.pem

@@ -802,6 +802,19 @@ function wrapBareLatex(text: string): string {
 // stray dollars
 // ---------------------------------------------------------------------------
 
+/** Whether the first line from `start` on that has a `$`, in the same paragraph, has them in pairs. */
+function isNextDollarPaired(text: string, start: number): boolean {
+  for (let from = start; from < text.length; ) {
+    const newline = text.indexOf("\n", from);
+    const line = text.slice(from, newline === -1 ? text.length : newline);
+    if (!line.trim()) return false;
+    const dollars = line.replace(/\\[\s\S]|\$\$/g, "").match(/\$/g)?.length ?? 0;
+    if (dollars > 0) return dollars % 2 === 0;
+    from += line.length + 1;
+  }
+  return false;
+}
+
 /**
  * Escape every `$` that is not delimiting a formula.
  *
@@ -849,7 +862,8 @@ function escapeStrayDollars(text: string): string {
       // No partner on this line. A lone `$` is currency more often than an
       // unfinished formula, but escaping one mid-stream would flash a
       // backslash at the reader, so leave it: remark-math needs the pair too.
-      out += "$";
+      // It would take the first `$` of a formula in the lines below, though.
+      out += isNextDollarPaired(text, limit + 1) ? "\\$" : "$";
       i += 1;
       continue;
     }

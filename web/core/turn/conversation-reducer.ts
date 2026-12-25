@@ -113,6 +113,8 @@ export type Action =
   | { type: "SET_UNSENT_EDIT"; key: string; edit: UnsentEdit | null }
   | { type: "STREAM_TOUCH"; key: string }
   | { type: "STREAM_EVENT"; key: string; event: StreamEvent }
+  /** Words of a turn that has ended here: they do not make it run again. */
+  | { type: "ADD_REST_OF_ANSWER"; key: string; event: StreamEvent }
   | {
       type: "STREAM_END";
       key: string;
@@ -741,6 +743,39 @@ function reduce(
                 ? action.event.seq || 0
                 : Math.max(session.lastSeq, action.event.seq || 0),
             updatedAt: Date.now(),
+          },
+        },
+      };
+    }
+    case "ADD_REST_OF_ANSWER": {
+      const { key, event } = action;
+      const session = state.sessions[key];
+      // Another turn may have begun below it.
+      const index = session?.messages.findLastIndex(({ role, events }) =>
+        role === "assistant" && events?.some(({ turn_id }) => turn_id === event.turn_id)) ?? -1;
+      if (!session || !event.turn_id || index < 0 || !shouldAppendEventContent(event)) return state;
+      const answer = session.messages[index];
+      const events = answer.events ?? [];
+      // Read again since: a saved answer has it all, and one that is being written gets it all.
+      if ((answer.id ?? 0) > 0 || session.activeTurnId === event.turn_id) return state;
+      if (hasTurnEvent(events, event)) return state;
+      const answeredBy =
+        answer.answeredBy ?? (isAcademicEvent(event) ? "academic" : undefined);
+      const rawContent = (answer.rawContent ?? answer.content) + event.content;
+      const content = finishAnswerText(rawContent, {
+        capability: answer.capability, answeredBy, language: session.language,
+      });
+      const end = events.findIndex(({ metadata }) => metadata?.turn_terminal);
+      return {
+        ...state,
+        sessions: {
+          ...state.sessions,
+          [key]: {
+            ...session,
+            messages: session.messages.with(index, {
+              ...answer, content, rawContent, ...(answeredBy ? { answeredBy } : {}),
+              events: events.toSpliced(end < 0 ? events.length : end, 0, event),
+            }),
           },
         },
       };
