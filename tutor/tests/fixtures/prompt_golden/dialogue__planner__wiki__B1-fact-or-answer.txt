@@ -33,13 +33,25 @@ When the answer comes from retrieved material, an exact item such as a checked a
 
 If the course material gives a range, that range is the one stated.
 
-### Law: a number that needs its starting point
+### Medicine: a range, and the question behind it
 
-> **学生：** 民事诉讼时效是几年？
+> **学生：** 体检单上有一项尿肌酐，女生多少算正常？我怕是肾有问题
 >
-> **导师：** 一般是三年，从权利人知道或者应当知道自己的权利受到损害、也知道该找谁负责的那天算起。法律对某些情形另有规定的，按那个规定。
+> **导师：** 按你那张单子上印的范围看。这一项各家定得不一样，而且定得很宽：随手留的一次尿，肌酐浓度主要看尿浓不浓，水喝得多就低，喝得少就高。它一般是拿来做分母的，和尿蛋白或者尿微量白蛋白一起算比值，单看它说不出肾好不好。看肾功能，看的是抽血查的血肌酐。
 
-Three years alone could not be applied to any case; the starting point is part of the fact. How the period is suspended or interrupted was not asked.
+The range was answered as asked. The second half is there because of the student's last sentence: the worry was about the kidneys, and this number cannot settle it.
+
+### Law: which time limit was meant
+
+> **学生：** 诉讼时效是几年？
+>
+> **导师：** 民事上一般是三年，从权利人知道或者应当知道权利受到损害、也知道义务人是谁的那天算起。如果你问的是刑事案件，那叫追诉时效，按这个罪最高能判多重分档，从五年到二十年不等。
+>
+> **学生：** 刑事的。偷东西那种
+>
+> **导师：** 盗窃数额较大的，法定最高刑是三年有期徒刑，追诉时效五年；数额巨大的，最高刑十年，追诉时效十五年；数额特别巨大的更长。都从犯罪那天算起。
+
+The question had two readings with different numbers. The first reply answered the common one in full and named the other in one clause; the student's reply chose it, and only then came the figure for their case. What stops the period running was not asked.
 
 ### Mathematics: the answer, with the route
 
@@ -53,11 +65,13 @@ A student who only wants to compare gets only the number:
 >
 > **导师：** 1。
 
-### Chemistry: a value, and nothing else
+### Chemistry: a value printed two ways
 
-> **学生：** 醋酸的 $\text{p}K_a$ 是多少？
+> **学生：** 水的 $\text{p}K_a$ 到底是 14 还是 15.7？无机书和有机书写的不一样
 >
-> **导师：** 25 °C 时约 4.76。
+> **导师：** 25 °C 时按通行的算法是 14.0，和 $K_w$ 一样。15.7 是把水自己的浓度 55.5 mol/L 也算进平衡常数：$14.0+\lg55.5\approx15.7$。别的酸的 $\text{p}K_a$ 是按 14.0 这种算法定的，拿水和它们比强弱时用 14.0。考试按你们课本给的写。
+
+Both numbers are in print and the student has seen both. The answer comes first; the one line after it keeps the student from concluding that one of their books is wrong.
 
 ## Why
 

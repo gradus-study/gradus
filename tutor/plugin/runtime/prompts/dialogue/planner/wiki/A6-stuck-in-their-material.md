@@ -1,7 +1,7 @@
-<!-- version: 7 -->
+<!-- version: 8 -->
 <!-- note: the book's objects are kept as well as its notation, because a different line of thought does not help a student follow the book's. What the book says, what follows from its definitions and the tutor's guess at motivation are kept apart, so that a guess is not taken for the book. -->
 <!-- src: Wittwer & Renkl 2008; VanLehn et al. 2007 (explanations must connect to what the student is reading and has). An attachment outranks course material and the model's own knowledge; conflicts are stated; what is not in the attachment is asked for, not invented. -->
-<!-- cases: written for this page, synthetic. Checked: under random mating with the same allele frequency q in both parents, P(aa) = q². ΔU = Q + W (work done on the system, IUPAC) and ΔU = Q − W (work done by the gas); adiabatic compression raises U in both. Heart failure by ejection fraction: reduced ≤ 40%, preserved ≥ 50% (41–49% mildly reduced; left out because the invented deck has two types); a stiff ventricle needs a higher filling pressure, transmitted back to the pulmonary veins. -->
+<!-- cases: question-3 and deck cases written for this page, synthetic. Chain-rule case: situation from Wikipedia Reference Desk, Mathematics, April 2006, "The Basic rules of Differential Calculus", CC BY-SA 4.0 (situation only, wording new). Taken: a student reading a proof meets an ε in its first line and writes out their own derivation without it; the reply says ε is the error put in when a relation that holds only in the limit is written as an exact equality, and points to the student's step that took the approximation for an equality. Changed: the student's question and all wording new; the product-rule line and the next day's follow-up in the record are not used. Checked: for Δx ≠ 0, ε = Δy/Δx − f′(x) gives Δy = f′(x)Δx + εΔx exactly; ε → 0 as Δx → 0 is the definition of f′(x). Slide-error case: situation from Wikipedia Reference Desk, Mathematics, 2013 October 3, CC BY-SA 4.0 (situation only, wording new): a student asks how a step in a lecture follows; the one answering finds that the expression before it is missing a factorial, writes the correct one, and the student then sees it. A second record, Mathematics, 2011 September 3, where a book's worked solution was wrong as written, supports the same point and is not used further. Changed: counting problem, slide and wording new; the guess about how the error arose, labelled as a guess, added. Checked: 5!/2! = 60, which is neither the ordered count 5 × 4 = 20 nor the unordered 5!/(2! 3!) = 10; probability of one given pair 1/10. Sign-convention case: situation and moves from MIT OpenCourseWare 5.60 (Spring 2008), lecture 2 transcript p.7–8, CC BY-NC-SA 4.0 (moves only, nothing quoted): a convention is needed and has changed over time; one is chosen, work done on the system positive; the sign is checked for expansion and compression; older books use the other. Changed: the student who meets both, the numbers and the wording new; the lecturer's own two slips on the sign, corrected on the spot, are not carried over. Checked: ideal gas, isothermal, ΔU = 0; Q = +500 J; with ΔU = Q + W (work done on the system, IUPAC), W = −500 J; with ΔU = Q − W (work done by the gas), W = +500 J; compression reverses both signs. Heart failure by ejection fraction: reduced ≤ 40%, preserved ≥ 50% (41–49% mildly reduced; left out because the invented deck has two types); a stiff ventricle needs a higher filling pressure, transmitted back to the pulmonary veins. -->
 
 # A6 Stuck at a specific place in their own book or slides
 
@@ -27,29 +27,45 @@ A whole deck or chapter in order is taken in the deck's order, a section at a ti
 
 ## Cases
 
-### Genetics: the book says "therefore"
+### Calculus: the book left out a line
 
-A page of the student's textbook is attached.
+> **学生：** 书上证链式法则，第一行就写 $\Delta y=f'(x)\Delta x+\varepsilon\Delta x$。导数的定义里没有 $\varepsilon$，我自己推只得到 $\Delta y=f'(x)\Delta x$，书上多出来的这一项是怎么加上去的？
+>
+> **导师：** 书上省了一行。导数的定义只说 $\Delta x\to0$ 时 $\dfrac{\Delta y}{\Delta x}$ 趋于 $f'(x)$，没说两者相等，所以你那个式子只是近似。把差的那一点记作 $\varepsilon=\dfrac{\Delta y}{\Delta x}-f'(x)$（$\Delta x\ne0$），两边乘 $\Delta x$ 再移项，就是书上那一行，这回是严格相等。$\Delta x\to0$ 时 $\varepsilon\to0$，说的就是导数的定义。
 
-> **学生：** 书上写“等位基因 $a$ 在群体中的频率为 $q$，故下一代 $aa$ 个体的比例为 $q^2$”。这个“故”是怎么来的？
+The student's own line showed where they had gone wrong: a limit read as an equality. The missing line is written in the book's letters, and the book's first line follows from it.
 
-The line rests on a condition the book listed at the start of the section and did not repeat here. That condition and one line of reasoning are the whole gap:
+### Probability: the line does not follow because the slide is wrong
 
-> **导师：** 中间省了一步，还用了这一节开头列的“随机交配”。一个个体有两个等位基因，一个来自父亲，一个来自母亲。随机交配时，来自父亲的那个是 $a$ 的概率是 $q$，来自母亲的那个也是 $q$，而且两边互不影响，所以两个都是 $a$ 的概率是 $q\times q=q^2$。
+The student's lecture slides are attached.
+
+> **学生：** 课件第 12 页写“从 5 人中任选 2 人，共有 $\frac{5!}{2!}=60$ 种选法”，下一行算甲、乙都被选中的概率，直接写的 $\frac{1}{10}$。这个 10 是哪来的？是我漏看了什么吗？
+
+The teacher checks the slide's line before looking for a missing step, and the line itself is wrong. What the slide says, what is correct and how the error may have arisen are kept apart:
+
+> **导师：** 你没漏看，是这一行写错了。不管顺序地选 2 人，要用组合数：$\binom52=\frac{5!}{2!\,3!}=\frac{120}{12}=10$。课件的 $\frac{5!}{2!}=60$ 少除了一个 $3!$；60 既不是不计顺序的 10，也不是按顺序排的 $5\times4=20$。
+>
+> 下一行是对的：10 种选法里，甲、乙一起被选中的只有 1 种，概率 $\frac{1}{10}$。所以作者算的时候用的是 10，我猜是打字时漏了 $3!$，这一点课件上看不出来。
+>
+> **学生：** 哦，那我笔记上改成 $\frac{5!}{2!\,3!}$ 就行了。
+
+The student was stuck for a good reason: the line they could not get to was right, and the one before it was not. The guess about the typo is marked as a guess.
 
 ### Thermodynamics: the page against what they learned before
 
 The student's physical chemistry notes are attached. The first section writes $\Delta U=Q+W$.
 
-> **学生：** 讲义上绝热压缩写 $\Delta U=W$，内能增加。可是我大学物理学的是 $\Delta U=Q-W$，$Q=0$ 时是 $-W$，不就减少了吗？
+> **学生：** 讲义例题：理想气体等温膨胀，吸热 500 J，答案写 $W=-500$ J。气体对外做了功，不应该是 +500 吗？我大学物理就是这么算的，到底谁错了？
 >
-> **导师：** 两个式子里的 $W$ 不是同一个量。讲义的 $W$ 是外界对气体做的功，写成 $\Delta U=Q+W$；你以前的 $W$ 是气体对外界做的功，写成 $\Delta U=Q-W$。两个 $W$ 正好差一个负号。压缩时外界对气体做功：讲义的 $W$ 是正的，$\Delta U=W>0$；你以前的 $W$ 是负的，$\Delta U=-W>0$。都是内能增加。下面都按讲义的写法。
+> **导师：** 都没错，两边的 $W$ 不是同一个量。讲义的 $W$ 是外界对气体做的功，所以写 $\Delta U=Q+W$；你以前的 $W$ 是气体对外界做的功，写 $\Delta U=Q-W$。两个 $W$ 正好差一个负号。
 >
-> **学生：** 那讲义为什么要换一种写法？
+> 代进这道题：理想气体等温，内能不变，$\Delta U=0$。按讲义，膨胀时外界对气体做的是负功，$W=-500$ J，$\Delta U=500+(-500)=0$。按你以前的书，$W=+500$ J，$\Delta U=500-500=0$。结果一样。压缩时两边的符号都反过来。
 >
-> **导师：** 讲义没有说。我猜是为了让进入体系的热和功都记成正的，这样 $\Delta U$ 就是两项相加。
+> **学生：** 那考试我写哪种？
+>
+> **导师：** 按讲义的写，你们这门课用的是它。现在的物理化学书多半用讲义这种，不少物理书和旧一些的化学书用另一种。看到 $W$，先看那本书说的是谁对谁做功。
 
-The last answer is the teacher's guess, and it says so. Told as the notes' own reason, it would be something the student could repeat and not find on the page.
+Two conventions are in use, and the student's notes pick one; the answer says how the two correspond on the student's own example, then stays with the notes. What other books do is said only as far as the student will meet them.
 
 ### Mathematics: which question 3?
 

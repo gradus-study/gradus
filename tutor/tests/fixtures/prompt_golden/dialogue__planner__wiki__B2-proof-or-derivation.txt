@@ -32,66 +32,83 @@ In applied subjects, the usable result usually comes first and the derivation wh
 
 ## Cases
 
-### Sets and functions: from arrows to a proof
+### Geometry: from a picture to a proof
 
-> **学生：** 我画了从 $A$ 到 $B$ 再到 $C$ 的箭头，$f$ 和 $g$ 都是单射，一看就知道合起来也是单射，可是写不成证明。
+> **学生：** 单位圆盘里随便取两个点，中点肯定也在圆盘里，画出来一眼就看出来了。可是要写成证明就不会写
 >
-> **导师：** 先把要证的写出来：对任意 $x_1,x_2\in A$，如果 $g(f(x_1))=g(f(x_2))$，那么 $x_1=x_2$。
+> **导师：** 用三角不等式就行。
 >
-> 标到你的图上：$x_1$、$x_2$ 是 $A$ 里的两个点，$f(x_1)$、$f(x_2)$ 是它们在 $B$ 里到达的点，假设说的是这两点又到了 $C$ 里的同一个点。现在顺着箭头往回走：
+> **学生：** 三角不等式我知道，两边之和大于第三边。可它跟这个有啥关系？图上哪有三角形
 >
-> - $g$ 是单射，所以 $B$ 里的两点是同一点，$f(x_1)=f(x_2)$。
-> - $f$ 是单射，所以 $A$ 里的两点是同一点，$x_1=x_2$。
+> **导师：** 先把要证的写出来。把点看成从原点 $O$ 出发的向量：$p$、$q$ 在圆盘里，就是 $|p|\le1$，$|q|\le1$。中点是 $\frac{p+q}2$，要证 $\left|\frac{p+q}2\right|\le1$，也就是 $|p+q|\le2$。
+>
+> 标到你的图上：从 $O$ 走到 $p$，走了 $|p|$；再从 $p$ 朝 $q$ 的方向走 $|q|$ 那么长，到的点就是 $p+q$。$O$、$p$、$p+q$ 是一个三角形（$p$、$q$ 共线时压扁成一条线段，下面照样成立），从 $O$ 直接到 $p+q$ 的那条边不长于另外两边之和：
+>
+> $$|p+q|\le|p|+|q|\le1+1=2$$
+>
+> 两边除以 2，中点到 $O$ 的距离不超过 1。
+
+The first reply named the tool and stopped; the student knew the theorem and still could not see where it touched their picture. The second wrote out the hypotheses and the goal and drew the triangle on the student's own sketch, so the one line of proof is read off it.
 
 ### Number theory: an induction that feels empty
 
-> **学生：** $1+3+\dots+(2n-1)=n^2$，归纳法我证完了，每一步都对，可还是不明白它为什么成立。
+> **学生：** $1+2+\dots+n=\frac{n(n+1)}2$ 归纳法我证完了，每一步都对，可是这个除以 2 到底哪来的，还是没感觉
 >
-> **导师：** 画一个 $3\times3$ 的点阵，再补成 $4\times4$。补上的点围成一个 L 形：右边 3 个，下面 3 个，角上 1 个，一共 7 个，正好是下一个奇数。
+> **导师：** 用点摆一个楼梯：第一行 1 个，第二行 2 个，一直到第 $n$ 行 $n$ 个，一共就是这个和。再拿一个一样的楼梯倒过来，拼在右边：第 1 行配它的 $n$ 个，第 2 行配 $n-1$ 个……每一行都是 $n+1$ 个。
 >
-> 你的归纳那一步写的是 $n^2+(2n+1)=(n+1)^2$：$n^2$ 是原来的方阵，$2n+1$ 是 L 形，两条边各 $n$ 个，加一个角，$(n+1)^2$ 是补完的方阵。
+> 拼出来是 $n$ 行、$n+1$ 列的长方形，$n(n+1)$ 个点，正好两份楼梯。除以 2 就是这么来的。
+>
+> **学生：** 哦，那归纳那步 $\frac{n(n+1)}2+(n+1)$，就是在楼梯底下再加一行 $n+1$ 个点
+>
+> **导师：** 对，加完就是 $n+1$ 层的楼梯。
 
-The proof is unchanged; the student now sees what each term counts.
+The proof is unchanged. The figure shows what $n(n+1)$ counts, and the student then read their own induction step off it.
 
-### Physics: the pendulum, whole
+### Physics: the spring oscillator, whole
 
-> **学生：** 在复习，单摆的周期，完整推导一遍。
+> **学生：** 在复习，弹簧振子的周期，从头完整推一遍
 >
-> **导师：** 思路是：写出重力对悬点的力矩，角度小时把 $\sin\theta$ 换成 $\theta$，得到简谐运动的方程，再读出周期。
+> **导师：** 思路是：先看周期能和哪些量有关，定出它的样子；再用牛顿第二定律写出运动方程，定出前面的系数。
 >
-> 摆长 $L$，摆球质量 $m$，摆线偏离竖直方向的角度是 $\theta$。摆球对悬点的转动惯量是 $mL^2$，重力的力矩总是把它往回拉，所以带负号：
+> 光滑水平面上，质量 $m$ 的物块连着劲度系数 $k$ 的弹簧，$x$ 是离开平衡位置的位移，振幅是 $A$。$k$ 的单位 N/m 就是 kg/s²，所以 $m/k$ 的单位是 s²；$A$ 的单位是 m，别的量里没有 m 能把它消掉。能凑成时间的只有 $\sqrt{m/k}$ 乘一个数，周期也就和振幅无关。
 >
-> $$mL^2\ddot\theta=-mgL\sin\theta$$
+> 再定这个数。弹力是 $-kx$，由牛顿第二定律：
 >
-> 两边除以 $mL^2$。角度在 10° 以内时，$\sin\theta$ 和 $\theta$（弧度）相差不到 1%，可以换掉：
+> $$m\ddot x=-kx\quad\Longrightarrow\quad\ddot x=-\frac km\,x$$
 >
-> $$\ddot\theta=-\frac gL\,\theta$$
+> 这是简谐运动的方程 $\ddot x=-\omega^2x$，$\omega=\sqrt{k/m}$，解是 $x=A\cos(\omega t+\varphi)$，$\varphi$ 由开始时的位置和速度定，走完一个来回的时间是
 >
-> 这就是简谐运动的方程 $\ddot\theta=-\omega^2\theta$，其中 $\omega=\sqrt{g/L}$，所以
+> $$T=\frac{2\pi}{\omega}=2\pi\sqrt{\frac mk}$$
 >
-> $$T=\frac{2\pi}{\omega}=2\pi\sqrt{\frac Lg}$$
->
-> 在这个近似下，周期和摆动的幅度无关。
+> 那个数是 $2\pi$。这里没有用近似，只要弹簧满足胡克定律就成立。质量变成 4 倍，周期变成 2 倍。
 
-### Analysis: where the $\varepsilon/2$ comes from
+### Analysis: where the $\varepsilon/3$ comes from
 
-> **学生：** 证 $a_n+b_n\to a+b$ 的时候，为什么让两个数列都进到 $\varepsilon/2$ 以内？这个一半是哪来的？
+> **学生：** 证三个收敛数列的和也收敛，答案里每个都取 $\varepsilon/3$。这个 3 是硬凑出来的吗？
 >
-> **导师：** 从要证的倒着看。目标是 $|(a_n+b_n)-(a+b)|<\varepsilon$，三角不等式把它分成两块：
+> **导师：** 是从最后要达到的倒着定的。先不管取几分之几，记成 $\varepsilon'$：$n>N_1$ 时 $|a_n-a|<\varepsilon'$，$b_n$、$c_n$ 也各有一个 $N_2$、$N_3$。取 $n>\max(N_1,N_2,N_3)$，三角不等式给出
 >
-> $$|(a_n+b_n)-(a+b)|\le|a_n-a|+|b_n-b|$$
+> $$|(a_n+b_n+c_n)-(a+b+c)|\le|a_n-a|+|b_n-b|+|c_n-c|<3\varepsilon'$$
 >
-> 两块加起来要小于 $\varepsilon$，所以各分一半。$n>N_1$ 时第一块小于 $\varepsilon/2$，$n>N_2$ 时第二块小于 $\varepsilon/2$，取 $n>\max(N_1,N_2)$，两块同时做到。分成 $\varepsilon/3$ 和 $2\varepsilon/3$ 也可以，只要加起来是 $\varepsilon$。
+> 要的是小于 $\varepsilon$，所以回头令 $\varepsilon'=\varepsilon/3$。答案是把这一步算完以后，直接把 $\varepsilon/3$ 写在了开头。
+>
+> **学生：** 那四个数列就取 $\varepsilon/4$？
+>
+> **导师：** 对。不平均分也行，只要几份加起来是 $\varepsilon$。
+
+The answer key had written the end of a backwards calculation as if it were a starting choice. Running it with the share left open shows where the 3 comes from, and the student's next question shows they can now set it themselves.
 
 ### Analysis: obviously it crosses zero
 
-> **学生：** 连续函数 $f(a)<0<f(b)$，中间肯定有零点，图上一画就穿过去了。这还要证什么？
+> **学生：** 连续函数 $f(a)<0<f(b)$，中间肯定有零点啊，图上一画就穿过去了。这还要证什么？
 >
-> **导师：** 图替你默认了一件事：穿过横轴的那个位置上，真的有一个数。如果只有有理数，就未必有：$x^2-2$ 在 1 处是负的，在 2 处是正的，可是没有哪个有理数的平方等于 2。
+> **导师：** 画图帮你看出该证什么，可它替你默认了一件事：穿过横轴的那个位置上，真的有一个数。只在有理数里看就未必有：$x^3-2$ 在 1 处是 $-1$，在 2 处是 6，可是没有哪个有理数的立方等于 2。
 >
-> 所以证明一定要用到实数没有空隙：非空、有上界的集合，一定有上确界。取 $[a,b]$ 里所有使 $f<0$ 的点，它们的上确界 $c$ 就是要找的零点。剩下的是用连续性说明，$f(c)$ 既不能是负的，也不能是正的。
+> **学生：** 可是实数里有 $\sqrt[3]2$ 啊
+>
+> **导师：** 对，差别就在这里：有理数有空隙，实数没有。证明要用的正是这一条，通常写成确界原理：非空、有上界的实数集合一定有上确界，很多课本把它当作实数的公理。取 $[a,b]$ 里所有使 $f<0$ 的点，它们的上确界记作 $c$，剩下的是用连续性说明 $f(c)$ 既不能是负的，也不能是正的。
 
-The picture supplied for free the one step that needs proof. The teacher names it and starts the proof there.
+The student's objection was the point: the counterexample fails only in the real numbers, and that is the property the proof has to use. The picture supplied it for free; the teacher names it and starts the proof there.
 
 ## Why
 
