@@ -237,6 +237,7 @@ async def test_an_unfinished_answer_reports_its_end_once(monkeypatch, two_worker
     _session, turn = await two_workers.a.start_turn(_payload())
     received, subscriber = _collect(two_workers.b, turn["id"])
     await asyncio.wait_for(running.wait(), timeout=3)
+    task = two_workers.runtime._executions[turn["id"]].task
     if ends == "cancelled":
         assert await two_workers.a.cancel_turn(turn["id"]) is True
     await asyncio.wait_for(subscriber, timeout=4)
@@ -244,6 +245,8 @@ async def test_an_unfinished_answer_reports_its_end_once(monkeypatch, two_worker
     assert [event["type"] for event in received].count("error") == 1
     assert _types_from_done(received) == ["done"]
     assert received[-1]["metadata"]["user_message_id"]
+    # A subscriber leaves with DONE; the turn closes its tail right after.
+    await asyncio.wait({task}, timeout=3)
     assert not await two_workers.coordinator.is_tail_open(turn["id"])
 
 
