@@ -5,43 +5,21 @@
 import { isAttachmentRefusal } from "./attachments";
 import type { ConversationReader } from "./conversation-reader";
 import type { Conversations } from "./conversation-reducer";
-import type { MessageItem, SessionRuntimeStatus } from "./conversation-state";
+import type { SessionRuntimeStatus } from "./conversation-state";
 import { clearFailedSubmission, moveFailedSubmissions } from "./failed-submissions";
 import { missedEarlierTurns } from "./message-branches";
 import type { StreamEvent } from "./protocol";
 import { courseProposalUpdateOf, sessionCourseMetaOf } from "./session-course";
 import type { TurnConnections } from "./turn-connections";
 import type { TurnReport } from "./turn-report";
+import type { PendingSubmission, TurnRequests } from "./turn-requests";
 import { returnedMessage, type ReturnedMessage } from "./unsent-message";
-
-/** A message on its way to the server, with where the browser keeps a copy until it has arrived. */
-export interface PendingSubmission {
-  storageKey: string;
-  /** The draft's place, when the copy has followed into the conversation. */
-  sourceStorageKey?: string;
-  submissionId: string;
-  /** This one and the unsent ones on screen, which follow into the conversation together. */
-  visibleSubmissionIds: string[];
-}
-
-/** What was asked of the server and is not settled yet, by conversation. */
-export interface PendingRequests {
-  submissions: Map<string, PendingSubmission>;
-  /** The answer that a new one was asked for, to put back when that is refused. */
-  regenerated: Map<string, MessageItem>;
-  /** The same for a failed question that was sent again. */
-  resent: Map<string, MessageItem>;
-}
-
-export function createPendingRequests(): PendingRequests {
-  return { submissions: new Map(), regenerated: new Map(), resent: new Map() };
-}
 
 export interface TurnEventsOptions {
   conversations: Conversations;
   connections: TurnConnections;
   reader: ConversationReader;
-  requests: PendingRequests;
+  requests: TurnRequests;
   report: TurnReport;
   /** The composer takes this message back. */
   giveBack(message: ReturnedMessage): void;
@@ -187,8 +165,7 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     const pending = requests.submissions.get(key);
     if (pending && meta?.user_message_id != null) forgetCopies(pending);
     requests.submissions.delete(key);
-    requests.regenerated.delete(key);
-    requests.resent.delete(key);
+    requests.previousAnswers.delete(key);
     dispatch({
       type: "STREAM_END",
       key, status: status as SessionRuntimeStatus, turnId: event.turn_id || null,
@@ -234,11 +211,10 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     if (reason === "conversation_changed") reader.noteMissedTurns(key);
 
     const previous = filesRefused || HARMLESS_REFUSALS.has(reason)
-      ? requests.regenerated.get(key) ?? requests.resent.get(key)
+      ? requests.previousAnswers.get(key)
       : undefined;
     if (previous) dispatch({ type: "RESTORE_ASSISTANT", key, message: previous });
-    requests.regenerated.delete(key);
-    requests.resent.delete(key);
+    requests.previousAnswers.delete(key);
     // The browser's copy stays: an error does not prove that the message was saved. Reading the
     // conversation does, by the id the message was sent under.
     requests.submissions.delete(key);

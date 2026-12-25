@@ -1,0 +1,462 @@
+// Modified by the Gradus project, 2026.
+// SPDX-License-Identifier: Apache-2.0
+// Derived from DeepTutor: web/features/chat/ChatStateAdapter.tsx.
+/** Sending what the student writes: a new message, another wording of an old one, or one that never
+ *  reached the server. Until it has, the browser keeps a copy. */
+import { randomUuid } from "../random-uuid";
+import { AttachmentsRefusedError, type MessageAttachment } from "./attachments";
+import type { ConversationReader } from "./conversation-reader";
+import type { Conversations } from "./conversation-reducer";
+import type {
+  MessageItem,
+  MessageRequestSnapshot,
+  SendMessage,
+  SessionEntry,
+} from "./conversation-state";
+import {
+  clearFailedSubmission,
+  readFailedSubmissions,
+  storeFailedSubmission,
+  type FailedSubmissionRecord,
+} from "./failed-submissions";
+import { newestSeenBelow } from "./message-branches";
+import { ConversationChangedError, type SubmissionReplacementReceipt } from "./session-message";
+import type { TurnConnections } from "./turn-connections";
+import type { TurnQueue } from "./turn-queue";
+import type { TurnReport } from "./turn-report";
+import {
+  composeTurnRequest,
+  editTargetOf,
+  filesOf,
+  isTracked,
+  outgoingMessage,
+  type OutgoingMessage,
+  type TurnRequest,
+} from "./turn-request";
+import type { TurnRequests } from "./turn-requests";
+import {
+  draftFailedSubmissionKey,
+  isRepeatable,
+  returnedMessage,
+  withCurrentGenerationSettings,
+  type ReturnedMessage,
+} from "./unsent-message";
+
+export interface MessageSenderServer {
+  /** Put a new message in the place of an unsent one that the server may or may not have. */
+  replaceSubmission(
+    submissionId: string,
+    request: Record<string, unknown>,
+  ): Promise<SubmissionReplacementReceipt>;
+  supportsSubmissionReplacement(): Promise<boolean>;
+  /** Upload the files that older pages kept inside the message. */
+  uploadInlineFiles(files: MessageAttachment[]): Promise<MessageAttachment[]>;
+}
+
+export interface MessageSenderOptions {
+  conversations: Conversations;
+  connections: TurnConnections;
+  reader: ConversationReader;
+  queue: TurnQueue;
+  requests: TurnRequests;
+  server: MessageSenderServer;
+  report: TurnReport;
+  /** The composer takes this message back. */
+  giveBack(message: ReturnedMessage): void;
+  newDraftKey(): string;
+  /** False when the page is gone; an error before it has begun. */
+  isRunning(): boolean;
+  /** Changes when the account does, or when the page is gone: what was asked before is void. */
+  generation(): number;
+  language(): string;
+}
+
+export interface MessageSender {
+  /** Send in the open conversation, with its settings as they are now. The conversation counts as
+   *  busy from this call on. Resolves with whether the message was handed over. */
+  send(...message: Parameters<SendMessage>): Promise<boolean>;
+  /** The same for a failed question; `previousAnswer` comes back when the server refuses it. */
+  sendAgain(message: OutgoingMessage, previousAnswer?: MessageItem): Promise<boolean>;
+  /** Ask a question again in other words, as another version of it. False: nothing was sent. */
+  edit(messageId: number, text: string): Promise<boolean>;
+  retryUnsent(messageId: number): Promise<boolean>;
+  /** Drop an unsent message and the browser's copy of it. False: it is still there. */
+  discardUnsent(messageId: number): boolean;
+}
+
+const snapshotIn = (record: FailedSubmissionRecord | undefined) =>
+  record?.requestSnapshot as MessageRequestSnapshot | undefined;
+/** Where the browser keeps the unsent messages of a conversation. */
+const copiesOf = (session: SessionEntry) => session.sessionId ?? draftFailedSubmissionKey();
+/** Whether this copy is a later wording of the message that was first sent as `rootId`. */
+const rewords = (rootId: string) => (record: FailedSubmissionRecord) => {
+  const snapshot = snapshotIn(record);
+  return (snapshot?.replacementRootSubmissionId ?? snapshot?.replacesSubmissionId) === rootId;
+};
+/** A parent the server knows, for a message that has to be sent as it was. */
+const savedParent = ({ parentMessageId }: MessageItem) =>
+  parentMessageId != null && parentMessageId > 0 ? parentMessageId : null;
+
+export function createMessageSender(options: MessageSenderOptions): MessageSender {
+  const {
+    conversations, connections, reader, queue, requests, server, report, giveBack, generation,
+  } = options;
+  const { dispatch, step } = conversations;
+
+  const discardRow = (key: string, row: MessageItem | undefined) => {
+    if (row?.id === undefined || !row.failedSubmissionId) return;
+    dispatch({
+      type: "DISCARD_FAILED_SUBMISSION",
+      key, messageId: row.id, submissionId: row.failedSubmissionId,
+    });
+  };
+
+  /** Nothing came of sending a question again. */
+  const putBack = (key: string, previousAnswer: MessageItem | undefined) => {
+    // A refusal has put it back already, or the conversation has moved on.
+    if (requests.previousAnswers.get(key) !== previousAnswer) return;
+    requests.previousAnswers.delete(key);
+    // A question marked as unsent says so itself, and an answer below would hide that.
+    const tail = conversations.get().sessions[key]?.messages.at(-1);
+    if (!previousAnswer || tail?.failedSubmission) return;
+    dispatch({ type: "RESTORE_ASSISTANT", key, message: previousAnswer });
+  };
+
+  async function deliver(
+    key: string,
+    session: SessionEntry,
+    message: OutgoingMessage,
+    previousAnswer: MessageItem | undefined,
+  ): Promise<boolean> {
+    const asked = generation();
+    const isVoid = () => asked !== generation();
+    const language = options.language();
+    const { content, options: how } = message;
+    const replayed = how.requestSnapshotOverride;
+    let files = filesOf(message);
+    if (files?.some((item) => item.base64)) {
+      try {
+        files = await server.uploadInlineFiles(files);
+      } catch {
+        if (!isVoid()) report.onProblem({ code: "filesNotUploaded" });
+        return false;
+      }
+      if (isVoid()) return false;
+    }
+    const tracked = isTracked(message, files);
+    const submissionId = how.retrySubmissionId ?? (tracked ? randomUuid() : undefined);
+    const replaces = how.replacesSubmissionId ?? replayed?.replacesSubmissionId;
+    if (replaces && !(await server.supportsSubmissionReplacement())) return false;
+    if (isVoid()) return false;
+    const { editTarget } = editTargetOf(message, session, submissionId);
+    let newestSeenMessageId = how.newestSeenMessageId;
+    if (newestSeenMessageId === undefined && (typeof editTarget === "number" || replaces)) {
+      const { messages, seen } = await reader.readSeen(session);
+      if (isVoid()) return false;
+      const edited = messages.find(({ id }) => id === editTarget);
+      newestSeenMessageId = typeof editTarget !== "number"
+        ? Math.max(0, ...seen)
+        : edited ? newestSeenBelow(messages, seen, edited.parentMessageId) : editTarget;
+    }
+    const request = composeTurnRequest({
+      message, session, language, files, submissionId, newestSeenMessageId,
+    });
+    const begin = (snapshot: MessageRequestSnapshot, isPending = true) => requests.begin(key, {
+      capability: request.capability,
+      question: how.displayUserMessage === false ? undefined : {
+        content,
+        attachments: files,
+        requestSnapshot: snapshot,
+        parentMessageId: request.parentMessageId,
+        failedSubmissionId: submissionId,
+      },
+      submission: submissionId && isPending ? {
+        storageKey: copiesOf(session),
+        submissionId,
+        visibleSubmissionIds: [
+          // The browser's copy of the one this replaces is gone by then.
+          ...session.messages.flatMap(({ failedSubmissionId: id }) =>
+            id && id !== replaces ? id : []),
+          submissionId,
+        ],
+      } : undefined,
+      previousAnswer,
+    });
+
+    if (replaces && submissionId) {
+      return deliverReplacement({
+        key, session, message, request, submissionId, replaces, newestSeenMessageId, isVoid, begin,
+      });
+    }
+    begin(request.snapshot);
+    if (submissionId) {
+      // Before it goes out, so that it also outlives this page.
+      const saved = storeFailedSubmission(copiesOf(session), {
+        content, capability: request.capability, requestSnapshot: request.snapshot, submissionId,
+      }) !== null;
+      dispatch({ type: "SET_SUBMISSION_PERSISTENCE", key, submissionId, saved });
+      if (!saved) report.onProblem({ code: "unsentNotSaved", sent: true });
+    }
+    return connections.send(key, request.command);
+  }
+
+  /** An unsent message may have reached the server after all. So the server is asked over HTTP to
+   *  take the new one in its place, and starts the turn itself. */
+  async function deliverReplacement({
+    key, session, message, request, submissionId, replaces, newestSeenMessageId, isVoid, begin,
+  }: {
+    key: string;
+    session: SessionEntry;
+    message: OutgoingMessage;
+    request: TurnRequest;
+    submissionId: string;
+    replaces: string;
+    newestSeenMessageId: number | undefined;
+    isVoid(): boolean;
+    begin(snapshot: MessageRequestSnapshot, isPending?: boolean): void;
+  }): Promise<boolean> {
+    const { content, options: how } = message;
+    const replayed = how.requestSnapshotOverride;
+    const storageKey = copiesOf(session);
+    const files = request.files ?? [];
+    const replacedRow = session.messages.find(({ id }) => id === how.replacedMessageId);
+    const keep = (requestSnapshot: MessageRequestSnapshot) => storeFailedSubmission(storageKey, {
+      content, capability: request.capability, requestSnapshot, submissionId,
+    });
+    // Asking again repeats the request, apart from how far this page has seen, which is not part
+    // of the message.
+    const repeated = replayed?.replacementRequest;
+    const command: Record<string, unknown> = isRepeatable(repeated)
+      ? { ...repeated, newest_seen_message_id: newestSeenMessageId }
+      : { ...request.command };
+    const rootId = how.replacementRootSubmissionId ??
+      replayed?.replacementRootSubmissionId ?? replaces;
+    const snapshot: MessageRequestSnapshot = {
+      ...request.snapshot,
+      replacesSubmissionId: replaces,
+      replacementRootSubmissionId: rootId,
+      replacementRequest: { ...command },
+    };
+    // The copy comes first: when the answer to the request is lost, only the copy can repeat it.
+    if (!keep(snapshot)) return false;
+    const copy = readFailedSubmissions(storageKey)
+      .find((record) => record.submissionId === submissionId);
+    if (!copy || copy.retryRequiresReview ||
+        JSON.stringify(copy.requestSnapshot) !== JSON.stringify(snapshot)) {
+      report.onProblem({ code: "unsentNotSaved", sent: false });
+      return false;
+    }
+    // Only once the server has answered is it certain that no earlier wording will run.
+    const forgetReplaced = () => {
+      clearFailedSubmission(storageKey, replaces);
+      if (rootId !== replaces) clearFailedSubmission(storageKey, rootId);
+    };
+    try {
+      const receipt = await server.replaceSubmission(replaces, { ...command });
+      if (isVoid()) return true;
+      forgetReplaced();
+      step(() => {
+        discardRow(key, replacedRow);
+        begin(snapshot);
+      });
+      // The turn runs already; starting it here too would ask twice.
+      connections.open(key)?.client.send({
+        type: "subscribe_turn", turn_id: receipt.turn.id, after_seq: 0,
+      });
+      return true;
+    } catch (error) {
+      if (isVoid()) return true;
+      const isRefusal = error instanceof AttachmentsRefusedError;
+      const isOpen = key === conversations.get().selectedKey;
+      if (isRefusal && isOpen) {
+        clearFailedSubmission(storageKey, submissionId);
+        forgetReplaced();
+        step(() => {
+          discardRow(key, replacedRow);
+          giveBack(returnedMessage(key, content, command, files, error.refused));
+        });
+        return true;
+      }
+      const changed = error instanceof ConversationChangedError && session.sessionId;
+      if (!isRefusal && !changed) return false;
+      // The server has dropped the original and did not take the new wording. From here on that is
+      // an ordinary unsent message with its own id.
+      const {
+        replacesSubmissionId: _replaced, replacementRootSubmissionId: _root,
+        replacementRequest: _request, ...unsent
+      } = snapshot;
+      const unsentSnapshot = { ...unsent, submissionRequest: { ...command } };
+      if (!keep(unsentSnapshot)) return false;
+      forgetReplaced();
+      discardRow(key, replacedRow);
+      if (isRefusal) {
+        step(() => {
+          begin(unsentSnapshot, false);
+          dispatch({ type: "STREAM_END", key, status: "failed", submissionFailed: true });
+        });
+        const { missing } = returnedMessage(key, content, command, files, error.refused);
+        report.onProblem({ code: "filesRefused", missing });
+        return true;
+      }
+      report.onProblem({ code: "refused", message: (error as Error).message });
+      await reader.read(changed as string, { revalidate: true, transcriptOnly: true })
+        .catch(() => undefined);
+      return true;
+    }
+  }
+
+  function sendAgain(message: OutgoingMessage, previousAnswer?: MessageItem): Promise<boolean> {
+    if (!options.isRunning()) return Promise.resolve(false);
+    if (!conversations.get().selectedKey) {
+      dispatch({ type: "NEW_SESSION", key: options.newDraftKey() });
+    }
+    const { selectedKey, sessions } = conversations.get();
+    const key = selectedKey!;
+    if (previousAnswer) requests.previousAnswers.set(key, previousAnswer);
+    return queue.holdDuring(async () => {
+      const sent = await deliver(key, sessions[key], message, previousAnswer);
+      if (!sent) putBack(key, previousAnswer);
+      return sent;
+    });
+  }
+  const send: MessageSender["send"] = (...message) => sendAgain(outgoingMessage(...message));
+
+  /** To ask after waiting: `send` uses the conversation that is open then, and the student may have
+   *  gone to another one, or have asked something else here. */
+  function canStillSend(key: string, asked: number): boolean {
+    const { selectedKey, sessions } = conversations.get();
+    return asked === generation() && selectedKey === key && sessions[key]?.isStreaming === false;
+  }
+
+  /** What the student sees at this moment, with the unsent message in it. */
+  function findUnsent(messageId: number) {
+    const { selectedKey: key, sessions } = conversations.get();
+    const session = key ? sessions[key] : undefined;
+    const message = session?.messages.find(({ id }) => id === messageId);
+    if (!key || !session || session.isStreaming || message?.role !== "user" ||
+        !message.failedSubmission || !message.failedSubmissionId) return undefined;
+    const { failedSubmissionId, requestSnapshot } = message;
+    const rootId = requestSnapshot?.replacementRootSubmissionId ?? failedSubmissionId;
+    return { key, session, message, failedSubmissionId, requestSnapshot, rootId };
+  }
+
+  async function edit(messageId: number, text: string): Promise<boolean> {
+    const asked = generation();
+    const content = text.trim();
+    const { selectedKey: key, sessions } = conversations.get();
+    const session = key ? sessions[key] : undefined;
+    if (!content || !key || !session || session.isStreaming) return false;
+    const unsent = findUnsent(messageId);
+    if (unsent?.requestSnapshot && !unsent.message.failedSubmissionNeedsReview) {
+      const { message, failedSubmissionId, requestSnapshot, rootId } = unsent;
+      if (!(await server.supportsSubmissionReplacement()) || !canStillSend(key, asked)) return false;
+      const pending = readFailedSubmissions(copiesOf(session)).find(rewords(rootId));
+      const prior = snapshotIn(pending);
+      const isSame = pending?.content === content && isRepeatable(prior?.replacementRequest);
+      if (pending && !isSame) {
+        if (!prior?.replacesSubmissionId || !prior.replacementRequest) return false;
+        // The wording before this one may still arrive, or never have been sent. Settle it first:
+        // replacing only its id would leave the delayed request free to run.
+        // One of an older page is refused whenever it arrives.
+        if (isRepeatable(prior.replacementRequest)) try {
+          await server.replaceSubmission(prior.replacesSubmissionId, prior.replacementRequest);
+          if (!canStillSend(key, asked)) return false;
+        } catch (error) {
+          // A refusal settles it as well: it will not run.
+          if (!(error instanceof ConversationChangedError ||
+            error instanceof AttachmentsRefusedError)) return false;
+          if (!canStillSend(key, asked)) return false;
+        }
+      }
+      const snapshot = { ...(isSame ? prior! : requestSnapshot), content };
+      if (!isSame) {
+        delete snapshot.replacementRequest;
+        delete snapshot.replacesSubmissionId;
+      }
+      return send(content, undefined, undefined, undefined, {
+        requestSnapshotOverride: snapshot,
+        retrySubmissionId: isSame ? pending!.submissionId : undefined,
+        replacesSubmissionId: isSame
+          ? prior!.replacesSubmissionId : pending?.submissionId ?? failedSubmissionId,
+        replacementRootSubmissionId: rootId,
+        replacedMessageId: messageId,
+        parentMessageId: savedParent(message),
+      });
+    }
+    const local = session.messages.find(({ id, role }) => id === messageId && role === "user");
+    const { messages, seen, savedIds } = await reader.readSeen(session);
+    const savedId = messageId > 0 ? messageId : savedIds.get(messageId);
+    const original = messages.find(({ id, role }) => id === savedId && role === "user") ??
+      (messageId > 0 ? local : undefined);
+    if (original?.id === undefined || !canStillSend(key, asked)) return false;
+    const snapshot = local?.requestSnapshot ?? original.requestSnapshot;
+    return send(content, original.attachments, undefined, undefined, {
+      parentMessageId: original.parentMessageId ?? null,
+      editedMessageId: original.id,
+      newestSeenMessageId: newestSeenBelow(messages, seen, original.parentMessageId),
+      // A new turn with today's model and language, which replaces no unsent message.
+      requestSnapshotOverride: snapshot && withCurrentGenerationSettings(
+        { ...snapshot, content, replacesSubmissionId: undefined, replacementRequest: undefined },
+        session, options.language(),
+      ),
+    });
+  }
+
+  async function retryUnsent(messageId: number): Promise<boolean> {
+    const asked = generation();
+    const unsent = findUnsent(messageId);
+    if (!unsent?.requestSnapshot || unsent.message.failedSubmissionNeedsReview) return false;
+    const { key, session, message, failedSubmissionId, requestSnapshot, rootId } = unsent;
+    if (requestSnapshot.replacesSubmissionId) {
+      if (!(await server.supportsSubmissionReplacement()) || !canStillSend(key, asked)) return false;
+    }
+    const pending = readFailedSubmissions(copiesOf(session)).find(rewords(rootId));
+    if (pending && pending.submissionId !== failedSubmissionId) {
+      return edit(messageId, pending.content);
+    }
+    const again = {
+      requestSnapshotOverride: requestSnapshot, parentMessageId: savedParent(message),
+    };
+    // These can only go out as a new message, once the server is told to drop the old one:
+    // an edit of a message that has been deleted, which can never be taken any more,
+    const target = requestSnapshot.submissionRequest?.edited_message_id;
+    const isTargetGone = typeof target === "number" && !requestSnapshot.replacementRequest &&
+      !session.messages.some(({ id }) => id === target);
+    // and one kept without its request or with that of an older page, which cannot be repeated.
+    if (isTargetGone || (!isRepeatable(requestSnapshot.submissionRequest) &&
+        !isRepeatable(requestSnapshot.replacementRequest))) {
+      return send(message.content, undefined, undefined, undefined, {
+        ...again,
+        replacesSubmissionId: failedSubmissionId,
+        replacementRootSubmissionId: rootId,
+        replacedMessageId: messageId,
+      });
+    }
+    // This very message moves to the end, under its own id.
+    // One step: the row holds back a waiting message until it is gone, and `send` does so from
+    // its start.
+    return step(() => {
+      discardRow(key, message);
+      return send(message.content, undefined, undefined, undefined, {
+        ...again, retrySubmissionId: failedSubmissionId,
+      });
+    });
+  }
+
+  function discardUnsent(messageId: number): boolean {
+    const unsent = messageId < 0 ? findUnsent(messageId) : undefined;
+    if (!unsent) return false;
+    const { key, session, message, failedSubmissionId, rootId } = unsent;
+    const storageKey = copiesOf(session);
+    for (const { submissionId } of readFailedSubmissions(storageKey, true).filter(rewords(rootId))) {
+      if (submissionId && !clearFailedSubmission(storageKey, submissionId)) return false;
+    }
+    if (rootId !== failedSubmissionId && !clearFailedSubmission(storageKey, rootId)) return false;
+    if (!clearFailedSubmission(storageKey, failedSubmissionId) &&
+        !message.failedSubmissionNotSaved) return false;
+    discardRow(key, message);
+    return true;
+  }
+
+  return { send, sendAgain, edit, retryUnsent, discardUnsent };
+}

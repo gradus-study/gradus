@@ -5,10 +5,12 @@ import { scopedUrl } from "@/lib/workspace-scope";
 import { notifySessionsChanged } from "@/lib/session-events";
 import { apiFetch, apiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
-import type {
-  MessageTracePage,
-  SessionDetail,
-  SessionPreferences,
+import {
+  ConversationChangedError,
+  type MessageTracePage,
+  type SessionDetail,
+  type SessionPreferences,
+  type SubmissionReplacementReceipt,
 } from "@/core/turn/session-message";
 import { browserReturnPath, loginHref } from "@/shared/auth/return-url";
 
@@ -19,7 +21,9 @@ export type {
   SessionDetail,
   SessionMessage,
   SessionPreferences,
+  SubmissionReplacementReceipt,
 } from "@/core/turn/session-message";
+export { ConversationChangedError } from "@/core/turn/session-message";
 export type { MessageTraceMetadata } from "@/core/turn/trace-memory";
 
 /** Fail closed when the configured backend cannot fence an uncertain send. */
@@ -193,15 +197,6 @@ export async function getSession(
   });
   return expectJson<SessionDetail>(response);
 }
-
-export type SubmissionReplacementReceipt = {
-  status: "started"; session_id: string; submission_id: string;
-  turn: { id: string; status: string };
-};
-
-/** Another page changed the conversation, so the server kept the request out.
- *  The message says so in the learner's language. */
-export class ConversationChangedError extends Error {}
 
 export async function replaceSubmission(
   originalSubmissionId: string, request: Record<string, unknown>,

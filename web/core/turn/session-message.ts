@@ -140,3 +140,13 @@ export interface SessionDetail {
   messages: SessionMessage[];
   active_turns?: ActiveTurnSummary[];
 }
+
+/** What the server answers when it has put a new message in the place of an unsent one. */
+export type SubmissionReplacementReceipt = {
+  status: "started"; session_id: string; submission_id: string;
+  turn: { id: string; status: string };
+};
+
+/** Another page changed the conversation, so the server kept the request out.
+ *  The message says so in the learner's language. */
+export class ConversationChangedError extends Error {}

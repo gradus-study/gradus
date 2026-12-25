@@ -131,3 +131,83 @@ it.each([
   await userEvent.setup().click(screen.getAllByRole("button", { name: "Retry" })[0]);
   expect([regenerate.mock.calls.length, resend.mock.calls.length]).toEqual([regenerated, sentAgain]);
 });
+
+/** The questions of one conversation at a time, as the page shows them. */
+function showConversations(edit: (messageId: number, text: string) => Promise<boolean>) {
+  const list = (conversationKey: string, id: number, content: string, sessionId?: string) => (
+    <ChatMessageList messages={[{ id, role: "user", content, parentMessageId: null }]}
+      isStreaming={false} sessionId={sessionId} conversationKey={conversationKey}
+      onCopyAssistantMessage={async () => undefined} onRegenerateMessage={() => undefined}
+      onEditMessage={edit} />
+  );
+  const { rerender } = render(list("a", 1, "Question A", "a"));
+  return (...conversation: Parameters<typeof list>) => rerender(list(...conversation));
+}
+
+async function reword(text: string) {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  await user.clear(screen.getByRole("textbox"));
+  await user.type(screen.getByRole("textbox"), text);
+  return user;
+}
+
+it("keeps an open editor in its own conversation", async () => {
+  const show = showConversations(async () => true);
+  await reword("Reworded A");
+  // Two conversations can begin with the same words.
+  show("b", 7, "Question A", "b");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByText("Question A")).toBeInTheDocument();
+
+  show("a", 1, "Question A", "a");
+  expect(screen.getByRole("textbox")).toHaveValue("Reworded A");
+});
+
+it("keeps a failed edit out of the conversation that is opened meanwhile", async () => {
+  let complete!: (value: boolean) => void;
+  const edit = vi.fn(() => new Promise<boolean>((resolve) => { complete = resolve; }));
+  const show = showConversations(edit);
+  const user = await reword("Reworded A");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  show("b", 7, "Question B", "b");
+  await act(async () => { complete(false); });
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(edit.mock.calls).toEqual([[1, "Reworded A"]]);
+
+  show("a", 1, "Question A", "a");
+  expect(screen.getByRole("textbox")).toHaveValue("Reworded A");
+  expect(screen.getByRole("alert")).toHaveTextContent("edit could not be sent");
+});
+
+it("does not close the editor of one conversation when the edit in another goes through", async () => {
+  let complete!: (value: boolean) => void;
+  const show = showConversations(() => new Promise((resolve) => { complete = resolve; }));
+  const user = await reword("Reworded A");
+  await user.click(screen.getByRole("button", { name: "Send" }));
+  show("b", 7, "Question B", "b");
+  await reword("Reworded B");
+  await act(async () => { complete(true); });
+
+  expect(screen.getByRole("textbox")).toHaveValue("Reworded B");
+  expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+});
+
+it("keeps the editor when a new conversation and its question get their saved ids", async () => {
+  const show = showConversations(async () => true);
+  show("draft", -1, "First question");
+  await reword("Better question");
+  show("draft", 1, "First question", "s1");
+
+  expect(screen.getByRole("textbox")).toHaveValue("Better question");
+});
+
+it("does not put the editor over another version of the question", async () => {
+  const show = showConversations(async () => true);
+  await reword("Reworded A");
+  show("a", 5, "Other version", "a");
+
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(screen.getByText("Other version")).toBeInTheDocument();
+});

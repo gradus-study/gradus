@@ -1,6 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// What the page does with the connection of a turn: when it opens, asks again, gives up and closes,
-// and what it tells the learner. The real chat state and turn client run over a stand-in network.
+// What the page does with the connection of a turn: what it sends over it, when it opens, asks
+// again, gives up and closes, and what it tells the learner. The real chat state and turn client run
+// over a stand-in network.
 import { act, render } from "@testing-library/react";
 import { useLayoutEffect } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -64,6 +65,8 @@ class Socket extends EventTarget {
 let chat: ReturnType<typeof useChatStateAdapter>;
 let reads = 0;
 let session: Json;
+/** Reading a conversation takes until this. */
+let read = Promise.resolve();
 let unmount: () => void;
 
 function Page() {
@@ -108,6 +111,7 @@ beforeEach(async () => {
   Socket.all = [];
   Socket.network = "up";
   reads = 0;
+  read = Promise.resolve();
   session = { id: "s1", session_id: "s1", title: "", preferences: {}, messages: [] };
   vi.mocked(notify).mockClear();
   vi.mocked(releaseSentFiles).mockClear();
@@ -115,6 +119,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
     if (!/\/sessions\/s1(\?|$)/.test(String(input))) return Response.json({});
     reads += 1;
+    await read;
     return Response.json(session);
   });
   ({ unmount } = render(
@@ -271,4 +276,174 @@ it("closes its connections when the page goes", async () => {
   expect(socket.readyState).toBe(3);
   await pass(400_000);
   expect(Socket.all).toHaveLength(1);
+});
+
+const sent = (type: string) => Socket.all.flatMap((socket) => socket.sent(type));
+const acknowledge = (accepted = true) =>
+  step(() => {
+    const [command] = last().commands.slice(-1);
+    last().receive({
+      type: "command_ack", command_type: command.type, command_id: command.command_id,
+      turn_id: "t1", accepted,
+    });
+  });
+const signIn = (user: string) =>
+  step(() => updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: user }));
+
+it("offers a waiting message to the turn that runs, and takes it back when withdrawn", async () => {
+  await beginAnswer();
+  await step(() => chat.queueMessage("Shorter", ["Shorter"], true));
+  const { id } = chat.state.queuedMessages[0];
+  expect(sent("user_input")).toMatchObject([
+    { turn_id: "t1", content: "Shorter", command_id: id },
+  ]);
+  await step(() => chat.withdrawQueuedMessage(id));
+
+  expect(chat.state.queuedMessages).toEqual([]);
+  expect(sent("user_input")[1]).toMatchObject({ turn_id: "t1", content: "", withdraw: id });
+});
+
+it("goes on with the turn when the server does not take the stop", async () => {
+  await beginAnswer();
+  await step(() => void chat.cancelStreamingTurn());
+  await acknowledge(false);
+
+  expect(chat.state.isStreaming).toBe(true);
+  expect(said()).toEqual([[UNREACHABLE, { tone: "error" }]]);
+});
+
+it("keeps a message as unsent when it is stopped before the server has taken it", async () => {
+  await ask();
+  const socket = last();
+  await step(() => void chat.cancelStreamingTurn());
+
+  expect(answer()).toMatchObject({ content: "Why?", failedSubmission: true });
+  expect(socket.readyState).toBe(3);
+  expect(sent("cancel_turn")).toEqual([]);
+});
+
+it("repeats an unconfirmed reply to the tutor under the same id", async () => {
+  const socket = await beginAnswer();
+  await step(() => socket.receive(event(3, "tool_result", {
+    tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "Which?" }] } },
+  })));
+  const replies: unknown[] = [];
+  const reply = (text: string) => step(() => void chat
+    .submitUserReply({ text, answers: [{ questionId: "q", text }] })
+    .then((taken) => replies.push(taken), (error: Error) => replies.push(error.message)));
+  await reply("A");
+  await pass(31_000);
+  await reply("A");
+  await acknowledge();
+  await reply("B");
+  await acknowledge(false);
+
+  const [first, again, other] = sent("submit_user_reply");
+  expect(first).toMatchObject({ turn_id: "t1", text: "A", answers: [{ questionId: "q", text: "A" }] });
+  expect(again.command_id).toBe(first.command_id);
+  expect(other.command_id).not.toBe(first.command_id);
+  expect(replies).toEqual(["command_delivery_unconfirmed", true, false]);
+});
+
+it("does not reply when no turn waits for it", async () => {
+  const socket = await beginAnswer();
+  await step(() => socket.receive(event(3, "done", { status: "completed", ...ids })));
+  await expect(chat.submitUserReply("A")).resolves.toBe(false);
+  expect(sent("submit_user_reply")).toEqual([]);
+});
+
+it("sends nothing when a file of the message cannot be uploaded", async () => {
+  const damaged = { type: "file", filename: "a.pdf", base64: "%" };
+  let taken: unknown;
+  await step(async () => void (taken = await chat.sendMessage("Why?", [damaged])));
+
+  expect(taken).toBe(false);
+  expect(chat.state.messages).toEqual([]);
+  expect(said()).toEqual([["这条消息的文件没有传上去，请稍后再试。", error(10_000)]]);
+});
+
+/** Ask, and let the answer fail with the question saved. */
+async function failAnswer() {
+  const socket = await beginAnswer();
+  await step(() => socket.receive(event(3, "done", { status: "failed", ...ids })));
+  session.status = "failed";
+  session.messages = [
+    {
+      id: 1, role: "user", content: "Why?", parent_message_id: null,
+      metadata: { request_snapshot: { content: "Why?" } },
+    },
+    { id: 2, role: "assistant", content: "Because", parent_message_id: 1 },
+  ];
+}
+
+it("says so when the server cannot be asked about a failed question", async () => {
+  await failAnswer();
+  read = Promise.reject(new Error("offline"));
+  await step(() => void chat.resendLastMessage());
+
+  expect(said()).toEqual([[UNREACHABLE, { tone: "error" }]]);
+  expect(sent("regenerate")).toEqual([]);
+  expect(answer().content).toBe("Because");
+});
+
+it("does not tell another account that a stop could not be confirmed", async () => {
+  await signIn("a");
+  await step(() => void chat.newSession());
+  await beginAnswer();
+  await step(() => void chat.cancelStreamingTurn());
+  await signIn("b");
+
+  expect(said()).toEqual([]);
+});
+
+it.each(["page is gone", "account has changed"])(
+  "does not run a failed question again when the %s before the server has answered",
+  async (what) => {
+    await signIn("a");
+    await step(() => void chat.newSession());
+    await failAnswer();
+    const before = Socket.all.length;
+    let answerRead = () => {};
+    read = new Promise((resolve) => void (answerRead = resolve));
+    await step(() => void chat.resendLastMessage());
+    if (what === "page is gone") {
+      await step(unmount);
+    } else {
+      await signIn("b");
+      // The same conversation number in the other account, also with a failed answer.
+      read = Promise.resolve();
+      await step(() => void chat.loadSession("s1"));
+    }
+    await step(() => answerRead());
+    await pass(1_000);
+
+    expect(Socket.all).toHaveLength(before);
+    expect(sent("regenerate")).toEqual([]);
+  },
+);
+
+it("closes the connection of a finished turn at once when the account changes", async () => {
+  await signIn("a");
+  await step(() => void chat.newSession());
+  const socket = await beginAnswer();
+  await step(() => socket.receive(event(3, "done", { status: "completed", ...ids })));
+  expect(socket.readyState).toBe(1);
+  await signIn("b");
+
+  expect(socket.readyState).toBe(3);
+  await pass(60_000);
+  expect(Socket.all).toHaveLength(1);
+});
+
+it("does not leave an error unhandled when the page goes before an offer is confirmed", async () => {
+  const unhandled = vi.fn();
+  process.on("unhandledRejection", unhandled);
+  await beginAnswer();
+  await step(() => chat.queueMessage("Shorter", ["Shorter"], true));
+  await step(unmount);
+  vi.useRealTimers();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  process.off("unhandledRejection", unhandled);
+
+  expect(unhandled).not.toHaveBeenCalled();
 });
