@@ -126,7 +126,7 @@ def _parameters(definition: Callable[..., Dict[str, Any]], *args: Any) -> Dict[s
 
 def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
     return _tool(protocol, OUTLINE,
-                 "Write the outline of this turn's plan, whole: every item in one sentence, with the items it "
+                 "Write the outline of this turn's plan in English, whole: every item in one sentence, with the items it "
                  "follows from. It replaces everything "
                  "written so far; to change part of a plan, use fill_plan. The result lists the outline; read it "
                  "there as a whole, then fill it with fill_plan. What there is none of is null or [], not a word for"
@@ -137,8 +137,8 @@ def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None
 
 def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
     return _tool(protocol, FILL,
-                 "Fill the items of the outline: the notes of every point and of the question, line by line, each "
-                 "line with its basis and run, all in one call. Items about the student need no filling. The same "
+                 "Fill the items of the outline in English: the notes of every point and of the question, line by "
+                 "line, each line with its basis and run, all in one call. Items about the student need no filling. The same "
                  "call changes the outline where filling shows that it does not hold: gist or from of an"
                  " item, or the action add, delete or move. Only the cells given are replaced, and notes whose lines"
                  " have their number in line change only these lines, so one line can be put right alone; entries "

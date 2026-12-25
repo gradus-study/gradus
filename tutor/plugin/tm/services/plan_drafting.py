@@ -296,7 +296,7 @@ class PlanDrafting:
         head = "Outline." if unfilled and not any(item.notes for item in plan.items) else f"Draft {self._drafts}."
         entry["lines"] = sum(len(item.notes) for item in plan.items)
         if unfilled:
-            head += f" To fill: {', '.join(unfilled)}."
+            head += f" To fill, in English: {', '.join(unfilled)}."
         if found:
             head += f" Cannot be submitted yet: {_places(found)}."
         elif not unfilled and not reminders and not self._sent_back_now:
