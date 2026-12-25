@@ -66,7 +66,7 @@ def event_data(plan: TurnPlan, items: Sequence[Any]) -> Dict[str, Any]:
     """
     numbers = set(cited_materials(plan))
     for item in plan.items:
-        numbers |= _cited(item.text, range(1, len(items) + 1))
+        numbers |= set().union(*(_cited(line.note, range(1, len(items) + 1)) for line in item.notes))
     materials = [row for n in sorted(numbers) if 0 < n <= len(items) and (row := _material(n, items[n - 1]))]
     return {"schema": SCHEMA, **plan.stored_points(), "materials": materials}
 
@@ -107,17 +107,17 @@ def for_planner(turn: EarlierTurn, *, can_read: bool) -> str:
     materials = data["materials"]
     given = {row["n"] for row in materials}
 
-    def words(text: str) -> str:
+    def words(text: str, further: str = "   ") -> str:
         for bracket in reversed(number_brackets(text, given)):
             cites = not bracket.indexes and given.issuperset(bracket.ids)
             named = f"({_OF_THAT_TURN['material'] + ' ' if cites else ''}{bracket.numbers})"
             text = text[:bracket.start] + named + text[bracket.end:]
         text = CITATION.sub(lambda m: f"({_OF_THAT_TURN[m[1].lower()]} {m[2].strip()})"
                             if re.search(r"\d", m[2]) else m[0], text)
-        return "\n   ".join(_plain(text).splitlines())
+        return f"\n{further}".join(_plain(text).splitlines())
 
     def noted(item: Mapping[str, Any]) -> List[str]:
-        lines = [f"   - {words(line['note'])}" for line in item["notes"]] or ["   (not worked out in that turn)"]
+        lines = [f"   - {words(line['note'], ' ' * 5)}" for line in item["notes"]] or ["   (not worked out in that turn)"]
         return [f"{_line(item['id'])}. {words(item['gist'])}", *lines]
 
     student = [line for item in data["student"] for line in (

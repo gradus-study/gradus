@@ -132,7 +132,7 @@ def test_the_writer_reads_what_to_say_and_nothing_of_how_it_is_known():
                         student=[assumption("s1", "asks why the factor <is> there", "GUESSED"),
                                  assumption("s2", "knows the transform", "GUESSED")])
     raw["points"][0]["notes"] = [line("先乘 $e^{-\\sigma t}$", "RESTS ON [student s1]", [claim("LEFT", "RIGHT")]),
-                                 line("| t | 0 |\n| x | 1 |", "RESTS ON")]
+                                 line("", "RESTS ON"), line("| t | 0 |\n| x | 1 |", "RESTS ON")]
     raw["question"]["gist"] = "ANSWERS DECIDE"
     system = build(plan=read_plan(raw)).system
     assert block_of(system, "turn_plan").strip() == (

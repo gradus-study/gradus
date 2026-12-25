@@ -312,7 +312,7 @@ def _plan_rows(plan: TurnPlan) -> Dict[str, str]:
 
 def _listed(item: PlanItem) -> str:
     """The notes of an item, each on a line of its own; the further rows of a table are set in under the first."""
-    return "".join("\n- " + line.note.replace("\n", "\n  ") for line in item.notes)
+    return "".join("\n- " + line.note.replace("\n", "\n  ") for line in item.notes if line.note)
 
 
 def _question(item: PlanItem) -> str:

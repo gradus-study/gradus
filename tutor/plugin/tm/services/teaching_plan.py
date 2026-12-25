@@ -98,8 +98,8 @@ _NOTES: Dict[str, Any] = {
                   "line": {"type": "integer", "minimum": 1,
                            "description": "Only to change single lines of notes that are there already: the number of "
                                           "the line as listed, or the next number for a new last line. What is left "
-                                          "out of such a line stays as it was, and so do the other lines. Without "
-                                          "it the notes given replace all of the item's."}}},
+                                          "out of such a line stays as it was, but a new note without run takes "
+                                          "the old claims away. The other lines stay. Without line the notes given replace all of the item's."}}},
 }
 
 
@@ -228,7 +228,7 @@ class PlanItem:
     @property
     def text(self) -> str:
         """The words of the notes, line by line."""
-        return "\n".join(line.note for line in self.notes)
+        return "\n".join(line.note for line in self.notes if line.note)
 
     @property
     def bases(self) -> Tuple[str, ...]:
@@ -294,7 +294,7 @@ class TurnPlan:
         def filled(item: PlanItem) -> Dict[str, Any]:
             notes = () if item.stand_in else item.notes
             return {"id": item.id, "gist": item.gist, "from": list(item.rests_on),
-                    "notes": [{"note": line.note, "basis": line.basis} for line in notes]}
+                    "notes": [{"note": line.note, "basis": line.basis} for line in notes if line.note]}
 
         return {"student": [{"id": item.id, "gist": item.gist, "basis": item.basis} for item in self.student],
                 "points": [filled(item) for item in self.points],
@@ -373,29 +373,51 @@ class Given:
     wiki: FrozenSet[str] = frozenset()
 
 
+_DASH = r"\s*(?:[-‐‑–—~～至到]|\bto\b|\bthrough\b)\s*"
 #: A citation in a basis. One whose "number" has no digit, "[point estimate]", is text.
-CITATION = re.compile(r"\[(material|point|student|wiki|line)\s+([^\[\]\n]{1,80})\]", re.I)
-#: The labels the basis of a line is made of, and what may stand between them.
-_LABEL = re.compile(r"\[(?:material|point|student|wiki|line)\s[^\[\]\n]{0,80}\d[^\[\]\n]{0,80}\]"
-                    rf"|\b(?:{MADE_UP}|{OWN_KNOWLEDGE})\b"
-                    r"|\"[^\"]+\"|“[^”]+”|「[^」]+」|『[^』]+』|‘[^’]+’", re.I)
-_BETWEEN_LABELS = " \t\r\n.,;+，、；。"
-_LABELS_FORM = (f"write its basis as labels only: [material 2], [wiki D1], [line 1], [point 1], {MADE_UP}, "
+CITATION = re.compile(r"\[(material|point|student|wiki|line)(?:\s+|(?=[A-Za-z]?\d))([^\[\]\n]{1,80})\]", re.I)
+#: ``[material 2]–[material 4]``, which cites source 3 as well.
+_CITED_TO = re.compile(r"\[(material|point|student|wiki|line)\s*([A-Za-z]?\d+)\]" + _DASH + r"\[(?:\1\s*)?([A-Za-z]?\d+)\]", re.I)
+_CITED_RANGE = re.compile(r"([A-Za-z]?)(\d+)" + _DASH + r"([A-Za-z]?)(\d+)(?=$|[\s(（])", re.I)
+#: One id at the start of what a citation names. Behind it may stand a page or a section, which is not read.
+_ONE_CITED = {"id": re.compile(r"[A-Za-z]*\d\w*(?=$|[\s(（])"), "number": re.compile(r"\d+(?=$|[\s(（])")}
+#: A wider span is no range of sources, lines or points.
+_MAX_RANGE = 50
+#: The other labels: what a line rests on that has no number, and the student's words.
+_OTHER_LABEL = re.compile(rf"\b(?:{MADE_UP}|{OWN_KNOWLEDGE})\b".replace(" ", r"[\s-]+")
+                          + r"|\"[^\"]+\"|“[^”]+”|「[^」]+」|『[^』]+』|‘[^’]+’|(?<!\w)'(?:[^'\n]|(?<=\w)'(?=\w))+'(?!\w)", re.I)
+_LABELS_FORM = (f"write its basis as labels: [material 2], [wiki D1], [line 1], [point 1], {MADE_UP}, "
                 f"{OWN_KNOWLEDGE}, or the student's words in quotation marks")
 
 
-def _is_labels(basis: str) -> bool:
-    rest, labels = _LABEL.subn(" ", basis)
-    return labels > 0 and not rest.strip(_BETWEEN_LABELS)
+def _has_label(basis: str) -> bool:
+    return bool(citations(basis) or _OTHER_LABEL.search(basis))
 
 
 def citations(basis: str) -> List[Tuple[str, str]]:
     """The citations in a basis as ``(kind, number)``. Other bracketed words, "[point estimate]", are text."""
-    found = []
-    for match in CITATION.finditer(basis):
-        numbers = [part.strip() for part in re.split(r"[,，、]", match.group(2))]
-        if all(re.search(r"\d", number) for number in numbers):
-            found += [(match.group(1).lower(), number) for number in numbers]
+    basis = _CITED_TO.sub(r"[\1 \2-\3]", basis)
+    return [(kind, number) for match in CITATION.finditer(basis) for kind in (match[1].lower(),)
+            for number in _cited_numbers(kind, match[2])]
+
+
+def _cited_numbers(kind: str, text: str) -> List[str]:
+    """The numbers or ids a citation names, up to the first thing that is none, such as a page."""
+    one = _ONE_CITED["number" if kind in ("material", "line") else "id"]
+    found: List[str] = []
+    for part in map(str.strip, re.split(r"[,，、;；&]|\band\b", text)):
+        if span := _CITED_RANGE.match(part):
+            prefix, first, last = span[1], int(span[2]), int(span[4])
+            if span[3].lower() in ("", prefix.lower()) and first <= last <= first + _MAX_RANGE:
+                found += [f"{prefix}{number}" for number in range(first, last + 1)]
+            else:
+                found += [prefix + span[2], (span[3] or prefix) + span[4]]
+        elif match := one.match(part):
+            found.append(match[0])
+        elif re.search(r"\d", part) and (not found or kind in ("point", "student")):
+            found.append(part)  # an id of another shape, or one that cannot be there
+        else:
+            break
     return found
 
 
@@ -406,29 +428,38 @@ def cited_materials(plan: TurnPlan) -> Tuple[int, ...]:
 
 
 def citation_problems(plan: TurnPlan, given: Given) -> List[Problem]:
-    """Lines whose basis is not made of labels, and citations of something that is not there.
+    """Lines that are empty or have no label for a basis, and citations of something that is not there.
 
     A turn that is handed over is not checked.
     """
     if plan.handoff != NONE_MARK:
         return []
     ids = {item.id for item in plan.items}
-    in_plan = "is not in this plan: cite an id the plan has, or take the citation out"
+    points, students = {item.id for item in plan.points}, {item.id for item in plan.student}
     reasons = {"material": "is not a source you were given this turn",
                "wiki": "is not a page you opened or were given this turn: open it first, or take the citation out",
-               "point": in_plan, "student": in_plan,
+               "point": "is not another point of this plan: cite one the plan has, or take the citation out",
+               "student": "is not an item about the student in this plan: cite one the plan has, or take the citation out",
                "line": "is not an earlier line of the same notes: cite one before this line"}
     problems = []
     for item in plan.items:
-        problems += [Problem("missing_citation", item.id, f"from: {id_} is not in this plan: name an id the plan has, or take it out")
-                     for id_ in item.rests_on if id_ not in ids]
+        problems += [Problem("missing_citation", item.id,
+                             f"from: {id_} is " + ("the item itself: take it out" if id_ == item.id else
+                                                   "not in this plan: name an id the plan has, or take it out"))
+                     for id_ in item.rests_on if id_ not in ids or id_ == item.id]
         for line, basis in enumerate(item.bases):  # 0 is the basis of the item itself
-            if line and not item.stand_in and not _is_labels(basis):
+            if line and not item.notes[line - 1].note:
+                problems.append(Problem("empty", item.id, "it has no note: write it, or write all the notes again "
+                                                          "without this line", line))
+                continue
+            if line and not item.stand_in and not _has_label(basis):
                 problems.append(Problem("wrong_label", item.id, _LABELS_FORM, line))
             for kind, number in dict.fromkeys(citations(basis)):
-                there = (number.isdecimal() and int(number) in given.materials if kind == "material"
-                         else number.upper() in given.wiki if kind == "wiki"
-                         else number.isdecimal() and 0 < int(number) < line if kind == "line" else number in ids)
+                there = {"material": number.isdecimal() and int(number) in given.materials,
+                         "wiki": number.upper() in given.wiki,
+                         "line": number.isdecimal() and 0 < int(number) < line,
+                         "point": number in points and number != item.id,
+                         "student": number in students}[kind]
                 if not there:
                     problems.append(Problem("missing_citation", item.id, f"[{kind} {number}] {reasons[kind]}", line))
     return problems
@@ -491,10 +522,15 @@ def _rows(notes: Any) -> List[Any]:
 
 
 def _lines(notes: Any) -> Tuple[NoteLine, ...]:
-    """The lines that say something. One written as plain text has no basis, which is then asked for."""
-    lines = (NoteLine(_text(row.get("note")), _text(row.get("basis")), _claims(row.get("run")))
-             if isinstance(row, Mapping) else NoteLine(_text(row)) for row in _rows(notes))
-    return tuple(line for line in lines if line.note)
+    """The lines, or none when none of them says anything. One written as plain text has no basis, which is then asked for.
+
+    An empty line between others stays: without it ``[line 3]`` would name another line.
+    """
+    lines = [NoteLine(_text(row.get("note")), _text(row.get("basis")), _claims(row.get("run")))
+             if isinstance(row, Mapping) else NoteLine(_text(row)) for row in _rows(notes)]
+    while lines and lines[-1] == NoteLine(""):
+        lines.pop()
+    return tuple(lines) if any(line.note for line in lines) else ()
 
 
 def _id(value: Any) -> str:
@@ -566,6 +602,7 @@ class Filled:
         filled: the ids whose notes were given, whole or some lines of them.
         refused: for the model, each entry that was left out, and why.
         refused_ids: the ids and fields these were meant for, "" where that is not known.
+        unchecked: the lines whose claims went with their old words, because none came with the new ones.
     """
 
     plan: TurnPlan
@@ -573,19 +610,21 @@ class Filled:
     filled: Tuple[str, ...]
     refused: Tuple[str, ...]
     refused_ids: Tuple[str, ...] = ()
+    unchecked: Tuple[str, ...] = ()
 
 
 class _EntryRefused(ValueError):
     """An entry that names something the plan does not have; the message is for the model."""
 
 
-def fill_plan(plan: TurnPlan, raw: Any, *, may_be_empty: bool = False) -> Filled:
+def fill_plan(plan: TurnPlan, raw: Any, *, may_be_empty: bool = False, used: Iterable[str] = ()) -> Filled:
     """Apply the entries in order. One that cannot be applied is left out and the others stand.
 
     Ids never change, so what other items follow from keeps its meaning.
 
     Args:
         may_be_empty: the call changes something outside the plan, so it need not change the plan.
+        used: ids that earlier drafts had; a new item that comes without an id gets none of them.
     """
     args = raw if isinstance(raw, Mapping) else {}
     lists: Dict[str, List[PlanItem]] = {
@@ -595,18 +634,23 @@ def fill_plan(plan: TurnPlan, raw: Any, *, may_be_empty: bool = False) -> Filled
     refused: List[str] = []
     missed: List[str] = []
     filled: List[str] = []
+    without_run: List[Tuple[str, int]] = []
+    used = {*used, *(item.id for item in plan.items)}
     entries = _entries(args)
     if entries is None:
         refused.append(ENTRIES_FORM)
         missed.append("")
     for place, entry in enumerate(entries or (), 1):
         try:
-            id_ = _apply(lists, entry)
+            id_ = _apply(lists, entry, used)
         except _EntryRefused as exc:
             refused.append(f"entry {place}: {exc}")
             missed.append(_id(entry.get("id")) if isinstance(entry, Mapping) else "")
         else:
             changed.append(id_)
+            used.add(id_)
+            without_run += [(id_, int(_id(row["line"]))) for row in _rows(entry.get("notes"))
+                            if isinstance(row, Mapping) and row.get("line") is not None and row.get("run") is None]
             filled += [id_] if _lines(entry.get("notes")) else []
     fields = {name: _text(args[name]) or None for name in _TEXT_FIELDS if name in args}
     if args.get("handoff") is not None:
@@ -620,8 +664,12 @@ def fill_plan(plan: TurnPlan, raw: Any, *, may_be_empty: bool = False) -> Filled
     after = dataclasses.replace(
         plan, student=tuple(lists["student"]), points=tuple(lists["points"]),
         question=next(iter(lists["question"]), None), **fields)
+    claimed, claims = (dict(((item.id, number), line.run) for item in one.items for number, line in enumerate(item.notes, 1))
+                       for one in (plan, after))
+    unchecked = tuple(f"{id_} line {number}" for id_, number in dict.fromkeys(without_run)
+                      if claimed.get((id_, number)) and not claims.get((id_, number)))
     return Filled(after, tuple(dict.fromkeys([*changed, *fields])), tuple(dict.fromkeys(filled)), tuple(refused),
-                  tuple(missed))
+                  tuple(missed), unchecked)
 
 
 def _entries(args: Mapping[str, Any]) -> Optional[List[Any]]:
@@ -652,12 +700,12 @@ def _entries(args: Mapping[str, Any]) -> Optional[List[Any]]:
     return found
 
 
-def _apply(lists: Dict[str, List[PlanItem]], edit: Any) -> str:
+def _apply(lists: Dict[str, List[PlanItem]], edit: Any, used: Iterable[str]) -> str:
     if not isinstance(edit, Mapping):
         raise _EntryRefused("must be an object with an id")
     action, id_ = edit.get("action") or "set", _id(edit.get("id"))
     if action == "add":
-        return _add(lists, edit, id_)
+        return _add(lists, edit, id_, used)
     where = [name for name in LISTS for item in lists[name] if item.id == id_]
     if not where:
         raise _EntryRefused(f"no item has the id {id_ or '(none)'}; a new one needs the action add")
@@ -699,7 +747,10 @@ def _with_cells(item: PlanItem, edit: Mapping[str, Any], *, assumption: bool) ->
 
 
 def _changed_lines(item: PlanItem, rows: List[Any]) -> Tuple[NoteLine, ...]:
-    """The lines given, or those of the item with the numbered ones changed."""
+    """The lines given, or those of the item with the numbered ones changed.
+
+    New words that come without claims lose the old ones, which were about something else.
+    """
     numbers = [row.get("line") if isinstance(row, Mapping) else None for row in rows]
     if all(number is None for number in numbers):
         return _lines(rows)
@@ -712,16 +763,16 @@ def _changed_lines(item: PlanItem, rows: List[Any]) -> Tuple[NoteLine, ...]:
         if not 0 < place <= len(lines) + 1:
             raise _EntryRefused(f"{item.id} has {len(lines)} lines: line {_id(number) or '(none)'} is not one of them")
         old = lines[place - 1] if place <= len(lines) else NoteLine("")
-        new = NoteLine(_text(row.get("note")) or old.note,
-                       old.basis if row.get("basis") is None else _text(row["basis"]),
-                       old.run if row.get("run") is None else _claims(row["run"]))
+        note = _text(row.get("note")) or old.note
+        new = NoteLine(note, old.basis if row.get("basis") is None else _text(row["basis"]),
+                       _claims(row["run"]) if row.get("run") is not None else old.run if note == old.note else ())
         if not new.note:
             raise _EntryRefused(f"{item.id} line {place} is new and has no note")
         lines[place - 1:place] = [new]
     return tuple(lines)
 
 
-def _add(lists: Dict[str, List[PlanItem]], edit: Mapping[str, Any], id_: str) -> str:
+def _add(lists: Dict[str, List[PlanItem]], edit: Mapping[str, Any], id_: str, used: Iterable[str]) -> str:
     name = edit.get("list") or "points"
     if name not in LISTS:
         raise _EntryRefused(f"list must be one of {', '.join(LISTS)}")
@@ -731,7 +782,7 @@ def _add(lists: Dict[str, List[PlanItem]], edit: Mapping[str, Any], id_: str) ->
     if name == "question" and lists[name]:
         raise _EntryRefused(f"there is a question already ({lists[name][0].id}); set or delete it")
     new = (_assumption if name == "student" else _item)(
-        edit, _free_id(taken, {"points": "", "student": "s", "question": "q"}[name]))
+        edit, _free_id(used, {"points": "", "student": "s", "question": "q"}[name]))
     lists[name].insert(_place(lists[name], edit), new)
     return new.id
 
@@ -793,6 +844,8 @@ def plan_listing(plan: TurnPlan, results: Mapping[str, Sequence[str]], problems:
                 for n, claim in enumerate(line.run, 1):
                     outcome = next(outcomes, "")
                     lines.append(f"      run {n}: {_claim_line(claim)}" + (f" -> {outcome}" if outcome else ""))
+                lines += [f"      note: [point {id_}] does not come before it" for kind, id_ in dict.fromkeys(citations(line.basis))
+                          if kind == "point" and place.get(id_, -1) > place[item.id]]
                 lines += named(item.id, number, "      ")
             later = [id_ for id_ in item.rests_on if place.get(id_, -1) >= place[item.id]]
             if later:
