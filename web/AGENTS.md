@@ -19,6 +19,7 @@
 |---|---|
 | `app/` | 页面和网址；`app/api/` 只转发，不写业务 |
 | `features/ui-layout/types.ts` 的 `UiLayoutSlots` | 布局能换哪些部分；`tm/index.ts` 的 `tmSlots` 是现在用的一套 |
+| `core/` | 和后端通信、浏览器存储、账号标识、对话连接。普通的 TypeScript，新旧界面共用 |
 | `contracts/generated/api.ts` | 后端 HTTP 接口的类型 |
 | `contracts/generated/turn-protocol.ts`、`contracts/parse/` | 对话 WebSocket 的类型和解析，协议见 [browser-turn-protocol.md](../contracts/browser-turn-protocol.md) |
 | `lib/markdown-display.ts`、`lib/latex-normalize.ts`、`lib/reader/citation-targets.ts` | 显示回答、公式和引用，格式见 [presentation-contract.md](../tutor/docs/specs/presentation-contract.md) |
@@ -34,7 +35,8 @@
 - **`/chat` 有体积上限。** 超了先改成按需加载；要调高上限，在 PR 里附实测数字。
 - **从阅读器复制或保存图片，一律转成 PNG。**
 - **这里是旧界面，只修错误。** 新界面用 Vue 另写，只出静态页面，见 [ui.md](../docs/rules/ui.md#技术)。不加新功能，不新加 Next 的服务器端功能。除了下一条，不为整理而改。
-- **和后端通信、流式回答、公式处理抽成普通的 TypeScript，** 不引用 React 和 Next，新界面还要用。
+- **和后端通信、流式回答、公式处理抽成普通的 TypeScript，放进 `core/`，** 新界面还要用。里面不写界面文字，只能引用自己、`contracts/` 和 `.dependency-cruiser.cjs` 里列出的包，`npm run architecture:check` 会检查。
+- **`shared/api`、`shared/storage`、`shared/auth`、`features/chat/transport` 里多是转到 `core/` 的一行。** 改内容去 `core/`；测试要模拟，也写 `core/` 的路径，写旧路径挡不住核心层内部的调用。
 
 交互上已经定下的几条：
 

@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -24,7 +25,7 @@ vi.mock("@/lib/session-events", async (importOriginal) => ({
   notifySessionsChanged: mocks.notifySessionsChanged,
 }));
 
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
     connected = true;
     connect() {}

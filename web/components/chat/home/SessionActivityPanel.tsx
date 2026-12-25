@@ -24,7 +24,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { docIconFor, formatBytes, isSvgFilename } from "@/lib/doc-attachments";
+import { docIconFor } from "@/components/common/doc-icon";
+import { formatBytes, isSvgFilename } from "@/lib/doc-attachments";
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
 import { listSessions, type SessionSummary } from "@/lib/session-api";
 import Tooltip from "@/shared/ui/Tooltip";

@@ -16,7 +16,7 @@ const fixture = vi.hoisted(() => ({
   session: null as Record<string, unknown> | null,
 }))
 
-vi.mock('@/features/chat/transport/UnifiedTurnClient', () => ({
+vi.mock('@/core/turn/UnifiedTurnClient', () => ({
   UnifiedTurnClient: class {
     connected = true
     constructor(emit: (event: Event) => void) {

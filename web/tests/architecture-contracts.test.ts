@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,6 +11,7 @@ const sourceRoots = [
   "app",
   "components",
   "context",
+  "core",
   "features",
   "hooks",
   "lib",
@@ -35,7 +37,7 @@ const allSources = sourceRoots.flatMap(sourceFiles);
 test("browser storage methods stay behind the shared boundary", () => {
   const violations = allSources
     .filter((file) => !portablePath(file).endsWith("components/ThemeScript.tsx"))
-    .filter((file) => !portablePath(file).includes("shared/storage/"))
+    .filter((file) => !portablePath(file).includes("core/storage/"))
     .filter((file) =>
       /(?:window\.)?(?:localStorage|sessionStorage)\.(?:getItem|setItem|removeItem)/.test(
         fs.readFileSync(file, "utf8"),
@@ -47,7 +49,7 @@ test("browser storage methods stay behind the shared boundary", () => {
 
 test("raw fetch is limited to the shared API client and media preview", () => {
   const allow = new Set([
-    "shared/api/client.ts",
+    "core/http/client.ts",
     "components/chat/preview/FilePreviewDrawer.tsx",
   ]);
   const violations = allSources

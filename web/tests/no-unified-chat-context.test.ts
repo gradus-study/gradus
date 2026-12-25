@@ -6,6 +6,7 @@ import test from "node:test";
 const SOURCE_ROOTS = [
   "app",
   "components",
+  "core",
   "features",
   "hooks",
   "lib",

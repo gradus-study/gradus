@@ -29,7 +29,7 @@ vi.mock('@/lib/session-api', async importOriginal => ({
   getSession: fixture.getSession,
 }))
 
-vi.mock('@/features/chat/transport/UnifiedTurnClient', () => ({
+vi.mock('@/core/turn/UnifiedTurnClient', () => ({
   UnifiedTurnClient: class {
     constructor(emit: (event: StreamEvent) => void) {
       fixture.emit = emit

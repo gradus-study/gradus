@@ -32,6 +32,7 @@
     "components/**/*.tsx",
     "context/**/*.ts",
     "context/**/*.tsx",
+    "core/**/*.ts",
     "features/**/*.ts",
     "features/**/*.tsx",
     "hooks/**/*.ts",

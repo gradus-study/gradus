@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { act, render, screen } from "@testing-library/react";
 import { useEffect, useRef } from "react";
 import { expect, it, vi } from "vitest";
@@ -23,7 +24,7 @@ const clients = vi.hoisted(
     }>,
 );
 
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => {
+vi.mock("@/core/turn/UnifiedTurnClient", () => {
   class MockUnifiedTurnClient {
     connected = false;
     send = vi.fn();

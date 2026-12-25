@@ -17,7 +17,8 @@ import {
   PanelLeftOpen,
 } from "lucide-react";
 import { apiUrl } from "@/lib/api";
-import { docIconFor, formatBytes } from "@/lib/doc-attachments";
+import { docIconFor } from "@/components/common/doc-icon";
+import { formatBytes } from "@/lib/doc-attachments";
 import {
   previewKindFor,
   resolveSourceUrl,

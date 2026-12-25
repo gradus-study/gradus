@@ -67,6 +67,10 @@ vi.mock('@/lib/notebook-api', () => ({
   listNotebookEntries: data.listNotebookEntries,
   listQuestionBankMaterials: data.listQuestionBankMaterials,
 }))
+vi.mock('@/core/workspace', () => ({
+  activeWorkspaceId: () => '',
+  scopedUrl: (path: string) => path,
+}))
 vi.mock('@/lib/workspace-scope', () => ({
   activeWorkspaceId: () => '',
   scopedUrl: (path: string) => path,

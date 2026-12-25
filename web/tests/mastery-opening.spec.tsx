@@ -44,7 +44,7 @@ vi.mock("@/hooks/useMasteryPathActivity", () => ({
     refresh: mocks.refresh,
   }),
 }));
-vi.mock("@/features/chat/transport/UnifiedTurnClient", () => ({
+vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
     connected = true;
     constructor(emit: typeof mocks.emit) {

@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 
 import {
   classifyFile,
-  docIconFor,
   formatBytes,
   isSvgFilename,
   DEFAULT_MAX_ATTACHMENT_BYTES,
 } from "../lib/doc-attachments";
+import { docIconFor } from "../components/common/doc-icon";
 
 function makeFile(name: string, type = "", size = 0): File {
   // File constructor available in modern Node runtimes.

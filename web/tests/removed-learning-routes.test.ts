@@ -20,7 +20,7 @@ const REMOVED: Array<[string, RegExp]> = [
   ["a removed route builder", /\b(?:masterySessionsRoute|unfiledMasteryRoute|UNFILED_MASTERY_HOME|existingMasterySessionRoute)\b/],
 ];
 
-const WEB_DIRS = ["app", "components", "context", "contracts", "features", "hooks", "lib", "shared", "scripts", "tests/e2e"];
+const WEB_DIRS = ["app", "components", "context", "contracts", "core", "features", "hooks", "lib", "shared", "scripts", "tests/e2e"];
 const WEB_FILES = ["next.config.js", "proxy.ts"];
 const BACKEND_DIRS = ["deeptutor"];
 

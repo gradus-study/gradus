@@ -40,6 +40,7 @@ JSON has no comments.
 - `web/locales/zh/common.json`
 - `web/package-lock.json`
 - `web/package.json`
+- `web/tsconfig.json`
 
 The file is given to the model as it is, so a comment would become part of the instructions.
 
