@@ -2277,7 +2277,7 @@ export const ChatMessageList = memo(function ChatMessageList({
     const reports = researchReports(visibleMessages);
     visibleMessages.forEach((msg, i) => {
       if (msg.role !== "assistant" || !researchOutlineOf(msg)) return;
-      const report = reports.get(i);
+      const report = reports.get(i)?.at(-1);
       // The first deep_research turn only plans/rephrases/decomposes and
       // returns an outline preview. While that turn is still flushing
       // post-result events, the outline must already be editable; only the

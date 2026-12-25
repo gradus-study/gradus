@@ -35,6 +35,9 @@ export function researchFollowupStatus(
     .reverse()
     .find((event) => event.type === "done");
   if (!done) {
+    // The page takes note of the end of a turn without keeping the event, which is only there when
+    // the conversation is read again. The report itself comes last.
+    if (isStructurallyCompleteResearchReport(authoritativeResearchReport(events, ""))) return "done";
     const isOver = events?.some((event) =>
       event.type === "error" && Boolean(eventMetadata(event).turn_terminal));
     return isOver ? "failed" : "researching";
@@ -123,20 +126,25 @@ interface DeepResearchMergeCandidate {
   events?: StreamEvent[];
 }
 
-/** The outlines that have been confirmed, each with the place of its report. A confirmation asks no
- *  question, so what follows an outline without one is its report from the start on. */
+/** The outlines that have been confirmed, each with the places of its reports. The last one counts:
+ *  those before it failed, and were tried again from the outline. A confirmation asks no question,
+ *  so what follows an outline without one is its report from the start on. */
 export function researchReports(
   messages: readonly DeepResearchMergeCandidate[],
-): Map<number, number> {
-  const reports = new Map<number, number>();
+): Map<number, number[]> {
+  const reports = new Map<number, number[]>();
+  let outline = -1;
+  let isAsked = false;
   messages.forEach((message, index) => {
-    if (message.role !== "assistant" || !researchOutlineOf(message)) return;
-    const next = messages.findIndex((later, at) => at > index &&
-      later.role === "assistant" && later.capability === "deep_research");
-    if (next === -1 || researchOutlineOf(messages[next])) return;
-    const isAsked = messages.slice(index + 1, next).some((between) =>
-      between.role === "user" && !isSyntheticUserMessage(between));
-    if (!isAsked || isConfirmedResearchFollowup(messages[next].events)) reports.set(index, next);
+    if (message.role === "user" && !isSyntheticUserMessage(message)) isAsked = true;
+    if (message.role !== "assistant") return;
+    if (researchOutlineOf(message)) {
+      outline = index;
+      isAsked = false;
+    } else if (outline !== -1 && message.capability === "deep_research" &&
+      (!isAsked || isConfirmedResearchFollowup(message.events))) {
+      reports.set(outline, [...(reports.get(outline) ?? []), index]);
+    }
   });
   return reports;
 }
@@ -154,17 +162,14 @@ export function buildDeepResearchMerge(
 ): DeepResearchMergeModel {
   const mergedByParent: DeepResearchMergeModel["mergedByParent"] = new Map();
   const followupIndices = new Set<number>();
-  for (const [index, reportIndex] of researchReports(messages)) {
+  for (const [index, reportIndices] of researchReports(messages)) {
     const msg = messages[index];
-    const followup = messages[reportIndex];
+    const followup = messages[reportIndices.at(-1)!];
     mergedByParent.set(index, {
       mergedEvents: [...(msg.events ?? []), ...(followup.events ?? [])],
-      mergedContent: authoritativeResearchReport(
-        followup.events,
-        followup.content || msg.content,
-      ),
+      mergedContent: authoritativeResearchReport(followup.events, followup.content),
     });
-    followupIndices.add(reportIndex);
+    reportIndices.forEach((reportIndex) => followupIndices.add(reportIndex));
   }
   return { mergedByParent, followupIndices };
 }

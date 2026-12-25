@@ -143,9 +143,12 @@ type End = Pick<Message, "state" | "problem" | "canRetry">;
 /** How an answer that is not being written any more has ended. */
 function endOf({ content, attachments, events = [] }: MessageItem): End {
   const hasText = hasVisibleMarkdownContent(content);
-  const error = events.findLast(({ type, metadata }) =>
-    type === "error" && Boolean(metadata?.turn_terminal)) ??
-    (hasText ? undefined : events.findLast(({ type }) => type === "error"));
+  // The page can lose touch with a turn and say so, and still get the rest of the answer later.
+  const wentOn = events.findLastIndex(({ type }) => type === "result");
+  const errors = events.filter(({ type, metadata }, index) =>
+    type === "error" && !(metadata?.problem && index < wentOn));
+  const error = errors.findLast(({ metadata }) => Boolean(metadata?.turn_terminal)) ??
+    (hasText ? undefined : errors.at(-1));
   if (error?.metadata?.status === "cancelled" || events.some(({ type, metadata }) =>
     type === "done" && metadata?.status === "cancelled")) return { state: "stopped", canRetry: false };
   if (error) {
@@ -325,7 +328,8 @@ export function createMessageList():
     const skips = collectMasterySkips(path);
     const refusals = collectMasteryAnswerRejections(path);
     const reports = researchReports(path);
-    const outlines = new Map([...reports].map(([outline, report]) => [report, outline]));
+    const outlines = new Map([...reports].flatMap(([outline, places]) =>
+      places.map((place) => [place, outline] as const)));
     const proposals = new Map<number, Part[]>();
     for (const { proposal, messageIndex } of
       openProposals(path, liveProposals, courseProposalUpdates)) {
@@ -396,7 +400,7 @@ export function createMessageList():
         drawnParts.filter((part) => !part.key.startsWith(REPORT)));
       const parts = partsOf(item, key, reading);
       const { outline } = reading;
-      const report = path[reports.get(index) ?? -1];
+      const report = path[reports.get(index)?.at(-1) ?? -1];
       let ending = reading;
       if (report) {
         ending = read(report, isWriting(report), true, drawnParts.flatMap((part) =>
