@@ -1,0 +1,281 @@
+{
+ "other": [
+  {
+   "id": "s1",
+   "field": "gist",
+   "text": "学生刚接触置信区间，需要从基础直观例子开始，暂不假定掌握置信区间的形式化定义。"
+  },
+  {
+   "id": "p1",
+   "field": "gist",
+   "text": "先用一个具体的区间说明它是在用样本估计总体未知参数，并引出“95%”描述的是方法的长期可靠程度。"
+  },
+  {
+   "id": "p2",
+   "field": "gist",
+   "text": "正式定义95%置信区间：如果反复按同一方法抽样并构造区间，长期来看约95%的区间会覆盖真实参数。"
+  },
+  {
+   "id": "p3",
+   "field": "gist",
+   "text": "区分重复抽样前后的随机性：计算前区间是随机的，计算出例如[96,104]后区间端点已固定，95%不是该具体区间包含参数的概率。"
+  },
+  {
+   "id": "p4",
+   "field": "gist",
+   "text": "说明置信区间的解释依赖抽样和模型方法，并给出读题或作题时的实用表述。"
+  },
+  {
+   "id": "s1",
+   "field": "gist",
+   "text": "学生想知道柯西–黎曼方程的推导来源，并明确限制范围；未显示已有复分析背景。"
+  },
+  {
+   "id": "p1",
+   "field": "gist",
+   "text": "把复函数写成实部和虚部后，柯西–黎曼方程来自复导数必须在不同方向取到同一个极限。"
+  },
+  {
+   "id": "p2",
+   "field": "gist",
+   "text": "分别让复增量沿实轴和虚轴趋近零，写出两个差商极限并令其相等，逐项得到柯西–黎曼方程。"
+  },
+  {
+   "id": "p3",
+   "field": "gist",
+   "text": "说明这给出方程的来历与必要性范围，不展开其他性质。"
+  },
+  {
+   "id": "p1",
+   "field": "notes",
+   "text": "例子：想估计某大学所有学生平均每周学习时长（总体均值 μ，未知）；随机抽取一批学生，样本给出一个估计值及其不确定性。某个方法算出区间 [96,104] 小时（仅为解释而设的数值例子）。区间是在给总体真实均值 μ 圈定一个可能范围，不代表每位学生的时长都落在其中。解释核心：关注方法在重复使用时是否经常把真实 μ 包进去，而非要求这个区间每次都恰好包住。"
+  },
+  {
+   "id": "p2",
+   "field": "notes",
+   "text": "称为95%置信区间的方法：若在相同抽样条件下反复抽取不同样本，每次都按同一预先规定的方法构造区间，那么长期重复中约95%的这些区间会包含固定的真实总体参数 μ；约5%不会。95%称置信水平。它是程序/方法的覆盖率，不是对一个已算区间的模糊保证。这里“约”来自长期频率；有限次重复比例会有随机波动。"
+  },
+  {
+   "id": "p3",
+   "field": "notes",
+   "text": "区分时序：抽样和计算之前，区间端点会随随机样本变化，因此区间随机；真实 μ 固定。抽样并算出 [96,104] 之后，给定这组数据，端点已固定。按频率学派通常的置信区间解释，不能说“这个已观察到的区间有95%概率包含 μ”；它要么包含固定 μ，要么不包含，但我们不知道是哪种。能说“构造该区间的方法有95%长期覆盖率”，或在日常教学语境中谨慎说“我们对区间覆盖真实参数有95%置信度”，并立即澄清严格含义是长期覆盖率。"
+  },
+  {
+   "id": "p4",
+   "field": "notes",
+   "text": "覆盖率解释依赖前提：抽样设计/随机机制与所用统计模型、区间构造方法符合设定；有偏抽样或方法假设不合适，名义95%未必实现。做题实用模板：“在该抽样与模型条件下，重复按此方法抽样并构造区间，约95%的区间会包含总体参数。”避免说参数随机落在区间或95%样本数据落在区间。收束为关键记忆：95%修饰方法，不是每一个具体区间。"
+  },
+  {
+   "id": "p1",
+   "field": "notes",
+   "text": "截至目前查到的最新版为 KDIGO 2024 CKD 指南；核心分期框架没有废弃或改成另一套，仍按病因（C）、GFR 分级（G1–G5）和白蛋白尿分级（A1–A3）组合，即 CGA 分类 [12]。变化重点是评估和管理建议的更新，不是把 GFR 五级的基本界值整体重划。"
+  },
+  {
+   "id": "p2",
+   "field": "notes",
+   "text": "可快速记这三组：\n\n| 项目 | 分级 | 阈值 |\n|---|---|---|\n| eGFR（估算肾小球滤过率） | G1 | ≥90 ml/(min·1.73 m²) |\n|  | G2 | 60–89 |\n|  | G3a | 45–59 |\n|  | G3b | 30–44 |\n|  | G4 | 15–29 |\n|  | G5 | <15 |\n| UACR（尿白蛋白/肌酐比） | A1 | <30 mg/g（<3 mg/mmol） |\n|  | A2 | 30–299 mg/g（3–29 mg/mmol） |\n|  | A3 | ≥300 mg/g（≥30 mg/mmol） |\n\n这些 GFR 界值和白蛋白尿分界见资料 [26]；2024 指南明确沿用 CGA 分类 [12]。报告或描述 CKD 时要把病因、G 分级和 A 分级一起看，例如“某病因、G3a、A2”，因为 GFR 相同而白蛋白尿不同，风险分层会不同。"
+  },
+  {
+   "id": "p3",
+   "field": "notes",
+   "text": "注意：CKD 不是单凭一个 eGFR 数字就能诊断，异常需持续至少 3 个月；G1 或 G2 只有在同时存在肾损伤证据时才属于 CKD，若没有其他肾损伤证据，单独 eGFR 60–89 不足以诊断 CKD [12]。以上是指南分级的速查，不替代医生结合病因、化验重复结果及临床情况作判断。"
+  },
+  {
+   "id": "p1",
+   "field": "notes",
+   "text": "并列区分：补零让 DFT 频率采样点的间距更小（图上谱线更密）；分辨率说的是两个相近频率成分能不能从谱形中区分成两个，而不是图上采样点有多密。前者是频域网格的疏密，后者受有限观测造成的谱峰展宽限制。"
+  },
+  {
+   "id": "p2",
+   "field": "notes",
+   "text": "设采样率为 $f_s$，实际取得的有效数据长度为 $N$，补零后计算 $L$ 点 DFT（$L>N$）。DFT 频率采样间隔从不补零时的 $f_s/N$ 变为 $f_s/L$，所以点更多、曲线看起来更细。频域上，补零是在原有限序列的 DTFT 上加密取样；它没有增加新的时域观测值，也没有改变由原来 $N$ 个有效样本决定的连续谱形状。注意区分：$f_s/L$ 是显示/采样网格间隔，不等于实际分辨能力。"
+  },
+  {
+   "id": "p3",
+   "field": "notes",
+   "text": "有限长度相当于乘上有限宽度窗；矩形窗的谱主瓣宽度量级由有效长度 $N$ 决定，约为 $2f_s/N$（零点到零点的主瓣宽度）。因此两频率分辨能力主要由有效观测时长 $N/f_s$ 及所用窗决定；补零不缩窄主瓣。该参考材料对矩形窗给出的分辨条件是 $|f_1-f_2|\\ge 2f_s/N$ [4]；公式中的 $N$ 是有效数据长度，不是补零后的 $L$。增加真实采样时长、取得更多有效样本，才会缩窄主瓣并改善分辨率；窗型也会改变主瓣宽度及旁瓣。"
+  },
+  {
+   "id": "p4",
+   "field": "notes",
+   "text": "举例：$f_s=1000\\,\\text{Hz}$、有效样本 $N=100$，频域网格间隔是 $10\\,\\text{Hz}$，矩形窗主瓣宽度量级约 $20\\,\\text{Hz}$。补零到 $L=1000$ 后网格变成 $1\\,\\text{Hz}$，能更细地描出同一条宽谱峰、帮助估计单个峰的位置，但主瓣仍约 $20\\,\\text{Hz}$；相隔 $5\\,\\text{Hz}$ 的两个分量不会因此自动变成两个可分辨峰。简言之：补零提高的是频域采样密度/读图细致度，不提高由观测长度和窗决定的真实频率分辨率。"
+  },
+  {
+   "id": "1",
+   "field": "notes",
+   "text": "先给结论：我这次检索到的资料没有直接返回最新 KDIGO 官方指南原文，因此不能把“最新指南已明确没有改”说成已核实的事实；但我查到的近年参考教材仍采用同一套成人 CKD 分层：G1、G2、G3a、G3b、G4、G5，也就是通常说的 1～5 期，其中第 3 期拆成 3a 和 3b。[24][22] 下面的数值是这套通用分层；如果你要按某个考试指定版本作答，仍应以该版本的表述为准。"
+  },
+  {
+   "id": "2",
+   "field": "notes",
+   "text": "表中 eGFR（estimated glomerular filtration rate，估算肾小球滤过率）单位均为 $\\mathrm{mL/(min\\cdot1.73\\,m^2)}$：\n\n| G 分级 | 通常对应的 CKD 期 | eGFR | 含义 |\n|---|---:|---:|---|\n| G1 | 1 期 | $\\ge 90$ | 正常或升高 |\n| G2 | 2 期 | $60\\text{–}89$ | 轻度下降 |\n| G3a | 3a 期 | $45\\text{–}59$ | 轻至中度下降 |\n| G3b | 3b 期 | $30\\text{–}44$ | 中至重度下降 |\n| G4 | 4 期 | $15\\text{–}29$ | 重度下降 |\n| G5 | 5 期 | $<15$ | 肾衰竭；透析患者也归入 G5 |\n\n这里的“1～5 期”是临床常用的简写，严格写法更常用 G1～G5；第 3 期要写清是 G3a 还是 G3b。[24][22]"
+  },
+  {
+   "id": "3",
+   "field": "notes",
+   "text": "注意：eGFR 落在某个 G 区间，并不自动等于 CKD。CKD 要求肾脏结构或功能异常持续至少 3 个月；异常可以是肾损伤标志物（如白蛋白尿、尿沉渣异常、影像学或病理异常等），也可以是 eGFR $<60\\,\\mathrm{mL/(min\\cdot1.73\\,m^2)}$ 持续至少 3 个月。[8][1] 因此，eGFR $\\ge90$ 的人只有在同时存在肾损伤证据时才可归入 G1；eGFR 为 $60\\text{–}89$ 时，也必须有 CKD 的肾损伤证据，不能仅凭轻度下降就诊断 CKD。[1]"
+  },
+  {
+   "id": "4",
+   "field": "notes",
+   "text": "现在更完整的写法不是只报一个“几期”，而是用 CGA 分类：C = cause（病因），G = G1～G5（eGFR 分级），A = albuminuria（白蛋白尿分级）。白蛋白尿按尿白蛋白/肌酐比值 UACR（urine albumin-to-creatinine ratio，尿白蛋白/肌酐比值）分为：A1：$<30\\,\\mathrm{mg/g}$；A2：$30\\text{–}<300\\,\\mathrm{mg/g}$；A3：$\\ge300\\,\\mathrm{mg/g}$。[19][24] G 越低、A 级越高，进展风险通常越高；所以例如“G3a 期”还不完整，写成“某病因所致 CKD，G3aA2”才同时表达了病因、滤过功能和白蛋白尿风险。"
+  }
+ ],
+ "english": [
+  {
+   "id": "s1",
+   "field": "gist",
+   "text": "The student asks whether the latest guideline changed CKD staging and wants the criteria."
+  },
+  {
+   "id": "1",
+   "field": "gist",
+   "text": "The available textbook references retain the five stages and distinguish two subdivisions of stage three, without establishing the date of the latest guideline."
+  },
+  {
+   "id": "2",
+   "field": "gist",
+   "text": "The estimated filtration rate ranges show exactly how to assign each G category."
+  },
+  {
+   "id": "3",
+   "field": "gist",
+   "text": "Chronicity and evidence of kidney damage distinguish a filtration category from a CKD diagnosis."
+  },
+  {
+   "id": "4",
+   "field": "gist",
+   "text": "Full classification adds cause and albuminuria category to filtration category to assess risk."
+  },
+  {
+   "id": "s1",
+   "field": "gist",
+   "text": "The student asks for the origin of the Cauchy–Riemann equations alone, taken as why they follow from complex differentiation."
+  },
+  {
+   "id": "s2",
+   "field": "gist",
+   "text": "Assume familiarity with real derivative limits and elementary complex arithmetic, but introduce partial derivative notation as it arises."
+  },
+  {
+   "id": "p1",
+   "field": "gist",
+   "text": "The equations come from the requirement that the complex derivative have a single limit no matter how the increment approaches zero."
+  },
+  {
+   "id": "p2",
+   "field": "gist",
+   "text": "A real increment changes only the first coordinate, giving the two partial derivatives with respect to that coordinate."
+  },
+  {
+   "id": "p3",
+   "field": "gist",
+   "text": "A purely imaginary increment changes only the second coordinate and the extra imaginary unit in the divisor accounts for the sign and order of the terms."
+  },
+  {
+   "id": "p4",
+   "field": "gist",
+   "text": "Equating the real and imaginary parts of the same derivative forces exactly the Cauchy–Riemann equations."
+  },
+  {
+   "id": "1",
+   "field": "notes",
+   "text": "Opening scope: 按我查到的《内科学》第10版, not verification of the latest guideline text. CKD (new: 慢性肾脏病) still 1–5 by kidney filtration, main cutoffs unchanged; compared with an undivided stage 3, G3a and G3b are subdivisions of the same stage, not a sixth stage [2][3]."
+  },
+  {
+   "id": "2",
+   "field": "notes",
+   "text": "Compact comparison table for diagnosed CKD [8][19]: G category | eGFR (new: 估算肾小球滤过率, mL/min/1.73 m²) | meaning. G1 ≥90 normal or increased; G2 60–89 mildly decreased; G3a 45–59 mildly to moderately decreased; G3b 30–44 moderately to severely decreased; G4 15–29 severely decreased; G5 <15 kidney failure."
+  },
+  {
+   "id": "3",
+   "field": "notes",
+   "text": "Distinguish diagnosis from G category: eGFR <60 mL/min/1.73 m² OR evidence of kidney damage (e.g. albuminuria or renal structural abnormality on imaging), persisting ≥3 months. G1 or G2 alone without kidney damage does not establish CKD, nor can one isolated low value establish chronicity [1][8]."
+  },
+  {
+   "id": "4",
+   "field": "notes",
+   "text": "For progression risk, CGA (new: C 病因, G 肾小球滤过率分级, A 白蛋白尿分级), not G alone. By UACR (new: 尿白蛋白/肌酐比值) in mg/g, textbook ranges A1 <30, A2 30–299, A3 ≥300 [10]."
+  },
+  {
+   "id": "p1",
+   "field": "notes",
+   "text": "Focus on “这个区间”: “参数在区间里” and “区间包含参数” mean exactly the same thing. Before sampling, under the stated assumptions for an exact 95% method, valid probability statement even for one upcoming draw: $\\mu$ has a $95\\%$ chance of being in the interval **to be calculated from the next random sample**. What cannot replace that phrase: the already observed $[96,104]$."
+  },
+  {
+   "id": "p2",
+   "field": "notes",
+   "text": "Try both readings with the same population, temporarily suppose its true mean is $\\mu=100$ hours. Each fresh sample → check the newly calculated interval: e.g. $[96,104]$ contains $100$, another possible $[101,109]$ misses $100$; over many draws about $95\\%$ contain $100$. Instead write $[96,104]$ down and keep checking this original interval: $96\\le 100\\le104$ remains true no matter whom we sample next. If the true mean had instead been $105$, $105>104$ → this original interval would always miss. No new sample changes the answer about the old interval."
+  },
+  {
+   "id": "p3",
+   "field": "notes",
+   "text": "Now leave $\\mu$ unknown again. The student's remaining uncertainty is real: how likely are values inside vs outside $[96,104]$ given these data? In the usual frequentist setup $95\\%$ comes from how random samples vary for a given $\\mu$; it supplies no probabilities for the different possible values of $\\mu$ given this sample. So “不知道” alone does not turn into “有 $95\\%$ 的概率”; that would need extra assumptions about how to assign probabilities to values of $\\mu$."
+  },
+  {
+   "id": "p1",
+   "field": "notes",
+   "text": "Origin: compute the same complex derivative horizontally and vertically; the two answers must agree. Fix $z=x+iy$, $f(z)=u(x,y)+i v(x,y)$ ($u,v$ new: real and imaginary parts of the output). Assume $f$ complex differentiable here (new: the limit $f'(z)=\\lim_{\\Delta z\\to0}\\frac{f(z+\\Delta z)-f(z)}{\\Delta z}$ exists). $\\Delta z$ (new: complex change in the input) can approach $0$ along any path; one limit, in particular along the two simplest directions, each varying just one coordinate."
+  },
+  {
+   "id": "p2",
+   "field": "notes",
+   "text": "Horizontal: real $h\\to0$, $\\Delta z=h$, $z+h=(x+h)+iy$; only $x$ changes. Split numerator: $$f'(z)=\\lim_{h\\to0}\\left(\\frac{u(x+h,y)-u(x,y)}{h}+i\\frac{v(x+h,y)-v(x,y)}{h}\\right)=\\frac{\\partial u}{\\partial x}+i\\frac{\\partial v}{\\partial x}.$$ Real and imaginary parts converge separately; these are partial derivatives (new: ordinary derivatives in $x$ holding $y$ fixed), all evaluated at $(x,y)$."
+  },
+  {
+   "id": "p3",
+   "field": "notes",
+   "text": "Vertical: $\\Delta z=ih$, $z+ih=x+i(y+h)$, only $y$ changes. Actual divisor $ih$, not $h$; factor out $1/i=-i$ since $i^2=-1$. $$\\begin{aligned} f'(z)&=\\frac1i\\lim_{h\\to0}\\left(\\frac{u(x,y+h)-u(x,y)}{h}+i\\frac{v(x,y+h)-v(x,y)}{h}\\right)\\\\&=-i\\left(\\frac{\\partial u}{\\partial y}+i\\frac{\\partial v}{\\partial y}\\right)=\\frac{\\partial v}{\\partial y}-i\\frac{\\partial u}{\\partial y}.\\end{aligned}$$ Here $x$ fixed; multiplying by $-i$ explains the swap and minus sign."
+  },
+  {
+   "id": "p4",
+   "field": "notes",
+   "text": "Same $f'(z)$ → $\\frac{\\partial u}{\\partial x}+i\\frac{\\partial v}{\\partial x}=\\frac{\\partial v}{\\partial y}-i\\frac{\\partial u}{\\partial y}$. Real parts equal, imaginary parts equal, respectively → precisely the 柯西-黎曼方程: $$\\boxed{\\frac{\\partial u}{\\partial x}=\\frac{\\partial v}{\\partial y},\\qquad \\frac{\\partial v}{\\partial x}=-\\frac{\\partial u}{\\partial y}}.$$"
+  },
+  {
+   "id": "1",
+   "field": "notes",
+   "text": "“谱线变密” really does mean we can evaluate the spectrum at two closer frequencies. The unstated step: taking two nearby frequency samples as evidence of two different signal components. Distinguish 谱线间隔 (new: how far apart adjacent DFT evaluation frequencies are) from the book's sense here of 频率分辨率 (new: ability to distinguish two close tones as separate peaks in the spectrum). Many samples may all lie on just one peak."
+  },
+  {
+   "id": "2",
+   "field": "notes",
+   "text": "$f_s$ (new: sampling rate in Hz), $x[n]$ (new: measured sample at index $n$), $N$ (new: number of measured samples), $M\\ge N$ (new: DFT length after padding with zeros). First allow arbitrary frequency $f$ in Hz: $X(f)=\\sum_{n=0}^{N-1}x[n]e^{-j2\\pi fn/f_s}$ (new: spectrum of this finite record as a continuous function of frequency). Each appended term $0\\cdot e^{-j2\\pi fn/f_s}$ vanishes for every $f$. Hence the $M$-point DFT is $X_M[k]=X\\!\\left(\\frac{kf_s}{M}\\right),\\quad k=0,\\ldots,M-1$ ($k$ new: line index). Consecutive frequencies differ by $\\Delta f_{\\text{谱线}}=f_s/M$; increasing $M$ with $N$ fixed changes where we sample the curve, not the curve $|X(f)|$ itself."
+  },
+  {
+   "id": "3",
+   "field": "notes",
+   "text": "Why the shape matters: observe just $N$ samples of one tone with equal weight (new: rectangular window, 矩形窗). At the tone's frequency the terms of the sum for a single complex sinusoid have the same phase and add; at very close frequencies their phases still differ little during the short observation, so the sum is still large. Thus a peak has width. 主瓣 (new: central part of the peak between the nearest zeros on either side). For two nearby tones the peaks can overlap so much that $|X(f)|$ has only one local peak in that region. Taking more points there cannot create a valley. If two peaks and a valley already existed but the coarse DFT missed them, padding can show them more clearly; it can also help locate a peak."
+  },
+  {
+   "id": "4",
+   "field": "notes",
+   "text": "Concrete comparison: $f_s=1000\\,\\mathrm{Hz}$, one complex sinusoid $x[n]=e^{j2\\pi 100n/1000}$ (new: a single frequency of $100\\,\\mathrm{Hz}$). Rectangular window: from peak center to first zero on either side $f_s/N$ (at this offset successive terms in the sum differ in phase by $2\\pi/N$, so the $N$ terms are equally spaced over one full turn and sum to zero). Short table, columns: treatment | line spacing $f_s/M$ | nearest zeros around the $100\\,\\mathrm{Hz}$ peak. Rows: measure $100$ points, $100$-point DFT | $10\\,\\mathrm{Hz}$ | $90,110\\,\\mathrm{Hz}$; same $100$ points padded to $1000$ | $1\\,\\mathrm{Hz}$ | $90,110\\,\\mathrm{Hz}$; actually measure $1000$ points, $1000$-point DFT | $1\\,\\mathrm{Hz}$ | $99,101\\,\\mathrm{Hz}$. In the padded case $99,100,101\\,\\mathrm{Hz}$ sample the same peak, not three tones. Same final spacing in last two rows, only the longer actual observation narrows the main lobe and improves two-tone resolution under otherwise equal conditions. First-zero distance describes peak width, not a universal two-tone threshold."
+  },
+  {
+   "id": "p1",
+   "field": "notes",
+   "text": "Key word in the student's sentence: “这个区间”. “区间包含参数” and “参数在区间里” mean exactly the same thing. Before sampling, with an exact $95\\%$ method under its assumptions, valid to say “$\\mu$ 有 $95\\%$ 的概率在待会儿用样本算出的区间里。” Randomness comes from which endpoints the sample will give us, even with $\\mu$ fixed."
+  },
+  {
+   "id": "p2",
+   "field": "notes",
+   "text": "Take the height example, in cm. Write down the first result $[168,172]$. Imagine repeatedly drawing new samples from the same population. Two checks, side by side in short bullets:\n- Each time check whether $\\mu$ is inside **the newly computed interval**: the answer can change with the sample; long-run yes rate $95\\%$.\n- Each time check whether $\\mu$ is inside **the original $[168,172]$**: even a new sample cannot change the answer. If the true mean is $170$, always yes ($168\\le 170\\le 172$); if instead the true mean is $173$, always no ($173>172$). Two possible populations, not a mean that changes from draw to draw."
+  },
+  {
+   "id": "p3",
+   "field": "notes",
+   "text": "The natural remaining question after seeing $[168,172]$: we really do not know whether it contains $\\mu$; how sure should we be? In this frequentist setup the $95\\%$ tells us how often the method succeeds across different samples. It supplies no probabilities for the different possible values of $\\mu$ given this sample, so that number alone cannot quantify our uncertainty about this one result as $95\\%$."
+  },
+  {
+   "id": "",
+   "field": "reading",
+   "text": "The student wants a stability verdict for a given causal H(z) and has supplied two candidate poles. They can find the denominator roots; distinguish these from the actual poles after cancellation, then address the boundary case with a bounded input illustrating the verdict."
+  },
+  {
+   "id": "",
+   "field": "content_notes",
+   "text": "Verdict: not stable in the bounded-input, bounded-output (BIBO) sense: a bounded input need not give a bounded output. The student's $1$ and $0.5$ are correctly found roots of the original denominator, not both poles of $H(z)$. Factor and reduce: $H(z)=\\frac{1-0.5z^{-1}}{(1-z^{-1})(1-0.5z^{-1})}=\\frac{1}{1-z^{-1}}$. Common factor $1-0.5z^{-1}$ cancels, so $z=0.5$ is not a pole; only $z=1$ remains. For a causal discrete-time LTI system with rational transfer function, BIBO stability iff every remaining pole $p$ satisfies $|p|<1$ (strictly inside the unit circle). Here $|1|=1$, on the circle, not inside. Concrete check: multiplying the reduced transfer relation by $1-z^{-1}$ gives $y[n]-y[n-1]=x[n]$, with $x[n]$ input and $y[n]$ output at sample $n$. Starting at rest $y[-1]=0$, input $x[n]=1$ for $n\\ge 0$ and zero before then adds $1$ at every step: $y[0]=1$, $y[1]=2$, $y[2]=3$, hence $y[n]=n+1$ for $n\\ge 0$, unbounded despite the bounded input."
+  }
+ ]
+}

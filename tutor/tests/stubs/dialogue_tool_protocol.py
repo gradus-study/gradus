@@ -20,8 +20,8 @@ def is_planner(body):
 
 
 def default_plan(body):
-    plan = teaching_plan("二次函数的定义：一般形式 $f(x)=ax^2+bx+c$；条件 $a\\ne 0$",
-                         asks="问学生 $a=0$ 时还是不是二次函数", shape="Short explanation")
+    plan = teaching_plan("quadratic function (new: 二次函数): general form $f(x)=ax^2+bx+c$; condition $a\\ne 0$",
+                         asks="whether they see that $a=0$ is no longer quadratic", shape="Short explanation")
     write = next(tool for tool in body["tools"] if (tool.get("function") or tool)["name"] == "write_outline")
     if "turn_focus" in (write.get("function") or write)["parameters"]["properties"]:
         plan["turn_focus"] = FOCUS

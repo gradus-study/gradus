@@ -764,6 +764,143 @@ def test_the_record_says_what_happened_and_nothing_that_was_said(caplog):
     assert "SECRET words" in json.dumps(result.raw, ensure_ascii=False)
 
 
+RECORDED = json.loads((Path(__file__).parents[1] / "fixtures/teaching_plans/note-language.json").read_text("utf-8"))
+OTHER = {field: [row["text"] for row in RECORDED["other"] if row["field"] == field] for field in ("gist", "notes")}
+
+
+def in_chinese(plan_):
+    """The outline of a plan with recorded sentences that are not in English."""
+    bare = outline(plan_)
+    return {**bare, "points": [{**row, "gist": text} for row, text in zip(bare["points"], OTHER["gist"])]}
+
+
+def sent_back(result):
+    return [row.get("sent_back", 0) for row in result.revisions]
+
+
+def test_an_outline_that_is_not_in_english_is_sent_back_at_once_and_only_once():
+    draft = plan(student=[assumption("s1", OTHER["gist"][1])])
+    first, again = in_chinese(draft), in_chinese(draft)
+    first["points"][1]["gist"] = "an English sentence"
+    result, gateway = loop([reply((OUTLINE, first)), reply((OUTLINE, again)), reply(handing_in((FILL, filling(draft))))])
+    answer, accepted = "".join(told(gateway, 1)), told(gateway)[-1]
+    assert answer.startswith("Sent back: the gist of s1, 1 is not in English.") and OTHER["gist"][0] not in answer
+    assert accepted.startswith("Outline. To fill: 1, 2.")
+    assert result.completed_after == "" and result.plan.said() == "one\ntwo" and len(gateway.calls) == 3
+    assert sent_back(result) == [2, 0, 0, 0] and result.revisions[1]["not_english"] == 3
+
+
+def test_an_outline_sent_back_may_still_be_filled_as_it_stands():
+    result, gateway = loop([reply((OUTLINE, in_chinese(plan()))), reply(handing_in((FILL, filling(plan()))))])
+    assert result.completed_after == "" and result.plan.said() == "one\ntwo" and len(gateway.calls) == 2
+
+
+def test_only_the_notes_that_are_not_in_english_are_sent_back():
+    fill = filling(plan())
+    fill["items"][1]["notes"] = OTHER["notes"][0]
+    result, gateway = loop([reply((OUTLINE, outline(plan()))), reply(handing_in((FILL, fill))),
+                            reply(handing_in(set_("2", notes="TWO")))])
+    answer = told(gateway)[-1]
+    assert "Sent back: the notes of 2 are not in English." in answer and "the notes of 1" not in answer
+    assert "No problem found" not in answer and "Not submitted" in answer
+    assert result.completed_after == "" and result.plan.said() == "one\nTWO" and len(gateway.calls) == 3
+    assert sent_back(result) == [0, 1, 0, 0, 0]
+
+
+def test_notes_that_come_again_as_they_were_are_taken():
+    fill = {"items": [{**row, "notes": text} for row, text in zip(filling(plan())["items"], OTHER["notes"])]}
+    result, gateway = loop([reply((OUTLINE, outline(plan()))), reply(handing_in((FILL, fill))),
+                            reply(handing_in((FILL, fill)))])
+    assert result.completed_after == "" and len(gateway.calls) == 3
+    assert [p.notes for p in result.plan.points] == OTHER["notes"][:2] and sent_back(result).count(0) == 4
+
+
+def test_once_a_turn_is_for_outline_and_notes_together():
+    fill = {"items": [{**row, "notes": text} for row, text in zip(filling(plan())["items"], OTHER["notes"])]}
+    result, gateway = loop([reply((OUTLINE, in_chinese(plan()))), reply((OUTLINE, outline(plan()))),
+                            reply(handing_in((FILL, fill)))])
+    assert result.completed_after == "" and len(gateway.calls) == 3 and sum(sent_back(result)) == 2
+
+
+def test_a_whole_plan_in_one_reply_is_sent_back_once():
+    fill = {"items": [{**row, "notes": text} for row, text in zip(filling(plan())["items"], OTHER["notes"])]}
+    whole = reply((OUTLINE, in_chinese(plan())), (FILL, fill), (SUBMIT, {}))
+    result, gateway = loop([whole, whole])
+    assert len(gateway.calls) == 2 and result.completed_after == ""
+    assert "the gist of 1, 2" in told(gateway)[0] and "the notes of 1, 2" in told(gateway)[1]
+    assert told(gateway)[2].startswith("Not submitted yet: write again in English what was sent back (1, 2)")
+
+
+def test_a_correction_in_the_same_reply_counts_and_nothing_is_sent_back_after_it():
+    fill = {"items": [{**row, "notes": text} for row, text in zip(filling(plan())["items"], OTHER["notes"])]}
+    first = reply((OUTLINE, in_chinese(plan())), (OUTLINE, outline(plan())))
+    result, gateway = loop([first, reply(handing_in((FILL, fill)))])
+    assert result.completed_after == "" and len(gateway.calls) == 2
+    first = reply((OUTLINE, outline(plan())), (FILL, fill), (FILL, filling(plan())), (SUBMIT, {}))
+    result, gateway = loop([first])
+    assert result.completed_after == "" and result.plan.said() == "one\ntwo"
+
+
+def test_an_item_sent_back_and_then_deleted_holds_nothing_back():
+    fill = {"items": [{"id": "1", "notes": "one"}, {"id": "2", "notes": OTHER["notes"][0]}]}
+    drop = FILL, {"items": [{"id": "2", "action": "delete"}]}
+    result, gateway = loop([reply((OUTLINE, outline(plan())), (FILL, fill), drop, (SUBMIT, {}))])
+    assert result.completed_after == "" and len(gateway.calls) == 1
+
+
+def test_a_plan_written_as_json_is_sent_back_once_too():
+    fill = {"items": [{**row, "notes": text} for row, text in zip(filling(plan())["items"], OTHER["notes"])]}
+    whole = as_json({"outline": in_chinese(plan()), "fill": fill})
+    result, gateway = loop([whole, whole], model="json-resp")
+    assert result.completed_after == "" and len(gateway.calls) == 2
+    asked = json.dumps(gateway.calls[1][1][3])
+    assert "Sent back: the gist of 1, 2" in asked and "Return the whole plan again as one JSON object" in asked
+
+
+def test_a_gist_in_chinese_does_not_hold_back_a_point_whose_notes_came_in_english_with_it():
+    # The writer reads the notes of a point and not its gist, but it reads the gists about the student.
+    whole = (OUTLINE, in_chinese(plan())), (FILL, filling(plan())), (SUBMIT, {})
+    result, gateway = loop([reply(*whole)])
+    assert result.completed_after == "" and len(gateway.calls) == 1
+    about = (OUTLINE, outline(plan(student=[assumption("s1", OTHER["gist"][0])]))), *whole[1:]
+    result, gateway = loop([reply(*about), reply((SUBMIT, {}))])
+    assert result.completed_after == "" and len(gateway.calls) == 2 and "sent back (s1)" in told(gateway)[-1]
+
+
+def test_a_plan_sent_back_is_taken_when_nothing_else_comes():
+    fill = {"items": [{**row, "notes": text} for row, text in zip(filling(plan())["items"], OTHER["notes"])]}
+    result, _ = loop([reply((OUTLINE, outline(plan()))), reply(handing_in((FILL, fill))), (None, "HTTP 400 bad")])
+    assert result.completed_after and [p.notes for p in result.plan.points] == OTHER["notes"][:2]
+    result, _ = loop([reply((OUTLINE, in_chinese(plan()))), (None, "HTTP 400 bad")])
+    assert result.completed_after and result.gist_used == 2
+
+
+def test_nothing_is_sent_back_without_time_for_another_reply():
+    async def drafted():
+        drafting = pd.PlanDrafting(ClaimRunner())
+        drafting.begin_reply()
+        return [(await drafting.handle(name, args, Given(), None, may_wait=False))[1]
+                for name, args in ((OUTLINE, in_chinese(plan())), handing_in((FILL, filling(plan()))))], drafting
+
+    done, drafting = asyncio.run(drafted())
+    assert done == [False, True] and not any("sent_back" in row for row in drafting.revisions)
+
+
+def test_what_is_sent_back_for_its_language_uses_up_no_change():
+    fill = {"items": [{**row, "notes": text} for row, text in zip(filling(plan())["items"], OTHER["notes"])]}
+    edits = [reply(set_("1", notes=f"version {n}")) for n in range(pd.MAX_REVISIONS - 1)]
+    for start in ([reply((OUTLINE, outline(plan()))), reply((FILL, fill)), reply((FILL, filling(plan())))],
+                  [reply((OUTLINE, in_chinese(plan()))), reply((OUTLINE, outline(plan()))),
+                   reply((FILL, filling(plan())))]):
+        result, gateway = loop([*start, *edits, reply((SUBMIT, {}))])
+        assert result.completed_after == "revision_limit" and len(gateway.calls) == len(start) + len(edits)
+
+
+def test_a_turn_that_is_handed_over_is_not_sent_back():
+    result, gateway = loop([reply((OUTLINE, {**in_chinese(plan()), "handoff": "academic_affairs"}), (SUBMIT, {}))])
+    assert result.completed_after == "" and len(gateway.calls) == 1
+
+
 def test_a_cancelled_turn_leaves_the_check_at_once():
     async def cancelled():
         drafting = pd.PlanDrafting(ClaimRunner(verify_fn=lambda *_a, **_k: time.sleep(0.3)))
