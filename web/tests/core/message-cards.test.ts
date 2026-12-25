@@ -311,3 +311,35 @@ test("says who answered and what it cost", () => {
   assert.equal(first.answeredBy, undefined);
   assert.equal(second.answeredBy?.name, "Codex");
 });
+
+const listed = (...sources: Json[]) => event("sources", { sources });
+const web = (url: string, n?: number) => ({ type: "web", url, ...(n ? { n } : {}) });
+
+test("gives what the marks in an answer refer to", () => {
+  const at = page();
+  const events = [listed(web("https://a.org"), web("https://b.org", 1))];
+  const before = at(rowsOf({ content: "So [1], [2].", events }));
+  assert.deepEqual([before[1].sources["1"], before[1].sources["2"]],
+    [{ kind: "web", url: "https://b.org" }, { kind: "web", url: "https://a.org" }]);
+  assert.deepEqual(before[0].sources, {});
+  // Read again, or with more steps, they are the same object.
+  const after = at(rowsOf({ content: "So [1], [2].", events: [...structuredClone(events), tool({})] }));
+  assert.notEqual(after[1], before[1]);
+  assert.equal(after[1].sources, before[1].sources);
+
+  // Teaching writes only the numbers that the server gave.
+  const [taught] = draw({ capability: "tm_mastery", events });
+  assert.deepEqual([taught.sources["1"], taught.sources["2"]],
+    [{ kind: "web", url: "https://b.org" }, undefined]);
+  const [helped] = draw({ capability: "tm_mastery", answeredBy: "academic", events });
+  assert.ok(helped.sources["2"]);
+});
+
+test("gives the sources of a report, not those of its outline", () => {
+  const rows = research(...researching(), listed(web("https://report.org", 1)),
+    event("result", { response: report }), event("done", { status: "completed" }));
+  rows[1].events!.push(listed(web("https://outline.org", 1), web("https://other.org", 2)));
+  const [, message] = page()(rows);
+  assert.deepEqual([message.sources["1"], message.sources["2"]],
+    [{ kind: "web", url: "https://report.org" }, undefined]);
+});
