@@ -135,6 +135,7 @@ import type { MessageTraceMetadata } from "@/features/chat/trace/memory";
 import { supportsSubmissionReplacement, type OrphanedFailedTurn } from "@/lib/session-api";
 import { agentGlyph } from "@/components/agents/agent-icons";
 import { useConnectedAgentKinds } from "@/hooks/useConnectedAgentKinds";
+import { randomUuid } from "@/core/random-uuid";
 import { AnswererMark } from "@/features/chat/trace/AnswererMark";
 import { answererOf, parseAnswerBy } from "@/features/chat/trace/answerer";
 import {
@@ -1721,6 +1722,7 @@ function DeleteTurnButton({ onDelete }: { onDelete: () => void }) {
 export const UserMessage = memo(function UserMessage({
   msg,
   index,
+  conversationKey,
   onPreviewAttachment,
   onCopy,
   onEdit,
@@ -1736,6 +1738,7 @@ export const UserMessage = memo(function UserMessage({
 }: {
   msg: ChatMessageItem;
   index: number;
+  conversationKey?: string;
   onPreviewAttachment?: (attachment: MessageAttachment) => void;
   onCopy?: CopyHandler;
   onEdit?: (messageId: number, newContent: string) => void | boolean | Promise<void | boolean>;
@@ -1755,12 +1758,24 @@ export const UserMessage = memo(function UserMessage({
   onOpenConsultation?: () => void;
 }) {
   const { t } = useTranslation();
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(msg.content);
+  // The row is known by its place, and another conversation has a message in the same place. So an
+  // edit knows what it belongs to, and waits unseen while something else is shown here. An id
+  // would not do: a message just sent gets another one once it is saved.
+  const [edit, setEdit] = useState<{
+    id: string;
+    conversationKey?: string;
+    original: string;
+    draft: string;
+    isSubmitting?: boolean;
+    hasFailed?: boolean;
+  } | null>(null);
+  const editing = edit !== null && edit.conversationKey === conversationKey &&
+    edit.original.trim() === msg.content.trim();
+  const draft = editing ? edit.draft : msg.content;
+  const submittingEdit = editing && Boolean(edit.isSubmitting);
+  const editFailed = editing && Boolean(edit.hasFailed);
   const [discarding, setDiscarding] = useState(false);
   const [discardFailed, setDiscardFailed] = useState(false);
-  const [submittingEdit, setSubmittingEdit] = useState(false);
-  const [editFailed, setEditFailed] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const readerTab = useReaderTabOpener();
   const { isComposingRef, onCompositionStart, onCompositionEnd, onCompositionBlur } =
@@ -1802,31 +1817,27 @@ export const UserMessage = memo(function UserMessage({
   };
   const startEdit = () => {
     if (!canEdit) return;
-    setDraft(msg.content);
-    setEditing(true);
+    setEdit({ id: randomUuid(), conversationKey, original: msg.content, draft: msg.content });
   };
-  const cancelEdit = () => {
-    setEditing(false);
-    setDraft(msg.content);
-  };
+  const cancelEdit = () => setEdit(null);
   const submitEdit = async () => {
-    if (submittingEdit) return;
+    if (!editing || submittingEdit) return;
     const trimmed = draft.trim();
     if (!trimmed || trimmed === msg.content) {
       cancelEdit();
       return;
     }
     if (typeof msg.id !== "number") return;
-    setSubmittingEdit(true);
-    setEditFailed(false);
+    setEdit({ ...edit, isSubmitting: true, hasFailed: false });
+    let sent = false;
     try {
-      if (await onEdit?.(msg.id, trimmed) === false) setEditFailed(true);
-      else setEditing(false);
+      sent = await onEdit?.(msg.id, trimmed) !== false;
     } catch {
-      setEditFailed(true);
-    } finally {
-      setSubmittingEdit(false);
+      // The editor says so.
     }
+    // Another conversation can have its own editor here by now.
+    setEdit((current) => current?.id !== edit.id ? current
+      : sent ? null : { ...current, isSubmitting: false, hasFailed: true });
   };
 
   // Everything this turn carried — file attachments plus the request
@@ -1982,7 +1993,7 @@ export const UserMessage = memo(function UserMessage({
               autoFocus
               value={draft}
               disabled={submittingEdit}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => setEdit({ ...edit, draft: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.preventDefault();
@@ -2133,6 +2144,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   messages,
   isStreaming,
   sessionId,
+  conversationKey,
   language,
   onCopyAssistantMessage,
   onRegenerateMessage,
@@ -2171,6 +2183,8 @@ export const ChatMessageList = memo(function ChatMessageList({
   messages: ChatMessageItem[];
   isStreaming: boolean;
   sessionId?: string | null;
+  /** Tells conversations apart, and stays the same when a new one gets its `sessionId`. */
+  conversationKey?: string;
   language?: string;
   onCopyAssistantMessage: CopyHandler;
   onRegenerateMessage: () => void;
@@ -2674,6 +2688,7 @@ export const ChatMessageList = memo(function ChatMessageList({
               <UserMessage
                 msg={msg}
                 index={i}
+                conversationKey={conversationKey}
                 onPreviewAttachment={onPreviewAttachment}
                 onCopy={onCopyAssistantMessage}
                 onEdit={onEditMessage}

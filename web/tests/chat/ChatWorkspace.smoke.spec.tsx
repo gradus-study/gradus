@@ -71,6 +71,7 @@ const fixture = vi.hoisted(() => ({
   chipProps: null as Record<string, unknown> | null,
   listProps: null as {
     messages: MessageItem[]
+    conversationKey?: string
     isStreaming: boolean
     canResendLastTurn: boolean
     onDetachThread?: (thread: SessionSummary) => Promise<void>
@@ -252,6 +253,7 @@ vi.mock('@/components/chat/home/ChatComposer', () => ({
 vi.mock('@/features/chat/messages', () => ({
   ChatMessageList: (props: {
     messages: MessageItem[]
+    conversationKey?: string
     isStreaming: boolean
     canResendLastTurn: boolean
     onDeleteTurn?: (messageId: number) => void | Promise<void>
@@ -409,6 +411,23 @@ describe('ChatWorkspace smoke', () => {
     await act(async () => pending[1].finish())
     await waitFor(() => expect(names()).toEqual(['b1.jpg']))
     expect(preparing()).toBe(false)
+  })
+
+  it('knows a new conversation by the same key once it is saved', async () => {
+    const messages = [{ id: 1, role: 'user' as const, content: 'Why?' }]
+    applyState({ sessionKey: 'draft', messages })
+    const { rerender } = renderWorkspace()
+    await act(async () => {})
+    const keys = [fixture.listProps?.conversationKey]
+    for (const state of [
+      { sessionKey: 's1', sessionId: 's1', boundFromKey: 'draft' },
+      { sessionKey: 's2', sessionId: 's2', boundFromKey: null },
+    ]) {
+      applyState(state)
+      await act(async () => rerender(<ChatWorkspace />))
+      keys.push(fixture.listProps?.conversationKey)
+    }
+    expect(keys).toEqual(['draft', 'draft', 's2'])
   })
 
   it('opens the conversation find bar with Ctrl/Cmd+F and closes it with Escape', async () => {

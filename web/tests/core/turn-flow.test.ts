@@ -501,34 +501,37 @@ test("does not send a reworded unsent message in a conversation opened meanwhile
   at.stop();
 });
 
-test("does not send a reworded question in a conversation started meanwhile", async () => {
-  const at = await page([]);
-  await at.ask("Why?");
-  // The turn does not say what it saved, so the question has to be looked up.
-  last().receive(1, "done", { status: "failed" });
-  const slow = pending<SessionDetail>();
-  at.reads.answer = () => slow.promise;
-  const [question] = at.open.messages;
-  const edited = at.flow.edit(question.id!, "Why not?");
-  const draft = newConversation(at);
-  slow.resolve({
-    ...at.session,
-    messages: [
-      {
-        ...saved(1, "user", "Why?", null),
-        metadata: { client_submission_id: question.failedSubmissionId },
-      },
-      saved(2, "assistant", "So.", 1),
-    ],
-  });
-  await pass(1_000);
+for (const does of ["starts a conversation", "asks something else"]) {
+  test(`does not send a reworded question when the student ${does} meanwhile`, async () => {
+    const at = await page([]);
+    await at.ask("Why?");
+    // The turn does not say what it saved, so the question has to be looked up.
+    last().receive(1, "done", { status: "failed" });
+    const slow = pending<SessionDetail>();
+    at.reads.answer = () => slow.promise;
+    const [question] = at.open.messages;
+    const edited = at.flow.edit(question.id!, "Why not?");
+    const draft = does === "starts a conversation" ? newConversation(at) : undefined;
+    if (!draft) await at.ask("And then?");
+    slow.resolve({
+      ...at.session,
+      messages: [
+        {
+          ...saved(1, "user", "Why?", null),
+          metadata: { client_submission_id: question.failedSubmissionId },
+        },
+        saved(2, "assistant", "So.", 1),
+      ],
+    });
+    await pass(1_000);
 
-  assert.equal(await edited, false);
-  assert.deepEqual(asked(), ["Why?"]);
-  assert.deepEqual(draft().messages, []);
-  assert.equal(at.open.messages[0].content, "Why?");
-  at.stop();
-});
+    assert.equal(await edited, false);
+    assert.deepEqual(asked(), draft ? ["Why?"] : ["Why?", "And then?"]);
+    if (draft) assert.deepEqual(draft().messages, []);
+    assert.equal(at.open.messages[0].content, "Why?");
+    at.stop();
+  });
+}
 
 for (const leaves of ["conversation", "account"]) {
   test(`does not take a reworded message along to another ${leaves}`, async () => {
@@ -636,3 +639,53 @@ for (const taken of [true, false]) {
       at.stop();
     });
 }
+
+for (const outcome of ["is taken", "is held back", "needs another file"]) {
+  test(`forgets the first wording once a later one ${outcome}`, async () => {
+    const at = await page([], {
+      server: {
+        supportsSubmissionReplacement: async () => true,
+        // The first try is lost, and is asked for again before the second.
+        replaceSubmission: async (_, request) => {
+          tries += 1;
+          if (tries === 1) throw new Error("offline");
+          if (tries === 3 && outcome === "is held back") throw new ConversationChangedError();
+          if (tries === 3 && outcome !== "is taken") throw new AttachmentsRefusedError([]);
+          return {
+            status: "started", session_id: "s1",
+            submission_id: String(request.client_submission_id),
+            turn: { id: "t2", status: "running" },
+          };
+        },
+      },
+    });
+    let tries = 0;
+    await at.ask("Old words");
+    await at.flow.stop();
+    const { id } = at.open.messages[0];
+    assert.equal(await at.flow.edit(id!, "New words"), false);
+    assert.equal(await at.flow.edit(id!, "Newer words"), true);
+    assert.equal(tries, 3);
+    await at.flow.reader.read("s1");
+
+    assert.equal(at.open.messages.some(({ content }) => content === "Old words"), false);
+    at.stop();
+  });
+}
+
+test("a new conversation can be told apart by one key from its start on", async () => {
+  const at = await page([]);
+  const draft = newConversation(at);
+  const { key } = draft();
+  await at.ask("Why?");
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  last().receive(2, "done", {
+    status: "completed", user_message_id: 1, assistant_message_id: 2,
+  });
+  assert.equal(at.open.boundFromKey, key);
+  await at.flow.reader.read("s1");
+  await at.flow.reader.read("s1", { revalidate: true });
+
+  assert.equal(at.open.boundFromKey, key);
+  at.stop();
+});

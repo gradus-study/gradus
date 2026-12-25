@@ -229,11 +229,12 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     const command: Record<string, unknown> = isRepeatable(repeated)
       ? { ...repeated, newest_seen_message_id: newestSeenMessageId }
       : { ...request.command };
+    const rootId = how.replacementRootSubmissionId ??
+      replayed?.replacementRootSubmissionId ?? replaces;
     const snapshot: MessageRequestSnapshot = {
       ...request.snapshot,
       replacesSubmissionId: replaces,
-      replacementRootSubmissionId: how.replacementRootSubmissionId ??
-        replayed?.replacementRootSubmissionId ?? replaces,
+      replacementRootSubmissionId: rootId,
       replacementRequest: { ...command },
     };
     // The copy comes first: when the answer to the request is lost, only the copy can repeat it.
@@ -245,11 +246,15 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       report.onProblem({ code: "unsentNotSaved", sent: false });
       return false;
     }
+    // Only once the server has answered is it certain that no earlier wording will run.
+    const forgetReplaced = () => {
+      clearFailedSubmission(storageKey, replaces);
+      if (rootId !== replaces) clearFailedSubmission(storageKey, rootId);
+    };
     try {
       const receipt = await server.replaceSubmission(replaces, { ...command });
       if (isVoid()) return true;
-      // Only now is it certain that the original will not run.
-      clearFailedSubmission(storageKey, replaces);
+      forgetReplaced();
       step(() => {
         discardRow(key, replacedRow);
         begin(snapshot);
@@ -265,7 +270,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       const isOpen = key === conversations.get().selectedKey;
       if (isRefusal && isOpen) {
         clearFailedSubmission(storageKey, submissionId);
-        clearFailedSubmission(storageKey, replaces);
+        forgetReplaced();
         step(() => {
           discardRow(key, replacedRow);
           giveBack(returnedMessage(key, content, command, files, error.refused));
@@ -282,7 +287,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
       } = snapshot;
       const unsentSnapshot = { ...unsent, submissionRequest: { ...command } };
       if (!keep(unsentSnapshot)) return false;
-      clearFailedSubmission(storageKey, replaces);
+      forgetReplaced();
       discardRow(key, replacedRow);
       if (isRefusal) {
         step(() => {

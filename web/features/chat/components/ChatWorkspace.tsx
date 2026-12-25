@@ -3161,6 +3161,9 @@ export default function ChatWorkspace() {
                         messages={state.messages}
                         isStreaming={state.isStreaming}
                         sessionId={state.sessionId}
+                        // A new conversation takes another key once it is saved, and remembers the
+                        // one it began with.
+                        conversationKey={state.boundFromKey ?? state.sessionKey}
                         language={state.language}
                         onCopyAssistantMessage={copyAssistantMessage}
                         revealActions={gradusLayout}
