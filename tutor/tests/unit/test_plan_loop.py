@@ -896,6 +896,31 @@ def test_a_plan_written_as_json_is_sent_back_once_too():
     assert "with fill_plan" not in asked and "outline again" not in asked and "before you" not in asked
 
 
+RESTING = plan(item("1", "one", rests_on=["s1"]), item("2", "two", rests_on=["1"]),
+               student=[assumption("s1", OTHER["gist"][1])])
+
+
+def test_putting_a_gist_into_english_is_no_change_of_what_the_points_rest_on():
+    whole = reply((OUTLINE, outline(RESTING)), (FILL, filling(RESTING)), (SUBMIT, {}))
+    result, gateway = loop([whole, reply(handing_in(set_("s1", gist="new to it")))])
+    assert result.completed_after == "" and len(gateway.calls) == 2 and result.plan.reading() == "new to it"
+    # Any other change of it is one, also in a later reply.
+    result, gateway = loop([whole, reply(set_("s1", gist="new to it")), reply(handing_in(set_("s1", gist="knows it"))),
+                            reply((SUBMIT, {}))])
+    assert result.completed_after == "" and "Filled before a change" in told(gateway)[-1]
+    # So is a change of from that comes with it.
+    moved = FILL, {"items": [{"id": "s1", "gist": "new to it"}, {"id": "2", "from": ["s1"]}]}
+    result, gateway = loop([whole, reply(handing_in(moved)), reply((SUBMIT, {}))])
+    assert "made to them or to what they rest on: 2." in told(gateway)[-1]
+
+
+def test_a_gist_put_into_english_as_json_holds_nothing_back():
+    fixed = {**outline(RESTING), "student": [assumption("s1", "new to it")]}
+    result, gateway = loop([as_json({"outline": outline(RESTING), "fill": filling(RESTING)}),
+                            as_json({"outline": fixed, "fill": filling(RESTING)})], model="json-resp")
+    assert result.completed_after == "" and len(gateway.calls) == 2 and result.plan.reading() == "new to it"
+
+
 def test_an_outline_alone_as_json_is_asked_for_again_without_an_order_of_steps():
     result, gateway = loop([as_json({"outline": in_chinese(plan())}),
                             as_json({"outline": outline(plan()), "fill": filling(plan())})], model="json-resp")

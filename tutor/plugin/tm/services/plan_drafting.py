@@ -84,6 +84,8 @@ class PlanDrafting:
         # What was sent back for its language, by kind and id: in this reply, and all that still reads as it did.
         self._sent_back_now: Dict[_Words, str] = {}
         self._to_rewrite: Dict[_Words, str] = {}
+        # The ids whose gist this reply put into English after it was sent back.
+        self._translated: Set[str] = set()
         # The kinds sent back so far, and those sent back before this reply.
         self._sent_back_kinds: Set[str] = set()
         self._not_again: Set[str] = set()
@@ -112,6 +114,7 @@ class PlanDrafting:
         self._submitted_with_fill = ""
         self._not_again = set(self._sent_back_kinds)
         self._filled_now, self._outdated, self._sent_back_now = set(), set(), {}
+        self._translated = set()
         self._before_reply = self._plan
         self._left_before = self._to_fill() if self._plan is not None else None
 
@@ -304,6 +307,8 @@ class PlanDrafting:
                 return False
             return text == (item.gist if kind == "gist" else item.notes)
 
+        self._translated |= {id_ for (kind, id_), text in self._to_rewrite.items()
+                             if kind == "gist" and id_ in items and items[id_].gist != text and is_english(items[id_].gist)}
         self._to_rewrite = {words: text for words, text in self._to_rewrite.items() if as_it_was(words, text)}
         self._sent_back_now = {words: text for words, text in self._sent_back_now.items() if as_it_was(words, text)}
         found = [words for words, text in written.items() if not is_english(text)] if plan.handoff == NONE_MARK else []
@@ -331,7 +336,9 @@ class PlanDrafting:
         if plan.handoff != NONE_MARK:
             before = {}  # nothing of it reaches the student
         old_words = {item.id for item in plan.items if item.notes} - self._filled_now
-        changed = [item.id for item in plan.items if item.id in before and before[item.id].gist != item.gist]
+        # The same sentence in English changes nothing for the points that rest on it.
+        changed = [item.id for item in plan.items if item.id in before and before[item.id].gist != item.gist
+                   and item.id not in self._translated]
         own = [item.id for item in plan.items if item.id in old_words and item.id in before and (
             item.id in changed or set(before[item.id].rests_on) != set(item.rests_on))]
         resting: Dict[str, str] = {}
