@@ -3,6 +3,7 @@
  *  state, and the answers of the tutor in the order they were written. */
 import { hasVisibleMarkdownContent } from "../answer/markdown-display";
 import { presentationMode, type PresentationMode } from "../answer/presentation/types";
+import { sourcesOf, type Source } from "../answer/sources";
 import { answererOf, type Answerer } from "./answerer";
 import type { AskUserAnswer, AskUserCardData, AskUserQuestion } from "./ask-user-card";
 import type { MessageAttachment } from "./attachments";
@@ -61,6 +62,9 @@ export interface Message {
   files: MessageAttachment[];
   /** The tutor's answer in the order it was written; empty for the others. */
   parts: Part[];
+  /** What the marks in the text refer to, by the mark as it is written: `1` or `rag-1`. One that
+   *  cannot be opened is missing. The marks are the model's words, so look only for own keys. */
+  sources: Readonly<Record<string, Source>>;
   /** Nothing more is added to the parts with `isWork`, so they can be folded away. */
   isWorkOver: boolean;
   notice?: DraftNotice;
@@ -263,6 +267,7 @@ interface Reading {
   files: MessageAttachment[];
   end: End;
   isWorkOver: boolean;
+  sources: Record<string, Source>;
   answeredBy: Answerer | undefined;
   usage: UsageSummary | null;
 }
@@ -292,6 +297,10 @@ function readAnswer(
     files: mergeGeneratedFiles(attachments, events),
     end: isWriting ? { state: "writing", canRetry: false } : endOf(item),
     isWorkOver: !isWriting || hasSettledFinalRound(events),
+    // The format of teaching only knows the numbers that the server gave.
+    sources: sourcesOf(events, {
+      explicitNumbersOnly: presentationMode(item.capability, item.answeredBy) !== undefined,
+    }),
     answeredBy: answererOf(events), usage: messageUsage(events),
   };
 }
@@ -422,7 +431,7 @@ export function createMessageList():
       if (usage) soFar = { ...combineUsage([soFar, usage]), call_details: [] };
       const { answeredBy } = reading;
       return {
-        ...ending.end, isWorkOver: ending.isWorkOver,
+        ...ending.end, isWorkOver: ending.isWorkOver, sources: ending.sources,
         ...(report ? { text: ending.text ?? "" } : {}),
         files: report ? [...reading.files, ...ending.files] : reading.files,
         parts: [...parts, ...(proposals.get(index) ?? [])],
@@ -463,7 +472,8 @@ export function createMessageList():
         (item.role === "system" && !item.draftNotice)) return [];
       const base = {
         key, id: item.id !== undefined && item.id > 0 ? item.id : null, text: item.content,
-        files: item.attachments ?? [], versions: null, parts: [], isWorkOver: true, canRetry: false,
+        files: item.attachments ?? [], versions: null, parts: [], sources: {},
+        isWorkOver: true, canRetry: false,
       };
       let message: Message;
       if (isQuestion) {
