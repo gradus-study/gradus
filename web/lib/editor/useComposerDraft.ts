@@ -11,6 +11,8 @@ import type { EditorSelection } from "./editorSelection";
 export interface UseComposerDraftOptions {
   /** The conversation the draft belongs to; `null`/empty means "new chat". */
   sessionId: string | null | undefined;
+  /** Stays the same when a new conversation gets its id; the text then goes along. */
+  conversation?: number;
   /** False on surfaces without a conversation scope — no storage at all. */
   enabled?: boolean;
   value: string;
@@ -39,6 +41,7 @@ const SAVE_DELAY_MS = 350;
  */
 export function useComposerDraft({
   sessionId,
+  conversation,
   enabled = true,
   value,
   selection,
@@ -52,7 +55,7 @@ export function useComposerDraft({
     selection,
   });
   /** Whose draft of which conversation is in the box; no account until it is known. */
-  const activeRef = useRef({ sessionId, account });
+  const activeRef = useRef({ sessionId, conversation, account });
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The document differs from what this page stored or restored. Other tabs
   // share the draft: an idle page must not replace theirs with its own text.
@@ -94,9 +97,21 @@ export function useComposerDraft({
     const before = activeRef.current;
     const sameConversation = before.sessionId === sessionId && shownRef.current === sessionId;
     if (sameConversation && !account) return; // Being asked again: the text stays its writer's.
-    activeRef.current = { sessionId, account };
+    const isNamed =
+      conversation !== undefined &&
+      before.conversation === conversation &&
+      shownRef.current === before.sessionId &&
+      !before.sessionId &&
+      Boolean(sessionId);
+    activeRef.current = { sessionId, conversation, account };
     shownRef.current = sessionId;
     if (!enabled) return;
+    if (isNamed) {
+      if (!latestRef.current.text) return;
+      store.clear(before.sessionId, before.account);
+      dirtyRef.current = true; // Stored under the id by the effect below.
+      return;
+    }
     if (sameConversation && before.account === account) return;
     const draft = store.read(sessionId, account);
     const typed = sameConversation ? latestRef.current.text : "";
@@ -110,7 +125,7 @@ export function useComposerDraft({
     suppressSaveRef.current = true;
     onRestoreRef.current(draft);
     releaseSuppression();
-  }, [account, enabled, flush, releaseSuppression, sessionId, store]);
+  }, [account, conversation, enabled, flush, releaseSuppression, sessionId, store]);
 
   // Debounced save. Selection is part of the draft so reopening a conversation
   // puts the caret back where the user left it.

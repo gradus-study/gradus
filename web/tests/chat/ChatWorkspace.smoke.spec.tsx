@@ -419,7 +419,9 @@ describe('ChatWorkspace smoke', () => {
     // The old work ends while the new conversation prepares a photo of its own.
     await paste('b1.jpg')
     await act(async () => pending[0].finish())
-    expect(pending.map(item => item.name)).toEqual(['a1.jpg', 'b1.jpg'])
+    expect(pending.map(item => item.name)).toEqual(['a1.jpg', 'b1.jpg', 'a2.jpg'])
+    expect(preparing()).toBe(true)
+    await act(async () => pending[2].finish())
     expect(preparing()).toBe(true)
     await act(async () => pending[1].finish())
     await waitFor(() => expect(names()).toEqual(['b1.jpg']))

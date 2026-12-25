@@ -116,6 +116,8 @@ interface ComposerInputProps {
    * disables draft persistence (surfaces without a session).
    */
   draftSessionId?: string | null;
+  /** See `ChatComposer`. */
+  draftConversation?: number;
   /**
    * Put the caret in the composer on mount, and again when the lazy editor
    * replaces the fallback textarea. A new conversation uses this; one that
@@ -257,6 +259,7 @@ export const ComposerInput = memo(
       minHeight = 28,
       lead = [],
       draftSessionId,
+      draftConversation,
       autoFocus = false,
       composeTab = noComposeTab,
       composeOwner = mainComposeOwner,
@@ -473,6 +476,7 @@ export const ComposerInput = memo(
 
     const { clearDraft } = useComposerDraft({
       sessionId: draftSessionId ?? null,
+      conversation: draftConversation,
       enabled: draftSessionId !== undefined && draftSessionId !== null,
       value: input,
       selection,

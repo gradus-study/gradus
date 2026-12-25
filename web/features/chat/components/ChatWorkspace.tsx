@@ -34,6 +34,7 @@ import {
 import { ReplyActions } from "@/features/ui-layout/tm/chat/ReplyActions";
 
 import { ResourceReuseContext, useResourceReusePolicy } from "@/components/chat/home/ResourceReuse";
+import { onRecoveryPrincipalChange, pageAccountChanges } from "@/lib/recovery-principal";
 import { retainedKnowledgeBases } from "@/lib/resource-reuse";
 import { isGrantedLibraryRef, knowledgeBaseRef } from "@/lib/knowledge-helpers";
 import { moveWithinChat, navigateTask, scopedUrl } from "@/lib/workspace-scope";
@@ -51,6 +52,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import {
   clearOpeningChatSession,
@@ -148,7 +150,6 @@ import {
   type PendingAttachment,
   pendingPreviewUrl,
   refusedFilesMessage,
-  toDraftAttachment,
   toOutgoingAttachment,
 } from "@/features/chat/controllers/pending-attachments";
 import { useCurrentUrl } from "@/features/chat/controllers/use-uploads";
@@ -199,8 +200,8 @@ import { browserStorage } from "@/shared/storage";
 import { downloadChatMarkdown } from "@/lib/chat-export";
 import { buildChatOutline } from "@/lib/chat-outline";
 import {
+  addToWorkspaceDraft,
   currentWorkspaceDraftLocation,
-  saveWorkspaceDraft,
 } from "@/lib/workspace-drafts";
 import { isPlaceholderSessionTitle } from "@/lib/session-title";
 import { normalizeSelectedText, textFromDomSelection } from "@/lib/selection-text";
@@ -443,6 +444,32 @@ export default function ChatWorkspace() {
     };
   }, [gradusLayout]);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  // Whose words and files the composer holds. A new conversation keeps them when it gets its id;
+  // any other change replaces both at once, so that neither is stored for the wrong one.
+  const draftSessionId = sessionIdParam || state.sessionId || "";
+  const draftAccount = useSyncExternalStore(onRecoveryPrincipalChange, pageAccountChanges, () => 0);
+  const [draft, setDraft] = useState({
+    number: 0, sessionId: draftSessionId, sessionKey: state.sessionKey, account: draftAccount,
+  });
+  if (
+    draft.sessionId !== draftSessionId ||
+    draft.sessionKey !== state.sessionKey ||
+    draft.account !== draftAccount
+  ) {
+    const isNamed =
+      !draft.sessionId &&
+      draftSessionId === state.sessionId &&
+      state.boundFromKey === draft.sessionKey;
+    const isOther =
+      draft.account !== draftAccount || (draft.sessionId !== draftSessionId && !isNamed);
+    setDraft({
+      number: draft.number + (isOther ? 1 : 0),
+      sessionId: draftSessionId,
+      sessionKey: state.sessionKey,
+      account: draftAccount,
+    });
+    if (isOther) setAttachments([]);
+  }
   const attachmentLimits = useAttachmentLimits();
   const [dragging, setDragging] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
@@ -1689,10 +1716,10 @@ export default function ChatWorkspace() {
     preparing: preparingAttachments,
     addFiles: handleAddFiles,
     restore: handleRestoreAttachments,
-    cancel: cancelAttachmentIntake,
   } = useAttachmentIntake({
     attachments,
     setAttachments,
+    conversation: draft,
     limits: attachmentLimits,
     showError: showAttachmentError,
     t,
@@ -1703,8 +1730,6 @@ export default function ChatWorkspace() {
   const resetSessionLocalState = useCallback(() => {
     sessionGenerationRef.current += 1;
     setConversationEpoch((epoch) => epoch + 1);
-    setAttachments([]);
-    cancelAttachmentIntake();
     if (attachmentErrorTimer.current) {
       clearTimeout(attachmentErrorTimer.current);
       attachmentErrorTimer.current = null;
@@ -1741,7 +1766,7 @@ export default function ChatWorkspace() {
     setSessionTitleSaving(false);
     setSessionTitleError(null);
     skipTitleCommitRef.current = false;
-  }, [cancelAttachmentIntake, pickWelcomeGreeting]);
+  }, [pickWelcomeGreeting]);
 
   const prevSessionKeyRef = useRef(state.sessionKey);
   const skipNextSessionKeyResetForIdRef = useRef<string | null>(null);
@@ -2423,14 +2448,12 @@ export default function ChatWorkspace() {
       const restoreOriginalDraft = (draft: string) => {
         if (!draft) return;
         if (sessionGenerationRef.current === generation) {
-          prefillInputRef.current?.(draft);
+          prefillInputRef.current?.(draft, { keep: true });
           return;
         }
         if (originLocation) {
-          void saveWorkspaceDraft(
-            { text: draft, attachments: attachments.map(toDraftAttachment) },
-            originLocation,
-          ).catch(() => {});
+          // The files stayed in its draft.
+          void addToWorkspaceDraft({ text: draft, attachments: [] }, originLocation).catch(() => {});
         }
       };
       if (sessionGenerationRef.current !== generation) {
@@ -2451,7 +2474,7 @@ export default function ChatWorkspace() {
             return;
           }
           notify(t(COMMAND_CONFIRMATION_FAILED), { tone: "error" });
-          prefillInputRef.current?.(content);
+          prefillInputRef.current?.(content, { keep: true });
           return;
         }
         if (sessionGenerationRef.current !== generation) {
@@ -3350,7 +3373,9 @@ export default function ChatWorkspace() {
                 dragging={dragging}
                 capMenuOpen={capMenuOpen}
                 workspaceId={state.workspaceId || ""}
-                draftSessionId={state.sessionId || sessionIdParam || ""}
+                draftSessionId={draft.sessionId}
+                draftConversation={draft.number}
+                isOpening={effectiveSessionLoading || sessionLoadFailed}
                 composeTab={composeTab}
                 composeTabHost={composeTabHost}
                 onOpenComposeTab={openComposeTab}

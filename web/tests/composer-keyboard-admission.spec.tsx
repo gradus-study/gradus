@@ -19,6 +19,7 @@ vi.mock("react-i18next", () => ({
 }));
 vi.mock("@/lib/workspace-drafts", () => ({
   currentWorkspaceDraftLocation: () => ({ workspaceId: "", pathname: "/chat" }),
+  conversationDraftLocation: () => ({ workspaceId: "", pathname: "/chat" }),
   readWorkspaceDraft: async () => null,
   saveWorkspaceDraft: async () => undefined,
 }));

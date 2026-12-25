@@ -47,7 +47,15 @@ export function currentWorkspaceDraftLocation(): WorkspaceDraftLocation {
   }
 }
 
-async function key({ workspaceId, pathname, account }: WorkspaceDraftLocation): Promise<string> {
+/** Where the draft of a conversation is; of the new one without an id. */
+export function conversationDraftLocation(sessionId: string): WorkspaceDraftLocation {
+  return {
+    ...currentWorkspaceDraftLocation(),
+    pathname: sessionId ? `/chat/${encodeURIComponent(sessionId)}` : '/chat',
+  }
+}
+
+async function ownerOf(account: string | null): Promise<string> {
   const status = await fetchAuthStatus()
   // Offline, the owner is the account that this page last saw.
   const known = status ? null : recoveryPrincipal()
@@ -55,7 +63,11 @@ async function key({ workspaceId, pathname, account }: WorkspaceDraftLocation): 
   if (!owner) throw new Error('Account identity is unavailable for saving drafts.')
   if (account && account !== `user:${owner}`)
     throw new Error('Another account has signed in since this draft was written.')
-  return `${owner}:${workspaceId}:${pathname}`
+  return owner
+}
+
+async function key({ workspaceId, pathname, account }: WorkspaceDraftLocation): Promise<string> {
+  return `${await ownerOf(account)}:${workspaceId}:${pathname}`
 }
 
 async function database(): Promise<IDBDatabase> {
@@ -67,18 +79,20 @@ async function database(): Promise<IDBDatabase> {
   })
 }
 
-export async function saveWorkspaceDraft(
-  draft: WorkspaceDraft,
-  location = currentWorkspaceDraftLocation()
-): Promise<void> {
-  const draftKey = await key(location)
+/** What was asked for first is stored first, however long finding out the account takes. */
+let queue: Promise<unknown> = Promise.resolve()
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const done = queue.then(work)
+  queue = done.catch(() => {})
+  return done
+}
+
+async function write(work: (store: IDBObjectStore) => void): Promise<void> {
   const db = await database()
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction('drafts', 'readwrite')
-      const store = tx.objectStore('drafts')
-      if (draft.text || draft.attachments.length) store.put(draft, draftKey)
-      else store.delete(draftKey)
+      work(tx.objectStore('drafts'))
       tx.oncomplete = () => resolve()
       tx.onerror = () => reject(tx.error)
       tx.onabort = () => reject(tx.error)
@@ -88,9 +102,76 @@ export async function saveWorkspaceDraft(
   }
 }
 
-export async function readWorkspaceDraft(
+export function saveWorkspaceDraft(
+  draft: WorkspaceDraft,
+  location = currentWorkspaceDraftLocation()
+): Promise<void> {
+  return inTurn(async () => {
+    const draftKey = await key(location)
+    await write((store) => {
+      if (draft.text || draft.attachments.length) store.put(draft, draftKey)
+      else store.delete(draftKey)
+    })
+  })
+}
+
+/** Add to the draft of a conversation that is not open any more. */
+export function addToWorkspaceDraft(
+  { text, attachments }: WorkspaceDraft,
+  location: WorkspaceDraftLocation
+): Promise<void> {
+  return inTurn(async () => {
+    const draftKey = await key(location)
+    await write((store) => {
+      const request = store.get(draftKey)
+      request.onsuccess = () => {
+        const stored = request.result as WorkspaceDraft | undefined
+        store.put({
+          text: [text, stored?.text].filter(Boolean).join('\n\n'),
+          attachments: [...(stored?.attachments ?? []), ...attachments],
+        }, draftKey)
+      }
+    })
+  })
+}
+
+/**
+ * An upload has arrived. The drafts that list it learn where it is, also of conversations that
+ * are not open: only this page knows it by its key.
+ */
+export function noteUploadInDrafts(
+  uploadKey: string,
+  file: Partial<DraftAttachment>,
+  account: string | null
+): Promise<void> {
+  return inTurn(async () => {
+    const owner = await ownerOf(account)
+    await write((store) => {
+      const keys = store.getAllKeys()
+      keys.onsuccess = () => keys.result.forEach((draftKey) => {
+        if (!String(draftKey).startsWith(`${owner}:`)) return
+        const request = store.get(draftKey)
+        request.onsuccess = () => {
+          const draft = request.result as WorkspaceDraft
+          if (!draft.attachments.some((item) => item.uploadKey === uploadKey)) return
+          store.put({
+            ...draft,
+            attachments: draft.attachments.map((item) =>
+              item.uploadKey === uploadKey ? { ...item, ...file } : item),
+          }, draftKey)
+        }
+      })
+    })
+  })
+}
+
+export function readWorkspaceDraft(
   location = currentWorkspaceDraftLocation()
 ): Promise<WorkspaceDraft | undefined> {
+  return inTurn(() => read(location))
+}
+
+async function read(location: WorkspaceDraftLocation): Promise<WorkspaceDraft | undefined> {
   const draftKey = await key(location)
   const db = await database()
   try {
