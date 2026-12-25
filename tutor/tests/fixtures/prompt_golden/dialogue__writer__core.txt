@@ -241,16 +241,14 @@ What this reply does: the formula and the given values stand in the reply itself
 content:
 1.
 - the passage was not found in their book, 《宏观经济学》, which they asked about for homework
-2.
 - the usual definition: the market value of all final goods and services produced in a country in a given period
 - final goods (new: those sold to their last user, not worked up into another product)
-3.
 - for the book's own wording, ask for a photo of the page
 </turn_plan>
 <reply>
 你那本《宏观经济学》里的原文我没有找到。通常的定义是：一个国家在一定时期内生产的全部最终产品和服务的市场价值，其中最终产品（final goods）是卖给最后的使用者、不再当原料加工成别的东西的产品。作业要用书上的措辞的话，可以把那一页拍给我。
 </reply>
-What this reply does: it says once that the book's wording was not found, because a point says so, and calls the definition the usual one. With the same plan minus that point, the reply would start at the definition and say nothing about a book or a search.
+What this reply does: it says once that the book's wording was not found, because a line says so, and calls the definition the usual one. With the same plan minus that line, the reply would start at the definition and say nothing about a book or a search.
 </example>
 
 <example>

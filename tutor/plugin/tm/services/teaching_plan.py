@@ -76,7 +76,7 @@ _LINE_CELLS: Dict[str, Any] = {
     "run": {"type": "array", "maxItems": MAX_CLAIMS_PER_ITEM, "items": _claim_schema(),
             "description": "One claim for every result in this line that you worked out yourself (a simplification, "
                            "an expansion, an integral, a number), each lhs op rhs written as for "
-                           "check_calculation; the program checks them. "
+                           "check_calculation; the program checks them. Small-integer arithmetic needs none. "
                            f"At most {MAX_CLAIMS_PER_ITEM} in all the lines of an item together, those the rest "
                            "depends on first. [] when code cannot check the line."},
 }
@@ -90,8 +90,10 @@ _NOTES: Dict[str, Any] = {
                    "Leave out what another point's notes have already, your checking and your notes to yourself. "
                    "Of the closing question: what it must find out, not its wording. For example, of why 1, 4, 9, 16 "
                    "go up by 3, 5, 7: {\"note\": \"n×n square of tiles → (n+1)×(n+1): add n on the right, n on top, 1 in "
-                   "the corner\", \"basis\": \"made up\"}, {\"note\": \"so (n+1)² − n² = 2n + 1\", \"basis\": "
-                   "\"[line 1]\"}, {\"note\": \"n = 3: 9 + 7 = 16\", \"basis\": \"[line 2]\"}.",
+                   "the corner\", \"basis\": \"made up\", \"run\": []}, {\"note\": \"so (n+1)² − n² = 2n + 1\", "
+                   "\"basis\": \"[line 1]\", \"run\": [{\"lhs\": \"(n+1)**2 - n**2\", \"op\": \"=\", \"rhs\": "
+                   "\"2*n + 1\", \"vars\": {\"n\": \"intpos\"}}]}, {\"note\": \"n = 3: 9 + 7 = 16\", \"basis\": "
+                   "\"[line 2]\", \"run\": []}.",
     "items": {"type": "object", "additionalProperties": False, "required": list(_LINE_CELLS),
               "properties": {
                   **_LINE_CELLS,

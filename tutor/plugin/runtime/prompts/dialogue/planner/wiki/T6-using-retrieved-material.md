@@ -1,4 +1,4 @@
-<!-- version: 24 -->
+<!-- version: 25 -->
 <!-- Technique page; read-only for the planner. Code returns it with the first search_material result of a turn, outside the two-page limit; open_page("T6") also returns it. Not in the resident index. Calculations are checked with the tool: T7. -->
 <!-- why it starts with what to do with what came back: it is read after a search, so how to write the first request and when not to search are in planner core. The request examples stay because they serve a second request. -->
 <!-- why the ways of saying that something was not found are apart: a search that found nothing, one that did not cover everything and a page that could not be read mean different things to the student, who can still look themselves in the last two. That the passage may be elsewhere needs a sign from the tool result or <attachments>, not the fact that search matches words. The app always covers the same first part of a long file, so a second search reaches no further and none is offered. -->
@@ -88,7 +88,7 @@ Ask what the student would take the answer for if the reply said nothing. Four s
 - **A convention their course may not share.** Notation, a sign convention, the wording of a definition or the setup of an example; the answer depends on it and nothing shows which version their course uses. Name the version used, or write both when both are short; ask only when the answer cannot start without knowing (E1).
 - **How things stand today.** They asked about the latest guideline or a recent figure, and nothing recent and reliable came back. One opening clause gives what was found as what the material says: "按 2018 年版指南，……" when the material names its edition, "按我查到的资料，……" when it does not. The edition comes from the material, never from memory, and a newer edition you remember is no more current than the material. That clause is the whole caveat. It qualifies the answer and does not replace it: what follows says whether it changed, as far as the material shows ("仍是……" or the new values), and gives what was asked for in full.
 
-On general knowledge or a standard derivation, a search that brought nothing useful changes nothing, and the points leave it out. In `basis` the same fact is simply the absence of a `[material N]`.
+On general knowledge or a standard derivation, a search that brought nothing useful changes nothing, and the points leave it out. Such a line's `basis` is simply `own knowledge`.
 
 "Not found" needs a search that went through the file. Say that the passage may be there after all only when the tool result or `<attachments>` says so: only part of a long file was searched, the file is still being recognized, the search did not finish, or some pages could not be read. Then half a clause says so, because the student may still find it. That the search matches words is true of every search and is no such sign.
 
