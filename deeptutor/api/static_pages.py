@@ -7,6 +7,9 @@ Off unless ``GRADUS_STATIC_DIR`` names the build output. What the build must pro
 * ``assets/``, holding only files whose names contain a content hash;
 * ``build-id.json`` as ``{"build": "<id>"}``, the id compiled into the pages. An open
   page compares it with its own to notice a new release.
+
+Its ``/login`` page must limit how often it goes on to the unified login by itself. A
+session that is refused straight away is sent there, and would otherwise loop.
 """
 
 import logging
@@ -139,7 +142,7 @@ def _to_login(request: Request) -> Response:
         target = "/"
     query = urlencode({"next": target})
     # Coming back signed out this soon means the new session was not accepted. Casdoor would
-    # sign the browser in again at once, without end; the login page stops and waits for a click.
+    # sign the browser in again at once, without end; the login page limits its retries.
     if _LOGIN_STARTED_COOKIE in request.cookies:
         return _redirect(f"{_LOGIN_PATH}?{query}", 302)
     response = _redirect(f"/api/auth/oidc/login?{query}", 302)
