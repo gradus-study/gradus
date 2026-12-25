@@ -2860,6 +2860,7 @@
   "Your reworded question was not sent. It is still there when you go back.": "你改的问题没有发出。回到那个对话还能看到。",
   "The other version is being stopped. Your message is sent after that.": "正在停下另一版，停好后就发送。",
   "Sent when you go back to that version": "回到那一版后再发送",
+  "Can't be sent: its question was not found. You can remove it.": "找不到原来的问题，无法发送，可以移除",
   "Attempt {{count}}": "第 {{count}} 次作答",
   "Write your answer…": "写下你的答案…",
   "Answer in my own words": "用我自己的话回答",

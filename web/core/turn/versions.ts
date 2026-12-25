@@ -73,10 +73,12 @@ export function findQuestionsAgain(
   return queued.map((message) => {
     const { question } = message;
     if (!question || after.some(isQuestion(question))) return message;
-    // The answer to a practice question has no submission id; its text has to do.
-    const text = before.find(({ id }) => id === question.id)?.content;
-    const id = after.findLast((row) =>
-      row.role === "user" && row.content === text && !known.has(row.id))?.id;
+    // The answer to a practice question has no submission id. Its text has to do, below the same
+    // message: the same words may stand in another version, or be from another time.
+    const asked = before.find(({ id }) => id === question.id);
+    const id = asked && after.findLast((row) => row.role === "user" && !known.has(row.id) &&
+      row.content === asked.content &&
+      (row.parentMessageId ?? null) === (asked.parentMessageId ?? null))?.id;
     return id === undefined ? message : { ...message, question: { ...question, id } };
   });
 }

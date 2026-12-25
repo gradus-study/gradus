@@ -2860,6 +2860,7 @@
   "Your reworded question was not sent. It is still there when you go back.": "Your reworded question was not sent. It is still there when you go back.",
   "The other version is being stopped. Your message is sent after that.": "The other version is being stopped. Your message is sent after that.",
   "Sent when you go back to that version": "Sent when you go back to that version",
+  "Can't be sent: its question was not found. You can remove it.": "Can't be sent: its question was not found. You can remove it.",
   "Attempt {{count}}": "Attempt {{count}}",
   "Write your answer…": "Write your answer…",
   "Answer in my own words": "Answer in my own words",

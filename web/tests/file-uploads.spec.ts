@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/api', () => ({
+vi.mock('@/core/http/client', () => ({
   apiFetch: vi.fn(async () => new Response(null, { status: 204 })),
   apiUrl: (path: string) => path,
 }))
