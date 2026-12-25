@@ -7,7 +7,8 @@ import type { StreamEvent } from "../turn/protocol";
 /** Something that a mark in an answer refers to and that can be opened. */
 export type Source =
   | { kind: "web"; url: string }
-  /** `library` is named as the reader names it. Pages count from one. */
+  /** `library` and `document` are for opening it and not for the student to read; show the `title`.
+   *  Pages count from one. */
   | { kind: "book"; library: string; document: string; page: number; title: string }
   /** A file that was sent in the conversation. */
   | { kind: "file"; attachment: ReaderAttachmentRef; page: number; title: string };
@@ -77,9 +78,8 @@ export function sourcesOf(
  * `n=2`, and the answer's `[1]` and `[2]` name them in turn order.
  *
  * Not every row is numbered. Structured/JSON results, tools outside the marker allow-list,
- * capabilities that keep
- * their own numbering, and the TypeScript-native engine emit rows without
- * `n`; those rows get no marker in the text. Older turns predate the
+ * capabilities that keep their own numbering, and the TypeScript-native engine
+ * emit rows without `n`; those rows get no marker in the text. Older turns predate the
  * ledger, so every row lacks `n` and a marker still names a position in the
  * reference list. That list is every unnumbered row in emission order: the
  * KB seed event first, then each tool's or stage's rows. A source repeated
