@@ -78,6 +78,120 @@ function anotherAccount({ flow }: Awaited<ReturnType<typeof page>>) {
 const asked = () => Socket.all.flatMap(({ commands }) => commands)
   .flatMap(({ type, content }) => type === "start_turn" ? [content] : []);
 
+test("shows all that a stopped turn has written, and still as stopped", async () => {
+  const at = await page([saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)]);
+  await at.ask("And then?");
+  const socket = last();
+  socket.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  socket.receive(2, "content", {}, "Then ");
+  const stopped = at.flow.stop();
+  await pass(0);
+  const cancel = socket.commands.at(-1)!;
+  assert.equal(cancel.type, "cancel_turn");
+  socket.receive(0, "command_ack", {}, "", {
+    command_id: cancel.command_id, command_type: "cancel_turn", accepted: true,
+  });
+  await stopped;
+  // Asked before the server is through with the stopped turn: it waits.
+  at.flow.add({ content: "Next", send: ["Next"], steerable: false });
+  await pass(0);
+  // On their way when the server took the stop. The second one comes twice.
+  for (const [seq, words] of [[3, "th"], [4, "is"], [4, "is"]] as const) {
+    socket.receive(seq, "content", {}, words);
+    assert.deepEqual([at.open.isStreaming, at.open.activeTurnId, at.open.status],
+      [false, null, "cancelled"]);
+  }
+  const answer = () => at.open.messages.find(({ content }) => content.startsWith("Then"))!;
+  assert.equal(answer().content, "Then this");
+  assert.equal(answer().events!.at(-1)!.metadata?.status, "cancelled");
+  assert.deepEqual(asked(), ["And then?"]);
+  socket.receive(5, "error", { turn_terminal: true, status: "cancelled" });
+  socket.receive(6, "done", {
+    status: "cancelled", user_message_id: 3, assistant_message_id: 4, parent_message_id: 2,
+  });
+  await pass(200);
+  assert.deepEqual([answer().id, answer().content], [4, "Then this"]);
+  assert.deepEqual(asked(), ["And then?", "Next"]);
+  assert.deepEqual(at.problems, []);
+  at.stop();
+});
+
+test("gives the rest of a stopped answer to that answer, not to the next one", async () => {
+  const at = await page([saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)]);
+  await at.ask("And then?");
+  const socket = last();
+  socket.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  socket.receive(2, "content", {}, "Then ");
+  const stopped = at.flow.stop();
+  await pass(0);
+  socket.receive(0, "command_ack", {}, "", {
+    command_id: socket.commands.at(-1)!.command_id, command_type: "cancel_turn", accepted: true,
+  });
+  await stopped;
+  await at.ask("Next");
+  socket.receive(3, "content", {}, "this");
+  assert.deepEqual(at.open.messages.slice(2).map(({ content }) => content),
+    ["And then?", "Then this", "Next", ""]);
+  assert.equal(at.open.isStreaming, true);
+  at.stop();
+});
+
+/** Asked, half answered and stopped; the server took the stop and has more on its way. */
+async function stoppedHalfway() {
+  const at = await page([saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)]);
+  await at.ask("And then?");
+  const socket = last();
+  socket.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  socket.receive(2, "content", {}, "Then ");
+  const stopped = at.flow.stop();
+  await pass(0);
+  socket.receive(0, "command_ack", {}, "", {
+    command_id: socket.commands.at(-1)!.command_id, command_type: "cancel_turn", accepted: true,
+  });
+  await stopped;
+  const [{ client_submission_id }] = socket.commands;
+  const question = {
+    ...saved(3, "user", "And then?", 2), metadata: { client_submission_id },
+  };
+  return { at, socket, question };
+}
+
+test("adds nothing to a stopped answer that was read again as saved", async () => {
+  const { at, socket, question } = await stoppedHalfway();
+  Object.assign(at.session, { status: "cancelled", messages: [
+    ...at.session.messages, question,
+    { ...saved(4, "assistant", "Then this", 3), events: [{
+      type: "done", source: "", stage: "", content: "", turn_id: "t1", seq: 6, timestamp: 1,
+      metadata: { turn_terminal: true, status: "cancelled" },
+    }] },
+  ] });
+  await at.flow.reader.read("s1");
+  assert.equal(at.open.messages.at(-1)!.content, "Then this");
+  socket.receive(3, "content", {}, "this");
+  assert.equal(at.open.messages.at(-1)!.content, "Then this");
+  at.stop();
+});
+
+test("adds nothing to a stopped answer that another connection brings again", async () => {
+  const { at, socket, question } = await stoppedHalfway();
+  socket.receive(3, "content", {}, "th");
+  Object.assign(at.session, {
+    status: "running", updated_at: Date.now() / 1_000,
+    active_turns: [{ id: "t1", turn_id: "t1" }], messages: [...at.session.messages, question],
+  });
+  await at.flow.reader.read("s1");
+  await pass(1_000);
+  const again = last();
+  assert.notEqual(again, socket);
+  again.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  again.receive(2, "content", {}, "Then ");
+  socket.receive(4, "content", {}, "is");
+  again.receive(3, "content", {}, "th");
+  again.receive(4, "content", {}, "is");
+  assert.equal(at.open.messages.at(-1)!.content, "Then this");
+  at.stop();
+});
+
 test("runs a turn from the question to its end, through a lost connection", async () => {
   const at = await page([saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)]);
   const { flow, notices, problems, session, stop } = at;

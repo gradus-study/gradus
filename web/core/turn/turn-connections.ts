@@ -36,6 +36,8 @@ export interface TurnConnectionsOptions {
   onProblem: TurnReport["onProblem"];
   /** A connection has news of the turn it serves. Called in a step. */
   receive(key: string, event: StreamEvent): void;
+  /** A turn that the page has already ended had written this before the server took the stop. */
+  receiveRest(key: string, event: StreamEvent): void;
   /** A turn that the page has already ended says under which ids it was saved. In a step. */
   settleSavedRows(key: string, event: StreamEvent): void;
   /** Changes when the account does, or when the page is gone: what was asked before is void. */
@@ -152,6 +154,8 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
           const { client } = connection;
           if (!retired.has(client)) {
             conversations.step(() => options.receive(connection.key, event));
+          } else if (event.type === "content") {
+            options.receiveRest(connection.key, event);
           } else if (event.type === "done") {
             // The page already shows the turn as ended.
             conversations.step(() => {

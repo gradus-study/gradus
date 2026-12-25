@@ -143,6 +143,8 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
       events.receive(key, event);
       if (event.type === "done") options.onTurnOver?.(key);
     },
+    receiveRest: (key, event) =>
+      conversations.dispatch({ type: "ADD_REST_OF_ANSWER", key, event }),
     settleSavedRows(key, event) {
       events.settleSavedRows(key, event);
       options.onTurnOver?.(key);
