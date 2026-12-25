@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
 import asyncio
@@ -137,3 +138,22 @@ async def test_recovery_preserves_shared_events_and_live_owner(coordinator, tmp_
     assert [event["seq"] for event in await coordinator.read_events(lease.turn_id)] == [1, 2, 3]
     assert (await store.get_turn(lease.turn_id))["failure_code"] == "worker_lost"
     assert await recovery.recover_once() == 0
+
+
+async def test_a_tail_is_shared_and_outlives_the_lease(coordinator) -> None:
+    second = RedisCoordinator(coordinator.redis_url, key_prefix=coordinator.key_prefix)
+    try:
+        lease = await coordinator.acquire_turn("turn-tail", "session-tail", "worker-a")
+        assert lease is not None
+        await coordinator.open_tail("turn-tail")
+        await coordinator.release_turn(lease)
+        assert await second.is_tail_open("turn-tail") is True
+        await coordinator.close_tail("turn-tail")
+        assert await second.is_tail_open("turn-tail") is False
+
+        coordinator.tail_ttl_seconds = 0.05
+        await coordinator.open_tail("turn-tail")
+        await asyncio.sleep(0.1)
+        assert await second.is_tail_open("turn-tail") is False
+    finally:
+        await second.close()

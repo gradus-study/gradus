@@ -182,8 +182,10 @@ it("keeps the connection of a finished turn a while, for the title that comes af
   expect(chat.sidebarRefreshToken).toBe(token);
   await pass(200);
   expect(chat.sidebarRefreshToken).toBe(token + 1);
+  await pass(14_900);
   await step(() => socket.receive(event(4, "session_meta", { title: "Causes" })));
-  await pass(9_800);
+  expect(chat.state.sessionTitle).toBe("Causes");
+  await pass(4_900);
   expect(socket.readyState).toBe(1);
   await pass(200);
   expect(socket.readyState).toBe(3);

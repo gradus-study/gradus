@@ -261,19 +261,20 @@ class TurnApplicationService:
     # saw DONE, so every post-DONE event was dropped: the title landed in
     # ``turn_events`` and in the database while no subscriber ever received
     # it, which is why a finished conversation could sit on "New conversation"
-    # indefinitely. The frontend even holds its socket open for 15s waiting
+    # indefinitely. The frontend even holds its socket open for a while, waiting
     # for that frame; it never had a chance to arrive.
     #
-    # End of stream is the turn's lease disappearing, not a timeout.
+    # The stream ends when nobody owns the turn any more: its lease is gone
+    # and its tail is closed. The lease alone does not say so: it is released
+    # before DONE, so that the next question need not wait for the title. The
+    # turn task opens the tail before that release and closes it after the last
+    # event, whether or not there was a title to write; the tail of a lost
+    # worker closes by itself. An idle timeout would have to exceed the title
+    # model's own 20s ceiling to be safe, and would then hold every finished
+    # stream open for 20s whenever no title was written at all.
     #
-    # The turn task releases its lease in its own ``finally``, which runs after
-    # every post-turn event has been published. So "lease gone" is an honest
-    # end-of-stream signal and needs no guessing about how long a title model
-    # might take — an idle timeout would have to exceed that model's own 20s
-    # ceiling to be safe, and would then hold every finished stream open for
-    # 20s whenever no title was written at all.
-    #
-    # The cap below exists only for a leaked lease; it is not the normal path.
+    # The cap below exists only for a leaked lease or tail; it is not the
+    # normal path.
     _POST_DONE_MAX_SECONDS = 30.0
     _CANCEL_WAIT_INTERVAL_SECONDS = 0.05
     _ACTIVE_TURN_STATUSES = frozenset({"queued", "running", "waiting_input"})
@@ -283,6 +284,13 @@ class TurnApplicationService:
         """Can more events follow this DONE?"""
         status = str((event.get("metadata") or {}).get("status") or "completed")
         return status == "completed"
+
+    async def _is_owned(self, turn_id: str) -> bool:
+        """Can a worker still publish events of this turn?"""
+        # In this order: the tail is opened before the lease is released.
+        return await self.coordinator.get_lease(
+            turn_id
+        ) is not None or await self.coordinator.is_tail_open(turn_id)
 
     async def subscribe_turn(
         self,
@@ -315,8 +323,11 @@ class TurnApplicationService:
         first_done_at: float | None = time.monotonic() if done else None
         while True:
             emitted = False
+            # Asked before the read: what an owner published until it left is
+            # then in the events read below.
+            owned = await self._is_owned(turn_id)
             events = await self.coordinator.read_events(turn_id, last_seq)
-            if not events and await self.coordinator.get_lease(turn_id) is None:
+            if not events and not owned:
                 # The completed in-memory stream may have been reclaimed
                 # while this subscriber was paused. Its durable tail remains.
                 events = await store.get_events(turn_id, last_seq)
@@ -339,9 +350,7 @@ class TurnApplicationService:
                 now = time.monotonic()
                 if first_done_at is None:
                     first_done_at = now
-                # The turn task publishes its post-turn events before releasing
-                # the lease, so once the lease is gone the tail is complete.
-                if await self.coordinator.get_lease(turn_id) is None:
+                if not owned:
                     return
                 if now - first_done_at >= self._POST_DONE_MAX_SECONDS:
                     return
@@ -355,7 +364,7 @@ class TurnApplicationService:
             if status in {"completed", "failed", "cancelled"}:
                 # Completion can commit before the owner publishes DONE. Do
                 # not synthesize an id-less envelope in that window (#1971).
-                if await self.coordinator.get_lease(turn_id) is not None:
+                if await self._is_owned(turn_id):
                     await asyncio.sleep(0.1)
                     continue
                 # Ownership/cleanup can change between the reads above.
