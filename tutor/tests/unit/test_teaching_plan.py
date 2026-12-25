@@ -1,14 +1,14 @@
-"""Reading, checking, editing and showing a teaching plan."""
+"""Reading, checking, filling, changing and showing a teaching plan."""
 
 import json
 import pathlib
 
 import pytest
-from plans import claim, handed_over, item, teaching_plan
+from plans import assumption, claim, filling, handed_over, item, outline, teaching_plan
 
-from tm.services.teaching_plan import (EDIT_SCHEMA, PLAN_SCHEMA, Given, TurnPlan, citation_problems, citations,
-                                       cited_materials, edit_plan, format_problems, plan_listing, read_plan,
-                                       salvage)
+from tm.services.teaching_plan import (FILL_SCHEMA, OUTLINE_SCHEMA, STAND_IN_BASIS, Given, TurnPlan,
+                                       citation_problems, citations, cited_materials, fill_plan, format_problems,
+                                       plan_listing, read_plan, salvage)
 
 SAMPLE = json.loads((pathlib.Path(__file__).parents[1] / "fixtures/teaching_plans/laplace-sigma.json")
                     .read_text(encoding="utf-8"))
@@ -16,25 +16,39 @@ TRUE = claim("1", "1")
 
 
 def three(**fields):
-    return read_plan(teaching_plan(points=[item("1", "one"), item("2", "two", "from [point 1]"),
-                                           item("3", "three", "from [point 1, 2]")], **fields))
+    return read_plan(teaching_plan(points=[item("1", "one"), item("2", "two", rests_on=["1"]),
+                                           item("3", "three", rests_on=["1", "2"])], **fields))
 
 
 def codes(problems):
     return [(problem.code, problem.where) for problem in problems]
 
 
-def test_a_worked_plan_is_read_whole_and_stored_as_it_was_written():
+def test_a_worked_plan_outlined_and_then_filled_is_the_plan_written_whole():
     plan = read_plan(SAMPLE)
     assert format_problems(plan) == [] and citation_problems(plan, Given()) == []
-    assert plan.stored_points() == {name: SAMPLE[name] for name in ("student", "points", "question")}
-    assert plan.said().split("\n") == [p["say"] for p in SAMPLE["points"]] + (
-        [SAMPLE["question"]["say"]] if SAMPLE["question"] else [])
+    bare = read_plan(outline(SAMPLE))
+    assert bare.unfilled == tuple(p["id"] for p in SAMPLE["points"])
+    filled = fill_plan(bare, filling(SAMPLE))
+    assert filled.plan == plan and filled.filled == bare.unfilled and filled.refused == ()
+    assert plan.said().split("\n") == [p["say"] for p in SAMPLE["points"]]
+
+
+def test_what_is_stored_keeps_the_contract_and_says_what_a_point_rests_on():
+    plan = read_plan(teaching_plan(
+        points=[item("1", "a", "[material 2]", [TRUE], ["s1"]), item("2", "b", "[point 1], made up", rests_on=["1", "s1"])],
+        student=[assumption("s1", "knows it")]))
+    assert plan.stored_points() == {
+        "student": [{"id": "s1", "say": "knows it", "basis": "guess", "check": {"run": [], "judge": ""}}],
+        "points": [{"id": "1", "say": "a", "basis": "[student s1] [material 2]", "check": {"run": [TRUE], "judge": ""}},
+                   {"id": "2", "say": "b", "basis": "[student s1] [point 1], made up", "check": {"run": [], "judge": ""}}],
+        "question": None}
 
 
 def test_what_is_missing_or_unknown_costs_nothing():
-    plan = read_plan({"points": [{"say": "one", "check": "ask"}, "two"], "reading": "old", "shape": 3})
-    assert [(p.id, p.say, p.judge) for p in plan.points] == [("1", "one", "ask"), ("2", "two", "")]
+    plan = read_plan({"points": [{"say": "one", "run": TRUE, "from": "s1, 4"}, "two"], "reading": "old", "shape": 3})
+    assert [(p.id, p.say, p.run, p.rests_on) for p in plan.points] == [
+        ("1", "one", (TRUE,), ("s1", "4")), ("2", "two", (), ())]
     assert (plan.shape, plan.point_closed, plan.handoff, plan.question) == (None, None, "none", None)
 
 
@@ -47,15 +61,15 @@ def test_what_is_no_plan_is_said_to_be_none(raw, where):
 
 @pytest.mark.parametrize("raw, found", [
     (teaching_plan([]), [("empty", "points")]),
-    (teaching_plan(points=[item("1", "  ")]), [("empty_say", "1")]),
-    (teaching_plan(points=[item("1", "a", judge=" ")]), [("empty_check", "1")]),
+    (teaching_plan(points=[item("1", "  ")]), [("not_filled", "1")]),
+    (teaching_plan("a", student=[assumption("s1", " ")]), [("empty", "s1")]),
+    (outline(teaching_plan("a", asks="why?")), [("not_filled", "1"), ("not_filled", "q1")]),
     (teaching_plan(points=[item("1", "a"), item("1", "b")]), [("repeated_id", "1")]),
-    (teaching_plan(points=[item("1", "a")], student=[item("1", "b")]), [("repeated_id", "1")]),
-    (teaching_plan(points=[item("1", "a", run=[TRUE], judge="")]), []),
+    (teaching_plan(points=[item("1", "a")], student=[assumption("1", "b")]), [("repeated_id", "1")]),
     (teaching_plan([], asks="why?"), []),
     (handed_over(), []),
 ])
-def test_the_form_is_unusable_only_without_words_without_a_check_or_with_an_id_twice(raw, found):
+def test_the_form_is_unusable_only_when_unfilled_or_empty_or_with_an_id_twice(raw, found):
     assert codes(format_problems(read_plan(raw))) == found
 
 
@@ -70,7 +84,7 @@ def test_citations_are_read_only_in_their_own_form():
     ("根据教材《信号与系统》", 0), ("", 0),
 ])
 def test_a_citation_has_to_be_of_something_that_is_there(basis, missing):
-    plan = read_plan(teaching_plan(points=[item("1", "a"), item("2", "b", basis)], student=[item("s1", "c")]))
+    plan = read_plan(teaching_plan(points=[item("1", "a"), item("2", "b", basis)], student=[assumption("s1", "c")]))
     problems = citation_problems(plan, Given(frozenset({2}), frozenset({"T7"})))
     assert codes(problems) == [("missing_citation", "2")] * missing
 
@@ -85,65 +99,70 @@ def test_sources_cited_as_a_basis_are_listed_for_the_writers_budget():
     assert cited_materials(plan) == (4, 2)
 
 
-def test_only_the_filling_of_judge_counts_never_its_words():
-    for words in ("无", "none", "this could be calculated: 1+1=2"):
-        assert format_problems(read_plan(teaching_plan(points=[item("1", "x = x", judge=words)]))) == []
+def test_what_a_point_follows_from_has_to_be_in_the_plan():
+    plan = read_plan(teaching_plan(points=[item("1", "a", rests_on=["2", "s1"]), item("2", "b", rests_on=["7"])],
+                                   student=[assumption("s1", "c")]))
+    (problem,) = citation_problems(plan, Given())
+    assert (problem.code, problem.where) == ("missing_citation", "2") and "from: 7 is not in this plan" in problem.message
+    # An item named before it comes is pointed out and refuses nothing.
+    assert "1. OUTLINED  <- 2, s1\n   say: a\n   note: from names 2, which does not come before it" in plan_listing(plan, {}, [])
 
 
-# ── editing ──
+# ── filling and changing ──
 
 
 def test_one_cell_changes_and_the_rest_stays():
-    before = read_plan(teaching_plan(points=[item("1", "a", "b", [TRUE], "c"), item("2", "d")]))
-    edited = edit_plan(before, {"edits": [{"action": "set", "id": "1", "check": {"judge": "new"}}]})
+    before = read_plan(teaching_plan(points=[item("1", "a", "b", [TRUE], ["2"]), item("2", "d")]))
+    edited = fill_plan(before, {"items": [{"id": "1", "gist": "new"}]})
     first = edited.plan.points[0]
-    assert (first.say, first.basis, first.run, first.judge) == ("a", "b", (TRUE,), "new")
-    assert edited.plan.points[1] is before.points[1] and (edited.changed, edited.refused) == (("1",), ())
+    assert (first.say, first.basis, first.run, first.gist, first.rests_on) == ("a", "b", (TRUE,), "new", ("2",))
+    assert edited.plan.points[1] is before.points[1] and (edited.changed, edited.filled, edited.refused) == (("1",), (), ())
 
 
 def test_several_places_change_in_one_call():
-    edited = edit_plan(three(), {"shape": "a table", "edits": [
+    edited = fill_plan(three(), {"shape": "a table", "items": [
         {"action": "set", "id": "1", "say": "ONE"},
-        {"action": "add", "id": "", "say": "new", "check": {"run": [], "judge": "j"}, "after": "1"},
+        {"action": "add", "id": "", "say": "new", "after": "1"},
         {"action": "move", "id": "3", "after": ""},
-        {"action": "add", "id": "q", "list": "question", "say": "why?", "check": {"run": [], "judge": "j"}},
-        {"action": "add", "id": "", "list": "student", "say": "knows it", "check": {"run": [], "judge": "j"}},
+        {"action": "add", "id": "q", "list": "question", "say": "why?"},
+        {"action": "add", "id": "", "list": "student", "say": "knows it"},
         {"action": "delete", "id": "2"}]})
     plan = edited.plan
     assert [(p.id, p.say) for p in plan.points] == [("3", "three"), ("1", "ONE"), ("4", "new")]
-    assert plan.question.id == "q" and plan.student[0].id == "s1" and plan.shape == "a table"
+    assert plan.question.id == "q" and (plan.student[0].id, plan.student[0].gist) == ("s1", "knows it") and plan.shape == "a table"
     assert edited.changed == ("1", "4", "3", "q", "s1", "2", "shape") and edited.refused == ()
 
 
 def test_null_takes_the_shape_and_the_closed_point_away():
-    edited = edit_plan(three(shape="a table", point_closed="words"), {"edits": [], "shape": None,
+    edited = fill_plan(three(shape="a table", point_closed="words"), {"items": [], "shape": None,
                                                                       "point_closed": None})
     assert (edited.plan.shape, edited.plan.point_closed) == (None, None)
     assert edited.changed == ("shape", "point_closed") and edited.refused == ()
 
 
 def test_null_in_an_edit_is_a_cell_that_was_not_given():
-    before = read_plan(teaching_plan(points=[item("1", "a", "b", [TRUE], "c")]))
-    nulls = {"action": "set", "id": "1", "basis": None, "check": {"run": None, "judge": None}, "list": None, "after": None}
-    edited = edit_plan(before, {"edits": [{**nulls, "say": "ONE"}], "handoff": None})
+    before = read_plan(teaching_plan(points=[item("1", "a", "b", [TRUE], ["1"])]))
+    nulls = {"action": "set", "id": "1", "basis": None, "run": None, "gist": None, "from": None,
+             "list": None, "after": None}
+    edited = fill_plan(before, {"items": [{**nulls, "say": "ONE"}], "handoff": None})
     [point] = edited.plan.points
-    assert (point.say, point.basis, point.run, point.judge) == ("ONE", "b", (TRUE,), "c")
+    assert (point.say, point.basis, point.run, point.rests_on) == ("ONE", "b", (TRUE,), ("1",))
     assert (edited.changed, edited.refused, edited.plan.handoff) == (("1",), (), "none")
-    assert "gives no say, basis or check" in edit_plan(before, {"edits": [nulls]}).refused[0]
-    [point] = edit_plan(before, {"edits": [{"action": "set", "id": "1", "basis": "", "check": {"run": []}}]}).plan.points
-    assert (point.basis, point.run, point.judge) == ("", (), "c")
+    assert "is given nothing to fill or change" in fill_plan(before, {"items": [nulls]}).refused[0]
+    [point] = fill_plan(before, {"items": [{"action": "set", "id": "1", "basis": "", "run": [], "from": []}]}).plan.points
+    assert (point.basis, point.run, point.rests_on) == ("", (), ())
 
 
-def test_deleting_an_item_says_who_still_cites_it():
-    plan = edit_plan(three(), {"edits": [{"action": "delete", "id": "1"}]}).plan
+def test_deleting_an_item_says_who_still_follows_from_it():
+    plan = fill_plan(three(), {"items": [{"action": "delete", "id": "1"}]}).plan
     problems = citation_problems(plan, Given())
     assert codes(problems) == [("missing_citation", "2"), ("missing_citation", "3")]
-    assert all("[point 1] is not in this plan" in problem.message for problem in problems)
+    assert all("from: 1 is not in this plan" in problem.message for problem in problems)
 
 
 @pytest.mark.parametrize("edit, reason", [
     ({"action": "set", "id": "9", "say": "x"}, "no item has the id 9"),
-    ({"action": "set", "id": "1"}, "gives no say, basis or check"),
+    ({"action": "set", "id": "1"}, "is given nothing to fill or change"),
     ({"action": "rename", "id": "1"}, "action must be"),
     ({"action": "add", "id": "2", "say": "x"}, "2 is in use"),
     ({"action": "add", "id": "7", "say": "x", "list": "notes"}, "list must be"),
@@ -154,46 +173,61 @@ def test_deleting_an_item_says_who_still_cites_it():
 ])
 def test_an_edit_that_cannot_be_made_is_named_and_the_others_stand(edit, reason):
     before = three(asks="why?")
-    edited = edit_plan(before, {"edits": [edit, {"action": "set", "id": "3", "say": "THREE"}]})
+    edited = fill_plan(before, {"items": [edit, {"action": "set", "id": "3", "say": "THREE"}]})
     (refused,) = edited.refused
-    assert refused.startswith("edit 1: ") and reason in refused
+    assert refused.startswith("entry 1: ") and reason in refused
     assert [p.say for p in edited.plan.points] == ["one", "two", "THREE"]
 
 
-@pytest.mark.parametrize("raw", [{}, {"edits": []}, [], {"edits": "1"}])
+@pytest.mark.parametrize("raw", [{}, {"items": []}, [], {"items": "1"}])
 def test_an_edit_of_nothing_says_so(raw):
-    edited = edit_plan(three(), raw)
-    assert edited.plan == three() and edited.refused == ("edits: nothing to change was given",)
+    edited = fill_plan(three(), raw)
+    assert edited.plan == three() and edited.refused == ("items: nothing to change was given",)
 
 
 def test_an_id_that_is_there_twice_cannot_be_edited():
     plan = read_plan(teaching_plan(points=[item("1", "a"), item("1", "b")]))
-    assert "2 items" in edit_plan(plan, {"edits": [{"action": "delete", "id": "1"}]}).refused[0]
+    assert "2 items" in fill_plan(plan, {"items": [{"action": "delete", "id": "1"}]}).refused[0]
 
 
 # ── using and showing ──
 
 
 def test_what_can_be_used_of_a_badly_formed_plan_is_kept():
-    plan = read_plan(teaching_plan(points=[item("1", "a"), item("1", "b"), item("2", "")]))
+    plan = read_plan(teaching_plan(points=[item("1", "a"), item("1", "b"), item("2", "", gist="", run=[TRUE])]))
     whole = salvage(plan)
     assert [(p.id, p.say) for p in whole.points] == [("1", "a"), ("3", "b")] and whole.question is None
     assert salvage(read_plan(teaching_plan([]))) is None
 
 
+def test_a_point_that_was_not_filled_says_its_gist_and_is_marked():
+    plan = read_plan(teaching_plan(points=[item("1", "a"), item("2", "", "[material 1]", [TRUE], ["1"], "so b")]))
+    whole = salvage(plan)
+    assert whole.said() == "a\nso b" and [p.stand_in for p in whole.points] == [False, True]
+    assert whole.stored_points()["points"][1] == {
+        "id": "2", "say": "so b", "basis": f"[point 1] [material 1] {STAND_IN_BASIS}", "check": {"run": [], "judge": ""}}
+
+
+def test_the_points_resting_on_a_changed_one_are_found_through_others():
+    plan = read_plan(teaching_plan(points=[item("1", "a", rests_on=["3"]), item("2", "b", rests_on=["1"]),
+                                           item("3", "c", rests_on=["2"]), item("4", "d")], asks="why?"))
+    assert plan.resting_on("1") == {"2": "", "3": "2"} and plan.resting_on("4") == {}
+
+
 def test_the_listing_shows_every_item_once_with_its_results_beside_it():
-    plan = read_plan(teaching_plan(points=[item("1", "a", "[material 9]", [claim("x", "x", x="real")], "j")],
-                                   asks="why?", shape="a table"))
+    plan = read_plan(teaching_plan(points=[item("1", "a", "[material 9]", [claim("x", "x", x="real")], ["s1"], "g")],
+                                   student=[assumption("s1", "knows it")], asks="why?", shape="a table"))
     problems = citation_problems(plan, Given())
     assert plan_listing(plan, {"1": ["holds"]}, problems).split("\n") == [
-        "points:", "1. a", "   basis: [material 9]", "   run 1: x = x  (x: real) -> holds", "   judge: j",
+        "student:", "s1. knows it", "   basis: guess",
+        "points:", "1. g  <- s1", "   say: a", "   basis: [material 9]", "   run 1: x = x  (x: real) -> holds",
         "   PROBLEM: [material 9] is not a source you were given this turn",
-        "question:", "q1. why?", "   judge: Compare with the definition.", "shape: a table"]
+        "question:", "q1. OUTLINED", "   say: why?", "shape: a table"]
 
 
 def test_the_schemas_say_what_the_reader_accepts():
-    assert set(PLAN_SCHEMA["properties"]) == set(TurnPlan.__dataclass_fields__)
-    cells = PLAN_SCHEMA["properties"]["points"]["items"]["properties"]
-    assert set(cells) == {"id", "say", "basis", "check"}
-    assert set(cells) <= set(EDIT_SCHEMA["properties"]["edits"]["items"]["properties"])
-    assert PLAN_SCHEMA["properties"]["points"]["items"]["properties"]["check"]["required"] == ["run", "judge"]
+    assert set(OUTLINE_SCHEMA["properties"]) == set(TurnPlan.__dataclass_fields__)
+    point = OUTLINE_SCHEMA["properties"]["points"]["items"]
+    assert point["required"] == list(point["properties"]) == ["id", "gist", "from"]
+    cells = FILL_SCHEMA["properties"]["items"]["items"]["properties"]
+    assert set(cells) == {"id", "say", "basis", "run", "gist", "from", "action", "list", "after"}

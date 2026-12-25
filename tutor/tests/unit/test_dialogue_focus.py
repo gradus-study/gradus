@@ -245,7 +245,7 @@ def test_without_a_course_the_planner_request_does_not_change(snapshot):
     result = run(gateway, course=none)
     assert result.attempts == 1 and result.turn_focus is None
     assert FIELD not in _sent(gateway) and "course_points" not in _sent(gateway)
-    assert dp.write_tool_definition("chat", None)["function"]["parameters"] == dp.PLAN_SCHEMA
+    assert dp.outline_tool_definition("chat", None)["function"]["parameters"] == dp.OUTLINE_SCHEMA
 
 
 def test_the_planner_sees_each_point_and_what_was_explained_before():
@@ -297,8 +297,8 @@ def test_an_edit_can_change_the_declaration(edits):
                          for n, (name, args) in enumerate(rows)],
               "tool_calls": [{"id": f"c{n}", "type": "function", "function": {"name": name, "arguments": args}}
                              for n, (name, args) in enumerate(rows)]} for rows in (
-        [("write_plan", json.dumps(plan(points=[item("1", "a"), item("2", "b")], turn_focus=declared(point()))))],
-        [("edit_plan", json.dumps({"edits": edits, "turn_focus": after})), ("submit_plan", "{}")])]
+        [("write_outline", json.dumps(plan(points=[item("1", "a"), item("2", "b")], turn_focus=declared(point()))))],
+        [("fill_plan", json.dumps({"items": edits, "turn_focus": after})), ("submit_plan", "{}")])]
     gateway = FakeGateway([(call, None) for call in calls])
     result = run(gateway, course=course())
     assert result.completed_after == "" and result.turn_focus == after

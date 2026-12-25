@@ -127,7 +127,20 @@ PLAN_FIELDS = ["student", "points", "question", "shape", "point_closed", "handof
 
 
 def plan_item(id_: str, **cells: Any) -> dict:
-    return {"id": id_, "say": "合成要点", "basis": "", "check": {"run": [], "judge": "合成判断"}, **cells}
+    return {"id": id_, "gist": "合成骨架", "from": [], "say": "合成要点", "basis": "", "run": [], **cells}
+
+
+def assumption(id_: str, **cells: Any) -> dict:
+    return {"id": id_, "gist": "合成猜测", "basis": "", **cells}
+
+
+def outline(plan: dict) -> dict:
+    """What the first tool takes of a whole plan."""
+    def bare(row: dict) -> dict:
+        return {name: row[name] for name in ("id", "gist", "from")}
+
+    return {**plan, "points": [bare(row) for row in plan["points"]],
+            "question": bare(plan["question"]) if plan["question"] else None}
 
 
 def raw_plan(**fields: Any) -> dict:
@@ -135,29 +148,39 @@ def raw_plan(**fields: Any) -> dict:
             "handoff": "none", **fields}
 
 
-def test_teaching_plan_has_these_fields_and_an_item_these_cells():
+def test_teaching_plan_has_these_fields_and_an_item_these_cells_in_outline_and_filled():
     from dataclasses import fields
 
-    from tm.services.teaching_plan import PLAN_SCHEMA, TurnPlan, format_problems, read_plan
+    from tm.services.teaching_plan import (
+        FILL_SCHEMA,
+        OUTLINE_SCHEMA,
+        TurnPlan,
+        format_problems,
+        read_plan,
+    )
 
-    assert PLAN_SCHEMA["required"] == PLAN_FIELDS
-    assert list(PLAN_SCHEMA["properties"]) == [*PLAN_FIELDS, "handoff_request"]
+    assert OUTLINE_SCHEMA["required"] == PLAN_FIELDS
+    assert list(OUTLINE_SCHEMA["properties"]) == [*PLAN_FIELDS, "handoff_request"]
     assert [field.name for field in fields(TurnPlan)] == [*PLAN_FIELDS, "handoff_request"]
-    assert PLAN_SCHEMA["properties"]["handoff"]["enum"] == ["none", "academic_affairs"]
-    assert PLAN_SCHEMA["additionalProperties"] is False
-    properties = PLAN_SCHEMA["properties"]
-    for item in (properties["student"]["items"], properties["points"]["items"], properties["question"]["anyOf"][1]):
-        assert item["required"] == list(item["properties"]) == ["id", "say", "basis", "check"]
-        check = item["properties"]["check"]
-        assert check["required"] == list(check["properties"]) == ["run", "judge"]
-        claim = check["properties"]["run"]["items"]
-        assert claim["required"] == list(claim["properties"]) == ["lhs", "op", "rhs", "vars"]
-        assert item["additionalProperties"] is check["additionalProperties"] is claim["additionalProperties"] is False
+    assert OUTLINE_SCHEMA["properties"]["handoff"]["enum"] == ["none", "academic_affairs"]
+    assert OUTLINE_SCHEMA["additionalProperties"] is FILL_SCHEMA["additionalProperties"] is False
+    properties = OUTLINE_SCHEMA["properties"]
+    # The outline has no cell for what a point says in full, for a calculation or for a source.
+    for item, cells in ((properties["student"]["items"], ["id", "gist", "basis"]),
+                        (properties["points"]["items"], ["id", "gist", "from"]),
+                        (properties["question"]["anyOf"][1], ["id", "gist", "from"])):
+        assert item["required"] == list(item["properties"]) == cells and item["additionalProperties"] is False
+    entry = FILL_SCHEMA["properties"]["items"]["items"]
+    assert list(entry["properties"])[:4] == ["id", "say", "basis", "run"] and entry["required"] == ["id"]
+    claim = entry["properties"]["run"]["items"]
+    assert claim["required"] == list(claim["properties"]) == ["lhs", "op", "rhs", "vars"]
+    assert entry["additionalProperties"] is claim["additionalProperties"] is False
     # Absence is null, so that no code has to recognise a word for it.
     for name in ("shape", "point_closed", "handoff_request"):
         assert properties[name]["type"] == ["string", "null"]
-    Draft202012Validator(PLAN_SCHEMA).validate(raw_plan())
-    plan = read_plan(raw_plan())
+    whole = raw_plan(student=[assumption("s1")], question=plan_item("q1"))
+    Draft202012Validator(OUTLINE_SCHEMA).validate(outline(whole))
+    plan = read_plan(whole)
     assert isinstance(plan, TurnPlan) and format_problems(plan) == []
 
 
@@ -168,31 +191,32 @@ def test_teaching_plan_is_refused_only_for_what_code_can_know():
         plan = read_plan(raw_plan(points=list(points)))
         return [(p.code, p.where) for p in (*format_problems(plan), *citation_problems(plan, Given()))]
 
-    assert found(plan_item("1", say="")) == [("empty_say", "1")]
-    assert found(plan_item("1", check={"run": [], "judge": ""})) == [("empty_check", "1")]
+    assert found(plan_item("1", say="")) == [("not_filled", "1")]
+    assert found(plan_item("1", **{"from": ["9"]})) == [("missing_citation", "1")]
     assert found(plan_item("1"), plan_item("1")) == [("repeated_id", "1")]
     assert found(plan_item("1", basis="[material 1]")) == [("missing_citation", "1")]
     assert found(plan_item("1", basis="[wiki T7]，[point 9]")) == [("missing_citation", "1")] * 2
-    # The words themselves are not read: neither a book named in passing nor how something is judged.
-    assert found(plan_item("1", say="根据教材", basis="《合成教材》第 3 章", check={"run": [], "judge": "无"})) == []
+    # The words themselves are not read: neither a book named in passing nor a guess not marked as one.
+    assert found(plan_item("1", say="根据教材", basis="《合成教材》第 3 章")) == []
 
 
-def test_teaching_plan_with_a_claim_that_fails_is_refused_until_it_is_right():
+def test_teaching_plan_is_refused_until_it_is_filled_and_no_claim_in_it_fails():
     from tm.services.plan_claims import ClaimRunner
-    from tm.services.plan_drafting import EDIT, SUBMIT, WRITE, PlanDrafting
+    from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, PlanDrafting
     from tm.services.teaching_plan import Given
 
-    def check(rhs: str) -> dict:
-        return {"run": [{"lhs": "2+2", "op": "=", "rhs": rhs, "vars": {}}], "judge": "合成判断"}
+    def filled(rhs: str) -> dict:
+        return {"items": [{"id": "1", "say": "合成要点", "basis": "",
+                           "run": [{"lhs": "2+2", "op": "=", "rhs": rhs, "vars": {}}]}]}
 
     async def drafts() -> list:
         drafting, submitted = PlanDrafting(ClaimRunner()), []
-        for name, args in ((WRITE, raw_plan(points=[plan_item("1", check=check("5"))])), (SUBMIT, {}),
-                           (EDIT, {"edits": [{"action": "set", "id": "1", "check": check("4")}]}), (SUBMIT, {})):
+        for name, args in ((OUTLINE, outline(raw_plan())), (SUBMIT, {}), (FILL, filled("5")), (SUBMIT, {}),
+                           (FILL, filled("4")), (SUBMIT, {})):
             submitted.append((await drafting.handle(name, args, Given(), None))[1])
         return submitted
 
-    assert asyncio.run(drafts()) == [False, False, False, True]
+    assert asyncio.run(drafts()) == [False] * 5 + [True]
 
 
 def test_teaching_plan_drops_retired_fields():
@@ -216,10 +240,10 @@ def test_the_writer_gets_what_to_say_and_nothing_of_how_it_is_known():
     from tm.services.dialogue_writer import plan_text
     from tm.services.teaching_plan import read_plan
 
-    hidden = {"basis": "HIDDEN", "check": {"run": [{"lhs": "HIDDEN", "op": "=", "rhs": "HIDDEN", "vars": {}}],
-                                           "judge": "HIDDEN"}}
+    hidden = {"gist": "HIDDEN", "basis": "HIDDEN",
+              "run": [{"lhs": "HIDDEN", "op": "=", "rhs": "HIDDEN", "vars": {}}]}
     text = plan_text(read_plan(raw_plan(
-        student=[plan_item("s1", say="HIDDEN")], points=[plan_item("1", say="SAID ONE", **hidden)],
+        student=[assumption("s1", gist="HIDDEN")], points=[plan_item("1", say="SAID ONE", **hidden)],
         question=plan_item("q1", say="ASKED", **hidden), shape="SHAPE", point_closed="CLOSED")))
     assert text.split("\n") == ["SAID ONE", "ASKED", "SHAPE", "CLOSED"]
 

@@ -41,7 +41,7 @@ import teaching_pipe  # noqa: E402
 from service.tm_service.contracts import TurnEvents  # noqa: E402
 from retrieval_turn_fixtures import SEARCH_PATH, _dt, _chunk, source_text_example  # noqa: E402
 import snapshot_v3 as V3  # noqa: E402
-from plans import handed_over, item, teaching_plan  # noqa: E402
+from plans import assumption, handed_over, teaching_plan  # noqa: E402
 
 from tm.services import dialogue_turn, turn_points  # noqa: E402
 from tm.services.teaching_plan import read_plan  # noqa: E402
@@ -1688,7 +1688,7 @@ def test_the_apps_pointer_to_an_oversized_turn_is_not_the_students_message(
 
 
 def _earlier(turns_ago: int, reply_index: Optional[int], say: str, student: str = "") -> dict[str, Any]:
-    points = turn_points.event_data(read_plan(teaching_plan(say, student=[item("s1", "学过配方", "猜的")])), ())
+    points = turn_points.event_data(read_plan(teaching_plan(say, student=[assumption("s1", "学过配方", "猜的")])), ())
     return {"turns_ago": turns_ago, "archive_id": f"hs-tutor-{turns_ago}", "reply_index": reply_index,
             "student": student, "points": points}
 
@@ -1720,7 +1720,7 @@ def test_the_planner_reads_earlier_turns_by_their_points_and_the_writer_by_their
 
 
 def test_a_turn_reports_the_points_it_was_written_from(service_files) -> None:  # noqa: F811
-    turn = _turn(service_files, Script([plan("一般形式 [1]", student=[item("s1", "学过配方", "猜的")])]),
+    turn = _turn(service_files, Script([plan("一般形式 [1]", student=[assumption("s1", "学过配方", "猜的")])]),
                  valves=_dialogue())
     (points,) = [event["data"] for event in turn.events if event["type"] == "turn_points"]
     assert points["schema"] == "tm.turn_points.v1" and points["student"][0]["say"] == "学过配方"

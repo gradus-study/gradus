@@ -1,10 +1,11 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""One turn's plan while the planner writes, edits and submits it.
+"""One turn's plan while the planner outlines, fills and submits it.
 
-A draft is refused for three reasons only: a claim that fails, a citation of something that does not
-exist, and a form that cannot be used. A planner that does not get past them is stopped here, and the
-last draft without a problem is taken, or else the last of usable form, because the student is
-waiting for an answer.
+A plan is refused for four reasons only: a point that is not filled, a claim that fails, a citation of
+something that does not exist, and a form that cannot be used. A submission is also held back once when
+points that were filled earlier rest on one whose gist has just changed: until then the planner has not been
+told. A planner that does not get past these is stopped here, and the last draft without a problem is taken,
+or else the last of usable form, because the student is waiting for an answer.
 """
 
 from __future__ import annotations
@@ -12,18 +13,19 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 
 from .dialogue_focus import FIELD as FOCUS_FIELD
 from .plan_claims import ClaimRunner
-from .teaching_plan import (NONE_MARK, Given, Problem, TurnPlan, citation_problems, edit_plan, format_problems,
+from .teaching_plan import (NONE_MARK, Given, Problem, TurnPlan, citation_problems, fill_plan, format_problems,
                             plan_listing, read_plan, salvage)
 
-WRITE = "write_plan"
-EDIT = "edit_plan"
+OUTLINE = "write_outline"
+FILL = "fill_plan"
 SUBMIT = "submit_plan"
-TOOL_NAMES = (WRITE, EDIT, SUBMIT)
-#: ``write_plan`` and ``edit_plan`` calls of one turn together, unusable ones included.
+TOOL_NAMES = (OUTLINE, FILL, SUBMIT)
+_ACTIONS = {OUTLINE: "outline", FILL: "fill", SUBMIT: "submit"}
+#: ``write_outline`` and ``fill_plan`` calls of one turn together, unusable ones included.
 MAX_REVISIONS = 6
 #: Seconds a turn may go on improving a draft it could already use.
 REVISION_SECONDS = 60.0
@@ -38,7 +40,9 @@ class PlanDrafting:
 
     Attributes:
         revisions: one entry per call for the turn record. It holds ids, counts, times and kinds of
-            result, never what an item or a claim says.
+            result, never what an item or a claim says. ``with_outline`` counts the points of a plan that was
+            filled in the reply that outlined it, ``dependents`` those a submission was held back for, or
+            would have been with more time.
     """
 
     def __init__(self, claims: ClaimRunner, *, has_course: bool = False) -> None:
@@ -47,6 +51,8 @@ class PlanDrafting:
         self._plan: Optional[TurnPlan] = None
         self._focus: Any = None
         self._claim_problems: List[Problem] = []
+        # What a planner that starts again leaves for the case that nothing else comes.
+        self._last_resort: Optional[Tuple[TurnPlan, Any]] = None
         self._usable: Optional[Tuple[TurnPlan, Any]] = None
         self._sound: Optional[Tuple[TurnPlan, Any]] = None
         self._usable_since: Optional[float] = None
@@ -54,6 +60,10 @@ class PlanDrafting:
         self._same_again = False
         self._change_failed = False
         self._listed = False
+        self._outlined_now = False
+        self._filled_now: Set[str] = set()
+        self._reminders: Set[Tuple[str, str]] = set()
+        self._reminded: Set[Tuple[str, str]] = set()
         self._written = 0
         self.revisions: List[Dict[str, Any]] = []
 
@@ -61,14 +71,17 @@ class PlanDrafting:
 
     def begin_reply(self) -> None:
         """A new model reply starts: what a failed change held back may now be submitted."""
-        self._change_failed = self._listed = False
+        self._change_failed = self._listed = self._outlined_now = False
+        self._filled_now = set()
+        self._reminded |= self._reminders
+        self._reminders = set()
 
     def has_draft(self) -> bool:
-        """Whether there is a draft to edit or submit."""
+        """Whether there is an outline or a draft to fill, change or submit."""
         return self._plan is not None
 
     def usable(self) -> bool:
-        """Whether some draft had a usable form."""
+        """Whether some draft was filled and had a usable form."""
         return self._usable is not None
 
     def seconds_left(self) -> float:
@@ -89,37 +102,39 @@ class PlanDrafting:
         """The draft to take, with its course report.
 
         The submitted one or the last without a problem, else the last of usable form, else what can be
-        used of the current one. A draft whose last edit was made only in part is none of the first two
-        until it is submitted: nobody meant it to read like that.
+        used of the current one, with the gist of a point that was never filled. A draft whose last change was
+        made only in part is none of the first two until it is submitted: nobody meant it to read like that.
         """
         if self._sound or self._usable:
             return self._sound or self._usable
         whole = salvage(self._plan) if self._plan is not None else None
-        return (whole, self._focus) if whole is not None else None
+        return (whole, self._focus) if whole is not None else self._last_resort
 
     def forget(self) -> None:
         """Start again from nothing; the draft so far stays only for :meth:`best`."""
-        self._usable = self.best()
+        self._last_resort = self.best()
+        self._usable = self._sound or self._usable
         self._sound = self._usable_since = self._plan = self._refused = None
 
     # ── the calls ──
 
     async def handle(self, name: str, args: Optional[Mapping[str, Any]], given: Given,
-                     deadline: Optional[float]) -> Tuple[str, bool]:
+                     deadline: Optional[float], *, may_wait: bool = True) -> Tuple[str, bool]:
         """Carry out one call.
 
         Args:
             args: the parsed arguments, ``None`` when they were not a JSON object.
             given: what the planner had been given when it wrote this reply.
             deadline: the monotonic time by which claims have to be finished.
+            may_wait: whether there is time for another reply, so that a submission can be held back.
 
         Returns:
             What to tell the model, and whether the plan is submitted.
         """
         started = time.monotonic()
-        entry: Dict[str, Any] = {"action": name.partition("_")[0]}
+        entry: Dict[str, Any] = {"action": _ACTIONS[name]}
         if name == SUBMIT:
-            text, submitted = self._submit(given, entry)
+            text, submitted = self._submit(given, entry, may_wait and not self.over())
         else:
             self._written += 1
             text, submitted = await self._change(name, args, given, deadline, entry), False
@@ -130,16 +145,19 @@ class PlanDrafting:
     async def _change(self, name: str, args: Optional[Mapping[str, Any]], given: Given,
                       deadline: Optional[float], entry: Dict[str, Any]) -> str:
         before, left_out = self._plan, ()
-        if name == EDIT and before is None:
-            return self._unread(entry, "There is no plan to edit. Write it with write_plan.")
+        if name == FILL and before is None:
+            return self._unread(entry, f"There is no plan to fill. Write its outline with {OUTLINE}.")
         if args is None:
             return self._unread(entry, "Nothing was changed: the arguments must be one JSON object.")
-        if name == EDIT:
+        if name == FILL:
             focus = args.get(FOCUS_FIELD) if self._has_course else None
-            edited = edit_plan(before, args, may_be_empty=focus is not None)
-            plan, changed, left_out = edited.plan, edited.changed, edited.refused
+            filled = fill_plan(before, args, may_be_empty=focus is not None)
+            plan, changed, left_out = filled.plan, filled.changed, filled.refused
             if focus is not None:
                 self._focus, changed = focus, (*changed, FOCUS_FIELD)
+            self._filled_now.update(filled.filled)
+            if filled.filled and self._outlined_now:
+                entry["with_outline"] = len(plan.points)
         else:
             plan = read_plan(args)
             if not isinstance(plan, TurnPlan):
@@ -148,9 +166,14 @@ class PlanDrafting:
             self._focus = args.get(FOCUS_FIELD) if self._has_course else None
             known = {item.id: item for item in before.items} if before else {}
             changed = tuple(item.id for item in plan.items if known.get(item.id) != item)
+            self._outlined_now, before = True, None
+            self._reminders, self._reminded = set(), set()
+            if any(item.say for item in plan.items):
+                entry["with_outline"] = len(plan.points)
         self._plan = plan
         self._change_failed = bool(left_out)
         results = await self._run_claims(plan, deadline)
+        reminders = self._remind(before, plan)
         problems = self._problems(given)
         if not format_problems(plan) and not left_out:
             self._usable = (plan, self._focus)
@@ -158,14 +181,41 @@ class PlanDrafting:
                 self._sound = self._usable
             if self._usable_since is None:
                 self._usable_since = time.monotonic()
-        entry.update(outcome="changed", items=[id_ if _LOGGED_ID.fullmatch(id_) else "(other)" for id_ in changed],
-                     left_out=len(left_out), problems=dict(Counter(p.code for p in problems)))
+        found = [p for p in problems if p.code != "not_filled"]
+        unfilled = plan.unfilled if plan.handoff == NONE_MARK else ()
+        entry.update(outcome="changed", items=[_logged(id_) for id_ in changed], left_out=len(left_out),
+                     unfilled=len(unfilled), problems=dict(Counter(p.code for p in found)))
         self._listed = True
-        lines = [f"Draft {self._written}. " + (
-            f"Cannot be submitted yet: {_places(problems)}." if problems else "No problem found.")]
-        lines += [f"Not done, {reason}." for reason in left_out]
-        lines += [f"PROBLEM: {p.message}" for p in problems if p.code == "empty"]
+        head = "Outline." if unfilled and not any(item.say for item in plan.items) else f"Draft {self._written}."
+        if unfilled:
+            head += f" To fill: {', '.join(unfilled)}."
+        if found:
+            head += f" Cannot be submitted yet: {_places(found)}."
+        elif not unfilled:
+            head += " No problem found."
+        lines = [head, *reminders, *(f"Not done, {reason}." for reason in left_out)]
+        lines += [f"PROBLEM: {p.message}" for p in found if p.where == "points"]
         return "\n".join([*lines, plan_listing(plan, results, problems)])
+
+    def _remind(self, before: Optional[TurnPlan], plan: TurnPlan) -> List[str]:
+        """What to say of points filled earlier that rest on one whose gist has just changed."""
+        old = {item.id: item.gist for item in before.items} if before else {}
+        changed = [item.id for item in plan.items if item.id in old and old[item.id] != item.gist]
+        old_words = {item.id for item in plan.items if item.say} - self._filled_now
+        resting: Dict[str, str] = {}
+        self._reminders = {(source, id_) for source, id_ in self._reminders if id_ in old_words}
+        for source in changed:
+            for id_, through in plan.resting_on(source).items():
+                if id_ in old_words:
+                    self._reminders.add((source, id_))
+                    if not through or id_ not in resting:
+                        resting[id_] = through
+        if not resting:
+            return []
+        named = ", ".join(f"{item.id} (through {resting[item.id]})" if resting[item.id] else item.id
+                          for item in plan.items if item.id in resting)
+        return [f"The gist of {', '.join(changed)} changed. Already filled and resting on it: {named}. "
+                "See whether they still hold."]
 
     def _unread(self, entry: Dict[str, Any], message: str) -> str:
         self._change_failed = True
@@ -191,28 +241,49 @@ class PlanDrafting:
         return sorted([*format_problems(self._plan), *citation_problems(self._plan, given), *self._claim_problems],
                       key=lambda problem: order.get(problem.where, -1))
 
-    def _submit(self, given: Given, entry: Dict[str, Any]) -> Tuple[str, bool]:
+    def _submit(self, given: Given, entry: Dict[str, Any], may_wait: bool) -> Tuple[str, bool]:
         entry["outcome"] = "refused"
         if self._plan is None:
-            return "Not submitted: there is no plan yet. Write it with write_plan.", False
+            return f"Not submitted: there is no plan yet. Write its outline with {OUTLINE}.", False
         if self._change_failed:
             return "Not submitted: the change before it was not made, or not all of it.", False
         problems = self._problems(given)
-        if not problems:
-            entry["outcome"] = "submitted"
-            self._sound = (self._plan, self._focus)
-            return "Submitted.", True
-        entry["problems"] = dict(Counter(p.code for p in problems))
-        self._same_again = self._refused == self._plan
-        self._refused = self._plan
-        if self._listed:
-            return f"Not submitted: {_places(problems)}, as shown with the draft.", False
-        return "Not submitted. " + " ".join(f"{p.where}: {p.message}." for p in problems), False
+        if problems:
+            entry["problems"] = dict(Counter(p.code for p in problems))
+            self._same_again = self._refused == self._plan
+            self._refused = self._plan
+            return self._refusal(problems), False
+        new = self._reminders - self._reminded
+        if new:
+            entry["dependents"] = len({id_ for _source, id_ in new})
+            if may_wait:
+                entry["outcome"] = "held"
+                resting = {id_ for _source, id_ in new}
+                named = ", ".join(item.id for item in self._plan.items if item.id in resting)
+                return (f"Not submitted yet. Filled before you changed, in this reply, a gist they rest on: {named}. "
+                        f"Fill again what no longer holds; when all of it does, call {SUBMIT} again."), False
+        entry["outcome"] = "submitted"
+        self._sound = (self._plan, self._focus)
+        return "Submitted.", True
+
+    def _refusal(self, problems: List[Problem]) -> str:
+        unfilled = [p.where for p in problems if p.code == "not_filled"]
+        found = [p for p in problems if p.code != "not_filled"]
+        parts = [f"Not submitted. Not filled: {', '.join(unfilled)}."] if unfilled else []
+        if found and self._listed:
+            parts.append(f"Not submitted: {_places(found)}, as shown with the draft.")
+        elif found:
+            parts.append("Not submitted. " + " ".join(f"{p.where}: {p.message}." for p in found))
+        return " ".join(parts)
+
+
+def _logged(id_: str) -> str:
+    return id_ if _LOGGED_ID.fullmatch(id_) else "(other)"
 
 
 def _places(problems: List[Problem]) -> str:
     return ", ".join(dict.fromkeys(problem.where for problem in problems))
 
 
-__all__ = ["EDIT", "LEAST_CALL_SECONDS", "MAX_REVISIONS", "REVISION_SECONDS", "SUBMIT", "TOOL_NAMES", "WRITE",
+__all__ = ["FILL", "LEAST_CALL_SECONDS", "MAX_REVISIONS", "OUTLINE", "REVISION_SECONDS", "SUBMIT", "TOOL_NAMES",
            "PlanDrafting"]

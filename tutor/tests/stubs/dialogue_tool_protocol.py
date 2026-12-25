@@ -2,7 +2,7 @@
 
 import json
 
-from plans import teaching_plan
+from plans import plan_calls, teaching_plan
 
 WRITER_MARK = "You write the words a tutor says in a one-on-one chat"
 REPLY = "二次函数就是形如 $f(x)=ax^2+bx+c$ 的函数，其中 $a\\ne 0$ [1]。如果 $a=0$，它还是二次函数吗？"
@@ -22,7 +22,7 @@ def is_planner(body):
 def default_plan(body):
     plan = teaching_plan("二次函数的定义：一般形式 $f(x)=ax^2+bx+c$；条件 $a\\ne 0$",
                          asks="问学生 $a=0$ 时还是不是二次函数", shape="Short explanation")
-    write = next(tool for tool in body["tools"] if (tool.get("function") or tool)["name"] == "write_plan")
+    write = next(tool for tool in body["tools"] if (tool.get("function") or tool)["name"] == "write_outline")
     if "turn_focus" in (write.get("function") or write)["parameters"]["properties"]:
         plan["turn_focus"] = FOCUS
     return plan
@@ -38,8 +38,8 @@ def planning_events(body, plan=None):
 
 
 def plan_events(plan):
-    """A reply that writes ``plan`` and submits it."""
-    return call_events(("write_plan", plan), ("submit_plan", {}))
+    """A reply that outlines, fills and submits ``plan``."""
+    return call_events(*plan_calls(plan))
 
 
 def call_events(*calls):

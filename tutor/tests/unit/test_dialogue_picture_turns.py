@@ -15,7 +15,7 @@ from tm.services import dialogue_attachments as da
 from tm.services import dialogue_planner as dp
 from tm.services import dialogue_writer as dw
 from tm.services.dialogue_arms import EffectiveArm
-from tm.services.plan_drafting import SUBMIT, WRITE
+from tm.services.plan_drafting import SUBMIT, OUTLINE
 
 REQUEST = {"content": "The reaction of a beam under one load.",
            "material": "reference", "criteria": {"content_types": ["例题"], "discipline": None}}
@@ -117,7 +117,7 @@ def test_other_calls_in_the_turning_reply_keep_their_results(model):
 
 
 def test_a_plan_sent_together_with_a_turn_is_not_used():
-    replies = [reply("resp", turn_call(), (WRITE, plan("misread")), (SUBMIT, {})), submit("resp")]
+    replies = [reply("resp", turn_call(), (OUTLINE, plan("misread")), (SUBMIT, {})), submit("resp")]
     result, gateway = plan_with(replies, loaded())
     assert result.plan.said() == GOOD["points"][0]["say"] and len(gateway.calls) == 2
 
@@ -151,7 +151,7 @@ def test_turning_is_bounded_and_the_plan_still_comes():
     assert isinstance(result, dp.PlannerResult)
     assert dp.PICTURE_TOOL_NAME in tool_names(gateway, count - 1)
     assert dp.PICTURE_TOOL_NAME not in tool_names(gateway, count)
-    assert WRITE in tool_names(gateway, count + 1)
+    assert OUTLINE in tool_names(gateway, count + 1)
 
 
 @pytest.mark.parametrize("error", ["JSONDecodeError: Expecting value", "tool_response_incomplete"])
@@ -189,7 +189,8 @@ def test_no_attachments_leave_the_planner_request_unchanged(model):
     requests = [plan_with([submit(model)], attachments, model)[1].calls
                 for attachments in (None, da.AttachmentSet())]
     def key(calls):
-        return json.dumps([(name, args[3], {key: value for key, value in kwargs.items() if key != "on_output"})
+        return json.dumps([(name, args[3], {key: value for key, value in kwargs.items()
+                                             if key not in ("on_output", "on_cancelled")})
                            for name, args, kwargs in calls], default=str)
     assert key(requests[0]) == key(requests[1])
     assert isinstance(sent(SimpleNamespace(calls=requests[0]), 0)[0]["content"], str)
@@ -287,9 +288,9 @@ def test_a_rate_limit_is_no_reason_to_leave_pictures_out(monkeypatch):
 def test_a_plan_from_before_a_turn_is_the_last_resort():
     early = plan("from the picture as it lay")
     failing = [({}, "content_filtered")] * 2  # with the pictures and without
-    first = [reply("resp", (WRITE, early)), reply("resp", turn_call())]
+    first = [reply("resp", (OUTLINE, early)), reply("resp", turn_call())]
     failed, _ = plan_with([*first, *failing], loaded())
-    kept, _ = plan_with([reply("resp", (WRITE, early)), *failing], loaded())
+    kept, _ = plan_with([reply("resp", (OUTLINE, early)), *failing], loaded())
     assert type(failed) is type(kept) is dp.PlannerResult and failed.plan.said() == "from the picture as it lay"
     result, _ = plan_with([*first, submit("resp")], loaded())
     assert result.plan.said() == GOOD["points"][0]["say"]

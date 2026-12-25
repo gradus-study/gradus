@@ -130,8 +130,8 @@ def test_notation_block_lists_table_session_math_and_student_writings():
 def test_the_writer_reads_what_to_say_and_nothing_of_how_it_is_known():
     raw = teaching_plan(["先乘 $e^{-\\sigma t}$", "再做傅里叶变换"], asks="问学生 $\\sigma=0$ 时得到什么",
                         student=[item("s1", "ASSUMED", "GUESSED")])
-    raw["points"][0].update(basis="RESTS ON [student s1]", check={"run": [claim("LEFT", "RIGHT")], "judge": "JUDGED"})
-    raw["question"]["check"]["judge"] = "ANSWERS DECIDE"
+    raw["points"][0].update(basis="RESTS ON [student s1]", run=[claim("LEFT", "RIGHT")])
+    raw["question"]["gist"] = "ANSWERS DECIDE"
     system = build(plan=read_plan(raw)).system
     assert block_of(system, "turn_plan").strip() == (
         "content: \n1. 先乘 $e^{-\\sigma t}$\n2. 再做傅里叶变换\nquestion: 问学生 $\\sigma=0$ 时得到什么")

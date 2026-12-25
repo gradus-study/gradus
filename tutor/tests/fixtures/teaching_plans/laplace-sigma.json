@@ -2,189 +2,193 @@
  "student": [
   {
    "id": "s1",
-   "say": "has met the Fourier transform and used its defining integral",
-   "basis": "a guess: they ask about the Laplace transform, and a signals course usually takes Fourier first",
-   "check": {
-    "run": [],
-    "judge": "cannot be verified with code; wrong if they say they have not met it"
-   }
+   "gist": "has met the Fourier transform and used its defining integral",
+   "basis": "guess"
   },
   {
    "id": "s2",
-   "say": "knows that $|e^{-j\\omega t}|=1$",
-   "basis": "a guess, as s1",
-   "check": {
-    "run": [],
-    "judge": "cannot be verified with code; wrong if they ask where this modulus comes from"
-   }
+   "gist": "knows that $|e^{-j\\omega t}|=1$",
+   "basis": "guess"
   },
   {
    "id": "s3",
-   "say": "knows that without convergence there is no Fourier transform",
-   "basis": "a guess, as s1",
-   "check": {
-    "run": [],
-    "judge": "cannot be verified with code; wrong if they ask why there is none"
-   }
+   "gist": "knows that without convergence there is no Fourier transform",
+   "basis": "guess"
   }
  ],
  "points": [
   {
    "id": "1",
+   "gist": "the Fourier transform is the starting point, taken as known",
+   "from": [
+    "s1"
+   ],
    "say": "take the Fourier transform as known and say so in the reply; $X(j\\omega)=\\int_{-\\infty}^{\\infty}x(t)e^{-j\\omega t}dt$",
-   "basis": "[student s1]; definition",
-   "check": {
-    "run": [],
-    "judge": "cannot be verified with code; the definition, not searched this turn"
-   }
+   "basis": "",
+   "run": []
   },
   {
    "id": "2",
+   "gist": "the Laplace transform is the same integral with s in place of jω",
+   "from": [
+    "1"
+   ],
    "say": "the two-sided Laplace transform $X(s)=\\int_{-\\infty}^{\\infty}x(t)e^{-st}dt$, $s=\\sigma+j\\omega$, with σ and ω real",
-   "basis": "definition",
-   "check": {
-    "run": [],
-    "judge": "cannot be verified with code; as for 1"
-   }
+   "basis": "",
+   "run": []
   },
   {
    "id": "3",
+   "gist": "splitting the exponential makes it the Fourier transform of a damped signal",
+   "from": [
+    "1",
+    "2"
+   ],
    "say": "$e^{-st}=e^{-\\sigma t}e^{-j\\omega t}$, so $X(\\sigma+j\\omega)$ is the Fourier transform of $x(t)e^{-\\sigma t}$",
-   "basis": "from [point 1] and [point 2]",
-   "check": {
-    "run": [
-     {
-      "lhs": "exp(-(s+I*w)*t)",
-      "op": "=",
-      "rhs": "exp(-s*t)*exp(-I*w*t)",
-      "vars": {
-       "s": "real",
-       "w": "real",
-       "t": "real"
-      }
+   "basis": "",
+   "run": [
+    {
+     "lhs": "exp(-(s+I*w)*t)",
+     "op": "=",
+     "rhs": "exp(-s*t)*exp(-I*w*t)",
+     "vars": {
+      "s": "real",
+      "w": "real",
+      "t": "real"
      }
-    ],
-    "judge": "the second half: the defining integral in 1"
-   }
+    }
+   ]
   },
   {
    "id": "4",
+   "gist": "so σ is how fast the signal is damped before it is transformed",
+   "from": [
+    "3"
+   ],
    "say": "what σ does: the signal is first multiplied by $e^{-\\sigma t}$, then Fourier transformed; for $\\sigma>0$ the factor gets smaller as t grows",
-   "basis": "from [point 3]",
-   "check": {
-    "run": [
-     {
-      "lhs": "diff(exp(-s*t), t)",
-      "op": "<",
-      "rhs": "0",
-      "vars": {
-       "s": "positive",
-       "t": "real"
-      }
+   "basis": "",
+   "run": [
+    {
+     "lhs": "diff(exp(-s*t), t)",
+     "op": "<",
+     "rhs": "0",
+     "vars": {
+      "s": "positive",
+      "t": "real"
      }
-    ],
-    "judge": ""
-   }
+    }
+   ]
   },
   {
    "id": "5",
+   "gist": "a growing signal has no Fourier transform",
+   "from": [
+    "s2",
+    "s3"
+   ],
    "say": "example: $x(t)=e^{2t}u(t)$. Fourier transformed directly, the integrand has modulus $e^{2t}$ for $t\\ge0$, and $\\int_0^\\infty e^{2t}dt$ diverges: there is no Fourier transform",
-   "basis": "calculation; [student s2], [student s3]; that there is no generalised one either is not searched",
-   "check": {
-    "run": [
-     {
-      "lhs": "abs(exp(2*t)*exp(-I*w*t))",
-      "op": "=",
-      "rhs": "exp(2*t)",
-      "vars": {
-       "t": "real",
-       "w": "real"
-      }
-     },
-     {
-      "lhs": "integrate(exp(2*t), t, 0, oo)",
-      "op": "=",
-      "rhs": "oo",
-      "vars": {}
+   "basis": "made up",
+   "run": [
+    {
+     "lhs": "abs(exp(2*t)*exp(-I*w*t))",
+     "op": "=",
+     "rhs": "exp(2*t)",
+     "vars": {
+      "t": "real",
+      "w": "real"
      }
-    ],
-    "judge": "that there is no generalised one either: a textbook"
-   }
+    },
+    {
+     "lhs": "integrate(exp(2*t), t, 0, oo)",
+     "op": "=",
+     "rhs": "oo",
+     "vars": {}
+    }
+   ]
   },
   {
    "id": "6",
+   "gist": "damped strongly enough, the same signal has one",
+   "from": [
+    "4",
+    "5"
+   ],
    "say": "multiplied by $e^{-\\sigma t}$ the modulus is $e^{(2-\\sigma)t}$: for $\\sigma>2$ it converges, $X(s)=1/(s-2)$; for $\\sigma\\le2$ it does not",
-   "basis": "calculation",
-   "check": {
-    "run": [
-     {
-      "lhs": "integrate(exp(-(s+I*w-2)*t), t, 0, oo)",
-      "op": "=",
-      "rhs": "1/(s+I*w-2)",
-      "vars": {
-       "s": [
-        "interval",
-        2,
-        "oo"
-       ],
-       "w": "real"
-      }
-     },
-     {
-      "lhs": "integrate(exp((2-s)*t), t, 0, oo)",
-      "op": "=",
-      "rhs": "oo",
-      "vars": {
-       "s": [
-        "interval",
-        "-oo",
-        2,
-        "(]"
-       ]
-      }
+   "basis": "",
+   "run": [
+    {
+     "lhs": "integrate(exp(-(s+I*w-2)*t), t, 0, oo)",
+     "op": "=",
+     "rhs": "1/(s+I*w-2)",
+     "vars": {
+      "s": [
+       "interval",
+       2,
+       "oo"
+      ],
+      "w": "real"
      }
-    ],
-    "judge": ""
-   }
+    },
+    {
+     "lhs": "integrate(exp((2-s)*t), t, 0, oo)",
+     "op": "=",
+     "rhs": "oo",
+     "vars": {
+      "s": [
+       "interval",
+       "-oo",
+       2,
+       "(]"
+      ]
+     }
+    }
+   ]
   },
   {
    "id": "7",
+   "gist": "whether it converges depends on σ alone",
+   "from": [
+    "3",
+    "s2"
+   ],
    "say": "convergence depends on σ alone, not on ω: $|x(t)e^{-st}|=|x(t)|e^{-\\sigma t}$",
-   "basis": "from [point 3]; [student s2]",
-   "check": {
-    "run": [
-     {
-      "lhs": "abs(x*exp(-(s+I*w)*t))",
-      "op": "=",
-      "rhs": "abs(x)*exp(-s*t)",
-      "vars": {
-       "x": "complex",
-       "s": "real",
-       "w": "real",
-       "t": "real"
-      }
+   "basis": "",
+   "run": [
+    {
+     "lhs": "abs(x*exp(-(s+I*w)*t))",
+     "op": "=",
+     "rhs": "abs(x)*exp(-s*t)",
+     "vars": {
+      "x": "complex",
+      "s": "real",
+      "w": "real",
+      "t": "real"
      }
-    ],
-    "judge": ""
-   }
+    }
+   ]
   },
   {
    "id": "8",
+   "gist": "the σ that work are the region of convergence",
+   "from": [
+    "6",
+    "7"
+   ],
    "say": "region of convergence (ROC, new: the σ for which the integral converges); here $\\sigma>2$",
-   "basis": "definition; [point 6]",
-   "check": {
-    "run": [],
-    "judge": "cannot be verified with code; the definition; the range here is the two claims of 6"
-   }
+   "basis": "",
+   "run": []
   },
   {
    "id": "9",
+   "gist": "the Fourier transform is the case σ = 0, where the region allows it",
+   "from": [
+    "3",
+    "5",
+    "8"
+   ],
    "say": "at $\\sigma=0$ it is the Fourier transform; for a signal whose region contains 0, $s=j\\omega$ gives its Fourier transform. Here the region leaves 0 out, which is what 5 found",
-   "basis": "from [point 3, 5, 8]",
-   "check": {
-    "run": [],
-    "judge": "cannot be verified with code; whether it follows from 3, 5 and 8"
-   }
+   "basis": "",
+   "run": []
   }
  ],
  "question": null,

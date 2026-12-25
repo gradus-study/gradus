@@ -790,6 +790,7 @@ class _Turn:
         if isinstance(outcome, PlannerResult):
             plan = outcome.plan
             fields.update(completed_after=outcome.completed_after or None,
+                          gist_used=outcome.gist_used,
                           points=len(plan.points), asks=plan.asks_question,
                           point_closed=bool(plan.point_closed))
         else:

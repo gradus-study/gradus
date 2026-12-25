@@ -14,6 +14,7 @@ from typing import Any, Awaitable, Callable, Dict, List, Literal, Mapping, Optio
 
 from tm.host.ports import BridgeFatalError
 from tm.infra.model_gateway import STREAM_INCOMPLETE, ModelGateway
+from tm.infra.model_json import parse_json_object
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services.bridge import BridgeSource, BridgeSourceFormatter
 from tm.services.calculation import (
@@ -28,9 +29,9 @@ from tm.services.dialogue_attachments import NO_WORDS, TURN_DEGREES, AttachmentS
 from tm.services.dialogue_focus import FIELD as FOCUS_FIELD, CoursePoints, plan_schema
 from tm.services.dialogue_memory import EarlierTurns, SessionMemory
 from tm.services.plan_claims import CHECK_POOL, CLAIM_SECONDS, ClaimRunner
-from tm.services.plan_drafting import EDIT, SUBMIT, TOOL_NAMES, WRITE, PlanDrafting
+from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, TOOL_NAMES, PlanDrafting
 from tm.services.source_identity import MaterialKind
-from tm.services.teaching_plan import EDIT_SCHEMA, PLAN_SCHEMA, Given, TurnPlan
+from tm.services.teaching_plan import FILL_SCHEMA, OUTLINE_SCHEMA, Given, TurnPlan
 from tm.services.turn_points import POINTS_ROLE
 from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
 from tm.services.writer_budget import evidence
@@ -66,6 +67,10 @@ FIRST_OUTPUT_SECONDS = 25.0
 #: The same between two pieces of output once the model writes: then they come many times a second. A
 #: call that keeps writing is never cut for its length, because what it wrote would be lost whole.
 STALL_SECONDS = 15.0
+#: Both for the last try, which has no other after it. About one call in seventy needs more than the usual
+#: wait and still answers; cutting the same slow request off every time would leave the turn without a plan.
+LAST_FIRST_OUTPUT_SECONDS = 45.0
+LAST_STALL_SECONDS = 30.0
 #: One call to a model whose answer comes in one piece, so that nothing shows whether it is at work.
 #: Longer than almost every answer takes.
 UNSTREAMED_CALL_SECONDS = 45.0
@@ -109,36 +114,44 @@ def _tool(protocol: str, name: str, description: str, parameters: Dict[str, Any]
             else {"type": "function", **function})
 
 
-def write_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
-    return _tool(protocol, WRITE,
-                 "Write the whole plan of this turn as a draft, replacing any earlier draft: the first draft, or "
-                 "one that changes nearly everywhere; edit_plan changes parts. The result lists the "
-                 "draft under its ids and says what the program found: whether each claim in check.run holds, fails "
-                 "(difference is lhs−rhs), cannot be told or could not be read, and whether what basis cites exists. "
-                 "With submit_plan in the same reply, a draft without a problem is handed in at once. "
+def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
+    return _tool(protocol, OUTLINE,
+                 "Write the outline of this turn's plan, whole: every item in one sentence, with the items it follows "
+                 "from. It replaces everything written so far; to change part of a plan, use fill_plan. The result "
+                 "lists the outline for you to fill. "
+                 "A turn with one point, or a very simple one, takes write_outline, fill_plan and submit_plan in "
+                 "this order in the same reply. When the reply derives something over several steps, stop after the "
+                 "outline and fill it when you have seen it listed. "
                  "What there is none of is null or [], not a word for it. "
-                 "With handoff academic_affairs, student and points may be [] and nothing is checked.",
-                 plan_schema(PLAN_SCHEMA, course))
+                 "With handoff academic_affairs, student and points may be [], nothing is checked, and submit_plan "
+                 "follows in the same reply.",
+                 plan_schema(OUTLINE_SCHEMA, course))
 
 
-def edit_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
-    return _tool(protocol, EDIT,
-                 "Change parts of the current draft, several in one call; they are applied in order. set replaces only "
-                 "the cells given (say, basis, check.run, check.judge) of one item; add puts in a new item; delete "
-                 "takes one out; move changes its place. Ids stay as they are. The result is the whole draft again; "
-                 "only claims that changed are calculated again. submit_plan may follow in the same reply. In an item null "
-                 "is a cell not given; [] takes its claims away and \"\" its basis. shape, point_closed and "
+def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
+    return _tool(protocol, FILL,
+                 "Fill the items of the outline: say, basis and run of every point and of the question, all in one "
+                 "call. Items about the student need no filling. The same call changes the outline where filling "
+                 "shows that it does not hold: gist or from of an item, or the action add, delete or move. "
+                 "Only the cells given are replaced, so one cell can be put right alone; entries are applied in "
+                 "order, and ids stay as they are. The result is the whole plan, with what the program found: whether each claim in run "
+                 "holds, fails (difference is lhs−rhs), cannot be told or could not be read, whether what basis "
+                 "cites and from names exists, and, when a gist changed, which filled items rest on it. Only claims that "
+                 "changed are calculated again. submit_plan may follow in the same reply. In an item null is a "
+                 "cell not given; [] takes its claims away and \"\" its basis. shape, point_closed and "
                  "handoff_request are taken away by null."
                  + (f" After changing or deleting points, see whether {FOCUS_FIELD} still says what this turn "
                     "explains; when it does not, give it here again, whole." if course else ""),
-                 plan_schema(EDIT_SCHEMA, course, required=False))
+                 plan_schema(FILL_SCHEMA, course, required=False))
 
 
 def submit_tool_definition(protocol: str) -> Dict[str, Any]:
     return _tool(protocol, SUBMIT,
-                 "Hand in the current draft and end planning; it takes no arguments. Refused while a claim fails, a "
-                 "citation points to nothing, an id is used twice, an item has an empty say or an empty check, or there is "
-                 "nothing to teach or ask, and when the change before it in the same reply was not made or not all of it. "
+                 "Hand in the current plan and end planning; it takes no arguments. Refused while a point or the "
+                 "question is not filled, a claim fails, a citation or a from points to nothing, an id is used "
+                 "twice, an item about the student has an empty gist, or there is nothing to teach or ask, and when the change before "
+                 "it in the same reply was not made or not all of it. Held back once when points filled earlier "
+                 "rest on a gist changed in the same reply: look at them, then submit again. "
                  "A claim that cannot be told does not hold it back.",
                  {"type": "object", "additionalProperties": False, "properties": {}})
 
@@ -652,6 +665,8 @@ class PlannerResult:
     ``revision_limit``, ``revision_time``, ``same_draft``, ``no_plan_call``, ``tool_limit``,
     ``short_of_time`` or the :data:`FailureReason` of a model call.
 
+    ``gist_used`` counts the points that were never filled and so say only their sentence of the outline.
+
     ``revisions`` and ``claim_runs`` hold counts, times and kinds of result only
     (:class:`~tm.services.plan_drafting.PlanDrafting`, :class:`~tm.services.plan_claims.ClaimRunner`).
     ``turn_focus`` is what the planner declared with this plan, unchecked: a bad declaration is
@@ -674,6 +689,7 @@ class PlannerResult:
     revisions: Tuple[Mapping[str, Any], ...] = ()
     claim_runs: Tuple[Mapping[str, Any], ...] = ()
     completed_after: str = ""
+    gist_used: int = 0
     turn_focus: Any = None
 
 
@@ -704,7 +720,7 @@ class _CallError(Exception):
 
 async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], user_text: str,
                       context: PlannerContext) -> Union[PlannerResult, PlannerFailure]:
-    """Resident core/index, optional pages, then a draft that is written, edited and submitted.
+    """Resident core/index, optional pages, then a plan that is outlined, filled and submitted.
 
     When the tool budget is spent or time runs short, a usable draft is taken as it is; without one
     only the plan tools are left. A call that failed in passing is repeated, at most
@@ -757,9 +773,10 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
         if best is None:
             return PlannerFailure(reason=reason, detail=detail, **fields())
         why = detail if reason == "invalid_plan" else reason
-        log.warning("planner_plan_completed after=%s", why)
         plan, focus = best
-        return PlannerResult(plan=plan, completed_after=why, turn_focus=focus, **fields())
+        stand_ins = sum(item.stand_in for item in plan.items)
+        log.warning("planner_plan_completed after=%s gist_used=%d", why, stand_ins)
+        return PlannerResult(plan=plan, completed_after=why, gist_used=stand_ins, turn_focus=focus, **fields())
 
     base, key, model, protocol = registry.provider_of(model_id) if model_id else ("",) * 4
     if not base or not model:
@@ -816,7 +833,8 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
             attempts += 1
             try:
                 reply = await call(system, conversation, plan_only=plan_only,
-                                   within=drafting.seconds_left())
+                                   within=drafting.seconds_left(),
+                                   last_try=call_retries >= MAX_CALL_RETRIES)
             except _CallError as exc:
                 if drafting.usable() and drafting.over():
                     return failure(exc.reason, exc.detail)
@@ -952,9 +970,10 @@ async def run_planner(arm: EffectiveArm, history: Sequence[Mapping[str, Any]], u
                 stale.append((before, len(conversation)))
                 continue
             drafting.begin_reply()
+            may_wait = auxiliary_calls_used < auxiliary_limit and not call.short_of_time()
             texts = []
             for call_id, name, args in plan_calls:
-                text, submitted = await drafting.handle(name, args, given, plan_end)
+                text, submitted = await drafting.handle(name, args, given, plan_end, may_wait=may_wait)
                 if submitted:
                     plan, focus = drafting.best()
                     return PlannerResult(plan=plan, turn_focus=focus, **fields())
@@ -1002,13 +1021,20 @@ class _Reply:
     def plan_calls(self) -> List[Tuple[str, str, Optional[Dict[str, Any]]]]:
         """The calls to the plan tools as ``(call id, name, arguments)``, in order.
 
-        A plan written out as JSON instead counts as written and submitted.
+        A plan written out as JSON instead counts as outlined, filled and submitted: ``outline`` and ``fill``
+        hold what the two tools take, or everything stands in one object.
         """
         if self.wrote_text():
             plan = parse_json_object(self.text) if self.text.strip() else None
-            if plan is None or self.mode != "json" and not set(plan) & {"points", "handoff"}:
+            if plan is None or self.mode != "json" and not set(plan) & {"outline", "points", "handoff"}:
                 return []
-            return [("", WRITE, plan), ("", SUBMIT, {})]
+            if "outline" not in plan:
+                return [("", OUTLINE, plan), ("", SUBMIT, {})]
+            outline, fill = plan["outline"], plan.get("fill")
+            fill = {"items": fill} if isinstance(fill, list) else fill
+            return [("", OUTLINE, outline if isinstance(outline, dict) else None),
+                    *([("", FILL, fill)] if isinstance(fill, dict) and fill.get("items") else []),
+                    ("", SUBMIT, {})]
         found = []
         for call in self.calls:
             function = call.get("function") or {}
@@ -1086,40 +1112,47 @@ class _Caller:
         return self._remaining() - TRANSIENT_RETRY_DELAY_SECONDS >= PLANNER_BUDGET_RESERVE_SECONDS
 
     async def __call__(self, system: str, conversation: List[Dict[str, Any]], *,
-                       plan_only: bool = False, within: float = float("inf")) -> _Reply:
+                       plan_only: bool = False, within: float = float("inf"),
+                       last_try: bool = False) -> _Reply:
         """Ask the model once.
 
         Args:
             within: seconds after which no answer is wanted any more. Like the end of the budget, it leaves
                 a plan that is being written by then its :data:`PLAN_GRACE_SECONDS`.
+            last_try: a failure would not be followed by another call, so a slow answer is waited for longer.
         """
         left = min(within, self._remaining())
         if left <= 0:
             raise _CallError("timeout", "out_of_time")
         streamed = self.mode == "responses_tools"
-        silence = min(self._call_timeout, FIRST_OUTPUT_SECONDS if streamed else UNSTREAMED_CALL_SECONDS)
+        first, stall = ((LAST_FIRST_OUTPUT_SECONDS, LAST_STALL_SECONDS) if last_try
+                        else (FIRST_OUTPUT_SECONDS, STALL_SECONDS))
+        silence = min(self._call_timeout, first if streamed else UNSTREAMED_CALL_SECONDS)
         if self._budget is not None:
             # Two thirds of a short budget at most, so that one silent call leaves time to ask again.
             silence = min(silence, self._budget * 2 / 3)
         clock = asyncio.get_running_loop().time
         end, writing, planning = clock() + left, False, False
+        arrived: List[Dict[str, Any]] = []
 
         def on_output(name: str) -> None:
             nonlocal writing, planning
             writing, planning = writing or bool(name), planning or name in TOOL_NAMES
             latest = end + PLAN_GRACE_SECONDS - CLAIM_SECONDS if planning else end
-            timer.reschedule(min(clock() + (STALL_SECONDS if writing else silence), latest))
+            timer.reschedule(min(clock() + (stall if writing else silence), latest))
 
         try:
             async with asyncio.timeout(min(silence, left)) as timer:
                 return await self._send(system, conversation, self._call_timeout if streamed else min(silence, left),
-                                        plan_only, on_output)
+                                        plan_only, on_output, arrived.append)
         except TimeoutError as exc:
             why = "out_of_time" if clock() >= end else "stalled" if writing else "no_output"
+            if arrived:
+                return self._streamed_reply(arrived[0], why)
             raise _CallError("timeout", why, retry=True) from exc
 
     def _tools(self, protocol: str, plan_only: bool) -> List[Dict[str, Any]]:
-        tools = [write_tool_definition(protocol, self._course), edit_tool_definition(protocol, self._course),
+        tools = [outline_tool_definition(protocol, self._course), fill_tool_definition(protocol, self._course),
                  submit_tool_definition(protocol)]
         if plan_only:
             return tools
@@ -1134,21 +1167,26 @@ class _Caller:
             tools.append(picture_tool_definition(protocol, labels))
         return tools
 
+    def _streamed_reply(self, reply: Mapping[str, Any], why: str) -> _Reply:
+        """The reply of a stream. One that did not come to its end holds the calls that did, and ``why`` is logged."""
+        if reply.get("broke_off"):
+            log.warning("planner_reply_broke_off reason=%s calls=%d", why, len(reply["tool_calls"]))
+        return _Reply(self.mode, _output_text(reply.get("output") or []),
+                      calls=list(reply.get("tool_calls") or []), output_items=list(reply.get("output") or []))
+
     async def _send(self, system: str, conversation: List[Dict[str, Any]],
                     timeout: float, plan_only: bool,
-                    on_output: Callable[[str], None]) -> _Reply:
+                    on_output: Callable[[str], None],
+                    on_cancelled: Callable[[Dict[str, Any]], None]) -> _Reply:
         sizes = (self._max_tokens, self._temperature, timeout, self._gen)
         if self.mode == "responses_tools":
             reply, error = await self._gateway.responses_tools(
                 *self._args, conversation, *sizes, instructions=system,
                 tools=self._tools("responses", plan_only),
-                tool_choice="required", parallel_tool_calls=True, on_output=on_output)
+                tool_choice="required", parallel_tool_calls=True, on_output=on_output,
+                on_cancelled=on_cancelled)
             _raise_on(error)
-            if reply.get("broke_off"):
-                log.warning("planner_reply_broke_off calls=%d", len(reply["tool_calls"]))
-            return _Reply(self.mode, _output_text(reply.get("output") or []),
-                          calls=list(reply.get("tool_calls") or []),
-                          output_items=list(reply.get("output") or []))
+            return self._streamed_reply(reply, "broke_off")
         messages = [{"role": "system", "content": system}, *conversation]
         if self.mode == "chat_tools":
             message, error = await self._gateway.chat_tools(
@@ -1166,7 +1204,8 @@ class _Caller:
 
 _NOT_JSON = "Nothing could be read. Return the plan as one JSON object and nothing else."
 _AGAIN_AS_JSON = "Return the whole plan again as one JSON object, with these problems corrected."
-_NO_CALL = f"No plan was received. Write it with {WRITE} and hand it in with {SUBMIT}; text outside a call is not read."
+_NO_CALL = (f"No plan was received. Outline it with {OUTLINE}, fill it with {FILL} and hand it in with {SUBMIT}; "
+            "text outside a call is not read.")
 
 
 def _raise_on(error: Optional[str]) -> None:
@@ -1192,50 +1231,6 @@ def _message_text(content: Any) -> str:
                        if isinstance(part, Mapping) and part.get("type") in ("text", "output_text"))
     return ""
 
-
-_FENCE = re.compile(r"^```[A-Za-z0-9_-]*\s*\n?(.*?)\n?```\s*$", re.S)
-_MISREAD = re.compile(r"[\t\n\r\x08\x0c](?=[A-Za-z])|[\x08\x0c]")
-_KEPT_ESCAPE = re.compile(r'\\(?:\\|"|/|u[0-9A-Fa-f]{4}|[bfnrt](?![A-Za-z]))|\\')
-
-
-def parse_json_object(text: str) -> Optional[Dict[str, Any]]:
-    """Tolerate fenced JSON and model-written single-backslash LaTeX, not old plan fields."""
-    body = (text or "").strip()
-    fenced = _FENCE.match(body)
-    if fenced:
-        body = fenced.group(1).strip()
-    start, end = body.find("{"), body.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    body = body[start:end + 1]
-    parsed = _loads(body)
-    if parsed is None or _has_misread(parsed):
-        repaired = _loads(_KEPT_ESCAPE.sub(_double_lone, body))
-        if repaired is not None:
-            parsed = repaired
-    return parsed
-
-
-def _has_misread(value: Any) -> bool:
-    if isinstance(value, str):
-        return bool(_MISREAD.search(value))
-    if isinstance(value, dict):
-        return any(_has_misread(item) for item in value.values())
-    if isinstance(value, list):
-        return any(_has_misread(item) for item in value)
-    return False
-
-
-def _double_lone(match: "re.Match[str]") -> str:
-    return "\\\\" if match.group(0) == "\\" else match.group(0)
-
-
-def _loads(body: str) -> Optional[Dict[str, Any]]:
-    try:
-        value = json.loads(body)
-    except ValueError:
-        return None
-    return value if isinstance(value, dict) else None
 
 
 #: What stands before each kind of history row; the points of an earlier turn carry their own tag.

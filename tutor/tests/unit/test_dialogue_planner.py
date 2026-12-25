@@ -17,7 +17,7 @@ from tm.services.calculation import InvalidProblem
 from tm.services.calculation.syntax import BINDERS, FUNCTIONS
 from tm.services.calculation.types import Evidence, Result
 from tm.services.dialogue_arms import EffectiveArm
-from tm.services.plan_drafting import SUBMIT, WRITE
+from tm.services.plan_drafting import SUBMIT, OUTLINE
 from tm.services.turn_support import valid_retrieval_request
 
 PROMPTS = PromptRegistry()
@@ -85,7 +85,7 @@ class FakeGateway:
 
 def planned_calls(plan, call_id):
     """The calls that write ``plan`` and submit it, as ``(name, call id, arguments)``."""
-    return [(WRITE, call_id, json.dumps(plan, ensure_ascii=False)), (SUBMIT, call_id + "_submit", "{}")]
+    return [(OUTLINE, call_id, json.dumps(plan, ensure_ascii=False)), (SUBMIT, call_id + "_submit", "{}")]
 
 
 def responses_call(arguments, call_id="call_1"):
@@ -987,7 +987,7 @@ def test_the_fixed_part_of_a_planner_request_fits_its_reserve():
 
     pages = {page: TokenEstimate.of(PROMPTS.get("dialogue/planner/wiki/" + name))
              for page, name in dp.wiki_pages(PROMPTS).items()}
-    tools = [dp.write_tool_definition("responses"), dp.edit_tool_definition("responses"),
+    tools = [dp.outline_tool_definition("responses"), dp.fill_tool_definition("responses"),
              dp.submit_tool_definition("responses"), dp.wiki_tool_definition("responses"),
              dp.search_tool_definition("responses"), dp.calculation_tool_definition("responses"),
              dp.earlier_turn_tool_definition("responses")]
