@@ -36,11 +36,8 @@ import { ACTIVITY_TILE } from "@/components/chat/home/SessionActivityPanel";
 import FollowupChatComposer from "@/components/quiz/FollowupChatComposer";
 import type { ComposerResourceCatalog } from "@/hooks/useComposerResources";
 import type { SideChatResponder } from "@/lib/side-chat";
-import {
-  AskUserOptions,
-  extractMessageSegments,
-  leadingTraceEvents,
-} from "@/components/chat/home/AskUserOptions";
+import { AskUserOptions } from "@/components/chat/home/AskUserOptions";
+import { extractMessageSegments, leadingTraceEvents } from "@/core/turn/message-segments";
 import { StreamingStatus, TraceFlow } from "@/features/chat/trace";
 import { useSmoothStreamText } from "@/hooks/useSmoothStreamText";
 import {
