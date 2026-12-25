@@ -74,6 +74,7 @@
 
 - 少数功能要另装依赖：在 `app` 的 `environment` 里设 `DEEPTUTOR_EXTRAS`（Python 依赖组，逗号分隔）和 `DEEPTUTOR_APT_PACKAGES`（系统包），容器启动时安装，需要联网。
 - 让模型运行代码：用 [Dockerfile.runner](../Dockerfile.runner) 另起一个隔离的容器，把地址填进 `DEEPTUTOR_SANDBOX_RUNNER_URL`。不要给 `app` 挂载 Docker 的 socket。
+- 由后端直接提供静态界面：在 `app` 的 `environment` 里设 `GRADUS_STATIC_DIR`，填容器里放静态产物的目录。不设就不提供；目录或其中的 `index.html` 不存在时，后端拒绝启动。产物要有哪些文件，见 [static_pages.py](../deeptutor/api/static_pages.py) 开头。
 - 用服务器上运行的模型：地址写 `host.docker.internal`，不写 `localhost`；Linux 上还要给 `app` 加 `extra_hosts: ["host.docker.internal:host-gateway"]`。
 
 ## 升级
