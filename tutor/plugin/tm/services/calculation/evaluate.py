@@ -151,6 +151,9 @@ def _numeric_value(n, env, mp, size):
                 if a != int(a) or b != int(b) or b - a > 10000:
                     raise ValueError("sum_bounds")
                 return mp.fsum(f(k) for k in range(int(a), int(b) + 1))
+            quick = summed(f, a, mp)
+            if quick is not None:
+                return quick
             first = mp.nsum(f, [a, b])
             with mp.workdps(mp.mp.dps + 15):
                 second = mp.nsum(f, [a, b], method="r+s+e")
@@ -168,6 +171,9 @@ def _numeric_value(n, env, mp, size):
     values = [ev(arg) for arg in args]
     if name not in ("mat", "det", "inv", "mpow", "mmul", "abs") and any(
             mp.isfinite(v) and v and mp.mag(v) > MAX_ARGUMENT for v in values):
+        if size is None and name == "exp" and mp.re(values[0]) < 0:
+            # The far end of an integral of exp(-x**2): too small to count, and only there is it a term of nothing else.
+            return mp.mpf(0)
         raise ValueError("argument_size")
     if size is not None and name in ("tanh", "erf") and mp.isfinite(values[0]):
         # 1 - tanh(x) and 1 - erf(x) vanish without any large number on the way.
@@ -191,6 +197,22 @@ def stable(a, b, mp, tolerance="1e-10"):
         raise ValueError("nonfinite")
     if abs(a - b) > mp.mpf(tolerance) * max(1, abs(a), abs(b)):
         raise ValueError("unstable")
+
+
+def summed(f, start, mp):
+    """The plain sum of a series whose terms soon shrink geometrically, such as the one for exp(x); else
+    None. It is far quicker than extrapolation, and terms much later must be small as well."""
+    total, small, previous = mp.mpf(0), 0, None
+    for k in range(400):
+        term = f(start + k)
+        total += term
+        fading = previous is not None and abs(term) <= mp.mpf(".9") * abs(previous)
+        small = small + 1 if fading and abs(term) <= mp.eps * abs(total) / 100 else 0
+        previous = term
+        if small == 5:
+            later = max(abs(f(start + k + step)) for step in (100, 1000, 5000))
+            return total if later <= abs(term) else None
+    return None
 
 
 def approached(f, start, value, mp):

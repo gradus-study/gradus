@@ -9,6 +9,7 @@ from plugin.tm.services.calculation import (
     maxima,
     problem_from_claim,
     runner,
+    sampling,
     verify,
 )
 from plugin.tm.services.calculation.sampling import MAX_END_CASES, end_cases, numeric
@@ -251,6 +252,9 @@ WHOLE_RANGE = [
     ("integrate(exp((2-s)*t),t,0,oo)", "=", "1/(s-2)", {"s": ABOVE_2}),
     ("integrate(sin(x)/x,x,0,oo)", "=", "pi/2", {}),
     ("integrate(x**p,x,0,1)", "=", "1/(p+1)", {"p": between(-1, "oo")}),
+    ("integrate(exp(-(x-a)**2),x,-oo,oo)", "=", "sqrt(pi)", {"a": "real"}),
+    ("integrate(cos(n*t)**2,t,0,2*pi)", "=", "pi", {"n": "intpos"}),
+    ("integrate(sin(n*x)*cos(m*x),x,-pi,pi)", "=", "0", {"n": "intpos", "m": "intpos"}),
     ("integrate(D/V*exp(-k*t),t,0,oo)", "=", "D/(V*k)", {"D": "positive", "V": "positive", "k": "positive"}),
     ("integrate(ka*D/(V*(ka-k))*(exp(-k*t)-exp(-ka*t)),t,0,oo)", "=", "D/(V*k)", ORAL_DOSE),
     ("integrate(exp(-a*abs(t)),t,-1,1)", "=", "2*(1-exp(-a))/a", {"a": "positive"}),
@@ -287,6 +291,38 @@ def check(claim):
 def test_a_claim_that_fails_in_part_of_the_range_never_holds(claim):
     result = check(claim)
     assert result.verdict != HOLDS, result
+
+
+# 0 in general, and not for one value or for two equal ones.
+EXCEPTIONS = [
+    ("integrate(cos(n*t)*cos(3*t),t,0,2*pi)", "=", "0", {"n": "intpos"}),
+    ("integrate(sin(n*x)*sin(m*x),x,-pi,pi)", "=", "0", {"n": "intpos", "m": "intpos"}),
+    ("integrate(cos((n-17)*x),x,0,2*pi)", "=", "0", {"n": "intpos"}),
+    ("integrate(exp(2*pi*I*(n-17)*t),t,0,1)", "=", "0", {"n": "intpos"}),
+    ("integrate(sin(n*x)*sin(40*x),x,0,pi)", "=", "0", {"n": "intpos"}),
+    ("integrate(sin(n*x)*sin((m+25)*x),x,0,pi)", "=", "0", {"n": "intpos", "m": "intpos"}),
+    ("integrate(cos(n*t)*cos(14*t),t,0,2*pi)", "=", "0", {"n": "intpos"}),
+    ("integrate(sin(n*pi*x/L)*sin(12*pi*x/L),x,0,L)", "=", "0", {"n": "intpos", "L": "positive"}),
+]
+
+
+@pytest.mark.parametrize("seconds", [1.1, 1.5, 2.5, 5])
+@pytest.mark.parametrize("claim", EXCEPTIONS, ids=lambda c: c[0])
+def test_an_exception_at_one_whole_number_is_never_missed_for_lack_of_time(claim, seconds):
+    lhs, op, rhs, variables = claim
+    problem, _ = problem_from_claim({"lhs": lhs, "op": op, "rhs": rhs, "vars": variables})
+    result = verify(problem, timeout_seconds=seconds, symbolic_budget_seconds=seconds, maxima_command=MAXIMA)
+    assert result.verdict != HOLDS, result
+
+
+def test_nothing_is_confirmed_when_the_time_ran_out_before_the_points_were_compared(monkeypatch):
+    def late(*_args):
+        raise sampling.Deadline
+
+    monkeypatch.setattr(sampling, "_sampled", late)
+    problem = eq("integrate(cos(n*t)*cos(3*t),t,0,2*pi)", "0", {"n": "intpos"})
+    evidence = numeric(problem, validate(problem))
+    assert (evidence.verdict, evidence.detail, evidence.defined) == (OPEN, "timeout", False)
 
 
 @pytest.mark.parametrize("claim", FAR_OUT, ids=lambda c: f"{c[0]}{c[1]}{c[2]}")

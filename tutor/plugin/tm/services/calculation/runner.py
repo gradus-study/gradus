@@ -238,12 +238,12 @@ def needs_convergence(evidence, numeric, has_limit):
     """Take back a symbolic "holds" about integrals or series that may have no value in part of the range.
 
     An algebra system integrates 1/(t-5)**2 from 0 to a letter by formula, past t = 5 as well, and may
-    keep one branch of abs(t-5) for all of it. Either
-    the numeric worker ruled both out, or it computed and confirmed a claim without variables.
+    keep one branch of abs(t-5) for all of it, or leave out that n = m is an exception. Either
+    the numeric worker ruled these out, or it computed and confirmed a claim without variables.
     """
     if numeric.defined or (numeric.verdict == "成立" and not has_limit):
         return evidence
-    return [Evidence(e.engine, "无法判断", f"convergence_not_shown; {e.detail}"[:400], e.method)
+    return [Evidence(e.engine, "无法判断", f"range_not_confirmed; {e.detail}"[:400], e.method)
             if e.verdict == "成立" else e for e in evidence]
 
 

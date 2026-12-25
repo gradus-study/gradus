@@ -80,9 +80,9 @@ def sample(domain, rng, mp, wide=False):
     return end - distance if low is None else end + distance
 
 
-def _landmarks(trees, mp):
-    """Numbers written in the claim: abs(x - 1000) is worth a look on both sides of 1000."""
-    found = {mp.mpf(1), mp.mpf(2), mp.mpf(".5")}
+def _constants(trees, mp):
+    """The size of every number written in the claim, also as an expression such as 2*pi."""
+    found = set()
     for tree in trees:
         for node in ast.walk(tree):
             if isinstance(node, ast.expr) and not any(
@@ -92,7 +92,40 @@ def _landmarks(trees, mp):
                     found.add(abs(numeric_eval(node, {}, mp)))
                 except Exception:  # noqa: BLE001, S112 -- an exponent such as "+" or 1/0 is no landmark
                     continue
-    return sorted(found)[:15]
+    return found
+
+
+def _landmarks(trees, mp):
+    """Numbers written in the claim: abs(x - 1000) is worth a look on both sides of 1000."""
+    return sorted(_constants(trees, mp) | {mp.mpf(1), mp.mpf(2), mp.mpf(".5")})[:15]
+
+
+def _whole_points(trees, names, mp):
+    """``[{name: whole number}, ...]`` where a formula for all n and m may have an exception.
+
+    An algebra system gives 0 for sin(n*x)*sin(m*x) from 0 to pi, which is wrong for n = m, and for
+    cos((n-17)*x), which is wrong for n = 17. So: small values in every combination, the whole numbers
+    written in the claim, their neighbours, sums, differences and quotients, and two variables that are
+    equal or that far apart. None when there are too many variables to do that.
+    """
+    if not names:
+        return []
+    if len(names) > 3:
+        return None
+    written = sorted(int(v) for v in _constants(trees, mp) if v == int(v) and 1 <= v <= 10**4)
+    marks = [v for v in written if v > 1]
+    small = sorted(itertools.product((1, 2, 3) if len(names) < 3 else (1, 2), repeat=len(names)), key=lambda v: len(set(v)))
+    if len(names) == 1:
+        near = [v + step for v in marks for step in (0, -1, 1)]
+        derived = [v for a, b in itertools.combinations(marks, 2)
+                   for v in (a + b, b - a, *([b // a] if b % a == 0 else []))]
+        found = [(v,) for v in near] + small + [(v,) for v in derived[:40]]
+    elif len(names) == 2:
+        found = small + [pair for v in marks for a, b in ((v, v), (v, 1), (v + 1, 1), (v + 2, 2), (v - 1, 1))
+                         for pair in ((a, b), (b, a))]
+    else:
+        found = small + [tuple(v if place == i else 1 for i in range(3)) for v in marks for place in range(3)]
+    return [dict(zip(names, values, strict=True)) for values in dict.fromkeys(found) if min(values) >= 1]
 
 
 def _settled(low, high, mp):
@@ -306,13 +339,18 @@ def numeric(problem, trees):
         if isinstance(outcome, dict):
             return Evidence("numeric", "不成立", f"counterexample point={outcome}; one side has no finite value",
                             "convergence")
-    counts = {"agree": 0, "ambiguous": 0, None: 0}
+    counts = {"agree": 0, "ambiguous": 0, None: 0, "compared": False}
     try:
         verdict, detail = _sampled(problem, trees, calls, cases, counts)
     except Deadline:
         verdict, detail = "无法判断", "timeout"
-    # abs(t) turns at the same place whatever the parameters are, so a lost branch shows at every point.
-    defined = outcome == "converges" or (outcome == "turns" and counts["agree"] >= 3 and not counts["ambiguous"])
+    if set().union(*(free_names(tree) for tree in trees)):
+        # A formula with an exception, or with a lost branch of an abs(t) that turns at the same place
+        # whatever the parameters are, shows at these points. Out of time means nobody has looked.
+        defined = counts["compared"] and counts["agree"] >= 3 and (
+            outcome == "converges" or outcome == "turns" and not counts["ambiguous"])
+    else:
+        defined = outcome == "converges"
     return Evidence("numeric", verdict, detail, "sampling", defined)
 
 
@@ -378,6 +416,15 @@ def _sampled(problem, trees, calls, cases, counts):
     def draw():
         return {name: sample(domain, rng, mp, wide) for name, domain in variables.items()}
 
+    if not wide:
+        free = set().union(*(free_names(tree) for tree in trees))
+        whole = _whole_points(trees, [n for n, domain in variables.items() if domain == "intpos" and n in free], mp)
+        verdicts = []
+        for values in whole or ():
+            verdicts.append(look({**draw(), **values}))
+            if refutation:
+                return refutation
+        counts["compared"] = whole is not None and all(verdict == "agree" for verdict in verdicts)
     if len(cases) > MAX_END_CASES:
         counts["ambiguous"] += 1
     for ends in cases[1:]:
@@ -391,11 +438,6 @@ def _sampled(problem, trees, calls, cases, counts):
         if verdict is None:
             counts["ambiguous"] += 1
     points = [draw() for _ in range(target)]
-    whole_numbers = [name for name, domain in variables.items() if domain == "intpos"]
-    if not wide and 0 < len(whole_numbers) <= 2:
-        # Formulas for sin(n*x)*sin(m*x) and the like have exceptions at n = m or n = 1.
-        small = sorted(itertools.product((1, 2, 3), repeat=len(whole_numbers)), key=lambda v: len(set(v)))
-        points = [{**draw(), **dict(zip(whole_numbers, v, strict=True))} for v in small] + points
     if calls & {"integrate", "summ"} and variables:
         far = _far_points(variables, relation, draw, mp)
         points = far + points if relation else points + far
