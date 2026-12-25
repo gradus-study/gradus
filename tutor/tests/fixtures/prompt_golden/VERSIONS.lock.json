@@ -20,8 +20,8 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "33aab08ee2c653f4275550cf3011b3754811672a26cb5fddb953c52abe809ab7",
-    "version": 41
+    "sha256": "da1e59ca49f93aa03fc1e3055da2ba825bd16f621774f65d12c4813e85d93b04",
+    "version": 46
   },
   "dialogue/planner/runtime/course_points": {
     "sha256": "374e34264a76d9dbc13af0f72b875a2f7a9fd9c6a35b7de8359a35a7fd61ef69",
@@ -68,16 +68,16 @@
     "version": 2
   },
   "dialogue/planner/wiki/B1-fact-or-answer": {
-    "sha256": "016becdbbe6d9eb6dbfcf5f0b21e5c8e668cd7caae868d53ff610811971596da",
-    "version": 9
+    "sha256": "bcf0cb83d7ebc105649d91e3ceda606e31d0a1065ddd7f14bbb012fe00d58a2c",
+    "version": 10
   },
   "dialogue/planner/wiki/B2-proof-or-derivation": {
     "sha256": "239b3abaa7048e8586553c1629a4f383e28a9052e082ff5e6fa2beee2b144009",
     "version": 5
   },
   "dialogue/planner/wiki/B3-intuition-or-example": {
-    "sha256": "e6f929f1375ddf17868999311e38edab57a8c1854b0ff846084a50fc048be939",
-    "version": 3
+    "sha256": "f6c269e67841caac4ae6dfb8fd28e03be321214164f153ba0b32f2a7d37c7072",
+    "version": 4
   },
   "dialogue/planner/wiki/C1-own-work-or-conjecture": {
     "sha256": "3b6003a64fce34f4da435cc3396c75355c1be2b026bf2ba2cbdd574958e028a4",
@@ -88,8 +88,8 @@
     "version": 4
   },
   "dialogue/planner/wiki/C3-says-something-wrong": {
-    "sha256": "5b80291694dd7ee2cfc465d91f2fca8a3bb35e57b69d322d7277f05deab5bf5a",
-    "version": 7
+    "sha256": "852a07c9efb531d705d428ff0acb9079a2f958b6d03b9c9e94fdd2cb7403fc44",
+    "version": 8
   },
   "dialogue/planner/wiki/C4-wants-to-do-it": {
     "sha256": "fb3c63006ebde4f5318ec0188a6167aa9b98fad8b790663d18ff7c9a968a065b",
@@ -104,8 +104,8 @@
     "version": 3
   },
   "dialogue/planner/wiki/D3-asks-for-a-different-way": {
-    "sha256": "27b82fabc7d1322b02a542487dde2d2b014a70d1ea74fe29f9765c0fee22dcdb",
-    "version": 4
+    "sha256": "ed879fa487db2383f4acd272b2c8316bdaea2fad5843398433c2d8a9f0be8d44",
+    "version": 5
   },
   "dialogue/planner/wiki/D4-thinks-tutor-is-wrong": {
     "sha256": "93ef876fef3231073d986f82b79982dc0ed45caa76af4dae955c07ad3a3fb98e",
@@ -132,28 +132,32 @@
     "version": 6
   },
   "dialogue/planner/wiki/T4-compare-with-known": {
-    "sha256": "61de0fba0cd6bf4e5eb6d05fcaaa668cc5f7bcb7a0a676431da83b5e92464557",
-    "version": 2
-  },
-  "dialogue/planner/wiki/T5-scaffold-toward-insight": {
-    "sha256": "43cab7c0de65a6206bdb3928e7bfc5bb6d8c625691c65e64fc8938fb08a368dc",
+    "sha256": "590f8c4b08cbfac85be7ad596034b16cdccca9dc1b3fc1e92d0d04ef973b53a0",
     "version": 3
   },
+  "dialogue/planner/wiki/T5-scaffold-toward-insight": {
+    "sha256": "ae9f4c731af7b7789957ec524bd0863f29404f5d563643c6e362fcd21c40f3cd",
+    "version": 4
+  },
   "dialogue/planner/wiki/T6-using-retrieved-material": {
-    "sha256": "435585e831889ce6f66e53d8d5ffe850d2b9c62e9d2c1a015d5461ade77ddb9a",
-    "version": 20
+    "sha256": "d2b8708e1162eee75e4eeb306c6f396b156bebf291fe527635577f6a54336f2f",
+    "version": 21
   },
   "dialogue/planner/wiki/T7-checking-calculations": {
     "sha256": "781bf60bf72684cd37b2b9cb1ac5797851748cc198325f36986b8533baae37a9",
     "version": 3
+  },
+  "dialogue/planner/wiki/T8-analogies": {
+    "sha256": "3eed9a873191a9058416e0ae7652971eff6182f0cef7807a340ccd2723303acb",
+    "version": 1
   },
   "dialogue/planner/wiki/index": {
     "sha256": "050a53687dc9d050bb185a8013791281fe06b68d0110a460397b715fa14f76f3",
     "version": 7
   },
   "dialogue/writer/core": {
-    "sha256": "1400ff6e4dbba5e683289621406317ad50ac18948df7f6a2e1a22b02786c1dce",
-    "version": 24
+    "sha256": "d6a14c71baa4831746ab962271e9bdbde2914aaf075cb1d4ac7d06235244db5b",
+    "version": 26
   },
   "dialogue/writer/runtime/notation_context": {
     "sha256": "9733c1d4c3c7698f0835b7d9145b419da0e6651e86644443cccb57900ff35284",
@@ -248,8 +252,8 @@
     "version": 2
   },
   "student_information": {
-    "sha256": "829f36753a7bef51476297d14014f7ccede48807609b510e66c153616ae1f956",
-    "version": 2
+    "sha256": "7d978bec6b50450058de24348d9c73d5c0ab62c285c1269f654d751bb7c8048f",
+    "version": 3
   },
   "turn_boundary/jev_questions.json": {
     "sha256": "92f513149cf1ba811e756ef4861e9f628d9359b862fec6ce92d408c267b0aaa8",

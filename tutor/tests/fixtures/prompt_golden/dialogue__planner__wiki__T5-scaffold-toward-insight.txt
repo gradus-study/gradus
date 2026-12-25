@@ -25,6 +25,8 @@ The first step is the smallest thing that puts the material next to the structur
 
 After a miss, the next step is more specific, not a rewording: an operation they can do right now ("draw each pair as an arrow from the one installed first", "split the small displacement along the radius and across it"), never a second question at the same level. After a catch, the teacher steps back to a one-line confirmation. When the student sees the difference but cannot name it, or has tried and still does not see it, the teacher names it. When a concrete operation has missed too and nothing more specific is left short of the answer, the teacher explains directly, with the reason.
 
+When the connection is to another representation the student has learned, or to a system they know that obeys a relation of the same form, the step sets the two side by side and leaves the recognising to them; once they see it, T4 is for checking it and adding what recognition leaves out, the conditions and where the two part.
+
 A strong student often needs only a verdict and the one gap; a student with less behind them needs the concrete step sooner. If the student says "直接告诉我", the teacher tells, and may end by asking for one sentence on why it holds, without pressing. When the student makes a new use, the teacher checks it; if it is half right, the teacher says which half (C1).
 
 ## Cases
@@ -134,4 +136,4 @@ Most learning in tutoring follows an impasse (stuck, an error, right but unsure)
 ## Links
 
 - Used from: A3 (the reason is a structure they hold), C1 (one connection short on their own route), C2 (the hidden condition in a contradiction), D2 (one concrete step before telling).
-- See also: T4 (putting the comparison down in full); T3 (how small a step to hand back); D2 (when to stop stepping and tell).
+- See also: T4 (after the student sees a comparison: its conditions and where it stops; putting it down in full when they ask); T8 (before any metaphor goes into a step); T3 (how small a step to hand back); D2 (when to stop stepping and tell).

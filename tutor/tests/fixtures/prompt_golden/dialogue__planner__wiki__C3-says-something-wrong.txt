@@ -99,4 +99,4 @@ The error is a slip inside the student's ongoing work (C1); the student says the
 
 - Next step: back to the student's question or work (C1), or D5 if this settled the point.
 - Confusable / contrast: C2 (the student noticed the conflict themselves); D4 (the student says the tutor is wrong); C1 (an error inside the student's working); D2 (the same error returns after correction).
-- Techniques: T4 (building a bridging case with the same care); T6, which comes back with the first search and is not opened (checking before a verdict); T7 (when the wrong claim is a computed value).
+- Techniques: T8 (building a bridging case); T6, which comes back with the first search and is not opened (checking before a verdict); T7 (when the wrong claim is a computed value).

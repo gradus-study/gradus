@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 from tm.services import dialogue_turn as dt
+from tm.services.conversation_context import ContextBudget
 from tm.services.dialogue_arms import EffectiveArm
 from tm.services.dialogue_planner import TurnPlan
 from tm.services.turn_model import RequestCriteria, RetrievalRequest
@@ -129,7 +130,7 @@ def test_stored_tutor_replies_lose_their_citation_markup():
 
 def test_fit_history_drops_the_oldest_messages_first():
     history = [{"role": "user", "content": "甲" * 1000}, {"role": "assistant", "content": "乙" * 10}]
-    window = int((24_000 + 500 + 1000) / 0.6) + 10
+    window = int((ContextBudget.PROMPT_RESERVE_TOKENS + 500 + 1000) / ContextBudget.SHARE) + 10
     kept = dt.fit_history(history, "问", window, 500)
     assert kept == history[1:]
     assert dt.fit_history(history, "问", 1_000_000, 500) == history

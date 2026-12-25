@@ -544,9 +544,11 @@ def test_a_loosely_written_handoff_keeps_its_meaning_without_another_call(writte
 
 
 def test_a_field_that_says_nothing_counts_as_none():
-    raw = {**PLAN, "question_goal": "None.", "point_closed": "N/A", "handoff_request": "无。"}
+    raw = {**PLAN, "shape": "None.", "question_goal": "None.", "point_closed": "N/A", "handoff_request": "无。"}
     result = run_planner(Upstream(tool("submit_plan", raw, "chat", 1)), "chat")
-    assert (result.plan.question_goal, result.plan.point_closed, result.plan.handoff_request) == ("none", "none", "")
+    plan = result.plan
+    assert (plan.shape, plan.question_goal, plan.point_closed) == ("none", "none", "none")
+    assert plan.handoff_request == ""
 
 
 @pytest.mark.parametrize("last", [

@@ -82,11 +82,13 @@ def test_large_json_summary_is_dropped_whole_after_the_cheaper_cuts_and_closes_r
 
 def test_small_summary_counts_toward_the_guard_and_uses_the_smaller_writer_window(monkeypatch):
     from tm.services import conversation_context
-    monkeypatch.setattr(conversation_context, "context_window", lambda *a: 41_000)
+    # Room for the fixed prompts and the turns, not for the summary as well.
+    window = int((ContextBudget.PROMPT_RESERVE_TOKENS + 600) / ContextBudget.SHARE)
+    monkeypatch.setattr(conversation_context, "context_window", lambda *a: window)
     summary = summary_text(teaching_history=[{"text": "x" * 10_000}])
     contract = {"user_text": "now"}
     attach_session_context(_Owner(), contract, messages(summary), [])
-    assert TokenEstimate.of(summary) + ContextBudget.PROMPT_RESERVE_TOKENS > 41_000 * ContextBudget.SHARE
+    assert TokenEstimate.of(summary) + ContextBudget.PROMPT_RESERVE_TOKENS > window * ContextBudget.SHARE
     assert "_session_summary" not in contract
     assert contract["_recent_turns"]
 

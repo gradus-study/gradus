@@ -1,8 +1,8 @@
-<!-- version: 3 -->
+<!-- version: 4 -->
 <!-- Situation page; read-only for the planner; returned by open_page("B3"). -->
-<!-- why there is no fixed order: whether the definition or the example comes first depends on the student (A1, T2). -->
+<!-- why there is no fixed order: whether the definition or the example comes first depends on the student (A1, T2). The conditions on an everyday comparison (a real single object, relations not looks) are on T8, which must be open before one is planned; this page keeps the test, an explanation the student can use. -->
 <!-- why "intuition" is not taken to mean a metaphor: students differ in whether an everyday comparison helps them. Many who ask for intuition want one inside the subject, or a more general example built on the original problem. -->
-<!-- src: Weber & Alcock 2004 (p.228–230) and Alcock & Weber 2008: good instances are rich enough to infer from, accurate, and connect to the formal definition. Podolefsky & Finkelstein 2006: the representation chosen decides which features students carry over, including wrong ones. Fyfe et al. 2014: concrete helps when the link to the abstract is explicit. Everyday metaphors: at most one per turn, from real and familiar sources, matching relations and not looks; in medicine they compare form and position only, never mechanisms. -->
+<!-- src: Weber & Alcock 2004 (p.228–230) and Alcock & Weber 2008: good instances are rich enough to infer from, accurate, and connect to the formal definition. Podolefsky & Finkelstein 2006: the representation chosen decides which features students carry over, including wrong ones. Fyfe et al. 2014: concrete helps when the link to the abstract is explicit. -->
 <!-- cases: written for this page. Checked: 4 particles in two halves: 1, 4, 6, 4, 1 of 16 arrangements; A = [[2,1],[1,2]]: A(1,1) = (3,3), A(1,−1) = (1,−1), A(1,0) = (2,1); systolic pressure ~120 mmHg systemic vs ~25 mmHg pulmonary; C(100,50) ≈ 1.01×10²⁹. Unjust enrichment: Civil Code of the PRC arts. 122, 985; four elements as in standard teaching (gain, loss, causal link, no legal ground). -->
 
 # B3 The student wants intuition or an example
@@ -27,7 +27,7 @@ What counts as intuition differs between students. A mathematically trained stud
 
 Other forms of intuition that work: a figure or a small table of values; another representation the student already knows (T4); a limiting or extreme case where the behaviour becomes obvious; the reason in words, one causal link at a time.
 
-An everyday comparison is occasionally the clearest route, but only with a real, single object the student has certainly seen, mapping relations rather than appearance, and only if it leaves the student with an explanation they can use. In medicine, comparisons are limited to form and position; mechanisms are explained directly.
+An everyday comparison is occasionally the clearest route, when it leaves the student with an explanation they can use. Open T8 before one goes into the plan: it says what counts, what source to take, where it goes and how it is written. In medicine, comparisons are limited to form and position; mechanisms are explained directly.
 
 ## Cases
 
@@ -100,4 +100,4 @@ The student asked for the formal argument only (B2); the student rejected intuit
 
 - Next step: A2 (tie the intuition back to the precise statement) or B2 (if the student now wants the proof).
 - Confusable / contrast: A1 (the whole topic is new, not just its picture); A2 (the student wants the precise statement, with intuition at most as a check).
-- Techniques: T2 (choosing the instance and connecting it back); T4 (another representation, or another system with the same relation).
+- Techniques: T2 (choosing the instance and connecting it back); T4 (another representation, or another system with the same relation); T8 (an everyday comparison, opened before one is planned).
