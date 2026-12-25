@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from tm.infra.model_gateway import STREAM_INCOMPLETE
+
 #: Pause before a retry, in seconds.
 TRANSIENT_RETRY_DELAY_SECONDS = 2.0
 
@@ -21,7 +23,7 @@ _CONNECTION = frozenset({
 def is_transient(error: str) -> bool:
     """Whether a gateway error string names a passing condition."""
     text = str(error or "")
-    return bool(_HTTP.match(text)) or text.startswith("stream_truncated") or (
+    return bool(_HTTP.match(text)) or text.startswith(("stream_truncated", STREAM_INCOMPLETE)) or (
         text.split(":", 1)[0].strip() in _CONNECTION)
 
 
