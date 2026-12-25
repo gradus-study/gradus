@@ -47,7 +47,7 @@ What the student lacks is not a fact but an order to go in. They will do this ma
 >
 > 数对得上。用 $\text{pH}=6.1+\log\dfrac{\text{HCO}_3^-}{0.03\times\text{PaCO}_2}$ 算出 7.29，和报告的一样，说明这三个数互相对得上。
 >
-> 氧合正常，吸空气时 $\text{PaO}_2$ 108。
+> 氧合正常：吸空气时 $\text{PaO}_2$ 108，比平常的 80 到 100 略高，是因为呼吸加快、$\text{CO}_2$ 呼出得多。
 >
 > pH 7.29，低于 7.35，偏酸。
 >
