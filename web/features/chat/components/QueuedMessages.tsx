@@ -46,10 +46,10 @@ export default function QueuedMessages({
           </span>
           <span
             className={`mt-px text-[11px] text-[var(--muted-foreground)] ${
-              message.isQuestionGone ? "max-w-[60%]" : "shrink-0"}`}
+              message.isQuestionGone || message.isForOtherVersion ? "max-w-[60%]" : "shrink-0"}`}
           >
             {message.isQuestionGone
-              ? t("Can't be sent: its question is gone. You can remove it.")
+              ? t("Can't be sent: its question was not found. You can remove it.")
               : message.isForOtherVersion
               ? t("Sent when you go back to that version")
               : !isStreaming

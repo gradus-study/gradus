@@ -2788,7 +2788,7 @@
   "Your reworded question was not sent. It is still there when you go back.": "書き直した質問は送信されませんでした。その会話に戻ると内容が残っています。",
   "The other version is being stopped. Your message is sent after that.": "別の版を止めています。止まったら送信します。",
   "Sent when you go back to that version": "その版に戻ると送信",
-  "Can't be sent: its question is gone. You can remove it.": "元の質問がなくなったため送信できません。削除できます",
+  "Can't be sent: its question was not found. You can remove it.": "元の質問が見つからないため送信できません。削除できます",
   "Attempt {{count}}": "{{count}} 回目の挑戦",
   "Write your answer…": "回答を入力…",
   "Answer in my own words": "自分の言葉で答える",
