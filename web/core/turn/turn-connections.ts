@@ -90,8 +90,10 @@ export interface TurnConnections {
 }
 
 /** How long a connection outlives its turn: long enough for the title the server gives the
- *  conversation, which comes after DONE. */
-const KEEP_AFTER_TURN_MS = 15_000;
+ *  conversation, which comes up to 20 s after DONE. */
+const KEEP_AFTER_TURN_MS = 25_000;
+/** How long the connection of a turn that the page has ended waits for the server to end it too. */
+const KEEP_RETIRED_MS = 15_000;
 /** While a command waits for its connection, how many looks there are to one new attempt. */
 const LOOKS_PER_ATTEMPT = 5;
 
@@ -138,7 +140,7 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
       if (!retired.delete(client)) return;
       client.disconnect();
       if (ending.get(key)?.client === client) conversations.step(() => ending.delete(key));
-    }, KEEP_AFTER_TURN_MS);
+    }, KEEP_RETIRED_MS);
   }
 
   function createConnection(key: string): TurnConnection {
@@ -150,6 +152,9 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
         (event) => {
           if (!current()) return;
           const { client } = connection;
+          // One that was lost and is back reports the end of its turn again, which the page would
+          // take for the end of the next one.
+          if (finished.has(client) && event.type !== "session_meta") return;
           if (!retired.has(client)) {
             conversations.step(() => options.receive(connection.key, event));
           } else if (event.type === "done") {

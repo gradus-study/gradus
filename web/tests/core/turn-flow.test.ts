@@ -127,7 +127,7 @@ test("runs a turn from the question to its end, through a lost connection", asyn
   assert.equal(flow.reader.hasMissedTurns("s1"), false);
   assert.deepEqual(problems, []);
 
-  await pass(15_000);
+  await pass(25_000);
   assert.deepEqual(Socket.all.map(({ readyState }) => readyState), [3, 3, 3]);
   assert.equal(Socket.all.length, 3);
   stop();
@@ -176,6 +176,34 @@ test("does not wait for the end of a turn that was refused", async () => {
   assert.deepEqual(at.problems, [{ code: "refused", message: "Busy" }]);
   await pass(200);
   assert.deepEqual(asked(), ["Why?", "Next"]);
+  at.stop();
+});
+
+test("does not end the next turn when the connection of the last one comes back", async () => {
+  const at = await page([]);
+  await at.ask("Why?");
+  const first = last();
+  first.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  first.receive(2, "done", { status: "failed", user_message_id: 1, assistant_message_id: 2 });
+  await at.ask("Next");
+  const next = last();
+  assert.notEqual(next, first);
+  next.receive(1, "session", { session_id: "s1", turn_id: "t2" }, "", { turn_id: "t2" });
+  first.drop();
+  await pass(1_000);
+  const back = last();
+  assert.equal(back.commands[0].turn_id, "t1");
+  // What the server answers to one that asks for the rest of a turn that is over.
+  back.receive(3, "error", { turn_terminal: true, status: "failed", synthesized: true }, "Failed");
+  back.receive(4, "done", { status: "failed", synthesized: true });
+  assert.deepEqual([at.open.isStreaming, at.open.activeTurnId], [true, "t2"]);
+
+  back.receive(5, "session_meta", { title: "Causes" });
+  assert.equal(at.open.sessionTitle, "Causes");
+  await pass(30_000);
+  assert.deepEqual([first.readyState, back.readyState, next.readyState], [3, 3, 1]);
+  next.receive(2, "content", {}, "So.", { turn_id: "t2" });
+  assert.equal(at.open.messages.at(-1)!.content, "So.");
   at.stop();
 });
 

@@ -158,6 +158,10 @@ class TurnExecutor:
 
         async def _release_turn_lease(self, execution: _TurnExecution) -> None: ...
 
+        async def _open_turn_tail(self, execution: _TurnExecution) -> None: ...
+
+        async def _close_turn_tail(self, execution: _TurnExecution) -> None: ...
+
         async def _maybe_generate_session_title(
             self,
             *,
@@ -1290,7 +1294,9 @@ class TurnExecutor:
             if turn_status in {"failed", "cancelled"}:
                 course_turn_status = turn_status
             # The terminal row is durable, so release admission before DONE
-            # lets a client immediately submit its next turn.
+            # lets a client immediately submit its next turn. The open tail
+            # keeps the subscribers for DONE and the title.
+            await self._open_turn_tail(execution)
             await self._release_turn_lease(execution)
             await self._publish_live_event(execution, pending_done_event)
             stream_done_sent = True
@@ -1300,7 +1306,8 @@ class TurnExecutor:
                 # so the composer and duration clock stop as soon as the
                 # assistant answer is saved; the frontend keeps this socket
                 # open briefly so the later ``session_meta`` title update can
-                # still arrive.
+                # still arrive. ``subscribe_turn`` stays for it until the tail
+                # is closed in this task's ``finally``.
                 try:
                     current_usage.reset(usage_token)
                     usage_token = None
@@ -1421,6 +1428,7 @@ class TurnExecutor:
                     retryable=retryable,
                 )
             if not stream_done_sent and transitioned:
+                await self._open_turn_tail(execution)
                 await self._release_turn_lease(execution)
                 await self._publish_live_event(
                     execution,
@@ -1494,6 +1502,7 @@ class TurnExecutor:
                     failure_code=resolved_failure_code,
                     retryable=resolved_retryable,
                 )
+                await self._open_turn_tail(execution)
                 await self._release_turn_lease(execution)
                 await self._publish_live_event(
                     execution,
@@ -1511,6 +1520,9 @@ class TurnExecutor:
                 with contextlib.suppress(Exception):
                     await self._flush_buffered_events(execution)
         finally:
+            # Every path above has flushed what it published.
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await asyncio.shield(self._close_turn_tail(execution))
             if usage_token is not None:
                 current_usage.reset(usage_token)
             if execution.flush_task is not None:

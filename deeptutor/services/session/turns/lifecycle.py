@@ -161,6 +161,25 @@ class TurnLifecycle:
             # not falsely fail a turn that is still owned by this process.
             return execution.task is None or not execution.task.done()
 
+    async def _open_turn_tail(self, execution: _TurnExecution) -> None:
+        """Keep the turn's subscribers after its lease is gone, until ``_close_turn_tail``."""
+        if self.coordinator is None or execution.lease is None or execution.tail_opened:
+            return
+        # Noted first: a cancellation in the middle can leave an open tail behind.
+        execution.tail_opened = True
+        try:
+            await self.coordinator.open_tail(execution.turn_id)
+        except Exception:
+            # What the turn saved is safe: only what it still pushes depends on this.
+            logger.warning(
+                "Could not keep the tail of turn %s open", execution.turn_id, exc_info=True
+            )
+
+    async def _close_turn_tail(self, execution: _TurnExecution) -> None:
+        """Tell the turn's subscribers that everything has been published."""
+        if self.coordinator is not None and execution.tail_opened:
+            await self.coordinator.close_tail(execution.turn_id)
+
     async def _release_turn_lease(self, execution: _TurnExecution) -> None:
         """Release admission after terminal persistence and before ``done``."""
         if execution.lease is None or self.coordinator is None or execution.lease_released:

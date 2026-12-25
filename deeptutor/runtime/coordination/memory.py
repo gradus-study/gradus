@@ -35,6 +35,7 @@ class MemoryCoordinator:
 
     mode = "memory"
     retention_seconds = 120.0
+    tail_ttl_seconds = 30.0
     _command_id_limit = 4096
 
     def __init__(self, *, lease_ttl_seconds: float = 30.0) -> None:
@@ -45,6 +46,7 @@ class MemoryCoordinator:
         self._fencing_token = 0
         self._turn_leases: dict[str, TurnLease] = {}
         self._session_turns: dict[str, str] = {}
+        self._tails: dict[str, float] = {}
         self._known_turns: set[str] = set()
         self._events: dict[str, list[dict[str, Any]]] = {}
         self._event_waiters: dict[str, set[asyncio.Future[None]]] = {}
@@ -147,6 +149,19 @@ class MemoryCoordinator:
         with self._lock:
             lease = self._turn_leases.get(turn_id)
             return lease if self._active(lease) else None
+
+    async def open_tail(self, turn_id: str) -> None:
+        with self._lock:
+            self._tails[turn_id] = time.monotonic() + self.tail_ttl_seconds
+
+    async def close_tail(self, turn_id: str) -> None:
+        with self._lock:
+            self._tails.pop(turn_id, None)
+            self._wake_event_waiters(turn_id)
+
+    async def is_tail_open(self, turn_id: str) -> bool:
+        with self._lock:
+            return self._tails.get(turn_id, 0.0) > time.monotonic()
 
     async def list_expired_turn_ids(self) -> list[str]:
         with self._lock:
