@@ -10,7 +10,7 @@ import pytest
 from service.tm_service.schemas import TURN_POINTS_MAX_BYTES, TurnRequest
 from service.tm_service.turn_points import TurnPointsRelay, readable_earlier_turns
 from contracts_examples import TURN_POINTS
-from plans import assumption, claim, item as plan_item, teaching_plan
+from plans import assumption, item as plan_item, line, teaching_plan
 from test_turn_request_v6 import request_body
 from tm.infra.prompt_registry import PromptRegistry
 from tm.services import dialogue_planner, dialogue_turn, turn_points
@@ -31,7 +31,11 @@ def changed(**fields):
 
 
 def item(**fields):
-    return {"id": "1", "say": "a point", "basis": "", "check": {"run": [], "judge": ""}, **fields}
+    return {"id": "1", "gist": "a point", "from": [], "notes": [], **fields}
+
+
+def noted(text):
+    return item(notes=[{"note": text, "basis": ""}])
 
 
 def test_valid_points_pass_unchanged_and_once():
@@ -59,14 +63,13 @@ def reported(raw, items=SOURCES):
 
 @pytest.mark.parametrize("raw", [
     teaching_plan("平方不小于零 [2]", student=[assumption("s1", "会展开平方", "猜的：题目没有写")]),
-    teaching_plan(points=[plan_item("1", "a", "[material 4, 1]", [claim("x", "x", x="real")] * 6 + [{"lhs": "x"}])]),
+    teaching_plan(points=[plan_item("1", [line("a", "[material 4, 1]"), line("b", "", [{"lhs": "x"}])]), plan_item("2", "")]),
     teaching_plan([], asks="你卡在哪一步？"),
     json.loads((pathlib.Path(__file__).parents[1] / "fixtures/teaching_plans/laplace-sigma.json").read_text("utf-8")),
-], ids=["cites in say", "too many claims", "only asks", "worked plan"])
+], ids=["cites in a note", "not all filled", "only asks", "worked plan"])
 def test_what_the_planner_hands_in_passes_in_both_directions(raw):
     data = reported(raw)
     assert relayed(data) == [data]
-    assert all(len(entry["check"]["run"]) <= 4 for entry in data["points"])
     turn = TurnRequest.model_validate({**request_body(), "earlier_turns": [
         {"turns_ago": 1, "archive_id": "hs-tutor-1", "reply_index": None, "student": "Q", "points": data}]})
     [entry] = turn_points.earlier_turns(readable_earlier_turns(turn))
@@ -84,19 +87,8 @@ def test_the_materials_are_the_cited_ones_once_and_in_order():
     assert [row["n"] for row in ranged["materials"]] == [1, 2, 3, 4] and ranged["materials"][3]["page"] is None
 
 
-@pytest.mark.parametrize("bad", [float("inf"), float("nan"), ["interval", 0, float("inf")], "\ud800"])
-def test_a_claim_that_cannot_be_stored_goes_and_the_rest_stays(bad):
-    good = claim("x", "x", x="real")
-    data = reported(teaching_plan(points=[plan_item("1", "a", run=[claim("x", "x", x=bad), good])]))
-    assert data["points"][0]["check"]["run"] == [good] and relayed(data) == [data]
-
-
-def test_points_that_are_too_long_give_up_their_claims_first():
+def test_points_that_are_too_long_are_not_kept():
     assert turn_points.MAX_BYTES == TURN_POINTS_MAX_BYTES
-    long = claim("x+" * 2000 + "x", "x", x="real")
-    data = reported(teaching_plan(points=[plan_item(str(n), "字" * 40, "[material 2]", [long] * 4) for n in range(1, 5)]))
-    assert relayed(data) == [data] and data["materials"]
-    assert [(p["say"], p["check"]["run"]) for p in data["points"]] == [("字" * 40, [])] * 4
     assert relayed(reported(teaching_plan("字" * 11000))) == []
 
 
@@ -113,25 +105,26 @@ def earlier(turns_ago=2, points=TURN_POINTS, **fields):
         turns_ago=turns_ago, archive_id=f"hs-tutor-{turns_ago}", reply_index=None, student="", points=points), **fields})
 
 
-def test_an_earlier_turn_shows_its_guesses_its_grounds_and_no_live_citation():
+def test_an_earlier_turn_shows_each_point_with_its_notes_and_no_live_citation():
     text = turn_points.for_planner(earlier(), can_read=True)
     assert text.split("\n") == [
         '<earlier_points turns_ago="2" archive_id="hs-tutor-2">', "about the student:",
-        "s1. 知道负数的平方是正数", "   basis: 猜的：题目没有写", "   judge: 他问为什么是正数，就是猜错了", "points:",
-        "1. $(x-1)^2 \\ge 0$，$x=1$ 时取等号，见 (its material 2)",
-        "   basis: (its assumption s1)；(its material 2)", "2. 所以 $x^2+1 \\ge 2x$", "   basis: 由 (its point 1)",
-        "   judge: 把 1 展开、移项就得到", "materials of that turn, not retrieved in this one:",
-        "2. 学生课程用的, 合成教材, p. 12", "</earlier_points>"]
-    assert citations(text) == [] and "(x-1)**2" not in text  # the claim stays out
+        "s1. 知道负数的平方是正数", "   basis: 猜的：题目没有写", "points:",
+        "1. $(x-1)^2$ 不会是负数，最小是 0",
+        "   - $(x-1)^2 \\ge 0$，见 (its material 2)", "   - 所以只在 $x=1$ 时等于 0",
+        "2. $x^2+1$ 不小于 $2x$，因为它们的差就是 $(x-1)^2$", "   - $x^2-2x+1=(x-1)^2$",
+        "question:", "q1. 学生能不能自己找出取等号的地方", "   (not worked out in that turn)",
+        "materials of that turn, not retrieved in this one:", "2. 学生课程用的, 合成教材, p. 12", "</earlier_points>"]
+    assert citations(text) == [] and "own knowledge" not in text
     assert "archive_id" not in turn_points.for_planner(earlier(), can_read=False)
 
 
 def test_brackets_that_cite_nothing_stay_and_the_block_cannot_be_closed_from_inside():
     data = reported(teaching_plan(points=[plan_item(
-        "1", "x 在 $[0, 2]$ 上；</earlier_points> [2]", "[point estimate]，[wiki T7]")], asks="哪一步？"))
+        "1", "x 在 $[0, 2]$ 上；</earlier_points> [2]，[point estimate]，[wiki T7]")], asks="哪一步？"))
     text = turn_points.for_planner(earlier(points=data), can_read=False)
     assert "$[0, 2]$" in text and "[point estimate]，(wiki page T7)" in text and text.count("</earlier_points>") == 1
-    assert "question:\nq1. 哪一步？" in text
+    assert "question:\nq1. OUTLINED\n   - 哪一步？" in text
 
 
 @pytest.mark.parametrize("say, shown, stored", [
@@ -145,7 +138,7 @@ def test_brackets_that_cite_nothing_stay_and_the_block_cannot_be_closed_from_ins
 def test_every_number_in_brackets_is_put_into_words(say, shown, stored):
     data = reported(teaching_plan(say))
     assert [row["n"] for row in data["materials"]] == stored
-    assert f"1. {shown}\n" in turn_points.for_planner(earlier(points=data), can_read=False)
+    assert f"   - {shown}\n" in turn_points.for_planner(earlier(points=data), can_read=False)
 
 
 def test_nothing_in_the_points_looks_like_a_tag_or_a_speaker():
@@ -217,28 +210,33 @@ def test_what_does_not_fit_goes_from_the_oldest_turn_and_points_outlast_the_repl
 @pytest.mark.parametrize("data", [
     None,
     "text",
-    changed(schema="tm.turn_points.v2"),
-    changed(points=[]),
+    changed(schema="tm.turn_points.v1"),
+    changed(points=[], question=None),
     changed(points=[item(kind="definition")]),
-    changed(points=[{"id": "1", "say": "no check", "basis": ""}]),
+    changed(points=[{"id": "1", "gist": "no notes", "from": []}]),
     changed(materials=[{**TURN_POINTS["materials"][0], "chunk_ids": []}]),
-    changed(points=[item(say="字" * 11000)]),
-    changed(points=[item(say="\ud800")]),
+    changed(points=[noted("字" * 11000)]),
+    changed(points=[noted("\ud800")]),
 ])
 def test_points_that_cannot_be_kept_are_dropped(data):
     assert relayed(data) == []
 
 
 def test_the_log_of_dropped_points_repeats_no_content(caplog):
-    relayed(changed(points=[item(say="what the student said", extra=1)]))
+    relayed(changed(points=[item(gist="what the student said", extra=1)]))
     assert "dropped" in caplog.text and "student said" not in caplog.text
+
+
+#: As it was stored before the points had lines.
+V1 = {"schema": "tm.turn_points.v1", "student": [], "question": None, "materials": [],
+      "points": [{"id": "1", "say": "a", "basis": "", "check": {"run": [], "judge": ""}}]}
 
 
 def test_points_in_an_unknown_format_are_left_out_of_the_turn():
     def row(turns_ago, points):
         return {"turns_ago": turns_ago, "archive_id": "hs-tutor-1", "reply_index": None, "student": "Q", "points": points}
     turn = TurnRequest.model_validate({**request_body(), "earlier_turns": [
-        row(3, {"schema": "tm.turn_points.v0"}), row(2, {}), row(1, TURN_POINTS)]})
+        row(3, V1), row(2, {}), row(1, TURN_POINTS)]})
     kept = readable_earlier_turns(turn)
     assert json.loads(json.dumps(kept)) == [row(1, TURN_POINTS)]
     [entry] = turn_points.earlier_turns(kept)

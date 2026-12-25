@@ -36,7 +36,7 @@ from tm.services.dialogue_arms import EffectiveArm
 from tm.services.dialogue_attachments import NO_WORDS, AttachmentSet, refuses_pictures, without_pictures
 from tm.services import turn_outcome, writer_truncation
 from tm.services.notation import NotationConvention
-from tm.services.teaching_plan import NONE_MARK, TurnPlan, cited_materials
+from tm.services.teaching_plan import NONE_MARK, PlanItem, TurnPlan, cited_materials
 from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
 from tm.services.writer_budget import budget_sources
 
@@ -300,14 +300,23 @@ def _notation_block(registry: PromptRegistry, notation: CourseNotation,
 def _plan_rows(plan: TurnPlan) -> Dict[str, str]:
     """The rows the writer reads.
 
-    What a point or an assumption about the student rests on and how a point is verified stay with the
-    planner: words like "a guess" in them would find their way into the reply.
+    The gist of a point, what a line or an assumption about the student rests on and how it is verified stay with
+    the planner: words like "a guess" in them would find their way into the reply.
     """
     return {"reading": "".join(f"\n- {item.gist}" for item in plan.student),
             "shape": plan.shape,
-            "content": "".join(f"\n{item.id}. {item.notes}" for item in plan.points),
-            "question": plan.question.notes if plan.question else "",
+            "content": "".join(f"\n{item.id}.{_listed(item)}" for item in plan.points),
+            "question": _question(plan.question) if plan.question else "",
             "point_closed": plan.point_closed}
+
+
+def _listed(item: PlanItem) -> str:
+    """The notes of an item, each on a line of its own; the further rows of a table are set in under the first."""
+    return "".join("\n- " + line.note.replace("\n", "\n  ") for line in item.notes)
+
+
+def _question(item: PlanItem) -> str:
+    return _listed(item) if len(item.notes) > 1 else item.text
 
 
 def _plan_block(registry: PromptRegistry, plan: TurnPlan) -> str:

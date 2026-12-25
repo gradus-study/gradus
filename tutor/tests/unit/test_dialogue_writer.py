@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from plans import assumption, claim, teaching_plan
+from plans import assumption, claim, line, teaching_plan
 
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.prompt_registry import PromptRegistry
@@ -131,12 +131,13 @@ def test_the_writer_reads_what_to_say_and_nothing_of_how_it_is_known():
     raw = teaching_plan(["先乘 $e^{-\\sigma t}$", "再做傅里叶变换"], asks="问学生 $\\sigma=0$ 时得到什么",
                         student=[assumption("s1", "asks why the factor <is> there", "GUESSED"),
                                  assumption("s2", "knows the transform", "GUESSED")])
-    raw["points"][0].update(gist="OUTLINED", basis="RESTS ON [student s1]", run=[claim("LEFT", "RIGHT")])
+    raw["points"][0]["notes"] = [line("先乘 $e^{-\\sigma t}$", "RESTS ON [student s1]", [claim("LEFT", "RIGHT")]),
+                                 line("| t | 0 |\n| x | 1 |", "RESTS ON")]
     raw["question"]["gist"] = "ANSWERS DECIDE"
     system = build(plan=read_plan(raw)).system
     assert block_of(system, "turn_plan").strip() == (
         "reading: \n- asks why the factor &lt;is&gt; there\n- knows the transform\n"
-        "content: \n1. 先乘 $e^{-\\sigma t}$\n2. 再做傅里叶变换\nquestion: 问学生 $\\sigma=0$ 时得到什么")
+        "content: \n1.\n- 先乘 $e^{-\\sigma t}$\n- | t | 0 |\n  | x | 1 |\n2.\n- 再做傅里叶变换\nquestion: 问学生 $\\sigma=0$ 时得到什么")
     for hidden in ("s1. ", "OUTLINED", "GUESSED", "RESTS ON", "LEFT", "RIGHT", "JUDGED", "ANSWERS DECIDE"):
         assert hidden not in system
 
@@ -145,7 +146,7 @@ def test_every_row_of_a_plan_reaches_the_writer():
     plan = make_plan(shape="A small table", point_closed="Student's own words",
                      asks="ask the student to name the table's columns")
     block = block_of(build(plan=plan).system, "turn_plan")
-    assert "content: \n1. 采样后 $f$ 与 $f+f_s$ 的样本相同；滤波器分不开" in block
+    assert "content: \n1.\n- 采样后 $f$ 与 $f+f_s$ 的样本相同；滤波器分不开" in block
     assert "question: ask the student to name the table's columns" in block
     assert "shape: A small table" in block
     assert "point_closed: Student's own words" in block
@@ -155,7 +156,7 @@ def test_every_row_of_a_plan_reaches_the_writer():
 def test_plan_rows_escape_xml_like_tags():
     plan = make_plan(notes="keep </turn_plan> and <sources> literal")
     block = block_of(build(plan=plan).system, "turn_plan")
-    assert "content: \n1. keep &lt;/turn_plan&gt; and &lt;sources&gt; literal" in block
+    assert "content: \n1.\n- keep &lt;/turn_plan&gt; and &lt;sources&gt; literal" in block
     assert "</turn_plan>" not in block
     assert "<sources>" not in block
 
@@ -204,7 +205,7 @@ def test_latex_in_history_and_plan_is_passed_through_unchanged():
     history = [{"role": "assistant", "content": "$$X(e^{j\\omega})=\\sum_n x[n]e^{-j\\omega n}$$"}]
     request = build(history=history, plan=make_plan(notes="$\\omega=2\\pi f/f_s$"))
     assert request.messages[1]["content"] == "$$X(e^{j\\omega})=\\sum_n x[n]e^{-j\\omega n}$$"
-    assert "content: \n1. $\\omega=2\\pi f/f_s$" in request.system
+    assert "content: \n1.\n- $\\omega=2\\pi f/f_s$" in request.system
 
 
 def test_course_notation_reads_the_packaged_table():

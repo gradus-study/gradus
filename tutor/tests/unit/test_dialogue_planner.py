@@ -30,7 +30,7 @@ def situation_ids(prompts=PROMPTS):
 GOOD = teaching_plan("Samples of f and f+fs coincide; fs: sampling frequency")
 
 
-def plan(notes=GOOD["points"][0]["notes"], **fields):
+def plan(notes=GOOD["points"][0]["notes"][0]["note"], **fields):
     return teaching_plan(notes, **fields)
 
 
@@ -392,7 +392,7 @@ def test_calculation_tool_can_be_called_before_plan_in_responses():
                                     Result("成立", (Evidence("sympy", "成立", "identity"),)))
     result = run(gateway, calculation=checker)
     assert isinstance(result, dp.PlannerResult)
-    assert result.plan.said() == GOOD["points"][0]["notes"]
+    assert result.plan.said() == GOOD["points"][0]["notes"][0]["note"]
     assert result.calculation_checks[0]["verdict"] == "holds"
     replay = gateway.calls[1][1][3]
     assert any(item.get("type") == "function_call_output"

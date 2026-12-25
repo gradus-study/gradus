@@ -126,32 +126,32 @@ def _parameters(definition: Callable[..., Dict[str, Any]], *args: Any) -> Dict[s
 
 def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
     return _tool(protocol, OUTLINE,
-                 "Write the outline of this turn's plan, whole: every item in one sentence, with the items it follows "
-                 "from. It replaces everything written so far; to change part of a plan, use fill_plan. The result "
-                 "lists the outline; read it there as a whole, then fill it with fill_plan. "
-                 "What there is none of is null or [], not a word for it. "
-                 "With handoff academic_affairs, student and points may be [], nothing is checked, and submit_plan "
-                 "hands it in.",
+                 "Write the outline of this turn's plan, whole: every item in one sentence, with the items it "
+                 "follows from. It replaces everything "
+                 "written so far; to change part of a plan, use fill_plan. The result lists the outline; read it "
+                 "there as a whole, then fill it with fill_plan. What there is none of is null or [], not a word for"
+                 " it. With handoff academic_affairs, student and points may be [], nothing is checked, and "
+                 "submit_plan hands it in.",
                  plan_schema(OUTLINE_SCHEMA, course))
 
 
 def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
     return _tool(protocol, FILL,
-                 "Fill the items of the outline: notes, basis and run of every point and of the question, all in one "
-                 "call. Items about the student need no filling. The same call changes the outline where filling "
-                 "shows that it does not hold: gist or from of an item, or the action add, delete or move. "
-                 "Only the cells given are replaced, so one cell can be put right alone; entries are applied in "
-                 "order, and ids stay as they are. The result is the whole plan, with what the program found: whether each claim in run "
-                 "holds, fails (difference is lhs−rhs), cannot be told or could not be read, whether what basis "
-                 "cites and from names exists, and, when a gist or from changed, which filled items still have the notes from "
-                 "before, their own or one resting on that gist. Of a point the writer reads only the notes, so a change of its gist "
-                 "alone does not reach it. Only claims that "
-                 "changed are calculated again. Set submit to true when this call completes the plan and you do not need to "
-                 "see it again: without a problem the plan is handed in and planning ends, and with one it comes back "
-                 "as from submit_plan. Leave submit out when you want to read the whole plan or the results of the "
-                 "claims before you decide. In an item null is a "
-                 "cell not given; [] takes its claims away and \"\" its basis. shape, point_closed and "
-                 "handoff_request are taken away by null."
+                 "Fill the items of the outline: the notes of every point and of the question, line by line, each "
+                 "line with its basis and run, all in one call. Items about the student need no filling. The same "
+                 "call changes the outline where filling shows that it does not hold: gist or from of an"
+                 " item, or the action add, delete or move. Only the cells given are replaced, and notes whose lines"
+                 " have their number in line change only these lines, so one line can be put right alone; entries "
+                 "are applied in order, and ids stay as they are. The result is the whole plan, with what the "
+                 "program found: whether each claim in run holds, fails (difference is lhs−rhs), cannot be told or "
+                 "could not be read, whether each basis is made of its labels and what it cites and from names "
+                 "exists, and, when a gist or from changed, which filled items still have the notes from before, "
+                 "their own or one resting on that gist. Of a point the writer reads only the notes, so a change of "
+                 "its gist alone does not reach it. Only claims that changed are calculated again. Set submit to "
+                 "true when this call completes the plan and you do not need to see it again: without a problem the "
+                 "plan is handed in and planning ends, and with one it comes back as from submit_plan. Leave submit "
+                 "out when you want to read the whole plan or the results of the claims before you decide. In an "
+                 "item null is a cell not given. shape, point_closed and handoff_request are taken away by null."
                  + (f" After changing or deleting points, see whether {FOCUS_FIELD} still says what this turn "
                     "explains; when it does not, give it here again, whole." if course else ""),
                  plan_schema(FILL_SCHEMA, course, required=False))
@@ -159,15 +159,14 @@ def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -
 
 def submit_tool_definition(protocol: str) -> Dict[str, Any]:
     return _tool(protocol, SUBMIT,
-                 "Hand in the current plan as it was last shown to you and end planning; it takes no arguments. A plan "
-                 "completed by a fill_plan call is handed in by that call with submit true instead. Both are refused "
-                 "while a point or the "
-                 "question is not filled, a claim fails, a citation or a from points to nothing, an id is used "
-                 "twice, an item about the student has an empty gist, or there is nothing to teach or ask, and when a change made in "
-                 "the same reply was not carried out or not all of it. Held back once for a change of gist or "
-                 "from in the same reply when an item it touches keeps the notes from before: look at those items, "
-                 "then submit. "
-                 "A claim that cannot be told does not hold it back.",
+                 "Hand in the current plan as it was last shown to you and end planning; it takes no arguments. A "
+                 "plan completed by a fill_plan call is handed in by that call with submit true instead. Both are "
+                 "refused while a point or the question is not filled, a claim fails, a basis is not made of its "
+                 "labels, a citation or a from points to nothing, an id is used twice, "
+                 "an item about the student has an empty gist, or there is nothing to teach or ask, and when a"
+                 " change made in the same reply was not carried out or not all of it. Held back once for a change "
+                 "of gist or from in the same reply when an item it touches keeps the notes from before: look at "
+                 "those items, then submit. A claim that cannot be told does not hold it back.",
                  {"type": "object", "additionalProperties": False, "properties": {}})
 
 
@@ -1280,7 +1279,7 @@ class _Caller:
 
 
 _JSON_FORM = ('{"outline": {"student": [], "points": [{"id", "gist", "from"}], "question": null, ...}, '
-              '"fill": {"items": [{"id", "notes", "basis", "run"}]}}')
+              '"fill": {"items": [{"id", "notes": [{"note", "basis", "run"}]}]}}')
 _NOT_JSON = "{problem} Return the plan as one JSON object and nothing else: " + _JSON_FORM.replace(
     "{", "{{").replace("}", "}}")
 _AGAIN_AS_JSON = ("Return the whole plan again as one JSON object, with these problems corrected. What is said of "

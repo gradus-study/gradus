@@ -127,7 +127,11 @@ PLAN_FIELDS = ["student", "points", "question", "shape", "point_closed", "handof
 
 
 def plan_item(id_: str, **cells: Any) -> dict:
-    return {"id": id_, "gist": "合成骨架", "from": [], "notes": "合成要点", "basis": "", "run": [], **cells}
+    return {"id": id_, "gist": "合成骨架", "from": [], "notes": [note("合成要点")], **cells}
+
+
+def note(text: str, basis: str = "own knowledge", run: Any = ()) -> dict:
+    return {"note": text, "basis": basis, "run": list(run)}
 
 
 def assumption(id_: str, **cells: Any) -> dict:
@@ -171,10 +175,13 @@ def test_teaching_plan_has_these_fields_and_an_item_these_cells_in_outline_and_f
                         (properties["question"]["anyOf"][1], ["id", "gist", "from"])):
         assert item["required"] == list(item["properties"]) == cells and item["additionalProperties"] is False
     entry = FILL_SCHEMA["properties"]["items"]["items"]
-    assert list(entry["properties"])[:4] == ["id", "notes", "basis", "run"] and entry["required"] == ["id"]
-    claim = entry["properties"]["run"]["items"]
+    assert list(entry["properties"])[:2] == ["id", "notes"] and entry["required"] == ["id"]
+    # One thing to a line, each with what it rests on and what code can check of it.
+    line = entry["properties"]["notes"]["items"]
+    assert line["required"] == ["note", "basis", "run"] and list(line["properties"]) == ["note", "basis", "run", "line"]
+    claim = line["properties"]["run"]["items"]
     assert claim["required"] == list(claim["properties"]) == ["lhs", "op", "rhs", "vars"]
-    assert entry["additionalProperties"] is claim["additionalProperties"] is False
+    assert entry["additionalProperties"] is line["additionalProperties"] is claim["additionalProperties"] is False
     # Absence is null, so that no code has to recognise a word for it.
     for name in ("shape", "point_closed", "handoff_request"):
         assert properties[name]["type"] == ["string", "null"]
@@ -191,13 +198,15 @@ def test_teaching_plan_is_refused_only_for_what_code_can_know():
         plan = read_plan(raw_plan(points=list(points)))
         return [(p.code, p.where) for p in (*format_problems(plan), *citation_problems(plan, Given()))]
 
-    assert found(plan_item("1", notes="")) == [("not_filled", "1")]
+    assert found(plan_item("1", notes=[])) == [("not_filled", "1")]
     assert found(plan_item("1", **{"from": ["9"]})) == [("missing_citation", "1")]
     assert found(plan_item("1"), plan_item("1")) == [("repeated_id", "1")]
-    assert found(plan_item("1", basis="[material 1]")) == [("missing_citation", "1")]
-    assert found(plan_item("1", basis="[wiki T7]，[point 9]")) == [("missing_citation", "1")] * 2
+    assert found(plan_item("1", notes=[note("合成", "[material 1]")])) == [("missing_citation", "1")]
+    assert found(plan_item("1", notes=[note("合成", "[wiki T7]，[point 9]，[line 1]")])) == [("missing_citation", "1")] * 3
+    # A basis is made of fixed labels, because code cannot tell from other words what they rest on.
+    assert found(plan_item("1", notes=[note("合成", "《合成教材》第 3 章")])) == [("wrong_label", "1")]
     # The words themselves are not read: neither a book named in passing nor a guess not marked as one.
-    assert found(plan_item("1", notes="根据教材", basis="《合成教材》第 3 章")) == []
+    assert found(plan_item("1", notes=[note("根据教材"), note("合成", "[line 1]")])) == []
 
 
 def test_teaching_plan_is_refused_until_it_is_filled_and_no_claim_in_it_fails():
@@ -206,8 +215,8 @@ def test_teaching_plan_is_refused_until_it_is_filled_and_no_claim_in_it_fails():
     from tm.services.teaching_plan import Given
 
     def filled(rhs: str) -> dict:
-        return {"items": [{"id": "1", "notes": "合成要点", "basis": "",
-                           "run": [{"lhs": "2+2", "op": "=", "rhs": rhs, "vars": {}}]}]}
+        return {"items": [{"id": "1", "notes": [
+            note("合成要点", run=[{"lhs": "2+2", "op": "=", "rhs": rhs, "vars": {}}])]}]}
 
     async def drafts() -> list:
         drafting, submitted = PlanDrafting(ClaimRunner()), []
@@ -258,12 +267,15 @@ def test_the_writer_gets_the_notes_and_where_the_student_is_and_nothing_of_how_i
     from tm.services.dialogue_writer import plan_text
     from tm.services.teaching_plan import read_plan
 
-    hidden = {"gist": "HIDDEN", "basis": "HIDDEN",
-              "run": [{"lhs": "HIDDEN", "op": "=", "rhs": "HIDDEN", "vars": {}}]}
+    hidden = {"gist": "HIDDEN"}
+
+    def said(text: str) -> dict:
+        return note(text, "HIDDEN", [{"lhs": "HIDDEN", "op": "=", "rhs": "HIDDEN", "vars": {}}])
+
     text = plan_text(read_plan(raw_plan(
-        student=[assumption("s1", gist="READING", basis="HIDDEN")], points=[plan_item("1", notes="SAID ONE", **hidden)],
-        question=plan_item("q1", notes="ASKED", **hidden), shape="SHAPE", point_closed="CLOSED")))
-    assert text.split("\n") == ["SAID ONE", "ASKED", "SHAPE", "CLOSED", "READING"]
+        student=[assumption("s1", gist="READING", basis="HIDDEN")], points=[plan_item("1", notes=[said("SAID ONE"), said("SAID TWO")], **hidden)],
+        question=plan_item("q1", notes=[said("ASKED")], **hidden), shape="SHAPE", point_closed="CLOSED")))
+    assert text.split("\n") == ["SAID ONE", "SAID TWO", "ASKED", "SHAPE", "CLOSED", "READING"]
 
 
 def test_blueprint_schema_exported():

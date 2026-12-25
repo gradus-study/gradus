@@ -165,7 +165,7 @@
   },
   "dialogue/writer/runtime/turn_plan": {
     "sha256": "ce3fe5d9a4a1cef7db4583f806ebafb87923e68237fdfac1d17ba481a4d29036",
-    "version": 5
+    "version": 6
   },
   "dialogue/writer/voice/default": {
     "sha256": "f62950fb9324c1219606999a5b1f05839db268d3d35e50f4ab5cf309f2cdbc44",

@@ -1,8 +1,8 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 """One turn's plan while the planner outlines, fills and submits it.
 
-A plan is refused for four reasons only: a point that is not filled, a claim that fails, a citation of
-something that does not exist, and a form that cannot be used. A submission is also held back once when a
+A plan is refused for four reasons only: a point that is not filled, a claim that fails, a basis that is not
+made of its labels or cites something that does not exist, and a form that cannot be used. A submission is also held back once when a
 point keeps ``notes`` written before its gist, what it follows from, or the gist of a point it rests on was
 changed in the same reply: until then the planner has not been told. An outline or notes that are not in
 English are sent back too, each in one reply of a turn: the writer copies such notes instead of writing from them.
@@ -55,7 +55,7 @@ class PlanDrafting:
             would have been with more time, those whose own gist or ``from`` changed included. ``with_fill``
             marks a submission that came as the ``submit`` of a ``fill_plan`` call. ``not_english`` counts the
             gists and notes written in the call that are not in English, ``sent_back`` those the
-            planner was told to write again.
+            planner was told to write again. ``lines`` counts the lines of notes the plan then had.
     """
 
     def __init__(self, claims: ClaimRunner, *, has_course: bool = False) -> None:
@@ -239,7 +239,7 @@ class PlanDrafting:
             known = {item.id: item.gist for item in before.student}
             # The writer does not read the gist of a point.
             written = {**{("gist", item.id): item.gist for item in plan.student if known.get(item.id) != item.gist},
-                       **{("notes", item.id): item.notes for item in plan.items if item.id in filled.filled}}
+                       **{("notes", item.id): item.text for item in plan.items if item.id in filled.filled}}
             if filled.filled and self._outlined_now:
                 entry["with_outline"] = len(plan.points)
         else:
@@ -257,7 +257,7 @@ class PlanDrafting:
             # The gist of a point matters only while its notes are still to be written after it.
             open_ = [item for item in plan.items[len(plan.student):] if not item.notes and self._fills_ahead <= 0]
             written = {**{("gist", item.id): item.gist for item in (*plan.student, *open_)},
-                       **{("notes", item.id): item.notes for item in plan.items if item.notes}}
+                       **{("notes", item.id): item.text for item in plan.items if item.notes}}
             if any(item.notes for item in plan.items):
                 entry["with_outline"] = len(plan.points)
         self._plan = plan
@@ -282,6 +282,7 @@ class PlanDrafting:
             return (f"Sent back: the gist of {_ids(sent_back, 'gist')} is not in English. Write the outline again with "
                     f"every gist in English. {_OWN_LANGUAGE}")
         head = "Outline." if unfilled and not any(item.notes for item in plan.items) else f"Draft {self._drafts}."
+        entry["lines"] = sum(len(item.notes) for item in plan.items)
         if unfilled:
             head += f" To fill: {', '.join(unfilled)}."
         if found:
@@ -305,7 +306,7 @@ class PlanDrafting:
             item = items.get(id_)
             if item is None or kind == "gist" and item.notes and id_ not in students:
                 return False
-            return text == (item.gist if kind == "gist" else item.notes)
+            return text == (item.gist if kind == "gist" else item.text)
 
         self._translated |= {id_ for (kind, id_), text in self._to_rewrite.items()
                              if kind == "gist" and id_ in items and items[id_].gist != text and is_english(items[id_].gist)}
@@ -367,20 +368,21 @@ class PlanDrafting:
         self._claim_problems = []
         if plan.handoff != NONE_MARK:
             return {}
-        claims = [(item, number, claim) for item in plan.items for number, claim in enumerate(item.run, 1)]
-        outcomes = await self._claims.run([claim for _item, _number, claim in claims], deadline=deadline)
+        claims = [(item.id, line, number, claim) for item in plan.items for line, row in enumerate(item.notes, 1)
+                  for number, claim in enumerate(row.run, 1)]
+        outcomes = await self._claims.run([claim for *_place, claim in claims], deadline=deadline)
         results: Dict[str, List[str]] = {}
-        for (item, number, _claim), outcome in zip(claims, outcomes):
-            results.setdefault(item.id, []).append(str(outcome))
+        for (id_, line, number, _claim), outcome in zip(claims, outcomes):
+            results.setdefault(id_, []).append(str(outcome))
             if outcome.verdict == "fails":
-                self._claim_problems.append(Problem("claim_fails", item.id, f"run {number} {outcome}"))
+                self._claim_problems.append(Problem("claim_fails", id_, f"run {number} {outcome}", line))
         return results
 
     def _problems(self, given: Given) -> List[Problem]:
-        """Every reason to refuse the draft, in the order of its items."""
+        """Every reason to refuse the draft, in the order of its items and their lines."""
         order = {item.id: place for place, item in enumerate(self._plan.items)}
         return sorted([*format_problems(self._plan), *citation_problems(self._plan, given), *self._claim_problems],
-                      key=lambda problem: order.get(problem.where, -1))
+                      key=lambda problem: (order.get(problem.where, -1), problem.line))
 
     def _submit(self, given: Given, entry: Dict[str, Any], may_wait: bool) -> Tuple[str, bool]:
         entry["outcome"] = "refused"
@@ -417,12 +419,12 @@ class PlanDrafting:
     def _refusal(self, problems: List[Problem]) -> str:
         unfilled = [p.where for p in problems if p.code == "not_filled"]
         found = [p for p in problems if p.code != "not_filled"]
-        parts = [f"Not submitted. Not filled: {', '.join(unfilled)}. Fill them now with {FILL}, the notes, basis "
-                 f"and run of each, with {SUBMIT_FIELD} true."] if unfilled else []
+        parts = [f"Not submitted. Not filled: {', '.join(unfilled)}. Fill them now with {FILL}, the notes "
+                 f"of each, with {SUBMIT_FIELD} true."] if unfilled else []
         if found and self._listed:
             parts.append(f"Not submitted: {_places(found)}, as shown with the draft.")
         elif found:
-            parts.append("Not submitted. " + " ".join(f"{p.where}: {p.message}." for p in found))
+            parts.append("Not submitted. " + " ".join(f"{p.place}: {p.message}." for p in found))
         return " ".join(parts)
 
 
@@ -439,7 +441,7 @@ def _ids(words: Sequence[_Words], kind: str) -> str:
 
 
 def _places(problems: List[Problem]) -> str:
-    return ", ".join(dict.fromkeys(problem.where for problem in problems))
+    return ", ".join(dict.fromkeys(problem.place for problem in problems))
 
 
 __all__ = ["FILL", "LEAST_CALL_SECONDS", "MAX_REVISIONS", "OUTLINE", "REVISION_SECONDS", "SUBMIT", "TOOL_NAMES",

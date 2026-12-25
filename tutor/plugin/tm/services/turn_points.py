@@ -7,7 +7,6 @@ never sees them.
 from __future__ import annotations
 
 import dataclasses
-import json
 import logging
 import re
 from html import escape
@@ -20,7 +19,7 @@ from .teaching_plan import CITATION, TurnPlan, cited_materials
 log = logging.getLogger(__name__)
 
 EVENT_TYPE = "turn_points"
-SCHEMA = "tm.turn_points.v1"
+SCHEMA = "tm.turn_points.v2"
 #: Role of a history row that holds the points of an earlier turn; the writer never gets one.
 POINTS_ROLE = "points"
 #: Limits of ``PointMaterial`` in the contract.
@@ -31,7 +30,8 @@ MAX_BYTES = 32 * 1024
 
 #: ``[3]–[5]`` and ``[3–5]`` cite source 4 as well.
 _RANGE = re.compile(r"\[(\d+)(?:\]\s*[-–—~～至到]\s*\[|\s*[-–—~～]\s*)(\d+)\]")
-_OF_THAT_TURN = {"material": "its material", "point": "its point", "student": "its assumption", "wiki": "wiki page"}
+_OF_THAT_TURN = {"material": "its material", "point": "its point", "student": "its assumption", "wiki": "wiki page",
+                 "line": "its line"}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -43,7 +43,7 @@ class EarlierTurn:
         archive_id: reads the turn's original text through the session source.
         reply_index: where the reply is in the request's messages; ``None`` when the turn is not in them.
         student: the student's words of a turn that is not in the messages, otherwise empty.
-        points: the turn's ``turn_points`` data (``tm.turn_points.v1``), already validated.
+        points: the turn's ``turn_points`` data (``tm.turn_points.v2``), already validated.
     """
 
     turns_ago: int
@@ -59,28 +59,21 @@ def earlier_turns(raw: Any) -> Tuple[EarlierTurn, ...]:
 
 
 def event_data(plan: TurnPlan, items: Sequence[Any]) -> Dict[str, Any]:
-    """The ``turn_points`` data of a tutoring plan. Data that is too long goes without its claims.
+    """The ``turn_points`` data of a tutoring plan. The service drops it when it is over :data:`MAX_BYTES`.
 
     Args:
         items: the turn's sources; source ``N`` of the plan is ``items[N - 1]``.
     """
     numbers = set(cited_materials(plan))
     for item in plan.items:
-        numbers |= _cited(item.notes, range(1, len(items) + 1))
+        numbers |= _cited(item.text, range(1, len(items) + 1))
     materials = [row for n in sorted(numbers) if 0 < n <= len(items) and (row := _material(n, items[n - 1]))]
-    data = {"schema": SCHEMA, **plan.stored_points(), "materials": materials}
-    size = len(json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace"))
-    if size > MAX_BYTES:
-        # Of all it holds, only the claims are not read again in a later turn.
-        log.warning("turn_points without claims: %d bytes", size)
-        for item in (*data["student"], *data["points"], *([data["question"]] if data["question"] else [])):
-            item["check"]["run"] = []
-    return data
+    return {"schema": SCHEMA, **plan.stored_points(), "materials": materials}
 
 
-def _cited(say: str, given: Sequence[int]) -> Set[int]:
-    marks = {number for bracket in number_brackets(say, given) if not bracket.indexes for number in bracket.ids}
-    for first, last in ((int(a), int(b)) for a, b in _RANGE.findall(say)):
+def _cited(text: str, given: Sequence[int]) -> Set[int]:
+    marks = {number for bracket in number_brackets(text, given) if not bracket.indexes for number in bracket.ids}
+    for first, last in ((int(a), int(b)) for a, b in _RANGE.findall(text)):
         if {first, last} <= marks:
             marks |= set(given) & set(range(first, last))
     return marks & set(given)
@@ -104,7 +97,8 @@ def for_planner(turn: EarlierTurn, *, can_read: bool) -> str:
 
     Its citations are put into words, and every other number in brackets outside math loses them. Written as
     they were, ``[point 2]`` or ``[2]`` would name an item of the new draft or a source of this turn. Nothing in
-    it can pass for a tag, or for a line on which somebody speaks. The claims are left out; what the other points were judged by stays.
+    it can pass for a tag, or for a line on which somebody speaks. What the lines of
+    the notes rested on is left out.
 
     Args:
         can_read: whether the turn's words can be opened, so that its id is of use.
@@ -122,19 +116,19 @@ def for_planner(turn: EarlierTurn, *, can_read: bool) -> str:
                             if re.search(r"\d", m[2]) else m[0], text)
         return "\n   ".join(_plain(text).splitlines())
 
-    def listed(items: Sequence[Mapping[str, Any]]) -> List[str]:
-        lines = []
-        for item in items:
-            lines.append(f"{_line(item['id'])}. {words(item['say'])}")
-            lines += [f"   {name}: {words(text)}" for name, text in (
-                ("basis", item["basis"]), ("judge", item["check"]["judge"])) if text]
-        return lines
+    def noted(item: Mapping[str, Any]) -> List[str]:
+        lines = [f"   - {words(line['note'])}" for line in item["notes"]] or ["   (not worked out in that turn)"]
+        return [f"{_line(item['id'])}. {words(item['gist'])}", *lines]
 
+    student = [line for item in data["student"] for line in (
+        f"{_line(item['id'])}. {words(item['gist'])}", *([f"   basis: {words(item['basis'])}"] if item["basis"] else []))]
+    points = [line for item in data["points"] for line in noted(item)]
+    asked = data["question"]
     archive = f' archive_id="{escape(turn.archive_id)}"' if can_read else ""
     lines = []
-    for heading, items in (("about the student:", data["student"]), ("points:", data["points"]),
-                           ("question:", [data["question"]] if data["question"] else [])):
-        lines += [heading, *listed(items)] if items else []
+    for heading, rows in (("about the student:", student), ("points:", points),
+                          ("question:", noted(asked) if asked else [])):
+        lines += [heading, *rows] if rows else []
     if materials:
         lines.append("materials of that turn, not retrieved in this one:")
         lines += [f"{row['n']}. " + ", ".join(part for part in (

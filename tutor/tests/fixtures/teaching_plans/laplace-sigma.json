@@ -23,9 +23,13 @@
    "from": [
     "s1"
    ],
-   "notes": "take the Fourier transform as known and say so in the reply; $X(j\\omega)=\\int_{-\\infty}^{\\infty}x(t)e^{-j\\omega t}dt$",
-   "basis": "",
-   "run": []
+   "notes": [
+    {
+     "note": "$X(j\\omega)=\\int_{-\\infty}^{\\infty}x(t)e^{-j\\omega t}dt$, taken as known",
+     "basis": "own knowledge",
+     "run": []
+    }
+   ]
   },
   {
    "id": "2",
@@ -33,9 +37,18 @@
    "from": [
     "1"
    ],
-   "notes": "the two-sided Laplace transform $X(s)=\\int_{-\\infty}^{\\infty}x(t)e^{-st}dt$, $s=\\sigma+j\\omega$, with σ and ω real",
-   "basis": "",
-   "run": []
+   "notes": [
+    {
+     "note": "the two-sided Laplace transform: $X(s)=\\int_{-\\infty}^{\\infty}x(t)e^{-st}dt$",
+     "basis": "own knowledge",
+     "run": []
+    },
+    {
+     "note": "$s=\\sigma+j\\omega$, with σ and ω real",
+     "basis": "own knowledge",
+     "run": []
+    }
+   ]
   },
   {
    "id": "3",
@@ -44,18 +57,27 @@
     "1",
     "2"
    ],
-   "notes": "$e^{-st}=e^{-\\sigma t}e^{-j\\omega t}$, so $X(\\sigma+j\\omega)$ is the Fourier transform of $x(t)e^{-\\sigma t}$",
-   "basis": "",
-   "run": [
+   "notes": [
     {
-     "lhs": "exp(-(s+I*w)*t)",
-     "op": "=",
-     "rhs": "exp(-s*t)*exp(-I*w*t)",
-     "vars": {
-      "s": "real",
-      "w": "real",
-      "t": "real"
-     }
+     "note": "$e^{-st}=e^{-\\sigma t}e^{-j\\omega t}$",
+     "basis": "[point 2]",
+     "run": [
+      {
+       "lhs": "exp(-(s+I*w)*t)",
+       "op": "=",
+       "rhs": "exp(-s*t)*exp(-I*w*t)",
+       "vars": {
+        "s": "real",
+        "w": "real",
+        "t": "real"
+       }
+      }
+     ]
+    },
+    {
+     "note": "so $X(\\sigma+j\\omega)$ is the Fourier transform of $x(t)e^{-\\sigma t}$",
+     "basis": "[line 1]",
+     "run": []
     }
    ]
   },
@@ -65,17 +87,26 @@
    "from": [
     "3"
    ],
-   "notes": "what σ does: the signal is first multiplied by $e^{-\\sigma t}$, then Fourier transformed; for $\\sigma>0$ the factor gets smaller as t grows",
-   "basis": "",
-   "run": [
+   "notes": [
     {
-     "lhs": "diff(exp(-s*t), t)",
-     "op": "<",
-     "rhs": "0",
-     "vars": {
-      "s": "positive",
-      "t": "real"
-     }
+     "note": "the signal is first multiplied by $e^{-\\sigma t}$, then Fourier transformed",
+     "basis": "[point 3]",
+     "run": []
+    },
+    {
+     "note": "for $\\sigma>0$ the factor gets smaller as t grows",
+     "basis": "[line 1]",
+     "run": [
+      {
+       "lhs": "diff(exp(-s*t), t)",
+       "op": "<",
+       "rhs": "0",
+       "vars": {
+        "s": "positive",
+        "t": "real"
+       }
+      }
+     ]
     }
    ]
   },
@@ -86,23 +117,38 @@
     "s2",
     "s3"
    ],
-   "notes": "example: $x(t)=e^{2t}u(t)$. Fourier transformed directly, the integrand has modulus $e^{2t}$ for $t\\ge0$, and $\\int_0^\\infty e^{2t}dt$ diverges: there is no Fourier transform",
-   "basis": "made up",
-   "run": [
+   "notes": [
     {
-     "lhs": "abs(exp(2*t)*exp(-I*w*t))",
-     "op": "=",
-     "rhs": "exp(2*t)",
-     "vars": {
-      "t": "real",
-      "w": "real"
-     }
+     "note": "example: $x(t)=e^{2t}u(t)$",
+     "basis": "made up",
+     "run": []
     },
     {
-     "lhs": "integrate(exp(2*t), t, 0, oo)",
-     "op": "=",
-     "rhs": "oo",
-     "vars": {}
+     "note": "Fourier transformed directly, the integrand has modulus $e^{2t}$ for $t\\ge0$",
+     "basis": "[line 1]",
+     "run": [
+      {
+       "lhs": "abs(exp(2*t)*exp(-I*w*t))",
+       "op": "=",
+       "rhs": "exp(2*t)",
+       "vars": {
+        "t": "real",
+        "w": "real"
+       }
+      }
+     ]
+    },
+    {
+     "note": "$\\int_0^\\infty e^{2t}dt$ diverges, so there is no Fourier transform",
+     "basis": "[line 2]",
+     "run": [
+      {
+       "lhs": "integrate(exp(2*t), t, 0, oo)",
+       "op": "=",
+       "rhs": "oo",
+       "vars": {}
+      }
+     ]
     }
    ]
   },
@@ -113,34 +159,48 @@
     "4",
     "5"
    ],
-   "notes": "multiplied by $e^{-\\sigma t}$ the modulus is $e^{(2-\\sigma)t}$: for $\\sigma>2$ it converges, $X(s)=1/(s-2)$; for $\\sigma\\le2$ it does not",
-   "basis": "",
-   "run": [
+   "notes": [
     {
-     "lhs": "integrate(exp(-(s+I*w-2)*t), t, 0, oo)",
-     "op": "=",
-     "rhs": "1/(s+I*w-2)",
-     "vars": {
-      "s": [
-       "interval",
-       2,
-       "oo"
-      ],
-      "w": "real"
-     }
+     "note": "multiplied by $e^{-\\sigma t}$ the modulus is $e^{(2-\\sigma)t}$",
+     "basis": "[point 5]",
+     "run": []
     },
     {
-     "lhs": "integrate(exp((2-s)*t), t, 0, oo)",
-     "op": "=",
-     "rhs": "oo",
-     "vars": {
-      "s": [
-       "interval",
-       "-oo",
-       2,
-       "(]"
-      ]
-     }
+     "note": "for $\\sigma>2$ it converges: $X(s)=1/(s-2)$",
+     "basis": "[line 1]",
+     "run": [
+      {
+       "lhs": "integrate(exp(-(s+I*w-2)*t), t, 0, oo)",
+       "op": "=",
+       "rhs": "1/(s+I*w-2)",
+       "vars": {
+        "s": [
+         "interval",
+         2,
+         "oo"
+        ],
+        "w": "real"
+       }
+      },
+      {
+       "lhs": "integrate(exp((2-s)*t), t, 0, oo)",
+       "op": "=",
+       "rhs": "oo",
+       "vars": {
+        "s": [
+         "interval",
+         "-oo",
+         2,
+         "(]"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "note": "for $\\sigma\\le2$ it does not",
+     "basis": "[line 1]",
+     "run": []
     }
    ]
   },
@@ -151,19 +211,23 @@
     "3",
     "s2"
    ],
-   "notes": "convergence depends on σ alone, not on ω: $|x(t)e^{-st}|=|x(t)|e^{-\\sigma t}$",
-   "basis": "",
-   "run": [
+   "notes": [
     {
-     "lhs": "abs(x*exp(-(s+I*w)*t))",
-     "op": "=",
-     "rhs": "abs(x)*exp(-s*t)",
-     "vars": {
-      "x": "complex",
-      "s": "real",
-      "w": "real",
-      "t": "real"
-     }
+     "note": "$|x(t)e^{-st}|=|x(t)|e^{-\\sigma t}$, so convergence depends on σ alone, not on ω",
+     "basis": "[point 3]",
+     "run": [
+      {
+       "lhs": "abs(x*exp(-(s+I*w)*t))",
+       "op": "=",
+       "rhs": "abs(x)*exp(-s*t)",
+       "vars": {
+        "x": "complex",
+        "s": "real",
+        "w": "real",
+        "t": "real"
+       }
+      }
+     ]
     }
    ]
   },
@@ -174,9 +238,18 @@
     "6",
     "7"
    ],
-   "notes": "region of convergence (ROC, new: the σ for which the integral converges); here $\\sigma>2$",
-   "basis": "",
-   "run": []
+   "notes": [
+    {
+     "note": "region of convergence (ROC, new: the σ for which the integral converges)",
+     "basis": "own knowledge",
+     "run": []
+    },
+    {
+     "note": "here it is $\\sigma>2$",
+     "basis": "[point 6]",
+     "run": []
+    }
+   ]
   },
   {
    "id": "9",
@@ -186,9 +259,23 @@
     "5",
     "8"
    ],
-   "notes": "at $\\sigma=0$ it is the Fourier transform; for a signal whose region contains 0, $s=j\\omega$ gives its Fourier transform. Here the region leaves 0 out, which is what 5 found",
-   "basis": "",
-   "run": []
+   "notes": [
+    {
+     "note": "at $\\sigma=0$ it is the Fourier transform",
+     "basis": "[point 2]",
+     "run": []
+    },
+    {
+     "note": "for a signal whose region contains 0, $s=j\\omega$ gives its Fourier transform",
+     "basis": "[line 1]",
+     "run": []
+    },
+    {
+     "note": "here the region leaves 0 out, which is what point 5 found",
+     "basis": "[point 5], [point 8]",
+     "run": []
+    }
+   ]
   }
  ],
  "question": null,

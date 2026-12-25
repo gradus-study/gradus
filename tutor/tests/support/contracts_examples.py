@@ -115,16 +115,16 @@ def _attachment_requests(minimal: dict[str, Any]) -> dict[str, Any]:
 
 #: The points of one synthetic turn, with an assumption about the student and one material.
 TURN_POINTS = {
-    "schema": "tm.turn_points.v1",
-    "student": [{"id": "s1", "say": "知道负数的平方是正数", "basis": "猜的：题目没有写",
-                 "check": {"run": [], "judge": "他问为什么是正数，就是猜错了"}}],
+    "schema": "tm.turn_points.v2",
+    "student": [{"id": "s1", "gist": "知道负数的平方是正数", "basis": "猜的：题目没有写"}],
     "points": [
-        {"id": "1", "say": "$(x-1)^2 \\ge 0$，$x=1$ 时取等号，见 [2]", "basis": "[student s1]；[material 2]",
-         "check": {"run": [{"lhs": "(x-1)**2", "op": ">=", "rhs": "0", "vars": {"x": "real"}}], "judge": ""}},
-        {"id": "2", "say": "所以 $x^2+1 \\ge 2x$", "basis": "由 [point 1]",
-         "check": {"run": [], "judge": "把 1 展开、移项就得到"}},
+        {"id": "1", "gist": "$(x-1)^2$ 不会是负数，最小是 0", "from": ["s1"],
+         "notes": [{"note": "$(x-1)^2 \\ge 0$，见 [2]", "basis": "[material 2]"},
+                   {"note": "所以只在 $x=1$ 时等于 0", "basis": "[line 1]"}]},
+        {"id": "2", "gist": "$x^2+1$ 不小于 $2x$，因为它们的差就是 $(x-1)^2$", "from": ["1"],
+         "notes": [{"note": "$x^2-2x+1=(x-1)^2$", "basis": "own knowledge"}]},
     ],
-    "question": None,
+    "question": {"id": "q1", "gist": "学生能不能自己找出取等号的地方", "from": ["2"], "notes": []},
     "materials": [{"n": 2, "source_identity": "course_material", "title": "合成教材", "page": 12,
                    "chunk_ids": ["chunk-synthetic-1"]}],
 }

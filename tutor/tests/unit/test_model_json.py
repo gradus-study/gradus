@@ -85,13 +85,13 @@ _STUDENT = '{"student": [], "points": [{"id": "1", "gist": "a", "from": []}, {"i
     (_STUDENT + ', "question": null, "shape": null, "handoff": "academic_affairs", "x": {}}', OUTLINE_SCHEMA, '>>>"question"'),
     ('{"student": [], "points": [], "question": {"id": "q1", "gist": "a", "from": [], "handoff": "none", "shape": []}',
      OUTLINE_SCHEMA, '>>>"handoff"'),
-    ('{"items": [{"id": "1", "notes": "a", "run": [], "submit": true}]', FILL_SCHEMA, '>>>"submit"'),
-    ('{"items": [{"id": "1", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {}, "basis": "made up"}]}', FILL_SCHEMA,
+    ('{"items": [{"id": "1", "notes": [{"note": "a", "run": []}], "submit": true}]', FILL_SCHEMA, '>>>"submit"'),
+    ('{"items": [{"id": "1", "notes": [{"note": "a", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {}, "basis": "made up"}]}]}', FILL_SCHEMA,
      '>>>"basis"'),
-    ('{"items": [{"id": "1", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {"x": "real", "basis": ""}}]}',
+    ('{"items": [{"id": "1", "notes": [{"note": "a", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {"x": "real", "basis": ""}}]}]}',
      FILL_SCHEMA, '>>>"basis"'),
-    ('{"items": [{"id": "1", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {}}, {"id": "2", "notes": "b"}]}',
-     FILL_SCHEMA, '>>>"id": "2"'),
+    ('{"items": [{"id": "1", "notes": [{"note": "a", "run": [{"lhs": "1", "op": "=", "rhs": "1", "vars": {}}, {"note": "b"}]}]}',
+     FILL_SCHEMA, '>>>"note": "b"'),
     ('{"items": [{"id": "1", "from": ["s1", {"id": "2", "notes": "b"}]}', FILL_SCHEMA, '>>>"id": "2"'),
 ])
 def test_nothing_is_completed_when_a_field_would_end_up_in_the_wrong_place(raw, schema, place):

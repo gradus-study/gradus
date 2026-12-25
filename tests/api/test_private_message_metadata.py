@@ -21,8 +21,8 @@ ANSWER = "the visible answer"
 #: One mark for each private part of a stored answer.
 PRIVATE = {
     TURN_POINTS_METADATA_KEY: {
-        "schema": "tm.turn_points.v1",
-        "points": [{"say": "PRIVATE-points"}],
+        "schema": "tm.turn_points.v2",
+        "points": [{"gist": "PRIVATE-points"}],
     },
     "tm_turn_focus": {"kp_id": "kp", "relation": "teach", "summary": "PRIVATE-focus"},
     "model_turn": {"version": 1, "messages": [{"role": "user", "content": "PRIVATE-model-turn"}]},

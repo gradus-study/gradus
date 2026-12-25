@@ -1,11 +1,26 @@
 """Teaching plans in the shape the planner writes them, for tests that need one."""
 
-FILLING = ("notes", "basis", "run")
+FILLING = ("notes",)
 
 
-def item(id_, notes, basis="", run=(), rests_on=(), gist="OUTLINED"):
-    """One item, outlined and filled."""
-    return {"id": id_, "gist": gist, "from": list(rests_on), "notes": notes, "basis": basis, "run": list(run)}
+def line(note, basis="own knowledge", run=(), **cells):
+    """One line of notes."""
+    return {"note": note, "basis": basis, "run": list(run), **cells}
+
+
+def item(id_, notes, basis="own knowledge", run=(), rests_on=(), gist="OUTLINED"):
+    """One item, outlined and filled: ``notes`` is its one line, or a list of lines."""
+    notes = notes if isinstance(notes, list) else [line(notes, basis, run)] if notes else []
+    return {"id": id_, "gist": gist, "from": list(rests_on), "notes": notes}
+
+
+def cells(notes=None, basis=None, run=None, **others):
+    """The cells of an entry that writes one line of notes, or changes the basis or run of the first."""
+    if notes is not None:
+        others["notes"] = [line(notes, "own knowledge" if basis is None else basis, run or ())] if notes else []
+    elif basis is not None or run is not None:
+        others["notes"] = [{"line": 1, "note": None, "basis": basis, "run": run}]
+    return others
 
 
 def assumption(id_, gist, basis="guess"):

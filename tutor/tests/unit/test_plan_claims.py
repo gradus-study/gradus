@@ -200,7 +200,7 @@ def test_with_calculation_switched_off_nothing_runs_and_nothing_fails():
 
 def test_the_worked_plans_claims_are_not_refuted_and_a_wrong_sign_is():
     points = json.loads(SAMPLE.read_text(encoding="utf-8"))["points"]
-    claims = {point["id"]: point["run"] for point in points}
+    claims = {point["id"]: [claim for line in point["notes"] for claim in line["run"]] for point in points}
     wrong = dict(claims["3"][0], rhs="exp(-s*t)*exp(I*w*t)")
     results = run(pc.ClaimRunner(), [claims["3"][0], claims["6"][0], wrong])
     # The integral has a complex exponent, which the engines often cannot decide; it must not be refuted.

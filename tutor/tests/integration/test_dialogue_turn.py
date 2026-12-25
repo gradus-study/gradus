@@ -1723,7 +1723,7 @@ def test_a_turn_reports_the_points_it_was_written_from(service_files) -> None:  
     turn = _turn(service_files, Script([plan("一般形式 [1]", student=[assumption("s1", "学过配方", "猜的")])]),
                  valves=_dialogue())
     (points,) = [event["data"] for event in turn.events if event["type"] == "turn_points"]
-    assert points["schema"] == "tm.turn_points.v1" and points["student"][0]["say"] == "学过配方"
+    assert points["schema"] == "tm.turn_points.v2" and points["student"][0]["gist"] == "学过配方"
     assert [row["n"] for row in points["materials"]] == [1] and points["question"]["id"] == "q1"
     assert "学过配方" not in turn.text
 
