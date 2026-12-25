@@ -1,5 +1,9 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
+import type { ReaderTabTarget } from "@/core/reading/reader-target";
+
+export type { ReaderTabTarget };
+
 /**
  * URL state for the chat side panel's reader tab.
  *
@@ -15,16 +19,6 @@
  * All other query parameters are preserved, so a shared link keeps its
  * workspace scope and any conversation-specific state.
  */
-export interface ReaderTabTarget {
-  bookId: string;
-  pageId: string;
-  citedPageId?: string | null;
-  /** Adapter override; `synth` selects the synthetic demo book. */
-  source?: string | null;
-  /** Human label for the tab strip and view transitions. */
-  label?: string | null;
-}
-
 export const READER_SIDEBAR_BOOK_PARAM = "readerBook";
 export const READER_SIDEBAR_PAGE_PARAM = "readerPage";
 export const READER_SIDEBAR_CITED_PARAM = "readerCited";
