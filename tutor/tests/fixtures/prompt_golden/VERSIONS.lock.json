@@ -36,44 +36,44 @@
     "version": 5
   },
   "dialogue/planner/wiki/A1-first-contact": {
-    "sha256": "9e2b66cf4ade7893e268a7bccdf9a98e9ff4dfa71f114ee2db6bbf7e89eaa381",
-    "version": 5
+    "sha256": "2e741aa1428444919e2fce1c30e395facb19f300f6772a8f86d131c6ec4f9597",
+    "version": 6
   },
   "dialogue/planner/wiki/A2-precise-definition": {
-    "sha256": "148eb8351d37c919b3fb3bb1a31916dbbd4c4b7619dfafc18d6e09d65cc93194",
-    "version": 5
+    "sha256": "a92449b080612021cd11c50e96a613e6ea315306d9d712bfbcd123c3131b266a",
+    "version": 6
   },
   "dialogue/planner/wiki/A3-why-or-what-for": {
-    "sha256": "a300dee8820cbcf7a1a8679b491fea71bc22325e0cba50082d4ac1e1db85f22a",
-    "version": 5
+    "sha256": "13205e12a5df87eee9f1c61923fdf6e201ed6b158e4aa901588ae8b8f4abe400",
+    "version": 6
   },
   "dialogue/planner/wiki/A4-overview-first": {
-    "sha256": "dd556cd34e44455ce3021930c1d204955180f78ba2e4428c12eee4d428266f06",
-    "version": 6
-  },
-  "dialogue/planner/wiki/A5-task-in-hand": {
-    "sha256": "77ba56132527b4765545fbd03d255b95916b35ac574a2d23586a75aa5157a2a5",
-    "version": 6
-  },
-  "dialogue/planner/wiki/A6-stuck-in-their-material": {
-    "sha256": "be46654d504e996afda4485778714fb7f879e78ab65e669ec51f57ca72cc3619",
+    "sha256": "1d408637e475604a00ef766e23e450987e82acc8e1343006fce71407e76b36ad",
     "version": 7
   },
+  "dialogue/planner/wiki/A5-task-in-hand": {
+    "sha256": "43b1e9cf2866d01f492a7aaf2d22499956a969e6b83c265a1af397342e7e2bc0",
+    "version": 7
+  },
+  "dialogue/planner/wiki/A6-stuck-in-their-material": {
+    "sha256": "8e765dd33009da0acd40bafa9fbf1be3ab2f1febaf6ffb66a220c0830c16d13c",
+    "version": 8
+  },
   "dialogue/planner/wiki/A8-summary-or-comparison": {
-    "sha256": "9194410f5b18b8a177fe345a20136db767d062d875198557829d5fb1ccc27d27",
-    "version": 3
+    "sha256": "fb49a0151d26f3f1c7203c346d68dce3e39a266752e10ebb695179a79af4f783",
+    "version": 4
   },
   "dialogue/planner/wiki/B1-fact-or-answer": {
-    "sha256": "bcf0cb83d7ebc105649d91e3ceda606e31d0a1065ddd7f14bbb012fe00d58a2c",
-    "version": 10
+    "sha256": "c0fbbf896d5233510e81c6e55258d47adf49758d7f6502ed63264876e18d17b4",
+    "version": 11
   },
   "dialogue/planner/wiki/B2-proof-or-derivation": {
-    "sha256": "239b3abaa7048e8586553c1629a4f383e28a9052e082ff5e6fa2beee2b144009",
-    "version": 5
+    "sha256": "1f4c29d63a56c0d4ef34b849e794ef69c78e3b0172e6724c880e0ad2c2d6c339",
+    "version": 6
   },
   "dialogue/planner/wiki/B3-intuition-or-example": {
-    "sha256": "f6c269e67841caac4ae6dfb8fd28e03be321214164f153ba0b32f2a7d37c7072",
-    "version": 4
+    "sha256": "5b9dcb8f53bcd3925faab5024ef522f35b526591110c9567e9c10465361a3f78",
+    "version": 5
   },
   "dialogue/planner/wiki/C1-own-work-or-conjecture": {
     "sha256": "5abbdc561c171447ea1545f618cd9fbf448441df1919a0b969d66b143ff972ca",
@@ -116,12 +116,12 @@
     "version": 3
   },
   "dialogue/planner/wiki/T1-names-and-notation": {
-    "sha256": "a97c5d02d775d6b1bf807dc5de9c078e052e8735b964e62281e62bd42c7510af",
-    "version": 9
+    "sha256": "03dd176312cf0f9710957f7ae785c7225586a38df46912ff686cee45ea4b4f9b",
+    "version": 10
   },
   "dialogue/planner/wiki/T2-example-and-formal": {
-    "sha256": "4c6f8085d075feefb557d29315c13b5c496f7571249496e524a73ce356dcb4b3",
-    "version": 2
+    "sha256": "51cd140d02b911d18dd53733a382fffbd9e7dbdce3fb531dcb6aee16b1c11505",
+    "version": 3
   },
   "dialogue/planner/wiki/T3-how-much-per-turn": {
     "sha256": "f40a3382ad1b3c8279aa094d6ba47b14b65b5587ba027b347cdf23074290f4ff",
@@ -132,8 +132,8 @@
     "version": 4
   },
   "dialogue/planner/wiki/T5-scaffold-toward-insight": {
-    "sha256": "ae9f4c731af7b7789957ec524bd0863f29404f5d563643c6e362fcd21c40f3cd",
-    "version": 4
+    "sha256": "4865ad87237b4ef074bb43bbcabece5d9474f66e81e617318b7538487d0a2ee8",
+    "version": 5
   },
   "dialogue/planner/wiki/T6-using-retrieved-material": {
     "sha256": "7b09e37cd729ececd2698a2bb1d2c3e372a66f9170731415e71805f8ab8ea0c7",

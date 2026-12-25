@@ -1,6 +1,6 @@
-<!-- version: 9 -->
+<!-- version: 10 -->
 <!-- src: "introduce before use" means that, reading in order, every object the student meets has already been introduced; the student never has to fill a gap. Applies to terms, symbols, named results, abbreviations and objects alike. Mayer pre-training principle (d≈0.85): names and parts first, then the process. Hinds 1999; Nathan & Petrosino 2003: experts underestimate novice difficulty and reminders do not fix it (so notation facts come from code). Chi, Siler & Jeong 2004 (p.382–385): tutors assume students share their knowledge. VanLehn et al. 2003 (p.226): the definitions of a principle's terms are part of its key ideas; more key ideas, harder to learn. -->
-<!-- cases: written for this page. Cauchy–Schwarz via p(t)=⟨u+tv,u+tv⟩ ≥ 0, discriminant ≤ 0. Loading dose = target concentration × Vd (intravenous). After 4–5 half-lives 94–97% of steady state; half-life 36 h gives 6–7.5 days. Normal mean with known variance: posterior precision = prior precision + n × data precision; 1/4 + 3/4 = 1. -->
+<!-- cases: Statistics case: moves from MIT OpenCourseWare 18.05 (Spring 2022), class 15 prep notes §7, ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/, CC BY-NC-SA 4.0, situation and moves only; and S. P. Thompson, Calculus Made Easy, ch. 1, gutenberg.org/ebooks/33283, public domain in the US, Thompson's year of death not yet checked, so nothing translated. Taken: 18.05 writes the update once with reciprocals of variances, then gives the reciprocals short names to make it readable, and reads the posterior mean as a weighted average; Thompson gives a symbol a plain reading alongside its formal name. Changed: there no student brings their own σ to a book's τ, here the student does; symbols, numbers and wording new. Checked: posterior mean (μ₀/σ₀² + n x̄/σ²)/(1/σ₀² + n/σ²) = (τ₀μ₀ + nτx̄)/(τ₀ + nτ); σ₀ = 3, σ = 6, n = 12: 1/9 + 12/36 = 4/9, weights 1/4 and 3/4, 0.25·10 + 0.75·14 = 13, posterior sd √(9/4) = 1.5. Linear algebra case: line of thought from G. H. Hardy, A Course of Pure Mathematics, 3rd ed. (1921), ch. I, misc. example 10, p.37, and §63, gutenberg.org/ebooks/38769, public domain in the US, Hardy's year of death not yet checked, so nothing translated; the answer key that names the inequality without its content follows the Reference Desk reply cited on B2 (Mathematics, 2009 May 17, CC BY-SA 4.0, situation only). Taken: Cauchy–Schwarz from an identity checked by expanding, with a square subtracted, no quadratic-function fact needed; a result used in a proof is written out where it is used. Changed: the plane case only, (a² + b²)(c² + d²) − (ac + bd)² = (ad − bc)², in the student's dot notation. Checked: expansion by hand and on 1000 random quadruples. Chemistry case: line of thought from Michael Faraday, Experimental Researches in Electricity, vol. I, series VII, §661–666 (1834), gutenberg.org/ebooks/14986, public domain in the US, Faraday's year of death not yet checked, so nothing translated. Taken: the reader is about to follow electrolysis; the misleading old names are set aside, each new term gets a line or two, all are then used at once on one example, and only these are used. Changed: his lead chloride replaced by copper chloride solution with graphite electrodes; five terms; the student's mix-up of anion and cathode added. Checked: cathode on the negative terminal, reduction, Cu²⁺ + 2e⁻ → Cu; anode on the positive terminal, oxidation, 2Cl⁻ → Cl₂ + 2e⁻; cations move to the cathode, anions to the anode. -->
 
 # T1 Names and notation
 
@@ -30,45 +30,53 @@ Around that principle, good teachers do a few things consistently:
 
 The student writes everything with standard deviations and is reading a chapter that uses precision. The page will stay in front of them, so $\tau$ cannot be avoided.
 
-> **学生：** 正态分布的均值未知，观测的标准差 $\sigma$ 已知。书上说看的数据越多，后验就越窄，可是那一页全是 $\tau$，我看不懂。
+> **学生：** 正态均值的后验，书上写成 $\mu_{\text{后验}}=\dfrac{\tau_0\mu_0+n\tau\bar x}{\tau_0+n\tau}$。前面一直用的是 $\sigma$，这一页突然全是 $\tau$，看不懂
 >
-> **导师：** 书上的 $\tau$ 叫精度（precision），就是方差的倒数：你写 $\sigma=2$，书上就写 $\tau=1/\sigma^2=1/4$。越窄，$\tau$ 越大。
+> **导师：** 先用你的 $\sigma$ 写一遍。先验是均值 $\mu_0$、标准差 $\sigma_0$ 的正态，观测的标准差 $\sigma$ 已知，看了 $n$ 个数据，平均是 $\bar x$：
 >
-> 书上那一行说的是：后验的精度 = 先验的精度 + 每个观测的精度之和。换成你的写法，先验标准差记作 $\sigma_0$，看了 $n$ 个数据：
+> $$\mu_{\text{后验}}=\frac{\mu_0/\sigma_0^2+n\bar x/\sigma^2}{1/\sigma_0^2+n/\sigma^2}$$
 >
-> $$\frac1{\sigma_{\text{后验}}^2}=\frac1{\sigma_0^2}+\frac n{\sigma^2}$$
+> 到处都是“方差分之一”，书上就给它起了个名字：$\tau=1/\sigma^2$，叫精度（precision），可以读成“有多准”，方差越小，$\tau$ 越大。$\tau_0=1/\sigma_0^2$ 是先验的精度。把它们换进去，就是书上那一行。
 >
-> $n$ 越大，右边越大，$\sigma_{\text{后验}}$ 就越小。比如 $\sigma_0=\sigma=2$，看 3 个数据，右边是 $\frac14+\frac34=1$，标准差从 2 降到 1。
+> 换完再看，它是 $\mu_0$ 和 $\bar x$ 的加权平均，权重是各自的精度。比如 $\sigma_0=3$，$\sigma=6$，看 12 个数据：$\tau_0=\frac19$，$n\tau=\frac{12}{36}=\frac13$，数据占 $\frac34$，先验占 $\frac14$。$\mu_0=10$、$\bar x=14$ 时，后验均值是 13。后验的精度是两者相加，$\frac19+\frac13=\frac49$，标准差是 1.5。
 
-$\tau$ is defined before the sentence that needs it, with the student's own number, and $\sigma$ stays throughout. $\sigma_0$ is new too, and is named in the line before the formula.
+The book's line is first written in the student's own symbols, so they see what $\tau$ stands for before they meet it; then the name, with a plain reading, and the book's line follows from it. $\mu_0$, $\sigma_0$ and $\bar x$ are new too, and are named in the sentence before the formula.
 
 ### Linear algebra: a tool the proof relies on
 
-> **学生：** $|u\cdot v|\le|u|\,|v|$ 怎么证？
+> **学生：** 参考答案就一句“由柯西–施瓦茨不等式，$|u\cdot v|\le|u|\,|v|$”。我们只学了平面向量，这个不等式说的到底是啥，怎么证？
 >
-> **导师：** 先说一个要用的事实：二次函数 $at^2+bt+c$（$a>0$）如果处处不小于 0，那么 $b^2-4ac\le0$。否则它有两个不同的实根，在两根之间就是负的。
+> **导师：** 它说的就是这一行：两个向量点积的绝对值，不超过它们长度的乘积。
 >
-> $v=0$ 时两边都是 0。$v\ne0$ 时，对任意实数 $t$，$u+tv$ 的长度的平方不小于 0：
+> 证明要用一个等式，把两边展开就能核对：
 >
-> $$(u+tv)\cdot(u+tv)=|v|^2t^2+2(u\cdot v)\,t+|u|^2\ge0$$
+> $$(a^2+b^2)(c^2+d^2)-(ac+bd)^2=(ad-bc)^2$$
 >
-> 这是 $t$ 的二次函数，用刚才的事实：$4(u\cdot v)^2-4|u|^2|v|^2\le0$。移项，两边开方，就是要证的式子。
+> 左边展开后 $a^2c^2$ 和 $b^2d^2$ 抵消，剩下 $a^2d^2+b^2c^2-2abcd$，正是右边。
+>
+> 设 $u=(a,b)$，$v=(c,d)$，那么 $|u|^2=a^2+b^2$，$|v|^2=c^2+d^2$，$u\cdot v=ac+bd$。等式右边是平方，不小于 0，所以 $(u\cdot v)^2\le|u|^2|v|^2$，两边开方，就是要证的式子。
 
-The fact about quadratics is stated with its reason before the proof needs it, so nothing is left for the student to fill in. Many books write $\langle u,v\rangle$ here; the student writes a dot, so the proof does too.
+The answer key named the result; the student needed what it says and why it holds. The identity is stated and checked before the proof uses it, so nothing is left for the student to fill in. They work in the plane and write a dot, so the proof does too.
 
-### Pharmacology: three names, given first
+### Chemistry: five names, given first
 
-> **学生：** 有些药为什么第一次要给一个很大的负荷剂量？先把要用的术语列清楚，再讲。
+> **学生：** 电解这块阴极阳极我老搞混。先把要用的词列清楚，再讲氯化铜溶液通电是怎么回事
 >
-> **导师：** 要用三个词：
+> **导师：** 要用五个词：
 >
-> - 分布容积（volume of distribution）$V_d$：把体内的药全部溶在多少升液体里，浓度才等于血浆里测到的浓度。
-> - 半衰期（half-life）$t_{1/2}$：血药浓度降到一半要多久。
-> - 稳态（steady state）：每次给进去的药正好补上两次给药之间排掉的，浓度不再往上积。
+> - 电极：插进溶液、连着电源的导体，这里用石墨棒。
+> - 阴极：接电源负极的电极，在它上面发生还原，也就是得到电子。
+> - 阳极：接电源正极的电极，在它上面发生氧化，也就是失去电子。
+> - 阳离子：带正电的离子。
+> - 阴离子：带负电的离子。
 >
-> 每次都给一样的剂量，要过 4 到 5 个半衰期才接近稳态。如果 $t_{1/2}$ 是 36 小时，就要等大约一个星期。病情等不了，就先静脉给一次“目标浓度 $\times V_d$”，一次把整个分布容积填到目标浓度。以后每次只要补上排掉的那部分。
+> 氯化铜溶液里有阳离子 $\text{Cu}^{2+}$ 和阴离子 $\text{Cl}^-$。通电后 $\text{Cu}^{2+}$ 移向阴极，得到电子，析出铜：$\text{Cu}^{2+}+2e^-\to\text{Cu}$。$\text{Cl}^-$ 移向阳极，失去电子，放出氯气：$2\text{Cl}^-\to\text{Cl}_2\uparrow+2e^-$。
+>
+> **学生：** 等下，阴离子去的是阳极？我一直以为阴离子去阴极
+>
+> **导师：** 去阳极。电解时，名字里的“阴”“阳”说的是正负，不是同名的凑在一起：阴极接负极，带负电，吸过去的是带正电的阳离子。
 
-This student asked for the terms up front, and the explanation then uses only those three.
+This student asked for the terms up front; each got one line in words they already had, and the example then used only those five. The slip that followed came from the names themselves, and the reply corrected it with the definitions just given.
 
 ## Why
 

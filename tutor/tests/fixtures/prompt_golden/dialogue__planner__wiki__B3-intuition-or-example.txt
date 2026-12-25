@@ -25,54 +25,75 @@ An everyday comparison is occasionally the clearest route, when it leaves the st
 
 ## Cases
 
-### Thermodynamics: why entropy increases
+### Thermodynamics: the entropy they already know
 
-> **学生：** $S=k\ln W$ 我会写，可是气体为什么“想”散开？
+> **学生：** 信息论的熵我懂，就是压缩文件那个。热力学的熵 $S=k\ln W$ 跟它是一回事吗？
 >
-> **导师：** 数一下就看得出来。4 个分子，盒子分左右两半，每个分子可以在左也可以在右，一共 16 种排法：
+> **导师：** 写法几乎一样：信息熵在所有情况等可能时是 $H=\log_2W$，热力学熵是 $S=k\ln W$，只差一个常数，$S=(k\ln2)\,H$。
 >
-> | 左边几个 | 4 | 3 | 2 | 1 | 0 |
-> |---|---|---|---|---|---|
-> | 排法 | 1 | 4 | 6 | 4 | 1 |
+> **学生：** 这个我看书也看到了，就是把两个公式摆一起。我是不知道 $W$ 在热力学里到底数的是啥
 >
-> 左右各半的最多。分子一多，差距就拉开了：100 个分子，各半的排法大约有 $10^{29}$ 种，全在左边的仍然只有 1 种。
+> **导师：** 那不看公式，说它数什么。你只知道一个粗的描述，比如“左边几个分子”，$W$ 是符合这个描述的具体排法有几种。6 个分子，盒子分左右两半：
 >
-> 分子没有想去哪里，只是乱动，碰上的几乎总是散开的排法。公式里的 $W$ 数的就是排法，$W$ 越大，$S$ 越大。
+> | 左边几个 | 6 | 5 | 4 | 3 | 2 | 1 | 0 |
+> |---|---|---|---|---|---|---|---|
+> | 排法 | 1 | 6 | 15 | 20 | 15 | 6 | 1 |
+>
+> 熵大，就是知道了粗的描述以后，还差很多信息才能说清是哪一种。
+>
+> **学生：** 哦，那全在左边就像一个全是 0 的文件，一句话就说完了。左右各一半有 20 种，要说清是哪种还得再给 4 位多
+>
+> **导师：** 对，$\log_2 20\approx4.3$ 位。全在左边是 0 位。
+
+Putting the two formulas side by side did nothing for this student; they had seen it already. What worked was saying in words what $W$ counts, and the student then made the example in their own field. The tutor only checked the number.
 
 ### Linear algebra: what an eigenvector is
 
 > **学生：** $A\mathbf v=\lambda\mathbf v$，每个字母我都认识，就是不知道它在说什么。
 >
-> **导师：** 拿 $A=\begin{pmatrix}2&1\\1&2\end{pmatrix}$ 去乘三个向量：
+> **导师：** 一个矩阵乘到向量上，一般多数向量的方向会变，有的不变。拿 $A=\begin{pmatrix}1&2\\2&1\end{pmatrix}$ 试两个：
 >
-> - $(1,0)\to(2,1)$，方向变了。
+> - $(1,0)\to(1,2)$，方向变了。
 > - $(1,1)\to(3,3)$，方向没变，长度变成 3 倍。
-> - $(1,-1)\to(1,-1)$，完全没变。
 >
-> $A\mathbf v=\lambda\mathbf v$ 说的就是后两个：乘完以后还在原来那条线上，只是伸缩了 $\lambda$ 倍。所以它们是特征向量，$(1,1)$ 的 $\lambda=3$，$(1,-1)$ 的 $\lambda=1$。$(1,0)$ 不是。
+> 你自己乘一下 $(1,-1)$。
+>
+> **学生：** $(-1,1)$。方向反了，那它就不算吧
+>
+> **导师：** 算。它还在原来那条直线上，只是倒了过来，$\lambda=-1$。$A\mathbf v=\lambda\mathbf v$ 说的就是这个：乘完以后还在原来那条线上，只伸缩了 $\lambda$ 倍，$\lambda$ 可以是负的。所以 $(1,1)$ 和 $(1,-1)$ 是特征向量，$(1,0)$ 不是。
+
+The student's "不算吧" showed they read "unchanged direction" as "pointing the same way". The instance they computed themselves was the one that tested it.
 
 ### Physiology: why the left ventricle wall is thicker
 
 > **学生：** 左心室壁为什么比右心室厚那么多？有没有直观一点的说法？
 >
-> **导师：** 看它们各要顶住多大的压力。收缩时，左心室的压力大约要到 120 mmHg，才能把血送到全身；右心室只要大约 25 mmHg，把血送到肺。两边每次送出的血一样多，左边却要用将近五倍的压力，长期出更大的力，心肌就长得更厚。
+> **导师：** 看它们各要顶住多大的压力。收缩时，左心室的压力大约是 100 到 140 mmHg，才能把血送到全身；右心室大约 15 到 30 mmHg，把血送到肺。两边每次送出的血一样多，左边却要用大约五倍的压力，长期出更大的力，心肌就长得更厚。
+>
+> **学生：** 那高血压的人左心室是不是会更厚？
+>
+> **导师：** 会。长期要顶住更高的压力，左心室壁就增厚。肺动脉压力长期偏高的人也一样，厚起来的是右心室。
 
-Nothing is compared to the heart; the reason is in the two numbers.
+Nothing is compared to the heart; the reason is in the two numbers, and the student could apply it at once.
 
 ### Law: an example of a definition learned by heart
 
 > **学生：** “不当得利”的定义我背下来了，能举个例子吗？
 >
-> **导师：** 你转账时选错了人，5000 元到了一个陌生人的账户。定义里的每一条都对得上：
+> **导师：** 你这个月的房租 3000 元已经转给房东了，过几天忘了，又转了一次。定义里的每一条都对得上：
 >
-> - 一方得利：他多了 5000 元。
-> - 另一方受损失：你少了 5000 元。
+> - 一方得利：房东多了 3000 元。
+> - 另一方受损失：你少了 3000 元。
 > - 两者有因果关系：他多的正是你少的。
-> - 没有法律根据：你不欠他钱，也没打算送给他。
+> - 没有法律根据：这个月的房租已经付清，第二笔没有对应的债。
 >
-> 所以你可以要求他返还。
+> 所以你可以要求他返还。这也不是你和他订了什么合同：你转第二笔时是想还房租，不是想跟他约定新的事。
+>
+> **学生：** 那要是我知道已经付过了还故意转呢？
+>
+> **导师：** 那就要不回来了。民法典规定，明知自己没有义务还去付的，不能要求返还。
 
-The example is ordinary; what makes it teach is that each element of the definition is pointed to in it.
+The example is ordinary; what makes it teach is that each element of the definition is pointed to in it. The student's follow-up found one of the exceptions the definition is stated with.
 
 ## Why
 
