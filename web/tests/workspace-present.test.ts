@@ -6,12 +6,8 @@ import {
   hydrateMessageAttachments,
   type MessageAttachment,
 } from '../features/chat/ChatStateAdapter'
-import {
-  extractStreamedArtifacts,
-  makeFileLinkRemarkPlugin,
-  mergeGeneratedFiles,
-  unlinkedGeneratedFiles,
-} from '../components/common/InlineFileCard'
+import { makeFileLinkRemarkPlugin, unlinkedGeneratedFiles } from '../components/common/InlineFileCard'
+import { extractStreamedArtifacts, mergeGeneratedFiles } from '../core/turn/generated-files'
 
 function workspaceFile(path: string, id: string): MessageAttachment {
   return {

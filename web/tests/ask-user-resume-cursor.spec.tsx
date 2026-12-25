@@ -4,10 +4,8 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
-import {
-  AskUserOptions,
-  extractAskUserPayload,
-} from "@/components/chat/home/AskUserOptions";
+import { AskUserOptions } from "@/components/chat/home/AskUserOptions";
+import { extractAskUserPayload } from "@/core/turn/ask-user-card";
 import {
   ChatStateAdapterProvider,
   useChatStateAdapter,

@@ -52,3 +52,25 @@ export function truncateText(text: string, maxLength: number = 100): string {
   if (text.length <= maxLength) return text;
   return text.substring(0, maxLength) + "…";
 }
+
+/**
+ * Backend grounding the user never typed (quiz scoring hand-off). It is
+ * filtered from the bubble list in ``UserMessage``, so it must not earn
+ * a tick either.
+ */
+const SYNTHETIC_USER_PREFIX = "[Quiz Performance]";
+
+/**
+ * A backend-synthesised quiz hand-off. ``UserMessage`` renders nothing for
+ * it, so it has no ``data-turn-key`` row anchor and must stay out of both the
+ * outline and search — otherwise a match points at a row that cannot be
+ * scrolled to.
+ */
+export function isSyntheticUserMessage(
+  message: { role: string; content: string },
+): boolean {
+  return (
+    message.role === "user" &&
+    message.content.startsWith(SYNTHETIC_USER_PREFIX)
+  );
+}

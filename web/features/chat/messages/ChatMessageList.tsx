@@ -51,7 +51,6 @@ import AssistantResponse from "@/components/common/AssistantResponse";
 import MarkdownRenderer from "@/components/common/MarkdownRenderer";
 import {
   InlineFileCardProvider,
-  mergeGeneratedFiles,
   unlinkedGeneratedFiles,
 } from "@/components/common/InlineFileCard";
 import Tooltip from "@/shared/ui/Tooltip";
@@ -100,13 +99,15 @@ import { useReaderTabOpener } from "@/context/ReaderTabContext";
 import { shouldSubmitOnEnter } from "@/lib/composer-keyboard";
 import { useImeComposing } from "@/lib/use-ime-composing";
 
+import { AskUserOptions } from "@/components/chat/home/AskUserOptions";
+import { extractAskUserPayload } from "@/core/turn/ask-user-card";
+import { mergeGeneratedFiles } from "@/core/turn/generated-files";
+import { answerStartOf, buildMessageBlocks } from "@/core/turn/message-blocks";
 import {
-  AskUserOptions,
-  extractAskUserPayload,
   extractMessageSegments,
   leadingTraceEvents,
   type MessageSegment,
-} from "@/components/chat/home/AskUserOptions";
+} from "@/core/turn/message-segments";
 import {
   collectMasteryAnswerRejections,
   collectMasteryGrades,
@@ -450,85 +451,6 @@ function SentMidTurn({ messages }: { messages: string[] }) {
       ))}
     </div>
   );
-}
-
-/**
- * One row of the assistant message: a run of working-out, a card, or answer
- * prose. Cards and the answer stand on their own; a process run is what the
- * turn did before either of them and folds away once the turn has settled.
- */
-type MessageBlock =
-  | { kind: "process"; key: string; segments: MessageSegment[] }
-  | { kind: "card"; key: string; segment: MessageSegment }
-  | { kind: "answer"; key: string; segment: MessageSegment };
-
-/**
- * Split a message into its blocks.
- *
- * A mastery question ends its turn, so the prose introducing it is teaching,
- * not commentary awaiting a later answer. Keep learner-facing text since the
- * previous card outside the fold even when tool work separates its parts.
- * Reasoning and tool payloads are trace segments and still fold normally.
- * Answered clarifications belong to the same process as the
- * work before and after them; only pending cards stand outside the fold.
- */
-function buildMessageBlocks(
-  segments: MessageSegment[],
-  answerStart: number,
-  isMastery: boolean,
-): MessageBlock[] {
-  const teaching = new Set<number>();
-  const preserveTeachingBefore = (index: number) => {
-    let before = index - 1;
-    while (before >= 0 && segments[before].kind === "trace") before -= 1;
-    // Later tool work cannot demote an already-written lesson into working
-    // notes in a Mastery turn. Ordinary chat preserves only the immediate
-    // introduction to its question, keeping earlier exploration folded.
-    while (before >= 0) {
-      const preceding = segments[before];
-      if (preceding.kind === "text") teaching.add(before);
-      else if (!isMastery || preceding.kind !== "trace") break;
-      before -= 1;
-    }
-  };
-  segments.forEach((segment, index) => {
-    if (segment.kind === "mastery_question") preserveTeachingBefore(index);
-  });
-  // Keep Mastery teaching/feedback visible before an assessment arrives and
-  // when a turn ends with bookkeeping without posing an assessment at all.
-  if (isMastery) preserveTeachingBefore(segments.length);
-  const blocks: MessageBlock[] = [];
-  let run: MessageSegment[] = [];
-  const flush = () => {
-    if (!run.length) return;
-    blocks.push({ kind: "process", key: `p-${run[0].key}`, segments: run });
-    run = [];
-  };
-  segments.slice(0, answerStart).forEach((segment, index) => {
-    if (
-      (segment.kind === "ask_user" && !segment.data.resolved) ||
-      segment.kind === "mastery_question" ||
-      // A presented lesson page is part of the lesson, not working-out.
-      segment.kind === "source_view" ||
-      // The learner's own words are conversation, not working-out to fold.
-      segment.kind === "user_input"
-    ) {
-      flush();
-      blocks.push({ kind: "card", key: segment.key, segment });
-      return;
-    }
-    if (teaching.has(index)) {
-      flush();
-      blocks.push({ kind: "answer", key: segment.key, segment });
-      return;
-    }
-    run.push(segment);
-  });
-  flush();
-  segments.slice(answerStart).forEach((segment) => {
-    blocks.push({ kind: "answer", key: segment.key, segment });
-  });
-  return blocks;
 }
 
 /**
@@ -1048,11 +970,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   // costs one 14px slide at the exact moment the tool row appears below it —
   // motion that reads as the two being grouped. The answer, which is the text
   // the reader actually came for, never moves at all.
-  const answerStart = useMemo(() => {
-    let idx = messageSegments.length;
-    while (idx > 0 && messageSegments[idx - 1].kind === "text") idx -= 1;
-    return idx;
-  }, [messageSegments]);
+  const answerStart = answerStartOf(messageSegments);
   // A turn that has started writing its answer is no longer changing the
   // working-out above it, which is what lets that whole subtree stop
   // re-deriving itself on every delta. Structural, like the boundary: if a new
@@ -1069,10 +987,9 @@ export const AssistantMessage = memo(function AssistantMessage({
     () =>
       buildMessageBlocks(
         messageSegments,
-        answerStart,
         isMasteryCapability(msg.capability) && !msg.answeredBy,
       ),
-    [messageSegments, answerStart, msg.capability, msg.answeredBy],
+    [messageSegments, msg.capability, msg.answeredBy],
   );
   // The leading run rides in the activity header, which is already pinned at
   // the top and already is a disclosure — giving it the process keeps the
