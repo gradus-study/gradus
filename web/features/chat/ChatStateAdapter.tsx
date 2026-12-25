@@ -398,8 +398,13 @@ export function ChatStateAdapterProvider({
   // or ``nothing_to_regenerate``). Keyed by session entry key.
   const pendingRegenerateRef = useRef<Map<string, MessageItem>>(new Map());
   const acceptReturnedMessage = useCallback(() => setReturned(null), [setReturned]);
-  // Conversations whose next waiting message has left the queue but is not on its way yet.
-  const preparingQueuedRef = useRef<Set<string>>(new Set());
+  // Messages that `sendMessage` has taken but not handed over yet, by their conversation.
+  const preparingRef = useRef<Set<{ key: string }>>(new Set());
+  // Conversations whose turn has failed but is not over: the server is still saving it and takes
+  // no other. With the connection that will report its end.
+  const endingRef = useRef<Map<string, UnifiedTurnClient>>(new Map());
+  // How many turns this page has started, by conversation.
+  const startedTurnsRef = useRef<Map<string, number>>(new Map());
   const pendingResendRef = useRef<Map<string, MessageItem>>(new Map());
   const pendingSubmissionIdsRef = useRef<
     Map<string, { storageKey: string; sourceStorageKey?: string; submissionId: string; visibleSubmissionIds: string[] }>
@@ -450,7 +455,8 @@ export function ChatStateAdapterProvider({
         pendingResendRef.current.clear();
         resolvingResendRef.current.clear();
         resumedParkedTurnsRef.current.clear();
-        preparingQueuedRef.current.clear();
+        preparingRef.current.clear();
+        endingRef.current.clear();
         dispatch({ type: "RESET_ACCOUNT" });
         writeStoredActiveSessionId(null);
       }
@@ -573,6 +579,27 @@ export function ChatStateAdapterProvider({
     runner.key = newKey;
     runnersRef.current.set(newKey, runner);
   }, []);
+
+  /** A turn starts here. Whatever the one before still reports no longer matters to the queue. */
+  const noteTurnStart = useCallback((key: string) => {
+    startedTurnsRef.current.set(key, (startedTurnsRef.current.get(key) ?? 0) + 1);
+    endingRef.current.delete(key);
+  }, []);
+
+  /** Let the next turn of a conversation use a new connection. The old one stays a while: the DONE
+   *  of its turn names the rows the server saved, and without them the next message could not name
+   *  its parent. */
+  const retireRunner = useCallback((key: string, client: UnifiedTurnClient) => {
+    if (runnersRef.current.get(key)?.client === client) runnersRef.current.delete(key);
+    stoppedClientsRef.current.add(client);
+    const timerId = setTimeout(() => {
+      retryTimersRef.current.delete(timerId);
+      if (!stoppedClientsRef.current.delete(client)) return;
+      client.disconnect();
+      if (endingRef.current.get(key) === client) step(() => endingRef.current.delete(key));
+    }, POST_DONE_DISCONNECT_DELAY_MS);
+    retryTimersRef.current.add(timerId);
+  }, [step]);
 
   /** Give this page's rows the ids a finished turn saved them under. Returns
    *  false when the turn reported none, which says nothing about other pages. */
@@ -738,6 +765,7 @@ export function ChatStateAdapterProvider({
         return;
       }
       if (event.type === "done") {
+        endingRef.current.delete(effectiveKey);
         const status = String(
           (event.metadata as { status?: string } | undefined)?.status ||
             "completed",
@@ -890,6 +918,11 @@ export function ChatStateAdapterProvider({
           turnId: event.turn_id || null,
           submissionFailed: submissionRejected,
         });
+        // The server reports the end of every turn that ran, but has nothing to end for a request
+        // it refused; the connection itself reports those.
+        if (runner && event.turn_id && event.source !== "transport") {
+          endingRef.current.set(effectiveKey, runner.client);
+        }
         // In a conversation that is not open it stays an unsent message there.
         const row = refusedSubmission && effectiveKey === stateRef.current.selectedKey
           ? stateRef.current.sessions[effectiveKey]?.messages.find(
@@ -938,7 +971,12 @@ export function ChatStateAdapterProvider({
               step(() => handleRunnerEvent(record.key, event));
             } else if (event.type === "done") {
               // The page already shows the turn as stopped.
-              step(() => settleSavedRows(record.key, event));
+              step(() => {
+                settleSavedRows(record.key, event);
+                if (endingRef.current.get(record.key) === record.client) {
+                  endingRef.current.delete(record.key);
+                }
+              });
               stoppedClientsRef.current.delete(record.client);
               record.client.disconnect();
             }
@@ -976,6 +1014,17 @@ export function ChatStateAdapterProvider({
               );
             }
           },
+          () => {
+            if (generation !== runtimeGeneration.current) return;
+            // Nobody knows when its end will be reported now, so a waiting message goes.
+            if (endingRef.current.get(record.key) !== record.client) return;
+            step(() => {
+              endingRef.current.delete(record.key);
+              if (!stoppedClientsRef.current.has(record.client)) {
+                retireRunner(record.key, record.client);
+              }
+            });
+          },
         ),
       };
       runnersRef.current.set(key, record);
@@ -986,7 +1035,7 @@ export function ChatStateAdapterProvider({
       record.client.connect();
       return record;
     },
-    [dispatch, handleRunnerEvent, settleSavedRows, stateRef, step],
+    [dispatch, handleRunnerEvent, retireRunner, settleSavedRows, stateRef, step],
   );
 
   const sendThroughRunner = useCallback(
@@ -1574,7 +1623,7 @@ export function ChatStateAdapterProvider({
       .catch(() => ({ messages: session.messages, seen, savedIds }));
   }, [hydrateMessages]);
 
-  const sendMessage = useCallback(
+  const prepareAndSend = useCallback(
     async (
       content: string,
       attachments?: MessageAttachment[],
@@ -1782,6 +1831,7 @@ export function ChatStateAdapterProvider({
           failedSubmissionId: submissionId,
         });
         }
+        noteTurnStart(key);
         dispatch({
           type: "STREAM_START", key, startedAt: Date.now() / 1000,
           capability: effectiveCapability,
@@ -2014,7 +2064,20 @@ export function ChatStateAdapterProvider({
       }
       return sendThroughRunner(key, command);
     },
-    [stateRef, sendThroughRunner, makeDraftKey, dispatch, readSeenMessages, step, ensureRunner, loadSession, setReturned],
+    [stateRef, sendThroughRunner, makeDraftKey, dispatch, readSeenMessages, step, noteTurnStart, ensureRunner, loadSession, setReturned],
+  );
+
+  const sendMessage = useCallback(
+    async (...message: Parameters<SendMessage>): Promise<boolean> => {
+      const preparing = { key: stateRef.current.selectedKey ?? "" };
+      preparingRef.current.add(preparing);
+      try {
+        return await prepareAndSend(...message);
+      } finally {
+        step(() => preparingRef.current.delete(preparing));
+      }
+    },
+    [prepareAndSend, stateRef, step],
   );
 
   const cancelStreamingTurn = useCallback(async () => {
@@ -2025,6 +2088,7 @@ export function ChatStateAdapterProvider({
     const session = currentState.sessions[key];
     if (!session) return;
     const turnId = session.activeTurnId;
+    const startedTurns = startedTurnsRef.current.get(key);
     const runner = runnersRef.current.get(key);
     if (runner) {
       if (turnId) {
@@ -2034,23 +2098,19 @@ export function ChatStateAdapterProvider({
             return;
           }
           if (generation !== runtimeGeneration.current) return;
+          // The turn was over before the stop was confirmed, and the next one may have begun.
+          const live = stateRef.current.sessions[key];
+          if (startedTurnsRef.current.get(key) !== startedTurns ||
+              (live?.isStreaming && live.activeTurnId !== turnId)) return;
         } catch {
           notify(i18n.t("Couldn't reach the server. Please check your connection and retry."), { tone: "error" });
           return;
         }
       }
-      runnersRef.current.delete(key);
       if (turnId) {
-        // The server is still winding the turn down. Its DONE names the rows it
-        // saved; without them the next message could not name its parent.
-        const { client } = runner;
-        stoppedClientsRef.current.add(client);
-        const timerId = setTimeout(() => {
-          retryTimersRef.current.delete(timerId);
-          if (stoppedClientsRef.current.delete(client)) client.disconnect();
-        }, POST_DONE_DISCONNECT_DELAY_MS);
-        retryTimersRef.current.add(timerId);
+        retireRunner(key, runner.client);
       } else {
+        runnersRef.current.delete(key);
         runner.client.disconnect();
       }
     }
@@ -2068,7 +2128,7 @@ export function ChatStateAdapterProvider({
         submissionFailed: Boolean(pendingSubmission && !turnId),
       });
     }
-  }, [dispatch, stateRef]);
+  }, [dispatch, retireRunner, stateRef]);
 
   const submitUserReply = useCallback(
     async (
@@ -2157,6 +2217,7 @@ export function ChatStateAdapterProvider({
       } else {
         pendingRegenerateRef.current.delete(key);
       }
+      noteTurnStart(key);
       dispatch({
         type: "STREAM_START", key, startedAt: Date.now() / 1000,
         capability: lastUser.requestSnapshot?.capability ?? lastUser.capability ?? null,
@@ -2178,7 +2239,7 @@ export function ChatStateAdapterProvider({
           }
         : { language: readStoredResponseLanguage() },
     });
-  }, [dispatch, loadSession, readSeenMessages, sendThroughRunner, stateRef, step]);
+  }, [dispatch, loadSession, noteTurnStart, readSeenMessages, sendThroughRunner, stateRef, step]);
 
   const resendLastMessage = useCallback(async () => {
     const currentState = stateRef.current;
@@ -2623,7 +2684,8 @@ export function ChatStateAdapterProvider({
     }
     // Move this exact local row to the active tail while retaining its causal
     // ID; retrying an older draft must never resend the newest row instead.
-    // One step: with the row gone and nothing sent yet, a waiting message would go first.
+    // One step: the row holds back a waiting message until it is gone, and `sendMessage` does so
+    // from its start.
     const { requestSnapshot, failedSubmissionId: submissionId } = message;
     return step(() => {
       dispatch({ type: "DISCARD_FAILED_SUBMISSION", key, messageId, submissionId });
@@ -2793,15 +2855,17 @@ export function ChatStateAdapterProvider({
         session.status === "running" ||
         // A send the server never received is retried by hand, not queued past.
         isUnsent(session) ||
-        // The one before may still wait for its files.
-        preparingQueuedRef.current.has(key)
+        endingRef.current.has(key) ||
+        // The one before is still on its way out: its files, or what the server has by now.
+        [...preparingRef.current].some((message) => message.key === key)
       ) {
         return;
       }
-      const preparing = preparingQueuedRef.current;
-      preparing.add(key);
-      dispatch({ type: "DROP_QUEUED", key, ids: [next.id] });
-      void sendMessage(...next.send).finally(() => step(() => preparing.delete(key)));
+      // One step: with the message out of the queue but not taken yet, the one after it would go.
+      void step(() => {
+        dispatch({ type: "DROP_QUEUED", key, ids: [next.id] });
+        return sendMessage(...next.send);
+      });
     },
     [dispatch, sendMessage, step],
   );

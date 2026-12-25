@@ -43,6 +43,11 @@ class Socket extends EventTarget {
   close() {
     this.readyState = 3;
   }
+  /** The network goes away. */
+  drop() {
+    this.readyState = 3;
+    this.dispatchEvent(new Event("close"));
+  }
   receive(message: Json) {
     this.dispatchEvent(
       new MessageEvent("message", { data: JSON.stringify({ protocol_version: "8.0", ...message }) }),
@@ -66,11 +71,11 @@ class Upload {
   abort() {}
 }
 
-const server = { session: {} as Json };
+const server = { session: {} as Json, refusal: "" };
 
 function answerRequest(url: string): Response {
   if (url.includes("/submission-replacement")) {
-    const detail = { code: "attachment_unavailable", message: "", attachments: [] };
+    const detail = { code: server.refusal, message: "", attachments: [] };
     return Response.json({ detail }, { status: 409 });
   }
   if (url.includes("/sessions/capabilities")) {
@@ -145,6 +150,7 @@ const started = () =>
       .map((command) => ({ socket, command })),
   );
 const lastStarted = () => started().at(-1)!;
+const asked = () => started().map(({ command }) => command.content);
 
 let seq = 0;
 const event = (turn: string, type: string, metadata: Json = {}, content = "") => ({
@@ -171,6 +177,18 @@ const done = (turn: string, question: number, parent: number | null) =>
     parent_message_id: parent,
   });
 
+const failed = (turn: string, status = "failed") =>
+  event(turn, "error", { turn_terminal: true, status }, "Lost");
+
+/** The server confirms the stop that was asked for over ``socket``. */
+const confirmStop = (socket: Socket) =>
+  step(() => {
+    const { command_id, turn_id } = socket.commands.find(({ type }) => type === "cancel_turn")!;
+    socket.receive({
+      type: "command_ack", command_type: "cancel_turn", command_id, turn_id, accepted: true,
+    });
+  });
+
 const saved = (id: number, role: string, content: string, parent: number | null) => ({
   id, session_id: "s1", role, content, events: [], attachments: [], created_at: id,
   parent_message_id: parent,
@@ -195,6 +213,7 @@ beforeEach(() => {
   Socket.all = [];
   Socket.reachable = true;
   Upload.all = [];
+  server.refusal = "attachment_unavailable";
   shown = [];
   answering = [];
   vi.stubGlobal("WebSocket", Socket);
@@ -232,17 +251,15 @@ it("sends waiting messages one turn at a time", async () => {
   const first = await admit("t1", "Answer one");
   await step(() => chat.queueMessage("Two", ["Two"], false));
   await step(() => chat.queueMessage("Three", ["Three"], false));
-  const contents = () => started().map(({ command }) => command.content);
-
   await step(() => first.receive(done("t1", 1, null)));
   await pass(1_000);
-  expect(contents()).toEqual(["One", "Two"]);
+  expect(asked()).toEqual(["One", "Two"]);
   expect(chat.state.queuedMessages.map((message) => message.content)).toEqual(["Three"]);
 
   const second = await admit("t2", "Answer two");
   await step(() => second.receive(done("t2", 3, 2)));
   await pass(1_000);
-  expect(contents()).toEqual(["One", "Two", "Three"]);
+  expect(asked()).toEqual(["One", "Two", "Three"]);
 });
 
 it("sends waiting messages one turn at a time when their files still have to be uploaded", async () => {
@@ -255,7 +272,7 @@ it("sends waiting messages one turn at a time when their files still have to be 
   expect(Upload.all).toHaveLength(1);
   await uploaded(0);
   await pass(1_000);
-  expect(started().map(({ command }) => command.content)).toEqual(["One", "Two"]);
+  expect(asked()).toEqual(["One", "Two"]);
 
   const second = await admit("t2", "Answer two");
   await step(() => second.receive(done("t2", 3, 2)));
@@ -290,7 +307,7 @@ it("sends an unsent message again before the one waiting behind it", async () =>
   await step(() => void chat.retryFailedSubmission(unsent.id!));
   await pass(10_000);
 
-  expect(started().map(({ command }) => command.content)).toEqual(["One", "Two"]);
+  expect(asked()).toEqual(["One", "Two"]);
   expect(chat.state.queuedMessages.map((message) => message.content)).toEqual(["Three"]);
 });
 
@@ -360,7 +377,7 @@ it("still says a message was not sent when trying a failed answer again fails", 
   await send("One");
   const socket = await admit("t1", "Half an ans");
   await step(() => {
-    socket.receive(event("t1", "error", { turn_terminal: true, status: "failed" }, "Lost"));
+    socket.receive(failed("t1"));
     socket.receive(event("t1", "done", { status: "failed" }));
   });
   server.session = { id: "s1", session_id: "s1", status: "failed", messages: [], preferences: {} };
@@ -401,7 +418,7 @@ it.each([7, "7"])("runs a failed question again under the id %j it turns out to 
   await send("One");
   const socket = await admit("t1", "Half an ans");
   await step(() => {
-    socket.receive(event("t1", "error", { turn_terminal: true, status: "failed" }, "Lost"));
+    socket.receive(failed("t1"));
     socket.receive(event("t1", "done", { status: "failed" }));
   });
   expect(chat.state.messages[0].id).toBeLessThan(0);
@@ -455,18 +472,229 @@ it("shows a turn as stopped when it ends before the server confirms the stop", a
   await send("One");
   const socket = await admit("t1", "Answer one");
   await step(() => void chat.cancelStreamingTurn());
-  const cancel = socket.commands.find(({ type }) => type === "cancel_turn")!;
   await step(() => socket.receive(done("t1", 1, null)));
-  await step(() =>
-    socket.receive({
-      type: "command_ack", command_type: "cancel_turn", command_id: cancel.command_id,
-      accepted: true, turn_id: "t1",
-    }),
-  );
+  await confirmStop(socket);
 
   expect(chat.state.isStreaming).toBe(false);
   expect(chat.state.messages.at(-1)?.events?.at(-1)?.metadata).toMatchObject({
     turn_terminal: true,
     status: "cancelled",
   });
+});
+
+it.each([0, 10, 1_000])(
+  "leaves the next turn alone when the stop of the one before is confirmed %i ms after its end",
+  async (delay) => {
+    await open();
+    await send("One");
+    const first = await admit("t1", "Answer one");
+    await step(() => chat.queueMessage("Two", ["Two"], false));
+    await step(() => chat.queueMessage("Three", ["Three"], false));
+    await step(() => void chat.cancelStreamingTurn());
+    await step(() => first.receive(done("t1", 1, null)));
+    await pass(delay);
+    await confirmStop(first);
+    await pass(1_000);
+
+    expect(asked()).toEqual(["One", "Two"]);
+    const second = await admit("t2", "Answer two");
+    expect(chat.state.isStreaming).toBe(true);
+    await step(() => second.receive(done("t2", 3, 2)));
+    await pass(1_000);
+    expect(asked()).toEqual(["One", "Two", "Three"]);
+    expect(chat.state.messages.map((message) => message.content)).toEqual([
+      "One", "Answer one", "Two", "Answer two", "Three", "",
+    ]);
+  },
+);
+
+it("does not show the next turn as stopped when it is over before the stop is confirmed", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => chat.queueMessage("Two", ["Two"], false));
+  await step(() => void chat.cancelStreamingTurn());
+  await step(() => first.receive(done("t1", 1, null)));
+  await pass(1_000);
+  const second = await admit("t2", "Answer two");
+  await step(() => second.receive(done("t2", 3, 2)));
+  await confirmStop(first);
+
+  expect(chat.state.messages.at(-1)).toMatchObject({ id: 4, content: "Answer two" });
+  expect(chat.state.messages.at(-1)?.events?.filter(({ type }) => type === "error")).toEqual([]);
+});
+
+it("leaves a turn of another page alone when the stop of the one before is confirmed late", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => void chat.cancelStreamingTurn());
+  await step(() => first.receive(done("t1", 1, null)));
+  server.session = {
+    id: "s1", session_id: "s1", title: "", preferences: {},
+    status: "running",
+    updated_at: Date.now() / 1000,
+    active_turns: [{ id: "t2", turn_id: "t2" }],
+    messages: [
+      saved(1, "user", "One", null), saved(2, "assistant", "Answer one", 1),
+      saved(3, "user", "Two", 2),
+    ],
+  };
+  await step(() => chat.loadSession("s1"));
+  expect(chat.state.isStreaming).toBe(true);
+  await confirmStop(first);
+
+  expect(chat.state.isStreaming).toBe(true);
+});
+
+it.each([false, true])(
+  "sends a waiting message only once a failed turn is over (stop asked for: %s)",
+  async (stopped) => {
+    await open();
+    await send("One");
+    const first = await admit("t1", "Answer one");
+    await step(() => chat.queueMessage("Two", ["Two"], false));
+    if (stopped) await step(() => void chat.cancelStreamingTurn());
+    await step(() => first.receive(failed("t1", stopped ? "cancelled" : "failed")));
+    if (stopped) await confirmStop(first);
+    await pass(1_000);
+    expect(asked()).toEqual(["One"]);
+
+    await step(() =>
+      first.receive(event("t1", "done", {
+        status: stopped ? "cancelled" : "failed",
+        user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+      })),
+    );
+    await pass(1_000);
+    expect(asked()).toEqual(["One", "Two"]);
+    expect(lastStarted().command).toMatchObject({ parent_message_id: 2 });
+    const replays = Socket.all.flatMap((socket) => socket.commands)
+      .filter(({ type }) => type === "resume_from");
+    expect(replays).toEqual([]);
+    await admit("t2", "Answer two");
+    expect(chat.state.messages.map(({ id, content }) => [id, content])).toEqual([
+      [1, "One"], [2, "Answer one"],
+      [expect.any(Number), "Two"], [expect.any(Number), "Answer two"],
+    ]);
+  },
+);
+
+it("sends a waiting message after a stopped turn that never reports its end", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => chat.queueMessage("Two", ["Two"], false));
+  await step(() => void chat.cancelStreamingTurn());
+  await step(() => first.receive(failed("t1", "cancelled")));
+  await confirmStop(first);
+  await pass(20_000);
+
+  expect(asked()).toEqual(["One", "Two"]);
+});
+
+it("sends a waiting message when the connection is lost before a failed turn is over", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => chat.queueMessage("Two", ["Two"], false));
+  await step(() => first.receive(failed("t1")));
+  expect(asked()).toEqual(["One"]);
+  await step(() => first.drop());
+  await pass(1_000);
+
+  expect(asked()).toEqual(["One", "Two"]);
+  // The end of the failed turn still arrives, over its own connection.
+  const again = Socket.all.find((socket) =>
+    socket.commands.some(({ type, turn_id }) => type === "resume_from" && turn_id === "t1"))!;
+  expect(again).not.toBe(lastStarted().socket);
+  await step(() =>
+    again.receive(event("t1", "done", {
+      status: "failed", user_message_id: 1, assistant_message_id: 2, parent_message_id: null,
+    })),
+  );
+  await admit("t2", "Answer two");
+  expect(chat.state.messages.map(({ id, content }) => [id, content])).toEqual([
+    [1, "One"], [2, "Answer one"],
+    [expect.any(Number), "Two"], [expect.any(Number), "Answer two"],
+  ]);
+});
+
+it("marks a waiting message as unsent when the server is gone after a failed turn", async () => {
+  await open();
+  await send("One");
+  const first = await admit("t1", "Answer one");
+  await step(() => chat.queueMessage("Two", ["Two"], false));
+  await step(() => first.receive(failed("t1")));
+  Socket.reachable = false;
+  await step(() => first.drop());
+  await giveUp();
+
+  expect(chat.state.submissionFailed).toBe(true);
+  expect(chat.state.messages.at(-1)).toMatchObject({ content: "Two", failedSubmission: true });
+});
+
+it("sends a waiting message when the turn before it was refused", async () => {
+  await open({
+    status: "completed",
+    updated_at: 1,
+    messages: [saved(1, "user", "One", null), saved(2, "assistant", "Answer one", 1)],
+  });
+  await step(() => void chat.regenerateLastMessage());
+  await pass(1_000);
+  await step(() => chat.queueMessage("Two", ["Two"], false));
+  expect(asked()).toEqual([]);
+  const socket = Socket.all.find((each) =>
+    each.commands.some(({ type }) => type === "regenerate"))!;
+  await step(() =>
+    socket.receive({
+      type: "protocol_error", error_code: "regenerate_busy", message: "Busy", retryable: true,
+    }),
+  );
+  await pass(1_000);
+
+  expect(asked()).toEqual(["Two"]);
+});
+
+it("sends an unsent edit again before the message waiting behind it", async () => {
+  await open({
+    status: "completed",
+    updated_at: 1,
+    messages: [saved(1, "user", "One", null), saved(2, "assistant", "Answer one", 1)],
+  });
+  Socket.reachable = false;
+  await step(() => void chat.editMessage(1, "One, edited"));
+  await step(() => chat.queueMessage("Two", ["Two"], false));
+  await giveUp();
+  const unsent = chat.state.messages.at(-1)!;
+  expect(unsent).toMatchObject({ content: "One, edited", failedSubmission: true });
+  await comeBack();
+  await step(() => void chat.retryFailedSubmission(unsent.id!));
+  await pass(1_000);
+
+  expect(asked()).toEqual(["One, edited"]);
+  const socket = await admit("t2", "Answer two");
+  await step(() => socket.receive(done("t2", 3, null)));
+  await pass(1_000);
+  expect(asked()).toEqual(["One, edited", "Two"]);
+  expect(lastStarted().command).toMatchObject({ parent_message_id: 4 });
+});
+
+it("keeps a message waiting while the reworded one before it is sent back unsent", async () => {
+  await open({
+    status: "completed",
+    updated_at: 1,
+    messages: [saved(1, "user", "One", null), saved(2, "assistant", "Answer one", 1)],
+  });
+  Socket.reachable = false;
+  await step(() => void chat.sendMessage("Two"));
+  await step(() => chat.queueMessage("Three", ["Three"], false));
+  await giveUp();
+  await comeBack();
+  server.refusal = "conversation_changed";
+  await step(() => void chat.editMessage(chat.state.messages.at(-1)!.id!, "Two, reworded"));
+  await pass(1_000);
+
+  expect(chat.state.messages.at(-1)).toMatchObject({ content: "Two, reworded", failedSubmission: true });
+  expect(asked()).toEqual([]);
 });
