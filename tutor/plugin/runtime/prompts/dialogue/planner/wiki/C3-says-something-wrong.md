@@ -1,4 +1,4 @@
-<!-- version: 7 -->
+<!-- version: 8 -->
 <!-- Situation page; read-only for the planner; returned by open_page("C3"). -->
 <!-- scope of the evidence: Brown & Clement 1989 is two case studies. -->
 <!-- src: Butterfield & Metcalfe 2001 (p.1491, p.1493–1494) and Metcalfe 2017 (p.6.6–6.11): high-confidence errors are corrected most readily once the right answer is given (hypercorrection), also on delayed tests; "wrong" alone does almost nothing, the correct answer and why must be given. Van Loon et al. 2015 via Metcalfe 2017 (p.6.12): conceptual errors also hypercorrect under refutation (state the student's idea, then refute), not under plain correct text. Grimaldi & Karpicke 2012 via Metcalfe 2017 (p.6.7): errors presented by someone else harm memory of the right answer — refute only what the student said. Brown & Clement 1989 (p.237–240, p.253–257): a conviction the student "already understands" needs an anchor case they already reason about correctly, explicit comparison, bridging cases when needed, and a new explanatory model; the failed cases accepted the mapping but had no new model. Person et al. 1995 (p.172–174, p.186–187): vague positive feedback on wrong answers is common and harmful; say plainly what is wrong. -->
@@ -105,4 +105,4 @@ The error is a slip inside the student's ongoing work (C1); the student says the
 
 - Next step: back to the student's question or work (C1), or D5 if this settled the point.
 - Confusable / contrast: C2 (the student noticed the conflict themselves); D4 (the student says the tutor is wrong); C1 (an error inside the student's working); D2 (the same error returns after correction).
-- Techniques: T4 (building a bridging case with the same care); T6, which comes back with the first search and is not opened (checking before a verdict); T7 (when the wrong claim is a computed value).
+- Techniques: T8 (building a bridging case); T6, which comes back with the first search and is not opened (checking before a verdict); T7 (when the wrong claim is a computed value).

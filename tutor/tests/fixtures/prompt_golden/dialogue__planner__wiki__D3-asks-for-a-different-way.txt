@@ -134,4 +134,4 @@ This turn's request is the best evidence there is about what the student needs n
 
 - Next step: back to where the conversation was, often C1 (their own route goes on).
 - Confusable / contrast: D1 (it did not get through, including a tool they have not learned); D4 (disputes a fact, not the form); C4 (wants less help, not a different explanation); A8 (wants a table or summary to keep).
-- Techniques: T1 (the student's notation); T4 (another representation they already know); T3 (whole or in steps).
+- Techniques: T1 (the student's notation); T4 (another representation they already know; "no metaphors" does not refuse it); T8 (after "不要打比方", no analogy or figurative name until the student lifts it); T3 (whole or in steps).

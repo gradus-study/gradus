@@ -65,9 +65,9 @@ def test_normal_runtime_dir_has_every_required_prompt() -> None:
 def test_inventory_covers_every_prompt_asset() -> None:
     prompts = RequiredPrompts(PLUGIN / "runtime")
     names = set(prompts.inventory_names())
-    assert len(names) == 64
+    assert len(names) == 65
     prompt_assets = PromptLayout.logical_names(PLUGIN / "runtime" / "prompts")
-    assert len(prompt_assets) == 64
+    assert len(prompt_assets) == 65
     assert names == prompt_assets
 
 
