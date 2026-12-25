@@ -44,22 +44,25 @@ def item_cells(described: bool = False) -> Dict[str, Any]:
 
     return {
         "say": {**text(
-            "All the writer gets for this part of the reply: where it starts, why the argument goes this way, "
-            "and each formula, step, number, example and comparison in full, with [N] for a source the student "
-            "sees cited."), "minLength": 1},
+            "This part of the reply's content in note form; the writer reads nothing else of the point. "
+            "[N] where the student sees source N cited; (new: its meaning in a few words) after a term or "
+            "symbol new to the student; [fig-1] to show that figure from <figures>, with what to find in it."),
+            "minLength": 1},
         "basis": text(
-            "What it rests on, in a short phrase; may be empty. \"made up\" for an example or numbers of your own. "
-            "A citation is written [material N] for source N, [point 3] or [student s1] for another item of this "
-            "plan, [wiki T7] for a wiki page, one number to a bracket; it must name something you were given or "
-            "opened this turn, or an item that exists."),
+            "What it rests on, in a few words: \"made up\" for an example or numbers of your own; [material 2] "
+            "for source 2 of this turn; [point 3] or [student s1] for an item of this plan; [wiki D1] for a page "
+            "you opened or were given."),
         "check": {
             "type": "object", "additionalProperties": False, "required": ["run", "judge"],
             "properties": {
                 "run": {"type": "array", "maxItems": MAX_CLAIMS_PER_ITEM, "items": _claim_schema(described),
-                        **({"description": "Claims the program calculates, each lhs op rhs as for "
-                                           "check_calculation; [] when none can be."} if described else {})},
-                "judge": text("What the rest is judged by, in a short phrase, not the say again. Not empty when "
-                              "run is."),
+                        **({"description": "What in the point can be calculated, as claims the program runs, "
+                                           "each lhs op rhs written as for check_calculation; [] when nothing "
+                                           "can be."} if described else {})},
+                "judge": text("What the rest is judged by, in a short phrase: a definition, a theorem and its "
+                              "conditions, a passage, the points it follows from, what the student says next. "
+                              "Not the say again, and not \"correct\", which judges nothing. Not empty when run "
+                              "is []."),
             }},
     }
 
@@ -79,15 +82,24 @@ PLAN_SCHEMA: Dict[str, Any] = {
         "student": {"type": "array", "items": item_schema(),
                     "description": (
                         "What this plan rests on about the student, one item each: what they said or showed, and "
-                        "what you guess, marked as a guess. say: it, and how it decides where the reply starts and "
-                        "how it explains; basis: where it comes from; check.judge: what in their reply would show "
-                        "it wrong. The writer does not see these, so the points carry out what they decide.")},
-        "points": {"type": "array", "items": item_schema(described=True)},
-        "question": {"anyOf": [{"type": "null"}, item_schema()]},
-        "shape": _TEXT_OR_NULL,
-        "point_closed": _TEXT_OR_NULL,
-        "handoff": {"type": "string", "enum": list(HANDOFFS)},
-        "handoff_request": _TEXT_OR_NULL,
+                        "what you take for granted but cannot see (that they have met a theorem, read a symbol as "
+                        "their course does), marked as a guess. say: it, and how it decides where the reply starts "
+                        "and how it explains; basis: where it comes from; check.judge: what in their next message "
+                        "would show it wrong. Points that rest on one cite it.")},
+        "points": {"type": "array", "items": item_schema(described=True),
+                   "description": "The reply's content in the order it is taught."},
+        "question": {"anyOf": [{"type": "null"}, item_schema()],
+                     "description": "The closing question, or null. say: what it must find out, not its wording; "
+                                    "check.judge: how each likely answer changes the next turn."},
+        "shape": {**_TEXT_OR_NULL, "description": "What the student asked about the reply's length or format, "
+                                                  "passed on to the writer; null when they asked nothing about it."},
+        "point_closed": {**_TEXT_OR_NULL, "description": "The student's own words, quoted, when they have just "
+                                                         "stated correctly what was being taught; else null."},
+        "handoff": {"type": "string", "enum": list(HANDOFFS),
+                    "description": "academic_affairs when the turn is academic affairs' work (<handoff>), else none."},
+        "handoff_request": {**_TEXT_OR_NULL, "description": "With academic_affairs: what the student wants, in a "
+                                                            "sentence or two, with \"this\" or \"that table\" "
+                                                            "spelled out."},
     },
 }
 
@@ -223,15 +235,17 @@ def format_problems(plan: TurnPlan) -> List[Problem]:
         return []
     problems = []
     if not plan.points and plan.question is None:
-        problems.append(Problem("empty", "points", "there is nothing to teach or ask"))
+        problems.append(Problem("empty", "points", "there is nothing to teach or ask: write the points, or a question"))
     seen = set()
     for item in plan.items:
         if not item.say:
-            problems.append(Problem("empty_say", item.id, "say is empty"))
+            problems.append(Problem("empty_say", item.id, "say is empty: write what this item holds, or delete it"))
         if not item.run and not item.judge:
-            problems.append(Problem("empty_check", item.id, "check is empty: give run or judge"))
+            problems.append(Problem("empty_check", item.id,
+                                    "check is empty: give claims in run, or say in judge what it is judged by"))
         if item.id in seen:
-            problems.append(Problem("repeated_id", item.id, "this id is used twice; every id in the plan differs"))
+            problems.append(Problem("repeated_id", item.id,
+                                    "this id is used twice: write the plan again with a different id for each item"))
         seen.add(item.id)
     return problems
 
@@ -270,8 +284,9 @@ def citation_problems(plan: TurnPlan, given: Given) -> List[Problem]:
         return []
     ids = {item.id for item in plan.items}
     reasons = {"material": "is not a source you were given this turn",
-               "wiki": "is not a page you were given this turn",
-               "point": "is not in this plan", "student": "is not in this plan"}
+               "wiki": "is not a page you opened or were given this turn: open it first, or take the citation out",
+               "point": "is not in this plan: cite an id the plan has, or take the citation out",
+               "student": "is not in this plan: cite an id the plan has, or take the citation out"}
     problems = []
     for item in plan.items:
         for kind, number in dict.fromkeys(citations(item.basis)):

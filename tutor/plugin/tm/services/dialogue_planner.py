@@ -111,7 +111,8 @@ def _tool(protocol: str, name: str, description: str, parameters: Dict[str, Any]
 
 def write_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
     return _tool(protocol, WRITE,
-                 "Write the whole plan of this turn as a draft, replacing any earlier draft. The result lists the "
+                 "Write the whole plan of this turn as a draft, replacing any earlier draft: the first draft, or "
+                 "one that changes nearly everywhere; edit_plan changes parts. The result lists the "
                  "draft under its ids and says what the program found: whether each claim in check.run holds, fails "
                  "(difference is lhs−rhs), cannot be told or could not be read, and whether what basis cites exists. "
                  "With submit_plan in the same reply, a draft without a problem is handed in at once. "

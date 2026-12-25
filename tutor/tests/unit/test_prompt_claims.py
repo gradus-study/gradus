@@ -19,14 +19,7 @@ TEXTS = [PROMPTS.get(SYSTEM_ASSET), *(PROMPTS.get(f"dialogue/planner/wiki/{page}
 _SIDES = r"(\S.*?) (<=|>=|=|<|>) (.*?\S)"
 
 #: Claims given inside a sentence, with the ranges the sentence leaves out.
-IN_PROSE = {
-    "(x+h)**2 = x**2+2*x*h+h**2": {"x": "real", "h": "real"},
-    "101**2 = 10201": {},
-    "(1001/10)**2 = 1002001/100": {},
-    "abs((11/10)**10 - 2.59374) < 0.000005": {},
-    "limit((1+1/n)**n, n, oo) = E": {},
-    "integrate(exp(2*t), t, 0, oo) = oo": {},
-}
+IN_PROSE = {"integrate(exp(2*t), t, 0, oo) = oo": {}}
 #: The example of a first draft that comes back with this claim failing.
 WRONG = claim("mmul(mat([[2,1],[1,2]]), mat([[1],[1]]))", "mat([[1],[1]])")
 #: What the texts describe in words: the corrected draft, the half-infinite ranges, the worked cases.
