@@ -93,7 +93,7 @@ def test_the_discipline_registry_resolves_the_custom_runtime_dir(custom_runtime:
 def test_every_prompt_asset_is_read_from_the_custom_runtime(custom_runtime: pathlib.Path) -> None:
     root = custom_runtime / "prompts"
     names = sorted(PromptLayout.logical_names(root))
-    assert len(names) == 64
+    assert len(names) == 65
     registry = PromptRegistry(custom_runtime)
     for name in names:
         text = registry.get(name)

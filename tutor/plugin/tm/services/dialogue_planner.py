@@ -641,7 +641,7 @@ def validate_plan(raw: Any) -> Union[TurnPlan, List[Violation]]:
         return errors
     values = {name: raw[name].strip() for name in PLAN_SCHEMA["required"]}
     values["handoff"] = handoff
-    for name in ("content_notes", "question_goal", "point_closed"):
+    for name in ("content_notes", "shape", "question_goal", "point_closed"):
         if says_nothing(values[name]):
             values[name] = NONE_MARK
     # Never a violation: dialogue_turn.handoff_request has other words for what the student asks.

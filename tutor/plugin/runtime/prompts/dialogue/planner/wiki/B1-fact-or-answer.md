@@ -1,6 +1,6 @@
-<!-- version: 9 -->
+<!-- version: 10 -->
 <!-- Situation page; read-only for the planner; returned by open_page("B1"). -->
-<!-- why a question about what is current gets one line scoped by the material: the answer is as recent as the material, and the line opens with the edition the material names, as on T6. How to say that a book's wording, a course's convention or a date could not be established is on T6. -->
+<!-- why the caveat and the answer are told apart: on a question about what is current, the one line is the caveat, scoped by the material and opening with the edition the material names, as on T6; the answer after it is whole. A plan that takes the line for the length of the answer gives two values and a hedge and says neither yes nor no. How to say that a book's wording, a course's convention or a date could not be established is on T6. -->
 <!-- A student who asks only whether their own result is right is on C1, where the intent decides whether the answer comes at once. The law case is here because there the condition is what makes the fact usable. -->
 <!-- src: this turn's explicit request ranks first, and Gradus is for self-study: students may see answers. VanLehn et al. 2003: explanation helps at an impasse — a student who asks for a definition has reported their own gap. Ahtisham et al. 2026 (PDF p.11): giving the answer outright lowers next-turn recovery slightly (−2 to −3 points), but that concerns doing the student's problem mid-solution, not answering a factual question. Butterfield & Metcalfe 2001; Metcalfe 2017: direct correct answers are what fix factual gaps. Course material ranks over textbook defaults where conventions differ. -->
 <!-- src: Aleven et al. 2003 (p.303): executive help (answers) vs instrumental help (hints) — used only to recognise which one is asked for, never to withhold answers. Requests for a definition are on A1 and A2. -->
@@ -28,7 +28,7 @@ For a request for the answer to an exercise, they give the answer, and, unless t
 
 When the answer depends on the student's course — its notation, sign convention, the exact wording of a definition, the values in a lab manual — and the sources do not settle it, the teacher says which version they are giving, or asks.
 
-When the answer comes from retrieved material, an exact item such as a checked answer or a standard's wording is used as it is, and the course's figure is given over the common one (T6). Asked what the latest guideline says, with nothing newer than a textbook found, the answer is still one line, opening with the edition the material names, "按 2018 年版指南，……", or with "按我查到的资料" when it names none (T6).
+When the answer comes from retrieved material, an exact item such as a checked answer or a standard's wording is used as it is, and the course's figure is given over the common one (T6). Asked what the latest guideline says, with nothing newer than a textbook found, the caveat is still one opening clause, the edition the material names, "按 2018 年版指南，……", or "按我查到的资料" when it names none (T6); after it comes the answer itself, as it would if the material were current: whether it changed, as far as the material shows, and the standard's values.
 
 ## Cases
 
