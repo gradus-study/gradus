@@ -183,10 +183,41 @@ def test_one_line_is_named_and_put_right_alone():
     result, gateway = loop([reply((OUTLINE, draft), (SUBMIT, {})), reply(fixed, (SUBMIT, {}))], engine=engine)
     listed, refused = told(gateway)
     assert "Cannot be submitted yet: 1 line 2, 1 line 3." in listed and refused.startswith("Not submitted: 1 line 2, 1 line 3,")
-    assert "   line 2: b  (basis: from the book)\n      PROBLEM: write its basis as labels only" in listed
+    assert "   line 2: b  (basis: from the book)\n      PROBLEM: write its basis as labels" in listed
     assert "   line 3: c  (basis: [line 2])\n      run 1: x = x+1  (x: real) -> fails (counterexample x=1)" in listed
     assert result.completed_after == "" and result.plan.said() == "a\nb\nc" and len(engine.seen) == 2
     assert result.revisions[0]["problems"] == {"wrong_label": 1, "claim_fails": 1} and result.revisions[0]["lines"] == 3
+
+
+def test_a_better_draft_with_only_a_label_wrong_is_taken_before_an_earlier_one():
+    result, _ = loop([reply((OUTLINE, plan(item("1", "one")))), reply(set_("1", notes="better", basis="somewhere")),
+                      ({}, "content_filtered")])
+    assert result.completed_after and result.plan.said() == "better"
+    result, _ = loop([reply((OUTLINE, plan(item("1", "one")))), reply(set_("1", notes="worse", basis="[material 9]")),
+                      ({}, "content_filtered")])
+    assert result.plan.said() == "one"
+
+
+def test_claims_that_went_with_the_old_words_are_named_and_hold_nothing_back():
+    change = FILL, {"items": [{"id": "1", "notes": [{"line": 1, "note": "new"}]}], "submit": True}
+    result, gateway = loop([reply((OUTLINE, plan(item("1", "one", run=[RIGHT])))), reply(change)])
+    assert result.completed_after == "" and len(gateway.calls) == 2 and result.plan.points[0].notes[0].run == ()
+    result, gateway = loop([reply((OUTLINE, plan(item("1", "one", run=[RIGHT])))), reply((FILL, {**change[1], "submit": False})),
+                            reply((SUBMIT, {}))])
+    assert "The claims of 1 line 1 were about its old words and are gone" in told(gateway)[1]
+
+
+def test_an_id_of_an_earlier_reply_is_not_given_again():
+    drop = FILL, {"items": [{"id": "2", "action": "delete"}]}
+    add = FILL, {"items": [{"action": "add", "gist": "new", "notes": [line("three")]}]}
+    result, _ = loop([reply((OUTLINE, plan(item("1", "one"), item("2", "two")))), reply(drop), reply(add, (SUBMIT, {}))])
+    assert [p.id for p in result.plan.points] == ["1", "3"]
+
+
+def test_a_stray_formula_mark_in_two_lines_hides_no_chinese_between_them():
+    draft = plan(item("1", [line("price $$ one"), line("先说明分母为零时式子没有意义，再约分，然后看剩下的分母"), line("price $$ two")]))
+    result, gateway = loop([reply((OUTLINE, draft), (SUBMIT, {})), reply(handing_in(set_("1", notes="ONE")))])
+    assert "Sent back: the notes of 1 are not in English." in told(gateway)[0] and result.plan.said() == "ONE"
 
 
 def test_a_draft_whose_labels_were_never_put_right_is_still_taken():

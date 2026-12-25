@@ -14,7 +14,7 @@ import re
 #: their units and abbreviations, are over 0.5; the shortest Chinese sentence there has 11 such letters.
 LEAST_OTHER_LETTERS = 10
 OTHER_SHARE = 1 / 3
-#: Characters read of a text. Quotes or formulas that are never closed take time that grows faster than the text.
+#: Characters read of a text, all its lines together. Quotes or formulas that are never closed take time that grows faster than the text.
 MOST_READ = 4000
 
 _LEFT_OUT = re.compile(
@@ -28,9 +28,16 @@ _LATIN = re.compile(r"[A-Za-z\u00c0-\u024f]")
 _OTHER = re.compile(r"[\u0400-\u1cff\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uf900-\ufaff\uff66-\uff9f]")
 
 
-def is_english(text: str) -> bool:
-    """Whether ``text`` is mostly in the Latin alphabet, or has too few other letters to tell."""
-    text = _LEFT_OUT.sub(" ", text[:MOST_READ])
+def is_english(*lines: str) -> bool:
+    """Whether the ``lines`` together are mostly in the Latin alphabet, or have too few other letters to tell.
+
+    A quotation or a formula is looked for within one line, so that a stray mark hides nothing of the next.
+    """
+    left, read = MOST_READ, []
+    for line in lines:
+        read.append(_LEFT_OUT.sub(" ", line[:left]))
+        left -= len(line[:left])
+    text = " ".join(read)
     other = len(_OTHER.findall(text))
     return other < LEAST_OTHER_LETTERS or other < OTHER_SHARE * (other + len(_LATIN.findall(text)))
 

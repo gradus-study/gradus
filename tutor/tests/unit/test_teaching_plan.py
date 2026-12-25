@@ -48,7 +48,7 @@ def test_what_is_stored_keeps_the_sentence_and_the_lines_without_their_claims():
 def test_what_is_missing_or_unknown_costs_nothing():
     plan = read_plan({"points": [{"notes": {"note": "one", "run": TRUE}, "from": "s1, 4"}, "two", {"notes": ["a", {"basis": "x"}]}], "reading": "old", "shape": 3})
     assert [(p.id, p.notes, p.rests_on) for p in plan.points] == [
-        ("1", (NoteLine("one", "", (TRUE,)),), ("s1", "4")), ("2", (), ()), ("3", (NoteLine("a"),), ())]
+        ("1", (NoteLine("one", "", (TRUE,)),), ("s1", "4")), ("2", (), ()), ("3", (NoteLine("a"), NoteLine("", "x")), ())]
     assert plan.points[1].gist == "two"
     assert (plan.shape, plan.point_closed, plan.handoff, plan.question) == (None, None, "none", None)
 
@@ -92,12 +92,72 @@ def test_a_citation_has_to_be_of_something_that_is_there(basis, missing):
 
 @pytest.mark.parametrize("basis, right", [
     ("own knowledge", True), ("Made up.", True), ("made up, [point 1]", True), ("[wiki T7]、[material 2]", True),
-    ("“每次多加两块”", True), ('"don\'t know"', True), ("", False), ("guess", False), ("[material two]", False),
-    ("the textbook, chapter 3", False), ("[material 2] says so", False), ("own knowledge of sums", False)])
-def test_the_basis_of_a_line_is_made_of_labels_only(basis, right):
-    plan = read_plan(teaching_plan(points=[item("1", "a", basis)]))
+    ("“每次多加两块”", True), ('"don\'t know"', True), ("", False), ("guess", False), ("the textbook, chapter 3", False), ("[material two]", False), ("don't rely on 'x", False),
+    ("[material 2] says so", True), ("own-knowledge and made-up", True), ("(made up), [line1]", True), ("'I don't know'", True),
+    ("[material 2, p. 12]", True), ("[material 2 (p. 12)]; own knowledge", True), ("[material 2] page 12", True)])
+def test_the_basis_of_a_line_has_a_label(basis, right):
+    plan = read_plan(teaching_plan(points=[item("1", "a"), item("2", [line("b"), line("c", basis)])]))
     problems = citation_problems(plan, Given(frozenset({2}), frozenset({"T7"})))
-    assert codes(problems) == ([] if right else [("wrong_label", "1")])
+    assert [(p.code, p.place) for p in problems] == ([] if right else [("wrong_label", "2 line 2")])
+
+
+@pytest.mark.parametrize("basis, read", [
+    ("[line 1-3]", [("line", "1"), ("line", "2"), ("line", "3")]),
+    ("[material 2]–[material 4]", [("material", "2"), ("material", "3"), ("material", "4")]),
+    ("[material 2] to [material 3], [line1]", [("material", "2"), ("material", "3"), ("line", "1")]),
+    ("[point s1–s2]", [("point", "s1"), ("point", "s2")]),
+    ("[material 2 and 5]", [("material", "2"), ("material", "5")]),
+    ("[material 2, p. 12, 13]", [("material", "2")]), ("[wiki D1 section 3]", [("wiki", "D1")]),
+    ("[material 3-1]", [("material", "3"), ("material", "1")]),
+    ("[material 1-999999999]", [("material", "1"), ("material", "999999999")]),
+    ("[pointless 3]", []), ("[point estimate, 2]", []),
+])
+def test_the_fixed_forms_of_a_citation_are_read(basis, read):
+    assert citations(basis) == read
+
+
+def test_a_citation_is_of_its_own_kind_and_not_of_the_point_itself():
+    plan = read_plan(teaching_plan(points=[item("1", [line("a", "[student 1]"), line("b", "[point s1]"), line("c", "[point 1]")]),
+                                           item("2", "d", "[student s1], [point 1]", rests_on=["2"]),
+                                           item("3", "e", "[point q1]")],
+                                   student=[assumption("s1", "f")], asks="why?"))
+    assert [(p.code, p.place) for p in citation_problems(plan, Given())] == [
+        ("missing_citation", place) for place in ("1 line 1", "1 line 2", "1 line 3", "2", "3 line 1")]
+
+
+def test_a_point_may_cite_a_later_one_and_is_told_of_it():
+    plan = read_plan(teaching_plan(points=[item("1", "a", "[point 2]"), item("2", "b")]))
+    assert citation_problems(plan, Given()) == []
+    assert "      note: [point 2] does not come before it" in plan_listing(plan, {}, []).split("\n")
+
+
+def test_an_empty_line_keeps_its_number_and_is_pointed_out():
+    plan = read_plan(teaching_plan(points=[item("1", [line("a"), line(" ", ""), line("c", "[line 1]"), line("", ""), None])]))
+    [point] = plan.points
+    assert [row.note for row in point.notes] == ["a", "", "c"] and plan.said() == "a\nc"
+    [problem] = citation_problems(plan, Given())
+    assert (problem.code, problem.place) == ("empty", "1 line 2") and format_problems(plan) == []
+    assert [row["note"] for row in plan.stored_points()["points"][0]["notes"]] == ["a", "c"]
+    # Lines that say nothing at all fill nothing.
+    assert read_plan(teaching_plan(points=[item("1", [line(""), line("")])])).unfilled == ("1",)
+
+
+def test_an_id_given_by_the_program_was_never_used_before():
+    edited = fill_plan(three(), {"items": [{"id": "3", "action": "delete"}, {"action": "add", "notes": [line("new")]}]})
+    assert [p.id for p in edited.plan.points] == ["1", "2", "4"]
+    again = fill_plan(edited.plan, {"items": [{"action": "add", "notes": [line("newer")]}]}, used=["9"])
+    assert again.plan.points[-1].id == "10"
+
+
+def test_new_words_of_a_line_take_its_old_claims_away():
+    before = read_plan(teaching_plan(points=[item("1", [line("a", "made up", [TRUE]), line("b", run=[TRUE]), line("c", run=[TRUE])])]))
+    edited = fill_plan(before, {"items": [{"id": "1", "notes": [
+        {"line": 1, "note": "A"}, {"line": 2, "note": "B", "run": [TRUE]}, {"line": 3, "note": "c"}]}]})
+    assert lines_of(edited.plan) == [("A", "made up", 0), ("B", "own knowledge", 1), ("c", "own knowledge", 1)]
+    assert edited.unchecked == ("1 line 1",)
+    # Given again in the same call, they are there.
+    whole = fill_plan(before, {"items": [{"id": "1", "notes": [{"line": 1, "note": "A"}]}, {"id": "1", "notes": [{"line": 1, "run": [TRUE]}]}]})
+    assert whole.unchecked == ()
 
 
 def test_a_line_may_rest_only_on_one_before_it():
@@ -177,7 +237,7 @@ def lines_of(plan):
 def test_a_line_with_its_number_changes_alone_and_keeps_what_it_was_not_given():
     before = read_plan(teaching_plan(points=[item("1", [line("a", "made up", [TRUE]), line("b", "[line 1]", [TRUE])])]))
     edited = fill_plan(before, {"items": [{"id": "1", "notes": [
-        {"line": 2, "note": "B"}, {"line": "1", "run": []}, {"line": 3, "note": "c", "basis": "[line 2]", "run": [TRUE]}]}]})
+        {"line": 2, "note": "B", "run": [TRUE]}, {"line": "1", "run": []}, {"line": 3, "note": "c", "basis": "[line 2]", "run": [TRUE]}]}]})
     assert lines_of(edited.plan) == [("a", "made up", 0), ("B", "[line 1]", 1), ("c", "[line 2]", 1)]
     assert (edited.changed, edited.filled, edited.refused) == (("1",), ("1",), ())
     # Only a changed basis or claim is no new filling.

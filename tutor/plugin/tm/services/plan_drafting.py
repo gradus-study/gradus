@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple, Uni
 from .dialogue_focus import FIELD as FOCUS_FIELD
 from .note_language import is_english
 from .plan_claims import ClaimRunner
-from .teaching_plan import (NONE_MARK, SUBMIT_FIELD, Given, Problem, TurnPlan, citation_problems, fill_plan, format_problems,
+from .teaching_plan import (NONE_MARK, SUBMIT_FIELD, Given, PlanItem, Problem, TurnPlan, citation_problems, fill_plan, format_problems,
                             plan_listing, read_plan, salvage)
 
 OUTLINE = "write_outline"
@@ -82,8 +82,8 @@ class PlanDrafting:
         self._before_reply: Optional[TurnPlan] = None
         self._outdated: Set[str] = set()
         # What was sent back for its language, by kind and id: in this reply, and all that still reads as it did.
-        self._sent_back_now: Dict[_Words, str] = {}
-        self._to_rewrite: Dict[_Words, str] = {}
+        self._sent_back_now: Dict[_Words, Tuple[str, ...]] = {}
+        self._to_rewrite: Dict[_Words, Tuple[str, ...]] = {}
         # The ids whose gist this reply put into English after it was sent back.
         self._translated: Set[str] = set()
         # The kinds sent back so far, and those sent back before this reply.
@@ -94,6 +94,8 @@ class PlanDrafting:
         self._stalled = False
         self._changes = self._lost = 0
         self._drafts = 0
+        # Every id this turn has had, so that a new item does not get the one of an item that was deleted.
+        self._used_ids: Set[str] = set()
         self._was_filled = False
         self._written = 0
         self.revisions: List[Dict[str, Any]] = []
@@ -223,23 +225,24 @@ class PlanDrafting:
 
     async def _change(self, name: str, args: Union[Mapping[str, Any], str], given: Given,
                       deadline: Optional[float], entry: Dict[str, Any], may_wait: bool) -> str:
-        before, left_out, missed = self._plan, (), ()
+        before, left_out, missed, unchecked = self._plan, (), (), ()
         if name == FILL and before is None:
             return self._unread(entry, f"There is no plan to fill: its outline is missing. Write it with {OUTLINE}.")
         if isinstance(args, str):
             return self._unread(entry, f"Nothing was changed. {args}")
         if name == FILL:
             focus = args.get(FOCUS_FIELD) if self._has_course else None
-            filled = fill_plan(before, args, may_be_empty=focus is not None or _submits(args))
+            filled = fill_plan(before, args, may_be_empty=focus is not None or _submits(args),
+                               used=self._used_ids)
             plan, changed, left_out = filled.plan, filled.changed, filled.refused
-            missed = filled.refused_ids
+            missed, unchecked = filled.refused_ids, filled.unchecked
             if focus is not None:
                 self._focus, changed = focus, (*changed, FOCUS_FIELD)
             self._filled_now.update(filled.filled)
             known = {item.id: item.gist for item in before.student}
             # The writer does not read the gist of a point.
-            written = {**{("gist", item.id): item.gist for item in plan.student if known.get(item.id) != item.gist},
-                       **{("notes", item.id): item.text for item in plan.items if item.id in filled.filled}}
+            written = {**{("gist", item.id): (item.gist,) for item in plan.student if known.get(item.id) != item.gist},
+                       **{("notes", item.id): _words_of(item) for item in plan.items if item.id in filled.filled}}
             if filled.filled and self._outlined_now:
                 entry["with_outline"] = len(plan.points)
         else:
@@ -256,19 +259,24 @@ class PlanDrafting:
             self._to_rewrite, self._sent_back_now = {}, {}
             # The gist of a point matters only while its notes are still to be written after it.
             open_ = [item for item in plan.items[len(plan.student):] if not item.notes and self._fills_ahead <= 0]
-            written = {**{("gist", item.id): item.gist for item in (*plan.student, *open_)},
-                       **{("notes", item.id): item.text for item in plan.items if item.notes}}
+            written = {**{("gist", item.id): (item.gist,) for item in (*plan.student, *open_)},
+                       **{("notes", item.id): _words_of(item) for item in plan.items if item.notes}}
             if any(item.notes for item in plan.items):
                 entry["with_outline"] = len(plan.points)
         self._plan = plan
+        self._used_ids |= {*changed, *(item.id for item in plan.items)}
         sent_back = self._send_back(plan, written, entry, may_wait)
         self._missed = self._missed - set(changed) | set(missed)
         results = await self._run_claims(plan, deadline)
         reminders = self._remind(plan)
+        if unchecked:
+            reminders.append(f"The claims of {', '.join(unchecked)} were about its old words and are gone. To have the "
+                             "new ones checked, give run for that line again.")
         problems = self._problems(given)
         if not format_problems(plan) and not self._missed:
             self._usable = (plan, self._focus)
-            if not problems:
+            # Neither the writer nor the student sees how a basis is written.
+            if all(problem.code == "wrong_label" for problem in problems):
                 self._sound = self._usable
             if self._usable_since is None:
                 self._usable_since = time.monotonic()
@@ -295,24 +303,24 @@ class PlanDrafting:
         lines += [f"PROBLEM: {p.message}" for p in found if p.where == "points"]
         return "\n".join([*lines, plan_listing(plan, results, problems)])
 
-    def _send_back(self, plan: TurnPlan, written: Mapping[_Words, str], entry: Dict[str, Any],
+    def _send_back(self, plan: TurnPlan, written: Mapping[_Words, Tuple[str, ...]], entry: Dict[str, Any],
                    may_wait: bool) -> List[_Words]:
         """Which of the ``written`` words the planner is to write again because they are not in English."""
         items = {item.id: item for item in plan.items}
         students = {item.id for item in plan.student}
 
-        def as_it_was(words: _Words, text: str) -> bool:
+        def as_it_was(words: _Words, text: Tuple[str, ...]) -> bool:
             kind, id_ = words
             item = items.get(id_)
             if item is None or kind == "gist" and item.notes and id_ not in students:
                 return False
-            return text == (item.gist if kind == "gist" else item.text)
+            return text == ((item.gist,) if kind == "gist" else _words_of(item))
 
         self._translated |= {id_ for (kind, id_), text in self._to_rewrite.items()
-                             if kind == "gist" and id_ in items and items[id_].gist != text and is_english(items[id_].gist)}
+                             if kind == "gist" and id_ in items and (items[id_].gist,) != text and is_english(items[id_].gist)}
         self._to_rewrite = {words: text for words, text in self._to_rewrite.items() if as_it_was(words, text)}
         self._sent_back_now = {words: text for words, text in self._sent_back_now.items() if as_it_was(words, text)}
-        found = [words for words, text in written.items() if not is_english(text)] if plan.handoff == NONE_MARK else []
+        found = [words for words, text in written.items() if not is_english(*text)] if plan.handoff == NONE_MARK else []
         if found:
             entry["not_english"] = len(found)
         found = [words for words in found if may_wait and words[0] not in self._not_again]
@@ -430,6 +438,10 @@ class PlanDrafting:
 
 def _submits(args: Union[Mapping[str, Any], str]) -> bool:
     return isinstance(args, Mapping) and args.get(SUBMIT_FIELD) in (True, "true")
+
+
+def _words_of(item: PlanItem) -> Tuple[str, ...]:
+    return tuple(line.note for line in item.notes)
 
 
 def _logged(id_: str) -> str:

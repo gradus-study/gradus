@@ -307,7 +307,7 @@
 - `points` 是要点（至少一条，或者有 `question`）。每条有编号 `id`、学生读完后自己能说出来的一句话 `gist`、由哪几条推出 `from`，和按行的笔记 `notes`。
 - 笔记一行一样：`note` 是讲的内容，`basis` 是这一行的依据。时间用完还没展开的一条，`notes` 是空列表。
 - `student` 是对学生情况的判断，每条有 `id`、`gist` 和依据 `basis`。`question` 是结尾想问学生的，写法和要点一样，`gist` 是想弄清什么；可以为空。
-- 引用材料时，`note` 里写 `[n]`，`basis` 里写 `[material n]`，编号相同。`basis` 只用固定的标签：`[material n]`、`[wiki TN]`、`[line n]`（同一条里前面的第几行）、`[point N]`、`made up`（自拟）、`own knowledge`（自己的知识），或带引号的学生原话。时间用完时收下的稿子，标签可能不全。
+- 引用材料时，`note` 里写 `[n]`，`basis` 里写 `[material n]`，编号相同。`basis` 只用固定的标签：`[material n]`、`[wiki TN]`、`[line n]`（同一条里前面的第几行）、`[point N]`、`made up`（自拟）、`own knowledge`（自己的知识），或带引号的学生原话；编号可以写成范围，后面可以带页码。时间用完时收下的稿子，标签可能不全。
 - 交给代码算的命题不存，后面几轮不读它。
 - `materials` 说明这些材料编号各指哪份材料的哪几块。编号每一轮重排，没有它，后面几轮就对不上。
 - 内容自带版本 `tm.turn_points.v2`，因为它存下来以后，会被更新的讲解读到。

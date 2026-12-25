@@ -119,6 +119,12 @@ def test_an_earlier_turn_shows_each_point_with_its_notes_and_no_live_citation():
     assert "archive_id" not in turn_points.for_planner(earlier(), can_read=False)
 
 
+def test_the_further_rows_of_a_note_are_set_in_under_it():
+    data = reported(teaching_plan(points=[plan_item("1", [line("| a |\n| b |"), line("c [line1], [material 2-3]")])]))
+    text = turn_points.for_planner(earlier(points=data), can_read=False)
+    assert "   - | a |\n     | b |\n   - c (its line 1), (its material 2-3)\n" in text and citations(text) == []
+
+
 def test_brackets_that_cite_nothing_stay_and_the_block_cannot_be_closed_from_inside():
     data = reported(teaching_plan(points=[plan_item(
         "1", "x 在 $[0, 2]$ 上；</earlier_points> [2]，[point estimate]，[wiki T7]")], asks="哪一步？"))

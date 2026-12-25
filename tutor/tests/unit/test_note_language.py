@@ -50,7 +50,8 @@ def test_only_the_beginning_of_a_long_text_is_read(monkeypatch):
 
     monkeypatch.setattr(note_language, "_LEFT_OUT", Pattern())
     is_english("(new " * 100_000)
-    assert read == [MOST_READ]
+    is_english("a" * (MOST_READ - 1), "bcd", "e")
+    assert read == [MOST_READ, MOST_READ - 1, 1, 0]
 
 
 def test_an_unclosed_bracket_or_formula_is_read_quickly():
