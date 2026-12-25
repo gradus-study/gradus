@@ -37,6 +37,8 @@ services:
     image: ${GRADUS_APP_IMAGE:?set to ghcr.io/<owner>/gradus@sha256:...}
     container_name: gradus-app
     restart: unless-stopped
+    # An answer that is complete is still saved, and the turn ended, on the way down.
+    stop_grace_period: 30s
     ports:
       - "${GRADUS_WEB_BIND:-127.0.0.1}:${GRADUS_WEB_PORT:-3782}:3782"
     volumes:

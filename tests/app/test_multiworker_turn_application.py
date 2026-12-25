@@ -262,12 +262,19 @@ async def test_a_tail_is_closed_when_opening_it_was_interrupted(monkeypatch, two
         await asyncio.Event().wait()
 
     monkeypatch.setattr(coordinator, "open_tail", interrupted)
-    _session, turn = await two_workers.a.start_turn(_payload())
+    # What hangs here must not hold up the end of the task either.
+    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.1)
+    session, turn = await two_workers.a.start_turn(_payload())
     await asyncio.wait_for(opened.wait(), timeout=3)
     task = two_workers.runtime._executions[turn["id"]].task
     task.cancel()
     await asyncio.wait({task}, timeout=3)
+    assert task.done()
     assert not await coordinator.is_tail_open(turn["id"])
+    messages, stored, events = await _stored(two_workers, session["id"], turn["id"])
+    assert [row["role"] for row in messages] == ["user", "assistant"]
+    assert stored["status"] == "completed"
+    assert not [event for event in events if event["type"] in {"error", "done"}]
 
 
 @pytest.mark.asyncio
@@ -465,3 +472,275 @@ async def test_remote_cancel_waits_for_waiting_turn_teardown(monkeypatch, tmp_pa
         pass
     await runtime_a.close()
     await runtime_b.close()
+
+
+async def _interrupt(two_workers, turn_id: str, ends: str) -> None:
+    task = two_workers.runtime._executions[turn_id].task
+    if ends == "shutdown":
+        await two_workers.runtime.close()
+    else:
+        task.cancel()
+        await asyncio.wait({task}, timeout=3)
+    assert task.done()
+
+
+async def _stored(two_workers, session_id: str, turn_id: str):
+    """The conversation's messages, its turn and the turn's events, as a new process sees them."""
+    store = SQLiteSessionStore(two_workers.path)
+    return (
+        await store.get_messages(session_id),
+        await store.get_turn(turn_id),
+        await store.get_turn_events(turn_id),
+    )
+
+
+def _assert_finished_once(messages, turn, events) -> None:
+    assert [row["role"] for row in messages] == ["user", "assistant"]
+    assert messages[-1]["content"] == "An answer."
+    assert turn["status"] == "completed"
+    ends = [event for event in events if event["type"] in {"error", "done"}]
+    assert [event["type"] for event in ends] == ["done"]
+    assert ends[0]["metadata"]["status"] == "completed"
+    assert ends[0]["metadata"]["assistant_message_id"] == messages[-1]["id"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends", ["shutdown", "cancelled"])
+async def test_an_answer_is_stored_once_when_its_title_is_interrupted(
+    monkeypatch, two_workers, ends
+) -> None:
+    title = _Title(monkeypatch)
+    session, turn = await two_workers.a.start_turn(_payload())
+    _received, subscriber = _collect(two_workers.b, turn["id"])
+    await asyncio.wait_for(title.asked.wait(), timeout=3)
+    await _interrupt(two_workers, turn["id"], ends)
+    await asyncio.wait_for(subscriber, timeout=2)
+
+    _assert_finished_once(*await _stored(two_workers, session["id"], turn["id"]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends", ["shutdown", "cancelled"])
+@pytest.mark.parametrize("step", ["add_message", "link_turn_message", "transition_turn", "done"])
+@pytest.mark.parametrize("moment", ["before", "after"])
+async def test_a_complete_answer_is_finished_when_its_saving_is_interrupted(
+    monkeypatch, two_workers, ends, step, moment
+) -> None:
+    title = _Title(monkeypatch)
+    title.answer.set()
+    reached, go_on = asyncio.Event(), asyncio.Event()
+    if step == "done":
+        owner, name = two_workers.runtime, "_publish_live_event"
+    else:
+        owner, name = two_workers.runtime.store, step
+    original = getattr(owner, name)
+
+    async def held(*args, **kwargs):
+        if step == "add_message":
+            wanted = kwargs.get("role") == "assistant"
+        elif step == "transition_turn":
+            wanted = args[1] == "completed"
+        else:
+            wanted = step != "done" or args[1].type == StreamEventType.DONE
+        if not wanted or reached.is_set():
+            return await original(*args, **kwargs)
+        if moment == "after":
+            result = await original(*args, **kwargs)
+        reached.set()
+        await go_on.wait()
+        return result if moment == "after" else await original(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, held)
+    session, turn = await two_workers.a.start_turn(_payload())
+    await asyncio.wait_for(reached.wait(), timeout=3)
+    interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], ends))
+    await asyncio.sleep(0.05)
+    go_on.set()
+    await asyncio.wait_for(interruption, timeout=3)
+
+    _assert_finished_once(*await _stored(two_workers, session["id"], turn["id"]))
+    assert await two_workers.coordinator.get_lease(turn["id"]) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends", ["shutdown", "cancelled"])
+async def test_an_unfinished_answer_is_stored_as_far_as_it_got(
+    monkeypatch, two_workers, ends
+) -> None:
+    written = asyncio.Event()
+
+    class Engine(_AnswerEngine):
+        async def execute(self, context):
+            async for event in super().execute(context):
+                yield event
+            written.set()
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(two_workers.runtime, "turn_engine", Engine())
+    session, turn = await two_workers.a.start_turn(_payload())
+    await asyncio.wait_for(written.wait(), timeout=3)
+    await _interrupt(two_workers, turn["id"], ends)
+
+    messages, stored, events = await _stored(two_workers, session["id"], turn["id"])
+    status = "failed" if ends == "shutdown" else "cancelled"
+    assert [row["content"] for row in messages] == ["hello", "An answer."]
+    assert stored["status"] == status
+    assert [event["type"] for event in events][-2:] == ["error", "done"]
+    assert events[-1]["metadata"]["status"] == status
+    assert events[-1]["metadata"]["assistant_message_id"] == messages[-1]["id"]
+
+
+_EXECUTOR = "deeptutor.services.session.turns.executor"
+
+
+def _hold_answer(monkeypatch, store):
+    """Keep the store busy with the answer; returns when it started and what lets it go on."""
+    started, go_on = asyncio.Event(), asyncio.Event()
+    add_message = store.add_message
+
+    async def held(*args, **kwargs):
+        if kwargs.get("role") == "assistant":
+            started.set()
+            await go_on.wait()
+        return await add_message(*args, **kwargs)
+
+    monkeypatch.setattr(store, "add_message", held)
+    return started, go_on
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("moment", ["while_saving", "once_saved"])
+async def test_a_turn_that_lost_its_lease_writes_nothing_more(
+    monkeypatch, two_workers, moment
+) -> None:
+    runtime = two_workers.runtime
+    store = runtime.store
+    reached, written = asyncio.Event(), []
+    add_message = store.add_message
+
+    async def add(*args, **kwargs):
+        if kwargs.get("role") != "assistant":
+            return await add_message(*args, **kwargs)
+        if moment == "while_saving":
+            reached.set()
+            await asyncio.Event().wait()
+        saved = await add_message(*args, **kwargs)
+        # The heartbeat noticed, but its cancellation has not arrived yet.
+        next(iter(runtime._executions.values())).lease_heartbeat.lost.set()
+        reached.set()
+        return saved
+
+    def record(name):
+        original = getattr(store, name)
+
+        async def recorded(*args, **kwargs):
+            if reached.is_set():
+                written.append(name)
+            return await original(*args, **kwargs)
+
+        monkeypatch.setattr(store, name, recorded)
+
+    monkeypatch.setattr(store, "add_message", add)
+    for name in ("link_turn_message", "append_events", "transition_turn"):
+        record(name)
+    _session, turn = await two_workers.a.start_turn(_payload())
+    execution = runtime._executions[turn["id"]]
+    await asyncio.wait_for(reached.wait(), timeout=3)
+    if moment == "while_saving":
+        execution.lease_lost = True
+        execution.task.cancel()
+    # Well before the time a cancelled turn that still owns its lease would get.
+    await asyncio.wait({execution.task}, timeout=2)
+
+    assert execution.task.done()
+    assert written == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ends", ["shutdown", "cancelled"])
+async def test_an_answer_that_is_slow_to_store_is_not_stored_again(
+    monkeypatch, two_workers, ends
+) -> None:
+    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.3)
+    started, go_on = _hold_answer(monkeypatch, two_workers.runtime.store)
+    session, turn = await two_workers.a.start_turn(_payload())
+    await asyncio.wait_for(started.wait(), timeout=3)
+    interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], ends))
+    # Longer than the turn may take to finish, not than it then waits for the row.
+    await asyncio.sleep(0.45)
+    go_on.set()
+    await asyncio.wait_for(interruption, timeout=3)
+
+    messages, stored, events = await _stored(two_workers, session["id"], turn["id"])
+    assert [row["role"] for row in messages] == ["user", "assistant"]
+    assert stored["status"] == ("failed" if ends == "shutdown" else "cancelled")
+    assert [event["type"] for event in events][-2:] == ["error", "done"]
+    assert events[-1]["metadata"]["assistant_message_id"] == messages[-1]["id"]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_stored_after_its_turn_ended_is_there_once(
+    monkeypatch, two_workers, caplog
+) -> None:
+    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.1)
+    started, go_on = _hold_answer(monkeypatch, two_workers.runtime.store)
+    session, turn = await two_workers.a.start_turn(_payload())
+    await asyncio.wait_for(started.wait(), timeout=3)
+    await asyncio.wait_for(_interrupt(two_workers, turn["id"], "cancelled"), timeout=3)
+    messages, stored, _events = await _stored(two_workers, session["id"], turn["id"])
+    assert [row["role"] for row in messages] == ["user"]
+    assert stored["status"] == "cancelled"
+    assert "not storing it again" in caplog.text
+
+    go_on.set()
+    for _ in range(100):
+        messages, _turn, _events = await _stored(two_workers, session["id"], turn["id"])
+        if len(messages) > 1:
+            break
+        await asyncio.sleep(0.01)
+    assert [row["role"] for row in messages] == ["user", "assistant"]
+
+
+@pytest.mark.asyncio
+async def test_a_step_that_lets_a_cancellation_pass_is_cancelled_again(
+    monkeypatch, two_workers
+) -> None:
+    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.05)
+    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_CANCEL_INTERVAL_SECONDS", 0.05)
+    opened = asyncio.Event()
+
+    async def stubborn(_turn_id):
+        opened.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            await asyncio.Event().wait()
+
+    monkeypatch.setattr(two_workers.coordinator, "open_tail", stubborn)
+    _session, turn = await two_workers.a.start_turn(_payload())
+    await asyncio.wait_for(opened.wait(), timeout=3)
+    await _interrupt(two_workers, turn["id"], "cancelled")
+
+
+@pytest.mark.asyncio
+async def test_a_finished_turn_is_not_reported_as_failed_when_its_end_is_not_sent(
+    monkeypatch, two_workers
+) -> None:
+    publish = two_workers.runtime._publish_live_event
+
+    async def broken(execution, event):
+        if event.type == StreamEventType.DONE:
+            raise RuntimeError("stream unavailable")
+        return await publish(execution, event)
+
+    monkeypatch.setattr(two_workers.runtime, "_publish_live_event", broken)
+    session, turn = await two_workers.a.start_turn(_payload())
+    subscribers = [_collect(app, turn["id"]) for app in (two_workers.a, two_workers.b)]
+    for received, subscriber in subscribers:
+        await asyncio.wait_for(subscriber, timeout=5)
+        assert _types_from_done(received) == ["done"]
+        assert received[-1]["metadata"]["status"] == "completed"
+        assert "error" not in [event["type"] for event in received]
+    messages, stored, _events = await _stored(two_workers, session["id"], turn["id"])
+    assert [row["role"] for row in messages] == ["user", "assistant"]
+    assert stored["status"] == "completed"
