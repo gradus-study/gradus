@@ -116,9 +116,9 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     // A refusal has put it back already, or the conversation has moved on.
     if (requests.previousAnswers.get(key) !== previousAnswer) return;
     requests.previousAnswers.delete(key);
-    // Without a connection it is the question that is marked, and an answer below would hide that.
+    // A question marked as unsent says so itself, and an answer below would hide that.
     const tail = conversations.get().sessions[key]?.messages.at(-1);
-    if (!previousAnswer || tail?.role === "user") return;
+    if (!previousAnswer || tail?.failedSubmission) return;
     dispatch({ type: "RESTORE_ASSISTANT", key, message: previousAnswer });
   };
 
@@ -174,7 +174,9 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
         storageKey: copiesOf(session),
         submissionId,
         visibleSubmissionIds: [
-          ...session.messages.flatMap(({ failedSubmissionId }) => failedSubmissionId || []),
+          // The browser's copy of the one this replaces is gone by then.
+          ...session.messages.flatMap(({ failedSubmissionId: id }) =>
+            id && id !== replaces ? id : []),
           submissionId,
         ],
       } : undefined,
@@ -314,6 +316,13 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
   }
   const send: MessageSender["send"] = (...message) => sendAgain(outgoingMessage(...message));
 
+  /** To ask after waiting: `send` uses the conversation that is open then, and the student may have
+   *  gone to another one, or have asked something else here. */
+  function canStillSend(key: string, asked: number): boolean {
+    const { selectedKey, sessions } = conversations.get();
+    return asked === generation() && selectedKey === key && sessions[key]?.isStreaming === false;
+  }
+
   /** What the student sees at this moment, with the unsent message in it. */
   function findUnsent(messageId: number) {
     const { selectedKey: key, sessions } = conversations.get();
@@ -331,11 +340,11 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     const content = text.trim();
     const { selectedKey: key, sessions } = conversations.get();
     const session = key ? sessions[key] : undefined;
-    if (!content || !session || session.isStreaming) return false;
+    if (!content || !key || !session || session.isStreaming) return false;
     const unsent = findUnsent(messageId);
     if (unsent?.requestSnapshot && !unsent.message.failedSubmissionNeedsReview) {
       const { message, failedSubmissionId, requestSnapshot, rootId } = unsent;
-      if (!(await server.supportsSubmissionReplacement()) || asked !== generation()) return false;
+      if (!(await server.supportsSubmissionReplacement()) || !canStillSend(key, asked)) return false;
       const pending = readFailedSubmissions(copiesOf(session)).find(rewords(rootId));
       const prior = snapshotIn(pending);
       const isSame = pending?.content === content && isRepeatable(prior?.replacementRequest);
@@ -346,12 +355,12 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
         // One of an older page is refused whenever it arrives.
         if (isRepeatable(prior.replacementRequest)) try {
           await server.replaceSubmission(prior.replacesSubmissionId, prior.replacementRequest);
-          if (asked !== generation()) return false;
+          if (!canStillSend(key, asked)) return false;
         } catch (error) {
           // A refusal settles it as well: it will not run.
           if (!(error instanceof ConversationChangedError ||
             error instanceof AttachmentsRefusedError)) return false;
-          if (asked !== generation()) return false;
+          if (!canStillSend(key, asked)) return false;
         }
       }
       const snapshot = { ...(isSame ? prior! : requestSnapshot), content };
@@ -374,7 +383,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     const savedId = messageId > 0 ? messageId : savedIds.get(messageId);
     const original = messages.find(({ id, role }) => id === savedId && role === "user") ??
       (messageId > 0 ? local : undefined);
-    if (original?.id === undefined || asked !== generation()) return false;
+    if (original?.id === undefined || !canStillSend(key, asked)) return false;
     const snapshot = local?.requestSnapshot ?? original.requestSnapshot;
     return send(content, original.attachments, undefined, undefined, {
       parentMessageId: original.parentMessageId ?? null,
@@ -394,7 +403,7 @@ export function createMessageSender(options: MessageSenderOptions): MessageSende
     if (!unsent?.requestSnapshot || unsent.message.failedSubmissionNeedsReview) return false;
     const { key, session, message, failedSubmissionId, requestSnapshot, rootId } = unsent;
     if (requestSnapshot.replacesSubmissionId) {
-      if (!(await server.supportsSubmissionReplacement()) || asked !== generation()) return false;
+      if (!(await server.supportsSubmissionReplacement()) || !canStillSend(key, asked)) return false;
     }
     const pending = readFailedSubmissions(copiesOf(session)).find(rewords(rootId));
     if (pending && pending.submissionId !== failedSubmissionId) {

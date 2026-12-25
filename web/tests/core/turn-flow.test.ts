@@ -4,7 +4,13 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, mock, test } from "node:test";
 
-import type { SessionDetail, SessionMessage } from "../../core/turn/session-message";
+import { AttachmentsRefusedError } from "../../core/turn/attachments";
+import {
+  ConversationChangedError,
+  type SessionDetail,
+  type SessionMessage,
+  type SubmissionReplacementReceipt,
+} from "../../core/turn/session-message";
 import { createTurnFlow, type TurnFlowOptions } from "../../core/turn/turn-flow";
 import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
@@ -196,6 +202,7 @@ test("says so when the server cannot be reached, and leaves the words to the int
 
   assert.deepEqual(at.problems, [{ code: "connectionLost" }]);
   assert.equal(at.open.isStreaming, false);
+  assert.equal(at.open.messages.at(-1)!.events?.at(-1)?.metadata.problem, "connectionLost");
   at.stop();
 });
 
@@ -441,3 +448,191 @@ test("opens no connection for a reply after the end", async () => {
   assert.equal(await at.flow.reply("A"), false);
   assert.equal(Socket.all.length, 1);
 });
+
+test("puts a failed answer back when the question cannot be sent again", async () => {
+  let isDown = false;
+  const at = await page([], {
+    server: {
+      uploadInlineFiles: async (files) => isDown ? Promise.reject(new Error()) : files,
+    },
+  });
+  void at.flow.send("Why?", inline);
+  await pass(1_000);
+  last().receive(1, "content", {}, "Half an ans");
+  last().receive(2, "done", { status: "failed" });
+  isDown = true;
+  await at.flow.retryFailed();
+  await pass(0);
+
+  assert.deepEqual(at.problems, [{ code: "filesNotUploaded" }]);
+  assert.deepEqual(at.open.messages.map(({ content }) => content), ["Why?", "Half an ans"]);
+  assert.deepEqual(asked(), ["Why?"]);
+  at.stop();
+});
+
+/** Start a conversation that the server does not have yet. */
+function newConversation({ flow }: Awaited<ReturnType<typeof page>>) {
+  const key = flow.newDraftKey();
+  flow.conversations.dispatch({ type: "NEW_SESSION", key });
+  return () => flow.conversations.get().sessions[key];
+}
+
+test("does not send a reworded unsent message in a conversation opened meanwhile", async () => {
+  const supported = pending<boolean>();
+  const replaced: string[] = [];
+  const at = await page([], {
+    server: {
+      supportsSubmissionReplacement: () => supported.promise,
+      replaceSubmission: async (id) => (replaced.push(id), Promise.reject(new Error())),
+    },
+  });
+  const draft = newConversation(at);
+  await at.ask("Old words");
+  await at.flow.stop();
+  const edited = at.flow.edit(draft().messages[0].id!, "New words");
+  await at.flow.reader.read("s1");
+  supported.resolve(true);
+  await pass(1_000);
+
+  assert.equal(await edited, false);
+  assert.deepEqual([replaced, at.open.messages], [[], []]);
+  const [message] = draft().messages;
+  assert.deepEqual([message.content, message.failedSubmission], ["Old words", true]);
+  at.stop();
+});
+
+test("does not send a reworded question in a conversation started meanwhile", async () => {
+  const at = await page([]);
+  await at.ask("Why?");
+  // The turn does not say what it saved, so the question has to be looked up.
+  last().receive(1, "done", { status: "failed" });
+  const slow = pending<SessionDetail>();
+  at.reads.answer = () => slow.promise;
+  const [question] = at.open.messages;
+  const edited = at.flow.edit(question.id!, "Why not?");
+  const draft = newConversation(at);
+  slow.resolve({
+    ...at.session,
+    messages: [
+      {
+        ...saved(1, "user", "Why?", null),
+        metadata: { client_submission_id: question.failedSubmissionId },
+      },
+      saved(2, "assistant", "So.", 1),
+    ],
+  });
+  await pass(1_000);
+
+  assert.equal(await edited, false);
+  assert.deepEqual(asked(), ["Why?"]);
+  assert.deepEqual(draft().messages, []);
+  assert.equal(at.open.messages[0].content, "Why?");
+  at.stop();
+});
+
+for (const leaves of ["conversation", "account"]) {
+  test(`does not take a reworded message along to another ${leaves}`, async () => {
+    // The answer to the first try is lost, so the browser keeps the new wording to repeat it.
+    const first = await page([], {
+      server: {
+        supportsSubmissionReplacement: async () => true,
+        replaceSubmission: () => Promise.reject(new Error()),
+      },
+    });
+    await first.ask("Old words");
+    await first.flow.stop();
+    assert.equal(await first.flow.edit(first.open.messages[0].id!, "New words"), false);
+    first.stop();
+
+    const supported = pending<boolean>();
+    const at = await page([], {
+      server: {
+        supportsSubmissionReplacement: () => supported.promise,
+        replaceSubmission: () => Promise.reject(new AttachmentsRefusedError([])),
+      },
+    });
+    const message = at.open.messages.find(
+      ({ requestSnapshot }) => requestSnapshot?.replacesSubmissionId,
+    )!;
+    const retried = at.flow.retryUnsent(message.id!);
+    if (leaves === "account") {
+      at.flow.changeAccount();
+      await at.flow.reader.read("s1");
+    } else {
+      newConversation(at);
+    }
+    supported.resolve(true);
+    await pass(1_000);
+
+    assert.equal(await retried, false);
+    assert.equal(at.flow.state.get().returned, null);
+    assert.equal(at.open.messages.some(({ content }) => content === "New words"), true);
+    at.stop();
+  });
+}
+
+test("does not miss the message that a reworded one has replaced", async () => {
+  const at = await page([], {
+    server: {
+      supportsSubmissionReplacement: async () => true,
+      replaceSubmission: async () => ({
+        status: "started", session_id: "s2", submission_id: "new",
+        turn: { id: "t2", status: "running" },
+      }),
+    },
+  });
+  const draft = newConversation(at);
+  await at.ask("Old words");
+  await at.flow.stop();
+  assert.equal(await at.flow.edit(draft().messages[0].id!, "New words"), true);
+  await pass(200);
+  last().receive(1, "session", { session_id: "s2", turn_id: "t2" }, "", {
+    session_id: "s2", turn_id: "t2",
+  });
+
+  assert.deepEqual(at.problems, []);
+  assert.deepEqual(
+    at.flow.conversations.get().sessions.s2.messages.map(({ content }) => content),
+    ["New words", ""],
+  );
+  at.stop();
+});
+
+for (const taken of [true, false]) {
+  test(`stays with the unsent message when its last wording ${taken ? "arrived" : "was refused"} late`,
+    async () => {
+      const settled = pending<SubmissionReplacementReceipt>();
+      let tries = 0;
+      const at = await page([], {
+        server: {
+          supportsSubmissionReplacement: async () => true,
+          replaceSubmission: () =>
+            (tries += 1) === 1 ? Promise.reject(new Error()) : settled.promise,
+        },
+      });
+      const draft = newConversation(at);
+      await at.ask("Old words");
+      await at.flow.stop();
+      const { id } = draft().messages[0];
+      // Whether this one has arrived is not known, so it is asked for again before the next.
+      assert.equal(await at.flow.edit(id!, "New words"), false);
+      const edited = at.flow.edit(id!, "Newer words");
+      await pass(0);
+      await at.flow.reader.read("s1");
+      if (taken) {
+        settled.resolve({
+          status: "started", session_id: "s2", submission_id: "new",
+          turn: { id: "t2", status: "running" },
+        });
+      } else {
+        settled.reject(new ConversationChangedError());
+      }
+      await pass(1_000);
+
+      assert.equal(await edited, false);
+      assert.equal(tries, 2);
+      assert.deepEqual(at.open.messages, []);
+      assert.equal(draft().messages[0].content, "Old words");
+      at.stop();
+    });
+}
