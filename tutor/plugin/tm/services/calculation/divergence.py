@@ -1,10 +1,12 @@
-"""Whether one limit, integral or series is infinite, by comparison tests.
+"""Whether limits, integrals and series are infinite or finite, by comparison tests.
 
-SymPy's own ``integrate`` and ``summation`` are not asked: an infinite answer from them does not
-say whether the pieces cancel or oscillate. Instead the integrand is split where it is
-singular, and each open end is compared with a function whose integral is known. SymPy only
-supplies one-sided limits and signs, and it refuses when a parameter leaves a sign open.
-Everything not covered raises :class:`Unknown`; nothing here guesses.
+An infinite answer from SymPy's own ``integrate`` or ``summation`` does not say whether the pieces
+cancel or oscillate, so those answers are not used for the outermost integral or series. The integrand is split
+where it is singular, and each open end is compared with a function whose integral is known.
+SymPy supplies one-sided limits, signs and zeros, and closes an integral that stands inside a
+limit once that integral is shown to converge. A wrong answer from SymPy there would be a wrong
+answer here; two or three numerical checks guard the closed form, they do not prove it.
+Everything not covered raises :class:`Unknown`.
 """
 
 import ast
@@ -16,6 +18,10 @@ from .syntax import BINDERS, CONSTANTS, bounds, free_names
 
 class Unknown(Exception):
     """The tests here do not decide this case."""
+
+
+class Diverges(Unknown):
+    """The integral or series has no finite value, whether or not it is a signed infinity."""
 
 
 def _sign(value):
@@ -32,17 +38,24 @@ def _infinite(value):
     return value.is_infinite is True
 
 
+#: Name of the dummies that stand for a place in a finite range; expressions with them need factoring.
+RATIO = "uRatio"
+
+
 class Growth:
     """Behaviour of expressions in the positive symbol ``y``, as ``y`` goes to 0 or to oo."""
 
     def __init__(self, sp, series=False):
         self.sp = sp
         self.series = series
-        self.y = sp.Symbol("yEnd", positive=True)
+        self.y = sp.Dummy("yEnd", positive=True)
 
     def limit(self, expression, point):
         """A finite number or a signed infinity; anything else is Unknown."""
         sp = self.sp
+        if expression.has(sp.sinh, sp.cosh, sp.tanh):
+            # SymPy gives cosh(y)**2 - sinh(y)**2 a wrong limit unless it sees the exponentials.
+            expression = sp.expand(expression.rewrite(sp.exp))
         try:
             value = sp.limit(expression, self.y, point, "+")
         except Exception as exc:
@@ -118,6 +131,8 @@ class Growth:
     def accumulates(self, h, point):
         """The same for the integral of ``h`` (or the sum of its values) up to ``point``."""
         steady, moving = self.split(h, point)
+        if self.series and steady == 0 and len(moving) == 1 and self._never_fades(*moving[0], point):
+            raise Diverges("terms")
         undecided = [term for term in moving if not self._absolutely(term[0], point)]
         bounded = all(self._bounded(c, wave, point) for c, wave in undecided)
         if not bounded:
@@ -163,6 +178,15 @@ class Growth:
             except Unknown:
                 continue
         return False
+
+    def _never_fades(self, coefficient, wave, point):
+        """Terms ``c*cos(w*k)`` whose ``c`` does not tend to 0; the cosine comes back near 1."""
+        sp, y = self.sp, self.y
+        if not (isinstance(wave, sp.cos) and wave.args[0].is_polynomial(y)):
+            return False
+        phase = sp.Poly(wave.args[0], y)
+        return bool(phase.degree() == 1 and phase.nth(0) == 0
+                    and self.limit(sp.Abs(coefficient), point).is_extended_positive)
 
     def _bounded(self, coefficient, wave, point):
         """Dirichlet's test. A rational coefficient with a finite limit is monotone in the end."""
@@ -291,18 +315,24 @@ class Judge:
 
     def __init__(self, call, env, sp):
         self.call, self.env, self.sp = call, env, sp
-        self.x = sp.Symbol("xBody", real=True)
+        self.x = sp.Dummy("xBody", real=True)
         self.growth = Growth(sp, series=call.func.id == "summ")
+        self.absolute = False
 
     def body(self, x):
         sp = self.sp
         value = symbolic_eval(self.call.args[0], {**self.env, self.call.args[1].id: x}, sp)
+        if self.absolute and isinstance(value, sp.Expr):
+            # A sine or cosine of something real is at most 1; without it the body only gets larger.
+            value = sp.Mul(*(factor for factor in sp.Mul.make_args(sp.Abs(value)) if not (
+                isinstance(factor, sp.Abs) and isinstance(factor.args[0], (sp.sin, sp.cos))
+                and factor.args[0].args[0].is_real)))
         if not isinstance(value, sp.Expr) or value.has(
                 sp.Integral, sp.Sum, sp.Limit, sp.Derivative, sp.Piecewise, sp.nan, sp.zoo, sp.oo, -sp.oo, sp.I):
             raise Unknown("body")
         value = value.replace(sp.tan, lambda a: sp.sin(a) / sp.cos(a)).replace(
             sp.cot, lambda a: sp.cos(a) / sp.sin(a))
-        if any(symbol.name.startswith("uRatio") for symbol in value.free_symbols):
+        if any(isinstance(symbol, sp.Dummy) and symbol.name == RATIO for symbol in value.free_symbols):
             value = sp.bottom_up(value, lambda e: sp.factor(e) if e.is_Add else e)
         return value
 
@@ -316,10 +346,91 @@ class Judge:
         """1 for oo, -1 for -oo, 0 for a finite value; otherwise Unknown."""
         nested = any(isinstance(n, ast.Call) and n.func.id in BINDERS for n in ast.walk(self.call.args[0]))
         if self.call.func.id == "limit":
+            improper = self._improper() if nested else None
+            if improper is not None:
+                try:
+                    return improper.side()
+                except Unknown:
+                    pass
             return self._limit(nested)
         if nested:
             raise Unknown("nested")
         return self._integral() if self.call.func.id == "integrate" else self._series()
+
+    def converges(self):
+        """Return when the integral or series has a finite value, on its own or in absolute value.
+
+        Raises Diverges when it has none and Unknown when that is open.
+        """
+        run = self._integral if self.call.func.id == "integrate" else self._series
+        try:
+            side = run()
+        except Diverges:
+            raise
+        except Unknown:
+            if self.call.func.id == "summ":
+                try:
+                    self._ratio()
+                    return
+                except Diverges:
+                    raise
+                except Unknown:
+                    pass
+            self.absolute = True
+            try:
+                if run() == 0:
+                    return
+            except Unknown:
+                pass
+            finally:
+                self.absolute = False
+            self._continuous()
+            return
+        if side:
+            raise Diverges("infinite")
+
+    def _continuous(self):
+        """Between finite ends in either order, or over finitely many terms, nothing is singular."""
+        sp, y = self.sp, self.growth.y
+        low, high = self.end(self.call.args[2]), self.end(self.call.args[3])
+        if self.call.func.id == "summ":
+            if low.is_integer and high.is_finite:
+                self._terms(low)
+                return
+            raise Unknown("bound")
+        if not (low.is_finite and high.is_finite):
+            raise Unknown("bound")
+        for g, positive in _critical(self.body(self.x), self.x, sp):
+            signs = {_fixed_sign(sp.factor(g.subs(self.x, (low + high * y) / (1 + y))), y, sp),
+                     *(_sign(g.subs(self.x, end)) for end in (low, high))}
+            if signs != {1} and (positive or signs != {-1}):
+                raise Unknown("singular")
+
+    def _improper(self):
+        """``limit(integrate(f, t, a, T), T, oo)`` read as ``integrate(f, t, a, oo)``: the same thing by
+        definition, and it sees a singular point that T passes on its way."""
+        inner, name, target = self.call.args[0], self.call.args[1].id, self.call.args[2]
+        if (not isinstance(inner, ast.Call) or inner.func.id != "integrate"
+                or self.end(target) not in (self.sp.oo, -self.sp.oo) or name == inner.args[1].id):
+            return None
+        for place, other in ((3, 2), (2, 3)):
+            bound = inner.args[place]
+            if (isinstance(bound, ast.Name) and bound.id == name
+                    and name not in free_names(inner.args[0]) | free_names(inner.args[other])):
+                args = list(inner.args)
+                args[place] = target
+                return Judge(ast.Call(inner.func, args, []), self.env, self.sp)
+        return None
+
+    def near(self):
+        """The variable of a limit, close to its point: one expression for each side."""
+        sp = self.sp
+        far = 1000 + sp.Dummy("far", positive=True)
+        a = self.end(self.call.args[2])
+        if a in (sp.oo, -sp.oo):
+            return [far if a == sp.oo else -far]
+        wanted = self.call.args[3].value if len(self.call.args) == 4 else "+-"
+        return [a + 1 / far if one == "+" else a - 1 / far for one in wanted]
 
     def _limit(self, nested):
         sp, y = self.sp, self.growth.y
@@ -329,6 +440,9 @@ class Judge:
         else:
             wanted = self.call.args[3].value if len(self.call.args) == 4 else "+-"
             directions = [(a + y if one == "+" else a - y, 0) for one in wanted]
+        if nested:
+            for x in self.near():
+                defined(self.call.args[0], {**self.env, self.call.args[1].id: x}, sp)
         sides = set()
         for x, point in directions:
             h = self.body(x)
@@ -352,14 +466,14 @@ class Judge:
                 raise Unknown("real")
 
     def _confirm(self, h, x):
-        """SymPy may close an inner integral under a condition it does not state; try two points."""
+        """SymPy may close an inner integral on the wrong branch; compare with quadrature at some points."""
         import mpmath as mp
 
         sp, y = self.sp, self.growth.y
         others = sorted((h.free_symbols | x.free_symbols
                          | {s for e in self.env.values() for s in e.free_symbols}) - {y}, key=str)
         point = {symbol: sp.Integer(index + 1) for index, symbol in enumerate(others)}
-        for value in (sp.Rational(1, 3), sp.Rational(3, 2)):
+        for value in (sp.Rational(1, 3), sp.Rational(3, 2), sp.Integer(9)):
             at = {**point, y: value}
             env = {name: mp.mpmathify(e.subs(at).evalf(30)) for name, e in self.env.items()}
             env[self.call.args[1].id] = mp.mpmathify(x.subs(at).evalf(30))
@@ -414,10 +528,14 @@ class Judge:
                 open_questions.append((g, positive))
         cuts = {sp.Integer(0)} if whole else set()
         if open_questions:
-            if (low.free_symbols | high.free_symbols) or any(g.free_symbols - {x} for g, _ in open_questions):
-                raise Unknown("parameter")
             for g, _ in open_questions:
                 cuts |= _zeros(g, x, low, high, sp)
+            if (low.free_symbols | high.free_symbols) or any(g.free_symbols - {x} for g, _ in open_questions):
+                # One place that moves with a parameter needs no ordering; signs beyond it stay open.
+                if len(cuts) != 1 or any(positive for _, positive in open_questions):
+                    raise Unknown("parameter")
+                (cut,) = cuts
+                return [(low, cut), (cut, high)]
         edges = [low, *_ordered(cuts, sp), high]
         pieces = list(itertools.pairwise(edges))
         for a, b in pieces:
@@ -431,28 +549,150 @@ class Judge:
         first, last = self.end(self.call.args[2]), self.end(self.call.args[3])
         if last != sp.oo or not first.is_integer:
             raise Unknown("bound")
+        self._terms(first)
+        return self.growth.accumulates(self._term(self.growth.y), sp.oo)
 
-        def terms(at):
-            def alternate(base, power):
-                """(-r)**k is r**k * cos(pi*k) at integers."""
-                if base.is_negative and power.subs(x, sp.Symbol("k", integer=True)).is_integer:
-                    return (-base)**power * sp.cos(sp.pi * power)
-                return base**power
-            return self.body(x).replace(sp.Pow, alternate).subs(x, at)
+    def _term(self, at):
+        sp, x = self.sp, self.x
 
-        step = sp.Symbol("step", integer=True, nonnegative=True)
-        for g, positive in _critical(terms(x), x, sp):
-            sign = _fixed_sign(g.subs(x, first + step), step, sp)
+        def alternate(base, power):
+            """(-r)**k is r**k * cos(pi*k) at integers."""
+            if base.is_negative and power.subs(x, sp.Dummy("k", integer=True)).is_integer:
+                return (-base)**power * sp.cos(sp.pi * power)
+            return base**power
+        return self.body(x).replace(sp.Pow, alternate).subs(x, at)
+
+    def _terms(self, first):
+        """Every term from ``first`` on is a real number."""
+        sp, x = self.sp, self.x
+        step = sp.Dummy("step", integer=True, nonnegative=True)
+        for g, positive in _critical(self._term(first + step), step, sp):
+            sign = _fixed_sign(g, step, sp)
             # The slope test speaks of steps above 0 only; the first term is looked at by itself.
-            start = g.subs(x, first)
+            start = g.subs(step, 0)
             if sign is not None and start.is_nonzero and not (positive and sign < 0):
                 continue
-            if first.free_symbols or g.free_symbols - {x}:
+            if g.free_symbols - {step}:
                 raise Unknown("parameter")
-            before = first - sp.Rational(1, 1000)
-            if _zeros(g, x, before, last, sp) or (positive and not start.evalf(30).is_positive):
+            zeros = _zeros(g, step, -sp.Rational(1, 1000), sp.oo, sp)
+            if any(zero.is_integer is not False for zero in zeros) or positive and (
+                    zeros or not start.evalf(30).is_positive):
                 raise Unknown("term")
-        return self.growth.accumulates(terms(self.growth.y), sp.oo)
+
+    def _ratio(self):
+        """The ratio test for a series without end: return when it converges."""
+        sp = self.sp
+        first, last = self.end(self.call.args[2]), self.end(self.call.args[3])
+        if last != sp.oo or not first.is_integer:
+            raise Unknown("bound")
+        self._terms(first)
+        n = sp.Dummy("n", integer=True, positive=True)
+        ratio = sp.Abs(sp.powsimp(sp.gammasimp(sp.combsimp(self.body(n + 1) / self.body(n)))))
+        limit = self.growth.limit(ratio.subs(n, self.growth.y), sp.oo)
+        if _infinite(limit):
+            raise Diverges("ratio")
+        # 1 - limit**2 is a rational function where the limit itself is an absolute value.
+        side = _sign(sp.factor(1 - limit**2))
+        if side < 0:
+            raise Diverges("ratio")
+        if side == 0:
+            raise Unknown("ratio")
+
+
+def _covers(judge):
+    """Expressions that together take every value of the call's own variable, as seen from inside."""
+    sp, call = judge.sp, judge.call
+    if call.func.id == "limit":
+        return judge.near()
+    if call.func.id in ("diff", "taylor"):
+        return [judge.env[call.args[1].id]]
+    if call.func.id == "residue":
+        raise Unknown("nested")
+    low, high = judge.end(call.args[2]), judge.end(call.args[3])
+    if call.func.id == "summ":
+        return [low + sp.Dummy("step", integer=True, nonnegative=True)]
+    place = sp.Dummy(RATIO, positive=True)
+    if low.is_finite and high.is_finite:
+        return [(low + high * place) / (1 + place)]
+    if low.is_finite or high.is_finite:
+        end, other = (low, high) if low.is_finite else (high, low)
+        return [end + place if other == sp.oo else end - place]
+    return [place, -place]
+
+
+def _holds_sums(tree):
+    return any(isinstance(n, ast.Call) and n.func.id in ("integrate", "summ") for n in ast.walk(tree))
+
+
+def defined(tree, env, sp):
+    """Return when every integral and series in ``tree`` converges for all values in ``env``."""
+    if not _holds_sums(tree):
+        return
+    if not (isinstance(tree, ast.Call) and tree.func.id in BINDERS):
+        for child in ast.iter_child_nodes(tree):
+            defined(child, env, sp)
+        return
+    judge = Judge(tree, {**_env(tree, env, sp)}, sp)
+    for bound in tree.args[2:]:
+        defined(bound, env, sp)
+    if _holds_sums(tree.args[0]):
+        for cover in _covers(judge):
+            defined(tree.args[0], {**env, tree.args[1].id: cover}, sp)
+    if tree.func.id in ("integrate", "summ") and not _plain_sum(tree):
+        judge.converges()
+
+
+def _plain_sum(tree):
+    """A sum with a finite end whose terms cannot be singular, such as the binomial theorem."""
+    return tree.func.id == "summ" and not any(
+        isinstance(n, ast.Name) and n.id == "oo" or isinstance(n, ast.BinOp) and isinstance(n.op, ast.Div)
+        or isinstance(n, ast.Call) and n.func.id not in ("binomial", "exp", "sin", "cos", "abs", "Rational")
+        for part in (tree.args[0], *tree.args[2:]) for n in ast.walk(part))
+
+
+def convergence(problem, trees, cases, sp):
+    """Whether the integrals and series of a claim have finite values over the whole range.
+
+    Returns ``"converges"``, ``"open"``, or the point (a dict) where one side of an equation is an integral
+    or series without a finite value while the other side has one.
+    """
+    variables = problem["vars"]
+
+    def ranges(fixed):
+        return {**{name: _general(name, domain, sp) for name, domain in variables.items()}, **fixed}
+
+    fixed_cases = [{name: sp.Rational(str(end)) for name, end in ends.items()} for ends in cases]
+    try:
+        for fixed in fixed_cases:
+            for tree in trees:
+                defined(tree, ranges(fixed), sp)
+        return "converges"
+    except Unknown:
+        pass
+    except Exception:  # noqa: BLE001 -- a failure inside SymPy is no verdict
+        return "open"
+    if problem["kind"] != "eq":
+        return "open"
+    names = sorted(set().union(*(free_names(tree) for tree in trees)))
+    points = fixed_cases[1:] + [{}] * (0 if names else 1) + _witnesses(names, variables, sp)
+    for given in points:
+        point = {name: given.get(name, _points(variables[name], sp)[0]) for name in names}
+        for side, other in (trees, trees[::-1]):
+            try:
+                call, _ = _call(side)
+                if call.func.id == "limit":
+                    continue
+                Judge(call, _env(call, point, sp), sp).converges()
+            except Diverges:
+                try:
+                    value = symbolic_eval(other, _env(other, point, sp), sp)
+                    if value.is_finite is True and value.is_number:
+                        return {name: str(v) for name, v in point.items()}
+                except Exception:  # noqa: BLE001, S112 -- the other side has no value either
+                    continue
+            except Exception:  # noqa: BLE001, S112 -- open at this point; another may decide
+                continue
+    return "open"
 
 
 def _call(tree):
@@ -479,10 +719,69 @@ def _general(name, domain, sp):
     if low is None and high is None:
         return sp.Symbol(name, real=True)
     if low is None or high is None:
-        distance = sp.Symbol("uHalf" + name, positive=True)
+        distance = sp.Dummy("uHalf" + name, positive=True)
         return sp.Rational(str(low)) + distance if high is None else sp.Rational(str(high)) - distance
-    ratio = sp.Symbol("uRatio" + name, positive=True)
+    ratio = sp.Dummy(RATIO, positive=True)
     return (sp.Rational(str(low)) + sp.Rational(str(high)) * ratio) / (1 + ratio)
+
+
+def turning_points(arguments, variables, sp):
+    """``{variable: its zeros in order}`` for expressions of one variable; ``{}`` when none has a zero.
+
+    Raises Unknown when an expression may change sign at a place that cannot be computed.
+    """
+    zeros, owner = set(), None
+    for argument in arguments:
+        names = sorted(free_names(argument))
+        if any(variables[name] == "complex" for name in names):
+            raise Unknown("complex")
+        value = symbolic_eval(argument, {name: _general(name, variables[name], sp) for name in names}, sp)
+        if value.is_nonzero:
+            continue
+        if not names and value.is_zero:
+            continue
+        if len(names) != 1 or owner not in (None, names[0]) or variables[names[0]] == "intpos":
+            raise Unknown("parameter")
+        owner = names[0]
+        x = sp.Dummy(owner, real=True)
+        domain = variables[owner]
+        low, high = (0 if domain == "positive" else None, None) if isinstance(domain, str) else bounds(domain)[:2]
+        g = sp.trigsimp(symbolic_eval(argument, {owner: x}, sp))
+        zeros |= _zeros(g, x, -sp.oo if low is None else sp.Rational(str(low)),
+                        sp.oo if high is None else sp.Rational(str(high)), sp)
+    return {owner: _ordered(zeros, sp)} if zeros else {}
+
+
+def contradicted_at_an_end(problem, trees, sp):
+    """The end of the one variable's range near which an inequality fails, by the limit there; else "".
+
+    Only for claims without limits, integrals or series of their own.
+    """
+    names = sorted(set().union(*(free_names(tree) for tree in trees)))
+    if len(names) != 1 or any(isinstance(n, ast.Call) and n.func.id in BINDERS
+                              for tree in trees for n in ast.walk(tree)):
+        return ""
+    domain = problem["vars"][names[0]]
+    if domain in ("complex", "intpos"):
+        return ""
+    low, high = (0 if domain == "positive" else None, None) if isinstance(domain, str) else bounds(domain)[:2]
+    growth = Growth(sp)
+    for end, inward in ((low, 1), (high, -1)):
+        x = -inward * growth.y if end is None else sp.Rational(str(end)) + inward * growth.y
+        try:
+            value = symbolic_eval(trees[0], {names[0]: x}, sp)
+            sign = _sign(growth.limit(value, sp.oo if end is None else 0))
+        except Exception:  # noqa: BLE001, S112 -- no limit there says nothing
+            continue
+        if sign == (-1 if problem["op"] in (">", ">=") else 1):
+            return f"{names[0]}={end if end is not None else '-oo' if inward > 0 else 'oo'}"
+    return ""
+
+
+def _witnesses(names, variables, sp):
+    """Four exact points; each variable goes through its own values in a different order."""
+    return [{name: _points(variables[name], sp)[(index * (place + 1)) % 4] for place, name in enumerate(names)}
+            for index in range(4 if names else 0)]
 
 
 def _points(domain, sp):
@@ -526,9 +825,7 @@ def judge(tree, claimed, variables, fixed, sp):
     names = sorted(free_names(call) - fixed.keys())
     # Exact values first: they refute a claim that is only true for part of the range, and they
     # would expose a limit SymPy took under an assumption on a parameter.
-    for index in range(4 if names else 0):
-        point = {name: _points(variables[name], sp)[(index * (place + 1)) % 4]
-                 for place, name in enumerate(names)}
+    for point in _witnesses(names, variables, sp):
         try:
             found = side(point)
         except Unknown:

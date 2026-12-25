@@ -12,6 +12,8 @@ class Evidence:
     verdict: Verdict
     detail: str
     method: str = "symbolic"
+    #: Every integral and series of the claim was shown to converge over the whole range.
+    defined: bool = False
 
 
 @dataclass(frozen=True)

@@ -26,27 +26,29 @@ def number(value):
     return f"({f.numerator}/{f.denominator})"
 
 
-def emit(n):
+def emit(n, local=frozenset()):
+    """Maxima text. ``local`` holds the names bound by an enclosing integral, sum or limit: they get a
+    name of their own, or what is assumed about a variable called the same would apply to them."""
     if isinstance(n, ast.Constant):
         return number(n.value)
     if isinstance(n, ast.Name):
         return {"pi": "%pi", "E": "%e", "I": "%i", "oo": "inf",
-                "EulerGamma": "%gamma"}.get(n.id, "v_" + n.id)
+                "EulerGamma": "%gamma"}.get(n.id, ("b_" if n.id in local else "v_") + n.id)
     if isinstance(n, ast.UnaryOp):
         if isinstance(n.op, ast.USub) and isinstance(n.operand, ast.Name) and n.operand.id == "oo":
             return "minf"
-        return f"({'-' if isinstance(n.op, ast.USub) else '+'}{emit(n.operand)})"
+        return f"({'-' if isinstance(n.op, ast.USub) else '+'}{emit(n.operand, local)})"
     if isinstance(n, ast.BinOp):
-        return f"({emit(n.left)}{OPS[type(n.op)]}{emit(n.right)})"
+        return f"({emit(n.left, local)}{OPS[type(n.op)]}{emit(n.right, local)})"
     if isinstance(n, ast.List):
-        return "[" + ",".join(emit(x) for x in n.elts) + "]"
+        return "[" + ",".join(emit(x, local) for x in n.elts) + "]"
     name = n.func.id
+    inner = local | {n.args[1].id} if name in ("integrate", "summ", "limit", "residue") else local
+    args = [emit(x, inner if i < 2 else local) for i, x in enumerate(n.args[:3 if name == "limit" else None])]
     if name == "limit" and len(n.args) == 4:
-        args = [emit(x) for x in n.args[:3]]
         return f"limit({','.join(args)},{'plus' if n.args[3].value == '+' else 'minus'})"
-    args = [emit(x) for x in n.args]
     if name == "mat":
-        return "matrix(" + ",".join(emit(row) for row in n.args[0].elts) + ")"
+        return "matrix(" + ",".join(emit(row, local) for row in n.args[0].elts) + ")"
     if name in ("Rational", "mpow", "mmul"):
         return f"({args[0]}{'/' if name == 'Rational' else '^^' if name == 'mpow' else '.'}{args[1]})"
     if name == "Integer":
@@ -106,7 +108,8 @@ def script(problem, trees):
         # or identical noun forms. verbify handles Maxima's noun operators.
         ("unsafe_(e_):=if atom(e_) then member(e_,["
          + ",".join(sorted(MAXIMA_UNSAFE_NAMES)) + "]) else "
-         "member(verbify(op(e_)),['limit,'integrate,'sum]) or "
+         # The operator of li[2](x) is itself an expression, which verbify refuses.
+         "(if atom(op(e_)) then member(verbify(op(e_)),['limit,'integrate,'sum]) else unsafe_(op(e_))) or "
          "some(unsafe_,args(e_))$"),
         "unsafe_result_:unsafe_(first(l_)) or unsafe_(first(r_))$",
         'if unsafe_result_ then (print("@@UNSAFE_EXPRESSION"),print("@@DONE"),quit())$',

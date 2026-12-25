@@ -13,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from plugin.tm.services.calculation import InvalidProblem, maxima, runner, verify
+from plugin.tm.services.calculation.sampling import numeric
 from plugin.tm.services.calculation.syntax import engine_order, validate
 from plugin.tm.services.calculation.types import Evidence
 
@@ -75,7 +76,7 @@ def test_the_numeric_engine_judges_by_relative_size(problem, truth):
 
 
 def test_a_difference_too_small_to_matter_is_still_not_an_equality():
-    problem = eq("1+6.626e-34*f", "1+6.626e-33*f", PLANCK)
+    problem = eq("1+6.626e-34*f", "1+6.626e-33*f", {"f": ["interval", 0, 1]})
     evidence = runner.run_engine("numeric", problem, validate(problem), 8, "")
     assert evidence.verdict == "无法判断", evidence.detail
 
@@ -313,7 +314,7 @@ def test_complex_samples_cross_log_cut():
 
     import mpmath as mp
 
-    from plugin.tm.services.calculation.worker import sample
+    from plugin.tm.services.calculation.sampling import sample
 
     rng = random.Random(12345)
     points = [sample("complex", rng, mp) for _ in range(100)]
@@ -463,14 +464,40 @@ def test_memory_limit():
 
 @pytest.mark.skipif(not MAXIMA, reason="Maxima absent; set CALC_TEST_MAXIMA for the external executable")
 @pytest.mark.parametrize(("problem", "truth"), [
-    (eq("integrate(log(sin(x)),x,0,pi/2)", "-pi*log(2)/2"), True),
-    (eq("integrate(x**2/(exp(x)-1),x,0,oo)", "2*zeta(3)"), True),
+    (eq("integrate(x**4*exp(-x),x,0,oo)", "24"), True),
+    (eq("integrate(exp(-x**2),x,-oo,oo)", "sqrt(pi)"), True),
     (eq("integrate(x**4*exp(-x),x,0,oo)", "120"), False),
 ])
 def test_real_maxima(problem, truth):
     trees = validate(problem)
     evidence = runner.run_engine("maxima", problem, trees, 5, MAXIMA)
     assert evidence.verdict == ("成立" if truth else "不成立"), evidence
+
+
+@pytest.mark.skipif(not MAXIMA, reason="Maxima absent; set CALC_TEST_MAXIMA for the external executable")
+@pytest.mark.parametrize(("problem", "details"), [
+    (eq("integrate(log(sin(x)),x,0,pi/2)", "-pi*log(2)/2"), {"no symbolic conclusion"}),
+    (eq("integrate(x**2/(exp(x)-1),x,0,oo)", "2*zeta(3)"), {"unsafe_expression"}),
+])
+def test_what_maxima_leaves_in_polylogarithms_is_settled_by_the_other_engines(problem, details):
+    """Maxima 5.45 stops at li[2](%i) in one and at an unevaluated limit in the other; later versions may finish."""
+    evidence = runner.run_engine("maxima", problem, validate(problem), 5, MAXIMA)
+    assert evidence.verdict == "成立" or (evidence.verdict == "无法判断" and evidence.detail in details), evidence
+    assert verify(problem, timeout_seconds=15, symbolic_budget_seconds=20, maxima_command=MAXIMA).verdict == "成立"
+
+
+@pytest.mark.parametrize(("lhs", "op", "rhs"), [
+    ("9**9**9", "=", "9**9**9+1"),
+    ("9**9**9", ">", "9**9**9+1"),
+    ("exp(5000)", "=", "exp(5000)+1"),
+    ("exp(-5000)+1", "=", "1"),
+    ("integrate(x,x,0,1)+9**9**9", "=", "9**9**9"),
+])
+def test_a_difference_lost_in_a_huge_number_is_no_agreement(lhs, op, rhs):
+    problem = (eq(lhs, rhs) if op == "=" else
+               {"kind": "rel", "expr": f"({lhs})-({rhs})", "op": op, "vars": {}, "category": ""})
+    assert numeric(problem, validate(problem)).verdict != "成立"
+    assert verify(problem, timeout_seconds=3, symbolic_budget_seconds=3).verdict != "成立"
 
 
 def test_maxima_unavailable_falls_back():
