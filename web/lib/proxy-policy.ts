@@ -39,12 +39,10 @@ export function isWebSocketPath(pathname: string): boolean {
 }
 
 // Static assets served straight out of `web/public` (logos, favicons, fonts,
-// provider icons, …). These must bypass the auth gate even in multi-user mode:
-// the Next image optimizer re-fetches a referenced public image over a
-// server-side loopback request that carries NO auth cookie, so gating the path
-// bounces that fetch to /login and the `<Image>` renders as a broken icon
-// (issue #599 — broken logo/banner after login). Public assets are
-// non-sensitive by design, so allowing them through is safe.
+// provider icons, …). These must bypass the auth gate: the sign-in page shows
+// the logo before there is a session, and a gated path would answer with a
+// redirect to /login instead of the image. Public assets are non-sensitive by
+// design, so allowing them through is safe.
 const STATIC_ASSET =
   /\.(?:png|jpe?g|gif|svg|ico|webp|avif|woff2?|ttf|otf|txt|json|map|css|js|wasm)$/i;
 

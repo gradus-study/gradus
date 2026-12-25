@@ -95,9 +95,8 @@ export const config = {
   // here is crucial:
   // merely entering Proxy makes Next clone and cap the multipart body.
   // The same holds for a file sent to /files/uploads; its other paths are rewritten.
-  // the browser's /_next/image optimizer requests are excluded here, while the
-  // optimizer's loopback fetch for the source image (e.g. /logo.png) is let
-  // through the auth gate by isAuthExempt.
+  // /_next/image is excluded as a Next.js internal; next.config.js turns the
+  // image optimizer off, so it answers 404.
   matcher: [
     "/((?!_next/static|_next/image|favicon.ico|api/knowledge-bases(?:$|/[^/]+/upload(?:/|$))|files/uploads/?$).*)",
   ],
