@@ -1,8 +1,9 @@
+# Modified by the Gradus project, 2026.
 """The reply-bearing ``call_kind`` list is duplicated; hold the copies together.
 
 Which rounds' ``content`` events make up the reply is decided twice: once in
 ``deeptutor.core.trace.ANSWER_BEARING_CALL_KINDS`` and once in
-``shouldAppendEventContent`` (``web/lib/stream.ts``), because the client filters
+``shouldAppendEventContent`` (``web/core/turn/stream.ts``), because the client filters
 the stream as it arrives and cannot import Python.
 
 A drift between them fails silently and in the worst possible way: the text
@@ -21,7 +22,7 @@ import pytest
 from deeptutor.core.trace import ANSWER_BEARING_CALL_KINDS
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_CLIENT_STREAM_TS = _REPO_ROOT / "web" / "lib" / "stream.ts"
+_CLIENT_STREAM_TS = _REPO_ROOT / "web" / "core" / "turn" / "stream.ts"
 _AGENT_LOOP_PY = _REPO_ROOT / "deeptutor" / "agents" / "loop" / "agent_loop.py"
 
 
