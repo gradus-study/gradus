@@ -109,7 +109,6 @@ import {
   courseProposalUpdateOf,
   sessionCourseMetaOf,
 } from "@/lib/course-binding";
-import { answerText } from "@/lib/answer-text";
 import { createConversationReducer } from "@/core/turn/conversation-reducer";
 import {
   createSessionEntry,
@@ -162,7 +161,6 @@ export { emptyResourceSelection, hydrateMessageAttachments };
 
 const reducer = createConversationReducer({
   responseLanguage: readStoredResponseLanguage,
-  answerText,
 });
 
 interface SeenMessages {

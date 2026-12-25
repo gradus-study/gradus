@@ -26,6 +26,7 @@ from service.tm_service.app import create_app  # noqa: E402
 from service.tm_service.contracts import HandoffData  # noqa: E402
 from service.tm_service.practice import PracticeEventRelay  # noqa: E402
 from service.tm_service.schemas import StreamEvent  # noqa: E402
+from service.tm_service.turn_points import TurnPointsRelay  # noqa: E402
 
 PRACTICE_DATA = {
     "knowledge_point": "Synthetic knowledge point",
@@ -104,12 +105,42 @@ def _attachment_requests(minimal: dict[str, Any]) -> dict[str, Any]:
                 "messages": [{"role": role, "content": text} for role, text in zip(roles, contents)]}
 
     return {
-        "tm.turn_request.v5/request.photo.json": request(photo, ask),
-        "tm.turn_request.v5/request.photo_only.json": request(photo, ""),
-        "tm.turn_request.v5/request.photo_follow_up.json": request(
+        "tm.turn_request.v6/request.photo.json": request(photo, ask),
+        "tm.turn_request.v6/request.photo_only.json": request(photo, ""),
+        "tm.turn_request.v6/request.photo_follow_up.json": request(
             {**photo, "turns_ago": 1}, ask, "合成的上一轮讲解。", "那如果把左边的电阻去掉呢？"),
-        "tm.turn_request.v5/request.short_pdf.json": request(pdf, "讲一下这份讲义的第 2 页"),
+        "tm.turn_request.v6/request.short_pdf.json": request(pdf, "讲一下这份讲义的第 2 页"),
     }
+
+
+#: The points of one synthetic turn, with an assumption about the student and one material.
+TURN_POINTS = {
+    "schema": "tm.turn_points.v1",
+    "student": [{"id": "s1", "say": "知道负数的平方是正数", "basis": "猜的：题目没有写",
+                 "check": {"run": [], "judge": "他问为什么是正数，就是猜错了"}}],
+    "points": [
+        {"id": "1", "say": "$(x-1)^2 \\ge 0$，$x=1$ 时取等号，见 [2]", "basis": "[student s1]；[material 2]",
+         "check": {"run": [{"lhs": "(x-1)**2", "op": ">=", "rhs": "0", "vars": {"x": "real"}}], "judge": ""}},
+        {"id": "2", "say": "所以 $x^2+1 \\ge 2x$", "basis": "由 [point 1]",
+         "check": {"run": [], "judge": "把 1 展开、移项就得到"}},
+    ],
+    "question": None,
+    "materials": [{"n": 2, "source_identity": "course_material", "title": "合成教材", "page": 12,
+                   "chunk_ids": ["chunk-synthetic-1"]}],
+}
+
+
+def _earlier_turns_request(minimal: dict[str, Any]) -> dict[str, Any]:
+    """The turn before this one is in ``messages``; the one two turns earlier is only in the summary."""
+    return {**minimal,
+            "messages": [{"role": "user", "content": "为什么 $x^2+1$ 不小于 $2x$？"},
+                         {"role": "assistant", "content": "合成的上一轮讲解。"},
+                         {"role": "user", "content": "第一步没看懂"}],
+            "earlier_turns": [
+                {"turns_ago": 2, "archive_id": "hs-tutor-2", "reply_index": None, "student": "怎么配方？",
+                 "points": TURN_POINTS},
+                {"turns_ago": 1, "archive_id": "hs-tutor-4", "reply_index": 1, "student": "",
+                 "points": TURN_POINTS}]}
 
 
 def build_examples() -> dict[str, Any]:
@@ -121,9 +152,9 @@ def build_examples() -> dict[str, Any]:
     out: dict[str, Any] = {}
     try:
         request = harness._request(deeptutor=harness._bound_course_block())
-        out["tm.turn_request.v5/request.bound_course.json"] = request
+        out["tm.turn_request.v6/request.bound_course.json"] = request
         minimal_request = {
-            "schema_version": "tm.turn_request.v5",
+            "schema_version": "tm.turn_request.v6",
             "session_id": "session-1",
             "turn_id": "turn-1",
             "user": {"id": "u1"},
@@ -131,10 +162,15 @@ def build_examples() -> dict[str, Any]:
             "style_card": dict(EMPTY_STYLE_CARD),
             "metadata": {},
             "attachments": [],
+            "earlier_turns": [],
         }
-        out["tm.turn_request.v5/request.minimal.json"] = minimal_request
+        out["tm.turn_request.v6/request.minimal.json"] = minimal_request
         out.update(_attachment_requests(minimal_request))
-        out["tm.turn_request.v5/request.style_card.json"] = {
+        out["tm.turn_request.v6/request.earlier_turns.json"] = _earlier_turns_request(minimal_request)
+        relay = TurnPointsRelay()
+        assert relay.add({"type": "turn_points", "data": TURN_POINTS})
+        out["tm.stream_event.v7/event.turn_points.json"] = relay.flush()[0].model_dump()
+        out["tm.turn_request.v6/request.style_card.json"] = {
             **request,
             "style_card": dict(FILLED_STYLE_CARD),
         }
@@ -146,15 +182,15 @@ def build_examples() -> dict[str, Any]:
             stream = _lines(client.post("/v1/turns", json=request, headers=headers))
         for kind in ("status", "content", "done"):
             event = next(e for e in stream if e["type"] == kind)
-            out[f"tm.stream_event.v6/event.{kind}.json"] = event
+            out[f"tm.stream_event.v7/event.{kind}.json"] = event
         bad = harness._request()
         bad["metadata"]["tm_params"] = "not-a-mapping"
         with TestClient(create_app(harness._config(), retrieval=harness._retrieval())) as client:
             failed = _lines(client.post("/v1/turns", json=bad, headers=headers))
-        out["tm.stream_event.v6/event.error.json"] = next(e for e in failed if e["type"] == "error")
+        out["tm.stream_event.v7/event.error.json"] = next(e for e in failed if e["type"] == "error")
         practice = PracticeEventRelay().map({"type": "practice_request", "data": dict(PRACTICE_DATA)})
         assert practice is not None
-        out["tm.stream_event.v6/event.practice_request.json"] = practice.model_dump()
+        out["tm.stream_event.v7/event.practice_request.json"] = practice.model_dump()
         out["tm.practice_request.v1/data.choice.json"] = practice.model_dump()["data"]
         declared = harness._bound_course_block()
         declared["learning_ingest"] = {"schema": "tm.learning_event.v3"}
@@ -165,7 +201,7 @@ def build_examples() -> dict[str, Any]:
             wire["created_at"] = 1800000000.5  # the only non-deterministic field
             out[f"tm.learning_event.v3/event.{kind}.json"] = wire
             if kind == "move_executed":
-                out["tm.stream_event.v6/event.learning_event.json"] = {"type": "learning_event", "data": wire}
+                out["tm.stream_event.v7/event.learning_event.json"] = {"type": "learning_event", "data": wire}
         out["tm.learning_event.v3/event.hint_given_answer_shown.json"] = _exposure_example(
             declared_request, kind="answer_shown",
             exercise_ids=["item-synthetic-39-1", "item-synthetic-39-4"])
@@ -184,18 +220,18 @@ def build_examples() -> dict[str, Any]:
         out["tm.learning_event.v3/event.turn_focus_off_syllabus.json"] = _turn_focus_example(
             declared_request, relation="teach", action="off_syllabus", current="kp-synthetic")
         # The citation rows of an answer, built by the real row builder from a synthetic bundle.
-        out["tm.turn_request.v5/request.citation_sources.json"] = {
+        out["tm.turn_request.v6/request.citation_sources.json"] = {
             **request,
             "metadata": {**request["metadata"],
                          "deeptutor": {**request["metadata"]["deeptutor"], "citation_sources": True}},
         }
-        out["tm.stream_event.v6/event.sources.json"] = _sources_example()
+        out["tm.stream_event.v7/event.sources.json"] = _sources_example()
         # Written here; tests/integration/test_dialogue_turn.py checks the turns that are really sent.
         handoff = StreamEvent(type="handoff", data=HandoffData(request="把学过的信号与系统串起来，看看还缺什么").model_dump())
-        out["tm.stream_event.v6/event.handoff.json"] = handoff.model_dump()
-        out["tm.stream_event.v6/turn.handoff.json"] = [
-            out["tm.stream_event.v6/event.status.json"], handoff.model_dump(),
-            out["tm.stream_event.v6/event.done.json"]]
+        out["tm.stream_event.v7/event.handoff.json"] = handoff.model_dump()
+        out["tm.stream_event.v7/turn.handoff.json"] = [
+            out["tm.stream_event.v7/event.status.json"], handoff.model_dump(),
+            out["tm.stream_event.v7/event.done.json"]]
     finally:
         harness.tearDown()
         svc.TmServiceTests.tearDownClass()

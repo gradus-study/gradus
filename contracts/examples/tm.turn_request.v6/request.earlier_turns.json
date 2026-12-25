@@ -1,0 +1,152 @@
+{
+  "attachments": [],
+  "earlier_turns": [
+    {
+      "archive_id": "hs-tutor-2",
+      "points": {
+        "materials": [
+          {
+            "chunk_ids": [
+              "chunk-synthetic-1"
+            ],
+            "n": 2,
+            "page": 12,
+            "source_identity": "course_material",
+            "title": "合成教材"
+          }
+        ],
+        "points": [
+          {
+            "basis": "[student s1]；[material 2]",
+            "check": {
+              "judge": "",
+              "run": [
+                {
+                  "lhs": "(x-1)**2",
+                  "op": ">=",
+                  "rhs": "0",
+                  "vars": {
+                    "x": "real"
+                  }
+                }
+              ]
+            },
+            "id": "1",
+            "say": "$(x-1)^2 \\ge 0$，$x=1$ 时取等号，见 [2]"
+          },
+          {
+            "basis": "由 [point 1]",
+            "check": {
+              "judge": "把 1 展开、移项就得到",
+              "run": []
+            },
+            "id": "2",
+            "say": "所以 $x^2+1 \\ge 2x$"
+          }
+        ],
+        "question": null,
+        "schema": "tm.turn_points.v1",
+        "student": [
+          {
+            "basis": "猜的：题目没有写",
+            "check": {
+              "judge": "他问为什么是正数，就是猜错了",
+              "run": []
+            },
+            "id": "s1",
+            "say": "知道负数的平方是正数"
+          }
+        ]
+      },
+      "reply_index": null,
+      "student": "怎么配方？",
+      "turns_ago": 2
+    },
+    {
+      "archive_id": "hs-tutor-4",
+      "points": {
+        "materials": [
+          {
+            "chunk_ids": [
+              "chunk-synthetic-1"
+            ],
+            "n": 2,
+            "page": 12,
+            "source_identity": "course_material",
+            "title": "合成教材"
+          }
+        ],
+        "points": [
+          {
+            "basis": "[student s1]；[material 2]",
+            "check": {
+              "judge": "",
+              "run": [
+                {
+                  "lhs": "(x-1)**2",
+                  "op": ">=",
+                  "rhs": "0",
+                  "vars": {
+                    "x": "real"
+                  }
+                }
+              ]
+            },
+            "id": "1",
+            "say": "$(x-1)^2 \\ge 0$，$x=1$ 时取等号，见 [2]"
+          },
+          {
+            "basis": "由 [point 1]",
+            "check": {
+              "judge": "把 1 展开、移项就得到",
+              "run": []
+            },
+            "id": "2",
+            "say": "所以 $x^2+1 \\ge 2x$"
+          }
+        ],
+        "question": null,
+        "schema": "tm.turn_points.v1",
+        "student": [
+          {
+            "basis": "猜的：题目没有写",
+            "check": {
+              "judge": "他问为什么是正数，就是猜错了",
+              "run": []
+            },
+            "id": "s1",
+            "say": "知道负数的平方是正数"
+          }
+        ]
+      },
+      "reply_index": 1,
+      "student": "",
+      "turns_ago": 1
+    }
+  ],
+  "messages": [
+    {
+      "content": "为什么 $x^2+1$ 不小于 $2x$？",
+      "role": "user"
+    },
+    {
+      "content": "合成的上一轮讲解。",
+      "role": "assistant"
+    },
+    {
+      "content": "第一步没看懂",
+      "role": "user"
+    }
+  ],
+  "metadata": {},
+  "schema_version": "tm.turn_request.v6",
+  "session_id": "session-1",
+  "style_card": {
+    "description": "",
+    "example": ""
+  },
+  "turn_id": "turn-1",
+  "user": {
+    "id": "u1"
+  }
+}

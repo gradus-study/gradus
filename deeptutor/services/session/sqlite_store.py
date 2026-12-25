@@ -2447,6 +2447,8 @@ class SQLiteSessionStore:
                 """,
                 (session_id, safe_title, created_at, updated_at, _json_dumps(preferences or {})),
             )
+            # The caller wrote this metadata; it must not pass for what a model of ours left behind.
+            redact_private_message_metadata(messages)
             prev_id: int | None = None
             count = 0
             for msg in messages:

@@ -12,6 +12,7 @@ import inspect
 from . import context_builder as context
 from . import model_history
 from .ports import SessionPreferences
+from .provider_response_state import redact_private_message_metadata
 from .sqlite_reader import SQLiteSessionReader
 from .stored_failures import with_shown_failures
 
@@ -141,6 +142,7 @@ class AsyncSessionReader:
 
     async def get_messages(self, session_id):
         rows = await self._call("get_messages", session_id)
+        redact_private_message_metadata(rows)
         return type(rows)(
             {**row, "events": with_shown_failures(row["events"])} if row.get("events") else row
             for row in rows

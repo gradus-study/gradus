@@ -16,7 +16,7 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, RootModel, StrictStr, model_validator
 from pydantic.json_schema import models_json_schema
 
-from .schemas import SourcesEventData, StreamEvent, TurnRequest
+from .schemas import SourcesEventData, StreamEvent, TurnPointsData, TurnRequest
 
 _path = Path(__file__).resolve().parents[2] / "plugin/tm/services/academic_contracts.py"
 _spec = importlib.util.spec_from_file_location("_tm_academic_contracts", _path)
@@ -84,6 +84,7 @@ _DATA_MODEL_FOR_TYPE = {
     "practice_request": "PracticeRequestData",
     "learning_event": "LearningEvent",
     "sources": "SourcesEventData",
+    "turn_points": "TurnPointsData",
     "handoff": "HandoffData",
 }
 
@@ -163,9 +164,9 @@ def _schema_document(
     document.update(defs)
     # Annotations that schema keywords cannot express; status lives in CONTRACTS.md.
     comments = {
-        "tm.turn_request.v5": "Saved learner information is not in this request: the tutor reads it through dt.about_me.v1. Uniqueness and order of attachments require producer/receiver validation.",
+        "tm.turn_request.v6": "Saved learner information is not in this request: the tutor reads it through dt.about_me.v1. Uniqueness and order of attachments and earlier_turns, and what reply_index names, require producer/receiver validation.",
         "tm.learning_event.v3": "Standard JSON Schema cannot compare arbitrary instance values: x-turn-focus semantic rules require producer/receiver validation. See CONTRACTS.md.",
-        "tm.stream_event.v6": "Embeds tm.learning_event.v3 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
+        "tm.stream_event.v7": "Embeds tm.learning_event.v3 verbatim; status.stage is required, because receivers never infer it from the description; content event text follows tm.presentation.v2. turn_points is for storage only and must never reach the student; its size limit of 32 KiB requires producer/receiver validation. Role turn holds the rules for a turn that is handed to academic affairs; JSON Schema cannot express the order of its lines, which requires producer/receiver validation. See CONTRACTS.md.",
     }
     if name in comments:
         document["$comment"] = comments[name]
@@ -175,18 +176,18 @@ def _schema_document(
 def build_schema_documents() -> Dict[str, Dict[str, Any]]:
     """``{file name: schema document}`` for every contract the tutor provides."""
     return {
-        "tm.turn_request.v5.json": _schema_document(
-            "tm.turn_request.v5", "Turn request", {"request": TurnRequest}
+        "tm.turn_request.v6.json": _schema_document(
+            "tm.turn_request.v6", "Turn request", {"request": TurnRequest}
         ),
         "tm.blueprint.v2.json": _schema_document(
             "tm.blueprint.v2", "Single-turn planner blueprint", {"blueprint": _BLUEPRINT.Blueprint}
         ),
-        "tm.stream_event.v6.json": _schema_document(
-            "tm.stream_event.v6",
+        "tm.stream_event.v7.json": _schema_document(
+            "tm.stream_event.v7",
             "Stream event envelope",
             {"event": StreamEventEnvelope, "turn": TurnEvents},
             [StatusData, ContentData, ErrorData, DoneData, PracticeRequestData, LearningEvent, SourcesEventData,
-             HandoffData],
+             TurnPointsData, HandoffData],
         ),
         "tm.practice_request.v1.json": _schema_document(
             "tm.practice_request.v1", "practice_request data", {"data": PracticeRequestData}

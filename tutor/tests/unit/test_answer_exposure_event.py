@@ -12,7 +12,7 @@ from service.tm_service.schemas import TurnRequest
 
 def _relay() -> LearningEventRelay:
     turn = TurnRequest.model_validate({
-        "schema_version": "tm.turn_request.v5", "attachments": [], "style_card": {"description": "", "example": ""},
+        "schema_version": "tm.turn_request.v6", "attachments": [], "earlier_turns": [], "style_card": {"description": "", "example": ""},
         "session_id": "s", "turn_id": "t", "user": {"id": "u"}, "messages": [{"role": "user", "content": "x"}],
         "metadata": {"deeptutor": {"learning_ingest": {"schema": "tm.learning_event.v3"}, "course_id": "c"}}})
     return LearningEventRelay(turn)

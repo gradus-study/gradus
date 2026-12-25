@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Derived from DeepTutor: web/features/chat/ChatStateAdapter.tsx.
 /** What each event of a conversation changes in the state a page holds. */
-import { isAcademicEvent, type AnsweredBy } from "./answered-by";
+import { extendAnswerText, finishAnswerText } from "../answer/display-text";
+import { isAcademicEvent } from "./answered-by";
 import { hasPendingAskUserInMessages } from "./ask-user-state";
 import { filesTakenBy, type MessageAttachment } from "./attachments";
 import {
@@ -33,24 +34,9 @@ import { reconcileTurnIds } from "./turn-reconcile";
 import { restoredFailedMessage } from "./unsent-message";
 import type { WorkspaceMode } from "./workspace-mode";
 
-/** How the text of an answer is prepared for display. */
-export interface AnswerText {
-  /** The displayed text after ``delta`` arrived; ``raw`` is all the model wrote so far. */
-  extend(shown: string, delta: string, raw: string, answer: AnswerTextContext): string;
-  /** The displayed text of an answer that has ended. */
-  finish(raw: string, answer: AnswerTextContext): string;
-}
-
-export interface AnswerTextContext {
-  capability?: string;
-  answeredBy?: AnsweredBy;
-  language: string;
-}
-
 export interface ConversationReducerOptions {
   /** The language answers are asked for. Read when it is needed, because it can change at any time. */
   responseLanguage: () => string;
-  answerText: AnswerText;
 }
 
 /** A session as the server describes it. ``LOAD_SESSION`` applies it and
@@ -759,7 +745,7 @@ function reduce(
       if (shouldAppendEventContent(action.event)) {
         const delta = action.event.content;
         rawContent += delta;
-        content = options.answerText.extend(content, delta, rawContent, {
+        content = extendAnswerText(content, delta, rawContent, {
           capability: last?.capability || session.activeCapability || undefined,
           answeredBy,
           language: session.language,
@@ -861,7 +847,7 @@ function reduce(
         const last = messages[messages.length - 1];
         if (last?.role !== "assistant") return messages;
         const raw = last.rawContent ?? last.content ?? "";
-        const repaired = options.answerText.finish(raw, {
+        const repaired = finishAnswerText(raw, {
           capability: last.capability,
           answeredBy: last.answeredBy,
           language: ending.language,

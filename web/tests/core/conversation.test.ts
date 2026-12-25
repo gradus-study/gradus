@@ -10,10 +10,6 @@ function conversation() {
   const settings = { language: "zh" };
   const reduce = createConversationReducer({
     responseLanguage: () => settings.language,
-    answerText: {
-      extend: (shown, delta, _raw, answer) => `${shown}${delta}<${answer.language}>`,
-      finish: (raw, answer) => `${raw}|${answer.capability}|${answer.language}`,
-    },
   });
   let state = initialState;
   return {
@@ -45,7 +41,7 @@ test("one turn runs through the state without an interface", () => {
   chat.dispatch({ type: "STREAM_EVENT", key: "s1", event: content(1, "A ") });
   chat.dispatch({ type: "STREAM_EVENT", key: "s1", event: content(2, "pole") });
   chat.dispatch({ type: "STREAM_EVENT", key: "s1", event: content(2, "pole") });
-  assert.equal(chat.session.messages.at(-1)?.content, "A <zh>pole<zh>");
+  assert.equal(chat.session.messages.at(-1)?.content, "A pole");
   assert.equal(chat.session.isStreaming, true);
 
   chat.dispatch({ type: "STREAM_END", key: "s1", status: "completed", turnId: "turn-1" });
@@ -54,7 +50,7 @@ test("one turn runs through the state without an interface", () => {
   });
   const [question, answer] = chat.session.messages;
   assert.deepEqual([question.id, answer.id, answer.parentMessageId], [7, 8, 7]);
-  assert.equal(answer.content, "A pole|chat|zh");
+  assert.equal(answer.content, "A pole");
   assert.equal(chat.session.sessionId, "s1");
   assert.equal(chat.session.boundFromKey, "draft");
   assert.equal(chat.session.isStreaming, false);

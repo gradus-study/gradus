@@ -18,6 +18,7 @@ from deeptutor.services.session.artifact_attachments import (
     fill_preview_text,
 )
 from deeptutor.services.session.model_history import SOURCE_MESSAGE_METADATA_KEY
+from deeptutor.services.session.ports import TURN_POINTS_METADATA_KEY
 from deeptutor.services.session.provider_response_state import (
     normalize_provider_response_state,
 )
@@ -990,6 +991,7 @@ class TurnExecutor:
                 runtime=TurnRuntimeContext(
                     model_history=getattr(history_result, "model_history", None),
                     previous_model_turn=getattr(history_result, "previous_model_turn", None),
+                    earlier_turns=getattr(history_result, "earlier_turns", None) or [],
                     turn_id=turn_id,
                     wait_for_user_reply=_wait_for_user_reply,
                     drain_user_inputs=inbox.drain,
@@ -1134,6 +1136,14 @@ class TurnExecutor:
                     if capability_name == "tm_mastery"
                     and isinstance(context.metadata, dict)
                     and isinstance(context.metadata.get(self.FOCUS_METADATA_KEY), dict)
+                    else {}
+                ),
+                # What teaching planned to explain, for the planner of later turns only.
+                **(
+                    {TURN_POINTS_METADATA_KEY: context.metadata[TURN_POINTS_METADATA_KEY]}
+                    if capability_name == "tm_mastery"
+                    and isinstance(context.metadata, dict)
+                    and isinstance(context.metadata.get(TURN_POINTS_METADATA_KEY), dict)
                     else {}
                 ),
             }

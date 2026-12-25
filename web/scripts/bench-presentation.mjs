@@ -13,7 +13,7 @@ const server = await createServer({
 })
 try {
   const { preparePresentation, IncrementalPresentationPreparer } = await server.ssrLoadModule(
-    '/lib/presentation/parse.ts'
+    '/core/answer/presentation/parse.ts'
   )
   const paragraph =
     '这是一个 mixed English 段落，含有数学 $x，y$ 与强调 **重要内容**，用于检查 streamed presentation preparation 的开销。\n\n'

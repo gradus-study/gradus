@@ -22,6 +22,10 @@ RESERVED_SESSION_ID_PREFIX = "migration:"
 #: Starts the ``document_key`` retrieval gives a file the student sent, before its attachment ID.
 ATTACHMENT_KEY_PREFIX = "attachment:"
 
+#: Metadata key of a teaching answer's points (要点): what the tutor planned to explain. Only the
+#: planner of later turns reads them; every way out to a student removes them.
+TURN_POINTS_METADATA_KEY = "tm_turn_points"
+
 
 def is_reserved_session_id(session_id: str) -> bool:
     return str(session_id or "").startswith(RESERVED_SESSION_ID_PREFIX)
@@ -253,7 +257,7 @@ class SessionReadPort(Protocol):
         ...
 
     async def get_messages(self, session_id: str) -> tuple[SessionMessage, ...]:
-        """Return all branches in created_at/ID order, including metadata."""
+        """Return all branches in created_at/ID order, with the metadata a student may see."""
         ...
 
     async def get_messages_for_context(

@@ -21,8 +21,10 @@ from deeptutor.core.capability_protocol import (
 from deeptutor.core.context import UnifiedContext
 from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.services.public_errors import LESSON_NOTICE_CODES
+from deeptutor.services.session.ports import TURN_POINTS_METADATA_KEY
 
 from . import citation_sources as tm_citation_sources
+from . import turn_points as tm_turn_points
 from .academic_handoff import EVENT_TYPE as HANDOFF_EVENT_TYPE
 from .academic_handoff import AcademicHandoff
 from .client import TmServiceClient
@@ -261,6 +263,7 @@ def build_turn_request(
         "style_card": TmStyleCard(description="", example=""),
         # Always set: ``to_wire`` leaves out fields nobody set, and this one is required.
         "attachments": list(attachments),
+        "earlier_turns": list(context.runtime.earlier_turns),
         "metadata": {
             "tm_params": tm_params,
             "deeptutor": deeptutor_metadata,
@@ -285,10 +288,10 @@ def build_turn_request(
             )
         )
     try:
-        # The body is a validated tm.turn_request.v5 (schema_version is always sent).
+        # The body is a validated tm.turn_request.v6 (schema_version is always sent).
         payload = TmTurnRequest(**fields).to_wire()
     except ValidationError:
-        raise _input_error("turn request does not satisfy tm.turn_request.v5") from None
+        raise _input_error("turn request does not satisfy tm.turn_request.v6") from None
     try:
         json.dumps(payload, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError, OverflowError):
@@ -324,6 +327,7 @@ class TmMasteryCapability(TurnCapability):
         ingest = LearningIngestBuffer.for_request(payload, metadata, context.user_message)
         if isinstance(context.metadata, dict):
             context.metadata.pop(self.FOCUS_METADATA_KEY, None)
+            context.metadata.pop(TURN_POINTS_METADATA_KEY, None)
         client = TmServiceClient(settings, extra_event_types=ingest.event_types)
         redactor = StreamingTokenRedactor(settings.token)
 
@@ -332,6 +336,7 @@ class TmMasteryCapability(TurnCapability):
         upstream_error: tuple[str, str] | None = None
         practice: PracticeRequest | None = None
         sources_seen = False
+        points = tm_turn_points.TurnPoints()
         handoff = AcademicHandoff(enabled=settings.accept_handoff, token=settings.token)
         outcome = "failed"
         events = client.stream(payload)
@@ -355,7 +360,7 @@ class TmMasteryCapability(TurnCapability):
                     stage = data.get("stage")
                     if not isinstance(stage, str) or stage not in _STATUS_STAGES:
                         raise _protocol_error(
-                            "status event requires a valid tm.stream_event.v6 stage",
+                            "status event requires a valid tm.stream_event.v7 stage",
                             partial_response=emitted_content,
                         )
                     description = data.get("description")
@@ -418,6 +423,10 @@ class TmMasteryCapability(TurnCapability):
                             await stream.sources(rows, source="tm_mastery", stage="responding")
                     else:
                         logger.warning("tm-service sent more than one sources event; extra ignored")
+                    continue
+
+                if event_type == tm_turn_points.EVENT_TYPE:
+                    points.accept(data)
                     continue
 
                 if event_type == "practice_request":
@@ -565,6 +574,8 @@ class TmMasteryCapability(TurnCapability):
             # Also for a turn that is passed on: it may replace an explanation, whose records then go.
             await ingest.flush(outcome)
             context.runtime.academic_request = handoff.request
+            if points.record is not None and isinstance(context.metadata, dict):
+                context.metadata[TURN_POINTS_METADATA_KEY] = points.record
             focus = ingest.turn_focus_facts()
             if focus is not None and isinstance(context.metadata, dict):
                 # The session log records the fact only; the course cursor stays with learning ingest.

@@ -23,7 +23,7 @@ class ChatMessage(BaseModel):
     content: Content
 
 
-TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v5"
+TURN_REQUEST_SCHEMA_VERSION = "tm.turn_request.v6"
 
 #: Length caps count code points.
 STYLE_DESCRIPTION_MAX = 400
@@ -81,10 +81,35 @@ class ChatAttachment(BaseModel):
 #: The most attachments one request may refer to.
 ATTACHMENTS_MAX = 20
 
+#: The most earlier turns one request may list, and the student's words quoted for one of them.
+EARLIER_TURNS_MAX = 200
+EARLIER_STUDENT_MAX = 4000
+
+
+class EarlierTurn(BaseModel):
+    """An earlier explanation turn on the current branch that has points (要点), for the planner only.
+
+    The points say what the tutor meant to explain then. They do not say that the student understood."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    turns_ago: Annotated[int, Field(strict=True, ge=1)] = Field(
+        description="1: the turn before this one. Counted as in attachments: every student turn on the branch counts.")
+    archive_id: Annotated[StrictStr, Field(pattern=r"^hs-tutor-")] = Field(
+        description="Reads the turn's original text through dt.session_source.v1.")
+    reply_index: Optional[Annotated[int, Field(strict=True, ge=0)]] = Field(
+        description="Where the turn's reply is in messages. null: the turn's text is not in messages.")
+    student: Annotated[StrictStr, Field(max_length=EARLIER_STUDENT_MAX)] = Field(
+        description="The student's words of a turn whose reply_index is null, cut at the limit; otherwise empty, "
+                    "because messages has them.")
+    points: Dict[str, Any] = Field(
+        description="The data of that turn's turn_points event, unchanged. A turn whose points have a format the "
+                    "tutor does not know is read as if it were not listed.")
+
 
 class TurnRequest(BaseModel):
-    # Contract version: only ``tm.turn_request.v5`` is accepted (HTTP 422 otherwise); older versions are removed.
-    schema_version: Literal["tm.turn_request.v5"]
+    # Contract version: only ``tm.turn_request.v6`` is accepted (HTTP 422 otherwise); older versions are removed.
+    schema_version: Literal["tm.turn_request.v6"]
     session_id: str = Field(min_length=1)
     turn_id: str = Field(min_length=1)
     user: UserIdentity
@@ -99,6 +124,11 @@ class TurnRequest(BaseModel):
         description="Required, may be empty. This turn's attachments and earlier ones on the current branch, newest "
                     "first, each attachment_id once; the backend collects them and drops the oldest beyond 20. Quoted "
                     "text is not an attachment.")
+    earlier_turns: List[EarlierTurn] = Field(
+        max_length=EARLIER_TURNS_MAX,
+        description="Required, may be empty. The earlier turns that have points, oldest first: the last four turns, and "
+                    "older ones that the session summary does not cover. A turn without points is not listed; its text "
+                    "is in messages or in the summary.")
 
     @model_validator(mode="after")
     def _attachments_once_newest_first(self) -> "TurnRequest":
@@ -108,6 +138,21 @@ class TurnRequest(BaseModel):
         ages = [item.turns_ago for item in self.attachments]
         if ages != sorted(ages):
             raise PydanticCustomError("attachments_order", "attachments must be newest first")
+        return self
+
+    @model_validator(mode="after")
+    def _earlier_turns_point_at_replies(self) -> "TurnRequest":
+        ages = [item.turns_ago for item in self.earlier_turns]
+        if ages != sorted(set(ages), reverse=True):
+            raise PydanticCustomError("earlier_turns_order", "earlier turns must be oldest first, each once")
+        for item in self.earlier_turns:
+            index = item.reply_index
+            if index is None:
+                continue
+            if index >= len(self.messages) or self.messages[index].role != "assistant":
+                raise PydanticCustomError("earlier_turns_reply", "reply_index must name an assistant message")
+            if item.student:
+                raise PydanticCustomError("earlier_turns_student", "student is only for a turn not in messages")
         return self
 
 
@@ -160,6 +205,88 @@ class SourcesEventData(BaseModel):
         return self
 
 
+#: Format name of the points. It is stored with them, so a later tutor can tell which ones it reads.
+TURN_POINTS_SCHEMA = "tm.turn_points.v1"
+#: The whole event data as compact UTF-8 JSON; the app refuses more.
+TURN_POINTS_MAX_BYTES = 32 * 1024
+
+
+class PointClaim(BaseModel):
+    """A statement the calculation tool can check, written as for ``check_calculation``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    lhs: Annotated[StrictStr, Field(min_length=1, max_length=4096)]
+    op: Literal["=", ">", ">=", "<", "<="]
+    rhs: Annotated[StrictStr, Field(min_length=1, max_length=4096)]
+    vars: Annotated[Dict[str, Any], Field(max_length=12)]
+
+
+class PointCheck(BaseModel):
+    """How a point can be verified: ``run`` by calculation, ``judge`` in words for the rest."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run: Annotated[List[PointClaim], Field(max_length=4)]
+    judge: StrictStr
+
+
+class PointItem(BaseModel):
+    """One point (要点): what to explain, what it rests on, and how to verify it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: Annotated[StrictStr, Field(min_length=1)]
+    say: Annotated[StrictStr, Field(min_length=1, description="A material is written [n], with its number in "
+                                                              "materials.")]
+    basis: StrictStr = Field(description="Free words, may be empty. Citations are written [material n], [point N], [student sN] and "
+                    "[wiki TN].")
+    check: PointCheck
+
+
+class PointMaterial(BaseModel):
+    """The material behind ``[n]`` in ``say`` and ``[material n]`` in ``basis``. The numbers belong to that turn's planning and are not the
+    ``[n]`` of its reply. No passage text is kept."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    n: Annotated[int, Field(strict=True, ge=1, le=999)]
+    source_identity: Literal["from_student", "course_material", "own_material", "public_reference", "web"]
+    title: Annotated[StrictStr, Field(max_length=300)] = ""
+    page: Optional[Annotated[int, Field(strict=True, ge=1)]] = None
+    chunk_ids: List[Annotated[StrictStr, Field(min_length=1, max_length=200)]] = Field(
+        min_length=1, max_length=SOURCES_MAX_CHUNK_IDS)
+
+
+class TurnPointsData(BaseModel):
+    """``data`` of the ``turn_points`` stream event: what the tutor planned to explain in this turn.
+
+    ``student`` holds what the plan assumed about the student, in the same form as a point. The student must
+    never see any of this."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    schema_name: Literal["tm.turn_points.v1"] = Field(alias="schema")
+    student: List[PointItem]
+    points: List[PointItem] = Field(description="Empty when the turn only asks; then there is a question.")
+    question: Optional[PointItem]
+    materials: List[PointMaterial]
+
+    @model_validator(mode="after")
+    def _teaches_or_asks(self) -> "TurnPointsData":
+        if not self.points and self.question is None:
+            raise PydanticCustomError("points_empty", "there must be a point or a question")
+        return self
+
+    @model_validator(mode="after")
+    def _material_numbers_ascend(self) -> "TurnPointsData":
+        numbers = [row.n for row in self.materials]
+        if numbers != sorted(set(numbers)):
+            raise PydanticCustomError("materials_numbers", "material numbers must be unique and ascending")
+        return self
+
+
 class StreamEvent(BaseModel):
-    type: Literal["status", "content", "error", "done", "practice_request", "learning_event", "sources", "handoff"]
+    type: Literal["status", "content", "error", "done", "practice_request", "learning_event", "sources",
+                  "turn_points", "handoff"]
     data: Dict[str, Any]
