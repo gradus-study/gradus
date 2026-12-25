@@ -92,6 +92,8 @@ export interface TurnConnections {
 /** How long a connection outlives its turn: long enough for the title the server gives the
  *  conversation, which comes after DONE. */
 const KEEP_AFTER_TURN_MS = 15_000;
+/** While a command waits for its connection, how many looks there are to one new attempt. */
+const LOOKS_PER_ATTEMPT = 5;
 
 export function createTurnConnections(options: TurnConnectionsOptions): TurnConnections {
   const { conversations, onProblem, generation } = options;
@@ -103,6 +105,8 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
   const ending = new Map<string, { client: TurnClient; isLost: boolean }>();
   /** Those whose turn is over, held for what comes after it. */
   const finished = new Set<TurnClient>();
+  /** Those that a command waits for in `send`, which decides itself when to give up. */
+  const awaited = new Set<TurnClient>();
   const started = new Map<string, number>();
   const timers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -117,6 +121,9 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
   const waitsForStudent = ({ messages, activeTurnId }: SessionEntry) =>
     hasPendingAskUserInMessages(messages, activeTurnId);
   const failed = (key: string, problem: ConnectionProblem, submissionFailed = false) => {
+    // What is sent next begins anew: this one has used up its attempts, and would first send
+    // what it still holds.
+    close(key);
     conversations.dispatch({ type: "STREAM_END", key, status: "failed", problem, submissionFailed });
     onProblem(
       problem === "unreachable" ? { code: problem, turnEnded: true } : { code: problem },
@@ -155,7 +162,8 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
           }
         },
         () => {
-          if (!current() || retired.has(connection.client)) return;
+          const { client } = connection;
+          if (!current() || retired.has(client) || awaited.has(client)) return;
           const session = sessionOf(connection.key);
           if (session?.isStreaming && !waitsForStudent(session)) {
             failed(connection.key, "connectionLost");
@@ -203,7 +211,8 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
     attempt = 0,
   ): Promise<boolean> {
     if (attempt > 0 && !sessionOf(key)?.isStreaming) return Promise.resolve(false);
-    const client = open(key, sendOptions)?.client;
+    const isLook = attempt % LOOKS_PER_ATTEMPT > 0;
+    const client = (isLook && connections.get(key) || open(key, sendOptions))?.client;
     if (!client) return Promise.resolve(false);
     // The client reconnects by itself and holds on to such a command, so failing to connect must
     // not end the turn, which is already running.
@@ -218,12 +227,19 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
       failed(key, "unreachable", true);
       return Promise.resolve(false);
     }
+    awaited.add(client);
     return new Promise((resolve) => {
-      later(
-        () => resolve(send(key, command, sendOptions, attempt + 1)),
-        SUBMIT_CONNECT_RETRY_INTERVAL_MS,
-      );
+      later(() => {
+        awaited.delete(client);
+        resolve(send(key, command, sendOptions, attempt + 1));
+      }, SUBMIT_CONNECT_RETRY_INTERVAL_MS);
     });
+  }
+
+  function close(key: string): void {
+    const connection = connections.get(key);
+    connections.delete(key);
+    connection?.client.disconnect();
   }
 
   function resumeSilent(silentMs: number): void {
@@ -251,6 +267,7 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
     retired.clear();
     finished.forEach((client) => client.disconnect());
     finished.clear();
+    awaited.clear();
     timers.forEach(clearTimeout);
     timers.clear();
   }
@@ -289,11 +306,7 @@ export function createTurnConnections(options: TurnConnectionsOptions): TurnConn
       }, KEEP_AFTER_TURN_MS);
     },
     retire,
-    close(key) {
-      const connection = connections.get(key);
-      connections.delete(key);
-      connection?.client.disconnect();
-    },
+    close,
     stop,
     reset() {
       stop();

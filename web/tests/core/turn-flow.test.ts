@@ -207,13 +207,19 @@ test("runs a turn from the question to its end, through a lost connection", asyn
 
 test("says so when the server cannot be reached, and leaves the words to the interface", async () => {
   const at = await page([]);
-  Socket.reachable = false;
   await at.ask("Why?");
+  Socket.reachable = false;
+  last().drop();
   await pass(20_000);
 
   assert.deepEqual(at.problems, [{ code: "connectionLost" }]);
   assert.equal(at.open.isStreaming, false);
   assert.equal(at.open.messages.at(-1)!.events?.at(-1)?.metadata.problem, "connectionLost");
+
+  // Whether the lost one has arrived is not known, so it does not go again by itself.
+  Socket.reachable = true;
+  await at.ask("Something else");
+  assert.deepEqual(last().commands.map(({ content }) => content), ["Something else"]);
   at.stop();
 });
 
@@ -1427,3 +1433,64 @@ test("does not go back to a conversation to delete a question that has no saved 
   assert.equal(at.flow.conversations.get().selectedKey, draft().key);
   at.stop();
 });
+
+/** A page whose turn is over just before the network goes, with a message waiting behind it. */
+async function pageGoingOffline(server: Partial<ConversationServer> = {}) {
+  const at = await page([saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1)], {
+    server: { supportsSubmissionReplacement: async () => true, ...server },
+  });
+  await at.ask("And then?");
+  const socket = last();
+  socket.receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  at.flow.add({ content: "Next", send: ["Next"], steerable: false });
+  Socket.reachable = false;
+  socket.receive(2, "done", {
+    status: "completed", user_message_id: 3, assistant_message_id: 4, parent_message_id: 2,
+  });
+  return at;
+}
+
+test("sends a waiting message once the network is back after a few seconds", async () => {
+  const at = await pageGoingOffline();
+  await pass(6_000);
+  assert.deepEqual([at.open.isStreaming, at.problems], [true, []]);
+  Socket.reachable = true;
+  await pass(1_500);
+  assert.deepEqual(asked(), ["And then?", "Next"]);
+  assert.deepEqual(at.problems, []);
+  at.stop();
+});
+
+for (const does of ["rewords it", "tries it again", "asks something else"]) {
+  test(`marks what never left as unsent, and goes on when the student ${does} later`, async () => {
+    const replaced: Json[] = [];
+    const at = await pageGoingOffline({
+      replaceSubmission: async (_, request) => {
+        replaced.push(request as Json);
+        return { turn: { id: "t2" } } as SubmissionReplacementReceipt;
+      },
+    });
+    const before = Socket.all.length;
+    await pass(20_000);
+    const attempts = Socket.all.length - before;
+    assert.ok(attempts >= 10 && attempts <= 20, `${attempts} attempts`);
+    assert.deepEqual(at.problems, [{ code: "unreachable", turnEnded: true }]);
+    const { id, content, failedSubmission } = at.open.messages.at(-1)!;
+    assert.deepEqual([content, failedSubmission], ["Next", true]);
+    assert.deepEqual(asked(), ["And then?"]);
+
+    Socket.reachable = true;
+    await pass(5_000);
+    if (does === "tries it again") void at.flow.retryUnsent(id!);
+    else if (does === "asks something else") void at.flow.send("Else");
+    else void at.flow.edit(id!, "Better");
+    await pass(1_000);
+    if (does === "rewords it") {
+      assert.deepEqual(replaced.map((request) => request.content), ["Better"]);
+      assert.equal(last().commands.at(-1)!.type, "subscribe_turn");
+    } else assert.deepEqual(asked(), ["And then?", does === "tries it again" ? "Next" : "Else"]);
+    assert.equal(at.open.isStreaming, true);
+    assert.equal(at.problems.length, 1);
+    at.stop();
+  });
+}
