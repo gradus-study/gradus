@@ -103,7 +103,9 @@ test("a missing timestamp leaves the server's word alone", () => {
 });
 
 test("the loader vets the stored status and skips subscribing to a stale turn", () => {
-  const adapter = readFileSync("features/chat/ChatStateAdapter.tsx", "utf8");
+  const adapter = ["conversation-reader", "saved-conversation"]
+    .map((name) => readFileSync(`core/turn/${name}.ts`, "utf8"))
+    .join("\n");
 
   // The verdict has to reach both the state and the subscribe: opening a
   // socket for a turn we just judged dead would wait for events that can

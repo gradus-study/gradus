@@ -1278,3 +1278,12 @@ function reduce(
       return state;
   }
 }
+
+/** The conversations a page holds, for the parts that read and change them. */
+export interface Conversations {
+  /** Always the newest state, also inside a step. */
+  get(): ProviderState;
+  dispatch(action: Action): void;
+  /** See `StepStore`. */
+  step<R>(work: () => R): R;
+}
