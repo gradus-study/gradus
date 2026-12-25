@@ -57,8 +57,8 @@ vi.mock('@/hooks/useUiLayout', () => ({ useUiLayout: () => 'tm' }))
 vi.mock('@/hooks/useChatWorkspaces', () => ({ useChatWorkspaces: () => ({ workspaces: [] }) }))
 vi.mock('@/hooks/useSessionOrganization', () => ({ useSessionOrganization: () => ({ row: null, apply: () => {} }) }))
 vi.mock('@/lib/task-board-store', () => ({ useTaskBoard: () => ({ board: null }) }))
-vi.mock('@/lib/workspace-scope', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/lib/workspace-scope')>()),
+vi.mock('@/core/workspace', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/core/workspace')>()),
   activeWorkspaceId: () => '',
 }))
 vi.mock('@/lib/course-api', async importOriginal => {
