@@ -321,7 +321,6 @@ test("keeps the key of a card when the text before it is saved as one", () => {
   at.ask("And then?", "sub");
   at.get(said("One. "), event("progress", { trace_kind: "call_status", call_id: "r2" }),
     said("Two."), card("k"));
-  assert.deepEqual(kinds(at.drawn[3]), ["text", "text", "question"]);
   const { key } = part(at.drawn[3], "question");
   at.read(...whyAndSo(),
     saved(3, "user", "And then?", 2, { metadata: { client_submission_id: "sub" } }),
@@ -337,4 +336,124 @@ test("notices that an answer is over when nothing in it has changed", () => {
   };
   assert.deepEqual([true, false].map((isStreaming) => list({ ...session, isStreaming })[1].state),
     ["writing", "done"]);
+});
+
+const report = {
+  filename: "report.pdf", url: "/files/outputs/report.pdf", mime_type: "application/pdf",
+};
+test("has a file that the answer made before and after it is saved", () => {
+  const at = page(...whyAndSo());
+  at.ask("Write it down", "sub");
+  at.get(event("tool_call", { call_id: "c1" }, "exec"),
+    event("tool_result", { call_id: "c1", tool_metadata: { artifacts: [report] } }));
+  const urls = () => at.drawn[3].files.map(({ url }) => url);
+  assert.deepEqual(urls(), [report.url]);
+  at.get(said("Here."));
+  at.end();
+  assert.deepEqual(urls(), [report.url]);
+  at.read(...whyAndSo(), saved(3, "user", "Write it down", 2), saved(4, "assistant", "Here.", 3, {
+    attachments: [{ type: "document", generated: true, ...report }],
+    events: [event("tool_result", { call_id: "c1", tool_metadata: { artifacts: [report] } })],
+  }));
+  assert.deepEqual(urls(), [report.url]);
+});
+
+test("keeps the key of each run of steps whatever else is read of the work", () => {
+  const at = page();
+  const thought = (id: string) => event("thinking", { call_id: id }, "Hm.");
+  const call = (id: string, offset: number) => event(
+    "tool_call", { call_id: id, assistant_content_offset: offset }, "rag");
+  const found = () => new Map(at.drawn[1].parts.flatMap((item) => item.kind !== "steps" ? []
+    : item.events.flatMap(({ type, metadata }): [unknown, string][] =>
+      type === "tool_call" ? [[metadata.call_id, item.key]] : [])));
+  at.ask("Why?", "sub");
+  at.get(thought("r1"));
+  const { key } = part(at.drawn[1], "steps");
+  at.get(call("c1", 0));
+  assert.equal(found().get("c1"), key);
+  const full = [thought("r1"), call("c1", 0), said("One."), thought("r2"), said("Two."),
+    call("c2", 8), said("Three.")];
+  at.get(...full.slice(2));
+  const live = found();
+  assert.equal(new Set(live.values()).size, 2);
+  const answer = (events: StreamEvent[]) => at.read(
+    saved(1, "user", "Why?", null, { metadata: { client_submission_id: "sub" } }),
+    saved(2, "assistant", "One.Two.Three.", 1, { events }));
+  // The server first gives the calls alone, and all of the work when it is asked for it.
+  answer([call("c1", 0), call("c2", 8)]);
+  assert.deepEqual(found(), live);
+  answer(full);
+  assert.equal(at.drawn[1].parts.filter(({ kind }) => kind === "steps").length, 3);
+  assert.deepEqual(found(), live);
+
+  // The same on a page that has never seen the turn.
+  const fresh = page(saved(1, "user", "Why?", null),
+    saved(2, "assistant", "One.Two.Three.", 1, { events: [call("c1", 0), call("c2", 8)] }));
+  const keysOf = () => part(fresh.drawn[1], "steps").key;
+  const before = keysOf();
+  fresh.read(saved(1, "user", "Why?", null),
+    saved(2, "assistant", "One.Two.Three.", 1, { events: full }));
+  assert.equal(keysOf(), before);
+});
+
+test("does not take text back when a step follows it", () => {
+  const at = page(...whyAndSo());
+  at.ask("And then?");
+  at.get(said("One. "), event("progress", { trace_kind: "call_status", call_id: "r2" }),
+    said("Two."));
+  const { key, text } = part(at.drawn[3], "text");
+  assert.equal(text, "One. Two.");
+  at.get(...searched());
+  assert.deepEqual(kinds(at.drawn[3]), ["text", "steps"]);
+  assert.deepEqual([part(at.drawn[3], "text").key, part(at.drawn[3], "text").text], [key, text]);
+});
+
+test("says what can be tried again", () => {
+  const failure = (retryable: boolean) => ({ orphaned_failed_turn: {
+    turn_id: "t0", error: "", failure_code: "", retryable, finished_at: 1,
+  } });
+  for (const retryable of [true, false]) {
+    const at = page(saved(1, "user", "Why?", null, { metadata: failure(retryable) }));
+    assert.equal(at.drawn[0].canRetry, retryable);
+    at.read(saved(1, "user", "Why?", null), saved(2, "assistant", "So", 1, {
+      events: [event("error", { turn_terminal: true, retryable }, "No model.")],
+    }));
+    assert.deepEqual(at.drawn.map(({ canRetry }) => canRetry), [false, retryable]);
+  }
+  const at = page();
+  at.ask("Why?", "sub");
+  at.do({ type: "STREAM_END", key: "s1", status: "failed", submissionFailed: true });
+  assert.equal(at.drawn[0].canRetry, true);
+});
+
+test("tells the work from the answer", () => {
+  const isWork = (message: Message) => message.parts.map((item) => [item.kind, item.isWork]);
+  const at = page();
+  at.ask("Why?");
+  at.get(said("Let me look."), ...searched(), card("k"));
+  assert.deepEqual(isWork(at.drawn[1]), [["text", true], ["steps", true], ["question", false]]);
+  assert.equal(at.drawn[1].isWorkOver, false);
+  at.get(answered("k"), said("So."),
+    event("progress", { trace_kind: "call_status", call_state: "complete", call_role: "finish" }));
+  assert.deepEqual(isWork(at.drawn[1]),
+    [["text", true], ["steps", true], ["question", true], ["text", false]]);
+  assert.equal(at.drawn[1].isWorkOver, true);
+
+  // A lesson stands on its own even when more work comes after it.
+  const lesson = (over: Partial<SessionMessage>) => page(saved(1, "user", "Why?", null),
+    saved(2, "assistant", "A lesson.", 1, { events: searched(9), ...over })).drawn[1];
+  assert.deepEqual(isWork(lesson({ capability: "chat" })), [["text", true], ["steps", true]]);
+  assert.deepEqual(isWork(lesson({ capability: "tm_mastery" })), [["text", false], ["steps", true]]);
+});
+
+test("tells two runs of steps of the same round apart", () => {
+  const rows = () => [saved(1, "user", "Why?", null), saved(2, "assistant", "So.", 1, { events: [
+    { ...event("thinking", { call_id: "r1" }, "Hm."), seq: 1 }, { ...said("So."), seq: 2 },
+    { ...event("thinking", { call_id: "r1" }, "Wait."), seq: 3 },
+  ] })];
+  const at = page(...rows());
+  const { drawn } = at;
+  assert.deepEqual(kinds(drawn[1]), ["steps", "text", "steps"]);
+  assert.equal(new Set(drawn[1].parts.map(({ key }) => key)).size, 3);
+  assert.equal(at.read(...rows()), drawn);
 });

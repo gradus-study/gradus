@@ -6,7 +6,9 @@ import { presentationMode, type PresentationMode } from "../answer/presentation/
 import type { AskUserAnswer, AskUserCardData, AskUserQuestion } from "./ask-user-card";
 import type { MessageAttachment } from "./attachments";
 import type { DraftNotice, MessageItem, SessionEntry } from "./conversation-state";
+import { mergeGeneratedFiles } from "./generated-files";
 import { keepSame } from "./keep-same";
+import { isMasteryCapability } from "./mastery-capability";
 import {
   collectMasteryAnswerRejections,
   collectMasteryGrades,
@@ -14,11 +16,13 @@ import {
   type MasteryGradeResult,
   type MasteryQuestion,
 } from "./mastery-question";
+import { buildMessageBlocks } from "./message-blocks";
 import { buildVisiblePath, type SiblingInfo } from "./message-branches";
 import { isSyntheticUserMessage } from "./message-content";
 import { extractMessageSegments, type MessageSegment } from "./message-segments";
 import type { StreamEvent } from "./protocol";
 import { presentedPagesLeft, type PresentedPage } from "./source-pages";
+import { hasSettledFinalRound } from "./trace-steps";
 
 export interface Message {
   /** The same from the moment it is sent, also once it is saved and when it is read again. Only
@@ -32,24 +36,36 @@ export interface Message {
   state: "sending" | "unsent" | "sent" | "writing" | "done" | "stopped" | "failed";
   /** Why it failed, in the server's words. Absent when it gave no reason. */
   problem?: string;
+  /** It is unsent or has failed, and trying again can help. Only the last one can be tried again. */
+  canRetry: boolean;
   /** Only when unsent. `review`: its files or settings were lost, so it has to be looked at before
    *  it is sent. `notSaved`: the browser could not store it, and it is gone with the page. */
   caution?: "review" | "notSaved";
   /** The wordings of a question; null when there is only one. */
   versions: { index: number; total: number; previous: number | null; next: number | null } | null;
   text: string;
+  /** Of the student, what was sent along; of the tutor, what the answer has made. */
   files: MessageAttachment[];
   /** The tutor's answer in the order it was written; empty for the others. */
   parts: Part[];
+  /** Nothing more is added to the parts with `isWork`, so they can be folded away. */
+  isWorkOver: boolean;
   notice?: DraftNotice;
 }
 
-/** The keys are unique within a message, and stay when it is saved and read again. */
-export type Part = { key: string } & (
+/** A key is unique within its message. That of `steps` belongs to its tool calls, so it stays when
+ *  all of the work is read in place of its short form. The others count those of their kind, and
+ *  stay when the answer is saved and read again; only for text can one then begin elsewhere, when
+ *  thoughts that the short form leaves out stand between two pieces.
+ *
+ *  `isWork` is what led to the answer, and not the answer: text that a step came after, the steps,
+ *  and questions already answered. Text is the answer until a step follows it. */
+export type Part = { key: string; isWork: boolean } & (
   /** With a `format` it is written in the markup of teaching; otherwise it is Markdown. */
   | { kind: "text"; text: string; format?: PresentationMode }
   | { kind: "question"; card: TutorQuestion }
-  /** `refusal` changes each time the server refuses an answer, and the question is open again. */
+  /** The server refused an answer, and the question is open again. `refusal` only tells one such
+   *  refusal from the next; it is an identifier and not for the student to read. */
   | { kind: "practice"; question: MasteryQuestion; grade: MasteryGradeResult | null;
       skipped: boolean; refusal: string | null }
   | { kind: "steps"; events: StreamEvent[] }
@@ -84,35 +100,97 @@ function versionsOf(siblings: SiblingInfo | undefined): Message["versions"] {
   };
 }
 
+type End = Pick<Message, "state" | "problem" | "canRetry">;
+
 /** How an answer that is not being written any more has ended. */
-function endOf({ content, attachments, events = [] }: MessageItem): Pick<Message, "state" | "problem"> {
+function endOf({ content, attachments, events = [] }: MessageItem): End {
   const hasText = hasVisibleMarkdownContent(content);
   const error = events.findLast(({ type, metadata }) =>
     type === "error" && Boolean(metadata?.turn_terminal)) ??
     (hasText ? undefined : events.findLast(({ type }) => type === "error"));
   if (error?.metadata?.status === "cancelled" || events.some(({ type, metadata }) =>
-    type === "done" && metadata?.status === "cancelled")) return { state: "stopped" };
-  if (error) return { state: "failed", ...(error.content ? { problem: error.content } : {}) };
+    type === "done" && metadata?.status === "cancelled")) return { state: "stopped", canRetry: false };
+  if (error) {
+    return {
+      state: "failed", canRetry: Boolean(error.metadata?.retryable),
+      ...(error.content ? { problem: error.content } : {}),
+    };
+  }
   const isEmpty = !hasText && !attachments?.length && !events.some(({ type }) =>
     ["result", "tool_call", "tool_result", "wait_for_input"].includes(type));
-  return { state: isEmpty ? "failed" : "done" };
+  return { state: isEmpty ? "failed" : "done", canRetry: false };
+}
+
+interface Piece { key: string; isWork: boolean; segment: MessageSegment }
+
+/** The calls and rounds that some steps are of. */
+const stepIds = (events: StreamEvent[]) => [...new Set(events.flatMap(({ metadata }) =>
+  metadata?.call_id ? [String(metadata.call_id)] : []))];
+
+/** Gives the segments their keys. `before` are the pieces of the same answer as last read, whose
+ *  steps can have been read in another form. */
+function piecesOf(item: MessageItem, isWriting: boolean, before: readonly Part[]): Piece[] {
+  const segments = extractMessageSegments(item.events, item.content, { streaming: isWriting });
+  const work = new Set(buildMessageBlocks(
+    segments, isMasteryCapability(item.capability) && !item.answeredBy,
+  ).flatMap((block) => block.kind === "process" ? block.segments : []));
+  const stepKeys = new Map<string, string>();
+  for (const part of before) {
+    if (part.kind !== "steps") continue;
+    for (const id of stepIds(part.events)) if (!stepKeys.has(id)) stepKeys.set(id, part.key);
+  }
+  const used = new Set<string>();
+  const keyOf = (segment: MessageSegment) => {
+    const kind = PART_KINDS[segment.kind];
+    const isFree = (key: string | undefined) => key !== undefined && !used.has(key);
+    if (segment.kind === "trace") {
+      const ids = stepIds(segment.events);
+      // A round can go on below its text, so two runs of steps can name the same one.
+      const key = ids.map((id) => stepKeys.get(id)).find(isFree) ??
+        ids.map((id) => `${kind}-${id}`).find(isFree);
+      if (key !== undefined) return key;
+    }
+    let count = 0;
+    while (used.has(`${kind}:${count}`)) count += 1;
+    return `${kind}:${count}`;
+  };
+  const pieces: Piece[] = [];
+  for (const segment of segments) {
+    const isWork = work.has(segment);
+    const last = pieces.at(-1);
+    // Between two texts there was only the end of a round. Together they are what is read when the
+    // answer has been saved, and what a step after them leaves as it is.
+    if (last?.segment.kind === "text" && segment.kind === "text") {
+      last.segment = { ...last.segment, text: last.segment.text + segment.text };
+      continue;
+    }
+    const key = keyOf(segment);
+    used.add(key);
+    pieces.push({ key, isWork, segment });
+  }
+  return pieces;
 }
 
 interface Reading {
   isWriting: boolean;
-  segments: MessageSegment[];
+  pieces: Piece[];
   /** Pages that no segment shows. */
   pages: PresentedPage[];
-  end: Pick<Message, "state" | "problem">;
+  files: MessageAttachment[];
+  end: End;
+  isWorkOver: boolean;
 }
 
-function readAnswer(item: MessageItem, isWriting: boolean): Reading {
-  const segments = extractMessageSegments(item.events, item.content, { streaming: isWriting });
-  const placed = new Set(segments.flatMap((segment) => segment.kind === "source_view"
+function readAnswer(item: MessageItem, isWriting: boolean, before: readonly Part[]): Reading {
+  const { attachments = [], events = [] } = item;
+  const pieces = piecesOf(item, isWriting, before);
+  const placed = new Set(pieces.flatMap(({ segment }) => segment.kind === "source_view"
     ? segment.pages.map(({ preview_url }) => preview_url) : []));
   return {
-    isWriting, segments, pages: presentedPagesLeft(item.events ?? [], placed),
-    end: isWriting ? { state: "writing" } : endOf(item),
+    isWriting, pieces, pages: presentedPagesLeft(events, placed),
+    files: mergeGeneratedFiles(attachments, events),
+    end: isWriting ? { state: "writing", canRetry: false } : endOf(item),
+    isWorkOver: !isWriting || hasSettledFinalRound(events),
   };
 }
 
@@ -123,10 +201,10 @@ export function createMessageList(): (session: Session) => readonly Message[] {
   const known = new WeakMap<MessageItem, Reading>();
 
   /** An answer that is over does not change, and this reads all of its events. */
-  function read(item: MessageItem, isWriting: boolean): Reading {
+  function read(item: MessageItem, isWriting: boolean, before: readonly Part[] = []): Reading {
     let reading = known.get(item);
     if (reading?.isWriting !== isWriting) {
-      reading = readAnswer(item, isWriting);
+      reading = readAnswer(item, isWriting, before);
       known.set(item, reading);
     }
     return reading;
@@ -149,57 +227,52 @@ export function createMessageList(): (session: Session) => readonly Message[] {
       };
     }
 
-    function partsOf(item: MessageItem, messageKey: string, { segments, pages }: Reading): Part[] {
+    function partsOf(item: MessageItem, messageKey: string, { pieces, pages }: Reading): Part[] {
       const mode = presentationMode(item.capability, item.answeredBy);
       const format = mode ? { format: mode } : {};
-      const counts = new Map<string, number>();
-      // The place among those of its kind: the server keeps neither the text events nor the drafts
-      // of a card, so what else comes before a part can differ once it is read again.
-      const nextKey = (kind: Part["kind"]) => {
-        const count = counts.get(kind) ?? 0;
-        counts.set(kind, count + 1);
-        return `${kind}-${count}`;
-      };
-      const parts = segments.every(({ kind }) => kind === "text")
-        // Text alone is taken as the message has it, which is where it has been put right.
-        ? (item.content ? [{ key: nextKey("text"), kind: "text" as const, text: item.content, ...format }] : [])
-        : segments.map((segment): Part => {
-          const key = nextKey(PART_KINDS[segment.kind]);
-          switch (segment.kind) {
-            case "text": return { key, kind: "text", text: segment.text, ...format };
-            case "trace": return { key, kind: "steps", events: segment.events };
-            case "source_view": return { key, kind: "pages", pages: segment.pages };
-            case "user_input": return { key, kind: "added", texts: segment.messages };
-            case "ask_user": return {
-              key, kind: "question", card: cardOf(segment.data, `${messageKey}:${key}`, item === last),
+      const isTextOnly = pieces.every(({ segment }) => segment.kind === "text");
+      // Text alone is taken as the message has it, which is where it has been put right.
+      const parts = isTextOnly ? (item.content ? [{
+        key: "text:0", isWork: false, kind: "text" as const, text: item.content, ...format,
+      }] : []) : pieces.map(({ key, isWork, segment }): Part => {
+        const base = { key, isWork };
+        switch (segment.kind) {
+          case "text": return { ...base, kind: "text", text: segment.text, ...format };
+          case "trace": return { ...base, kind: "steps", events: segment.events };
+          case "source_view": return { ...base, kind: "pages", pages: segment.pages };
+          case "user_input": return { ...base, kind: "added", texts: segment.messages };
+          case "ask_user": return {
+            ...base, kind: "question",
+            card: cardOf(segment.data, `${messageKey}:${key}`, item === last),
+          };
+          case "mastery_question": {
+            const { question } = segment;
+            const { questionId } = question;
+            return {
+              ...base, kind: "practice", question, grade: grades.get(questionId) ?? null,
+              skipped: skips.has(questionId), refusal: refusals.get(questionId)?.retryKey ?? null,
             };
-            case "mastery_question": {
-              const { question } = segment;
-              const { questionId } = question;
-              return {
-                key, kind: "practice", question, grade: grades.get(questionId) ?? null,
-                skipped: skips.has(questionId), refusal: refusals.get(questionId)?.retryKey ?? null,
-              };
-            }
           }
-        });
-      return pages.length ? [...parts, { key: nextKey("pages"), kind: "pages", pages }] : parts;
+        }
+      });
+      return pages.length
+        ? [...parts, { key: "pages:left", isWork: false, kind: "pages", pages }] : parts;
     }
 
     function questionState(item: MessageItem, reply: MessageItem | undefined):
-      Pick<Message, "state" | "problem" | "caution"> {
+      End & Pick<Message, "caution"> {
       if (item.failedSubmission) {
         const caution = item.failedSubmissionNotSaved ? "notSaved"
           : item.failedSubmissionNeedsReview ? "review" : undefined;
-        return { state: "unsent", ...(caution ? { caution } : {}) };
+        return { state: "unsent", canRetry: caution !== "review", ...(caution ? { caution } : {}) };
       }
       if (item.orphanedFailedTurn && reply?.role !== "assistant") {
-        const { error } = item.orphanedFailedTurn;
-        return { state: "failed", ...(error ? { problem: error } : {}) };
+        const { error, retryable } = item.orphanedFailedTurn;
+        return { state: "failed", canRetry: retryable, ...(error ? { problem: error } : {}) };
       }
       const isOnItsWay = (item.id ?? 0) < 0 && isStreaming && activeTurnId === null &&
         (item === last || reply === last);
-      return { state: isOnItsWay ? "sending" : "sent" };
+      return { state: isOnItsWay ? "sending" : "sent", canRetry: false };
     }
 
     const before = new Map(drawn.map((message) => [message.key, message]));
@@ -216,7 +289,7 @@ export function createMessageList(): (session: Session) => readonly Message[] {
       if (isSyntheticUserMessage(item) || (item.role === "system" && !item.draftNotice)) return [];
       const base = {
         key, id: item.id !== undefined && item.id > 0 ? item.id : null, text: item.content,
-        files: item.attachments ?? [], versions: null, parts: [],
+        files: item.attachments ?? [], versions: null, parts: [], isWorkOver: true, canRetry: false,
       };
       let message: Message;
       if (isQuestion) {
@@ -226,8 +299,11 @@ export function createMessageList(): (session: Session) => readonly Message[] {
           versions: versionsOf(siblings),
         };
       } else if (item.role === "assistant") {
-        const reading = read(item, isStreaming && item === last);
-        message = { ...base, from: "tutor", ...reading.end, parts: partsOf(item, key, reading) };
+        const reading = read(item, isStreaming && item === last, before.get(key)?.parts);
+        const { end, files, isWorkOver } = reading;
+        message = {
+          ...base, from: "tutor", ...end, files, isWorkOver, parts: partsOf(item, key, reading),
+        };
       } else {
         message = { ...base, from: "notice", state: "done", notice: item.draftNotice };
       }
