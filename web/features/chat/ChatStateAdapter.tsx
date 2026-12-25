@@ -2194,17 +2194,25 @@ export function ChatStateAdapterProvider({
     const session = currentState.sessions[key];
     if (!session || !session.sessionId) return;
     if (session.isStreaming) return;
-    const visible = buildVisiblePath(session.messages, session.selectedBranches).messages;
-    const lastUser = visible.findLast((message) => message.role === "user");
-    if (lastUser?.id === undefined) return;
-    const tip = visible.at(-1);
-    const answer = tip?.role === "assistant" ? tip : undefined;
+    const lastTurn = ({ messages, selectedBranches }: SessionEntry) => {
+      const visible = buildVisiblePath(messages, selectedBranches).messages;
+      const tip = visible.at(-1);
+      return {
+        lastUser: visible.findLast((message) => message.role === "user"),
+        answer: tip?.role === "assistant" ? tip : undefined,
+      };
+    };
+    if (lastTurn(session).lastUser?.id === undefined) return;
     // Only wait when there is something to look up, so that the answer is
     // cleared at the click.
     const view = readSeenMessages(session);
     const { messages, seen, savedIds } = view instanceof Promise ? await view : view;
     const live = stateRef.current;
-    if (live.selectedKey !== key || live.sessions[key]?.isStreaming) return;
+    const liveSession = live.sessions[key];
+    if (live.selectedKey !== key || !liveSession || liveSession.isStreaming) return;
+    // The end of a stopped turn may have given its rows their saved ids meanwhile.
+    const { lastUser, answer } = lastTurn(liveSession);
+    if (lastUser?.id === undefined) return;
     // An id taken over from the server can be a string.
     const ownId = Number(lastUser.id);
     const questionId = ownId > 0 ? ownId : savedIds.get(ownId);
@@ -2214,7 +2222,9 @@ export function ChatStateAdapterProvider({
         .catch(() => undefined);
       return;
     }
-    const newestSeen = Math.max(questionId, newestSeenBelow(messages, seen, questionId));
+    const newestSeen = Math.max(
+      questionId, Number(answer?.id ?? 0), newestSeenBelow(messages, seen, questionId),
+    );
     // Keep the answer so we can put it back when the server rejects the
     // request, with its events and attachments so the bubble round-trips.
     step(() => {
