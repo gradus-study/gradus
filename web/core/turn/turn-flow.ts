@@ -69,11 +69,9 @@ export interface TurnFlow
    *  and closes everything. Sending before the first `start` is an error, and does nothing after
    *  the end. */
   start(): () => void;
-  /** The account has changed: close everything, and forget the conversations and whatever else
-   *  belonged to the last one. */
-  changeAccount(): void;
-  /** Change the account whenever another one takes over the page, from now on. There is an open
-   *  conversation again after it. Returns what ends it. */
+  /** From now on, whenever another account takes over the page, and at once if one already has:
+   *  close everything, forget the conversations and whatever else belonged to the last one, and
+   *  open a new conversation. Returns what ends it. */
   followAccount(): () => void;
 }
 
@@ -160,7 +158,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     conversations, reader, server, report, newDraftKey, generation: getGeneration,
   });
 
-  const changeAccount = () => step(() => {
+  const forgetAccount = () => step(() => {
     generation += 1;
     connections.reset();
     requests.reset();
@@ -178,7 +176,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     account = now;
     // Until the server has said whose page this is, nothing here belongs to another account.
     if (accountKnown) {
-      changeAccount();
+      forgetAccount();
       report.onNotice({ code: "accountChanged" });
     }
     if (now !== null) accountKnown = true;
@@ -238,7 +236,6 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
         if (users === 0) stop();
       };
     },
-    changeAccount,
     followAccount() {
       const stopFollowing = onRecoveryPrincipalChange(checkAccount);
       checkAccount();
