@@ -1,7 +1,7 @@
 
 # T4 Comparing with what the student already knows
 
-Technique page. Situation pages link here: A4 (structure of a whole area), A8 (side-by-side distinctions), B3 (intuition through another representation), C3 (bridging cases), D3 (another angle); planner core names it too. It describes who should make a comparison of these two kinds, and how to make it well. Anything brought in from outside the subject, an everyday thing, a scene or a figurative name, is on T8.
+Technique page. Situation pages link here: A4 (structure of a whole area), A8 (side-by-side distinctions), B3 (intuition through another representation), D3 (another angle); planner core names it too. It describes who should make a comparison of these two kinds, and how to make it well. Anything brought in from outside the subject, an everyday thing, a scene or a figurative name, is on T8.
 
 ## When it is used
 
@@ -133,5 +133,5 @@ The student has not shown the source; the student turned down this kind of compa
 
 ## Links
 
-- Used from: A4, A8, B3, C3, D3; planner core.
+- Used from: A4, A8, B3, D3; planner core.
 - See also: T5 (the step that lets the student see the connection first); T8 (analogies from outside the subject); T2 (a concrete case of the same thing is a different device from a second system).

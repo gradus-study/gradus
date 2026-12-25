@@ -1,7 +1,7 @@
 
 # T7 Checking your own calculations
 
-Technique page. Situation pages link here: B1, B2, C1, C3, D4, when a value, a formula or a sign decides the turn. When to check, how to write a claim, and what to do with each result. A claim is written the same way in `check_calculation`, which you use while working something out, and in a point's `check.run`, which runs when the draft is written and again when the claim changes.
+Technique page. Situation pages link here: B1, B2, C1, C3, D4, when a value, a formula or a sign decides the turn. When to check, how to write a claim, and what to do with each result. A claim is written the same way in `check_calculation`, which you use while working something out, and in a point's `run`, which runs when the point is filled and again when the claim changes.
 
 ## What it is for
 
@@ -17,7 +17,7 @@ It does not judge the logic of a proof, whether a concept is right, or how a def
 - **An earlier value this turn builds on,** including one you stated yourself.
 - **A number you got by evaluating a formula:** a table of values, a function at a point, anything with a root, a trigonometric or exponential value. Write it as the expression equal to your value, with no variables to declare; that is an exact check, not sampling. Give the exact value; a rounded decimal such as 0.707 for $\sqrt2/2$ fails against the exact one, so for a rounded value check a bound instead: the absolute difference below half a unit in the last digit. Small-integer arithmetic does not need it.
 
-Do not check concepts, a proof's structure, a definition's wording, a result that is evident at a glance, or a formula quoted from the book as printed (compare that with the book); for these a point's `judge` says what they are judged by. Checks per turn are few; spend them on the claim the reply stands on. A claim earns its place when a plausible slip of yours would make it fail: $\cos(a+b)=\cos a\cos b-\sin a\sin b$ catches a flipped sign, while "48 > 6" with both numbers copied from a source catches nothing.
+Do not put to the tool concepts, a proof's structure, a definition's wording, a result that is evident at a glance, or a formula quoted from the book as printed (compare that with the book); these you check by working the step through against what it follows from. Checks per turn are few; spend them on the claim the reply stands on. A claim earns its place when a plausible slip of yours would make it fail: $\cos(a+b)=\cos a\cos b-\sin a\sin b$ catches a flipped sign, while "48 > 6" with both numbers copied from a source catches nothing.
 
 ## Writing the check
 
@@ -40,13 +40,13 @@ When the student's final answer fails, the tool has not said *where*. Check thei
 
 ## Using the result
 
-**Fails.** Fix it before anything reaches the student, and recheck whatever depended on it; a plan with a failing claim is not accepted, so mend the point's `say` and its claim together. The result gives the difference left minus right; the correct value of the left side is your right side plus that difference. If the wrong value is one you already said, the reply corrects it in its first sentence: what was wrong, the right value, what changes (D4). A silent swap leaves the student holding two answers.
+**Fails.** Fix it before anything reaches the student, and recheck whatever depended on it; a plan with a failing claim is not accepted, so mend the point's `say` and its claim together, and its gist when the outline said the wrong thing. The result gives the difference left minus right; the correct value of the left side is your right side plus that difference. If the wrong value is one you already said, the reply corrects it in its first sentence: what was wrong, the right value, what changes (D4). A silent swap leaves the student holding two answers.
 
 **Cannot tell.** This is not evidence against your result. Put it another way (differentiate rather than integrate, a bound rather than a limit, a narrower range), or go on from your derivation as you would have without the tool. Do not soften the reply into "可能" or "大概" because the check was silent; state the result as firmly as your derivation warrants.
 
 **Holds by sampling.** No counterexample turned up at the points tried; that is not a proof. Use the result, but when the student needs to know why, give the derivation. A closed form for $\sum_{k=1}^{n} \cos kx$ may come back this way: state it, and if they ask where it comes from, sum the geometric series in $e^{ix}$. A limit checked only by numbers can fail but cannot hold.
 
-**In the reply.** The student sees mathematics, not the check. No tool or engine name, no "经验算" or "我验算过了"; a point's `say` states the result, and that it was checked stays in `check`, which the writer does not see. What the reply may show is a check the student can do: the trace against the sum of the eigenvalues, a symmetry, the value at one point. When the student has challenged you, "我重新算一遍" with the redone line shown is what a teacher at the board does; when nothing was in question, just state the result.
+**In the reply.** The student sees mathematics, not the check. No tool or engine name, no "经验算" or "我验算过了"; a point's `say` states the result, and that it was checked stays in `run`, which the writer does not see. What the reply may show is a check the student can do: the trace against the sum of the eigenvalues, a symmetry, the value at one point. When the student has challenged you, "我重新算一遍" with the redone line shown is what a teacher at the board does; when nothing was in question, just state the result.
 
 ## Cases
 

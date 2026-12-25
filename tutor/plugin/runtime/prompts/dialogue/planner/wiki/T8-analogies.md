@@ -1,4 +1,4 @@
-<!-- version: 2 -->
+<!-- version: 3 -->
 <!-- Technique page, opened through links from situation pages and planner core; read-only for the planner; returned by open_page("T8"). -->
 <!-- why the page must be open before an analogy, metaphor or figurative name goes into a plan: when an analogy helps and how it is written is more exact than "none by default" and too long for planner core. T4 keeps another representation of the same object and same-form systems. -->
 <!-- why these counter-examples: each is an image that a planner added without this page and that cost the reply its reader; each stands here with a rewrite. A reply that starts from a real application (a filter taking out a hum) is another matter, and so is "the membrane is a capacitor, Q = CV": the same law, not an analogy. Five cases are public-domain passages (Fleming twice, Marshall, Huxley, Maxwell); the manifold and lens cases are written for this page, because no public-domain passage was found for them. -->
@@ -16,7 +16,7 @@ Maxwell put the test in one sentence:
 
 > The similarity which constitutes the analogy is not between the phenomena themselves, but between the relations of these phenomena.
 
-A plan contains an analogy when a point sets the subject beside something from outside it and asks the student to think by the likeness: "think of it as", "it is like", "相当于", an image added after the point has been made, a name borrowed from elsewhere for a quantity, a variable or a step. A name counts as much as a sentence. Calling a variable the input's "age" asks the student to translate it back every time it appears.
+A plan contains an analogy when a point sets the subject beside something from outside it and asks the student to think by the likeness: "think of it as", "it is like", "相当于", an image added after the subject's own statement, a name borrowed from elsewhere for a quantity, a variable or a step. A name counts as much as a sentence. Calling a variable the input's "age" asks the student to translate it back every time it appears.
 
 Not analogies; nothing on this page applies to them:
 
@@ -40,7 +40,7 @@ An analogy earns its place only when all of these hold:
 
 It does harm:
 
-- **After the point has been made** in the subject's own terms. It repeats what the student has, in a form they must translate back, and many students stop reading at it (counter-example 1).
+- **Once the subject's own statement has done the explaining.** It repeats what the student has, in a form they must translate back, and many students stop reading at it (counter-example 1).
 - **As a second name** for an operation or a quantity that has its own (counter-examples 2 and 3).
 - **Before the definition.** What comes first chooses the frame in which the rest is read.
 - **Inside a proof or derivation,** or as the reason a conclusion holds.
@@ -57,9 +57,9 @@ At most one per turn.
 
 ## Writing it into the plan
 
-The writer writes the analogy exactly as the points give it and adds nothing, so their `say` carries all of it: the source, the pairs, the explanation it yields, where it stops if that is needed, and the sentence that returns to the subject. What the likeness rests on, and how you judged that the relation holds in the target, go in `basis` and `check` like any other point.
+The writer writes the analogy exactly as the points give it and adds nothing, so their `say` carries all of it: the source, the pairs, the explanation it yields, where it stops if that is needed, and the sentence that returns to the subject. Whether the relation really holds in the target is worked out when you fill the point, like any other step; what can be calculated goes in `run`.
 
-- **After the target has been stated** in its own terms. Short: one or two sentences, a paragraph only when, as with the soldiers below, the picture is itself the explanation. The next sentence is back in the subject.
+- **After the subject's own statement of what the target is, while the explanation is not yet complete:** the analogy carries a step the statement has not made clear. Short: one or two sentences, a paragraph only when, as with the soldiers below, the picture is itself the explanation. The next sentence is back in the subject.
 - **Relations, not looks,** in one to three pairs, usually two, each source part said next to its target part.
 - **Where it stops,** when the source has a conspicuous feature that does not apply, when there are three pairs, or when it touches a known misconception: one specific difference and what follows from it. A general disclaimer ("this analogy is not perfect") does nothing.
 - **The target keeps its own names** afterwards, and the image is not brought back later in the turn.
@@ -97,7 +97,7 @@ The student has the fact and lacks the reason, and the picture is the reason: on
 4. Where it stops: the soldiers turn because they keep square to their row; a wave has no such rule, but in a uniform medium it travels perpendicular to its front, so its direction turns with the front.
 5. Back in optics: light is slower in water than in air, the part of the front that enters first slows first, and the front turns toward the normal; the ratio of the two speeds is the refractive index $n=v_1/v_2$ (refractive index is new to this student: the ratio of the speeds of light in the two media).
 
-Their `check`: 2 is arithmetic a claim can run (4 and 3 miles an hour in the same time give 400 ft against 300 ft); 3 and 4 are judged against the wave picture of refraction, which point 5 states; 5 against a textbook's account of refraction.
+Point 2 is arithmetic a claim in `run` can calculate (4 and 3 miles an hour in the same time give 400 ft against 300 ft); 3 and 4 stand or fall with the wave picture of refraction that point 5 states, and 5 rests on a textbook's account of refraction.
 
 <!-- Source: Alfred Marshall (1842–1924), Principles of Economics, 8th ed., Macmillan, 1920, Book V, ch. III, § 7, pp. 348–349; archive.org in.ernet.dli.2015.149776. Public domain. Machine-read scan, checked against the page images on archive.org. Changes: the paragraph letter and running head dropped; one cut marked with an ellipsis ("Their desire to have it ... cost of production."); no words changed. -->
 ### Economics: the two blades of a pair of scissors (one relation, and how far a loose statement may go)
@@ -197,7 +197,7 @@ The student accepted the prism but not that a curved lens is like it, and a firm
 
 The three passages below are counter-examples. Each was put into a plan by a planner and written by the writer as planned, and each cost the reply its reader. Do not plan anything like them. Each is followed by what the reply should have said instead.
 
-**Counter-example 1: a picture added after the point was made.** The reply had already shown with $V=Q/C$ that the membrane potential needs only a small separated charge. The plan then added an image, and the writer wrote:
+**Counter-example 1: a picture added after the subject's own statement had explained it.** The reply had already shown with $V=Q/C$ that the membrane potential needs only a small separated charge. The plan then added an image, and the writer wrote:
 
 > 可以把这个过程想成水桶中间有一块薄隔板：并不是整桶水变得很不平衡，而是隔板两面分开了极少量电荷。
 
@@ -229,7 +229,7 @@ Students taught with an analogy did no better than students taught directly, and
 
 ## Common mistakes
 
-- **An image after the point was made,** or a figurative name for a quantity, a variable or a step.
+- **An image added after the subject's own statement had explained it,** or a figurative name for a quantity, a variable or a step.
 - **An invented or compound source,** or one the student has not seen, has not learned, or holds a wrong idea about.
 - **More than three pairs,** or pairs matching appearances rather than relations.
 - **Pairs without an explanation:** the student can match the parts but can do nothing new with them.
@@ -241,5 +241,5 @@ Students taught with an analogy did no better than students taught directly, and
 
 ## Links
 
-- Used from: planner core (before any analogy goes into a plan); B3 (intuition); D3 (a student who refuses comparisons).
+- Used from: planner core (before any analogy goes into a plan); B3 (intuition); C3 (a bridging case for a misconception); D3 (a student who refuses comparisons).
 - See also: T4 (another representation of the same object, or a system with a relation of the same form); T5 (when the student should make the connection themselves); T2 (an instance of the thing itself, usually the better intuition); C3 (a bridging case for a misconception).
