@@ -434,3 +434,48 @@ test("coming back to a running answer does not put the saved conversation in its
   assert.deepEqual([phase(at), texts(at).at(-1)], ["answering", "Then this."]);
   leave();
 });
+
+test("what is asked in a conversation opened while its tutor waits for an answer waits too", async () => {
+  const { chat, leave, rows } = page();
+  rows.s1 = detail("s1", talk, {
+    status: "waiting_input", active_turns: [{ id: "t1", turn_id: "t1" }],
+  } as object);
+  const at = chat.open("s1");
+  await pass(200);
+  last().receive(1, "tool_result", asksBack, "", { session_id: "s1" });
+  assert.equal(phase(at), "waitingForStudent");
+  void at.ask({ text: "Something else" });
+  await pass(200);
+  assert.deepEqual(started(), []);
+  leave();
+});
+
+test("a question after a stopped card is on its way, and does not wait for the student", async () => {
+  const { chat, leave } = page();
+  const at = chat.open("s1");
+  await pass(0);
+  await at.ask({ text: "And then?" });
+  await pass(200);
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  last().receive(2, "tool_result", asksBack);
+  last().receive(3, "done", { status: "cancelled" });
+  await pass(200);
+  await at.ask({ text: "Again" });
+  assert.equal(phase(at), "sending");
+  leave();
+});
+
+test("what waits goes out when the turn is completed, also with its card still open", async () => {
+  const { chat, leave } = page();
+  const at = chat.open("s1");
+  await pass(0);
+  await at.ask({ text: "And then?" });
+  await pass(200);
+  last().receive(1, "session", { session_id: "s1", turn_id: "t1" });
+  await at.ask({ text: "With a file", files: [file] as never });
+  last().receive(2, "tool_result", asksBack);
+  last().receive(3, "done", { status: "completed" });
+  await pass(500);
+  assert.deepEqual(started(), ["And then?", "With a file"]);
+  leave();
+});

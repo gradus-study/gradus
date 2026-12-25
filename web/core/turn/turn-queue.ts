@@ -71,8 +71,8 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
     const waiting = session.queuedMessages;
     if (
       !waiting?.length ||
-      // Also one that waits for the student.
-      hasTurn(session) ||
+      // Also one that waits for the student, unless the server has completed it.
+      (hasTurn(session) && (session.isStreaming || session.status !== "completed")) ||
       session.status === "running" ||
       // A send the server never received is retried by hand, not queued past.
       isUnsent(session) ||

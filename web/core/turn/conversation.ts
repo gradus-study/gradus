@@ -9,7 +9,7 @@ import {
 import { keepSame } from "./keep-same";
 import { createMessageList, type LiveProposals, type Message } from "./messages";
 import type { TurnFlow } from "./turn-flow";
-import { runsInOtherVersion } from "./versions";
+import { hasTurn, runsInOtherVersion } from "./versions";
 
 /** Only the conversation that was opened last does anything. Another one stays as it was, and its
  *  functions answer as if nothing had been taken; what its tutor writes arrives all the same. */
@@ -71,7 +71,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     return session?.key === flow.state.get().conversations.selectedKey ? session : undefined;
   }
   const isAnswering = (session: SessionEntry | undefined) =>
-    Boolean(session?.isStreaming && !runsInOtherVersion(session));
+    Boolean(session && hasTurn(session) && !runsInOtherVersion(session));
 
   function draw() {
     const found = find();

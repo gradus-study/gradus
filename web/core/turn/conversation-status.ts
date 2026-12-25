@@ -91,7 +91,9 @@ export function statusOf(
   const phaseNow = (): Status["phase"] => {
     if (own.load) return own.load;
     if (hasTurn(session) && !isOtherVersionRunning) {
-      if (hasPendingAskUserInMessages(session.messages, activeTurnId)) return "waitingForStudent";
+      if (activeTurnId && hasPendingAskUserInMessages(session.messages, activeTurnId)) {
+        return "waitingForStudent";
+      }
       if (isStreaming && activeTurnId) return "answering";
       return "sending";
     }
