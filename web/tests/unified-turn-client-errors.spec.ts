@@ -7,7 +7,7 @@ const fixture = vi.hoisted(() => ({
   receive: (_event: ServerEvent) => {},
   send: vi.fn(),
 }))
-vi.mock('@/features/chat/transport/TurnRuntimeClient', () => ({
+vi.mock('@/core/turn/TurnRuntimeClient', () => ({
   TurnRuntimeClient: class {
     constructor(options: { onEvent: (event: ServerEvent) => void }) { fixture.receive = options.onEvent }
     send = fixture.send

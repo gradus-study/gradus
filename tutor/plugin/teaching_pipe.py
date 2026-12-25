@@ -678,7 +678,7 @@ class Pipe:
             yield self.pipeline_error_reply(e)
         finally:
             # A handed-over turn is not done here: academic affairs goes on with it, and its stream may
-            # carry no `output` stage (tm.stream_event.v6).
+            # carry no `output` stage (tm.stream_event.v7).
             if state.get("err") or not state.get("handoff"):
                 await self._emit(__event_emitter__, f"完成（{time.time()-t0:.1f}s）", done=True, stage="output")
                 if self.valves.status_feedback and __event_emitter__:
@@ -736,6 +736,7 @@ class Pipe:
         self._turn_language = _turn_language   # the writer's ``<output_language>``
         # By reference; the service streams these notes after a delivered reply.
         _refs = tm.services.dialogue_attachments.attachment_refs((__metadata__ or {}).get("attachments"))
+        _earlier = tm.services.turn_points.earlier_turns((__metadata__ or {}).get("earlier_turns"))
         self._attachment_notes = ()
         self._turn_id = str((__metadata__ or {}).get("turn_id") or "")  # names the raw-draft dump
         # 服务模式：课程与学科只来自 `metadata.deeptutor.course`（不读 lesson.db、不认 tm_params.course）。
@@ -818,7 +819,7 @@ class Pipe:
         # Every explanation turn is planned and written by tm.services.dialogue_turn.
         _reply = await tm.services.dialogue_turn.run(self, tm.services.dialogue_turn.TurnInputs(
             messages=messages, user_text=user_text, uid=uid, user_valves=user_valves, model_in=model_in,
-            discipline=discipline, contract=contract, attachments=_refs), emitter)
+            discipline=discipline, contract=contract, attachments=_refs, earlier_turns=_earlier), emitter)
         if isinstance(_reply, tm.services.dialogue_turn.DialogueHandoff):
             if emitter:
                 # The service holds it back until this turn has ended without an error.

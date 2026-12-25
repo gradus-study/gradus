@@ -8,7 +8,7 @@ from service.tm_service.schemas import TurnRequest
 
 def _request(tier):
     return TurnRequest.model_validate({
-        "schema_version": "tm.turn_request.v5", "attachments": [],
+        "schema_version": "tm.turn_request.v6", "attachments": [], "earlier_turns": [],
         "session_id": "session-1",
         "turn_id": "turn-1",
         "user": {"id": "user-1"},

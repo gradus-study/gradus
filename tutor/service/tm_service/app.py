@@ -25,6 +25,7 @@ from .learning import LearningEventRelay
 from .practice import PracticeEventRelay, PracticeRelayError
 from .schemas import StreamEvent, TurnRequest
 from .snapshot import SnapshotChecker
+from .turn_points import TurnPointsRelay, readable_earlier_turns
 
 
 # `plugin/` is the package root for `tm` (and `teaching_pipe`): the single sys.path entry the
@@ -196,6 +197,7 @@ async def _iter_pipe_events(
     practice = PracticeEventRelay()
     learning = LearningEventRelay(turn)
     citations = CitationSourcesRelay(turn)
+    points = TurnPointsRelay()
 
     async def emit(event: Mapping[str, Any]) -> None:
         nonlocal failure, handoff
@@ -210,6 +212,9 @@ async def _iter_pipe_events(
                 citations.add(event)
             except Exception:  # noqa: BLE001
                 log.warning("sources relay failed", exc_info=True)
+            return
+        if points.handles(event):
+            points.add(event)
             return
         if learning.handles(event):
             # Buffered and flushed right before ``done`` of a successful turn; a bad event never fails the turn.
@@ -328,6 +333,8 @@ async def _iter_pipe_events(
                     "content": closing_delimiters("".join(sent)) + _redact_text("\n\n" + "\n\n".join(notes), config)})
             for sources_event in citations.flush():
                 yield sources_event
+            for points_event in points.flush():
+                yield points_event
             for learning_event in learning.flush():
                 yield learning_event
         yield StreamEvent(
@@ -467,6 +474,7 @@ def create_app(
             metadata["style_card"] = turn.style_card.model_dump()
             # Always set, so a caller's own metadata key never counts as an attachment.
             metadata["attachments"] = [item.model_dump() for item in turn.attachments]
+            metadata["earlier_turns"] = readable_earlier_turns(turn)
             raw_tm_params = metadata.get("tm_params")
             if raw_tm_params is None:
                 # `null` (or an absent key) means "no per-turn overrides".

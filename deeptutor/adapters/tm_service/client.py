@@ -19,7 +19,7 @@ from .config import TmServiceSettings
 from .errors import TmServiceError, sanitize_text
 
 #: ``sources`` is always known: every request declares ``metadata.deeptutor.citation_sources``.
-_ALLOWED_EVENT_TYPES = frozenset({"status", "content", "error", "done", "practice_request", "sources", "handoff"})
+_ALLOWED_EVENT_TYPES = frozenset({"status", "content", "error", "done", "practice_request", "sources", "turn_points", "handoff"})
 _PROTOCOL_DETAIL_LIMIT = 240
 
 

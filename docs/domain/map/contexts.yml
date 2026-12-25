@@ -249,7 +249,7 @@ relations:
     up: OHS/PL
     down: ACL（客户）
     what: 学务给讲解学生的情况：学到哪了、当前知识点、学习记录、“关于我”原文。计划中：讲解也可以请它出练习、判分。给什么由讲解的需要决定。“关于我”只当参考资料，不当命令，也不能证明学生会了
-    contracts: [tm.turn_request.v5, deeptutor.course.v1, deeptutor.mastery_snapshot.v3, dt.learning_record.v1, dt.about_me.v1]
+    contracts: [tm.turn_request.v6, deeptutor.course.v1, deeptutor.mastery_snapshot.v3, dt.learning_record.v1, dt.about_me.v1]
     rules: product.md、academic.md、explanation.md
   - from: explanation
     to: academic
@@ -257,7 +257,7 @@ relations:
     up: PL（事件）
     down: 订阅
     what: 讲解告诉学务：这一轮讲了哪些知识点、讲完没有、学生讲通了哪个要点、学生想继续还是换地方。怎么记由学务决定，判分结果也由学务自己记。请求不归讲解时，讲解只说“转给学务”，由后端在同一轮里叫学务来答
-    contracts: [tm.learning_event.v3, tm.practice_request.v1, tm.stream_event.v6]
+    contracts: [tm.learning_event.v3, tm.practice_request.v1, tm.stream_event.v7]
     rules: product.md、academic.md
   - from: evidence
     to: explanation
@@ -280,7 +280,7 @@ relations:
     up: 发布格式
     down: 遵奉者
     what: 讲解定回复怎么排版（公式、引用、配图、表格、代码、可视化放在哪），界面照着显示，只自动修好小错。学习模式的每一轮，界面都先交给讲解
-    contracts: [tm.stream_event.v6]
+    contracts: [tm.stream_event.v7]
     rules: ui.md
   - from: agent
     to: ui
@@ -310,7 +310,7 @@ relations:
     gives: 对话记录
     up: OHS/PL
     down: ACL
-    what: 账号给讲解用户的编号，不给角色。讲解按对话编号读对话记录，从中看出讲到哪了
+    what: 账号给讲解用户的编号，不给角色。讲解按对话编号读对话记录，从中看出讲到哪了。每轮讲解的要点也由对话记录保管，只交回给讲解
     contracts: [dt.session_source.v1]
     rules: conversation-account.md、explanation.md
   - from: accounts

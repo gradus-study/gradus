@@ -1,7 +1,4 @@
-"use client";
 // Modified by the Gradus project, 2026.
-
-import { useEffect, useState } from "react";
 
 import { apiFetch, apiUrl } from "@/lib/api";
 import {
@@ -95,6 +92,11 @@ async function fetchAttachmentLimits(): Promise<AttachmentLimits> {
 let cached: AttachmentLimits | null = null;
 let inflight: Promise<AttachmentLimits> | null = null;
 
+/** The limits the server gave, or null until it has answered in full. */
+export function knownAttachmentLimits(): AttachmentLimits | null {
+  return cached;
+}
+
 export function loadAttachmentLimits(): Promise<AttachmentLimits> {
   if (cached) return Promise.resolve(cached);
   if (!inflight) {
@@ -103,27 +105,4 @@ export function loadAttachmentLimits(): Promise<AttachmentLimits> {
     });
   }
   return inflight;
-}
-
-/**
- * Effective attachment limits for composer gating. Returns the built-in
- * defaults synchronously, then re-renders once the backend policy arrives.
- */
-export function useAttachmentLimits(): AttachmentLimits {
-  const [limits, setLimits] = useState<AttachmentLimits>(
-    () => cached ?? DEFAULT_ATTACHMENT_LIMITS,
-  );
-
-  useEffect(() => {
-    if (cached) return;
-    let alive = true;
-    loadAttachmentLimits().then((value) => {
-      if (alive) setLimits(value);
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  return limits;
 }

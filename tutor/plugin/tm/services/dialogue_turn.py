@@ -24,7 +24,7 @@ from ..infra.registry import model_has_vision
 from .citation_marks import citation_marks
 from .citation_sources import split_sources
 
-from . import book_figures, citation_sources, presentation, turn_outcome
+from . import book_figures, citation_sources, presentation, turn_outcome, turn_points
 from .bridge import (ALL_GIVEN_WHOLE, NO_FILE_SEARCHED, BridgeFigure, BridgeSource, BridgeSourceFormatter,
                      search_limits)
 from .conversation_context import ContextBudget, TokenEstimate, history_math
@@ -127,6 +127,7 @@ class TurnInputs:
         discipline: the turn's discipline.
         contract: the turn contract (request fields, notation snapshot).
         attachments: the photos and files of the conversation, by reference, newest first.
+        earlier_turns: the points of earlier turns, oldest first; for the planner only.
     """
 
     messages: Sequence[Mapping[str, Any]]
@@ -137,6 +138,7 @@ class TurnInputs:
     discipline: str
     contract: MutableMapping[str, Any]
     attachments: Sequence[AttachmentRef] = ()
+    earlier_turns: Sequence[turn_points.EarlierTurn] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -145,13 +147,14 @@ class DialogueReply:
 
     ``focus`` is the turn's ``turn_focus`` event data; ``None`` without a course or a usable report.
     ``attachment_notes`` tell the student what of the files just sent was not read; they are not
-    part of ``text``.
+    part of ``text``. ``points`` is the ``turn_points`` event data, ``None`` when the plan has no points.
     """
 
     text: str
     arm: EffectiveArm
     focus: Optional[Mapping[str, Any]] = None
     attachment_notes: Tuple[str, ...] = ()
+    points: Optional[Mapping[str, Any]] = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -164,7 +167,7 @@ class DialogueHandoff:
     request: str
 
 
-#: The longest ``request`` of ``tm.stream_event.v6``.
+#: The longest ``request`` of ``tm.stream_event.v7``.
 MAX_HANDOFF_REQUEST_CHARS = 800
 
 
@@ -249,13 +252,14 @@ def _raised_at(exc: BaseException) -> str:
 
 
 async def finish(owner: Any, emitter: Any, reply: DialogueReply) -> None:
-    """After the text: the ``sources`` event for its citations, then the turn's ``turn_focus``.
+    """After the text: the ``sources`` event for its citations, the turn's points, then its ``turn_focus``.
 
     Only a reply that was streamed to its end gets here, so an undelivered turn reports nothing.
     No ``move_executed`` (the dialogue plan is not a planner step) and no notation events
     (the dialogue plan lists no ``new_notation``).
     """
     await citation_sources.emit(emitter, owner)
+    await turn_points.emit(emitter, reply.points)
     if reply.focus is not None:
         await owner._turn_focus.emit_data(emitter, reply.focus)
 
@@ -478,6 +482,8 @@ class _Turn:
                 self.earlier_turns = EarlierTurns(owner, self.memory)
                 self.record["earlier_turns_read"] = self.earlier_turns.reads
         self.record["history_messages"] = len(history)
+        if inputs.earlier_turns:
+            self.record["earlier_points"] = len(inputs.earlier_turns)
 
         owner._bundle_meta = {}
         self.record["retrieval"] = {"mode": self.arm.retrieval, "kept": 0, "latency": 0.0}

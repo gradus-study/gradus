@@ -13,7 +13,7 @@
   教学上怎么选不检查：知识点结束的同一轮也可以再提一个问题。
 - **写作器只拿到** `points` 和 `question` 的 `say`，加上 `shape`、`point_closed`。对学生的猜测、依据和验证不给它，免得写进回答。
 - **蓝图** `tm.blueprint.v2`：必填字段、步骤种类、步骤编号的写法、每种步骤带哪个子对象。
-- **请求** `tm.turn_request.v5`：只收这个版本；`style_card` 只有 `description` 和 `example`，长度有上限。校验失败返回 422。
+- **请求** `tm.turn_request.v6`：只收这个版本；`style_card` 只有 `description` 和 `example`，长度有上限；`earlier_turns` 必须有，可以为空。校验失败返回 422。
 - **称呼**：从每轮读到的“关于我”来，规划器和写作器都看得到。
 - **快照** `deeptutor.mastery_snapshot.v3`：只读这个版本。快照不合格时，这一轮以 `error` 事件结束，不输出正文。
 - **接口文件**：旧版本已删除，导出检查通过，示例都符合各自的 schema。

@@ -469,6 +469,17 @@ class TmServiceStub:
             self._finish(handler)
             return
 
+        if mode == "points":
+            # The points of the turn, sent after the content and before done.
+            self._emit(handler, record, "content", {"content": "explained"})
+            for data in tm_params["stub_points"]:
+                self._emit(handler, record, "turn_points", data)
+            if tm_params.get("stub_fails"):
+                self._emit(handler, record, "error", {"code": "pipeline_error", "message": "failed"})
+            self._emit(handler, record, "done", {"session_id": session_id, "turn_id": turn_id})
+            self._finish(handler)
+            return
+
         if mode == "bad_content_type":
             self._emit(
                 handler,

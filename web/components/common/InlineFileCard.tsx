@@ -1,10 +1,11 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { fromMarkdown } from "mdast-util-from-markdown";
 
 import type { MessageAttachment } from "@/features/chat/ChatStateAdapter";
-import { docIconFor } from "@/lib/doc-attachments";
+import { docIconFor } from "@/components/common/doc-icon";
 import type { StreamEvent } from "@/features/chat/model/protocol";
 
 /**

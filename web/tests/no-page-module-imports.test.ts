@@ -1,9 +1,10 @@
+// Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 
-const roots = ["app", "components", "features", "hooks", "lib", "shared"];
+const roots = ["app", "components", "core", "features", "hooks", "lib", "shared"];
 
 function sourceFiles(root: string): string[] {
   const absolute = path.resolve(process.cwd(), root);

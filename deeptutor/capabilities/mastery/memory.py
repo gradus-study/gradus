@@ -7,6 +7,7 @@ original transcript and successful summary watermark; read_source owns recall.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 import json
 from typing import Any
@@ -20,6 +21,7 @@ from deeptutor.capabilities.mastery.history import (
 from deeptutor.services.llm.types import StreamOutcome
 from deeptutor.services.prompt.language import language_label
 from deeptutor.services.session.ports import (
+    TURN_POINTS_METADATA_KEY,
     HistoryBudget,
     SessionHistoryPort,
     SessionReadPort,
@@ -32,6 +34,11 @@ _SECTIONS = ("learner_state", "preferences", "open_items", "teaching_history", "
 # Added after version 1 shipped: summaries stored without it stay valid, a new one may carry it.
 _OPTIONAL_SECTIONS = ("deferred",)
 FOCUS_METADATA_KEY = "tm_turn_focus"
+#: The turns whose points the planner always gets, also when the summary already covers them.
+_RECENT_POINT_TURNS = 4
+#: Limits of ``earlier_turns`` in ``tm.turn_request``.
+_MAX_POINT_TURNS = 200
+_MAX_STUDENT_CHARS = 4000
 MEMORY_NOTICE = (
     "\n\n[Tutoring memory and exact-history recall]\n"
     "A conversation summary is learner memory, NOT authoritative progress or source evidence. "
@@ -112,6 +119,56 @@ def turn_focus_note(group: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
+def earlier_turn_points(
+    rows: Sequence[dict[str, Any]], replies: Mapping[Any, int], summarized: int
+) -> list[dict[str, Any]]:
+    """The points stored with earlier answers of this branch, oldest first.
+
+    Args:
+        rows: the branch before the student's new message, oldest first.
+        replies: for each answer that is sent in full, its place in the sent history.
+        summarized: how many of ``rows`` the conversation summary covers.
+
+    Returns:
+        ``earlier_turns`` of ``tm.turn_request``: the last four turns, and every older one the summary
+        does not cover. An answer without points is left out; the planner then reads its text.
+    """
+    found: list[dict[str, Any]] = []
+    asked = 0
+    for index in range(len(rows) - 1, -1, -1):
+        row = rows[index]
+        if row.get("role") == "user":
+            asked += 1
+            continue
+        metadata = row.get("metadata")
+        points = metadata.get(TURN_POINTS_METADATA_KEY) if isinstance(metadata, dict) else None
+        turns_ago = asked + 1
+        if row.get("role") != "assistant" or not isinstance(points, dict):
+            continue
+        if found and found[-1]["turns_ago"] == turns_ago:
+            # Two answers to one question: the later one stands, as each turn is listed once.
+            continue
+        if turns_ago > _RECENT_POINT_TURNS and index < summarized:
+            break
+        place = replies.get(row["id"])
+        question = rows[index - 1] if index else {}
+        words = str(question.get("content") or "") if question.get("role") == "user" else ""
+        if len(words) > _MAX_STUDENT_CHARS:
+            words = words[: _MAX_STUDENT_CHARS - 1] + "…"
+        found.append(
+            {
+                "turns_ago": turns_ago,
+                "archive_id": archive_id([row]),
+                "reply_index": place,
+                "student": words if place is None else "",
+                "points": points,
+            }
+        )
+        if len(found) == _MAX_POINT_TURNS:
+            break
+    return found[::-1]
+
+
 def _memory_tokens(messages, summary, history):
     # Historical runtime snapshots are removed by the tutor projection. The
     # answer loop will append the current summary, so reserve it separately.
@@ -131,6 +188,7 @@ class MasteryHistoryResult:
     model_history: list | None = None
     previous_model_turn: dict | None = None
     history_sources: dict = field(default_factory=dict)
+    earlier_turns: list = field(default_factory=list)
 
 
 class MasteryContextBuilder:
@@ -215,20 +273,37 @@ class MasteryContextBuilder:
             result.conversation_history = [*self._build_history(summary, []), pointer]
             result.context_text = self.history.build_history_text(result.conversation_history)
             result.token_count = _memory_tokens(result.model_history, summary, self.history)
+            result.earlier_turns = earlier_turn_points(
+                self._branch, {}, self._summarized if summary else 0
+            )
         return result
+
+    def _expand(self, row):
+        expanded = [
+            value for value in self.history.expand_message_context(row)
+            if value["role"] in {"user", "assistant"}
+        ]
+        if not expanded and row.get("role") == "user":
+            # The student sent only a picture; the tutor gets the picture by reference.
+            return [{"role": "user", "content": ""}]
+        return expanded
 
     def _build_history(self, summary, rows):
         values = [{"role": "system", "content": summary}] if summary else []
         for row in rows:
-            expanded = [
-                value for value in self.history.expand_message_context(row)
-                if value["role"] in {"user", "assistant"}
-            ]
-            if not expanded and row.get("role") == "user":
-                # The student sent only a picture; the tutor gets the picture by reference.
-                expanded = [{"role": "user", "content": ""}]
-            values.extend(expanded)
+            values.extend(self._expand(row))
         return values
+
+    def _reply_places(self, summary, rows):
+        """Where ``_build_history`` puts each answer, by message id; its last part if it was split."""
+        places, start = {}, 1 if summary else 0
+        for row in rows:
+            expanded = self._expand(row)
+            for offset, value in enumerate(expanded):
+                if row.get("role") == value["role"] == "assistant":
+                    places[row["id"]] = start + offset
+            start += len(expanded)
+        return places
 
     async def _build(self, *, session_id, rows, budget, language, leaf_message_id, on_event,
                      retry=0):
@@ -240,6 +315,9 @@ class MasteryContextBuilder:
         position = next((i for i, r in enumerate(rows) if str(r["id"]) == str(actual)), None)
         summary = str(session.get("compressed_summary") or "").strip() if position is not None else ""
         unsummarized = list(rows[position + 1:] if position is not None else rows)
+        # Kept for ``build``, which may still replace the history by a pointer.
+        self._branch = rows
+        self._summarized = position + 1 if summary else 0
         recent = unsummarized
         events = []
         previous = next(
@@ -299,6 +377,7 @@ class MasteryContextBuilder:
                             )
                         raise ValueError("Summary chain changed")
                     summary = new
+                    self._summarized = len(prefix)
                     if self._failures is not None:
                         self._failures.pop(session_id, None)
                 else:
@@ -320,6 +399,9 @@ class MasteryContextBuilder:
             expanded, summary, self.history.build_history_text(expanded), events,
             self._model_tokens(recent, summary, budget.route), limit,
             list(self.history.replay(recent, summary=summary, route=budget.route)), previous,
+            earlier_turns=earlier_turn_points(
+                rows, self._reply_places(summary, recent), self._summarized
+            ),
         )
 
     def _summary_instruction(self, language):

@@ -31,7 +31,8 @@ import {
   pendingUpload,
   toDraftAttachment,
 } from "@/features/chat/controllers/pending-attachments";
-import { retryUpload, type UploadState, useUploads } from "@/features/chat/controllers/uploads";
+import { retryUpload, type UploadState } from "@/features/chat/controllers/uploads";
+import { useUploads } from "@/features/chat/controllers/use-uploads";
 import { useSendAfterUploads } from "@/features/chat/controllers/useSendAfterUploads";
 import { COMPOSER_SLIDE_EASING } from "@/lib/chat-opening";
 import {

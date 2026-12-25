@@ -1,8 +1,9 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { Download, FileQuestion } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { docIconFor } from "@/lib/doc-attachments";
+import { docIconFor } from "@/components/common/doc-icon";
 
 /**
  * Last-resort preview: a centred icon + filename + Download CTA. Used for
