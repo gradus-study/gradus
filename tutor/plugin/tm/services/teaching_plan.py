@@ -394,6 +394,9 @@ _PREFIX_NUMBER = re.compile(r"(\D*)(\d+)")
 _MAX_RANGE = 50
 _QUOTATION = r"\"[^\"]+\"|“[^“”]+”|「[^「」]+」|『[^『』]+』|‘[^‘’]+’|(?<!\w)'(?:[^'\n]|(?<=\w)'(?=\w))+'(?!\w)"
 _QUOTED = re.compile(_QUOTATION)
+_QUOTED_OR_BRACKET = re.compile(_QUOTATION + r"|\[[^\[\]\n]*")
+_NUMBERED_SOURCE = re.compile(r"\bsources?(?=[\s:：#-]*\d)", re.I)
+_SOURCE_IN_NOTE = re.compile(_QUOTATION + r"|\[(?:source|material)s?[\s:：#]*(\d[\d\s,，、–-]*)\]", re.I)
 #: The other labels: what a line rests on that has no number, and the student's words.
 _OTHER_LABEL = re.compile(rf"\b(?:{MADE_UP}|{OWN_KNOWLEDGE})\b".replace(" ", r"[\s-]+")
                           + "|" + _QUOTATION, re.I)
@@ -514,6 +517,17 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def _basis(value: Any) -> str:
+    """The basis, with a source called material in its labels: planners also name it after its ``<source>`` tag."""
+    return _QUOTED_OR_BRACKET.sub(lambda match: _NUMBERED_SOURCE.sub("material", match[0]) if match[0][0] == "[" else match[0],
+                                  _text(value))
+
+
+def _note(value: Any) -> str:
+    """The note, in which a source is cited by its number alone, as the writer knows it."""
+    return _SOURCE_IN_NOTE.sub(lambda match: f"[{match[1]}]" if match[1] else match[0], _text(value))
+
+
 def _item(raw: Any, default_id: str) -> PlanItem:
     if isinstance(raw, str):
         # One sentence is what the outline asks for; whether the point is worked out in it, nobody said.
@@ -527,7 +541,7 @@ def _item(raw: Any, default_id: str) -> PlanItem:
 def _assumption(raw: Any, default_id: str) -> PlanItem:
     """An item about the student. Its sentence is the gist, wherever the model put it."""
     item = _item(raw, default_id)
-    basis = _text(raw.get("basis")) if isinstance(raw, Mapping) else ""
+    basis = _basis(raw.get("basis")) if isinstance(raw, Mapping) else ""
     return PlanItem(item.id, gist=item.gist or item.text, basis=basis)
 
 
@@ -541,8 +555,8 @@ def _lines(notes: Any) -> Tuple[NoteLine, ...]:
 
     An empty line between others stays: without it ``[line 3]`` would name another line.
     """
-    lines = [NoteLine(_text(row.get("note")), _text(row.get("basis")), _claims(row.get("run")))
-             if isinstance(row, Mapping) else NoteLine(_text(row)) for row in _rows(notes)]
+    lines = [NoteLine(_note(row.get("note")), _basis(row.get("basis")), _claims(row.get("run")))
+             if isinstance(row, Mapping) else NoteLine(_note(row)) for row in _rows(notes)]
     while lines and lines[-1] == NoteLine(""):
         lines.pop()
     return tuple(lines) if any(line.note for line in lines) else ()
@@ -746,7 +760,7 @@ def _with_cells(item: PlanItem, edit: Mapping[str, Any], *, assumption: bool) ->
     # Some models fill every field with ``null``: that is a cell not given.
     given = {name: value for name, value in edit.items() if value is not None}
     names = ("gist", "basis") if assumption else ("gist",)
-    cells: Dict[str, Any] = {name: _text(given[name]) for name in names if name in given}
+    cells: Dict[str, Any] = {name: (_basis if name == "basis" else _text)(given[name]) for name in names if name in given}
     if "from" in given:
         cells["rests_on"] = _ids(given["from"])
     if "notes" in given:
@@ -778,8 +792,8 @@ def _changed_lines(item: PlanItem, rows: List[Any]) -> Tuple[NoteLine, ...]:
         if not 0 < place <= len(lines) + 1:
             raise _EntryRefused(f"{item.id} has {len(lines)} lines: line {_id(number) or '(none)'} is not one of them")
         old = lines[place - 1] if place <= len(lines) else NoteLine("")
-        note = _text(row.get("note")) or old.note
-        new = NoteLine(note, old.basis if row.get("basis") is None else _text(row["basis"]),
+        note = _note(row.get("note")) or old.note
+        new = NoteLine(note, old.basis if row.get("basis") is None else _basis(row["basis"]),
                        _claims(row["run"]) if row.get("run") is not None else old.run if note == old.note else ())
         if not new.note:
             raise _EntryRefused(f"{item.id} line {place} is new and has no note")

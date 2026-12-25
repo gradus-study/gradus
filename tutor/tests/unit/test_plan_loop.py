@@ -248,7 +248,7 @@ OUTLINED, FILLED = (OUTLINE, outline(CHAIN)), (FILL, filling(CHAIN))
 @pytest.mark.parametrize("model", ["resp", "chat"])
 def test_the_outline_is_listed_back_and_then_filled(model):
     result, gateway = loop([reply(OUTLINED, model=model), reply(FILLED, (SUBMIT, {}), model=model)], model=model)
-    assert told(gateway) == ["Outline. To fill: 1, 2, 3, 4, q1.\nstudent:\ns1. knows sums\n   basis: guess\npoints:\n"
+    assert told(gateway) == ["Outline. To fill, in English: 1, 2, 3, 4, q1.\nstudent:\ns1. knows sums\n   basis: guess\npoints:\n"
                              "1. first  <- s1\n2. second  <- 1\n"
                              "3. third  <- 2\n4. apart\nquestion:\nq1. whether  <- 3"]
     assert result.completed_after == "" and result.gist_used == 0 and result.plan.said() == "one\ntwo\nthree\nfour\nwhy?"
@@ -267,7 +267,7 @@ def test_what_is_not_filled_is_named_and_holds_the_plan_back():
     result, gateway = loop([reply(OUTLINED, (FILL, {"items": filling(CHAIN)["items"][:3]}), (SUBMIT, {})),
                             reply((FILL, {"items": filling(CHAIN)["items"][3:]}), (SUBMIT, {}))])
     _outline, filled, refused = told(gateway)
-    assert filled.startswith("Draft 2. To fill: 4, q1.\n") and "PROBLEM" not in filled
+    assert filled.startswith("Draft 2. To fill, in English: 4, q1.\n") and "PROBLEM" not in filled
     assert refused.startswith("Not submitted. Not filled: 4, q1. Fill them now with fill_plan")
     assert result.completed_after == "" and result.plan.unfilled == ()
 
@@ -376,7 +376,7 @@ def test_a_point_written_as_one_sentence_is_outlined_and_not_filled():
     result, gateway = loop([reply((OUTLINE, {"points": ["first", "second"], "question": "whether"}), (SUBMIT, {})),
                             reply((FILL, {"items": [{"id": i, "notes": [line(f"say {i}")]} for i in ("1", "2", "q1")]}), (SUBMIT, {}))])
     listed = told(gateway)[0]
-    assert listed.startswith("Outline. To fill: 1, 2, q1.\n")
+    assert listed.startswith("Outline. To fill, in English: 1, 2, q1.\n")
     assert "1. first\n2. second" in listed
     assert result.completed_after == "" and result.plan.said() == "say 1\nsay 2\nsay q1"
 
@@ -849,7 +849,7 @@ def test_an_outline_that_is_not_in_english_is_sent_back_at_once_and_only_once():
     result, gateway = loop([reply((OUTLINE, first)), reply((OUTLINE, again)), reply(handing_in((FILL, filling(draft))))])
     answer, accepted = "".join(told(gateway, 1)), told(gateway)[-1]
     assert answer.startswith("Sent back: the gist of s1, 1 is not in English.") and OTHER["gist"][0] not in answer
-    assert accepted.startswith("Outline. To fill: 1, 2.")
+    assert accepted.startswith("Outline. To fill, in English: 1, 2.")
     assert result.completed_after == "" and result.plan.said() == "one\ntwo" and len(gateway.calls) == 3
     assert sent_back(result) == [2, 0, 0, 0] and result.revisions[1]["not_english"] == 3
 
@@ -910,7 +910,7 @@ def test_a_few_gists_are_changed_without_a_new_outline():
     result, gateway = loop([reply((OUTLINE, outline(draft))),
                             reply(handing_in((FILL, {"items": [*filling(draft)["items"], {"id": "s1", "gist": "new to it"}]})))])
     answer = told(gateway)[0]
-    assert answer.startswith("Outline. To fill: 1, 2.") and "Change it with fill_plan" in answer
+    assert answer.startswith("Outline. To fill, in English: 1, 2.") and "Change it with fill_plan" in answer
     assert "outline again" not in answer
     assert result.completed_after == "" and result.plan.reading() == "new to it" and len(gateway.calls) == 2
 
@@ -1061,3 +1061,19 @@ def test_every_tool_says_what_it_is_for():
                    "not all of it"):
         assert reason in tools[SUBMIT]["description"]
     assert result.attempts == 1
+
+
+def test_a_label_named_after_the_tag_of_a_source_is_not_sent_back():
+    async def search(_request):
+        return FOUND
+
+    named = plan(item("1", "Iron stores are low [source 1].", "[source 1]"))
+    result, gateway = loop([reply(SEARCH), reply((OUTLINE, named), (SUBMIT, {}))], search=search)
+    assert result.completed_after == "" and len(gateway.calls) == 2
+    [row] = result.plan.points[0].notes
+    assert (row.note, row.basis) == ("Iron stores are low [1].", "[material 1]")
+
+
+def test_both_tools_say_first_what_language_the_plan_is_in():
+    for definition in (dp.outline_tool_definition, dp.fill_tool_definition):
+        assert "in English" in definition("responses")["description"].split(":")[0]
