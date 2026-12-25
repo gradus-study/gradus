@@ -478,3 +478,44 @@ test("tells two runs of steps of the same round apart", () => {
   assert.equal(new Set(drawn[1].parts.map(({ key }) => key)).size, 3);
   assert.equal(at.read(...rows()), drawn);
 });
+
+test("keeps the keys of calls when the thoughts around them are read as well", () => {
+  // The round thinks and calls, writes, and calls once more under its own id.
+  const call = (id: string, offset: number) => event(
+    "tool_call", { call_id: id, assistant_content_offset: offset }, "rag");
+  const calls = [call("c0", 0), call("r1", 4)];
+  const full = [event("thinking", { call_id: "r1" }, "Hm."), calls[0],
+    event("content", { call_id: "r1" }, "One."), calls[1], said("End.")];
+  const rows = (events: StreamEvent[]) => [saved(1, "user", "Why?", null, {
+    metadata: { client_submission_id: "sub" },
+  }), saved(2, "assistant", "One.End.", 1, { events })];
+  const found = (at: ReturnType<typeof page>) => at.drawn[1].parts.flatMap((item) =>
+    item.kind === "steps" ? [item.key] : []);
+
+  const fresh = page(...rows(calls));
+  const before = found(fresh);
+  assert.equal(new Set(before).size, 2);
+  fresh.read(...rows(full));
+  assert.deepEqual(found(fresh), before);
+
+  const at = page();
+  at.ask("Why?", "sub");
+  for (const next of full) at.get(next);
+  const live = found(at);
+  at.read(...rows(calls));
+  assert.deepEqual(found(at), live);
+  at.read(...rows(full));
+  assert.deepEqual(found(at), live);
+});
+
+test("keeps the keys when the same work is read again", () => {
+  // The first run has only a thought, and the second a call under the same id.
+  const events = [event("thinking", { call_id: "r1" }, "Hm."), said("One."),
+    event("tool_call", { call_id: "r1" }, "rag")];
+  const rows = () => [saved(1, "user", "Why?", null),
+    saved(2, "assistant", "One.", 1, { events: events.map((item) => ({ ...item })) })];
+  const at = page(...rows());
+  const { drawn } = at;
+  assert.deepEqual(kinds(drawn[1]), ["steps", "text", "steps"]);
+  assert.equal(at.read(...rows()), drawn);
+});
