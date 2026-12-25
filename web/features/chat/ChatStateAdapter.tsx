@@ -398,12 +398,12 @@ export function ChatStateAdapterProvider({
     () => ({
       ...operations,
       state: derivedState,
-      returnedMessage: returned,
+      returnedMessage: returned[state.selectedKey ?? ""] ?? null,
       selectedSessionId: derivedState.sessionId,
       sessionStatuses,
       sidebarRefreshToken: state.sidebarRefreshToken,
     }),
-    [operations, derivedState, returned, sessionStatuses, state.sidebarRefreshToken],
+    [operations, derivedState, returned, sessionStatuses, state.selectedKey, state.sidebarRefreshToken],
   );
 
   return <ChatCtx.Provider value={value}>{children}</ChatCtx.Provider>;

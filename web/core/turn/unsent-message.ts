@@ -10,14 +10,17 @@ import type { FailedSubmissionRecord } from "./failed-submissions";
 import { nextOptimisticId } from "./optimistic-id";
 import { activeWorkspaceId } from "../workspace";
 
-/** A message the server took no part of because of its files, for the composer to take back. */
+/** A message that did not go out, for the composer to take back. */
 export interface ReturnedMessage {
   sessionKey: string;
   content: string;
   /** What can still be sent. */
   attachments: MessageAttachment[];
-  /** Names of the files that have to be added again; empty when all are too large together. */
+  /** Names of the files that have to be added again; empty when all are too large together, or
+   *  when it was not a refusal. */
   missing: string[];
+  /** The server took no part of it because of its files. */
+  isRefused?: boolean;
   /** Where it was to go, when it was an edit. */
   edit?: { parentMessageId: number | null; messageId: number };
 }
@@ -41,6 +44,7 @@ export function returnedMessage(
     sessionKey,
     content,
     attachments: attachments.filter((item) => !isRefused(item)),
+    isRefused: true,
     missing: attachments.filter(isRefused).map((item) => item.filename ?? ""),
     ...(typeof messageId === "number"
       ? {

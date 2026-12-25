@@ -132,6 +132,20 @@ export function pendingAskUserKeyInMessages(
     .filter((keys) => keys.length > 0));
 }
 
+/** The last question that waits for the student among these events. */
+export const pendingAskUserCard = (events: StreamEvent[] | undefined, turnId?: string | null) =>
+  [...pendingCards(events, turnId, false)].at(-1);
+
+/** Whether this question has its answer. Undefined when it is not in these messages. */
+export function isAskUserAnswered(
+  messages: MessageWithEvents[], card: string, turnId?: string | null,
+): boolean | undefined {
+  const events = messages.flatMap((message) => message.events ?? []);
+  if (pendingCards(events, turnId, false).has(card)) return false;
+  const asked = events.filter(({ type }) => type === "tool_result");
+  return pendingCards(asked, turnId, false).has(card) || undefined;
+}
+
 /**
  * Returns true when *any* card is still waiting on the user — a paused
  * `ask_user` or a mastery question that ended its turn.

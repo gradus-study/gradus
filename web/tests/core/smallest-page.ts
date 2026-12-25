@@ -14,6 +14,8 @@ interface Screen {
   loading(): void;
   /** With a way to try again. */
   unavailable(retry: () => void): void;
+  /** With a way to go to a new conversation. */
+  accountChanged(): void;
   student(
     message: Message, draft: string | undefined, on: {
       save(words: string): Promise<boolean>; cancel(): void; go(version: number): void;
@@ -24,6 +26,10 @@ interface Screen {
   tutorAsks(prompts: string[], reply: (answers: AskUserAnswer[]) => Promise<string>): void;
   practice(prompt: string, answer: (text: string) => Promise<boolean>): void;
   waiting(text: string, takeBack: () => void): void;
+  /** Beside the composer: these have to be added again. None are named when all are too large. */
+  filesRefused(names: string[]): void;
+  /** Beside the composer: what is in it takes the place of this question. */
+  rewording(question: string | undefined): void;
   buttons(on: { again?: () => void; stop?: () => void }): void;
   address(id: string): void;
 }
@@ -60,6 +66,7 @@ export function showConversation(chat: Chat, screen: Screen, id?: string) {
     const status = talk.status.get();
     screen.title(status.title);
     if (status.phase === "loading") screen.loading();
+    if (status.phase === "accountChanged") screen.accountChanged();
     if (status.phase === "unavailable" && id) screen.unavailable(() => void chat.open(id));
     for (const { id: waitingId, text } of status.waiting) {
       screen.waiting(text, () => talk.takeBack(waitingId));
@@ -70,21 +77,35 @@ export function showConversation(chat: Chat, screen: Screen, id?: string) {
         ? { stop: () => void talk.stop() } : {}),
     });
     if (status.returned) {
-      ({ text: screen.text, files: screen.files } = status.returned);
+      const { text, files, refused, edits } = status.returned;
+      // The student may have written something else by now.
+      screen.text = [screen.text, text].filter(Boolean).join("\n\n");
+      screen.files = [...screen.files, ...files];
+      if (refused) screen.filesRefused(refused);
+      if (edits) screen.rewording(talk.messages.get().find(({ key }) => key === edits)?.text);
       talk.tookReturned();
     }
     // Only the address changes: this is the same conversation.
     if (status.id && !id) screen.address(status.id);
   }
-  const stops = [talk.messages.subscribe(drawMessages), talk.status.subscribe(drawStatus)];
-  drawMessages();
-  drawStatus();
+  // A draft in `unsentEdit` can come or go while the messages stay as they are.
+  const draw = () => {
+    drawMessages();
+    drawStatus();
+  };
+  const stops = [talk.messages.subscribe(draw), talk.status.subscribe(draw)];
+  draw();
 
   return {
     async send() {
-      const taken = await talk.ask({ text: screen.text, files: screen.files });
-      if (taken.text) screen.text = "";
-      if (taken.files) screen.files = [];
+      const { text, files } = screen;
+      const taken = await talk.ask({ text, files });
+      // What was added while this was on its way is still to be sent.
+      if (taken.text && screen.text.startsWith(text)) {
+        screen.text = screen.text.slice(text.length).trimStart();
+      }
+      if (taken.text) screen.rewording(undefined);
+      if (taken.files) screen.files = screen.files.filter((file) => !files.includes(file));
     },
     leave: () => stops.forEach((stop) => stop()),
   };

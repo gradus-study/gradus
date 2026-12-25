@@ -14,7 +14,6 @@ import type { ConnectTurn } from "./turn-connections";
 import { createTurnFlow, type TurnFlowOptions } from "./turn-flow";
 import type { TurnReport } from "./turn-report";
 import type { TurnSettingsServer } from "./turn-settings";
-import type { ReturnedMessage } from "./unsent-message";
 import { MASTERY_WORKSPACE_MODE } from "./workspace-mode";
 
 export interface ChatOptions extends TurnReport,
@@ -54,7 +53,6 @@ export function createChat(options: ChatOptions): Chat {
     language, courseProposals, server = conversationServer, turnSettings = turnSettingsServer,
   } = options;
   const answering = createStore<ReadonlySet<string>>(new Set());
-  const left = new Map<string, ReturnedMessage>();
   let current: OpenedConversation | null = null;
   let loading: AbortController | undefined;
 
@@ -66,7 +64,6 @@ export function createChat(options: ChatOptions): Chat {
     onNotice(notice) {
       if (notice.code === "accountChanged") {
         // What it still shows is not for this account.
-        left.clear();
         loading?.abort();
         current?.setLoad("accountChanged");
         current = null;
@@ -92,7 +89,7 @@ export function createChat(options: ChatOptions): Chat {
 
   function show(key: string, id: string | null): OpenedConversation {
     const opened: OpenedConversation = openConversation({
-      key, id, flow, language, left, look, isCurrent: () => current === opened,
+      key, id, flow, language, isCurrent: () => current === opened,
       server: {
         getSession: server.getSession, changeLearningMode: turnSettings.changeLearningMode,
       },

@@ -34,10 +34,14 @@ export interface Status {
   waiting: { id: string; text: string; state: "waiting" | "otherVersion" | "questionGone" }[];
   /** A new wording that was not sent because the student went away, with the key of its question. */
   unsentEdit: { key: string; text: string } | null;
-  /** A message for the composer to take back, with the names of the files to add again. `edits`:
-   *  the key of the question it was a new wording of; once it is taken back, the next one asked
-   *  goes there. */
-  returned: { text: string; files: MessageAttachment[]; refused: string[]; edits?: string } | null;
+  /** A message for the composer to take back. That can have other words by now, so add it to them.
+   *  `refused`: the server did not take the message because of its files, and these have to be added
+   *  again; empty when all are too large together. Null when it could just not go out.
+   *  `edits`: the key of the question it was a new wording of. Once it is taken back, the next one
+   *  asked goes there, until that question is not on screen any more. */
+  returned: {
+    text: string; files: MessageAttachment[]; refused: string[] | null; edits?: string;
+  } | null;
   /** As the tutor last said it. Null does not mean that there is none: after the conversation was
    *  read again, only the server's list of courses tells. */
   course: { id: string; name: string; discipline: string } | null;
@@ -118,7 +122,8 @@ export function statusOf(
     })),
     unsentEdit: unsentEdit && { key: keyOf(unsentEdit.questionId), text: unsentEdit.text },
     returned: returned && {
-      text: returned.content, files: returned.attachments, refused: returned.missing,
+      text: returned.content, files: returned.attachments,
+      refused: returned.isRefused ? returned.missing : null,
       ...(returned.edit ? { edits: keyOf(returned.edit.messageId) } : {}),
     },
     course: tmCourse?.status === "bound" ? {

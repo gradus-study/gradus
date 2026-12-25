@@ -3,7 +3,9 @@
 import { ApiError } from "../http/errors";
 import { createStore, type Readable } from "../store";
 import type { AskUserAnswer } from "./ask-user-card";
-import { hasPendingAskUser } from "./ask-user-state";
+import {
+  hasPendingAskUser, hasPendingAskUserInMessages, isAskUserAnswered, pendingAskUserCard,
+} from "./ask-user-state";
 import type { MessageAttachment } from "./attachments";
 import type { ConversationServer, turnSettingsServer } from "./conversation-server";
 import {
@@ -43,7 +45,8 @@ export interface Conversation {
   /** Say something: a question, or in words the answer to what the tutor asks. While another
    *  question or its answer is on its way it waits, or is read by the running turn. Resolves with
    *  what was taken and can leave the composer; for the rest `status` or a reported problem has the
-   *  reason. When the student has left meanwhile, it is in `returned` for when they are back. */
+   *  reason. When the student has left meanwhile, it is in `returned` for when they are back.
+   *  Asked while `editQuestion` is getting ready, it goes below the old wording. */
   ask(message: { text: string; files?: MessageAttachment[] }): Promise<Taken>;
   /** The turn goes on when the server does not confirm this, and a problem is reported. */
   stop(): Promise<void>;
@@ -58,13 +61,14 @@ export interface Conversation {
   forgetEdit(): void;
   /** The id is one of `Message.versions`. */
   showVersion(id: number): void;
-  /** Together with its answer. */
+  /** Together with its answer. False while a question is on its way. */
   deleteQuestion(key: string): Promise<boolean>;
   sendUnsent(key: string): Promise<boolean>;
   discardUnsent(key: string): boolean;
 
-  /** `gone`: nothing waits for it any more. `unconfirmed`: it may have arrived or not, and can be
-   *  given again. */
+  /** `accepted`: the question has an answer. `gone`: it does not wait for one any more.
+   *  `unconfirmed`: it may have arrived or not, or another answer is on its way; it can be given
+   *  again. */
   replyToTutor(card: TutorQuestion, answers: AskUserAnswer[]): Promise<Reply>;
   /** One text, or one for each part of the question. False while a turn runs. */
   answerPractice(questionId: string, answer: string | AskUserAnswer[]): Promise<boolean>;
@@ -99,11 +103,7 @@ export interface ConversationOptions {
   language(): string;
   /** Whether it is the one that was opened last. */
   isCurrent(): boolean;
-  /** Messages that did not go out before the student left, by conversation. */
-  left: Map<string, ReturnedMessage>;
   liveProposals(): LiveProposals | null;
-  /** Show again what the open conversation is now. */
-  look(): void;
   server: Pick<ConversationServer, "getSession"> &
     Pick<typeof turnSettingsServer, "changeLearningMode">;
   onProblem: TurnReport["onProblem"];
@@ -122,7 +122,7 @@ export interface OpenedConversation {
 }
 
 export function openConversation(options: ConversationOptions): OpenedConversation {
-  const { key, flow, left, isCurrent, language, server, onProblem } = options;
+  const { key, flow, isCurrent, language, server, onProblem } = options;
   const drawMessages = createMessageList();
   const empty = createSessionEntry(key, language(), options.id);
   let stateKey = key;
@@ -135,6 +135,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
   let switching: Promise<boolean> | undefined;
   /** Where the next question goes, when it is a new wording that came back. */
   let rewording: ReturnedMessage["edit"];
+  let replying: { given: string; outcome: Promise<Reply> } | undefined;
 
   function find(): SessionEntry | undefined {
     const { sessions } = flow.state.get().conversations;
@@ -154,14 +155,13 @@ export function openConversation(options: ConversationOptions): OpenedConversati
   function draw() {
     const found = find();
     const session = found ?? empty;
-    const { returned } = flow.state.get();
     const messages = drawMessages(session, options.liveProposals());
     return {
       messages,
       status: statusOf(session, messages, {
         load: found ? null : load,
         isBusy: working.size > 0, endedTurns,
-        returned: returned?.sessionKey === stateKey ? returned : left.get(stateKey) ?? null,
+        returned: flow.state.get().returned[stateKey] ?? null,
       }),
       settings: settingsOf(session),
     };
@@ -172,6 +172,10 @@ export function openConversation(options: ConversationOptions): OpenedConversati
   const settings = createStore(drawn.settings);
   const look = () => {
     if (!isCurrent()) return;
+    const session = find();
+    if (session && !messagesInView(session).some(({ id }) => id === rewording?.messageId)) {
+      rewording = undefined;
+    }
     const now = draw();
     messages.set(now.messages);
     status.set(keepSame(status.get(), now.status));
@@ -235,14 +239,40 @@ export function openConversation(options: ConversationOptions): OpenedConversati
   const idOf = (messageKey: string) =>
     here() && messages.get().find((message) => message.key === messageKey)?.id;
 
-  async function reply(given: TutorReply): Promise<Reply> {
+  /** The server also says that nothing waits when the reply came a second time, after the
+   *  connection was lost, and it has taken the first. Only the question itself tells. */
+  async function outcomeOf(card: string, turnId?: string): Promise<Reply> {
+    const session = find();
+    if (!session) return "gone";
+    if (isAskUserAnswered(session.messages, card, turnId)) return "accepted";
+    const { sessionId } = session;
+    if (!sessionId) return "gone";
+    const saved = await askInTime((signal) => server.getSession(sessionId, signal));
+    if (isAskUserAnswered(saved.messages ?? [], card, turnId)) return "accepted";
+    if (saved.active_turns?.length) throw new Error("The answer is not saved yet");
+    return "gone";
+  }
+  async function giveReply(given: Exclude<TutorReply, string>): Promise<Reply> {
+    const session = find();
+    const turnId = given.turnId ?? session?.activeTurnId ?? undefined;
+    const card = pendingAskUserCard(session?.messages.flatMap(({ events = [] }) => events), turnId);
     try {
-      return await flow.reply(given) ? "accepted" : "gone";
+      if (await flow.reply(given)) return "accepted";
+      return card ? await outcomeOf(card, turnId) : "gone";
     } catch {
       // Another account has nothing to do with it.
       if (find()) onProblem({ code: "replyUnconfirmed" });
       return "unconfirmed";
     }
+  }
+  /** One at a time: the server would keep a second one for the next question. */
+  function reply(said: Exclude<TutorReply, string>): Promise<Reply> {
+    const given = JSON.stringify(said);
+    if (replying?.given === given) return replying.outcome;
+    if (replying) return Promise.resolve("unconfirmed");
+    const outcome = busy(() => giveReply(said)).finally(() => void (replying = undefined));
+    replying = { given, outcome };
+    return outcome;
   }
 
   async function say(text: string, files: MessageAttachment[], asksBack: boolean): Promise<Taken> {
@@ -263,6 +293,8 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       }), isShown);
     };
     if (isAnswering(session) || sending > 0) {
+      // It would lose its place there.
+      if (edit) return NOTHING;
       // Words alone can be read by the turn that runs.
       flow.add({ content: text, send: [text, files], steerable: !files.length });
     } else if (await sendQuestion()) {
@@ -274,19 +306,21 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     return ALL;
   }
 
+  const waitsForStudent = (session: SessionEntry) => !runsInOtherVersion(session) &&
+    session.activeTurnId !== null && session.status !== "completed" &&
+    hasPendingAskUserInMessages(session.messages, session.activeTurnId);
   async function ask({ text, files = [] }: Parameters<Conversation["ask"]>[0]): Promise<Taken> {
     const session = here();
     if (!session || (!text.trim() && !files.length)) return NOTHING;
-    const asksBack = !runsInOtherVersion(session) &&
+    const asksBack = Boolean(text.trim()) && !runsInOtherVersion(session) &&
       hasPendingAskUser(messagesInView(session).at(-1)?.events);
     // The question takes one answer in words, and the one before may still arrive.
-    if (asksBack && (!text.trim() || working.size)) return NOTHING;
+    if (asksBack ? working.size : !text.trim() && waitsForStudent(session)) return NOTHING;
     const taken = await busy(() => say(text, files, asksBack));
     if (!taken.text && !here() && find()) {
-      left.set(stateKey, {
+      flow.giveBack({
         sessionKey: stateKey, content: text, attachments: files, missing: [], edit: rewording,
       });
-      options.look();
     }
     return taken;
   }
@@ -397,7 +431,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       if (row) flow.showVersion(row.parentMessageId ?? null, id);
     },
     async deleteQuestion(messageKey) {
-      const id = rowOf(messageKey)?.id;
+      const id = working.size ? undefined : rowOf(messageKey)?.id;
       return id !== undefined && (await flow.deleteQuestion(id)).deletedMessageIds.length > 0;
     },
     async sendUnsent(messageKey) {
@@ -437,12 +471,8 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     },
     tookReturned() {
       if (!here()) return;
-      const { returned } = flow.state.get();
-      const isRefused = returned?.sessionKey === stateKey;
-      rewording = (isRefused ? returned : left.get(stateKey))?.edit;
-      if (isRefused) flow.acceptReturned();
-      else left.delete(stateKey);
-      look();
+      rewording = flow.state.get().returned[stateKey]?.edit;
+      flow.acceptReturned();
     },
   };
 

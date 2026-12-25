@@ -10,6 +10,7 @@ import type { TutorQuestion } from "../../core/turn/messages";
 import type {
   MessageTracePage, SessionDetail, SessionMessage,
 } from "../../core/turn/session-message";
+import type { Taken } from "../../core/turn/conversation";
 import {
   commands, detail, page, phase, talk, texts, twoVersions, type Conversation,
 } from "./chat-page";
@@ -43,9 +44,10 @@ const acknowledge = (type: string, accepted = true) => last().receive(0, "comman
 });
 const down = () => Promise.reject(new Error("down"));
 const refusal = { code: "refused", message: "Not now." } as const;
-const asksTutor = (seq: number) => last().receive(seq, "tool_result", {
+const asksBack = {
   tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "Which?" }] } },
-});
+};
+const asksTutor = (seq: number) => last().receive(seq, "tool_result", asksBack);
 /** The key of the message with these words. */
 const keyOf = ({ messages }: Conversation, text: string) => {
   const found = messages.get().find((message) => message.text === text);
@@ -207,7 +209,7 @@ test("a message that waited comes back when its files do not arrive", async () =
   done(2);
   await pass(500);
   assert.deepEqual(problems, [{ code: "filesNotUploaded" }]);
-  assert.deepEqual(at.status.get().returned, { text: "Look", files, refused: [] });
+  assert.deepEqual(at.status.get().returned, { text: "Look", files, refused: null });
   assert.deepEqual([started(), at.status.get().waiting], [["One"], []]);
   leave();
 });
@@ -236,6 +238,78 @@ test("what came back goes where it was to go only once, and not when that is dro
   }
 });
 
+/** A new wording of "Why not?" came back to the composer. */
+async function reworded(over?: Parameters<typeof page>[0]) {
+  const page = await open("s3", over);
+  await page.at.editQuestion(keyOf(page.at, "Why not?"), "Look");
+  await pass(200);
+  refuse("attachment_unavailable");
+  page.at.tookReturned();
+  return page;
+}
+
+test("a wording that came back is forgotten with the version or the question it was for", async () => {
+  for (const isDeleted of [false, true]) {
+    Socket.all = [];
+    const { at, leave, rows } = await reworded({ server: { deleteMessage: async () =>
+      ({ detachedThreadIds: [], deletedMessageIds: [3, 4] }) } });
+    rows.s3 = detail("s3", talk);
+    if (isDeleted) assert.equal(await at.deleteQuestion(keyOf(at, "Why not?")), true);
+    else {
+      at.showVersion(1);
+      at.showVersion(3);
+    }
+    await at.ask({ text: "Something else" });
+    await pass(200);
+    const sent = commands("start_turn").at(-1)!;
+    assert.deepEqual([sent.content, sent.edited_message_id ?? null], ["Something else", null]);
+    leave();
+  }
+});
+
+test("a wording that came back does not wait behind something else", async () => {
+  const { at, leave } = await reworded();
+  const again = at.answerAgain();
+  assert.deepEqual(await at.ask({ text: "Look again" }), nothing);
+  assert.deepEqual(at.status.get().waiting, []);
+  await pass(200);
+  refuse("regenerate_busy");
+  await again;
+  await at.ask({ text: "Look again" });
+  await pass(200);
+  assert.equal(commands("start_turn").at(-1)!.edited_message_id, 3);
+  leave();
+});
+
+test("what came back in one conversation stays when something does in another", async () => {
+  const { at, chat, leave } = await open("s1", { server: { uploadInlineFiles: down } });
+  await at.ask({ text: "Look", files: [file] });
+  await pass(200);
+  refuse("attachment_unavailable");
+  const other = chat.open("s2");
+  await pass(0);
+  await other.ask({ text: "There", files: [file] });
+  await pass(200);
+  last().receive(0, "protocol_error", {}, "", { session_id: "s2",
+    error_code: "attachment_unavailable", message: "Not now.", retryable: true });
+  assert.equal(other.status.get().returned?.text, "There");
+  other.tookReturned();
+  assert.equal(chat.open("s1").status.get().returned?.text, "Look");
+  leave();
+});
+
+test("no question is deleted while another is on its way", async () => {
+  let arrive = () => {};
+  const { at, leave } = await open("s1", { server: {
+    uploadInlineFiles: () => new Promise((resolve) => void (arrive = () => resolve([file]))),
+  } });
+  const taken = at.ask({ text: "Look", files: [{ type: "file", base64: "AA==" }] });
+  assert.equal(await at.deleteQuestion(keyOf(at, "Why?")), false);
+  arrive();
+  assert.deepEqual([await taken, texts(at).slice(0, 2)], [all, ["Why?", "So."]]);
+  leave();
+});
+
 test("a wording that came back and was left again still knows its question", async () => {
   let fail = () => {};
   const { at, chat, leave } = await open("s3", { server: {
@@ -257,14 +331,13 @@ test("a wording that came back and was left again still knows its question", asy
   assert.deepEqual(await taken, nothing);
   await pass(0);
   assert.deepEqual(back.status.get().returned,
-    { text: "Look again", files, refused: [], edits: question });
+    { text: "Look again", files, refused: null, edits: question });
   leave();
 });
 
 test("an old question of the tutor in another version is not answered by a new message", async () => {
-  const asks = { tool_call_id: "c", tool_metadata: { ask_user: { questions: [{ id: "q", prompt: "Which?" }] } } };
   const { at, leave, notices } = await open("s1", {},
-    { s1: detail("s1", [talk[0], withEvent(talk[1], "tool_result", asks)]) });
+    { s1: detail("s1", [talk[0], withEvent(talk[1], "tool_result", asksBack)]) });
   await at.editQuestion(keyOf(at, "Why?"), "Why really?");
   await pass(200);
   named();
@@ -311,7 +384,7 @@ test("words written for a conversation that was left while they waited are there
   assert.deepEqual(await taken, nothing);
   assert.deepEqual(chat.open("s2").status.get().returned, null);
   const back = chat.open("s1");
-  assert.deepEqual(back.status.get().returned, { text: "Go on", files: [file], refused: [] });
+  assert.deepEqual(back.status.get().returned, { text: "Go on", files: [file], refused: null });
   back.tookReturned();
   assert.equal(back.status.get().returned, null);
   assert.deepEqual(started(), ["Why really?"]);
@@ -526,6 +599,78 @@ test("words for a question that is over become a message, with their files", asy
     [{ code: "sentAsMessage" }]);
   assert.deepEqual(started(), ["And then?", "The first"]);
   leave();
+});
+
+const resolved = { ask_user_resolved: true, ask_user_tool_call_id: "c" };
+/** What the server has when it says that nothing waits for the reply. */
+const outcomes: Record<string, {
+  arrive(): void; row?: Json[]; isRunning?: boolean; taken: Taken; sent: string[];
+}> = {
+  "has it, and the page knows": { arrive: () => last().receive(3, "progress", resolved),
+    taken: { text: true, files: false }, sent: [] },
+  "has it, and only the saved answer tells": { arrive: () => {}, row: [resolved],
+    taken: { text: true, files: false }, sent: [] },
+  "does not have it, as the saved answer tells": { arrive: () => {}, row: [], taken: all,
+    sent: ["The first"] },
+  "has nothing of that turn": { arrive: () => {}, taken: all, sent: ["The first"] },
+  "is still at that turn": { arrive: () => {}, isRunning: true, taken: nothing, sent: [] },
+};
+for (const [name, { arrive, row, isRunning, taken, sent }] of Object.entries(outcomes)) {
+  test(`a reply that is repeated after a lost connection, when the server ${name}`, async () => {
+    const { at, leave, problems, rows } = await waiting();
+    const answered = at.ask({ text: "The first", files: [file] });
+    await pass(0);
+    last().drop();
+    await pass(1_000);
+    const [reply, again] = commands("submit_user_reply");
+    assert.equal(again.command_id, reply.command_id);
+    if (row) {
+      const answer = withEvent(saved(4, "assistant", "", 3), "tool_result", asksBack);
+      const [asked] = answer.events!.map((event) => ({ ...event, turn_id: "t1" }));
+      answer.events = [asked, ...row.map((metadata) =>
+        ({ ...asked, type: "progress" as const, metadata }))];
+      rows.s1 = detail("s1", [...talk, saved(3, "user", "And then?", 2), answer]);
+    }
+    if (isRunning) rows.s1 = { ...rows.s1, active_turns: [{ id: "t1" }] } as SessionDetail;
+    arrive();
+    acknowledge("submit_user_reply", false);
+    await pass(500);
+    assert.deepEqual(await answered, taken);
+    if (sent.length) done(3);
+    await pass(500);
+    assert.deepEqual(started(), ["And then?", ...sent]);
+    assert.deepEqual(problems, isRunning ? [{ code: "replyUnconfirmed" }] : []);
+    leave();
+  });
+}
+
+test("a card and typed words do not both answer the tutor", async () => {
+  const { at, leave } = await waiting();
+  const answers = [{ questionId: "q", text: "A" }];
+  const given = [at.replyToTutor(card(at), answers), at.replyToTutor(card(at), answers)];
+  assert.deepEqual(await at.ask({ text: "B" }), nothing);
+  assert.equal(await at.replyToTutor(card(at), [{ questionId: "q", text: "B" }]), "unconfirmed");
+  await pass(0);
+  assert.equal(new Set(commands("submit_user_reply").map(({ command_id }) => command_id)).size, 1);
+  acknowledge("submit_user_reply");
+  assert.deepEqual(await Promise.all(given), ["accepted", "accepted"]);
+  leave();
+});
+
+test("files alone can be sent below a question that is long over", async () => {
+  const { at, leave } = await open("s1", {},
+    { s1: detail("s1", [talk[0], withEvent(talk[1], "tool_result", asksBack)]) });
+  assert.deepEqual(await at.ask({ text: "", files: [file] }), all);
+  await pass(200);
+  assert.equal(commands("start_turn").length, 1);
+  leave();
+  Socket.all = [];
+  const live = await waiting();
+  done(3);
+  assert.deepEqual(await live.at.ask({ text: "", files: [file] }), all);
+  await pass(500);
+  assert.equal(commands("start_turn").length, 2);
+  live.leave();
 });
 
 test("words that nobody confirmed stay in the composer, or come back with the student", async () => {
