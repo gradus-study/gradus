@@ -123,47 +123,87 @@ def events(response: Any) -> list:
 
 # ---- cases --------------------------------------------------------------------------------------------
 
-def test_dialogue_plan_has_seven_required_fields_and_an_optional_one():
-    from dataclasses import asdict
+PLAN_FIELDS = ["student", "points", "question", "shape", "point_closed", "handoff"]
 
-    from tm.services.dialogue_planner import PLAN_SCHEMA, TurnPlan, validate_plan
 
-    fields = ["reading", "content_notes", "shape", "question_goal", "point", "point_closed", "handoff"]
-    assert PLAN_SCHEMA["required"] == fields
-    assert list(PLAN_SCHEMA["properties"]) == [*fields, "handoff_request"]
+def plan_item(id_: str, **cells: Any) -> dict:
+    return {"id": id_, "say": "合成要点", "basis": "", "check": {"run": [], "judge": "合成判断"}, **cells}
+
+
+def raw_plan(**fields: Any) -> dict:
+    return {"student": [], "points": [plan_item("1")], "question": None, "shape": None, "point_closed": None,
+            "handoff": "none", **fields}
+
+
+def test_teaching_plan_has_these_fields_and_an_item_these_cells():
+    from dataclasses import fields
+
+    from tm.services.teaching_plan import PLAN_SCHEMA, TurnPlan, format_problems, read_plan
+
+    assert PLAN_SCHEMA["required"] == PLAN_FIELDS
+    assert list(PLAN_SCHEMA["properties"]) == [*PLAN_FIELDS, "handoff_request"]
+    assert [field.name for field in fields(TurnPlan)] == [*PLAN_FIELDS, "handoff_request"]
     assert PLAN_SCHEMA["properties"]["handoff"]["enum"] == ["none", "academic_affairs"]
     assert PLAN_SCHEMA["additionalProperties"] is False
-    raw = {**dict.fromkeys(fields, ""), "handoff": "none"}
-    result = validate_plan(raw)
-    assert isinstance(result, TurnPlan)
-    assert list(asdict(result)) == [*fields, "handoff_request"]
-    for field in fields:
-        missing = dict(raw)
-        del missing[field]
-        assert [(v.code, v.field) for v in validate_plan(missing)] == [("missing_field", field)]
-        assert [(v.code, v.field) for v in validate_plan({**raw, field: []})] == [
-            ("wrong_type", field)]
+    properties = PLAN_SCHEMA["properties"]
+    for item in (properties["student"]["items"], properties["points"]["items"], properties["question"]["anyOf"][1]):
+        assert item["required"] == list(item["properties"]) == ["id", "say", "basis", "check"]
+        check = item["properties"]["check"]
+        assert check["required"] == list(check["properties"]) == ["run", "judge"]
+        claim = check["properties"]["run"]["items"]
+        assert claim["required"] == list(claim["properties"]) == ["lhs", "op", "rhs", "vars"]
+        assert item["additionalProperties"] is check["additionalProperties"] is claim["additionalProperties"] is False
+    # Absence is null, so that no code has to recognise a word for it.
+    for name in ("shape", "point_closed", "handoff_request"):
+        assert properties[name]["type"] == ["string", "null"]
+    Draft202012Validator(PLAN_SCHEMA).validate(raw_plan())
+    plan = read_plan(raw_plan())
+    assert isinstance(plan, TurnPlan) and format_problems(plan) == []
 
 
-def test_dialogue_plan_rejects_retired_action_fields():
-    from tm.services.dialogue_planner import PLAN_SCHEMA, validate_plan
+def test_teaching_plan_is_refused_only_for_what_code_can_know():
+    from tm.services.teaching_plan import Given, citation_problems, format_problems, read_plan
 
-    raw = {**dict.fromkeys(PLAN_SCHEMA["required"], ""), "handoff": "none"}
-    for field in ("student_state", "move", "answer", "why_this_move", "verdict", "ahead",
-                  "device", "wrap_up", "student_can_answer", "answer_evidence", "case"):
-        assert [(v.code, v.field) for v in validate_plan({**raw, field: ""})] == [
-            ("unknown_field", field)]
+    def found(*points: dict) -> list:
+        plan = read_plan(raw_plan(points=list(points)))
+        return [(p.code, p.where) for p in (*format_problems(plan), *citation_problems(plan, Given()))]
+
+    assert found(plan_item("1", say="")) == [("empty_say", "1")]
+    assert found(plan_item("1", check={"run": [], "judge": ""})) == [("empty_check", "1")]
+    assert found(plan_item("1"), plan_item("1")) == [("repeated_id", "1")]
+    assert found(plan_item("1", basis="[material 1]")) == [("missing_citation", "1")]
+    assert found(plan_item("1", basis="[wiki T7]，[point 9]")) == [("missing_citation", "1")] * 2
+    # The words themselves are not read: neither a book named in passing nor how something is judged.
+    assert found(plan_item("1", say="根据教材", basis="《合成教材》第 3 章", check={"run": [], "judge": "无"})) == []
 
 
-def test_dialogue_plan_does_not_enforce_teaching_choices():
-    from tm.services.dialogue_planner import TurnPlan, validate_plan
+def test_teaching_plan_drops_retired_fields():
+    from tm.services.teaching_plan import read_plan
+
+    for field in ("reading", "content_notes", "question_goal", "point", "student_state", "move", "answer",
+                  "why_this_move", "verdict", "ahead", "device", "wrap_up", "student_can_answer",
+                  "answer_evidence", "case"):
+        assert read_plan(raw_plan(**{field: "合成"})) == read_plan(raw_plan())
+
+
+def test_teaching_plan_does_not_enforce_teaching_choices():
+    from tm.services.teaching_plan import format_problems, read_plan
 
     # Point closure and a further question can coexist; teaching guidance is not a gate.
-    raw = {"reading": "The student wants a comparison.", "content_notes": "Two cases.",
-           "shape": "Small table.", "question_goal": "Ask for another example.",
-           "point": "A comparison.", "point_closed": "The student explained the difference.",
-           "handoff": "none"}
-    assert isinstance(validate_plan(raw), TurnPlan)
+    plan = read_plan(raw_plan(question=plan_item("q1"), point_closed="The student explained the difference."))
+    assert format_problems(plan) == []
+
+
+def test_the_writer_gets_what_to_say_and_nothing_of_how_it_is_known():
+    from tm.services.dialogue_writer import plan_text
+    from tm.services.teaching_plan import read_plan
+
+    hidden = {"basis": "HIDDEN", "check": {"run": [{"lhs": "HIDDEN", "op": "=", "rhs": "HIDDEN", "vars": {}}],
+                                           "judge": "HIDDEN"}}
+    text = plan_text(read_plan(raw_plan(
+        student=[plan_item("s1", say="HIDDEN")], points=[plan_item("1", say="SAID ONE", **hidden)],
+        question=plan_item("q1", say="ASKED", **hidden), shape="SHAPE", point_closed="CLOSED")))
+    assert text.split("\n") == ["SAID ONE", "ASKED", "SHAPE", "CLOSED"]
 
 
 def test_blueprint_schema_exported():

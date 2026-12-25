@@ -6,20 +6,19 @@ import time
 
 import httpx2
 import pytest
+from plans import teaching_plan
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.prompt_registry import PromptRegistry
 from tm.infra.registry import ModelRegistry
 from tm.services import dialogue_planner as dp
 from tm.services import dialogue_writer as dw
 from tm.services.dialogue_arms import EffectiveArm
+from tm.services.teaching_plan import read_plan
 from virtual_time import run_virtual
 
 PROMPTS = PromptRegistry()
-PLAN = {
-    "reading": "Asks why sampling aliases.", "point": "混叠", "shape": "Short explanation",
-    "content_notes": "采样后 $f$ 与 $f+f_s$ 的样本相同", "question_goal": "none", "point_closed": "",
-    "handoff": "none",
-}
+PLAN = teaching_plan("采样后 $f$ 与 $f+f_s$ 的样本相同")
+PLAN_TOOLS = ["write_plan", "edit_plan", "submit_plan"]
 HISTORY = [{"role": "user", "content": "为什么采样前要先滤波？"},
            {"role": "assistant", "content": "先看采样之后有哪些频率分不开。"}]
 #: Over 200 characters without an end: the check that asks for a second draft.
@@ -60,16 +59,27 @@ def sse(*events):
 
 
 def tool(name, arguments, protocol, number=1):
-    arguments = json.dumps(arguments, ensure_ascii=False)
+    return tools((name, arguments), protocol=protocol, number=number)
+
+
+def planned(plan=PLAN, protocol="responses", number=1):
+    """A reply that writes ``plan`` and submits it."""
+    return tools(("write_plan", plan), ("submit_plan", {}), protocol=protocol, number=number)
+
+
+def tools(*calls, protocol="responses", number=1):
+    rows = [(name, f"c{number}_{place}", json.dumps(arguments, ensure_ascii=False))
+            for place, (name, arguments) in enumerate(calls)]
     if protocol == "chat":
         return httpx2.Response(200, json={"choices": [{"finish_reason": "tool_calls", "message": {
             "role": "assistant", "content": None, "tool_calls": [{
-                "id": f"c{number}", "type": "function",
-                "function": {"name": name, "arguments": arguments}}]}}]})
-    item = {"type": "function_call", "id": f"f{number}", "call_id": f"c{number}", "name": name,
-            "arguments": arguments}
-    return sse({"type": "response.output_item.done", "output_index": 0, "item": item},
-               {"type": "response.completed", "response": {"status": "completed", "output": [item]}})
+                "id": ident, "type": "function", "function": {"name": name, "arguments": arguments}}
+                for name, ident, arguments in rows]}}]})
+    items = [{"type": "function_call", "id": "f" + ident, "call_id": ident, "name": name,
+              "arguments": arguments} for name, ident, arguments in rows]
+    return sse(*({"type": "response.output_item.done", "output_index": place, "item": item}
+                 for place, item in enumerate(items)),
+               {"type": "response.completed", "response": {"status": "completed", "output": items}})
 
 
 def streamed(text, finish="stop"):
@@ -99,7 +109,7 @@ def run_planner(upstream, protocol="responses", *, run=asyncio.run, **context):
 
 
 def writer_call(upstream, **context):
-    plan = dp.validate_plan(PLAN)
+    plan = read_plan(PLAN)
     arm = EffectiveArm(arm="a", writer_model="chat")
     request = dw.build_writer_messages(plan, HISTORY, "那事后再滤呢", (), dw.CourseNotation(), arm,
                                        prompts=PROMPTS)
@@ -120,7 +130,7 @@ def write(upstream, **context):
 ])
 def test_planner_asks_again_after_a_passing_failure(protocol, failure):
     upstream = Upstream(tool("open_page", {"id": "A1"}, protocol), failure(),
-                        tool("submit_plan", PLAN, protocol, 2))
+                        planned(PLAN, protocol, 2))
     result = run_planner(upstream, protocol, budget_seconds=90)
     assert isinstance(result, dp.PlannerResult), result
     assert result.attempts == 3 and result.wiki_opened == ("A1",)
@@ -130,10 +140,10 @@ def test_planner_asks_again_after_a_passing_failure(protocol, failure):
 
 def test_planner_asks_again_after_a_stream_that_breaks_or_a_cut_off_answer():
     broken = sse({"type": "response.output_item.added", "output_index": 0, "item": {
-        "type": "function_call", "id": "f1", "call_id": "c1", "name": "submit_plan"}})
+        "type": "function_call", "id": "f1", "call_id": "c1", "name": "write_plan"}})
     cut = sse({"type": "response.incomplete", "response": {
         "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}})
-    result = run_planner(Upstream(broken, cut, tool("submit_plan", PLAN, "responses")))
+    result = run_planner(Upstream(broken, cut, planned(PLAN, "responses")))
     assert isinstance(result, dp.PlannerResult) and result.attempts == 3
 
 
@@ -153,15 +163,15 @@ def test_a_filtered_plan_is_not_asked_for_again_a_cut_off_one_is(protocol, reaso
     first = whole("", reason) if protocol == "chat" else sse({
         "type": "response.incomplete", "response": {
             "status": "incomplete", "incomplete_details": {"reason": reason}}})
-    upstream = Upstream(first, tool("submit_plan", PLAN, protocol))
+    upstream = Upstream(first, planned(PLAN, protocol))
     result = run_planner(upstream, protocol)
     assert len(upstream.bodies) == calls
-    assert (result.detail if error else result.plan.point) == (error or PLAN["point"])
+    assert (result.detail if error else result.plan.said()) == (error or PLAN["points"][0]["say"])
 
 
 def test_one_silent_call_leaves_time_to_ask_again(monkeypatch):
     monkeypatch.setattr(dp, "PLANNER_BUDGET_RESERVE_SECONDS", 0.1)
-    upstream = Upstream(30, tool("submit_plan", PLAN, "chat"))
+    upstream = Upstream(30, planned(PLAN, "chat"))
 
     async def timed(planner):
         started = time.monotonic()
@@ -177,7 +187,7 @@ def test_a_call_that_hangs_after_others_took_time_is_asked_again(monkeypatch):
     assert dp.MAX_CALL_SECONDS == 45.0
     monkeypatch.setattr(dp, "MAX_CALL_SECONDS", 0.4)
     monkeypatch.setattr(dp, "PLANNER_BUDGET_RESERVE_SECONDS", 0.1)
-    upstream = Upstream(30, 30, tool("submit_plan", PLAN, "chat"))
+    upstream = Upstream(30, 30, planned(PLAN, "chat"))
     result = run_planner(upstream, "chat", budget_seconds=1.5, run=run_virtual)
     assert isinstance(result, dp.PlannerResult) and len(upstream.bodies) == 3
 
@@ -185,109 +195,64 @@ def test_a_call_that_hangs_after_others_took_time_is_asked_again(monkeypatch):
 def test_a_call_that_hangs_with_too_little_time_left_fails_the_plan(monkeypatch):
     monkeypatch.setattr(dp, "MAX_CALL_SECONDS", 0.4)
     monkeypatch.setattr(dp, "PLANNER_BUDGET_RESERVE_SECONDS", 1.2)
-    upstream = Upstream(30, tool("submit_plan", PLAN, "chat"))
+    upstream = Upstream(30, planned(PLAN, "chat"))
     result = run_planner(upstream, "chat", budget_seconds=1.5)
     assert isinstance(result, dp.PlannerFailure) and result.reason == "timeout"
     assert len(upstream.bodies) == 1
 
 
 def test_no_retry_is_started_without_time_for_an_answer():
-    upstream = Upstream(busy(), tool("submit_plan", PLAN, "responses"))
+    upstream = Upstream(busy(), planned(PLAN, "responses"))
     assert run_planner(upstream, budget_seconds=5).reason == "call_failed"
     assert len(upstream.bodies) == 1
 
 
 @pytest.mark.parametrize("protocol", ["responses", "chat"])
-def test_a_spent_tool_budget_leaves_only_submission(protocol):
+def test_a_spent_tool_budget_leaves_only_the_plan_tools(protocol):
     def names(body):
         return [(row.get("function") or row)["name"] for row in body["tools"]]
 
     pages = [tool("open_page", {"id": "A1"}, protocol, n) for n in range(17)]
-    upstream = Upstream(*pages, tool("submit_plan", PLAN, protocol, 99))
+    upstream = Upstream(*pages, planned(PLAN, protocol, 99))
     result = run_planner(upstream, protocol)
     assert isinstance(result, dp.PlannerResult), result
-    assert len(names(upstream.bodies[16])) > 1 and names(upstream.bodies[17]) == ["submit_plan"]
-    # A model that still asks for a page gets the two submission attempts, no more.
+    assert len(names(upstream.bodies[16])) > 1 and names(upstream.bodies[17]) == PLAN_TOOLS
+    # A model that still asks for a page gets two calls with the plan tools only, no more.
     upstream = Upstream(*[tool("open_page", {"id": "A1"}, protocol, n) for n in range(40)])
     result = run_planner(upstream, protocol)
-    assert (result.reason, result.detail) == ("invalid_plan", "submission_limit")
+    assert (result.reason, result.detail) == ("invalid_plan", "no_plan_call")
     assert len(upstream.bodies) == 19 and result.wiki_opened == ("A1", "A1")
 
 
-def test_short_time_leaves_only_submission(monkeypatch):
-    upstream = Upstream(tool("open_page", {"id": "A1"}, "chat"), tool("submit_plan", PLAN, "chat", 2))
+def test_short_time_leaves_only_the_plan_tools(monkeypatch):
+    upstream = Upstream(tool("open_page", {"id": "A1"}, "chat"), planned(PLAN, "chat", 2))
     clock = iter([0.0] * 6 + [75.0] * 100)
     monkeypatch.setattr(dp.time, "monotonic", lambda: next(clock))
     result = run_planner(upstream, "chat", budget_seconds=90)
     assert isinstance(result, dp.PlannerResult)
-    assert len(upstream.bodies[-1]["tools"]) == 1
-
-
-@pytest.mark.parametrize("protocol", ["responses", "chat"])
-@pytest.mark.parametrize("last", [
-    {"extra": "x"}, {"handoff": "teach"}, {"question_goal": None}, {"point_closed": 3}])
-def test_a_plan_whose_teaching_part_is_whole_is_used_after_the_repair(protocol, last):
-    raw = {**PLAN, **last}
-    raw = {name: value for name, value in raw.items() if value is not None}
-    upstream = Upstream(*[tool("submit_plan", raw, protocol, n) for n in (1, 2)])
-    result = run_planner(upstream, protocol)
-    assert isinstance(result, dp.PlannerResult), result
-    assert result.attempts == 2 and result.violations_last  # the repair was asked for and failed
-    assert (result.plan.point, result.plan.content_notes) == (PLAN["point"], PLAN["content_notes"])
-    assert result.plan.handoff == "none"
-
-
-@pytest.mark.parametrize("name", ["reading", "content_notes", "shape", "point"])
-def test_a_plan_without_its_teaching_part_is_not_filled_in(name):
-    raw = {key: value for key, value in PLAN.items() if key != name}
-    result = run_planner(Upstream(*[tool("submit_plan", raw, "chat", n) for n in (1, 2)]), "chat")
-    assert (result.reason, result.detail) == ("invalid_plan", "submission_limit")
+    assert len(upstream.bodies[-1]["tools"]) == len(PLAN_TOOLS)
 
 
 @pytest.mark.parametrize(("written", "meant"), [
     ("Academic_affairs。", "academic_affairs"), (" ACADEMIC AFFAIRS ", "academic_affairs"),
     ("academic-affairs .", "academic_affairs"),
     ("`academic_affairs`", "academic_affairs"), ("\"Academic Affairs\"", "academic_affairs"),
-    ("“academic_affairs”。", "academic_affairs"), ("'none'", "none"), ("None.", "none")])
+    ("“academic_affairs”。", "academic_affairs"), ("'none'", "none"), ("None.", "none"),
+    # When it is unclear whose a turn is, the tutor keeps it.
+    ("quiz", "none"), ("none, academic_affairs", "none"), ("", "none"), (3, "none"), (None, "none")])
 def test_a_loosely_written_handoff_keeps_its_meaning_without_another_call(written, meant):
-    upstream = Upstream(tool("submit_plan", {**PLAN, "handoff": written}, "chat", 1))
+    upstream = Upstream(planned({**PLAN, "handoff": written}, "chat"))
     result = run_planner(upstream, "chat")
     assert isinstance(result, dp.PlannerResult), result
     assert result.plan.handoff == meant and len(upstream.bodies) == 1
 
 
-def test_a_field_that_says_nothing_counts_as_none():
-    raw = {**PLAN, "shape": "None.", "question_goal": "None.", "point_closed": "N/A", "handoff_request": "无。"}
-    result = run_planner(Upstream(tool("submit_plan", raw, "chat", 1)), "chat")
-    plan = result.plan
-    assert (plan.shape, plan.question_goal, plan.point_closed) == ("none", "none", "none")
-    assert plan.handoff_request == ""
-
-
-@pytest.mark.parametrize("last", [
-    {"handoff": "Academic affairs.", "point": "none", "content_notes": "none"},
-    {"handoff": "academic_affairs", "point": None, "content_notes": None, "shape": None, "reading": None}])
-def test_a_handoff_needs_no_teaching_content(last):
-    raw = {name: value for name, value in {**PLAN, **last}.items() if value is not None}
-    result = run_planner(Upstream(*[tool("submit_plan", raw, "chat", n) for n in (1, 2)]), "chat")
-    assert isinstance(result, dp.PlannerResult) and result.plan.handoff == "academic_affairs"
-
-
-@pytest.mark.parametrize("written", ["quiz", "practice", "outline", "none, academic_affairs", "Teach", "", 3])
-def test_an_unknown_handoff_is_taught(written):
-    raw = {**PLAN, "handoff": written}
-    result = run_planner(Upstream(*[tool("submit_plan", raw, "chat", n) for n in (1, 2)]), "chat")
-    assert isinstance(result, dp.PlannerResult) and result.plan.handoff == "none"
-    assert result.plan.point == PLAN["point"]
-
-
-@pytest.mark.parametrize("last", [
-    {"extra": "x", "point": "", "content_notes": "none"},
-    {"handoff": "quiz", "point": "None", "content_notes": ""}])
-def test_an_empty_plan_is_not_taught(last):
-    raw = {**PLAN, **last}
-    result = run_planner(Upstream(*[tool("submit_plan", raw, "chat", n) for n in (1, 2)]), "chat")
-    assert (result.reason, result.detail) == ("invalid_plan", "submission_limit")
+def test_absence_is_null_and_no_word_is_read_as_absence():
+    absent = {**PLAN, "shape": None, "point_closed": " ", "handoff_request": None, "question": None}
+    plan = run_planner(Upstream(planned(absent, "chat")), "chat").plan
+    assert (plan.shape, plan.point_closed, plan.handoff_request, plan.question) == (None,) * 4
+    plan = run_planner(Upstream(planned({**PLAN, "shape": "None.", "point_closed": "无"}, "chat")), "chat").plan
+    assert (plan.shape, plan.point_closed) == ("None.", "无")
 
 
 # ── writer ──

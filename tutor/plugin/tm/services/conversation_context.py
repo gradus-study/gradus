@@ -165,7 +165,7 @@ class ContextBudget:
     SHARE = 0.6
     DEFAULT_WINDOW = 128_000
     #: System prompts, contract, blueprint and instructions that are assembled after this check.
-    PROMPT_RESERVE_TOKENS = 28_000
+    PROMPT_RESERVE_TOKENS = 30_000
 
     @classmethod
     def window(cls, model_entry: Any) -> int:

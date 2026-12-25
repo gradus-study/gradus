@@ -9,19 +9,17 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from plans import item, teaching_plan
 
 from tm.services import dialogue_turn as dt
 from tm.services.conversation_context import ContextBudget
 from tm.services.dialogue_arms import EffectiveArm
-from tm.services.dialogue_planner import TurnPlan
+from tm.services.teaching_plan import read_plan
 from tm.services.turn_model import RequestCriteria, RetrievalRequest
 
 
-def _plan(**overrides):
-    values = dict(reading="s", point="要点", shape="short answer",
-                  content_notes="笔记", question_goal="none", point_closed="")
-    values.update(overrides)
-    return TurnPlan(**values)
+def _plan(say="笔记", basis="", **fields):
+    return read_plan(teaching_plan(points=[item("1", say, basis)], **{"shape": "short answer", **fields}))
 
 
 def test_post_write_never_calls_a_claim_checker():
@@ -38,7 +36,7 @@ def test_post_write_never_calls_a_claim_checker():
     assert not hasattr(turn, "_claim")
 
 
-@pytest.mark.parametrize("closed", ["", "none", "Student stated the conclusion"])
+@pytest.mark.parametrize("closed", ["", None, "Student stated the conclusion"])
 def test_normalized_point_closed_is_not_truthy_in_plan_log(closed):
     from tm.services.dialogue_planner import PlannerResult
 
@@ -48,31 +46,28 @@ def test_normalized_point_closed_is_not_truthy_in_plan_log(closed):
     outcome = PlannerResult(plan=_plan(point_closed=closed), model="stub", mode="json",
                             attempts=1, usage={}, latency_seconds=0, raw=())
     turn._log_plan("plan", outcome)
-    assert turn.record["plan"]["point_closed"] is (closed not in ("", "none"))
+    assert turn.record["plan"]["point_closed"] is bool(closed)
 
 
-@pytest.mark.parametrize("key", ["plan", "replan"])
-@pytest.mark.parametrize("repaired", [False, True])
-def test_plan_log_records_only_field_names_and_violation_codes(key, repaired):
+@pytest.mark.parametrize("planned", [False, True])
+def test_plan_log_says_what_each_change_of_the_draft_did(planned):
     from tm.services.dialogue_planner import PlannerFailure, PlannerResult
 
     turn = dt._Turn(SimpleNamespace(valves=SimpleNamespace()), None,
                     EffectiveArm(arm="a"), None)
     turn._usage = Mock()
     common = dict(model="synthetic", mode="json", attempts=2, usage={}, latency_seconds=0,
-                  raw=({"student_state": "PRIVATE STUDENT TEXT"}, "PRIVATE RAW TEXT"),
-                  violations_first=("missing_field:question_goal",),
-                  violations_last=() if repaired else ("unknown_field:question",),
-                  keys_first=("move",), keys_last=("move", "question"))
-    outcome = (PlannerResult(plan=_plan(), **common) if repaired else
-               PlannerFailure(reason="invalid_plan", detail="unknown_field", **common))
-    turn._log_plan(key, outcome)
-    logged = turn.record[key]
-    for field in ("violations_first", "violations_last", "keys_first", "keys_last"):
-        assert logged[field] == list(common[field])
+                  raw=({"points": "PRIVATE STUDENT TEXT"}, "PRIVATE RAW TEXT"),
+                  revisions=({"action": "write", "outcome": "changed", "items": ["1"], "seconds": 0.1},),
+                  claim_runs=({"claims": 1, "started": 1, "seconds": 0.1, "results": {"fails": 1}},))
+    outcome = (PlannerResult(plan=_plan("PRIVATE POINT"), **common) if planned else
+               PlannerFailure(reason="invalid_plan", detail="no_plan_call", **common))
+    turn._log_plan("plan", outcome)
+    logged = turn.record["plan"]
+    assert logged["revisions"] == list(common["revisions"]) and logged["claim_runs"] == list(common["claim_runs"])
     assert "PRIVATE" not in json.dumps(turn.record)
-    if not repaired:
-        assert logged["failed"] == "invalid_plan" and logged["detail"] == "unknown_field"
+    if not planned:
+        assert logged["failed"] == "invalid_plan" and logged["detail"] == "no_plan_call"
 
 
 def test_conversation_splits_off_the_latest_message_and_merges_student_turns():
@@ -438,7 +433,7 @@ def test_searches_accumulate_deduplicate_and_preserve_citation_numbers():
     assert [row["count"] for row in turn.record_searches] == [1, 2, 0]
     assert [row.get("source_ids") for row in turn.record_searches[:2]] == [[1], [1, 2]]
     assert turn.owner._number_bundle.call_args.kwargs["items"] == [first, second]
-    writer = build_writer_messages(_plan(content_notes="first [1]; second [2]"), [], "question",
+    writer = build_writer_messages(_plan("first [1]; second [2]"), [], "question",
                                    turn.items, CourseNotation(), turn.arm, prompts=PromptRegistry())
     assert writer.source_ids == (1, 2)
     assert '<source id="1"' in writer.sources and '<source id="2"' in writer.sources
@@ -518,7 +513,7 @@ def test_writer_keeps_the_sources_the_plan_cites_before_the_rest():
     from tm.services.dialogue_writer import CourseNotation, build_writer_messages, plan_source_ids
 
     items = [_long_source(n) for n in range(1, 31)]
-    plan = _plan(reading="source 4 is off the point", content_notes="定义 [27]；条件 [14, 22]；复述 [27]")
+    plan = _plan("定义 [27]；条件 [14, 22]；复述 [27]", basis="[material 4]；[point 1]")
     assert plan_source_ids(plan) == (27, 14, 22, 4)
     arm = EffectiveArm(arm="a")
     request = build_writer_messages(plan, [], "问题", items, CourseNotation(), arm,
@@ -541,7 +536,7 @@ def test_writer_keeps_the_sources_the_plan_cites_before_the_rest():
 def test_a_cited_range_counts_every_source_in_it(notes, cited):
     from tm.services.dialogue_writer import plan_source_ids
 
-    assert plan_source_ids(_plan(reading="", content_notes=notes)) == cited
+    assert plan_source_ids(_plan(notes)) == cited
 
 
 def test_the_turn_records_cited_sources_the_writer_lost_or_got_in_part():
@@ -549,7 +544,7 @@ def test_the_turn_records_cited_sources_the_writer_lost_or_got_in_part():
     from tm.services.dialogue_writer import CourseNotation, build_writer_messages, plan_source_ids
 
     items = [_long_source(n) for n in range(1, 31)]
-    plan = _plan(reading="", content_notes="整段推导 [21]–[30]")
+    plan = _plan("整段推导 [21]–[30]")
     request = build_writer_messages(plan, [], "问题", items, CourseNotation(),
                                     EffectiveArm(arm="a"), prompts=PromptRegistry())
     whole = [n for n in plan_source_ids(plan) if items[n - 1].text in request.sources]

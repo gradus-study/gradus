@@ -15,8 +15,8 @@ import re
 from typing import Any, Dict, FrozenSet, Iterable, List, Literal, Mapping, Sequence, Tuple
 
 from tm.services.citation_marks import citation_marks
-from tm.services.dialogue_planner import TurnPlan
 from tm.services.dialogue_writer import math_segments, message_text, plan_text
+from tm.services.teaching_plan import TurnPlan
 
 Severity = Literal["info", "warning", "error"]
 #: What the caller does with a finding: ``log`` only; ``repair`` with

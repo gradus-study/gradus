@@ -32,8 +32,8 @@ from .dialogue_arms import EffectiveArm, resolve_arm
 from .dialogue_attachments import NO_WORDS, AttachmentRef, AttachmentSet
 from .dialogue_checks import Finding, metrics, restore_entities, run_checks
 from .dialogue_focus import CoursePoints, FocusRejected
-from .dialogue_planner import (NONE_MARK, SEARCH_FAILED, CalculationChecker, WikiReader, PlannerContext,
-                               PlannerFailure, PlannerResult, TurnPlan, run_planner, says_nothing)
+from .dialogue_planner import (SEARCH_FAILED, CalculationChecker, WikiReader, PlannerContext,
+                               PlannerFailure, PlannerResult, run_planner)
 from .dialogue_writer import (EVIDENCE_TOKENS, CourseNotation, WriterContext, WriterFailure,
                               WriterMessages, WriterResult, build_writer_messages,
                               course_notation, failure_code, plan_source_ids, plan_text, write_turn)
@@ -42,6 +42,7 @@ from .math_delimiters import (log_delimiter_stats, normalize_double_delimiters,
 from .notation_first_use import NotationPromptSections
 from .dialogue_memory import EarlierTurns, SessionMemory, strip_archive_ids
 from .turn_boundary import split_session_summary
+from .teaching_plan import NONE_MARK, TurnPlan
 from .turn_model import RetrievalRequest
 from .writer_budget import budget_sources, evidence, single_web_source_rows
 
@@ -170,11 +171,11 @@ MAX_HANDOFF_REQUEST_CHARS = 800
 def handoff_request(plan: TurnPlan, latest: str) -> Tuple[str, str]:
     """What the student asks for, in 1 to 800 characters, and where the words are from.
 
-    The plan's own words for it, else its reading of the turn, else the student's message. Academic
-    affairs reads the conversation too, so weaker words cost less than failing the turn.
+    The plan's own words for it, else the student's message. Academic affairs reads the conversation
+    too, so weaker words cost less than failing the turn.
     """
-    for origin, text in (("plan", plan.handoff_request), ("reading", plan.reading), ("student", latest)):
-        if not says_nothing(text):
+    for origin, text in (("plan", plan.handoff_request), ("student", latest)):
+        if text and text.strip():
             break
     else:
         origin, text = "fixed", "See the student's latest message."
@@ -497,7 +498,7 @@ class _Turn:
         notation = self._notation()
         from .about_me import student_information
         # Only what the plan names reaches the writer, so whether a figure is shown is the planner's choice.
-        named = book_figures.figure_ids(plan.content_notes)
+        named = book_figures.figure_ids(plan.said())
         figures = {fid: self.figures[fid] for fid in named if fid in self.figures}
         request = build_writer_messages(
             plan, history, latest, items, notation, self.arm, prompts=self.prompts,
@@ -643,11 +644,8 @@ class _Turn:
         if isinstance(first, PlannerFailure):
             self._fail("planner:" + first.reason, "planning_failed")
         self.declared_focus = first.turn_focus
-        # Archive ids are the planner's handles; in its notes the writer could copy one to the student.
-        return dataclasses.replace(first.plan, **{
-            field.name: strip_archive_ids(getattr(first.plan, field.name))
-            for field in dataclasses.fields(first.plan)
-            if isinstance(getattr(first.plan, field.name), str)})
+        # Archive ids are the planner's handles; in a point the writer could copy one to the student.
+        return first.plan.with_text(strip_archive_ids)
 
     def _can_read_earlier_turns(self) -> bool:
         port = getattr(self.owner, "_bridge_port", lambda: None)()
@@ -710,18 +708,14 @@ class _Turn:
                                   "wiki_opened": list(outcome.wiki_opened),
                                   "t6": outcome.t6 or None,
                                   "calculation_checks": list(outcome.calculation_checks),
-                                  "search_notes": list(outcome.search_notes)}
-        if outcome.violations_first or outcome.violations_last:
-            fields.update(violations_first=list(outcome.violations_first),
-                          violations_last=list(outcome.violations_last),
-                          keys_first=list(outcome.keys_first),
-                          keys_last=list(outcome.keys_last))
+                                  "search_notes": list(outcome.search_notes),
+                                  "revisions": list(outcome.revisions),
+                                  "claim_runs": list(outcome.claim_runs)}
         if isinstance(outcome, PlannerResult):
             plan = outcome.plan
             fields.update(completed_after=outcome.completed_after or None,
-                          asks=plan.asks_question,
-                          point_closed=bool(plan.point_closed and plan.point_closed != NONE_MARK),
-                          violations=",".join(sorted({v.code for v in outcome.violations})) or None)
+                          points=len(plan.points), asks=plan.asks_question,
+                          point_closed=bool(plan.point_closed))
         else:
             fields.update(failed=outcome.reason, detail=str(outcome.detail)[:MAX_ERROR_CHARS])
         self.record[key] = fields
@@ -993,11 +987,9 @@ class _Turn:
         """Recap of symbols the student met in earlier sessions that this plan uses."""
         if not bool(getattr(self.valves, "notation_first_use", True)):
             return ""
-        planned = "\n".join(part for part in (plan.point, plan.content_notes, plan.reading)
-                            if part and part != NONE_MARK)
         try:
             return NotationPromptSections.sections(
-                self.inputs.contract.get("notation"), planned,
+                self.inputs.contract.get("notation"), plan.said(),
                 runtime_dir=str(getattr(self.valves, "runtime_dir", "") or ""))
         except Exception as exc:  # noqa: BLE001 - an optional addition must not fail the turn
             self.owner._log("warning", "dialogue_first_use_skipped", err=type(exc).__name__)
