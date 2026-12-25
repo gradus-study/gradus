@@ -824,7 +824,8 @@ async def ws_require_auth(ws: WebSocket) -> _CtxToken | _WsAuthFailed:
 
     Returns a ContextVar reset token on success, or ``ws_auth_failed``
     on failure (the WebSocket is already closed — the caller should
-    ``return`` immediately).
+    ``return`` immediately). Every refusal is logged with its reason. Only
+    ``TRY_AGAIN_LATER`` reaches the browser as a code, see ``StreamGuardMiddleware``.
 
     Usage::
 
@@ -837,26 +838,33 @@ async def ws_require_auth(ws: WebSocket) -> _CtxToken | _WsAuthFailed:
         finally:
             reset_current_user(user_token)
     """
+    from deeptutor.access.streams import TRY_AGAIN_LATER, bind_session
+
+    async def refuse(code: int, reason: str) -> _WsAuthFailed:
+        logger.info("websocket refused code=%s reason=%s", code, reason)
+        await ws.close(code=code)
+        return ws_auth_failed
+
     token = (
         _bearer_token_from_header(ws.headers.get("authorization"))
         or ws.query_params.get("token")
         or ws.cookies.get(_COOKIE_NAME)
     )
+    origin = ws.headers.get("origin")
+    origin_allowed = origin is None or browser_origin_allowed(origin)
     try:
         payload = decode_token(token) if token else None
         user_token = _install_current_user(payload)
     except UserStoreUnavailable:
-        # 1011 (server error), not 4001: the session itself may still be valid.
-        await ws.close(code=1011)
-        return ws_auth_failed
+        # Not 4001: the session itself may still be valid.
+        if not origin_allowed:
+            return await refuse(4003, "origin")
+        return await refuse(TRY_AGAIN_LATER, "account_store")
     except Unauthenticated:
-        await ws.close(code=4001)
-        return ws_auth_failed
-    origin = ws.headers.get("origin")
-    if origin is not None and not browser_origin_allowed(origin):
+        return await refuse(4001, "unauthenticated" if token else "no_token")
+    if not origin_allowed:
         reset_current_user(user_token)
-        await ws.close(code=4003)
-        return ws_auth_failed
+        return await refuse(4003, "origin")
     from deeptutor.services.settings.interface_settings import (
         set_request_accept_language,
     )
@@ -868,18 +876,14 @@ async def ws_require_auth(ws: WebSocket) -> _CtxToken | _WsAuthFailed:
         _install_request_workspace(ws)
     except HTTPException:
         reset_current_user(user_token)
-        await ws.close(code=4004)
-        return ws_auth_failed
-    from deeptutor.access.streams import bind_session
-
+        return await refuse(4004, "workspace")
     scope = getattr(ws, "scope", {})
     if scope.get("state", {}).get("stream_guard"):
         try:
             bind_session(scope, token, payload.user_id)
         except Unauthenticated:
             reset_current_user(user_token)
-            await ws.close(code=4001)
-            return ws_auth_failed
+            return await refuse(4001, "session")
     return user_token
 
 

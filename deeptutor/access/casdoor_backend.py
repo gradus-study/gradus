@@ -13,15 +13,11 @@ import threading
 import time
 
 from .account import Principal
-from .casdoor_client import LOCAL_READS, CasdoorClient, Config, Deadline, Denied
+from .casdoor_client import LOCAL_READS, CasdoorClient, Config, Deadline, Denied, is_undecided
 from .casdoor_translation import casdoor_name, encode, personal_exec_override
 from .entry import Action, Busy, Decision, Forbidden, Resource, ResourceType
 
 logger = logging.getLogger(__name__)
-
-# Failures of the service or its queue. Any other category is a refusal that
-# asking again would repeat.
-_UNDECIDED = frozenset({"saturated", "deadline", "rpc_error", "http_error"})
 
 _answers: ContextVar[dict[str, object] | None] = ContextVar("casdoor_answers", default=None)
 
@@ -519,8 +515,8 @@ class CasdoorBackend:
             # Nothing was decided: still refused, but worth asking again.
             # The caller's own storage root involves nothing the request named, so
             # an unexpected failure there is a fault here and not a refusal.
-            undecided = (
-                str(exc) in _UNDECIDED if isinstance(exc, Denied) else operation == "storage_paths"
+            undecided = is_undecided(exc) or (
+                operation == "storage_paths" and not isinstance(exc, Denied)
             )
             if raise_busy and undecided:
                 raise Busy("Authorization is busy") from None
@@ -537,7 +533,9 @@ class CasdoorBackend:
             answers[question] = self._client().call(step.operation, step.value, deadline)
         return answers[question]
 
-    async def _arun(self, generator, operation, resource, fallback, *, seconds=None):
+    async def _arun(
+        self, generator, operation, resource, fallback, *, raise_busy=False, seconds=None
+    ):
         deadline = Deadline(time.monotonic() + seconds) if seconds else Deadline()
         try:
             async with asyncio.timeout(deadline.remaining()):
@@ -553,6 +551,8 @@ class CasdoorBackend:
                         result = await self._client().acall(step.operation, step.value, deadline)
         except Exception as exc:
             self._log(operation, resource, exc, deadline, seconds or 3)
+            if raise_busy and is_undecided(exc):
+                raise Busy("Authorization is busy") from None
             return fallback
         finally:
             generator.close()
@@ -573,13 +573,26 @@ class CasdoorBackend:
             (time.monotonic() - deadline.ends + seconds) * 1000,
         )
 
-    def check(self, principal, action, resource):
-        allowed = self._run(self._check(principal, action, resource), "check", resource, False)
+    # Lists raise Busy when nothing was decided: an empty one would say "not permitted".
+    # A single check stays a refusal unless its answer is shown as a list.
+
+    def check(self, principal, action, resource, *, raise_busy=False):
+        allowed = self._run(
+            self._check(principal, action, resource),
+            "check",
+            resource,
+            False,
+            raise_busy=raise_busy,
+        )
         return Decision(allowed, "Casdoor authorization " + ("allowed" if allowed else "denied"))
 
-    async def acheck(self, principal, action, resource):
+    async def acheck(self, principal, action, resource, *, raise_busy=False):
         allowed = await self._arun(
-            self._check(principal, action, resource), "acheck", resource, False
+            self._check(principal, action, resource),
+            "acheck",
+            resource,
+            False,
+            raise_busy=raise_busy,
         )
         return Decision(allowed, "Casdoor authorization " + ("allowed" if allowed else "denied"))
 
@@ -593,7 +606,9 @@ class CasdoorBackend:
 
     def list_visible(self, principal, kind):
         resource = Resource(kind, "")
-        visible = self._run(self._listing(principal, kind), "list_visible", resource, None)
+        visible = self._run(
+            self._listing(principal, kind), "list_visible", resource, None, raise_busy=True
+        )
         if visible is None:
             return frozenset()
         if kind is not ResourceType.knowledge_base:
@@ -608,7 +623,9 @@ class CasdoorBackend:
 
     async def alist_visible(self, principal, kind):
         resource = Resource(kind, "")
-        visible = await self._arun(self._listing(principal, kind), "alist_visible", resource, None)
+        visible = await self._arun(
+            self._listing(principal, kind), "alist_visible", resource, None, raise_busy=True
+        )
         if visible is None:
             return frozenset()
         if kind is not ResourceType.knowledge_base:
@@ -648,11 +665,21 @@ class CasdoorBackend:
         return None if len(allowed) == len(names) else allowed
 
     def tools(self, principal):
-        return self._run(self._tools(principal), "tools", Resource(ResourceType.tool, ""), set())
+        return self._run(
+            self._tools(principal),
+            "tools",
+            Resource(ResourceType.tool, ""),
+            set(),
+            raise_busy=True,
+        )
 
     async def atools(self, principal):
         return await self._arun(
-            self._tools(principal), "tools", Resource(ResourceType.tool, ""), set()
+            self._tools(principal),
+            "tools",
+            Resource(ResourceType.tool, ""),
+            set(),
+            raise_busy=True,
         )
 
     def _paths(self, principal, account_only):
@@ -712,13 +739,18 @@ class CasdoorBackend:
         return scope, subject, groups
 
     def knowledge_scope(self, principal, *, granted=True):
-        """Return the caller's KB root and readable shared libraries, or None on any failure.
+        """Return the caller's KB root and readable shared libraries, or None when refused.
 
         Libraries granted by other accounts are looked up afterwards, unless *granted*
         is False. A failure there leaves only them out.
+
+        Raises:
+            Busy: nothing was decided about the caller's own and shared libraries.
         """
         resource = Resource(ResourceType.knowledge_base, "")
-        found = self._run(self._knowledge_scope(principal), "knowledge_scope", resource, None)
+        found = self._run(
+            self._knowledge_scope(principal), "knowledge_scope", resource, None, raise_busy=True
+        )
         if found is None:
             return None
         scope, subject, groups = found
@@ -861,6 +893,7 @@ class CasdoorBackend:
             "models",
             Resource(ResourceType.model, "llm"),
             {"llm": []},
+            raise_busy=True,
         )
 
     async def amodels(self, principal):
@@ -869,6 +902,7 @@ class CasdoorBackend:
             "models",
             Resource(ResourceType.model, "llm"),
             {"llm": []},
+            raise_busy=True,
         )
 
 

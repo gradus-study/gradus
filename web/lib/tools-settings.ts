@@ -1,4 +1,6 @@
-import { apiFetch, apiUrl } from "@/lib/api";
+// Modified by the Gradus project, 2026.
+import { fetchList } from "@/core/http/try-again";
+import { apiUrl } from "@/lib/api";
 
 export interface ToolSettingsResponse {
   enabled_optional_tools: string[];
@@ -7,7 +9,7 @@ export interface ToolSettingsResponse {
 let cached: Promise<string[]> | null = null;
 
 async function fetchEnabledOptionalTools(): Promise<string[]> {
-  const res = await apiFetch(apiUrl("/api/tools"));
+  const res = await fetchList(apiUrl("/api/tools"));
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const payload = (await res.json()) as ToolSettingsResponse;
   return Array.isArray(payload.enabled_optional_tools)

@@ -9,7 +9,11 @@ from ._delegation import _awaitable, _delegate
 
 @_delegate("deeptutor.multi_user.skill_access")
 def assigned_skill_ids(user_id: str | None = None) -> set[str]:
-    """Return assigned admin skill ids for the supplied or current account."""
+    """Return assigned admin skill ids for the supplied or current account.
+
+    Raises:
+        Busy: nothing was decided. A turn goes on without the skills.
+    """
 
 
 @_delegate("deeptutor.multi_user.skill_access")

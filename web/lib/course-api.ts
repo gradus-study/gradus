@@ -1,4 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
+import { fetchList } from "@/core/http/try-again";
+
 import { apiFetch, apiUrl } from "./api";
 import type { CourseProposal } from "../core/turn/course-proposals";
 import type { CreateTopicInput, MapModule, MasteryTopic, ModuleInit } from "./learning-api";
@@ -191,10 +193,14 @@ async function courseError(response: Response): Promise<CourseApiError> {
   );
 }
 
-async function courseJson<T>(path: string, init?: RequestInit): Promise<T> {
+async function courseJson<T>(
+  path: string,
+  init?: RequestInit,
+  read: typeof fetchList = apiFetch,
+): Promise<T> {
   let response: Response;
   try {
-    response = await apiFetch(apiUrl(path), init);
+    response = await read(apiUrl(path), init);
   } catch {
     throw new CourseApiError("network_error", 0, "Unable to reach the server");
   }
@@ -624,7 +630,7 @@ export async function listReadableLibraryBooks(): Promise<ReadableLibraryBook[]>
         ocr?: { state?: string | null } | null;
       }[];
       total?: number;
-    }>(`/api/kb-catalog/books?${params.toString()}`, { cache: "no-store" });
+    }>(`/api/kb-catalog/books?${params.toString()}`, { cache: "no-store" }, fetchList);
     const items = Array.isArray(payload.items) ? payload.items : [];
     for (const item of items) {
       if (typeof item.kb_id !== "string" || !item.kb_id) continue;

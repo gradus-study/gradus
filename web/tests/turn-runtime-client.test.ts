@@ -38,9 +38,9 @@ class FakeSocket implements TurnSocket {
     this.sent.push(JSON.parse(data) as Record<string, unknown>);
   }
 
-  close(): void {
+  close(code?: number): void {
     this.readyState = 3;
-    this.emit("close");
+    this.emit("close", { data: undefined, code });
   }
 
   open(): void {
@@ -56,7 +56,7 @@ class FakeSocket implements TurnSocket {
 
   private emit(
     type: string,
-    event: { data: unknown } = { data: undefined },
+    event: { data: unknown; code?: number } = { data: undefined },
   ): void {
     for (const listener of this.listeners.get(type) ?? []) listener(event);
   }
@@ -64,7 +64,9 @@ class FakeSocket implements TurnSocket {
 
 class FakeScheduler implements RuntimeScheduler {
   tasks: Array<() => void> = [];
-  setTimeout(callback: () => void): unknown {
+  delays: number[] = [];
+  setTimeout(callback: () => void, delay = 0): unknown {
+    this.delays.push(delay);
     this.tasks.push(callback);
     return callback;
   }
@@ -434,4 +436,38 @@ test("acknowledged commands get a generated command_id when crypto.randomUUID is
   } finally {
     if (cryptoObject) cryptoObject.randomUUID = original;
   }
+});
+
+const TRY_AGAIN_LATER = 1013;
+const startTurn = {
+  type: "start_turn", content: "What is a limit?", protocol_version: "8.0",
+} as unknown as Parameters<TurnRuntimeClient["send"]>[0];
+
+test("a message waits while the server asks to come back, and goes out once it is let in", () => {
+  const { client, scheduler, sockets, states } = harness();
+  client.connect();
+  client.send(startTurn);
+  for (let refusal = 0; refusal < 7; refusal += 1) {
+    sockets[refusal].open();
+    sockets[refusal].close(TRY_AGAIN_LATER);
+    scheduler.runNext();
+  }
+  // Opening is not success: the waits grow, and more refusals are borne than failed connections.
+  assert.deepEqual(scheduler.delays, [250, 500, 1000, 2000, 4000, 8000, 8000]);
+  assert.equal(states.includes("idle"), false);
+  sockets[7].open();
+  sockets[7].message(stream(1));
+  assert.equal(sockets[7].sent.filter(({ type }) => type === "start_turn").length, 1);
+});
+
+test("it gives up when the server keeps asking to come back", () => {
+  const { client, scheduler, sockets, states } = harness();
+  client.connect();
+  for (let refusal = 0; refusal <= 10; refusal += 1) {
+    sockets[refusal].open();
+    sockets[refusal].close(TRY_AGAIN_LATER);
+    scheduler.runNext();
+  }
+  assert.equal(sockets.length, 11);
+  assert.equal(states.at(-1), "idle");
 });

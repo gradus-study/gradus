@@ -1,6 +1,8 @@
 "use client";
+// Modified by the Gradus project, 2026.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { TRY_AGAIN_LATER } from "@/core/turn/socket";
 import { apiUrl, wsUrl } from "@/lib/api";
 import {
   progressMessage,
@@ -176,6 +178,7 @@ export function useKnowledgeProgress(options?: UseKnowledgeProgressOptions) {
         ),
       );
       socketsRef.current[kbName] = socket;
+      const { retry } = socketTargetsRef.current[kbName];
 
       socket.onopen = () => {
         const target = socketTargetsRef.current[kbName];
@@ -243,11 +246,13 @@ export function useKnowledgeProgress(options?: UseKnowledgeProgressOptions) {
       };
 
       socket.onerror = () => socket.close();
-      socket.onclose = () => {
+      socket.onclose = ({ code }) => {
         if (socketsRef.current[kbName] !== socket) return;
         delete socketsRef.current[kbName];
         const target = socketTargetsRef.current[kbName];
         if (!target || target.taskId !== expectedTaskId) return;
+        // Opened only to be told to come back later: the waits keep growing.
+        if (code === TRY_AGAIN_LATER) target.retry = retry;
         const delay = Math.min(500 * 2 ** target.retry, 5000);
         target.retry += 1;
         socketRetryTimersRef.current[kbName] = setTimeout(() => {

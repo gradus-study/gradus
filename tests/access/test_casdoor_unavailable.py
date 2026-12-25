@@ -1,4 +1,4 @@
-"""The public facade denies every entry point when Casdoor cannot be reached."""
+"""The public facade permits nothing when Casdoor cannot be reached."""
 
 import asyncio
 
@@ -27,13 +27,15 @@ def test_casdoor_unreachable_denies_sync_and_async(monkeypatch):
     principal = Principal("operator-id", "operator")
     resource = entry.Resource(entry.ResourceType.system, "*")
     assert not entry.check(principal, entry.Action.manage, resource).allowed
-    assert entry.list_visible(principal, entry.ResourceType.tool) == frozenset()
+    with pytest.raises(entry.Busy):
+        entry.list_visible(principal, entry.ResourceType.tool)
     with pytest.raises(entry.Forbidden):
         entry.require(principal, entry.Action.manage, resource)
 
     async def verify():
         assert not (await entry.acheck(principal, entry.Action.manage, resource)).allowed
-        assert await entry.alist_visible(principal, entry.ResourceType.tool) == frozenset()
+        with pytest.raises(entry.Busy):
+            await entry.alist_visible(principal, entry.ResourceType.tool)
         with pytest.raises(entry.Forbidden):
             await entry.arequire(principal, entry.Action.manage, resource)
         await client.aclose()

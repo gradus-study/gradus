@@ -374,3 +374,143 @@ def test_every_ws_entry_uses_shared_auth_and_guard():
     assert (
         "app.add_middleware(StreamGuardMiddleware)" in (root / "deeptutor/api/main.py").read_text()
     )
+
+
+def _failing_client(monkeypatch, state):
+    from deeptutor.access import casdoor_client
+
+    class Client:
+        config = SimpleNamespace(organization="gradus")
+
+        def __init__(self, config):
+            pass
+
+        async def acall(self, operation, user_id, deadline):
+            if state["failure"]:
+                raise casdoor_client.Denied(state["failure"])
+            return {
+                "owner": "gradus",
+                "id": user_id,
+                "isForbidden": state.get("forbidden", False),
+            }
+
+        async def aclose(self):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(casdoor_client.Config, "from_env", lambda: None)
+    monkeypatch.setattr(casdoor_client, "CasdoorClient", Client)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["rpc_error", "deadline", "saturated", "http_error"])
+async def test_an_undecided_upgrade_tells_the_browser_to_come_back(
+    account, monkeypatch, caplog, failure
+):
+    state = {"failure": failure}
+    _failing_client(monkeypatch, state)
+    caplog.set_level("INFO")
+    token = auth.issue_session(account.id)
+    cleaned = asyncio.Event()
+    connection = Connection(app_with_streams(cleaned), token)
+    # A message that is already waiting must not be handled.
+    connection.incoming.put_nowait({"type": "websocket.receive", "text": "too early"})
+    assert (await connection.next())["type"] == "websocket.accept"
+    closed = await connection.next()
+    assert (closed["type"], closed["code"]) == ("websocket.close", 1013)
+    await connection.finish()
+    assert connection.outgoing.empty()
+    assert cleaned.is_set()
+    assert not streams.registry._leases
+    assert f"reason={failure}" in caplog.text
+    assert account.id not in caplog.text and token not in caplog.text
+
+    state["failure"] = ""
+    again = Connection(app_with_streams(asyncio.Event()), token)
+    assert (await again.next())["type"] == "websocket.accept"
+    await again.incoming.put({"type": "websocket.receive", "text": "hello"})
+    assert (await again.next())["text"] == "hello"
+    await asyncio.to_thread(sessions.revoke_session, token)
+    assert (await again.next())["code"] == 4001
+    await again.finish()
+
+
+@pytest.mark.asyncio
+async def test_a_refused_account_is_never_accepted(account, monkeypatch):
+    _failing_client(monkeypatch, {"failure": "", "forbidden": True})
+    connection = Connection(app_with_streams(asyncio.Event()), auth.issue_session(account.id))
+    closed = await connection.next()
+    assert (closed["type"], closed["code"]) == ("websocket.close", 4001)
+    await connection.finish()
+
+
+@pytest.mark.asyncio
+async def test_an_undecided_event_stream_is_retryable_not_signed_out(account, monkeypatch):
+    _failing_client(monkeypatch, {"failure": "rpc_error"})
+    connection = Connection(
+        app_with_streams(asyncio.Event()),
+        auth.issue_session(account.id),
+        kind="http",
+        path="/events",
+    )
+    start = await connection.next()
+    assert start["status"] == 503
+    assert (b"retry-after", b"1") in start["headers"]
+    await connection.next()
+    await connection.finish()
+
+
+@pytest.mark.asyncio
+async def test_only_a_stream_that_never_opened_says_that_nothing_was_handled(account, monkeypatch):
+    state = {"failure": ""}
+    _failing_client(monkeypatch, state)
+    connection = Connection(app_with_streams(asyncio.Event()), auth.issue_session(account.id))
+    assert (await connection.next())["type"] == "websocket.accept"
+    state["failure"] = "rpc_error"
+    assert (await connection.next())["code"] == 4001
+    await connection.finish()
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_account_store_is_accepted_only_to_say_so(
+    account, monkeypatch, caplog
+):
+    caplog.set_level("INFO")
+
+    def unreadable(token):
+        raise identity.UserStoreUnavailable
+
+    token = auth.issue_session(account.id)
+    monkeypatch.setattr(routes, "decode_token", unreadable)
+    connection = Connection(app_with_streams(asyncio.Event()), token)
+    assert (await connection.next())["type"] == "websocket.accept"
+    assert (await connection.next())["code"] == 1013
+    await connection.finish()
+    assert "reason=account_store" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("headers", "reason", "code"),
+    [
+        ([(b"authorization", b"Bearer wrong")], "unauthenticated", 4001),
+        (None, "origin", 4003),
+    ],
+)
+async def test_other_refusals_stay_before_accept_and_are_logged(
+    account, caplog, headers, reason, code
+):
+    caplog.set_level("INFO")
+    token = auth.issue_session(account.id)
+    connection = Connection(app_with_streams(asyncio.Event()), token)
+    connection.scope["headers"] = headers or [
+        *connection.scope["headers"],
+        (b"origin", b"https://attacker.example"),
+    ]
+    closed = await connection.next()
+    assert (closed["type"], closed["code"]) == ("websocket.close", code)
+    await connection.finish()
+    assert f"reason={reason}" in caplog.text
+    assert account.id not in caplog.text and token not in caplog.text

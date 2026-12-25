@@ -16,6 +16,10 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   apiFetch,
 }));
+vi.mock("@/core/http/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/core/http/client")>()),
+  apiFetch,
+}));
 
 const GRANTED = "account:u-2:kb:Notes";
 const KEY = "unit/a.pdf";
