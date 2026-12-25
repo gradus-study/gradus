@@ -48,6 +48,7 @@ def gateway(upstream):
     registry = ModelRegistry({
         "providers": {"p": {"base_url": "http://stub/v1", "api_key_fallback": "k"}},
         "models": [{"id": "resp", "provider": "p", "model": "r"},
+                   {"id": "other", "provider": "p", "model": "o"},
                    {"id": "chat", "provider": "p", "model": "c", "protocol": "chat"}]})
     return ModelGateway(registry, transport=httpx2.MockTransport(upstream))
 
@@ -248,7 +249,7 @@ def planner_seconds(upstream, **context):
 
 
 def test_a_call_that_brings_nothing_is_asked_again():
-    result, seconds = planner_seconds(Upstream(timed(300), planned()), budget_seconds=120)
+    result, seconds = planner_seconds(Upstream(timed(300), timed(300), planned()), budget_seconds=120)
     assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(dp.FIRST_OUTPUT_SECONDS)
 
 
@@ -257,7 +258,7 @@ def test_a_call_that_brings_nothing_is_asked_again():
     {"type": "response.function_call_arguments.delta", "output_index": 0, "delta": ""},
 ], ids=["comment", "in progress", "queued", "empty piece"])
 def test_events_without_output_do_not_hold_a_call_open(empty):
-    result, seconds = planner_seconds(Upstream(timed(*[(4, empty)] * 50), planned()), budget_seconds=120)
+    result, seconds = planner_seconds(Upstream(*(timed(*[(4, empty)] * 50) for _ in range(2)), planned()), budget_seconds=120)
     assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(dp.FIRST_OUTPUT_SECONDS)
 
 
@@ -517,13 +518,13 @@ def test_the_last_try_waits_longer_for_a_slow_answer():
     text = {"type": "response.output_text.delta", "output_index": 0, "delta": "x"}
     answer = timed((slow[0], first[1]), (0, text), (slow[1], others[0][1]), *others[1:],
                    (0, {"type": "response.completed", "response": {"status": "completed", "output": []}}))
-    result, seconds = planner_seconds(Upstream(timed(300), timed(300), answer), budget_seconds=200)
+    result, seconds = planner_seconds(Upstream(*(timed(300) for _ in range(4)), answer, timed(300)), budget_seconds=200)
     assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(2 * dp.FIRST_OUTPUT_SECONDS + sum(slow))
     # It is still bound by the time of the whole run, and it is the last.
-    result, seconds = planner_seconds(Upstream(*[timed(300) for _ in range(3)]), budget_seconds=200)
+    result, seconds = planner_seconds(Upstream(*[timed(300) for _ in range(6)]), budget_seconds=200)
     assert result.reason == "timeout" and seconds == pytest.approx(
         2 * dp.FIRST_OUTPUT_SECONDS + dp.LAST_FIRST_OUTPUT_SECONDS)
-    result, seconds = planner_seconds(Upstream(*[timed(300) for _ in range(3)]), budget_seconds=70)
+    result, seconds = planner_seconds(Upstream(*[timed(300) for _ in range(6)]), budget_seconds=70)
     assert result.reason == "timeout" and seconds == pytest.approx(70)
 
 
@@ -736,6 +737,188 @@ def test_cancelling_stops_the_retry(monkeypatch, stage):
 
     asyncio.run(cancel())
     assert len(upstream.bodies) == 1
+
+
+# ── a second request when the first brings nothing ──
+
+SECOND = dp.SECOND_REQUEST_SECONDS
+USAGE = {"input_tokens": 100, "output_tokens": 10}
+
+
+def answering(after, plan=PLAN, usage=USAGE):
+    """A stream that brings nothing for ``after`` seconds and then writes ``plan`` and hands it in."""
+    rows = [(0, row) for _pause, row in writing(5, arguments=plan)]
+    rows[-1][1]["response"]["usage"] = usage
+    return Timed((after, {"type": "response.in_progress", "response": {}}), *rows)
+
+
+def served(*streams):
+    return Upstream(*(httpx2.Response(200, headers={"content-type": "text/event-stream"}, stream=stream)
+                      if isinstance(stream, Timed) else stream for stream in streams))
+
+
+async def left_running(planner):
+    """The planner's result, its virtual seconds, and the tasks it left behind."""
+    started = time.monotonic()
+    result = await planner
+    seconds = time.monotonic() - started
+    await asyncio.sleep(0.001)  # the loop finalizes the generators of a closed stream in tasks of its own
+    return result, seconds, asyncio.all_tasks() - {asyncio.current_task()}
+
+
+def raced(*streams, **context):
+    upstream = served(*streams)
+    result, seconds, tasks = run_planner(upstream, run=lambda planner: run_virtual(left_running(planner)),
+                                         budget_seconds=120, **context)
+    assert not tasks and all(stream.closed for stream in streams[:len(upstream.bodies)] if isinstance(stream, Timed))
+    return result, seconds, upstream
+
+
+def test_a_call_that_answers_in_time_is_not_asked_twice(caplog):
+    caplog.set_level("INFO")
+    result, _seconds, upstream = raced(answering(SECOND - 1))
+    assert len(upstream.bodies) == 1 and result.second_requests == () and "planner_second_request" not in caplog.text
+
+
+def test_status_events_do_not_keep_the_second_request_away():
+    waiting = Timed(*[(1, {"type": kind, "response": {}}) for kind in (
+        "response.created", "response.queued", "response.in_progress")], (1, ": keepalive\n\n"), 300)
+    result, seconds, upstream = raced(waiting, answering(2))
+    assert isinstance(result, dp.PlannerResult) and len(upstream.bodies) == 2 and seconds == pytest.approx(SECOND + 2)
+
+
+def test_the_second_request_answers_while_the_first_is_silent(caplog):
+    caplog.set_level("INFO")
+    result, seconds, upstream = raced(answering(300), answering(3))
+    assert isinstance(result, dp.PlannerResult) and result.attempts == 1 and seconds == pytest.approx(SECOND + 3)
+    assert upstream.bodies[0] == upstream.bodies[1]
+    # What a request that was cut off has used is not known, and is not counted as nothing.
+    row = {"won": 2, "requests": [{"model": "resp", "first_output_seconds": None, "usage": "unknown"},
+                                  {"model": "resp", "first_output_seconds": 3.0, "usage": {
+                                      "prompt_tokens": 100, "completion_tokens": 10, "reasoning_tokens": 0}}]}
+    assert result.second_requests == (row,) and result.usage["prompt_tokens"] == 100
+    [line] = [record.getMessage() for record in caplog.records if "planner_second_request" in record.getMessage()]
+    assert json.loads(line.split(" ", 1)[1]) == row
+
+
+def test_the_first_request_answers_after_the_second_was_sent():
+    result, seconds, upstream = raced(answering(SECOND + 2), answering(5))
+    assert isinstance(result, dp.PlannerResult) and len(upstream.bodies) == 2 and seconds == pytest.approx(SECOND + 2)
+    [row] = result.second_requests
+    assert row["won"] == 1 and [one["first_output_seconds"] for one in row["requests"]] == [SECOND + 2, None]
+    assert row["requests"][1]["usage"] == "unknown"
+
+
+def test_the_tools_run_once_and_for_the_reply_that_won():
+    late = answering(SECOND + 1, teaching_plan("loser"))
+    result, _seconds, _upstream = raced(answering(300, teaching_plan("loser")), answering(1, teaching_plan("winner")), late)
+    assert result.plan.said() == "winner" and [row["action"] for row in result.revisions] == ["outline", "submit"]
+
+
+def test_neither_request_answers():
+    # Both end together, 25 seconds after the first; the next try has a second request of its own.
+    result, seconds, upstream = raced(answering(300), answering(300), answering(300), answering(1))
+    assert isinstance(result, dp.PlannerResult) and result.attempts == 2 and len(upstream.bodies) == 4
+    assert seconds == pytest.approx(dp.FIRST_OUTPUT_SECONDS + SECOND + 1) and [row["won"] for row in result.second_requests] == [None, 2]
+
+
+def test_a_first_request_that_fails_leaves_the_second():
+    result, seconds, upstream = raced(Timed((SECOND + 1, {"type": "error", "code": "stream_incomplete"})), answering(4))
+    assert isinstance(result, dp.PlannerResult) and result.attempts == 1 and seconds == pytest.approx(SECOND + 4)
+    # Failing before a second was sent, it is asked again as ever; when both fail, so is the call.
+    result, seconds, upstream = raced(busy(), answering(1))
+    assert result.attempts == 2 and result.second_requests == () and seconds == pytest.approx(1)
+    result, seconds, upstream = raced(Timed((SECOND + 1, {"type": "error", "code": "stream_incomplete"})), busy(), answering(1))
+    assert isinstance(result, dp.PlannerResult) and result.attempts == 2 and seconds == pytest.approx(SECOND + 2)
+
+
+def test_an_answer_that_comes_only_with_its_last_event_wins_too():
+    whole_at_once = Timed((3, {"type": "response.completed", "response": {
+        "status": "completed", "output": writing(5)[-1][1]["response"]["output"], "usage": USAGE}}))
+    result, seconds, _upstream = raced(answering(300), whole_at_once)
+    assert isinstance(result, dp.PlannerResult) and seconds == pytest.approx(SECOND + 3)
+    assert result.second_requests[0]["won"] == 2 and result.second_requests[0]["requests"][1]["first_output_seconds"] == 3.0
+
+
+def test_a_second_request_that_fails_leaves_the_first():
+    result, seconds, upstream = raced(answering(SECOND + 3), busy())
+    assert isinstance(result, dp.PlannerResult) and result.attempts == 1 and seconds == pytest.approx(SECOND + 3)
+
+
+def test_the_winner_may_still_fall_silent():
+    stopped = Timed((1, writing(30)[0][1]), (1, writing(30)[1][1]), 300)
+    result, seconds, upstream = raced(answering(300), stopped, answering(1))
+    assert isinstance(result, dp.PlannerResult) and result.attempts == 2 and len(upstream.bodies) == 3
+    assert seconds == pytest.approx(SECOND + 2 + dp.STALL_SECONDS + 1)
+
+
+@pytest.mark.parametrize("after", [2, SECOND + 1, SECOND + 4.5])
+def test_a_student_who_stops_stops_both(after):
+    streams = [answering(300), answering(4)]
+    streams[1].rows = (*streams[1].rows[:2], 300)  # begins to write and goes on
+    upstream = served(*streams)
+
+    async def stopped(planner):
+        task = asyncio.create_task(planner)
+        await asyncio.sleep(after)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+        await asyncio.sleep(60)
+
+    run_planner(upstream, run=lambda planner: run_virtual(stopped(planner)), budget_seconds=120)
+    assert len(upstream.bodies) == (1 if after < SECOND else 2)
+    assert all(stream.closed for stream in streams[:len(upstream.bodies)])
+
+
+def test_the_second_request_ends_with_the_budget():
+    upstream = served(answering(300), answering(300))
+    result, seconds, tasks = run_planner(upstream, run=lambda planner: run_virtual(left_running(planner)), budget_seconds=15)
+    assert result.reason == "timeout" and seconds == pytest.approx(10) and not tasks and len(upstream.bodies) == 2
+
+
+def test_a_model_that_answers_in_one_piece_is_asked_once():
+    async def slow(request):
+        bodies.append(request)
+        await asyncio.sleep(SECOND + 5)
+        return planned(PLAN, "chat")
+
+    bodies = []
+    result, seconds = planner_seconds_of(slow, "chat")
+    assert isinstance(result, dp.PlannerResult) and len(bodies) == 1 and seconds == pytest.approx(SECOND + 5)
+
+
+def planner_seconds_of(upstream, protocol):
+    async def clocked(planner):
+        started = time.monotonic()
+        return await planner, time.monotonic() - started
+
+    return run_planner(upstream, protocol, run=lambda planner: run_virtual(clocked(planner)), budget_seconds=120)
+
+
+THOUGHT_AND_PAGE = [{"type": "reasoning", "id": "r1", "encrypted_content": "sealed", "summary": []},
+                    {"type": "function_call", "id": "f1", "call_id": "c1", "name": "open_page", "arguments": '{"id": "A1"}'}]
+
+
+def opening_a_page(after):
+    return Timed((after, {"type": "response.output_item.done", "output_index": 0, "item": THOUGHT_AND_PAGE[0]}),
+                 (0, {"type": "response.completed", "response": {"status": "completed", "output": THOUGHT_AND_PAGE}}))
+
+
+@pytest.mark.parametrize("second, asked", [("other", "o"), ("", "r"), ("chat", "r"), ("gone", "r")])
+def test_the_second_request_may_go_to_another_model(second, asked):
+    result, _seconds, upstream = raced(answering(300), answering(1), second_model=second)
+    assert [body["model"] for body in upstream.bodies] == ["r", asked]
+    assert result.second_requests[0]["requests"][1]["model"] == ("other" if asked == "o" else "resp")
+
+
+def test_reasoning_goes_back_only_to_the_provider_it_came_from():
+    for second, kinds in (("", ["reasoning", "function_call", "function_call_output"]), ("other", ["function_call", "function_call_output"])):
+        result, _seconds, upstream = raced(opening_a_page(1), answering(1), second_model=second)
+        sent = after(upstream.bodies[1])
+        assert isinstance(result, dp.PlannerResult) and [row["type"] for row in sent] == kinds
+        assert ("id" in sent[-2]) is (second == "")
 
 
 # ── cut-off answers at the gateway ──

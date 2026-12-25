@@ -11,8 +11,8 @@ from .dialogue_arms import parse_experiment
 def unregistered_models(registry: ModelRegistry, valves: Mapping[str, Any]) -> Dict[str, Any]:
     """Settings whose model no turn could call, as ``{setting: model id}``; empty when all are fine.
 
-    Checked: the registry's ``default_planner`` and ``default_writer``, the ``planner_model`` and
-    ``writer_model`` valves, the ``tiers`` picks where such a valve is empty, and every arm of
+    Checked: the registry's ``default_planner`` and ``default_writer``, the ``planner_model``,
+    ``planner_second_model`` and ``writer_model`` valves, the ``tiers`` picks where such a valve is empty, and every arm of
     ``dialogue_experiment`` (an invalid experiment is off, as it is for a turn). Other valve keys,
     retired ones included, are not read.
     """
@@ -24,6 +24,8 @@ def unregistered_models(registry: ModelRegistry, valves: Mapping[str, Any]) -> D
             named[f"{role}_model"] = valve
         else:
             named.update(_tier_picks(registry, role))
+    if second := valves.get("planner_second_model"):
+        named["planner_second_model"] = second
     experiment = parse_experiment(valves.get("dialogue_experiment"))
     for name, arm in (experiment.arms if experiment is not None else {}).items():
         for key in ("planner_model", "writer_model"):

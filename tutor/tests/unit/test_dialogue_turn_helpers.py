@@ -59,15 +59,24 @@ def test_plan_log_says_what_each_change_of_the_draft_did(planned):
     common = dict(model="synthetic", mode="json", attempts=2, usage={}, latency_seconds=0,
                   raw=({"points": "PRIVATE STUDENT TEXT"}, "PRIVATE RAW TEXT"),
                   revisions=({"action": "write", "outcome": "changed", "items": ["1"], "seconds": 0.1},),
-                  claim_runs=({"claims": 1, "started": 1, "seconds": 0.1, "results": {"fails": 1}},))
+                  claim_runs=({"claims": 1, "started": 1, "seconds": 0.1, "results": {"fails": 1}},),
+                  second_requests=({"won": 1, "requests": []},))
     outcome = (PlannerResult(plan=_plan("PRIVATE POINT"), **common) if planned else
                PlannerFailure(reason="invalid_plan", detail="no_plan_call", **common))
     turn._log_plan("plan", outcome)
     logged = turn.record["plan"]
     assert logged["revisions"] == list(common["revisions"]) and logged["claim_runs"] == list(common["claim_runs"])
+    assert logged["second_requests"] == list(common["second_requests"])
     assert "PRIVATE" not in json.dumps(turn.record)
     if not planned:
         assert logged["failed"] == "invalid_plan" and logged["detail"] == "no_plan_call"
+
+
+@pytest.mark.parametrize("arm, second", [("", "other"), ("measured", "")])
+def test_the_second_request_of_an_arm_with_its_own_planner_stays_with_it(arm, second):
+    turn = dt._Turn(SimpleNamespace(valves=SimpleNamespace(planner_second_model="other")), None,
+                    EffectiveArm(arm="a", planner_model=arm), None)
+    assert turn._second_model() == second
 
 
 def test_conversation_splits_off_the_latest_message_and_merges_student_turns():
