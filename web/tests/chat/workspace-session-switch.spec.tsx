@@ -1333,6 +1333,7 @@ describe("ChatWorkspace persistent session switching", () => {
     );
 
     const routerStub = {
+      bfcacheId: "test",
       back: vi.fn(),
       forward: vi.fn(),
       refresh: vi.fn(),

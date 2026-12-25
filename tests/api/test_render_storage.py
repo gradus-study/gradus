@@ -137,6 +137,18 @@ def test_chat_output_reveal_requires_local_browser(chat_output_api, monkeypatch)
     assert run.call_args.args[0][:2] == ["open", "-R"]
     assert run.call_args.args[0][-1].endswith("/gap-lock.html")
 
+    # The header alone neither makes a remote page local nor is ignored when it says remote.
+    for host, frontend_host in (("app.example", "localhost"), ("localhost", "app.example")):
+        refused = local.post(
+            item.url + "/reveal-generated-output",
+            headers={
+                "host": host,
+                "x-deeptutor-frontend-host": frontend_host,
+                "origin": "http://localhost:3782",
+            },
+        )
+        assert refused.status_code == 403
+
 
 def test_chat_output_actions_reject_symlinked_paths(chat_output_api, tmp_path: Path):
     client, _, item, output = chat_output_api

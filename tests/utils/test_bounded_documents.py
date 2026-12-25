@@ -632,9 +632,15 @@ def test_a_reader_outlives_a_killed_service_only_until_its_processor_limit(tmp_p
         while running(marker):
             assert time.monotonic() < deadline
             time.sleep(0.05)
-        # The reader may have touched the directory while it ran.
-        os.utime(directory, (0, 0))
-        assert iw.remove_abandoned_directories() == 1
+        removed = 0
+        while not removed:
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+            # The reader may have touched the directory while it ran.
+            os.utime(directory, (0, 0))
+            # A process that is ending leaves the process list before it lets go of its lock.
+            removed = iw.remove_abandoned_directories()
+        assert removed == 1
     finally:
         tempfile.tempdir = before
         service.kill()

@@ -119,6 +119,11 @@ const nextConfig = {
   // `.next-deeptutor/standalone/server.js` directly.
   outputFileTracingRoot: __dirname,
 
+  // next/image only shows the bundled brand SVG, which needs no resizing.
+  // This makes /_next/image answer 404, so no request reaches the image
+  // decoders behind it (sharp, libheif, librsvg).
+  images: { unoptimized: true },
+
   // web/proxy.ts clones request bodies before rewriting them. Keep enough room
   // for individual large-body endpoints that still use Proxy. Knowledge-base
   // create/upload batches use dedicated streaming route handlers instead, so
@@ -177,6 +182,7 @@ const nextConfig = {
     resolveAlias: {
       // Fix for mermaid's cytoscape dependency - use CJS version
       cytoscape: "cytoscape/dist/cytoscape.cjs.js",
+      exceljs: "exceljs/dist/exceljs.min.js",
     },
   },
 
@@ -193,6 +199,12 @@ const nextConfig = {
       cytoscape: path.resolve(
         __dirname,
         "node_modules/cytoscape/dist/cytoscape.cjs.js",
+      ),
+      // Spreadsheets are only opened in the browser. The Node entry would pull
+      // unzipper, and its optional AWS client, into the server build.
+      exceljs$: path.resolve(
+        __dirname,
+        "node_modules/exceljs/dist/exceljs.min.js",
       ),
     };
     return config;
