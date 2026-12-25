@@ -320,6 +320,8 @@ function emptyChatState(): ChatState {
     currentStage: '',
     language: 'en',
     selectedBranches: {},
+    isOtherVersionRunning: false,
+    unsentEdit: null,
     lastTurnFailed: false,
     submissionFailed: false,
     submissionNeedsReview: false,
@@ -636,6 +638,32 @@ describe('ChatWorkspace smoke', () => {
     expect(fixture.adapter.submitUserReply).toHaveBeenCalledWith({ text: 'Explain photosynthesis' })
     await waitFor(() => expect(fixture.adapter.sendMessage).toHaveBeenCalled())
     expect(fixture.adapter.sendMessage.mock.calls[0][0]).toBe('Explain photosynthesis')
+  })
+
+  /** Another version waits for an answer; the one on screen is finished. */
+  const otherVersionAsks = (isStreaming: boolean): Partial<ChatState> => ({
+    sessionId: 's-1',
+    messages: [
+      { id: 1, role: 'user', content: 'Q', parentMessageId: null },
+      { id: 2, role: 'assistant', content: 'A', parentMessageId: 1 },
+      { id: 3, role: 'user', content: 'Q again', parentMessageId: null },
+      { ...askUserMessage(), id: 4, parentMessageId: 3 },
+    ],
+    selectedBranches: { null: 1 },
+    isStreaming,
+    isOtherVersionRunning: true,
+  })
+
+  it.each([true, false])('asks a new question below the version on screen (%s)', async isStreaming => {
+    applyState(otherVersionAsks(isStreaming))
+    renderWorkspace()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    })
+    expect(fixture.adapter.submitUserReply).not.toHaveBeenCalled()
+    expect(fixture.adapter.queueMessage).not.toHaveBeenCalled()
+    expect(fixture.adapter.sendMessage.mock.calls[0][0]).toBe('Explain photosynthesis')
+    expect(fixture.listProps).toMatchObject({ isStreaming: false, isConversationBusy: true })
   })
 
   it('a retried turn names the message it replaces, and the send after it does not', async () => {

@@ -27,10 +27,12 @@ export { ConversationChangedError } from "@/core/turn/session-message";
 export type { MessageTraceMetadata } from "@/core/turn/trace-memory";
 
 /** Fail closed when the configured backend cannot fence an uncertain send. */
-export async function supportsSubmissionReplacement(): Promise<boolean> {
+export async function supportsSubmissionReplacement(signal?: AbortSignal): Promise<boolean> {
   try {
     return await withClientCache("session-store-capabilities", async () => {
-      const response = await apiFetch(apiUrl(scopedUrl("/api/sessions/capabilities")));
+      const response = await apiFetch(
+        apiUrl(scopedUrl("/api/sessions/capabilities")), { signal },
+      );
       if (!response.ok) throw new Error("Session capabilities unavailable");
       const capabilities: unknown = await response.json();
       return typeof capabilities === "object" && capabilities !== null &&
@@ -199,12 +201,13 @@ export async function getSession(
 }
 
 export async function replaceSubmission(
-  originalSubmissionId: string, request: Record<string, unknown>,
+  originalSubmissionId: string, request: Record<string, unknown>, signal?: AbortSignal,
 ): Promise<SubmissionReplacementReceipt> {
   const { type: _type, protocol_version: _version, ...payload } = request;
   const response = await apiFetch(apiUrl("/api/sessions/submission-replacement"), {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ original_submission_id: originalSubmissionId, request: payload }),
+    signal,
   });
   if (response.status === 409) {
     const body = (await response.json().catch(() => null)) as

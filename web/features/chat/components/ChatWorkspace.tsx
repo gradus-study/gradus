@@ -131,6 +131,7 @@ import {
   type MessageAttachment,
   type MessageRequestSnapshot,
 } from "@/features/chat/ChatStateAdapter";
+import { buildVisiblePath } from "@/lib/message-branches";
 import { useAppShell } from "@/context/AppShellContext";
 
 import type { PrefillInput, SendAsMessage } from "@/components/chat/home/ChatComposer";
@@ -319,6 +320,8 @@ export default function ChatWorkspace() {
     sendMessage,
     queueMessage,
     withdrawQueuedMessage,
+    prepareSend,
+    forgetUnsentEdit,
     returnedMessage,
     acceptReturnedMessage,
     cancelStreamingTurn,
@@ -1391,6 +1394,13 @@ export default function ChatWorkspace() {
     [selectedQuestionEntries],
   );
   const lastMessage = state.messages[state.messages.length - 1];
+  // What is sent, and what is asked, belongs to the version on screen; another one can be the last
+  // that was written, and still run.
+  const lastMessageInView = useMemo(
+    () => buildVisiblePath(state.messages, state.selectedBranches).messages.at(-1),
+    [state.messages, state.selectedBranches],
+  );
+  const isAnswering = state.isStreaming && !state.isOtherVersionRunning;
   const {
     containerRef: messagesContainerRef,
     endRef: messagesEndRef,
@@ -1476,8 +1486,9 @@ export default function ChatWorkspace() {
      screen — it is the learner's move — but it did not pause its turn, so
      their next message is a new turn, not a reply into a finished one. Hence
      the wider predicate for the pin and the pause-only one for routing. */
-  const awaitingUserCard = hasPendingUserCard(lastMessage?.events);
-  const awaitingUserReply = hasPendingAskUser(lastMessage?.events);
+  const awaitingUserCard = hasPendingUserCard(lastMessageInView?.events);
+  const awaitingUserReply =
+    !state.isOtherVersionRunning && hasPendingAskUser(lastMessageInView?.events);
   // Read inside ``handleSend`` without adding a dependency that would rebuild
   // the callback (and so the composer) on every streamed event.
   const awaitingUserReplyRef = useRef(awaitingUserReply);
@@ -2487,7 +2498,7 @@ export default function ChatWorkspace() {
         config,
         historyReferencesPayload,
         {
-          ...(retrying && !state.isStreaming
+          ...(retrying && !isAnswering
             ? {
                 parentMessageId: retrying.parentMessageId,
                 editedMessageId: retrying.editedMessageId,
@@ -2497,7 +2508,7 @@ export default function ChatWorkspace() {
         questionNotebookReferencesPayload,
         undefined,
       ];
-      if (state.isStreaming) {
+      if (isAnswering) {
         // Sent while a turn runs: it waits its turn. Plain words can steer
         // the running turn at its next step; anything carrying attachments,
         // references or another mode is a turn of its own.
@@ -2545,7 +2556,7 @@ export default function ChatWorkspace() {
       queueMessage,
       retrying,
       shouldAutoScrollRef,
-      state.isStreaming,
+      isAnswering,
       subagentBudget,
       submitUserReply,
       t,
@@ -2604,8 +2615,8 @@ export default function ChatWorkspace() {
       const text = answer.text.trim();
       // One live turn per path: submitting into a running one is refused, and
       // ``false`` reopens the card rather than surfacing that refusal.
-      if (!text || state.isStreaming) return false;
-      sendMessage(
+      if (!text || isAnswering) return false;
+      const sent = sendMessage(
         text,
         undefined,
         undefined,
@@ -2619,9 +2630,9 @@ export default function ChatWorkspace() {
         },
       );
       shouldAutoScrollRef.current = true;
-      return true;
+      return state.isOtherVersionRunning ? sent : true;
     },
-    [sendMessage, shouldAutoScrollRef, state.isStreaming],
+    [isAnswering, sendMessage, shouldAutoScrollRef, state.isOtherVersionRunning],
   );
 
   // Declining one is the same kind of move, and has to be a turn for the same
@@ -2630,8 +2641,8 @@ export default function ChatWorkspace() {
   // says out loud what the learner did, so the transcript still reads.
   const skipMasteryQuestion = useCallback(
     (questionId: string) => {
-      if (!questionId || state.isStreaming) return false;
-      sendMessage(
+      if (!questionId || isAnswering) return false;
+      const sent = sendMessage(
         t("Let's skip this question."),
         undefined,
         undefined,
@@ -2639,9 +2650,9 @@ export default function ChatWorkspace() {
         { masterySkip: { question_id: questionId } },
       );
       shouldAutoScrollRef.current = true;
-      return true;
+      return state.isOtherVersionRunning ? sent : true;
     },
-    [sendMessage, shouldAutoScrollRef, state.isStreaming, t],
+    [isAnswering, sendMessage, shouldAutoScrollRef, state.isOtherVersionRunning, t],
   );
 
   const handleRegenerateMessage = useCallback(() => {
@@ -3159,7 +3170,8 @@ export default function ChatWorkspace() {
                         // A learning conversation runs one loop: no mode badge.
                         showModeBadge={!isLearning}
                         messages={state.messages}
-                        isStreaming={state.isStreaming}
+                        isStreaming={isAnswering}
+                        isConversationBusy={state.isStreaming || state.isOtherVersionRunning}
                         sessionId={state.sessionId}
                         // A new conversation takes another key once it is saved, and remembers the
                         // one it began with.
@@ -3186,6 +3198,8 @@ export default function ChatWorkspace() {
                         onRetryFailedSubmission={retryFailedSubmission}
                         selectedBranches={state.selectedBranches}
                         onEditMessage={editMessage}
+                        unsentEdit={state.unsentEdit}
+                        onForgetUnsentEdit={forgetUnsentEdit}
                         onSwitchBranch={switchBranch}
                         onSubmitUserReply={submitUserReply}
                         onAnswerMasteryQuestion={answerMasteryQuestion}
@@ -3351,7 +3365,8 @@ export default function ChatWorkspace() {
                 selectedQuestionEntries={selectedQuestionEntries}
                 selectedPersona={null}
                 selectedKnowledgeBases={isLearning ? [] : selectedKbOnly}
-                isStreaming={state.isStreaming}
+                isStreaming={isAnswering}
+                prepareSend={prepareSend}
                 capabilityNeedsConfig={capabilityNeedsConfig}
                 capabilityConfigConfirmed={capabilityConfigConfirmed}
                 onRequestConfigConfirm={ensureActivityPanelOpen}

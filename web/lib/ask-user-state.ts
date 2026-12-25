@@ -3,14 +3,18 @@ export * from "@/core/turn/ask-user-state";
 
 /**
  * Shown when a reply could not be delivered — the turn that asked the
- * question is gone (most often a backend restart since it was posed).
+ * question is gone: it was stopped, or the backend has restarted since.
  *
  * One string, three surfaces: the question card renders it inline, the
  * mastery and reading composers raise it as a toast. Keeping it here keeps
  * them saying the same thing, and keeps a single key in the locale files.
  */
 export const REPLY_NOT_DELIVERED =
-  "This question is no longer active, so your answer could not be sent. Send a new message to continue.";
+  "This question has ended, so your answer was not sent. You can carry on in the box below.";
+
+/** A mastery question outlives its turn, so an answer that did not go out can be sent again. */
+export const MASTERY_ANSWER_NOT_SENT =
+  "Your answer was not sent. The question is still open, so please try again.";
 
 /**
  * Shown when a composer's reply was refused and re-sent as a new message.

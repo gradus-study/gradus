@@ -97,6 +97,18 @@ export interface QueuedMessage {
   steerable: boolean;
   /** The turn it was offered to; null until offered. */
   offeredTo: string | null;
+  /** The question it was written under, which tells the version it is for. */
+  question?: { id: number; submissionId?: string };
+  /** It is for a version that is not on screen, and waits until that is. */
+  isForOtherVersion?: boolean;
+}
+
+/** Another wording of a question that was not sent, because the student went to another
+ *  conversation meanwhile. */
+export interface UnsentEdit {
+  questionId: number;
+  submissionId?: string;
+  text: string;
 }
 
 export interface ChatState {
@@ -165,6 +177,9 @@ export interface ChatState {
   submissionNotSaved: boolean;
   /** Messages sent while a turn ran, oldest first. */
   queuedMessages: QueuedMessage[];
+  /** The turn that runs is not in the version on screen. */
+  isOtherVersionRunning: boolean;
+  unsentEdit: UnsentEdit | null;
 }
 
 /** What the next questions in a conversation are asked with. */
@@ -315,6 +330,8 @@ export function createSessionEntry(
     submissionNeedsReview: false,
     submissionNotSaved: false,
     queuedMessages: [],
+    isOtherVersionRunning: false,
+    unsentEdit: null,
   };
 }
 

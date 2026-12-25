@@ -30,14 +30,14 @@ function reasonOf(problem: FailedUpload, t: (key: string) => string): string {
   }
 }
 
-/** Files that did not arrive, each with its way out, and the message that waits for the others. */
+/** Files that did not arrive, each with its way out, and what the message waits for. */
 export default function ComposerUploads({
   problems,
   waiting,
   onCancelWaiting,
 }: {
   problems: UploadProblem[];
-  waiting: boolean;
+  waiting: "uploads" | "otherVersion" | null;
   onCancelWaiting: () => void;
 }) {
   const { t } = useTranslation();
@@ -78,7 +78,9 @@ export default function ComposerUploads({
             className="shrink-0 animate-spin text-[var(--primary)]"
           />
           <span className="min-w-0 flex-1 text-[var(--muted-foreground)]">
-            {t("Files are uploading. The message is sent when they are done.")}
+            {waiting === "uploads"
+              ? t("Files are uploading. The message is sent when they are done.")
+              : t("The other version is being stopped. Your message is sent after that.")}
           </span>
           <button type="button" className={ACTION} onClick={onCancelWaiting}>
             {t("Don't send yet")}

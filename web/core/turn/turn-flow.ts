@@ -35,6 +35,7 @@ import { createTurnEvents } from "./turn-events";
 import { createTurnQueue, type TurnQueue } from "./turn-queue";
 import { createDelayedReport, type TurnReport } from "./turn-report";
 import { createTurnRequests } from "./turn-requests";
+import { createTurnRoom, type TurnRoom } from "./turn-room";
 import type { ReturnedMessage } from "./unsent-message";
 
 export interface TurnFlowOptions extends TurnReport {
@@ -56,7 +57,8 @@ export interface TurnFlowState {
 }
 
 export interface TurnFlow
-  extends ConversationChanges, Omit<MessageSender, "sendAgain">, Omit<TurnActions, "reset">,
+  extends ConversationChanges, Omit<MessageSender, "sendAgain">,
+     Omit<TurnActions, "reset" | "endTurn">,
     Pick<TurnQueue, "add" | "withdraw"> {
   state: Readable<TurnFlowState>;
   /** To change what no operation here covers. */
@@ -65,6 +67,11 @@ export interface TurnFlow
   steps: Pick<AnswerSteps, "show" | "hide">;
   /** The composer has taken the returned message. */
   acceptReturned(): void;
+  /** What sends or repeats a question stops the turn of another version by itself. This is for who
+   *  has to know beforehand whether that works. */
+  makeRoom: TurnRoom["make"];
+  /** Drop the new wording that was not sent in the open conversation. */
+  forgetEdit(): void;
   /** Begin to work. Returns what ends it. With several users it ends when the last one has left,
    *  and closes everything. Sending before the first `start` is an error, and does nothing after
    *  the end. */
@@ -154,6 +161,32 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     getSession: server.getSession, isRunning, generation: getGeneration, language,
   });
 
+  const room = createTurnRoom({
+    conversations, connections, queue, endTurn: actions.endTurn, report, generation: getGeneration,
+  });
+
+  async function edit(messageId: number, text: string): Promise<boolean> {
+    const asked = generation;
+    const { selectedKey: key, sessions } = conversations.get();
+    const session = key ? sessions[key] : undefined;
+    if (!key || !session) return false;
+    conversations.dispatch({ type: "SET_UNSENT_EDIT", key, edit: null });
+    const question = session.messages.find(({ id }) => id === messageId);
+    const isSent = await room.whenFree(() => sender.edit(messageId, text), false);
+    if (!isSent && asked === generation && conversations.get().selectedKey !== key &&
+        question && text.trim()) {
+      step(() => {
+        conversations.dispatch({
+          type: "SET_UNSENT_EDIT",
+          key,
+          edit: { questionId: messageId, submissionId: question.failedSubmissionId, text },
+        });
+        report.onProblem({ code: "editNotSent", title: session.sessionTitle });
+      });
+    }
+    return isSent;
+  }
+
   const changes = createConversationChanges({
     conversations, reader, server, report, newDraftKey, generation: getGeneration,
   });
@@ -166,6 +199,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     steps.reset();
     queue.reset();
     actions.reset();
+    room.reset();
     drop();
     conversations.dispatch({ type: "RESET_ACCOUNT" });
     setReturned(null);
@@ -191,6 +225,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     shownKey = selectedKey;
     if (users > 0) {
       reader.readMissedTurns();
+      room.look();
       queue.advance();
     }
     // After a change this runs once more, when the change is shown.
@@ -203,6 +238,7 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     connections.stop();
     steps.stop();
     actions.reset();
+    room.reset();
   }
 
   return {
@@ -210,13 +246,19 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
     conversations,
     reader,
     steps,
-    send: sender.send,
-    edit: sender.edit,
-    retryUnsent: sender.retryUnsent,
+    send: (...message) => room.whenFree(() => sender.send(...message), false),
+    edit,
+    forgetEdit() {
+      const { selectedKey: key } = conversations.get();
+      if (key) conversations.dispatch({ type: "SET_UNSENT_EDIT", key, edit: null });
+    },
+    retryUnsent: (messageId) => room.whenFree(() => sender.retryUnsent(messageId), false),
     discardUnsent: sender.discardUnsent,
     stop: actions.stop,
     reply: actions.reply,
-    regenerate: actions.regenerate,
+    regenerate: (replay) => room.whenFree(() => actions.regenerate(replay), undefined),
+    answerAgain: () => room.whenFree(actions.answerAgain, undefined),
+    makeRoom: room.make,
     retryFailed: actions.retryFailed,
     add: queue.add,
     withdraw: queue.withdraw,

@@ -33,6 +33,7 @@ import {
 } from "@/features/chat/controllers/pending-attachments";
 import { retryUpload, type UploadState } from "@/features/chat/controllers/uploads";
 import { useUploads } from "@/features/chat/controllers/use-uploads";
+import { useSendAfterStop } from "@/features/chat/controllers/useSendAfterStop";
 import { useSendAfterUploads } from "@/features/chat/controllers/useSendAfterUploads";
 import { COMPOSER_SLIDE_EASING } from "@/lib/chat-opening";
 import {
@@ -297,6 +298,7 @@ const AccountComposer = memo(function AccountComposer({
   sendAsMessageRef,
   focusInputRef,
   queueWhileStreaming = false,
+  prepareSend,
   inputFooter,
   inputPlaceholder,
   inputHeader,
@@ -454,6 +456,9 @@ const AccountComposer = memo(function AccountComposer({
   focusInputRef?: React.MutableRefObject<(() => void) | null>;
   /** Let a message be sent while a turn runs; the surface queues it. */
   queueWhileStreaming?: boolean;
+  /** Whatever has to end before a message can be sent; undefined when nothing has to. False: the
+   *  message cannot go out and stays here. */
+  prepareSend?: () => Promise<boolean> | undefined;
   /** Shown just above the input, under any attachments (the queue). */
   inputFooter?: ReactNode;
   /** Override the composer placeholder (e.g. quiz follow-up). */
@@ -849,10 +854,20 @@ const AccountComposer = memo(function AccountComposer({
     questionOpen: Boolean(awaitingUserReply),
     sendRef: sendWaitingRef,
   });
+  const {
+    waiting: waitingForStop,
+    wait: waitForStop,
+    cancel: stopWaitingForStop,
+  } = useSendAfterStop({ prepareSend, conversation: conversationEpoch, sendRef: sendWaitingRef });
+  const waitingFor = waitingForUploads ? "uploads" : waitingForStop ? "otherVersion" : null;
+  const stopWaiting = useCallback(() => {
+    stopWaitingForUploads();
+    stopWaitingForStop();
+  }, [stopWaitingForStop, stopWaitingForUploads]);
   const handleInputChange = useCallback((val: string) => {
     draftTextRef.current = val;
     // Whoever writes on has not finished the message.
-    stopWaitingForUploads();
+    stopWaiting();
     const next = !!val.trim();
     setHasContent((prev) => (prev === next ? prev : next));
     if (suppressDraftSaveRef.current) return;
@@ -864,7 +879,7 @@ const AccountComposer = memo(function AccountComposer({
     }
     draftLocationRef.current = currentWorkspaceDraftLocation();
     scheduleDraftSave();
-  }, [scheduleDraftSave, stopWaitingForUploads]);
+  }, [scheduleDraftSave, stopWaiting]);
 
   const latestManualSendStateRef = useRef({
     isStreaming,
@@ -904,6 +919,10 @@ const AccountComposer = memo(function AccountComposer({
           waitForUploads({ asMessage });
           return false;
         }
+        if (waitForStop({ asMessage })) {
+          sentByHandAtRef.current = performance.now();
+          return false;
+        }
       }
       sentByHandAtRef.current = performance.now();
       if (asMessage) onSend(content, { asMessage });
@@ -937,7 +956,7 @@ const AccountComposer = memo(function AccountComposer({
       focusTextarea();
       return true;
     },
-    [cancelDraftSave, enqueueDraftWrite, focusTextarea, onSend, waitForUploads],
+    [cancelDraftSave, enqueueDraftWrite, focusTextarea, onSend, waitForStop, waitForUploads],
   );
 
   const sendAdmissionRef = useRef<
@@ -1017,6 +1036,13 @@ const AccountComposer = memo(function AccountComposer({
     if (sendAsMessageRef) {
       sendAsMessageRef.current = (text) => {
         const { uploadsRunning: running, uploadsFailed: broken } = latestManualSendStateRef.current;
+        const isEmpty = !inputHandleRef.current?.getValue().trim();
+        if (!running && !broken && isEmpty) {
+          // Sent from the box, where it stays when it cannot go out.
+          inputHandleRef.current?.setValue(text);
+          if (waitForStop({ asMessage: true })) return true;
+          inputHandleRef.current?.clear();
+        }
         if (!running && !broken) {
           onSend(text, { asMessage: true });
           return true;
@@ -1068,6 +1094,7 @@ const AccountComposer = memo(function AccountComposer({
     sendAsMessageRef,
     uploadsFailed,
     uploadsRunning,
+    waitForStop,
     waitForUploads,
   ]);
   useLayoutEffect(
@@ -1094,7 +1121,7 @@ const AccountComposer = memo(function AccountComposer({
   // `idle` so an empty composer doesn't present a live send affordance. That
   // makes intent — not `canSend` — the thing that decides interactivity, so
   // the `blocked` state can stay clickable and surface the config card.
-  const sendState: SendState = streamingBlocksSend || waitingForUploads
+  const sendState: SendState = streamingBlocksSend || waitingFor
     ? "streaming"
     : !hasIntent
       ? "idle"
@@ -1290,11 +1317,11 @@ const AccountComposer = memo(function AccountComposer({
   // One button, so one handler: mid-turn the same control cancels — except
   // while the turn is waiting on the user, where sending IS how it continues.
   const handleSendButtonClick = useCallback(() => {
-    if (!waitingForUploads) handleManualSend();
-    else if (!isSecondClick()) stopWaitingForUploads();
-  }, [handleManualSend, isSecondClick, stopWaitingForUploads, waitingForUploads]);
+    if (!waitingFor) handleManualSend();
+    else if (!isSecondClick()) stopWaiting();
+  }, [handleManualSend, isSecondClick, stopWaiting, waitingFor]);
 
-  const sendLabel = waitingForUploads
+  const sendLabel = waitingFor
     ? t("Don't send yet")
     : sendState === "streaming"
       ? t("Stop generating")
@@ -1431,17 +1458,17 @@ const AccountComposer = memo(function AccountComposer({
           <SelectedResources items={contextTreeItems}/>
           <ComposerUploads
             problems={uploadProblems}
-            waiting={waitingForUploads}
+            waiting={waitingFor}
             onCancelWaiting={() => {
               if (isSecondClick()) return;
-              stopWaitingForUploads();
+              stopWaiting();
               focusTextarea();
             }}
           />
           <AttachmentProcessingStatus items={attachmentProcessing} />
           {inputFooter}
           {/* What was written goes out as it is, unless the student stops it first. */}
-          <div inert={waitingForUploads} className={waitingForUploads ? "opacity-60" : undefined}>
+          <div inert={waitingFor !== null} className={waitingFor ? "opacity-60" : undefined}>
           <ComposerInput
             ref={inputHandleRef}
             textareaRef={textareaRef}

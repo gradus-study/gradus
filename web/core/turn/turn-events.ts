@@ -178,7 +178,9 @@ export function createTurnEvents(options: TurnEventsOptions): TurnEvents {
     if (settleSavedRows(key, event) || status !== "completed") return;
     const sessionId = sessionOf(key)?.sessionId;
     // Failing to is no harm: what is on screen stays usable.
-    if (sessionId) reader.read(sessionId).catch(() => {});
+    if (sessionId) {
+      reader.read(sessionId, { revalidate: true, transcriptOnly: true }).catch(() => {});
+    }
   }
 
   function onNews(key: string, event: StreamEvent): void {

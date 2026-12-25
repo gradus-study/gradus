@@ -234,7 +234,7 @@ it.each([
   await refuse();
   await waitFor(() => expect(composerText(input)).toBe(text));
   expect(notify).toHaveBeenCalledExactlyOnceWith(
-    "This question is no longer active, so your answer could not be sent. Send a new message to continue.",
+    "This question has ended, so your answer was not sent. You can carry on in the box below.",
     { tone: "error" },
   );
   expect(commands("start_turn")).toHaveLength(1);

@@ -19,6 +19,7 @@ import {
   type SessionConfiguration,
   type SessionEntry,
   type SessionRuntimeStatus,
+  type UnsentEdit,
 } from "./conversation-state";
 import type { FailedSubmissionRecord } from "./failed-submissions";
 import { selectChildBranch } from "./message-branches";
@@ -34,6 +35,7 @@ import {
 import { reconcileTurnIds } from "./turn-reconcile";
 import type { ConnectionProblem } from "./turn-report";
 import { restoredFailedMessage } from "./unsent-message";
+import { runsInOtherVersion } from "./versions";
 import type { WorkspaceMode } from "./workspace-mode";
 
 export interface ConversationReducerOptions {
@@ -108,6 +110,7 @@ export type Action =
   | { type: "QUEUE_MESSAGE"; key: string; message: QueuedMessage }
   | { type: "OFFER_QUEUED"; key: string; ids: string[]; turnId: string }
   | { type: "DROP_QUEUED"; key: string; ids: string[] }
+  | { type: "SET_UNSENT_EDIT"; key: string; edit: UnsentEdit | null }
   | { type: "STREAM_TOUCH"; key: string }
   | { type: "STREAM_EVENT"; key: string; event: StreamEvent }
   | {
@@ -492,7 +495,7 @@ function reduce(
     }
     case "DISCARD_FAILED_SUBMISSION": {
       const session = state.sessions[action.key];
-      if (!session || session.isStreaming) return state;
+      if (!session || (session.isStreaming && !runsInOtherVersion(session))) return state;
       const target = session.messages.find(message =>
         message.id === action.messageId && message.role === "user" &&
         message.failedSubmission && message.failedSubmissionId === action.submissionId && action.messageId < 0);
@@ -521,7 +524,7 @@ function reduce(
           ...state.sessions,
           [action.key]: {
             ...session, messages, selectedBranches,
-            status: messages.some(message => message.failedSubmission)
+            status: session.isStreaming || messages.some(message => message.failedSubmission)
               ? session.status : session.submissionBaseStatus,
             updatedAt: Date.now(),
           },
@@ -641,6 +644,14 @@ function reduce(
             updatedAt: Date.now(),
           },
         },
+      };
+    }
+    case "SET_UNSENT_EDIT": {
+      const session = state.sessions[action.key];
+      if (!session || session.unsentEdit === action.edit) return state;
+      return {
+        ...state,
+        sessions: { ...state.sessions, [action.key]: { ...session, unsentEdit: action.edit } },
       };
     }
     case "STREAM_TOUCH": {

@@ -4,25 +4,21 @@
 /** What the student does with a turn that is there already: stop it, answer its question, or have
  *  the answer written again. */
 import { newCommandId } from "@/contracts/parse/turn-command";
-import { hasPendingAskUserInMessages, pendingAskUserKeyInMessages } from "./ask-user-state";
+import { pendingAskUserKeyInMessages } from "./ask-user-state";
 import { decideFailedTurnReplay, isFailedTurnVisible } from "./chat-resend";
 import type { ConversationReader } from "./conversation-reader";
 import type { Conversations } from "./conversation-reducer";
 import type { MessageItem, MessageRequestSnapshot, SessionEntry } from "./conversation-state";
 import { buildVisiblePath, newestSeenBelow } from "./message-branches";
 import type { MessageSender } from "./message-sender";
-import type { SubmitUserReplyMessage } from "./protocol";
 import type { SessionDetail } from "./session-message";
-import type { TurnConnections } from "./turn-connections";
+import { askInTime } from "./time-limit";
+import type { TurnClient, TurnConnections } from "./turn-connections";
 import type { TurnQueue } from "./turn-queue";
 import type { TurnReport } from "./turn-report";
 import type { TurnRequests } from "./turn-requests";
-
-/** Free text, or one answer for each question asked. `turnId` is the turn that asked: another version
- *  of the answer can be the one that waits. */
-export type TutorReply =
-  | string
-  | { text?: string; answers?: Array<{ questionId: string; text: string }>; turnId?: string };
+import { replyCommand, type TutorReply } from "./tutor-reply";
+import { runsInOtherVersion } from "./versions";
 
 export interface TurnActionsOptions {
   conversations: Conversations;
@@ -31,7 +27,7 @@ export interface TurnActionsOptions {
   queue: TurnQueue;
   requests: TurnRequests;
   sender: MessageSender;
-  getSession(sessionId: string): Promise<SessionDetail>;
+  getSession(sessionId: string, signal?: AbortSignal): Promise<SessionDetail>;
   report: TurnReport;
   /** False when the page is gone; an error before it has begun. */
   isRunning(): boolean;
@@ -43,12 +39,17 @@ export interface TurnActionsOptions {
 export interface TurnActions {
   /** Stop the answer. It goes on when the server does not confirm that. */
   stop(): Promise<void>;
+  /** Stop the turn of a conversation that the server has named, on screen or not. The server can
+   *  still be saving it then. False: it did not confirm that, and the turn goes on. */
+  endTurn(key: string): Promise<boolean>;
   /** Answer what the tutor asked in the middle of its turn. False: no turn waits for it any more.
    *  Fails when the server does not say whether it got the reply. */
   reply(reply: TutorReply): Promise<boolean>;
   /** Write the last answer again. With `replay` the question keeps what it was first sent with,
    *  apart from the model and the language. */
   regenerate(replay?: boolean): Promise<void>;
+  /** Write the last answer again, or try its question again when it failed. */
+  answerAgain(): Promise<void>;
   /** Try a failed question again, whether the server has saved it or not. */
   retryFailed(): Promise<void>;
   /** The account has changed. */
@@ -85,6 +86,28 @@ export function createTurnActions(options: TurnActionsOptions): TurnActions {
     return key && session ? { key, session } : undefined;
   };
 
+  /** Undefined: no confirmation came. False: the server runs no such turn. */
+  const cancel = (client: TurnClient, turnId: string) =>
+    client.sendAwaitingAck({ type: "cancel_turn", turn_id: turnId }).catch(() => undefined);
+
+  async function endTurn(key: string): Promise<boolean> {
+    const turnId = conversations.get().sessions[key]?.activeTurnId;
+    const client = turnId ? connections.open(key)?.client : undefined;
+    if (!turnId || !client) return false;
+    const asked = generation();
+    const confirmed = await cancel(client, turnId);
+    if (asked !== generation() || confirmed === undefined) return false;
+    // It can have reported its end before the confirmation.
+    if (conversations.get().sessions[key]?.activeTurnId !== turnId) return true;
+    step(() => {
+      if (confirmed) connections.noteEnding(key, client);
+      connections.retire(key, client);
+      requests.submissions.delete(key);
+      dispatch({ type: "STREAM_END", key, turnId, status: "cancelled" });
+    });
+    return true;
+  }
+
   async function stop(): Promise<void> {
     const open = openConversation();
     if (!open) return;
@@ -94,8 +117,7 @@ export function createTurnActions(options: TurnActionsOptions): TurnActions {
     const startedTurns = connections.startedTurns(key);
     const client = connections.get(key)?.client;
     if (client && turnId) {
-      const confirmed = await client.sendAwaitingAck({ type: "cancel_turn", turn_id: turnId })
-        .catch(() => false);
+      const confirmed = await cancel(client, turnId);
       if (asked !== generation()) return;
       if (!confirmed) return report.onProblem({ code: "unreachable", turnEnded: false });
       // The turn was over before the stop was confirmed, and the next one may have begun.
@@ -120,23 +142,14 @@ export function createTurnActions(options: TurnActionsOptions): TurnActions {
 
   async function reply(given: TutorReply): Promise<boolean> {
     const open = openConversation();
-    const turnId = open?.session.activeTurnId;
-    // A turn that waits can be shown as not running, so the question on screen counts too.
-    if (!open || !turnId || (!open.session.isStreaming &&
-        !hasPendingAskUserInMessages(open.session.messages, turnId))) return false;
+    const message = open && replyCommand(open.session, given);
+    // The student cannot mean a question of a version that is not on screen.
+    if (!message || runsInOtherVersion(open.session)) return false;
     const { key, session } = open;
-    const { text, answers, turnId: askedIn } = typeof given === "string" ? { text: given } : given;
-    if (askedIn && askedIn !== turnId) return false;
-    const message: SubmitUserReplyMessage = {
-      type: "submit_user_reply",
-      turn_id: turnId,
-      ...(typeof text === "string" ? { text } : {}),
-      ...(Array.isArray(answers) ? { answers } : {}),
-    };
     const connection = connections.open(key);
     if (!connection) return false;
     const fingerprint = JSON.stringify([
-      message, pendingAskUserKeyInMessages(session.messages, turnId),
+      message, pendingAskUserKeyInMessages(session.messages, message.turn_id),
     ]);
     // The server may have taken a reply that it was not heard to confirm. Under the same id it
     // recognises it.
@@ -241,7 +254,7 @@ export function createTurnActions(options: TurnActionsOptions): TurnActions {
     lookingUp.add(key);
     let remote: SessionDetail;
     try {
-      remote = await options.getSession(sessionId);
+      remote = await askInTime((signal) => options.getSession(sessionId, signal));
     } catch {
       if (asked === generation()) report.onProblem({ code: "unreachable", turnEnded: false });
       return;
@@ -271,12 +284,18 @@ export function createTurnActions(options: TurnActionsOptions): TurnActions {
     if (options.isRunning()) await queue.holdDuring(work);
   };
   const regenerate = (replay = false) => holding(() => writeAgain(replay));
+  const retryFailed = () => holding(lookUpFailed);
 
   return {
     stop,
+    endTurn,
     reply,
     regenerate,
-    retryFailed: () => holding(lookUpFailed),
+    async answerAgain() {
+      const open = openConversation();
+      if (open) await (isFailed(open.session) ? retryFailed() : regenerate());
+    },
+    retryFailed,
     reset: () => lookingUp.clear(),
   };
 }

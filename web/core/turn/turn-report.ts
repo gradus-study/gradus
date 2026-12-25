@@ -22,6 +22,11 @@ export type TurnProblem =
   /** The browser's copies of unsent messages could not follow into the conversation the server
    *  made of the draft. A new chat still offers them. */
   | { code: "unsentNotMoved" }
+  /** The turn of another version did not end, so nothing was sent in the one on screen. */
+  | { code: "otherVersionNotStopped" }
+  /** The student went to another conversation before a reworded question was sent in this one.
+   *  The words are kept there. */
+  | { code: "editNotSent"; title: string }
   /** A question is still there, or may be. */
   | { code: "deleteFailed" }
   /** The server refused a request and says why. */

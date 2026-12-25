@@ -8,6 +8,7 @@ import type { Conversations } from "./conversation-reducer";
 import type { QueuedMessage, SendMessage, SessionEntry } from "./conversation-state";
 import type { TurnConnections } from "./turn-connections";
 import { isUnsent } from "./unsent-message";
+import { belongsTo, messagesInView, pathTo, questionInView } from "./versions";
 
 export interface TurnQueueOptions {
   conversations: Conversations;
@@ -38,9 +39,13 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
   function offer(key: string, session: SessionEntry): void {
     const turnId = session.activeTurnId;
     if (!session.isStreaming || !turnId) return;
-    const offers = (session.queuedMessages ?? []).filter(
+    const waiting = (session.queuedMessages ?? []).filter(
       (queued) => queued.steerable && queued.offeredTo !== turnId,
     );
+    if (!waiting.length) return;
+    const { messages } = session;
+    const running = pathTo(messages, messages.at(-1));
+    const offers = waiting.filter((queued) => belongsTo(queued, running, messages));
     if (!offers.length) return;
     conversations.dispatch({
       type: "OFFER_QUEUED", key, ids: offers.map((queued) => queued.id), turnId,
@@ -60,19 +65,23 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
   }
 
   // Once the turn has ended, what it never read goes as the next turn — one
-  // at a time, so later messages can steer that one in turn.
+  // at a time, so later messages can steer that one in turn. It goes below
+  // what is on screen, so one of another version waits until that is.
   function sendNext(key: string, session: SessionEntry): void {
-    const next = session.queuedMessages?.[0];
+    const waiting = session.queuedMessages;
     if (
-      !next ||
+      !waiting?.length ||
       session.isStreaming ||
       session.status === "running" ||
       // A send the server never received is retried by hand, not queued past.
       isUnsent(session) ||
       connections.isEnding(key) ||
       // The one before is still on its way out: its files, or what the server has by now.
-      [...preparing].some((message) => message.key === key)
+      [...preparing].some((message) => message.key === key || message.key === session.boundFromKey)
     ) return;
+    const inView = messagesInView(session);
+    const next = waiting.find((queued) => belongsTo(queued, inView, session.messages));
+    if (!next) return;
     // One step: with the message out of the queue but not taken yet, the one after it would go.
     conversations.step(() => {
       conversations.dispatch({ type: "DROP_QUEUED", key, ids: [next.id] });
@@ -91,10 +100,15 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
       }
     },
     add(message) {
-      const key = conversations.get().selectedKey;
-      if (!key) return;
+      const { selectedKey: key, sessions } = conversations.get();
+      const session = key ? sessions[key] : undefined;
+      if (!key || !session) return;
       conversations.dispatch({
-        type: "QUEUE_MESSAGE", key, message: { id: newCommandId(), ...message, offeredTo: null },
+        type: "QUEUE_MESSAGE",
+        key,
+        message: {
+          id: newCommandId(), ...message, offeredTo: null, question: questionInView(session),
+        },
       });
     },
     withdraw(id) {

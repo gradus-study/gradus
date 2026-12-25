@@ -31,7 +31,7 @@ import { useTranslation } from "react-i18next";
 import { updateNotebookEntry } from "@/lib/notebook-api";
 import { notifySessionsChanged } from "@/lib/session-events";
 import { shouldAppendEventContent } from "@/lib/stream";
-import { hasPendingAskUser } from "@/lib/ask-user-state";
+import { replyCommand } from "@/core/turn/tutor-reply";
 import {
   SUBMIT_CONNECT_RETRY_INTERVAL_MS,
   SUBMIT_CONNECT_RETRY_LIMIT,
@@ -663,30 +663,13 @@ export function QuizFollowupProvider({ children }: ProviderProps) {
         | {
             text?: string;
             answers?: Array<{ questionId: string; text: string }>;
+            turnId?: string;
           },
     ): Promise<boolean> => {
       const current = threadsRef.current[key];
-      const turnId = current?.activeTurnId;
-      if (!current || !turnId) return false;
-      // Allow submission either while the turn is still streaming OR while
-      // it's paused on an unresolved ask_user card (matches the main chat's
-      // ``submitUserReply`` guard).
-      const pendingAskUser = current.messages.some((m) =>
-        hasPendingAskUser(m.events, turnId),
-      );
-      if (!current.isStreaming && !pendingAskUser) return false;
+      const message = current && replyCommand(current, reply);
+      if (!message) return false;
 
-      const message: import("@/features/chat/model/protocol").SubmitUserReplyMessage =
-        {
-          type: "submit_user_reply",
-          turn_id: turnId,
-        };
-      if (typeof reply === "string") {
-        message.text = reply;
-      } else {
-        if (typeof reply.text === "string") message.text = reply.text;
-        if (Array.isArray(reply.answers)) message.answers = reply.answers;
-      }
       // Flip the thread back into the streaming state so the trace surface
       // shows the spinner while the resumed iteration runs. The runner is
       // already alive (ask_user pauses without disconnecting), so we just

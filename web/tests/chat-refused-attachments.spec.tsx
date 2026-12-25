@@ -164,7 +164,8 @@ it('replaces a message stored by an older page instead of repeating its request'
   expect(starts()).toEqual([])
   expect(fixture.replace).toHaveBeenCalledExactlyOnceWith(
     'old',
-    expect.objectContaining({ protocol_version: '8.0', content: 'unsent' })
+    expect.objectContaining({ protocol_version: '8.0', content: 'unsent' }),
+    expect.any(AbortSignal)
   )
 })
 

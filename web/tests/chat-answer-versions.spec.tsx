@@ -97,5 +97,5 @@ it("keeps the card while it is finished and saved, and says which turn it answer
   expect(reply).toHaveBeenCalledExactlyOnceWith({
     text: "The first", answers: [{ questionId: "q", text: "The first" }], turnId: "t1",
   });
-  expect(await screen.findByText(/your answer could not be sent/)).toBeInTheDocument();
+  expect(await screen.findByText(/your answer was not sent/)).toBeInTheDocument();
 });
