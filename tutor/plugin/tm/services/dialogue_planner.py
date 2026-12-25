@@ -1291,7 +1291,7 @@ class _Caller:
             return request.task
 
         async def answer() -> _Reply:
-            """The reply of the request that wins; when none does, the failure of the last."""
+            """The reply of the request that wins; when none does, how the planner's own ended."""
             waiting = {send(self._planner)}
             if streamed:
                 await asyncio.wait(waiting, timeout=SECOND_REQUEST_SECONDS)
@@ -1306,7 +1306,7 @@ class _Caller:
                     if request is winner:
                         return request.task.result()
                 if not waiting:
-                    return ended[-1].task.result()
+                    return requests[0].task.result()
 
         try:
             try:
@@ -1349,7 +1349,7 @@ class _Caller:
         if reply.get("broke_off"):
             log.warning("planner_reply_broke_off reason=%s calls=%d", why, len(reply["tool_calls"]))
         items = list(reply.get("output") or [])
-        if self._second is not self._planner:
+        if self._second.address != self._planner.address:
             # Another provider cannot read this one's reasoning, nor find an item by its id.
             items = [{key: value for key, value in item.items() if key != "id"} for item in items
                      if item.get("type") != "reasoning"]

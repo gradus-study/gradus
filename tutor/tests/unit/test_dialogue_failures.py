@@ -840,6 +840,22 @@ def test_an_answer_that_comes_only_with_its_last_event_wins_too():
     assert result.second_requests[0]["won"] == 2 and result.second_requests[0]["requests"][1]["first_output_seconds"] == 3.0
 
 
+@pytest.mark.parametrize("first, second", [(SECOND + 1, 0), (SECOND + 1, 5)], ids=["second fails first", "second fails last"])
+def test_when_both_fail_the_planners_own_failure_decides_on_another_try(first, second):
+    # The second failure is one that would not be worth another try.
+    answers = [(first, busy()), (second, httpx2.Response(400, text="bad")), (0, planned())]
+    bodies = []
+
+    async def upstream(request):
+        bodies.append(request)
+        pause, answer = answers[len(bodies) - 1]
+        await asyncio.sleep(pause)
+        return answer
+
+    result, _seconds = planner_seconds_of(upstream, "responses")
+    assert isinstance(result, dp.PlannerResult) and result.attempts == 2 and len(bodies) == 3
+
+
 def test_a_second_request_that_fails_leaves_the_first():
     result, seconds, upstream = raced(answering(SECOND + 3), busy())
     assert isinstance(result, dp.PlannerResult) and result.attempts == 1 and seconds == pytest.approx(SECOND + 3)
@@ -914,11 +930,12 @@ def test_the_second_request_may_go_to_another_model(second, asked):
 
 
 def test_reasoning_goes_back_only_to_the_provider_it_came_from():
-    for second, kinds in (("", ["reasoning", "function_call", "function_call_output"]), ("other", ["function_call", "function_call_output"])):
+    for second, kinds in (("", ["reasoning", "function_call", "function_call_output"]),
+                          ("resp", ["reasoning", "function_call", "function_call_output"]), ("other", ["function_call", "function_call_output"])):
         result, _seconds, upstream = raced(opening_a_page(1), answering(1), second_model=second)
         sent = after(upstream.bodies[1])
         assert isinstance(result, dp.PlannerResult) and [row["type"] for row in sent] == kinds
-        assert ("id" in sent[-2]) is (second == "")
+        assert ("id" in sent[-2]) is (second != "other")
 
 
 # ── cut-off answers at the gateway ──
