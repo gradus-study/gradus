@@ -131,10 +131,9 @@ export class CitationResolver {
    *
    * Two rows are dropped. One is every row of an event the stream delivered
    * twice: the stream identifies an event by `turn_id` + `seq`, and the chat
-   * reducer already discards such a frame (`hasTurnEvent`,
-   * `web/features/chat/ChatStateAdapter.tsx:830-842`, called at 1229), while
-   * the trace is paged by `after_seq`, so each `seq` arrives once
-   * (`ChatStateAdapter.tsx:2754-2770`). Different `seq`s are different
+   * reducer already discards such a frame (`hasTurnEvent` in
+   * `core/turn/conversation-reducer.ts`), while the trace is paged by
+   * `after_seq`, so each `seq` arrives once. Different `seq`s are different
    * emissions, but a repeated unnumbered row is still the same source: a
    * later aggregate can re-list an earlier row, and counting it again would
    * pull every later marker up one. The other is a repeated `n`: a later
