@@ -35,8 +35,8 @@
 - **`/chat` 有体积上限。** 超了先改成按需加载；要调高上限，在 PR 里附实测数字。
 - **从阅读器复制或保存图片，一律转成 PNG。**
 - **这里是旧界面，只修错误。** 新界面用 Vue 另写，只出静态页面，见 [ui.md](../docs/rules/ui.md#技术)。不加新功能，不新加 Next 的服务器端功能。除了下一条，不为整理而改。
-- **和后端通信、流式回答、公式处理抽成普通的 TypeScript，放进 `core/`，** 新界面还要用。里面不写界面文字，只能引用自己、`contracts/` 和 `.dependency-cruiser.cjs` 里列出的包，`npm run architecture:check` 会检查。
-- **`shared/api`、`shared/storage`、`shared/auth`、`features/chat/transport` 里多是转到 `core/` 的一行。** 改内容去 `core/`；测试要模拟，也写 `core/` 的路径，写旧路径挡不住核心层内部的调用。
+- **和后端通信、流式回答、公式处理抽成普通的 TypeScript，放进 `core/`，** 新界面还要用。里面不新写界面文字，只能引用自己、`contracts/` 和 `.dependency-cruiser.cjs` 里列出的包，`npm run architecture:check` 会检查。
+- **旧位置只剩转到 `core/` 的一行：** `shared/{api,storage,auth}`、`features/chat/transport`、`features/chat/model/protocol.ts`、`lib/recovery-principal.ts`，还有 `lib/workspace-scope.ts` 里算地址的部分。 改内容去 `core/`；测试要模拟，也写 `core/` 的路径，写旧路径挡不住核心层内部的调用。
 
 交互上已经定下的几条：
 
