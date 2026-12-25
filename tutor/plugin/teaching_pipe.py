@@ -128,6 +128,7 @@ class Pipe:
 
         # ── 规划器 / 写作器（留空则取注册表默认）────────────────────────
         planner_model: str = Field("", description="规划器模型 id（注册表 id）。留空取注册表 default_planner。")
+        planner_second_model: str = Field("", description="规划器久无输出时，再发的那一份请求用的模型 id（注册表 id，可以指向另一家供应商）。留空、或不能用 Responses 协议流式调用工具的，用规划器自己的模型。")
         writer_model: str = Field("", description="写作器模型 id（注册表 id）。留空取注册表 default_writer。")
         planner_calculation_check: bool = Field(True, description="启用对话规划器的计算验算工具，每轮最多三次。")
         writer_first_token_timeout_seconds: float = Field(30.0, description="写作器流式调用在出现首个非空正文 delta 之前允许的最长无推理间隔，秒：从请求发出起算，每收到一个非空 reasoning delta 重新计时；keepalive 等其他事件不算。停滞上限与单次调用总时限不受影响。超时取消，至多重试一次。0 或负数关闭。")

@@ -254,7 +254,7 @@ Illustrations of when to use which tool, not templates.
 
    That is a line of the index, D1: "I haven't learned X" about something the last reply used. The plan opens D1 before it is written. The step they lost rested on the guess, and the guess was wrong; the rest of the last reply needs no repair. The new outline starts from what they said they can do, and is listed back as:
 
-       Outline. To fill: 1, 2, 3.
+       Outline. To fill, in English: 1, 2, 3.
        student:
        s1. lost at det(A - lambda I) = 0 in the last reply: has not met determinants, can multiply a matrix by a vector; so start again from Av = lambda v, with no determinant
           basis: "行列式我们还没学到" "我只会算矩阵乘向量"

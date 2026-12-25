@@ -177,6 +177,37 @@ def test_new_words_of_a_line_take_its_old_claims_away():
     assert whole.unchecked == ()
 
 
+@pytest.mark.parametrize("written, stored", [
+    ("[source 9]", "[material 9]"), ("[Sources 2, 5]", "[material 2, 5]"), ("[source 2, source 5]; made up", "[material 2, material 5]; made up"),
+    ("[source 2]–[source 4]", "[material 2]–[material 4]"), ("[source9]", "[material9]"), ("[source: 9, p. 3]", "[material: 9, p. 3]"),
+    ("own knowledge of the [source term]", "own knowledge of the [source term]"),
+    ("“见 [source 9]”", "“见 [source 9]”"), ("own knowledge, source 9", "own knowledge, source 9"),
+])
+def test_a_source_is_kept_as_a_material(written, stored):
+    plan = read_plan(teaching_plan(points=[item("1", "a", written)], student=[assumption("s1", "b", written)]))
+    assert plan.points[0].notes[0].basis == plan.student[0].basis == stored
+    edited = fill_plan(plan, {"items": [{"id": "1", "notes": [{"line": 1, "basis": written}]}, {"id": "s1", "basis": written}]}).plan
+    assert edited.points[0].notes[0].basis == edited.student[0].basis == stored
+
+
+def test_a_source_that_is_not_there_is_missing_whatever_it_is_called():
+    plan = read_plan(teaching_plan(points=[item("1", "a", "[source 2, source 9]")]))
+    [problem] = citation_problems(plan, Given(frozenset({2})))
+    assert problem.code == "missing_citation" and problem.message.startswith("[material 9] ")
+
+
+@pytest.mark.parametrize("written, stored", [
+    ("low [source 9]", "low [9]"), ("low [source 6] [Sources 2, 5]", "low [6] [2, 5]"), ("low [material 9]", "low [9]"),
+    ("the [source term], a[3]", "the [source term], a[3]"), ("[point 1]", "[point 1]"),
+    ("they wrote “见 [source 9]” of it [source 2]", "they wrote “见 [source 9]” of it [2]")])
+def test_a_note_cites_a_source_by_its_number(written, stored):
+    plan = read_plan(teaching_plan(points=[item("1", written, run=[TRUE])]))
+    assert plan.points[0].notes[0].note == stored
+    # The same words again are no new words.
+    again = fill_plan(plan, {"items": [{"id": "1", "notes": [{"line": 1, "note": written}]}]})
+    assert again.plan.points[0].notes[0] == plan.points[0].notes[0]
+
+
 def test_a_line_may_rest_only_on_one_before_it():
     plan = read_plan(teaching_plan(points=[item("1", [line("a", "[line 1]"), line("b", "[line 1]"), line("c", "[line 1, 9]")])]))
     assert [(p.code, p.place) for p in citation_problems(plan, Given())] == [

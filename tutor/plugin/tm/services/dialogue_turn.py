@@ -736,7 +736,7 @@ class _Turn:
         planner = self._planner_model()
         writer = self.arm.writer_model or self.writer_id
         windows = []
-        for model in (planner, writer):
+        for model in filter(None, (planner, self._second_model(), writer)):
             try:
                 windows.append(ContextBudget.window(self.owner._reg_obj.resolve_model(model)))
             except Exception:  # noqa: BLE001 - an unknown model uses the 128K default
@@ -745,6 +745,10 @@ class _Turn:
 
     def _planner_model(self) -> str:
         return self.arm.planner_model or self.owner._planner_id(self.inputs.user_valves, "simple")
+
+    def _second_model(self) -> str:
+        """An arm that sets its own planner is there to be measured, so nothing else answers for it."""
+        return "" if self.arm.planner_model else str(getattr(self.valves, "planner_second_model", "") or "")
 
     def _turn_remaining(self) -> float:
         return self.started + TURN_BUDGET_SECONDS + self.planner_overrun - time.monotonic()
@@ -762,6 +766,7 @@ class _Turn:
         return PlannerContext(
             gateway=self.gateway, prompts=self.prompts,
             default_model=self.owner._planner_id(self.inputs.user_valves, "simple"),
+            second_model=self._second_model(),
             call_timeout=float(getattr(self.valves, "request_timeout", 240.0)),
             budget_seconds=self._planner_budget(),
             wiki=WikiReader(self.prompts),
@@ -786,7 +791,8 @@ class _Turn:
                                   "calculation_checks": list(outcome.calculation_checks),
                                   "search_notes": list(outcome.search_notes),
                                   "revisions": list(outcome.revisions),
-                                  "claim_runs": list(outcome.claim_runs)}
+                                  "claim_runs": list(outcome.claim_runs),
+                                  "second_requests": list(outcome.second_requests)}
         if isinstance(outcome, PlannerResult):
             plan = outcome.plan
             fields.update(completed_after=outcome.completed_after or None,
