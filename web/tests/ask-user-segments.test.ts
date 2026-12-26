@@ -211,6 +211,21 @@ test("a turn with no tool work is a single run of prose", () => {
   assert.deepEqual(leadingTraceEvents(events, segments), []);
 });
 
+test("a legacy user-input event with missing message text does not add a blank row", () => {
+  const segments = extractMessageSegments([
+    event("content", {}, "Before."),
+    event("progress", {
+      trace_kind: "user_input",
+      user_inputs: [null, {}, { content: "  " }],
+    }),
+    event("content", {}, " After."),
+  ]);
+
+  assert.deepEqual(segments, [
+    { kind: "text", text: "Before. After.", key: "t0" },
+  ]);
+});
+
 test("each card gets the rounds that followed it", () => {
   const segments = extractMessageSegments([
     askUserCard("call-1"),
