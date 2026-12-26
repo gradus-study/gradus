@@ -1,6 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 /** One opened book or file: what an interface shows while a student reads it. */
-import { onPageAccountLeft, pageAccount } from "../account/recovery-principal";
+import { onPageAccountLeft } from "../account/recovery-principal";
 import type { Source } from "../answer/sources";
 import { createStore, type Readable, type Store } from "../store";
 import { AttachmentReaderDataSource, decodeLibrarySlidesId, failureOf } from "./attachment-file";
@@ -8,7 +8,8 @@ import { decodeReaderAttachmentId, encodeReaderAttachmentId } from "./attachment
 import { decodeReaderBookId, encodeReaderBookId } from "./book-id";
 import { ExistingApiReaderDataSource } from "./library-book";
 import { ReaderPageCache } from "./page-cache";
-import { LocalReaderPositionStore } from "./preferences";
+import { LocalReaderPositionStore, readerUserId } from "./preferences";
+import { forgetRead, rememberRead } from "./recent";
 import type { ReaderBlock, ReaderBook, ReaderDataSource, ReaderPage } from "./types";
 
 /** `text` is what was read out of the pages; `original` is the pages as they look. */
@@ -95,8 +96,7 @@ function sourceOf(bookId: string): ReaderDataSource {
 /** Where the older interface keeps the position, so that both open the same page. */
 function positionOf(bookId: string) {
   const positions = new LocalReaderPositionStore();
-  const account = pageAccount();
-  const userId = account?.startsWith("user:") ? account.slice("user:".length) : null;
+  const userId = readerUserId();
   return {
     load(): number | null {
       const page = Number(positions.load(userId, bookId));
@@ -112,8 +112,9 @@ function whyNot({ failure, unavailable }: ReaderBook) {
 }
 
 /** Finish `checkAccount()` first: the page where reading stopped belongs to an account. When that
- *  account leaves this page, the book is `unavailable` for good and nothing of it is left to show. Do not open it
- *  again as soon as it says `accountChanged`: `pageAccount()` still names the one who left. */
+ *  account leaves this page, the book is `unavailable` for good and nothing of it is left to show.
+ *  Do not open it again as soon as it says `accountChanged`: `pageAccount()` still names the one who
+ *  left. */
 export function openBook(at: BookPlace): Reading {
   const { bookId, page: asked, title: knownTitle } = placeOf(at);
   const source = sourceOf(bookId);
@@ -148,6 +149,7 @@ export function openBook(at: BookPlace): Reading {
     const title = (book.title === documentKey ? documentKey.split("/").pop() : book.title) || knownTitle;
     const why = whyNot(book);
     if (why) {
+      if (why === "deleted" || why === "deletedOrNotAllowed") forgetRead(bookId);
       state.set({
         is: "unavailable", title, why,
         canRetry: Boolean(book.failure), downloadUrl: book.fileUrl ?? null,
@@ -173,6 +175,7 @@ export function openBook(at: BookPlace): Reading {
         : book.fileView === "image" && book.fileUrl ? { url: book.fileUrl, kind: "image" } : null,
     });
     if (hasMoved) position.save(page);
+    if (documentKey) rememberRead(bookId, title ?? "");
     for (const one of pages.values()) one.load();
   }
 

@@ -4,11 +4,14 @@ import type { Conversation } from "../../core/turn/conversation";
 import type { Message } from "../../core/turn/messages";
 
 defineProps<{ talk: Conversation; message: Message }>();
+const emit = defineEmits<{ keep: [fileId: string] }>();
 </script>
 
 <template>
   {{ message.text }}
-  <span v-for="file in message.files" :key="file.id ?? file.filename" class="quiet">［{{ file.filename }}］</span>
+  <span v-for="file in message.files" :key="file.id ?? file.filename" class="quiet">
+    ［{{ file.filename }}］<button v-if="file.id && message.id" @click="emit('keep', file.id)">存进书架</button>
+  </span>
   <button v-if="message.id" @click="talk.composer.reword(message.key)">改</button>
   <button @click="talk.deleteQuestion(message.key)">删</button>
   <span v-if="message.versions" class="quiet">
