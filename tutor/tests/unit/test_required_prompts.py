@@ -132,6 +132,19 @@ def test_create_app_refuses_when_one_section_is_missing(tmp_path: Path) -> None:
     assert str(merged) + "#recap_header" in str(caught.value)
 
 
+def test_create_app_refuses_an_empty_prompt(tmp_path: Path) -> None:
+    runtime = _runtime_copy(tmp_path)
+    core = runtime / "prompts" / "dialogue" / "planner" / "core.md"
+    core.write_text("", encoding="utf-8")
+    config = ServiceConfig.from_env(
+        {"TM_SERVICE_TOKEN": "test-required-prompts-token", "TM_RUNTIME_DIR": str(runtime)}
+    )
+
+    with pytest.raises(RuntimeError) as caught:
+        create_app(config)
+    assert str(core) in str(caught.value)
+
+
 def test_startup_check_lists_every_missing_path(tmp_path: Path) -> None:
     registry = PromptRegistry(tmp_path)
     with pytest.raises(RequiredPromptsMissing) as caught:
