@@ -58,7 +58,7 @@ def _coerce_bool(value: Any, default: bool) -> bool:
     return default
 
 
-def _resolve_turn_outcome(
+def resolve_turn_outcome(
     assistant_events: Sequence[dict[str, Any]],
     done_event: StreamEvent | None,
 ) -> tuple[str, str]:
@@ -84,7 +84,7 @@ def _resolve_turn_outcome(
     return status, error
 
 
-def _resolve_turn_failure_metadata(
+def resolve_turn_failure_metadata(
     assistant_events: Sequence[dict[str, Any]],
 ) -> tuple[str, bool]:
     """Recover structured failure metadata from a terminal error event."""
@@ -421,7 +421,7 @@ _TITLE_ERROR_PREFIXES: tuple[str, ...] = (
 )
 
 
-def _looks_like_error_payload(text: str) -> bool:
+def looks_like_error_payload(text: str) -> bool:
     """Report whether a generated title is really a failure message.
 
     Kept deliberately narrow. A real title is a handful of words naming a
@@ -439,7 +439,7 @@ def _looks_like_error_payload(text: str) -> bool:
     return any(lowered.startswith(prefix) for prefix in _TITLE_ERROR_PREFIXES)
 
 
-def _sanitize_session_title(raw: str) -> str:
+def sanitize_session_title(raw: str) -> str:
     """Trim the noise LLMs love to add to short titles.
 
     Strips model reasoning tags, surrounding quotes, leading "Title:" labels,
@@ -725,7 +725,7 @@ def _normalize_filename_list(raw: dict[str, Any]) -> list[str]:
     return cleaned
 
 
-def _extract_followup_question_context(
+def extract_followup_question_context(
     config: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
     if not isinstance(config, dict):
@@ -835,7 +835,7 @@ def _extract_side_chat_context(
     if not isinstance(raw, dict):
         return None
     if raw.get("selected_text") and raw.get("scope") != "conversation":
-        return _extract_selection_tutor_context({"selection_tutor_context": raw})
+        return extract_selection_tutor_context({"selection_tutor_context": raw})
     parent_session_id = str(raw.get("parent_session_id", "") or "").strip()
     if not parent_session_id:
         return None
@@ -888,7 +888,7 @@ async def _resolve_side_chat_context(
     """Read the parent conversation a side chat is about, fresh every turn so
     the thread never answers from a stale copy."""
     if context.get("selected_text"):
-        return await _resolve_selection_tutor_context(store, context)
+        return await resolve_selection_tutor_context(store, context)
     resolved = dict(context)
     leaf = resolved.get("source_message_id")
     try:
@@ -926,7 +926,7 @@ def _extract_regenerate_flag(config: dict[str, Any] | None) -> bool:
     return bool(raw)
 
 
-def _format_followup_question_context(context: dict[str, Any], language: str = "en") -> str:
+def format_followup_question_context(context: dict[str, Any], language: str = "en") -> str:
     options = context.get("options") or {}
     option_lines = []
     if isinstance(options, dict) and options:
@@ -1066,7 +1066,7 @@ def _format_followup_question_context(context: dict[str, Any], language: str = "
 
 def _format_side_chat_context(context: dict[str, Any], language: str = "en") -> str:
     if context.get("selected_text"):
-        return _format_selection_tutor_context(context, language)
+        return format_selection_tutor_context(context, language)
     parent_session_id = str(context.get("parent_session_id") or "").strip() or "(none)"
     messages = context.get("conversation_messages") or []
     zh = str(language or "en").lower().startswith("zh")
@@ -1150,7 +1150,7 @@ class _TurnExecution:
 SELECTION_TUTOR_MAX_CHARS = 12_000
 
 
-def _extract_selection_tutor_context(
+def extract_selection_tutor_context(
     config: dict[str, Any] | None,
 ) -> dict[str, Any] | None:
     """Remove and normalize context for the Little Tutor side thread.
@@ -1311,7 +1311,7 @@ def _selection_is_grounded(source_text: str, selected_text: str) -> bool:
     return _markdown_selection_is_grounded(source, normalized_selected)
 
 
-async def _resolve_selection_tutor_context(
+async def resolve_selection_tutor_context(
     store: Any,
     context: dict[str, Any],
 ) -> dict[str, Any]:
@@ -1407,7 +1407,7 @@ async def _resolve_selection_tutor_context(
     return resolved
 
 
-def _format_selection_tutor_context(context: dict[str, Any], language: str = "en") -> str:
+def format_selection_tutor_context(context: dict[str, Any], language: str = "en") -> str:
     if context.get("scope") == "conversation":
         return _format_side_chat_context(context, language=language)
     selected_text = context.get("selected_text", "").strip()
