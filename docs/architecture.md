@@ -61,7 +61,7 @@
 | `users/<账号 ID>/` | 其他账号的数据，里面的结构和 `user/` 相同 |
 | `knowledge_bases/` | 资料库的原文件和索引，每个版本一份 `tm_fts.sqlite3` |
 | `parse_cache/` | 文档解析的缓存 |
-| `system/` | 账号资料、登录会话、权限和审计 |
+| `system/` | 账号资料、登录会话、权限和审计；每个账号的阅读位置 `reading/positions.sqlite3` |
 
 - 只用 SQLite，没有换成 PostgreSQL 或 MySQL 的设置。
 - 学生自建的工作区可以在别的目录，它的学习数据在该目录的 `.deeptutor/data/`，备份时别漏掉。见 [workspace](../deeptutor/services/workspace/README.md)。

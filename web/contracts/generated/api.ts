@@ -1400,12 +1400,36 @@ export interface paths {
     };
     /**
      * Get one catalogue book, or learn that it is gone
-     * @description Answers for one exact library document, not for a page of the catalogue, with the row the catalogue lists for it. A deleted book and a library the caller cannot see get the same answer. A browser opens a book with it, and clears a deleted failed upload's tombstone, without having to load every page of a large library.
+     * @description Answers for one exact library document, not for a page of the catalogue, with the row the catalogue lists for it and where the caller stopped reading. A deleted book and a library the caller cannot see get the same answer. A browser opens a book with it, and clears a deleted failed upload's tombstone, without having to load every page of a large library.
      */
     readonly get: operations["book_presence_api_kb_catalog_book_get"];
     readonly put?: never;
     readonly post?: never;
     readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/kb-catalog/book/position": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly get?: never;
+    /**
+     * Record the page the caller has open in a book
+     * @description The later `read_at` wins, in whatever order devices send theirs; a time well ahead of the server's counts as now. Answers with the position that holds. 404 for a book the caller cannot open, 422 for a page past its end.
+     */
+    readonly put: operations["save_position_api_kb_catalog_book_position_put"];
+    readonly post?: never;
+    /**
+     * Take a book off the caller's recent reading
+     * @description Forgets the page as well. Takes `kb_id` and `document_key` as the list gives them, and succeeds when nothing is recorded.
+     */
+    readonly delete: operations["clear_position_api_kb_catalog_book_position_delete"];
     readonly options?: never;
     readonly head?: never;
     readonly patch?: never;
@@ -1423,6 +1447,26 @@ export interface paths {
      * @description Metadata-only catalogue of the books in the libraries the caller may read. Shared admin libraries are readable by every regular account; write access stays admin-only. Searching matches title, author, translator, ISBN and file name — never book text.
      */
     readonly get: operations["list_books_api_kb_catalog_books_get"];
+    readonly put?: never;
+    readonly post?: never;
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/kb-catalog/reading": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /**
+     * List the books the caller read last
+     * @description Newest first. A book that is gone or that the caller may no longer read is left out, and listed again when it is back.
+     */
+    readonly get: operations["recent_books_api_kb_catalog_reading_get"];
     readonly put?: never;
     readonly post?: never;
     readonly delete?: never;
@@ -8245,11 +8289,15 @@ export interface components {
      *
      *     ``book_id`` is computed from the request as it was written; to open the book
      *     use ``book.book_id``, which can differ.
+     *
+     *     ``position`` is where the caller stopped reading, null when nothing is recorded
+     *     or it could not be looked up.
      */
     readonly BookPresenceModel: {
       readonly book: components["schemas"]["CatalogBookModel"] | null;
       /** Book Id */
       readonly book_id: string;
+      readonly position: components["schemas"]["ReadingPositionModel"] | null;
       /** Present */
       readonly present: boolean;
     };
@@ -11237,6 +11285,35 @@ export interface components {
       readonly type: "quote";
     };
     /**
+     * ReadingPositionModel
+     * @description The page the caller last had open in a book.
+     *
+     *     ``page`` is the physical page counted from 1. ``read_at`` is when the student
+     *     turned to it, in Unix seconds, not when it was sent.
+     */
+    readonly ReadingPositionModel: {
+      /** Page */
+      readonly page: number;
+      /** Read At */
+      readonly read_at: number;
+    };
+    /**
+     * RecentBookModel
+     * @description One book the caller has read, as the catalogue lists it.
+     */
+    readonly RecentBookModel: {
+      readonly book: components["schemas"]["CatalogBookModel"];
+      readonly position: components["schemas"]["ReadingPositionModel"];
+    };
+    /**
+     * RecentBooksResponse
+     * @description The books the caller read last, newest first.
+     */
+    readonly RecentBooksResponse: {
+      /** Books */
+      readonly books: readonly components["schemas"]["RecentBookModel"][];
+    };
+    /**
      * ReflowPageBlock
      * @description One allow-listed HTML block returned by the reader.
      */
@@ -13317,6 +13394,11 @@ export type SchemaQuizResultItem = components["schemas"]["QuizResultItem"];
 export type SchemaQuizResultsRequest =
   components["schemas"]["QuizResultsRequest"];
 export type SchemaQuotedPassage = components["schemas"]["QuotedPassage"];
+export type SchemaReadingPositionModel =
+  components["schemas"]["ReadingPositionModel"];
+export type SchemaRecentBookModel = components["schemas"]["RecentBookModel"];
+export type SchemaRecentBooksResponse =
+  components["schemas"]["RecentBooksResponse"];
 export type SchemaReflowPageBlock = components["schemas"]["ReflowPageBlock"];
 export type SchemaReflowPageResponse =
   components["schemas"]["ReflowPageResponse"];
@@ -16585,6 +16667,80 @@ export interface operations {
       };
     };
   };
+  readonly save_position_api_kb_catalog_book_position_put: {
+    readonly parameters: {
+      readonly query: {
+        readonly document_key: string;
+        readonly kb: string;
+      };
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path?: never;
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody: {
+      readonly content: {
+        readonly "application/json": components["schemas"]["ReadingPositionModel"];
+      };
+    };
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["ReadingPositionModel"];
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly clear_position_api_kb_catalog_book_position_delete: {
+    readonly parameters: {
+      readonly query: {
+        readonly document_key: string;
+        readonly kb: string;
+      };
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path?: never;
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 204: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
   readonly list_books_api_kb_catalog_books_get: {
     readonly parameters: {
       readonly query?: {
@@ -16632,6 +16788,41 @@ export interface operations {
         };
         content: {
           readonly "application/json": components["schemas"]["CatalogResponse"];
+        };
+      };
+      /** @description Validation Error */
+      readonly 422: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["HTTPValidationError"];
+        };
+      };
+    };
+  };
+  readonly recent_books_api_kb_catalog_reading_get: {
+    readonly parameters: {
+      readonly query?: {
+        readonly limit?: number;
+      };
+      readonly header?: {
+        readonly Authorization?: string | null;
+      };
+      readonly path?: never;
+      readonly cookie?: {
+        readonly dt_token?: string | null;
+      };
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description Successful Response */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["RecentBooksResponse"];
         };
       };
       /** @description Validation Error */
