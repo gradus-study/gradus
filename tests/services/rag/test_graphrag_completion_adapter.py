@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Regression tests for DeepTutor's GraphRAG completion compatibility seam."""
 
 from __future__ import annotations
