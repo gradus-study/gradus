@@ -12,7 +12,7 @@ import { keepSame } from "../turn/keep-same";
 import type { TurnReport } from "../turn/turn-report";
 import { createStore, type Readable } from "../store";
 import { randomUuid } from "../random-uuid";
-import type { DraftContent, Drafts } from "./drafts";
+import { asOrdinary, type DraftContent, type Drafts, type Edit } from "./drafts";
 import { fileSizeLimit, loadAttachmentLimits, MESSAGE_LIMITS } from "./limits";
 import {
   type AttachmentFailure, type AttachmentRejectionReason, discardPending, type DraftAttachment,
@@ -53,6 +53,9 @@ export interface ComposerState {
   items: ComposerItem[];
   /** `files`: waits for them, which `cancelSend` ends. `message`: is being handed over. */
   sending: "files" | "message" | null;
+  /** The key of the question that this is a new wording of. It can go out while nothing is being
+   *  answered and that question is on screen. */
+  rewording: string | null;
   canSend: boolean;
   /** False when the browser cannot store it: a reload would lose it. */
   isKept: boolean;
@@ -72,6 +75,11 @@ export interface Composer {
    *  the message before is still on its way. The tutor's question takes the words only. */
   send(): Promise<boolean>;
   cancelSend(): void;
+  /** Put a saved question into the box, with its files and quotes. What is there now comes back
+   *  once the wording is sent or dropped. False when another one is being reworded, or a message is
+   *  being handed over. */
+  reword(messageKey: string): boolean;
+  stopRewording(): void;
 }
 
 /** The conversation as its composer sees it. */
@@ -82,18 +90,32 @@ export interface ComposerPlace {
   subscribe(listener: () => void): () => void;
   /** Of a new conversation: the id it has got, `lost` when it will get none, or neither yet. */
   outcome(): { id: string } | "lost" | null;
-  /** Like `Conversation.ask`, but what was not taken stays with the composer. */
-  say(text: string, files: MessageAttachment[]): Promise<{ text: boolean; files: boolean }>;
-  tookReturned(): void;
+  /** Like `Conversation.ask`, but what was not taken stays with the composer. `waitingId`: it is
+   *  only in the memory of this page as long as it `isWaiting`. */
+  say(text: string, files: MessageAttachment[], edit?: Edit):
+    Promise<{ text: boolean; files: boolean; waitingId?: string }>;
+  /** Null once the conversation itself is gone from this page. */
+  isWaiting(id: string): boolean | null;
+  /** Take over `status.returned`. */
+  tookReturned(): Edit | undefined;
+  /** What a question on screen says; null when it is no saved one. */
+  question(key: string): { edit: Edit; text: string; files: MessageAttachment[] } | null;
+  /** `missing`: this page does not have that question, which another page may have. */
+  find(edit: Edit): { key: string; is: "inView" | "elsewhere" | "missing" | "notLoaded" };
 }
 
 export interface OpenedComposer {
   /** For the interface. From now on it takes in what comes back from the conversation. */
   use(): Composer;
+  /** A message that waited and was taken back. */
+  putBack(message: { text: string; files: MessageAttachment[] }): void;
+  /** The conversation is being read from the server. Call the result once all of it is there. */
+  reading(): () => void;
   /** Another conversation is open. */
   leave(): void;
 }
 
+const NOTHING: DraftContent = { text: "", selection: null, attachments: [] };
 const NOWHERE = new Set<Status["phase"]>(["loading", "unavailable", "accountChanged"]);
 
 const idOf = ({ uploadKey, stored, sent, text, filename }: DraftAttachment) =>
@@ -140,19 +162,25 @@ export function createComposers(drafts: Drafts, onProblem: TurnReport["onProblem
     let isUsed = false;
     let stopWaiting: (() => void) | undefined;
     let expiry: ReturnType<typeof setTimeout> | undefined;
-    /** What the last message brought, as it was in the box. */
-    let lastFiles: DraftAttachment[] = [];
+    /** What the messages brought, as it was in the box. */
+    let sentFiles: DraftAttachment[] = [];
+    /** What waits for the running answer, the latest first. */
+    let waiting: { taken: DraftContent; forget(): void }[] = [];
 
     function draw(): ComposerState {
-      const { text, selection, attachments } = content.get();
+      const { text, selection, attachments, rewording } = content.get();
       const items = attachments.map(itemOf);
+      const question = rewording && place.find(rewording.edit);
       const { phase } = place.status.get();
       // The tutor's question is answered in words, whatever the files are at.
       const hasEnough = phase === "waitingForStudent" ? text.trim()
         : (text.trim() || items.length) && !items.some(({ state }) => state.is === "failed");
       const canSend = sending === null && place.isCurrent() && !NOWHERE.has(phase) &&
-        Boolean(hasEnough);
-      return { text, selection, items, sending, canSend, isKept: draft.isKept.get() };
+        Boolean(hasEnough) && (!rewording || (phase === "idle" && question?.is === "inView"));
+      return {
+        text, selection, items, sending, canSend, isKept: draft.isKept.get(),
+        rewording: question?.key ?? null,
+      };
     }
     const state = createStore(draw());
     function look(): void {
@@ -169,28 +197,57 @@ export function createComposers(drafts: Drafts, onProblem: TurnReport["onProblem
       look();
     };
 
+    const missing = (filename: string): DraftAttachment =>
+      ({ filename, uploadKey: randomUuid(), failed: { code: "missing" } });
+    /** The files of a message as the box has them. */
+    const inBox = (files: MessageAttachment[]) => files.map((file) => {
+      const pending = fromMessageAttachment(file);
+      return sentFiles.find(({ stored }) => stored && stored.id === file.id) ??
+        (pending ? toDraftAttachment(pending) : missing(file.filename ?? ""));
+    });
     /** What came back from the conversation. */
     function takeReturned(): void {
       const { returned } = place.status.get();
       if (!isUsed || !returned || !place.isCurrent()) return;
-      place.tookReturned();
+      const edit = place.tookReturned();
       const { text, files, refused } = returned;
-      const attachments = files.flatMap((file) => {
-        const known = lastFiles.find(({ stored }) => stored && stored.id === file.id);
-        const pending = known ? null : fromMessageAttachment(file);
-        return known ?? (pending ? toDraftAttachment(pending) : []);
+      draft.putBack({
+        text, selection: null, attachments: [...inBox(files), ...(refused ?? []).map(missing)],
+        ...(edit ? { rewording: { edit, before: NOTHING } } : {}),
       });
-      const missing = (refused ?? []).map((filename): DraftAttachment =>
-        ({ filename, uploadKey: randomUuid(), failed: { code: "missing" } }));
-      draft.putBack({ text, selection: null, attachments: [...attachments, ...missing] });
       if (refused) onProblem({ code: "filesRefused", missing: refused });
     }
 
+    const isIn = (itemId: string, { attachments }: DraftContent) =>
+      attachments.some((item) => idOf(item) === itemId);
+    /** The text that has this file: in the box, or put aside for a wording. */
+    function textWith(itemId: string): DraftContent {
+      const now = content.get();
+      return now.rewording && !isIn(itemId, now) ? now.rewording.before : now;
+    }
     const find = (itemId: string) =>
-      content.get().attachments.find((item) => idOf(item) === itemId);
-    const replace = (itemId: string, ...by: DraftAttachment[]) => draft.change({
-      attachments: content.get().attachments.flatMap((item) => idOf(item) === itemId ? by : [item]),
-    });
+      textWith(itemId).attachments.find((item) => idOf(item) === itemId);
+    function replace(itemId: string, ...by: DraftAttachment[]): void {
+      const { rewording } = content.get();
+      const text = textWith(itemId);
+      const attachments = text.attachments.flatMap((item) => idOf(item) === itemId ? by : [item]);
+      if (rewording?.before !== text) return draft.change({ attachments });
+      draft.change({ rewording: { ...rewording, before: { ...text, attachments } } });
+    }
+    /** The question of the wording, once this page has had it. */
+    let known: number | undefined;
+    /** Without its question, a wording becomes ordinary words. Another tab can have asked that
+     *  question just now, so it is gone only when it was here before, or when the server does not
+     *  have it either. */
+    function checkRewording(isRead = false): void {
+      const now = content.get();
+      if (!now.rewording || !place.isCurrent()) return;
+      const { messageId } = now.rewording.edit;
+      const { is } = place.find(now.rewording.edit);
+      if (is === "inView" || is === "elsewhere") known = messageId;
+      if (is !== "missing" || !(isRead || known === messageId)) return;
+      draft.change({ rewording: undefined, ...asOrdinary(now) });
+    }
 
     async function prepare(key: string, file: File): Promise<void> {
       const { prepared: [prepared], unreadable } =
@@ -199,7 +256,7 @@ export function createComposers(drafts: Drafts, onProblem: TurnReport["onProblem
       const placeholder = find(key);
       // Taken away meanwhile, or the account has changed.
       if (!placeholder) return;
-      const others = content.get().attachments.flatMap((item) =>
+      const others = textWith(key).attachments.flatMap((item) =>
         item.uploadKey && preparing.has(item.uploadKey) ? [] : fromDraftAttachment(item) ?? []);
       const { accepted, rejected } =
         selectAttachmentFiles(prepared ? [prepared] : [], newFileTotals(others), limits);
@@ -242,13 +299,15 @@ export function createComposers(drafts: Drafts, onProblem: TurnReport["onProblem
       const { attachments } = content.get();
       const taken = draft.take(
         attachments.some((item) => stateOf(item).is !== "ready") ? attachments : []);
-      lastFiles = taken.attachments;
+      sentFiles = [...taken.attachments, ...sentFiles];
       const files = taken.attachments.flatMap((item) => fromDraftAttachment(item) ?? []);
-      let isTaken = { text: false, files: false };
+      let isTaken: Awaited<ReturnType<ComposerPlace["say"]>> = { text: false, files: false };
       try {
-        isTaken = await place.say(taken.text, files.map(toOutgoingAttachment));
+        isTaken = await place.say(
+          taken.text, files.map(toOutgoingAttachment), taken.rewording?.edit);
       } finally {
         if (!isTaken.text) draft.putBack(taken);
+        else if (isTaken.waitingId) keepWhileWaiting(isTaken.waitingId, taken);
         else {
           if (!isTaken.files && files.length) draft.putBack({ ...taken, text: "", selection: null });
           draft.arrived(taken);
@@ -258,23 +317,60 @@ export function createComposers(drafts: Drafts, onProblem: TurnReport["onProblem
       return isTaken.text;
     }
 
+    /** Once it is not in the queue any more, the turn has read it, the browser has it as an unsent
+     *  message, or it is in the box again. */
+    function keepWhileWaiting(id: string, taken: DraftContent): void {
+      const check = () => {
+        const isWaiting = place.isWaiting(id);
+        if (isWaiting) return;
+        one.forget();
+        if (isWaiting === false) draft.arrived(taken);
+        else draft.letGo(taken);
+      };
+      const stop = place.subscribe(check);
+      const one = { taken, forget() {
+        stop();
+        waiting = waiting.filter((other) => other !== one);
+      } };
+      waiting = [one, ...waiting];
+      check();
+    }
+
     /** A new conversation has got its id, or never will. */
     function settle(): void {
       const outcome = place.outcome();
       if (!outcome) return draft.begun();
-      if (outcome === "lost") return draft.giveUp();
+      if (outcome === "lost") {
+        // Nobody can go back to where they wait.
+        if (!place.isCurrent()) waiting.forEach(({ taken, forget }) => {
+          forget();
+          draft.putBack(taken);
+        });
+        return draft.giveUp();
+      }
       stopOutcome();
       draft.named(outcome.id);
     }
     const stopOutcome = sessionId === null ? place.subscribe(settle) : () => {};
 
     const stops = [
-      content.subscribe(look), draft.isKept.subscribe(look), subscribeToUploads(look),
+      content.subscribe(() => {
+        checkRewording();
+        look();
+      }),
+      draft.isKept.subscribe(look), subscribeToUploads(look),
       place.status.subscribe(() => {
         takeReturned();
         look();
       }),
+      // Another version on screen changes nothing in the status.
+      place.subscribe(() => {
+        if (!content.get().rewording) return;
+        checkRewording();
+        look();
+      }),
     ];
+    checkRewording();
     look();
 
     const composer: Composer = {
@@ -335,6 +431,24 @@ export function createComposers(drafts: Drafts, onProblem: TurnReport["onProblem
         }
       },
       cancelSend: () => stopWaiting?.(),
+      reword(messageKey) {
+        const question = place.isCurrent() && !sending ? place.question(messageKey) : null;
+        if (!question) return false;
+        const { rewording, ...before } = content.get();
+        if (rewording) return rewording.edit.messageId === question.edit.messageId;
+        const { edit, text, files } = question;
+        draft.change({
+          text, selection: null, attachments: inBox(files), rewording: { edit, before },
+        });
+        return true;
+      },
+      stopRewording() {
+        const { rewording, attachments } = content.get();
+        if (!rewording || !place.isCurrent()) return;
+        stopWaiting?.();
+        draft.change({ rewording: undefined, ...rewording.before });
+        attachments.map(fromDraftAttachment).forEach((item) => item && discardPending(item));
+      },
     };
     return {
       use() {
@@ -343,6 +457,14 @@ export function createComposers(drafts: Drafts, onProblem: TurnReport["onProblem
           takeReturned();
         }
         return composer;
+      },
+      putBack: ({ text, files }) =>
+        draft.putBack({ text, selection: null, attachments: inBox(files) }),
+      reading() {
+        // One that comes later can be of a question that the server did not have then.
+        const before = content.get().rewording?.edit.messageId;
+        return () => checkRewording(
+          before !== undefined && content.get().rewording?.edit.messageId === before);
       },
       leave() {
         stopWaiting?.();

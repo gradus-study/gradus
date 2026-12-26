@@ -449,3 +449,12 @@ test("words that go along to the conversation do not stay in the new one of anot
   const after = tab();
   assert.deepEqual([text(after.open("s1")), text(after.open(null))], ["Why?", ""]);
 });
+
+test("a file that arrives while its text is put aside for a wording is stored with its place", async () => {
+  const draft = tab().open("s1");
+  const before = { text: "half", selection: null, attachments: [pdf()] };
+  draft.change({ text: "Why?", rewording: { edit: { messageId: 1, parentMessageId: null }, before } });
+  await Upload.all[0].arrive("u1");
+  const { rewording } = tab().open("s1").content.get();
+  assert.equal(rewording?.before.attachments[0].stored?.id, "u1");
+});

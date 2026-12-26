@@ -12,7 +12,10 @@
  *
  * What was taken out to be sent is stored on its own until it has arrived, and so is what was
  * written under a first question that has no id yet while a second new conversation is open. The
- * page that put it there brings it back by itself; when that page is gone, the next one does.
+ * page that put it there brings it back by itself; when that page is gone, another one does. Each
+ * page holds a lock while it lives, which the browser releases however the page ends. Safari also
+ * does so when it puts a page aside, so a page that is shown again asks for it once more. A browser
+ * without locks (or a page without HTTPS) brings it back at once: twice rather than not at all.
  */
 import {
   onPageAccountLeft, onRecoveryPrincipalChange, pageAccount, recoveryPrincipal,
@@ -22,6 +25,7 @@ import {
   browserStorage, dynamicStorageKey, parseStorageValue, physicalStorageKey, type StorageKey,
 } from "../storage";
 import { createStore, type Readable } from "../store";
+import type { ReturnedMessage } from "../turn/unsent-message";
 import { activeWorkspaceId } from "../workspace";
 import { type DraftAttachment, toDraftAttachment } from "./pending-files";
 import { onUploadStored } from "./uploads";
@@ -32,7 +36,11 @@ export interface DraftContent {
   selection: { anchor: number; head: number } | null;
   /** Also those that this page cannot use: `fromDraftAttachment` tells. */
   attachments: DraftAttachment[];
+  /** Set while this is a new wording of a question. `before` is what was in the box, and is there
+   *  again once the wording is sent or dropped. */
+  rewording?: { edit: Edit; before: DraftContent };
 }
+export type Edit = NonNullable<ReturnedMessage["edit"]>;
 
 /** After another account has taken over, it is empty and does nothing any more. */
 export interface Draft {
@@ -40,13 +48,15 @@ export interface Draft {
   /** False when a reload would not find what is shown here. */
   isKept: Readable<boolean>;
   change(part: Partial<DraftContent>): void;
-  /** Empty it but for the files to `keep`, for a message on its way. A reload brings back what was
-   *  taken until `arrived`. */
+  /** Empty it but for the files to `keep`, for a message on its way; after a wording, what was in
+   *  the box before is left. A reload brings back what was taken until `arrived`. */
   take(keep?: DraftAttachment[]): DraftContent;
   /** Something else keeps what was taken from now on. */
   arrived(taken: DraftContent): void;
   /** What was taken was not accepted: it goes in front of what has been written since. */
   putBack(content: DraftContent): void;
+  /** This page does not look after what was taken any more: the next `open` brings it back. */
+  letGo(taken: DraftContent): void;
   /** A first question was asked in the new conversation: the next `open` begins another. */
   begun(): void;
   /** The new conversation has got its id; to be told before it is opened by that. */
@@ -71,13 +81,9 @@ type Changes = Record<string, number>;
 type StoredDraft = DraftContent & { changes: Changes };
 
 const EMPTY: DraftContent = { text: "", selection: null, attachments: [] };
-const isEmpty = ({ text, attachments }: DraftContent) => !text && !attachments.length;
+const isEmpty = ({ text, attachments, rewording }: DraftContent) =>
+  !text && !attachments.length && !rewording;
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** Longer than a message can take until it is on screen or back in the box. At worst it waits for
- *  each of these to give up: an answer to the tutor (12 s to connect, 30 s to be confirmed), reading
- *  whether that one was taken (30 s), a change of the learning mode (two requests of 30 s), another
- *  version to stop (15 s) and reading the versions of a question (30 s). That is about 3 minutes. */
-const ON_ITS_WAY_MS = 5 * 60 * 1000;
 
 const storageKey = (name: string): StorageKey<StoredDraft | null> => dynamicStorageKey({
   scope: "local", version: 1, fallback: null,
@@ -89,23 +95,25 @@ const storageKey = (name: string): StorageKey<StoredDraft | null> => dynamicStor
   },
 }, `drafts.${name}`);
 
-/** Kept aside for the draft it came from. */
-interface Aside { content: DraftContent; tab: string; at: number }
+/** Kept aside by a page, for the draft it came from. */
+interface Aside { content: DraftContent; page: string; at: number }
 const asideKey = (name: string): StorageKey<Aside | null> => dynamicStorageKey({
   scope: "local", version: 1, fallback: null,
   validate: (value: unknown): value is Aside | null => {
-    const { content, tab, at } = (value ?? {}) as Partial<Aside>;
+    const { content, page, at } = (value ?? {}) as Partial<Aside>;
     return value === null || (typeof content?.text === "string" &&
-      Array.isArray(content.attachments) && typeof tab === "string" && typeof at === "number");
+      Array.isArray(content.attachments) && typeof page === "string" && typeof at === "number");
   },
 }, `drafts-aside.${name}`);
 
-/** The same after a reload, which another tab is not. */
-function thisTab(): string {
-  const before = browserStorage.readRaw("session", "gradus:tab");
-  const tab = before ?? randomUuid();
-  if (!before) browserStorage.writeRaw("session", "gradus:tab", tab);
-  return tab;
+const lockOf = (page: string) => `gradus-page:${page}`;
+/** Do it as soon as that page is gone. */
+function whenGone(page: string, signal: AbortSignal, work: () => void | Promise<void>): void {
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return void work();
+  const wait = () => locks.request(lockOf(page), { signal }, work);
+  // Refused: it has lost its place in the line, or `signal` has ended it and does so again.
+  void wait().catch(wait).catch(() => {});
 }
 
 const contains = (all: Changes, some: Changes) =>
@@ -116,7 +124,14 @@ const withArrived = (attachments: DraftAttachment[]) =>
   attachments.map((item) => item.failed
     ? item : toDraftAttachment({ ...item, type: item.type ?? "file" }));
 
-function joined(first: DraftContent, then: DraftContent): DraftContent {
+const allArrived = ({ rewording, ...content }: DraftContent): DraftContent => ({
+  ...content, attachments: withArrived(content.attachments),
+  ...(rewording ? { rewording: {
+    ...rewording, before: { ...rewording.before, attachments: withArrived(rewording.before.attachments) },
+  } } : {}),
+});
+
+function wordsJoined(first: DraftContent, then: DraftContent): DraftContent {
   const start = first.text && then.text ? `${first.text}\n\n` : first.text;
   const { selection } = then;
   return {
@@ -125,6 +140,21 @@ function joined(first: DraftContent, then: DraftContent): DraftContent {
       anchor: selection.anchor + start.length, head: selection.head + start.length,
     },
     attachments: [...first.attachments, ...then.attachments],
+  };
+}
+/** A wording whose question is gone, as ordinary words. */
+export const asOrdinary = (content: DraftContent): DraftContent => content.rewording
+  ? wordsJoined(content, content.rewording.before) : content;
+/** What was written first goes first. A wording stays apart from other words. */
+function joined(first: DraftContent, then: DraftContent): DraftContent {
+  const [a, b] = [first.rewording, then.rewording];
+  if (b && a?.edit.messageId !== b.edit.messageId) {
+    return { ...then, rewording: { ...b, before: wordsJoined(asOrdinary(first), b.before) } };
+  }
+  if (!a) return wordsJoined(first, then);
+  return {
+    ...(b ? wordsJoined(first, then) : first),
+    rewording: { ...a, before: wordsJoined(a.before, b ? b.before : then) },
   };
 }
 
@@ -144,6 +174,8 @@ interface HeldDraft extends Draft {
   giveUpPlace(): void;
   /** Bring back what no page looks after any more. */
   recover(): void;
+  /** For the same pages as before, in a new round. */
+  waitAgain(): void;
   noteUpload(key: string): void;
   catchUp(): void;
   end(): void;
@@ -156,7 +188,9 @@ export function createDrafts(): Drafts {
   const everyone = new Set<HeldDraft>();
   /** What this page looks after itself, by its place in the storage. */
   const aside = new Map<string, DraftContent>();
-  const tab = thisTab();
+  /** Ends the waiting for locks, to begin it again. */
+  let round = new AbortController();
+  let lastTime = 0;
   let isSignedOut = false;
   /** Counted for the page and never reset, so that no two changes look the same. */
   let changeCount = 0;
@@ -170,7 +204,9 @@ export function createDrafts(): Drafts {
   /** Returns where it is. */
   function putAside(name: string, content: DraftContent, place = `${name}.${randomUuid()}`): string {
     aside.set(place, content);
-    browserStorage.write(asideKey(place), { content, tab, at: Date.now() });
+    // In the order they were put there, also within a millisecond.
+    lastTime = Math.max(Date.now(), lastTime + 1);
+    browserStorage.write(asideKey(place), { content, page, at: lastTime });
     return place;
   }
   function dropAside(place: string): void {
@@ -190,7 +226,10 @@ export function createDrafts(): Drafts {
     let waitsAt: string | undefined;
     const content = createStore(EMPTY);
     const isKept = createStore(true);
-    const places = new WeakMap<DraftContent, string>();
+    /** What was taken and has not arrived. */
+    const places = new Map<DraftContent, string>();
+    /** The pages that something is brought back from once they are gone. */
+    const awaited = new Set<string>();
 
     const read = () => place && browserStorage.read(place);
     /** Another page has stored something that this one did not know of. */
@@ -203,8 +242,8 @@ export function createDrafts(): Drafts {
         return;
       }
       changes = theirs?.changes ?? {};
-      const { text, selection, attachments } = theirs ?? EMPTY;
-      content.set({ text, selection, attachments });
+      const { text, selection, attachments, rewording } = theirs ?? EMPTY;
+      content.set({ text, selection, attachments, ...(rewording ? { rewording } : {}) });
       isKept.set(true);
     }
 
@@ -236,7 +275,7 @@ export function createDrafts(): Drafts {
 
     function set(next: DraftContent): void {
       changes = { ...changes, [page]: changeCount += 1 };
-      content.set({ ...next, attachments: withArrived(next.attachments) });
+      content.set(allArrived(next));
       store();
     }
 
@@ -256,6 +295,32 @@ export function createDrafts(): Drafts {
       store();
     }
 
+    /** What no draft of this page looks after, the latest first: each goes in front of what is
+     *  there. */
+    function leftBehind() {
+      const start = physicalStorageKey(asideKey(`${name}.`));
+      return browserStorage.listRaw("local", start).flatMap(([key]) => {
+        const at = `${name}.${key.slice(start.length)}`;
+        const found = aside.has(at) ? null : browserStorage.read(asideKey(at));
+        return found ? { ...found, place: at } : [];
+      }).sort((a, b) => b.at - a.at);
+    }
+    function bringBack(from: string): void {
+      for (const found of leftBehind()) {
+        if (found.page !== from) continue;
+        set(joined(found.content, content.get()));
+        dropAside(found.place);
+      }
+    }
+    function waitFor(other: string): void {
+      awaited.add(other);
+      whenGone(other, round.signal, () => {
+        awaited.delete(other);
+        // They are not for a conversation that has got its first question meanwhile.
+        if (!isOver && place && !(isNew && hasBegun)) bringBack(other);
+      });
+    }
+
     const draft: HeldDraft = {
       content,
       isKept,
@@ -263,30 +328,39 @@ export function createDrafts(): Drafts {
         if (isOver) return;
         const before = content.get();
         const next = { ...before, ...part };
-        if (next.text === before.text && next.attachments === before.attachments) {
+        if (next.text === before.text && next.attachments === before.attachments &&
+            next.rewording === before.rewording) {
           content.set(next);
         } else {
           set(next);
         }
       },
       take(keep = []) {
-        const { attachments, ...words } = content.get();
-        const taken = {
+        const { attachments, rewording, ...words } = content.get();
+        const taken: DraftContent = {
           ...words, attachments: attachments.filter((item) => !keep.includes(item)),
+          // The rest of the box stays in it.
+          ...(rewording ? { rewording: { ...rewording, before: EMPTY } } : {}),
         };
         hasBegun = true;
         if (isOver) return taken;
         // First the copy: in between, it is there twice rather than not at all.
         const at = account === null ? undefined : putAside(name, taken);
         if (at) places.set(taken, at);
-        set({ ...EMPTY, attachments: keep });
+        set(joined({ ...EMPTY, attachments: keep }, rewording?.before ?? EMPTY));
         // There may have been no room for both.
         if (at) putAside(name, taken, at);
         return taken;
       },
       arrived(taken) {
         const at = places.get(taken);
+        places.delete(taken);
         if (at) dropAside(at);
+      },
+      letGo(taken) {
+        const at = places.get(taken);
+        places.delete(taken);
+        if (at) aside.delete(at);
       },
       putBack(back) {
         if (isOver) return;
@@ -302,6 +376,10 @@ export function createDrafts(): Drafts {
         waitsAt = undefined;
         name = nameOf(account, id);
         settle();
+        for (const [taken, at] of places) {
+          places.set(taken, putAside(name, taken));
+          dropAside(at);
+        }
         const there = read();
         if (there) changes = { ...there.changes, ...changes };
         if (there || !isEmpty(content.get())) set(joined(there ?? EMPTY, content.get()));
@@ -322,20 +400,17 @@ export function createDrafts(): Drafts {
       giveUpPlace,
       recover() {
         if (isOver || account === null) return;
-        const start = physicalStorageKey(asideKey(`${name}.`));
-        for (const [key] of browserStorage.listRaw("local", start)) {
-          const at = `${name}.${key.slice(start.length)}`;
-          const found = browserStorage.read(asideKey(at));
-          if (!found || aside.has(at) ||
-              (found.tab !== tab && Date.now() - found.at < ON_ITS_WAY_MS)) continue;
-          set(joined(found.content, content.get()));
-          dropAside(at);
+        for (const other of new Set(leftBehind().map((found) => found.page))) {
+          if (other === page) bringBack(other);
+          else if (!awaited.has(other)) waitFor(other);
         }
       },
+      waitAgain: () => [...awaited].forEach(waitFor),
       noteUpload(key) {
         const now = content.get();
-        if (!now.attachments.some(({ uploadKey }) => uploadKey === key)) return;
-        if (isOvertaken()) content.set({ ...now, attachments: withArrived(now.attachments) });
+        if (![...now.attachments, ...now.rewording?.before.attachments ?? []]
+          .some(({ uploadKey }) => uploadKey === key)) return;
+        if (isOvertaken()) content.set(allArrived(now));
         else set(now);
       },
       catchUp: () => receive(read()),
@@ -366,7 +441,8 @@ export function createDrafts(): Drafts {
       const account = owner();
       const before = held.get(nameOf(account, sessionId));
       if (before && !(sessionId === null && before.hasBegun())) {
-        if (isEmpty(before.content.get())) before.recover();
+        // What was given up waits for a new conversation with an empty box.
+        if (sessionId !== null || isEmpty(before.content.get())) before.recover();
         return before;
       }
       before?.giveUpPlace();
@@ -375,6 +451,19 @@ export function createDrafts(): Drafts {
       return draft;
     },
     begin() {
+      let release = () => {};
+      const isEnded = new Promise<void>((resolve) => void (release = resolve));
+      /** One that still has its lock waits behind itself. */
+      const holdLock = () => whenGone(page, round.signal, () => isEnded);
+      function lockAgain(): void {
+        round.abort();
+        round = new AbortController();
+        holdLock();
+        everyone.forEach((draft) => draft.waitAgain());
+      }
+      holdLock();
+      const shown = ["pageshow", "visibilitychange"];
+      shown.forEach((event) => window.addEventListener(event, lockAgain));
       removeEmptied();
       // A page that the browser had put aside was told of nothing.
       const catchUp = () => everyone.forEach((draft) => draft.catchUp());
@@ -390,6 +479,11 @@ export function createDrafts(): Drafts {
         }),
         () => window.removeEventListener("pageshow", catchUp),
         endAll,
+        () => {
+          shown.forEach((event) => window.removeEventListener(event, lockAgain));
+          round.abort();
+          release();
+        },
       ];
       return () => stops.forEach((stop) => stop());
     },

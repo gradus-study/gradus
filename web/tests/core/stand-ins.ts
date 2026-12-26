@@ -87,3 +87,48 @@ export function standInBrowser(): void {
     globalThis.WebSocket = realSocket;
   });
 }
+
+/** The locks of a browser: each name has one holder, and the next one waits for it. */
+export function standInLocks() {
+  interface Asked { start(): Promise<void>; refuse(): void }
+  let lines = new Map<string, Asked[]>();
+  const refused = () => new DOMException("Suspended", "AbortError");
+  const locks = {
+    request: (name: string, { signal }: { signal?: AbortSignal }, work: () => unknown) =>
+      new Promise((resolve, reject) => {
+        if (signal?.aborted) return reject(refused());
+        const line = lines.get(name) ?? [];
+        const next = () => {
+          line.shift();
+          void line[0]?.start();
+        };
+        const asked: Asked = {
+          async start() {
+            await null;
+            // Given up in the meantime.
+            if (line[0] !== asked) return;
+            await Promise.resolve().then(work).then(resolve, reject);
+            next();
+          },
+          refuse: () => reject(refused()),
+        };
+        signal?.addEventListener("abort", () => {
+          if (line.indexOf(asked) > 0) line.splice(line.indexOf(asked), 1);
+          asked.refuse();
+        });
+        lines.set(name, line);
+        if (line.push(asked) === 1) void asked.start();
+      }),
+  };
+  Object.defineProperty(globalThis.navigator, "locks", { value: locks, configurable: true });
+  return {
+    remove: () => void delete (globalThis.navigator as { locks?: unknown }).locks,
+    /** Safari, when it puts pages aside: who waits is refused, and nobody holds anything. */
+    suspend() {
+      const before = lines;
+      lines = new Map();
+      before.forEach((line) => line.splice(0).slice(1).forEach((asked) => asked.refuse()));
+    },
+    refuseWaiting: () => lines.forEach((line) => line.splice(1).forEach((asked) => asked.refuse())),
+  };
+}
