@@ -13,22 +13,30 @@ const pdf = (title: string) => ({
 const pageNumber = (page: Page) => page.getByRole("textbox", { name: "Page number" });
 const heading = (page: Page, title: string, number: number) => page.getByText(`${title}, page ${number}`, { exact: true });
 
+/** Opens the selected book. Selecting it rewrites the address, here twice, and a click before the last time is lost. */
+async function read(page: Page): Promise<void> {
+  await expect(page).toHaveURL(/[?&]book=.*[?&]dt_workspace=/);
+  await page.getByRole("link", { name: "Read", exact: true }).click();
+}
+
 /** Puts a book in a library of its own, without the upload dialog, and opens it. */
 async function openBook(page: Page, title: string): Promise<void> {
   await page.goto("/knowledge-bases");
   // The backend refuses when a permission check takes over a second, as it can on a busy machine.
-  await expect(async () => {
-    const created = await page.request.post("/api/knowledge-bases", {
+  const create = () =>
+    page.request.post("/api/knowledge-bases", {
       headers: { origin: new URL(page.url()).origin },
       multipart: { name: title, files: pdf(title) },
     });
-    expect(created.ok(), await created.text()).toBe(true);
-  }).toPass({ timeout: 20_000 });
+  let created = await create();
+  for (let retry = 0; retry < 5 && created.status() === 403; retry += 1) {
+    await page.waitForTimeout(2_000);
+    created = await create();
+  }
+  expect(created.ok(), await created.text()).toBe(true);
   await page.reload();
   await page.getByRole("button", { name: `${title}, ${title}` }).click();
-  // Selecting a book rewrites the address, here twice, and a click on Read before the last time is lost.
-  await expect(page).toHaveURL(/[?&]book=.*[?&]dt_workspace=/);
-  await page.getByRole("link", { name: "Read", exact: true }).click();
+  await read(page);
   await expect(pageNumber(page)).toHaveValue("1");
 }
 
@@ -52,8 +60,7 @@ test("a PDF uploaded to a new library opens, and its pages turn", async ({ page 
   await upload.getByRole("button", { name: "Upload", exact: true }).click();
 
   await page.getByRole("tabpanel").getByRole("button", { name: title }).click();
-  await expect(page).toHaveURL(/[?&]book=/);
-  await page.getByRole("link", { name: "Read", exact: true }).click();
+  await read(page);
   await showOriginal(page, title);
   await expect(page.getByText(`Page 1 of ${PAGES}`)).toBeVisible();
 
