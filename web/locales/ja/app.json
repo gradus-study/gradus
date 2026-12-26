@@ -3398,6 +3398,7 @@
   "Practice selected ({{count}})": "選択した問題を練習（{{count}}）",
   "Practice this page": "このページを練習",
   "Question pages": "問題ページ",
+  "Page {{page}} could not be shown.": "{{page}} ページを表示できませんでした。",
   "Page {{page}} of {{pages}}": "Page {{page}} of {{pages}}",
   "Import questions": "問題をインポート",
   "Close import": "インポートを閉じる",

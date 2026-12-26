@@ -50,6 +50,13 @@ vi.mock("@/hooks/useAuthStatus", () => ({
   useAuthStatus: () => ({ userId: "learner-1", loading: false }),
 }));
 
+// The file is fetched part by part before pdf.js sees it; `page-view.spec.tsx` covers that.
+vi.mock("@/page-view/pdf-file", () => ({
+  openFile: async (_pdfjs: unknown, url: string) => ({
+    source: { url }, isMissing: () => false, again() {},
+  }),
+}));
+
 vi.mock("@/page-view/pdfjs", () => ({
   outputScale: () => 1,
   pdfjsWasmUrl: () => "/pdfjs/wasm/",

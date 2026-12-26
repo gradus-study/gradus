@@ -56,6 +56,13 @@ const pdf = vi.hoisted(() => {
 // Replace PDF.js at the loader boundary only. page-view/ stays
 // real, so the test exercises the same windowing, paint signal and page
 // rendering the reader uses.
+// The file is fetched part by part before pdf.js sees it; `page-view.spec.tsx` covers that.
+vi.mock("@/page-view/pdf-file", () => ({
+  openFile: async (_pdfjs: unknown, url: string) => ({
+    source: { url }, isMissing: () => false, again() {},
+  }),
+}));
+
 vi.mock("@/page-view/pdfjs", () => ({
   outputScale: () => 2,
   pdfjsWasmUrl: () => "/pdfjs/wasm/",
@@ -1339,6 +1346,25 @@ describe("reader original view fallbacks", () => {
     } finally {
       warn.mockRestore();
     }
+    await settleReaderPages();
+  });
+
+  readerTest("names the page that could not be shown, and Retry draws it", async () => {
+    const { container } = renderReader({ layout: "paged" });
+    await waitForSwap(container);
+    expect(screen.queryByRole("alert")).toBeNull();
+    // Page 2 is drawn already, beside page 1.
+    const broken = Promise.reject(new Error("no data"));
+    broken.catch(() => undefined);
+    pdf.renderGates.set(5, { promise: broken, resolve: () => undefined });
+    await stubPdfGeometry(container).scrollTo(5);
+    const notice = await screen.findByRole("alert");
+    expect(notice).toHaveTextContent("Page 5 could not be shown.");
+    expect(pdf.rendered.filter((locator) => locator === 5)).toHaveLength(1);
+    pdf.renderGates.clear();
+    fireEvent.click(within(notice).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(pdf.rendered.filter((locator) => locator === 5)).toHaveLength(2);
     await settleReaderPages();
   });
 

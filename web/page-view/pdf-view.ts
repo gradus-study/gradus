@@ -10,6 +10,7 @@
 import { createStore, type Readable } from "../core/store";
 import { onScreen, placeAt, type Rect } from "./geometry";
 import { onCtrlWheel, onPinch, panWithMiddleButton, type Point } from "./gestures";
+import { openFile, type PdfFile } from "./pdf-file";
 import { createPage, type Drawing, type PdfPage } from "./pdf-page";
 import { loadPdfjs, pdfjsCMapUrl, pdfjsWasmUrl, type PdfDocument } from "./pdfjs";
 import { createFrame, watchWords, type Picked } from "./select";
@@ -17,14 +18,14 @@ import { createFrame, watchWords, type Picked } from "./select";
 export type { Rect };
 
 export interface PdfState {
-  /** `failed`: the file cannot be opened. */
+  /** `failed`: the file cannot be opened, or the server does not give it any more. */
   is: "loading" | "ready" | "failed";
   /** The page being read: the one that fills most of the view, or the one last asked for. */
   page: number;
   pageCount: number | null;
   /** 1 is as wide as the box. */
   zoom: number;
-  /** How far this page is. */
+  /** How far this page is. `failed` may still become `drawn`, when what was missing arrives. */
   pageIs: Drawing;
   /** Of this page; false for a scan. Null while nobody knows it. */
   canSelectText: boolean | null;
@@ -61,6 +62,8 @@ export interface PdfView {
    *  so that a frame can be corrected. Turning it off drops the frame. */
   selectArea(on: boolean): void;
   clearSelection(): void;
+  /** After `failed`, of the file or of the page: fetch and draw again what is missing. */
+  retry(): void;
   destroy(): void;
 }
 
@@ -98,6 +101,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
   box.replaceChildren(column);
 
   let doc: PdfDocument | null = null;
+  let file: PdfFile | null = null;
   /** The pages in order. Before the file is there, only the one that was asked for. */
   let pages: PdfPage[] = [];
   let ratio = A4;
@@ -194,11 +198,16 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
       if (drawn.has(page)) continue;
       drawn.add(page);
       kept.add(page);
-      page.draw(doc);
+      draw(page);
     }
   }
+  function draw(page: PdfPage): void {
+    page.draw(doc);
+    // It may need a part that was given up before, and pdf.js will not ask for that again.
+    file?.again();
+  }
   function redraw(): void {
-    if (!isPinching) for (const page of drawn) page.draw(doc);
+    if (!isPinching) for (const page of drawn) draw(page);
   }
 
   // -- the page being read ---------------------------------------------------
@@ -288,41 +297,73 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
     drawNear();
   }
 
+  /** Ends the fetching, and gives back the worker with its copy of the file. */
   let closeFile = () => {};
+  function giveUpFile(error: unknown): void {
+    closeFile();
+    // An interface may go on with the images of the pages; only this says why.
+    console.warn("[pdf] The document could not be opened", error);
+    if (doc) for (const page of drawn) page.stuck();
+    change({ is: "failed" });
+  }
   async function open(): Promise<void> {
+    const closing = new AbortController();
+    const { signal } = closing;
+    closeFile = () => closing.abort();
     try {
       const pdfjs = await loadPdfjs();
-      if (isDestroyed) return;
+      if (signal.aborted) return;
+      const fetched = await openFile(pdfjs, options.url, {
+        partSize: RANGE_CHUNK_SIZE,
+        signal,
+        onStuck() {
+          if (state.get().is !== "ready") giveUpFile(new Error("A part of the file did not come"));
+          else for (const page of drawn) page.stuck();
+        },
+        onRefused: giveUpFile,
+      });
+      if (signal.aborted) return;
       const task = pdfjs.getDocument({
-        url: options.url,
+        ...fetched.source,
         // For JPEG2000 and JBIG2, which scans use.
         wasmUrl: pdfjsWasmUrl(),
         // Without these most Chinese PDFs lose words, in the picture and in the text.
         cMapUrl: pdfjsCMapUrl(),
         cMapPacked: true,
-        // pdf.js fetches by itself, and the file is only open to who is signed in.
-        withCredentials: true,
         disableAutoFetch: true,
         disableStream: true,
         rangeChunkSize: RANGE_CHUNK_SIZE,
       });
-      // The task, not the document, gives back the worker and its copy of the file.
-      closeFile = () => void task.destroy();
+      // The task, not the document, gives back the worker.
+      signal.addEventListener("abort", () => void task.destroy());
       const opened = await task.promise;
       const { width, height } = (await opened.getPage(1)).getViewport({ scale: 1 });
-      if (isDestroyed) return;
+      if (signal.aborted) return;
       if (width > 0) ratio = height / width;
-      doc = opened;
+      [doc, file] = [opened, fetched];
       setPages(Array.from({ length: opened.numPages }, (_, index) => addPage(index + 1)));
       change({ is: "ready", pageCount: opened.numPages, page: Math.min(state.get().page, opened.numPages) });
       goTo(state.get().page, wantedRects);
+      wantedRects = [];
     } catch (error) {
-      if (isDestroyed) return;
-      // An interface may go on with the images of the pages; only this says why.
-      console.warn("[pdf] The document could not be opened", error);
-      change({ is: "failed" });
+      if (!signal.aborted) giveUpFile(error);
     }
   }
+  function retry(): void {
+    const { is } = state.get();
+    if (is === "failed") {
+      // It lies on a page that will be replaced.
+      clearSelection();
+      change({ is: "loading" });
+      void open();
+    }
+    if (is !== "ready") return;
+    file?.again();
+    for (const page of drawn) if (page.drawing === "failed") draw(page);
+  }
+  const onOnline = () => {
+    if (file?.isMissing()) retry();
+  };
 
   // -- what the student does -------------------------------------------------
 
@@ -364,6 +405,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
   ];
 
   box.addEventListener("scroll", onScroll, { passive: true });
+  window.addEventListener("online", onOnline);
   const observer = new ResizeObserver(refit);
   fitted = fit();
   stand(state.get().page);
@@ -385,12 +427,14 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
       change({ isSelectingArea: on });
     },
     clearSelection,
+    retry,
     destroy() {
       if (isDestroyed) return;
       isDestroyed = true;
       cancelAnimationFrame(frame);
       observer.disconnect();
       box.removeEventListener("scroll", onScroll);
+      window.removeEventListener("online", onOnline);
       for (const stop of [...gestures, words.stop, area.stop]) stop();
       for (const page of drawn) page.clear();
       for (const page of kept) page.forget();
