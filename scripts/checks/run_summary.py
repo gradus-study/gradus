@@ -1,6 +1,6 @@
 """List the tests that did not run, and the ones that only passed on a retry, for the CI job summary.
 
-    python scripts/checks/run_summary.py TITLE RESULTS... [--browser-tests web/tests] >> "$GITHUB_STEP_SUMMARY"
+    python scripts/checks/run_summary.py TITLE RESULTS... [--browser-tests web/tests] [--require-all] >> "$GITHUB_STEP_SUMMARY"
 
 RESULTS are JUnit files (.xml, from pytest, vitest or node) or a Playwright JSON report (.json). A missing file is
 an error: a suite that left no results must not look like one without skips. With --browser-tests, every
@@ -91,6 +91,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("title")
     parser.add_argument("results", nargs="+", type=Path)
     parser.add_argument("--browser-tests", type=Path)
+    parser.add_argument(
+        "--require-all",
+        action="store_true",
+        help="fail when no test ran or any test was skipped",
+    )
     options = parser.parse_args(argv)
 
     results: list[Result] = []
@@ -102,20 +107,26 @@ def main(argv: list[str] | None = None) -> int:
     count = Counter(result.outcome for result in results)
     print(f"### {options.title}\n")
     print(", ".join(f"{count[outcome]} {outcome}" for outcome in ("passed", "failed", "skipped", "flaky")))
+    strict_failure = options.require_all and (not results or bool(count["skipped"]))
 
     def rows(outcome: str) -> list[tuple[str, str]]:
         return [(f"{r.file} › {r.name}", r.reason) for r in results if r.outcome == outcome]
 
     print(table("Passed only on a retry", [(test, "failed once") for test, _ in rows("flaky")]), end="")
     print(table("Skipped", rows("skipped")), end="")
+    if strict_failure:
+        if not results:
+            print("::error::No tests ran.")
+        else:
+            print(f"::error::{count['skipped']} test(s) were skipped.")
     if options.browser_tests is None:
-        return 0
+        return int(strict_failure)
     listed, wrong = browser_gaps(options.browser_tests, results)
     print(table("Browser tests that do not run in CI", sorted(listed.items())), end="")
     for problem in wrong:
         print(f"\n- {problem}")
         print(f"::error::{problem}", file=sys.stderr)
-    return 1 if wrong else 0
+    return int(strict_failure or bool(wrong))
 
 
 if __name__ == "__main__":

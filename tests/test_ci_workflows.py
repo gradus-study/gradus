@@ -70,6 +70,21 @@ def test_ci_result_waits_for_every_job_and_fails_unless_each_passed_or_was_skipp
     assert run_ci_result({}) != 0
 
 
+def test_runtime_integration_runs_all_four_never_skipped_groups() -> None:
+    job = load(ROOT / ".github/workflows/ci.yml")["jobs"]["runtime-integration"]
+    assert job["services"]["redis"]["image"] == "redis:7-alpine"
+    command = "\n".join(step.get("run", "") for step in job["steps"])
+    for path in (
+        "tests/runtime/test_native_engine.py",
+        "tests/runtime/test_ts_engine.py",
+        "tests/api/test_security_guard.py",
+        "tests/runtime/coordination",
+        "deploy/tm-searxng/bridge/tests/test_bridge.py",
+    ):
+        assert path in command
+    assert "--require-all" in command
+
+
 def test_parts_cover_every_file_once_and_are_the_same_whatever_the_listing_order() -> None:
     sizes = {f"test_{index}.py": index * 7 % 50 for index in range(101)}
     parts = split(sizes, 4)
