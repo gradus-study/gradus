@@ -96,6 +96,7 @@ test("when only the shorter text fits, recovery keeps text and asks the student 
   const id = storeFailedSubmission("draft:algebra", {
     submissionId: "sub-text-only",
     content: "A question to recover",
+    capability: "chat",
     requestSnapshot: {
       content: "A question to recover",
       capability: "chat",
