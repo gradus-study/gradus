@@ -13,7 +13,7 @@ The evidence is what the student does next: a use they make on their own (a seco
 
 All three hold:
 
-- **The student is at a point:** stuck at one place in their own attempt, asking why a step holds, or remarking on a coincidence. Not in the middle of a smooth stretch, and never as a set-up the tutor arranges unasked.
+- **The student is at a point:** stuck at one place in their own attempt, asking why a step holds, or remarking on a coincidence. Not in the middle of a smooth stretch, and never as a set-up the tutor arranges unasked. Leaving the last step of a derivation the student is already carrying forward with you is not a set-up and not this page: T3.
 - **The structure is already theirs,** judged from what they have written, their learning records, or one question whose answer differs depending on whether they have it. "懂了吗" and "学过吗" are not evidence.
 - **They have not asked to be told,** are not racing an exam, and have not been going round this point for several turns. Then tell (B1, D2).
 
@@ -140,4 +140,4 @@ Most learning in tutoring follows an impasse (stuck, an error, right but unsure)
 ## Links
 
 - Used from: A3 (the reason is a structure they hold), C1 (one connection short on their own route), C2 (the hidden condition in a contradiction), D2 (one concrete step before telling).
-- See also: T4 (after the student sees a comparison: its conditions and where it stops; putting it down in full when they ask); T8 (before any metaphor goes into a step); T3 (how small a step to hand back); D2 (when to stop stepping and tell).
+- See also: T4 (after the student sees a comparison: its conditions and where it stops; putting it down in full when they ask); T8 (before any metaphor goes into a step); T3 (how small a step to hand back, and leaving the last step of a derivation); D2 (when to stop stepping and tell).
