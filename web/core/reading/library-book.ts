@@ -83,7 +83,8 @@ function authorsOf(value: unknown): string[] {
   return names;
 }
 
-function catalogRecord(row: unknown): CatalogBookRecord | null {
+/** What a row of the catalogue says about its book; null when nothing can name it. */
+export function catalogRecord(row: unknown): CatalogBookRecord | null {
   if (!row || typeof row !== "object") return null;
   const item = row as Record<string, unknown>;
   const kbName = readerLibraryName({
