@@ -36,11 +36,6 @@ from tests.api.knowledge_router.support import (
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Authorization resolves the default alias before an exact library name",
-)
 @pytest.mark.parametrize("name", ["默认", "default", "current"])
 def test_delete_removes_the_named_library_not_the_default_one(name: str) -> None:
     manager = knowledge_router_module.current_kb_manager()
@@ -54,6 +49,36 @@ def test_delete_removes_the_named_library_not_the_default_one(name: str) -> None
     assert response.status_code == 200
     assert (manager.base_dir / "Algebra").is_dir()
     assert set(manager._load_config()["knowledge_bases"]) == {"Algebra"}
+
+
+def test_deleting_a_library_twice_by_id_leaves_the_default_one() -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(manager, "Algebra", {"path": "Algebra", "status": "ready"})
+    _store_entry(manager, "默认", {"path": "默认", "status": "ready"})
+    manager.set_default("Algebra")
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        [library_id] = [
+            row["id"] for row in client.get("/api/knowledge-bases").json() if row["name"] == "默认"
+        ]
+        first = client.post("/api/knowledge-bases/delete", json={"name": library_id})
+        second = client.post("/api/knowledge-bases/delete", json={"name": library_id})
+
+    assert (first.status_code, second.status_code) == (200, 404)
+    assert set(manager._load_config()["knowledge_bases"]) == {"Algebra"}
+
+
+def test_a_library_without_its_folder_is_not_replaced_by_the_default_one() -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(manager, "Algebra", {"path": "Algebra", "status": "ready"})
+    _store_entry(manager, "default", {"path": "default", "status": "ready"})
+    manager.set_default("Algebra")
+    (manager.base_dir / "default").rmdir()
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        client.post("/api/knowledge-bases/delete", json={"name": "default"})
+
+    assert "Algebra" in manager._load_config()["knowledge_bases"]
 
 
 @pytest.mark.xfail(
