@@ -1,44 +1,18 @@
 // Modified by the Gradus project, 2026.
 // What a student does in every session: ask, read the answer as it comes, stop it, lose the connection, open
-// another conversation. The app is real and only the model is scripted; see tests/e2e/browser_stack.py. A
-// question names its scenario: "case:NAME" is answered with "Opening of NAME. Middle of NAME. Ending of NAME.",
-// ":hold" makes the answer wait after the opening until the test releases it, and ":ask" makes the model put a
-// question to the student first and start its answer with the reply.
-import { expect, test, type Page } from "@playwright/test";
-
-const MODEL_URL = process.env.E2E_MODEL_URL;
-
-const composer = (page: Page) =>
-  page.getByRole("textbox", { name: /^(How can I help you today\?|Ask your tutor anything…)$/ });
-const send = (page: Page) => page.getByRole("button", { name: "Send", exact: true });
-const stop = (page: Page) => page.getByRole("button", { name: "Stop generating" });
-const answers = (page: Page) => page.locator('[data-chat-message-role="assistant"]').getByRole("article");
-const wholeAnswer = (name: string) => `Opening of ${name}. Middle of ${name}. Ending of ${name}.`;
-
-/** A name no other test, browser or retry uses. */
-function scenario(name: string): string {
-  const { retry, repeatEachIndex } = test.info();
-  return `${name}-${retry}${repeatEachIndex}`;
-}
-
-async function ask(page: Page, question: string): Promise<void> {
-  await composer(page).fill(question);
-  await send(page).click();
-}
-
-async function release(name: string): Promise<void> {
-  const response = await fetch(`${MODEL_URL}/release/${name}`, { method: "POST" });
-  expect(response.ok).toBe(true);
-}
-
-/** How many times the model was asked for this answer, wrote it to the end, or planned it for the tutor. */
-async function count(kind: "calls" | "written" | "planned", name: string): Promise<number> {
-  const response = await fetch(`${MODEL_URL}/calls`);
-  const log = (await response.json()) as Record<typeof kind, string[]>;
-  return log[kind].filter(call => call === name).length;
-}
-
-const timesAsked = (name: string) => count("calls", name);
+// another conversation. The scripted questions are explained in fixtures/chat.ts.
+import { expect, test } from "@playwright/test";
+import {
+  answers,
+  ask,
+  count,
+  release,
+  scenario,
+  stop,
+  timesAsked,
+  useLearningMode,
+  wholeAnswer,
+} from "./fixtures/chat";
 
 test("the answer appears while it is written and is still there after a reload", async ({ page }) => {
   const name = scenario("normal");
@@ -59,8 +33,7 @@ test("the answer appears while it is written and is still there after a reload",
 test("in learning mode the tutor answers, and the answer is still there after a reload", async ({ page }) => {
   const name = scenario("learning");
   await page.goto("/chat");
-  await page.getByRole("button", { name: /^Chat mode: / }).click();
-  await page.getByRole("menuitemradio", { name: "Learning mode" }).click();
+  await useLearningMode(page);
   await ask(page, `case:${name}:hold`);
 
   await expect.poll(() => timesAsked(name)).toBe(1);
