@@ -1,4 +1,4 @@
-"""The planner writes who the student is first, then the closing question, then the points, also when the names of
+"""The planner writes who the student is first, then what is left to them, then the points, also when the names of
 the schema are sorted on the way to it."""
 
 import json

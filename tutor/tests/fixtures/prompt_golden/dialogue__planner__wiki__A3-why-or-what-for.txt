@@ -151,4 +151,4 @@ The student asked what the thing is (A1, A2) or wants it proved (B2).
 
 - Next step: back to where the conversation was; A1 or A2 if the answer opens a new concept.
 - Techniques: T5 (one or two steps toward the reason, when the student already holds it).
-- Confusable / contrast: B2 (a proof that it is true, rather than why it was chosen); C2 (the student noticed a contradiction and wants it resolved); D2 (a student who says they cannot learn this).
+- Confusable / contrast: B2 (a proof that it is true, rather than why it was chosen); C1 (after steps of their own, the student asks how the derivation goes on, not the reason for something in it; a reason asked for there is explained here, by default in full); C2 (the student noticed a contradiction and wants it resolved); D2 (a student who says they cannot learn this).
