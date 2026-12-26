@@ -7514,7 +7514,10 @@ export interface paths {
     };
     readonly get?: never;
     readonly put?: never;
-    /** Save Attachment */
+    /**
+     * Save Attachment
+     * @description Copy the file into a library: the one named, or else the student's own.
+     */
     readonly post: operations["save_attachment_files_attachments__session_id___attachment_id__save_post"];
     readonly delete?: never;
     readonly options?: never;
@@ -8080,6 +8083,8 @@ export interface components {
     };
     /** AttachmentSaveResponse */
     readonly AttachmentSaveResponse: {
+      /** Kb Id */
+      readonly kb_id: string;
       /** Material Id */
       readonly material_id: string;
     };

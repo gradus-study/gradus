@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from dataclasses import replace
 import json
 import logging
 from pathlib import Path
@@ -78,6 +79,8 @@ class AttachmentSaveRequest(BaseModel):
 
 
 class AttachmentSaveResponse(BaseModel):
+    #: The id under which the book catalogue lists the library that has the file.
+    kb_id: str
     material_id: str
 
 
@@ -213,29 +216,44 @@ async def save_attachment(
     body: AttachmentSaveRequest | None = None,
     background_tasks: BackgroundTasks = None,
 ):
-    from deeptutor.api.routers.knowledge import _upload_submission
+    """Copy the file into a library: the one named, or else the student's own."""
+    from deeptutor.access.casdoor_client import Denied, is_undecided
+    from deeptutor.access.entry import Busy
+    from deeptutor.api.routers.knowledge import _upload_submission, library_copy_ports
     from deeptutor.core.errors import AccessError
-    from deeptutor.services.rag import save_attachment_to_library
+    from deeptutor.services.rag import save_for_student
     from deeptutor.services.session.attachments import resolve_attachment_original
 
     await _require_open(session_id)
+    submission = _upload_submission(background_tasks or BackgroundTasks())
     try:
-        material_id = await save_attachment_to_library(
+        saved = await save_for_student(
             session_id,
             attachment_id,
             body.target_kb if body else None,
-            submission=_upload_submission(background_tasks or BackgroundTasks()),
+            ports=replace(library_copy_ports(), submission=lambda: submission),
             resolve_original=resolve_attachment_original,
         )
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except AccessError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    except (FileNotFoundError, LookupError) as exc:
+    except (Busy, Denied) as exc:
+        if isinstance(exc, Denied) and not is_undecided(exc):
+            raise
+        raise AccessError(503, "Access check is busy; retry shortly") from exc
+    except OSError as exc:
+        if exc.errno is not None:  # The system's own text names paths on the server.
+            logger.warning("Attachment was not saved: %s", exc)
+            if isinstance(exc, FileNotFoundError):
+                raise HTTPException(status_code=404, detail="File not found") from exc
+            raise HTTPException(status_code=500, detail="The file could not be saved") from exc
+        if isinstance(exc, PermissionError):
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if isinstance(exc, FileNotFoundError):
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise
+    except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return AttachmentSaveResponse(material_id=material_id)
+    return AttachmentSaveResponse(kb_id=saved.library_id, material_id=saved.material_id)
 
 
 async def _stored_file(session_id: str, attachment_id: str, filename: str) -> Path:
