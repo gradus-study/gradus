@@ -133,6 +133,14 @@ def test_book_catalogue_route_and_models_are_exported() -> None:
     assert book["additionalProperties"] is False
     for hidden in ("upload_refs", "sources", "tags", "source_kind", "base_dir"):
         assert hidden not in book["properties"]
+    alone = openapi["paths"]["/api/kb-catalog/book"]["get"]
+    success = alone["responses"]["200"]["content"]["application/json"]["schema"]
+    assert success["$ref"].endswith("/BookPresenceModel")
+    presence = openapi["components"]["schemas"]["BookPresenceModel"]
+    assert set(presence["required"]) == {"book_id", "present", "book"}
+    assert {"$ref": "#/components/schemas/CatalogBookModel"} in (
+        presence["properties"]["book"]["anyOf"]
+    )
 
 
 def test_exported_runtime_contract_contains_no_secret_defaults() -> None:
