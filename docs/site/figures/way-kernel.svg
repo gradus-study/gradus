@@ -1,5 +1,0 @@
-<svg class="fig" viewBox="0 0 344 76" role="img" aria-label="可视化入口和作图共用中间一小份定义">
-  <rect class="line" x="1" y="4" width="206" height="68" rx="8"/><rect class="line" x="137" y="4" width="206" height="68" rx="8"/>
-  <g class="on"><rect x="137" y="4" width="70" height="68" rx="8"/><text x="172" y="35" style="font-size:13px">共用的</text><text x="172" y="53" style="font-size:13px">定义</text></g>
-  <text x="69" y="43" style="font-size:15px">可视化入口</text><text x="275" y="43" style="font-size:15px">作图</text>
-</svg>

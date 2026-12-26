@@ -1,5 +1,0 @@
-<svg class="fig" viewBox="0 0 344 76" role="img" aria-label="普通 agent 和学务之间没有连线">
-  <g><rect x="0" y="8" width="120" height="60" rx="8"/><text x="60" y="35" style="font-size:15px">普通 agent</text><text class="sub" x="60" y="55">做表格、PPT</text></g>
-  <g><rect x="224" y="8" width="120" height="60" rx="8"/><text x="284" y="35" style="font-size:17px">学务</text><text class="sub" x="284" y="55">管学习记录</text></g>
-  <text class="lab" x="172" y="43">没有线</text>
-</svg>
