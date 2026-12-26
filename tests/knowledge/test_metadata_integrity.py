@@ -228,6 +228,139 @@ def test_failed_atomic_replace_keeps_raw_and_metadata(records, monkeypatch):
     assert records.source.read_text() == "invented notes"
 
 
+def test_bootstrap_does_not_replace_a_hash_written_while_indexing(records, monkeypatch):
+    class Service:
+        def __init__(self, **kwargs):
+            pass
+
+        async def initialize(self, **kwargs):
+            kwargs["indexed_file_callback"]([str(records.source)])
+            return True
+
+        def _resolve_provider(self, _name):
+            return "tm_fts"
+
+    monkeypatch.setattr(documents, "RAGService", Service)
+    real_hashes = documents.hashes_for_indexed_files
+
+    def write_concurrent_hash(paths, raw_dir):
+        documents._write_metadata(records.path, {"file_hashes": {"notes.txt": "newer"}})
+        return real_hashes(paths, raw_dir)
+
+    monkeypatch.setattr(documents, "hashes_for_indexed_files", write_concurrent_hash)
+    asyncio.run(
+        documents._bootstrap_index_from_files(
+            "kb", [str(records.source)], str(records.kb.parent), records.manager
+        )
+    )
+
+    assert json.loads(records.path.read_text())["file_hashes"]["notes.txt"] == "newer"
+
+
+def test_github_source_listing_skips_unreadable_library(records, caplog):
+    (records.kb / "metadata.json").write_bytes(b"{")
+    healthy = records.kb.parent / "healthy"
+    healthy.mkdir()
+    (healthy / "metadata.json").write_text(
+        json.dumps({"github_sources": [{"repo": "healthy/repo"}]})
+    )
+    records.manager.list_knowledge_bases = lambda: ["kb", "healthy"]
+
+    assert records.manager.get_all_github_sources() == [
+        ("healthy", {"repo": "healthy/repo"})
+    ]
+    assert "kb" in caplog.text
+
+
+def test_linked_folder_read_is_strict(records):
+    from deeptutor.knowledge.metadata import MetadataReadError
+
+    records.path.write_bytes(b"{")
+
+    with pytest.raises(MetadataReadError):
+        records.manager.get_linked_folders("kb")
+
+
+def test_library_copy_state_treats_unreadable_metadata_as_kept(monkeypatch):
+    from deeptutor.knowledge.metadata import MetadataReadError
+    from deeptutor.services.rag import library_copies
+
+    monkeypatch.setattr(library_copies, "library_copy", lambda *_: "account:kb:personal")
+    monkeypatch.setattr(
+        library_copies,
+        "_find_copy",
+        lambda *_: (_ for _ in ()).throw(MetadataReadError("metadata unavailable")),
+    )
+
+    assert library_copies.library_copy_state("session", "attachment") == "kept"
+
+
+def test_unreadable_metadata_means_copy_was_not_confirmed_left(monkeypatch):
+    from deeptutor.knowledge.metadata import MetadataReadError
+    from deeptutor.services.rag import library_copies
+
+    monkeypatch.setattr(library_copies, "library_copy", lambda *_: "account:kb:personal")
+    monkeypatch.setattr(
+        library_copies,
+        "_find_copy",
+        lambda *_: (_ for _ in ()).throw(MetadataReadError("metadata unavailable")),
+    )
+
+    assert not library_copies._was_left("session", "attachment")
+
+
+def test_library_reading_marks_unreadable_copy_failed(monkeypatch):
+    from deeptutor.knowledge.metadata import MetadataReadError
+    from deeptutor.services.rag import library_copies
+
+    monkeypatch.setattr(library_copies, "library_copy", lambda *_: "account:kb:personal")
+    monkeypatch.setattr(
+        library_copies,
+        "_find_copy",
+        lambda *_: (_ for _ in ()).throw(MetadataReadError("metadata unavailable")),
+    )
+
+    assert library_copies._library_reading("session", "attachment", "notes.pdf") == (
+        library_copies._Reading("failed")
+    )
+
+
+def test_student_search_keeps_each_file_when_copy_state_is_unknown(monkeypatch):
+    from deeptutor.knowledge.metadata import MetadataReadError
+    import deeptutor.services.rag as rag_service
+
+    def state(_session, name):
+        if name == "unknown":
+            raise MetadataReadError("metadata unavailable")
+        return "deleted" if name == "deleted" else "kept"
+
+    monkeypatch.setattr(rag_service, "library_copy_state", state)
+    from deeptutor.adapters.tm_service.student_content_search import _still_there
+
+    assert _still_there("session", ["unknown", "deleted", "kept"]) == frozenset(
+        {"unknown", "kept"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        ("zh", "资料库元数据读不出来"),
+        ("en", "library metadata could not be read"),
+        ("ja", "メタデータを読み取れませんでした"),
+    ],
+)
+def test_metadata_read_error_uses_current_language(language, message, tmp_path):
+    from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
+    from deeptutor.services.i18n import turn_language
+
+    path = tmp_path / "metadata.json"
+    path.write_bytes(b"{")
+    with turn_language(language), pytest.raises(MetadataReadError) as error:
+        read_library_metadata(path)
+    assert message in str(error.value)
+
+
 @pytest.mark.parametrize(
     "entry",
     [

@@ -14,7 +14,7 @@ from deeptutor.access.account import current_principal
 from deeptutor.access.knowledge import assert_writable, manager_for_resource
 from deeptutor.knowledge.kb_types import is_connected_kb
 from deeptutor.knowledge.library_work import is_worked_on
-from deeptutor.knowledge.metadata import read_library_metadata
+from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
 from deeptutor.knowledge.staging import DELETED_KEY, content_hash, non_colliding
 from deeptutor.knowledge.textless import TEXTLESS_KEY
 from deeptutor.knowledge.unfinished import UNFINISHED_KEY
@@ -190,7 +190,13 @@ async def save_attachment_to_library(
             from deeptutor.knowledge.add_documents import remove_raw_document
 
             # A file that nobody will index makes the library refuse its next upload.
-            await asyncio.to_thread(remove_raw_document, kb_dir, raw_dir / material_id)
+            try:
+                await asyncio.to_thread(remove_raw_document, kb_dir, raw_dir / material_id)
+            except MetadataReadError:
+                logger.exception(
+                    "Could not clean up attachment %s after indexing submission failed",
+                    material_id,
+                )
             raise
     elif await asyncio.to_thread(_needs_indexing, manager, resource.name, kb_dir, material_id):
         await submission.submit_saved(manager, reference, resource.name, raw_dir / material_id)

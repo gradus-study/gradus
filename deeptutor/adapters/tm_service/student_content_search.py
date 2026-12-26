@@ -297,9 +297,22 @@ async def _find(
 
 def _still_there(session_id: str, files: Sequence[str]) -> frozenset[str]:
     """Without the long PDFs whose copy the student deleted from their library."""
+    from deeptutor.knowledge.metadata import MetadataReadError
     from deeptutor.services.rag import library_copy_state
 
-    return frozenset(name for name in files if library_copy_state(session_id, name) != "deleted")
+    present = set()
+    for name in files:
+        try:
+            state = library_copy_state(session_id, name)
+        except MetadataReadError:
+            logger.warning(
+                "Could not check whether a student file remains in its library; keeping it eligible",
+                exc_info=True,
+            )
+            state = "kept"
+        if state != "deleted":
+            present.add(name)
+    return frozenset(present)
 
 
 async def _candidates(

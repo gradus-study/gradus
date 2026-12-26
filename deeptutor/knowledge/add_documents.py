@@ -818,13 +818,16 @@ async def _bootstrap_index_from_files(
     indexed_files = [requested[path] for path in sorted(confirmed)]
     indexed = len(indexed_files)
     provider = rag_service._resolve_provider(kb_name)
+    indexed_hashes = await asyncio.to_thread(
+        hashes_for_indexed_files, indexed_files, raw_dir
+    )
     try:
         # Record hashes so future syncs detect unchanged files.
         with shared_path_lock(metadata_file):
             metadata = _read_metadata(metadata_file)
-            metadata.setdefault("file_hashes", {}).update(
-                hashes_for_indexed_files(indexed_files, raw_dir)
-            )
+            file_hashes = metadata.setdefault("file_hashes", {})
+            for name, digest in indexed_hashes.items():
+                file_hashes.setdefault(name, digest)
             metadata["rag_provider"] = provider
             metadata["needs_reindex"] = False
             ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

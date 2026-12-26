@@ -3173,6 +3173,40 @@ def test_delete_cheap_first_file_removes_the_persisted_reader_catalog(
     assert not catalog.exists()
 
 
+def test_delete_kb_file_checks_metadata_before_removing_index(
+    monkeypatch, tmp_path: Path
+) -> None:
+    manager = _real_manager(monkeypatch, tmp_path)
+    kb_dir = Path(manager.base_dir) / "chem"
+    raw = kb_dir / "raw"
+    raw.mkdir(parents=True)
+    target = raw / "notes.md"
+    target.write_text("# Notes\n\nsynthetic", encoding="utf-8")
+    (kb_dir / "metadata.json").write_bytes(b"{")
+    manager.config.setdefault("knowledge_bases", {})["chem"] = {
+        "rag_provider": "cheap_first",
+        "status": "ready",
+    }
+    manager._save_config()
+    removed = []
+
+    class Pipeline:
+        async def remove_document(self, kb_name: str, document_key: str) -> bool:
+            removed.append((kb_name, document_key))
+            return True
+
+    import deeptutor.services.rag.factory as rag_factory
+
+    monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: Pipeline())
+
+    with pytest.raises(knowledge_router_module.MetadataReadError):
+        asyncio.run(knowledge_router_module.delete_kb_file("chem", "notes.md"))
+
+    assert removed == []
+    assert target.read_text(encoding="utf-8") == "# Notes\n\nsynthetic"
+    assert (kb_dir / "metadata.json").read_bytes() == b"{"
+
+
 def test_delete_old_schema_file_returns_409_and_preserves_everything(
     monkeypatch, tmp_path: Path
 ) -> None:

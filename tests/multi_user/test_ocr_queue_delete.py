@@ -205,6 +205,26 @@ async def test_admin_delete_failed_item_clears_row_staged_raw_and_index(env) -> 
 
 
 @pytest.mark.asyncio
+async def test_unreadable_metadata_stops_failed_item_deletion_before_index(env) -> None:
+    from deeptutor.knowledge.metadata import MetadataReadError
+
+    metadata = env.kb / "metadata.json"
+    metadata.write_bytes(b"{")
+
+    with pytest.raises(MetadataReadError):
+        await request(
+            env,
+            env.admin,
+            "DELETE",
+            "/api/knowledge-bases/shared-x/ocr-queue/row-failed",
+        )
+    assert env.pipeline.removed == []
+    assert (env.kb / "raw" / "book.pdf").exists()
+    assert env.staged.exists()
+    assert metadata.read_bytes() == b"{"
+
+
+@pytest.mark.asyncio
 async def test_delete_failed_item_forgets_its_persisted_reader_catalog(
     env, monkeypatch: pytest.MonkeyPatch
 ) -> None:

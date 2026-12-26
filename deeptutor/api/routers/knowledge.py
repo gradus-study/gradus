@@ -75,6 +75,7 @@ from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
 from deeptutor.knowledge.kb_types import is_connected_kb, supports_local_raw_files
 from deeptutor.knowledge.library_work import LibraryDeletedError, is_worked_on, working_on
 from deeptutor.knowledge.manager import KnowledgeBaseManager
+from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
 from deeptutor.knowledge.staging import (
@@ -4072,6 +4073,13 @@ async def delete_kb_file(kb_name: str, filename: str):
     )
 
     provider = _validate_registered_provider(kb_entry.get("rag_provider") or DEFAULT_PROVIDER)
+    metadata_path = Path(kb_dir) / "metadata.json"
+
+    def validate_metadata() -> None:
+        with shared_path_lock(metadata_path):
+            read_library_metadata(metadata_path)
+
+    await asyncio.to_thread(validate_metadata)
     if provider in {"tm_fts", "cheap_first"}:
         from deeptutor.services.rag.factory import get_pipeline
 
@@ -6146,7 +6154,10 @@ async def get_linked_folders(kb_name: str):
     try:
         resource = await asyncio.to_thread(resolve_kb, kb_name)
         manager = manager_for_resource(resource)
-        folders = manager.get_linked_folders(resource.name)
+        try:
+            folders = manager.get_linked_folders(resource.name)
+        except MetadataReadError:
+            return []
         # A linked folder lives on the host: a shared-library reader gets the
         # folder name, never the absolute path it is mounted from.
         view = KbRecordView.for_resource(resource)

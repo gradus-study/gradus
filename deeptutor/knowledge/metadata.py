@@ -6,6 +6,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
+from deeptutor.services.i18n import t
+
 logger = logging.getLogger(__name__)
 
 
@@ -31,6 +33,6 @@ def read_library_metadata(path: Path) -> dict[str, Any]:
     except (OSError, ValueError) as error:
         logger.error("Could not read library metadata at %s: %s", path, error, exc_info=True)
         raise MetadataReadError(
-            "Library metadata could not be read. Please try again or contact an administrator."
+            t("library.metadata_read_failed")
         ) from error
     return value

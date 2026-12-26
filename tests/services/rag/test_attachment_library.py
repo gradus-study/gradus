@@ -55,7 +55,7 @@ async def test_corrupt_metadata_during_save_keeps_library_unchanged(library, mon
 
 
 @pytest.mark.asyncio
-async def test_failed_save_cleanup_keeps_record_and_can_be_retried(library):
+async def test_failed_save_cleanup_keeps_record_and_can_be_retried(library, caplog):
     manager, kb_dir = library
     await original()
     submit, calls = submission(manager)
@@ -69,7 +69,7 @@ async def test_failed_save_cleanup_keeps_record_and_can_be_retried(library):
         raise ValueError("dispatch refused")
 
     submit.submit_saved = refuse
-    with pytest.raises(MetadataReadError):
+    with pytest.raises(ValueError, match="dispatch refused"):
         await save_attachment_to_library(
             "session",
             "attachment",
@@ -77,6 +77,7 @@ async def test_failed_save_cleanup_keeps_record_and_can_be_retried(library):
             resolve_original=resolve_attachment_original,
             submission=submit,
         )
+    assert "Could not clean up attachment" in caplog.text
     saved = json.loads(recorded)
     material = saved["attachment_saves"]["attachment"]
     assert (kb_dir / "raw" / material).is_file()

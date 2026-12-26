@@ -33,7 +33,7 @@ from deeptutor.knowledge.kb_types import (
     is_connected_kb,
 )
 from deeptutor.knowledge.manifest import iter_kb_documents
-from deeptutor.knowledge.metadata import read_library_metadata
+from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.rag.factory import (
@@ -1989,15 +1989,8 @@ class KnowledgeBaseManager:
         kb_dir = self.base_dir / kb_name
         metadata_file = kb_dir / "metadata.json"
 
-        if not metadata_file.exists():
-            return []
-
-        try:
-            with open(metadata_file, encoding="utf-8") as f:
-                metadata = json.load(f)
-                return metadata.get("linked_folders", [])
-        except Exception:
-            return []
+        metadata = read_library_metadata(metadata_file)
+        return metadata.get("linked_folders", [])
 
     def unlink_folder(self, kb_name: str, folder_id: str) -> bool:
         """
@@ -2250,8 +2243,15 @@ class KnowledgeBaseManager:
         """Scan every KB and return (kb_name, source_dict) pairs."""
         result = []
         for kb_name in self.list_knowledge_bases():
-            for src in self.get_github_sources(kb_name):
-                result.append((kb_name, src))
+            try:
+                for src in self.get_github_sources(kb_name):
+                    result.append((kb_name, src))
+            except MetadataReadError:
+                logger.warning(
+                    "Skipping GitHub sources in KB '%s' because its metadata is unreadable",
+                    kb_name,
+                    exc_info=True,
+                )
         return result
 
 
