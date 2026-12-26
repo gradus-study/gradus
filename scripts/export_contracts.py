@@ -54,6 +54,9 @@ def main() -> int:
         help="directory containing the generated contract files",
     )
     args = parser.parse_args()
+    if args.contracts_dir != ROOT / "contracts" and not args.check:
+        # Writing also removes example files it does not know.
+        parser.error("--contracts-dir only works with --check")
     target = args.contracts_dir.resolve()
     documents = {**build_schema_documents(), **build_draft_schema_documents()}
     files = {name: (render_schema(doc), True) for name, doc in documents.items()}

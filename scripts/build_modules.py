@@ -131,9 +131,14 @@ namespaces = true
                 raise RuntimeError(f"Expected wheel missing: {wheel}")
             built.append(wheel)
             print(wheel.name, flush=True)
-    # One installed file has one owner; namespace parents need no duplicate init.
+    ensure_no_overlap(built)
+    return built
+
+
+def ensure_no_overlap(wheels: list[Path]) -> None:
+    """Raise when two wheels install the same file; each file has one owner."""
     owners = {}
-    for wheel in built:
+    for wheel in wheels:
         with zipfile.ZipFile(wheel) as archive:
             for path in archive.namelist():
                 if ".dist-info/" in path or path.endswith("/"):
@@ -141,7 +146,6 @@ namespaces = true
                 if path in owners:
                     raise RuntimeError(f"Wheel overlap: {path} in {owners[path]} and {wheel.name}")
                 owners[path] = wheel.name
-    return built
 
 
 if __name__ == "__main__":

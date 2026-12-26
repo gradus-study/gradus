@@ -62,7 +62,9 @@ if args.source_core:
                     raise ModuleNotFoundError(f"Absent module {owner}: {fullname}", name=fullname)
 
     sys.meta_path.insert(0, BlockOptional())
+from deeptutor.access.account import account_context
 from deeptutor.app import DeepTutorApp
+from deeptutor.multi_user.identity import save_user
 
 
 async def main():
@@ -184,7 +186,10 @@ config._LLM_CONFIG_CACHE = config.LLMConfig(
     wire_api="chat_completions",
 )
 try:
-    asyncio.run(asyncio.wait_for(main(), timeout=30))
+    # Sessions belong to an account. A home kept across an upgrade reuses the same one.
+    account = save_user("smoke", "no-password-login")
+    with account_context(account["id"]):
+        asyncio.run(asyncio.wait_for(main(), timeout=30))
 finally:
     server.shutdown()
     runtime_home.cleanup()

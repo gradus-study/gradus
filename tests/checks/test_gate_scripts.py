@@ -8,10 +8,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import zipfile
 
 import pytest
 
-from scripts import check_module_install, install_validation
+from scripts import build_modules, check_module_install, install_validation
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -69,6 +70,29 @@ def test_architecture_rejects_each_forbidden_dependency_direction(tmp_path: Path
     assert "application must not depend on API adapters" in result.stderr
     assert "domain/runtime code must not depend on API adapters" in result.stderr
     assert "domain/runtime code must not depend on the application facade" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "import_line",
+    [
+        "import deeptutor.services.config",
+        "from deeptutor import services",
+        "from ..services import config",
+        "from .. import services",
+        "def later():\n    import deeptutor.services",
+    ],
+)
+def test_architecture_finds_every_way_to_write_a_forbidden_import(
+    tmp_path: Path, import_line: str
+) -> None:
+    package = tmp_path / "deeptutor" / "core"
+    package.mkdir(parents=True)
+    (package / "bad.py").write_text(import_line + "\n", encoding="utf-8")
+
+    result = run_script("check_architecture.py", "--root", str(tmp_path))
+
+    assert result.returncode == 1
+    assert "core may contain values/protocols only: deeptutor.services" in result.stderr
 
 
 def test_architecture_rejects_a_layer_cycle(tmp_path: Path) -> None:
@@ -152,6 +176,23 @@ def test_build_modules_plan_rejects_an_unknown_module() -> None:
     assert "Unknown module: does-not-exist" in result.stderr
 
 
+def make_wheel(path: Path, *names: str) -> Path:
+    with zipfile.ZipFile(path, "w") as archive:
+        for name in names:
+            archive.writestr(name, "")
+    return path
+
+
+def test_two_wheels_may_not_install_the_same_file(tmp_path: Path) -> None:
+    core = make_wheel(tmp_path / "core.whl", "deeptutor/a.py", "core.dist-info/RECORD")
+    other = make_wheel(tmp_path / "other.whl", "deeptutor/b.py", "core.dist-info/RECORD")
+    build_modules.ensure_no_overlap([core, other])
+
+    clash = make_wheel(tmp_path / "clash.whl", "deeptutor/a.py")
+    with pytest.raises(RuntimeError, match="deeptutor/a.py in core.whl and clash.whl"):
+        build_modules.ensure_no_overlap([core, other, clash])
+
+
 def test_export_contracts_check_accepts_a_copy_of_current_contracts(tmp_path: Path) -> None:
     target = tmp_path / "contracts"
     shutil.copytree(ROOT / "contracts", target)
@@ -184,9 +225,58 @@ def test_export_contracts_check_reports_a_missing_contract_file(tmp_path: Path) 
     assert "examples/dt.about_me.v1/request.basic.json" in result.stderr
 
 
+def test_export_contracts_check_reports_a_file_no_model_produces(tmp_path: Path) -> None:
+    target = tmp_path / "contracts"
+    shutil.copytree(ROOT / "contracts", target)
+    extra = target / "examples" / "dt.about_me.v1" / "request.removed.json"
+    extra.write_text("{}\n", encoding="utf-8")
+
+    result = run_script("export_contracts.py", "--check", "--contracts-dir", str(target))
+
+    assert result.returncode == 1
+    assert "examples/dt.about_me.v1/request.removed.json" in result.stderr
+
+
+def test_export_contracts_check_reports_a_changed_schema(tmp_path: Path) -> None:
+    target = tmp_path / "contracts"
+    shutil.copytree(ROOT / "contracts", target)
+    schema = target / "dt.about_me.v1.json"
+    text = schema.read_text(encoding="utf-8")
+    assert '"maxLength": 2000' in text
+    schema.write_text(text.replace('"maxLength": 2000', '"maxLength": 2001'), encoding="utf-8")
+
+    result = run_script("export_contracts.py", "--check", "--contracts-dir", str(target))
+
+    assert result.returncode == 1
+    assert "dt.about_me.v1.json" in result.stderr
+
+
+def test_export_contracts_never_writes_to_another_directory(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    unrelated = target / "examples" / "mine.json"
+    unrelated.parent.mkdir(parents=True)
+    unrelated.write_text("{}", encoding="utf-8")
+
+    result = run_script("export_contracts.py", "--contracts-dir", str(target))
+
+    assert result.returncode != 0
+    assert [path for path in target.rglob("*") if path.is_file()] == [unrelated]
+
+
+def test_minimal_install_run_checks_the_installed_capabilities() -> None:
+    result = run_script(
+        "check_minimal_install.py", "--source-core", "--capability", "deep_research"
+    )
+
+    assert result.returncode != 0
+    assert "Installed capability contracts missing: deep_research" in result.stderr
+
+
 def test_minimal_install_rejects_an_unexpected_capability_contract() -> None:
     with pytest.raises(RuntimeError, match="unexpected capability contracts"):
-        install_validation.validate_capability_contracts({"chat", "deep_research"}, "chat", full=False)
+        install_validation.validate_capability_contracts(
+            {"chat", "deep_research"}, "chat", full=False
+        )
 
 
 def test_minimal_install_rejects_a_missing_capability_contract() -> None:

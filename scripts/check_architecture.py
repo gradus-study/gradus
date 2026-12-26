@@ -44,6 +44,8 @@ def _resolve_from_import(
     node: ast.ImportFrom,
 ) -> list[str]:
     if node.level == 0:
+        if node.module == "deeptutor":
+            return [f"deeptutor.{alias.name}" for alias in node.names]
         return [str(node.module or "")]
     package = importer.split(".") if is_package else importer.split(".")[:-1]
     ascend = node.level - 1
