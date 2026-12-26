@@ -22,6 +22,23 @@ export default defineConfig({
     },
   },
   test: {
+    coverage: {
+      provider: "v8",
+      include: ["**/*.{js,jsx,mjs,ts,tsx,mts}"],
+      exclude: [
+        "**/*.spec.*",
+        "**/*.test.*",
+        "**/*.generated.*",
+        "**/eslint/**",
+        "**/tests/**",
+        "**/scripts/**",
+        "**/probe/**",
+        "**/contracts/generated/**",
+        "**/contracts/schema/**",
+        "**/*.d.ts",
+        "**/*.config.*",
+      ],
+    },
     environment: "jsdom",
     environmentOptions: {
       jsdom: { url: "http://localhost/" },

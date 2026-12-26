@@ -7,7 +7,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "check": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node --test dist/test/*.test.js"
+    "test": "npm run build && node --test dist/test/*.test.js scripts/*.test.mjs",
+    "test:coverage": "tsc -p tsconfig.json --removeComments && node --test --enable-source-maps --experimental-test-coverage --test-coverage-exclude='**/test/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=\"$COVERAGE_DIR/node.lcov\" dist/test/*.test.js scripts/*.test.mjs && node scripts/line-coverage.mjs \"$COVERAGE_DIR/node.lcov\" \"$COVERAGE_DIR/chat-engine.lcov\""
   },
   "devDependencies": { "@types/node": "^22", "typescript": "^5.9" }
 }

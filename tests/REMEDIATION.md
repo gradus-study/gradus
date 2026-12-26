@@ -9,7 +9,7 @@
 
 - **按上下文分块推进**：每个修复 PR 只改一个上下文（遵守 `scripts/checks/context_scope.py`）；修完一项后在同一 PR 中将对应 `状态` 改为 `已完成`（或删掉已清理的条目）。
 - **以行为证据为完成标准**：不以堆高覆盖率数字或保留“假绿”测试为目标，修改后运行受影响模块的实际测试验证。
-- **CI 门禁说明**：当前 `origin/main` 已合入 [测试怎么写](../docs/rules/testing.md)，但截至本表建立时，`.github/workflows/ci.yml`、`pyproject.toml`、`web/package.json` 及 `web/vitest.config.mts` 中尚未落盘动态行/分支覆盖率阈值配置；待覆盖率门禁落地后需结合动态覆盖率报告进一步核对 `ADD-*` 项的精确缺口。
+- **CI 门禁说明**：CI 检查每个 PR 改到的代码，至少 95% 要被测试执行到（[diff_coverage.py](../scripts/checks/diff_coverage.py)），不设全项目门槛。补 `ADD-*` 时可用同一批报告找没测到的行。
 
 ## 全仓单元测试基线概览
 
@@ -36,7 +36,7 @@
 | `CI-04` | 共享服务 / 运行时 | `tests/runtime/coordination/test_redis_integration.py`（3 用例）、`test_redis_stress.py`（1 用例） | 新增 | 需明确标记并在 CI 验证分布式协调约定 | CI 未启动 Redis 服务，`DEEPTUTOR_TEST_REDIS_URL` 为空导致协调/压测全部跳过 | 在 CI 中为带 `redis_integration` 标记的测试增加 Redis service container job 并稳定跑通 | P1 | 待修 |
 | `CI-05` | 证据 / 共享服务 | `.github/scripts/backend-tests.sh` 中的 `--deselect`（2 用例）与 `--ignore`（1 文件） | 新增 | 每个测试独立准备合成数据与临时状态，不依赖本机配置与数据 | `test_api_lists_and_reads_per_file_status_with_kb_scope` 与 `test_review_api_lists_and_applies_the_three_actions` 因依赖本机设置和数据长期被 `--deselect` | 将该 2 个 OCR 验收用例改造为使用 `tmp_path` 与合成夹具完全离线运行，从 `backend-tests.sh` 移除 `--deselect`；`test_prompt_cache.py` 继续保留付费隔离 | P1 | 待修 |
 | `CI-06` | 共享服务 / 部署 | `deploy/tm-searxng/bridge/tests/test_bridge.py`（5 用例，229 LOC） | 新增 | 纳入版本库的测试应随 CI 运行 | 该测试位于 `pyproject.toml` 的 `testpaths` 之外，`.github/workflows/ci.yml` 中没有任何 job 执行它 | 将其纳入 `ci.yml`（例如相关路径变动或 `backend` 测试步骤），确保 5 个桥接用例在 CI 运行 | P1 | 待修 |
-| `CI-07` | 用户界面 / CI 全局 | `web/tests/**/*.audit.ts`（12 Playwright 文件，49 用例）与 CI `pytest` 跳过汇报 | 混合 | 跳过项必须显式可见；关键用户流需有自动化验证 | 12 个 Playwright 文件（含 `e2e/turn-lifecycle.audit.ts`、`e2e/multi-worker-turns.audit.ts`）未在 CI 执行；`pytest -q` 未输出跳过汇总且覆盖率配置尚未落盘 | 为关键端到端用例配置可运行的 CI 触发方案；在 CI 的 `pytest` 命令开启 `-rs` 显式列出跳过项，并完成前后端 coverage 报告与阈值门禁落地 | P0 | 待修 |
+| `CI-07` | 用户界面 / CI 全局 | `web/tests/**/*.audit.ts`（12 Playwright 文件，49 用例）与 CI `pytest` 跳过汇报 | 混合 | 跳过项必须显式可见；关键用户流需有自动化验证 | 12 个 Playwright 文件（含 `e2e/turn-lifecycle.audit.ts`、`e2e/multi-worker-turns.audit.ts`）未在 CI 执行；`pytest -q` 未输出跳过汇总；PR 改动代码的覆盖率检查已有 | 为关键端到端用例配置可运行的 CI 触发方案；在 CI 的 `pytest` 命令开启 `-rs` 显式列出跳过项，并完成前后端 coverage 报告与阈值门禁落地 | P0 | 待修 |
 
 ---
 
