@@ -54,9 +54,9 @@ flowchart TB
   ocr["文字识别<br/>云端引擎或 gradus-ocr"]
   search["网页搜索<br/>外部服务"]
   providers["模型供应商"]
-  browser -->|页面、/api、/ws| web
+  browser -->|页面、/api、/ws、/files| web
   browser -->|登录页| casdoor
-  web -->|转发 /api 和 /ws| backend
+  web -->|转发 /api、/ws、/files| backend
   backend -->|POST /v1/turns，收 NDJSON 事件| tutor
   tutor -->|/internal/tm/ 下要材料、学生情况| backend
   backend -->|登录，问能不能做| casdoor
@@ -71,7 +71,7 @@ flowchart TB
 
 | 程序 | 代码 | 做什么 | 怎么被调用 |
 |---|---|---|---|
-| 界面 | `web/`（Next.js、React） | 学生看到和点的页面 | 浏览器访问。`web/proxy.ts` 把 `/api/*`、`/ws/*` 转给后端，浏览器不直接连后端 |
+| 界面 | `web/`（Next.js、React） | 学生看到和点的页面 | 浏览器访问。`web/proxy.ts` 把 `/api/*`、`/ws/*`、`/files/*` 转给后端，浏览器不直接连后端。上传文件和建资料库走 `web/app/` 里的专门接口（`files/uploads/`、`api/knowledge-bases/`），由它们转给后端 |
 | 后端 | `deeptutor/`（FastAPI） | 账号、对话、课程与学习记录、找材料、普通模式的回答 | 界面经 HTTP 和 WebSocket；讲解经 `/internal/tm/` |
 | 讲解 | `tutor/`（FastAPI） | 学习模式里规划并写出回答。没有数据库，只写运行日志 | 只有后端调用，`POST /v1/turns`，回答按 NDJSON 逐行返回 |
 | 登录 | Casdoor，现成程序 | 登录、账号、分组，判定权限 | 后端经 OIDC 登录、经它的接口问权限；管理员用它自己的管理页 |
@@ -79,11 +79,11 @@ flowchart TB
 | 文字识别 | 云端引擎，或 gradus-ocr 仓库的服务 | 把扫描页转成文字 | 后端调用，见 [ocr](../deeptutor/services/ocr/README.md) |
 | 网页搜索 | 外部服务 | 搜网页、读网页 | 后端调用，见 [search](../deeptutor/services/search/README.md) |
 
-- **界面和后端在同一个容器，讲解另一个容器，两个容器用同一个镜像。** 部署时还有 Casdoor 和 GoModel 两个容器，见 [deployment.md](deployment.md)。
+- **界面和后端在同一个容器，讲解另一个容器，两个容器用同一个镜像。** 部署时还有 Casdoor、GoModel，和旧版网页搜索的 `searxng`、`bridge`，共六个容器，见 [deployment.md](deployment.md)。
 - **后端和讲解的代码不能互相导入，只经 [`contracts/`](../contracts/CONTRACTS.md) 里的接口来往。** `scripts/checks/tutor_boundary.py` 检查。
 - **网页和后端之间的协议另有版本**，见 [browser-turn-protocol.md](../contracts/browser-turn-protocol.md)。版本不同的网页会被拒绝，所以界面和后端一起发布。
 - 后端自己的模型调用（普通模式、起标题等）按 `data/user/settings/` 里的供应商设置去连，**还没有统一走网关**。
-- 部署配置里的 `searxng`、`bridge` 是旧版本的网页搜索，现在的后端不用。
+- 部署配置里的 `searxng`、`bridge` 是旧版本的网页搜索，现在的后端不用；但 `app` 仍等 `bridge` 健康才启动，暂时要一起跑。
 
 ### 代码在哪个仓库
 
@@ -97,22 +97,22 @@ flowchart TB
 
 ## 3. 每个程序里有哪些模块
 
-模块是按职责分的一块代码，有自己的数据和对外的入口。**一个模块只走别的模块公开的入口，不读对方的数据库，不调用对方的内部代码。** 哪个文件归哪个模块，以根目录的 [contexts.yml](../contexts.yml) 为准；目录不等于归属。
+模块是按职责分的一块代码，有自己的数据和对外的入口。**一个模块只走别的模块公开的入口，不读对方的数据库，不调用对方的内部代码。** 哪个文件归哪个模块，以根目录的 [contexts.yml](../contexts.yml) 为准，没登记的看本节的表；目录不等于归属。
 
 ### 界面
 
 | 模块 | 负责什么 | 只有它能改的数据 | 别人从哪里用它 | 代码 |
 |---|---|---|---|---|
-| 用户界面 | 显示和操作，不做教学判断。回答按讲解定的格式显示 | 每本书读到哪页、主题这类纯界面偏好，存在浏览器里 | 只有学生用 | `web/`。和后端通信、流式回答、公式处理在 `web/core/`，先读 [web/AGENTS.md](../web/AGENTS.md) |
+| 用户界面 | 显示和操作，不做教学判断。回答按讲解定的格式显示 | 主题这类纯界面偏好，存在浏览器里。每本书读到哪页现在也还只存在浏览器里，后端已经能按账号保存，归证据 | 只有学生用 | `web/`。和后端通信、流式回答、公式处理在 `web/core/`，先读 [web/AGENTS.md](../web/AGENTS.md) |
 
 ### 后端
 
 | 模块 | 负责什么 | 只有它能改的数据 | 别人从哪里用它 | 代码 |
 |---|---|---|---|---|
 | 对话记录 | 保存消息、附件原文件、每轮的事件和要点；开始、取消、回放一轮；删对话时通知别的模块 | `chat_history.db`，上传的文件 | 一轮的命令只经 `TurnApplicationService`（`deeptutor/app/service.py`）；别的模块只用 `deeptutor/services/session/ports.py` 和 `events.py`；讲解读较早的原文用 `/internal/tm/session/source` | `deeptutor/services/session/`；一轮的执行在 `deeptutor/app/`、`deeptutor/runtime/` |
-| 账号与权限 | 你是谁、你能做什么。登录会话、“关于我”、笔记；判定转交 Casdoor | `data/system/` 下的账号资料、登录会话和审计 | 业务代码只用 `deeptutor/access/` 的 `check`、`require`、`list_visible`，不看角色，不直接请求 Casdoor | `deeptutor/access/`、`deeptutor/multi_user/`，先读 [access](../deeptutor/access/README.md) |
-| 学务 | 课程、学到哪了、学习记录、掌握度；判断一轮属于哪门课；接手讲解转来的请求（学务 agent） | `mastery.sqlite3` | 后端代码用 `deeptutor/learning/service.py` 的 `LearningService`、`turn_hooks.py`；界面用 `/api/courses` 等；讲解用 `/internal/tm/learning/record`、`/internal/tm/learning/about_me` | `deeptutor/learning/`、`deeptutor/capabilities/academic/`、`deeptutor/capabilities/mastery/`，先读 [AGENTS.md](../deeptutor/learning/AGENTS.md) |
-| 证据 | 资料库、课本、题库；按请求找材料并注明出处；读出附件里的文字 | `knowledge_bases/`、`parse_cache/`、题库 | 讲解用 `/internal/tm/retrieval/search`、`/internal/tm/retrieval/figures`、`/internal/tm/source/text`；后端代码用 `deeptutor/services/rag/__init__.py` 导出的名字和 `deeptutor/evidence/catalog.py` | `deeptutor/services/rag/`、`kb_catalog/`、`parsing/`、`ocr_incremental/` 等，先读 [AGENTS.md](../deeptutor/services/rag/AGENTS.md) |
+| 账号与权限 | 你是谁、你能做什么。登录会话、“关于我”、笔记；判定转交 Casdoor | `data/system/` 下的账号资料、登录会话、审计和各人的凭据；笔记（工作区的 `co-writer/documents/`） | 业务代码只用 `deeptutor/access/` 的 `check`、`require`、`list_visible`，不看角色，不直接请求 Casdoor | `deeptutor/access/`、`deeptutor/multi_user/`，先读 [access](../deeptutor/access/README.md) |
+| 学务 | 课程、学到哪了、学习记录、掌握度；判断一轮属于哪门课；接手讲解转来的请求（学务 agent） | `mastery.sqlite3` | 后端代码用 `deeptutor/learning/service.py` 的 `LearningService`、`turn_hooks.py`；界面用 `/api/courses` 等；讲解用 `/internal/tm/learning/about_me`，`/internal/tm/learning/record` 接口已有，讲解还没调用 | `deeptutor/learning/`、`deeptutor/capabilities/academic/`、`deeptutor/capabilities/mastery/`，先读 [AGENTS.md](../deeptutor/learning/AGENTS.md) |
+| 证据 | 资料库、课本、题库；按请求找材料并注明出处；读出附件里的文字 | `knowledge_bases/`、`parse_cache/`、题库，各账号在每本书读到哪页（`system/reading/positions.sqlite3`） | 讲解用 `/internal/tm/retrieval/search`、`/internal/tm/source/text`，`/internal/tm/retrieval/figures` 接口已有，讲解还没调用；后端代码用 `deeptutor/services/rag/__init__.py` 导出的名字和 `deeptutor/evidence/catalog.py` | `deeptutor/services/rag/`、`kb_catalog/`、`parsing/`、`ocr_incremental/` 等，先读 [AGENTS.md](../deeptutor/services/rag/AGENTS.md) |
 | 普通模式与工具 | 普通模式的回答：让模型反复调用工具直到做完。工具的登记和调用 | 不读写学生记录 | 能力和工具登记在 `deeptutor/modules/manifests/` | `deeptutor/agents/chat/`、`deeptutor/tools/`、`deeptutor/capabilities/` |
 | 网页搜索 | 搜网页、读网页、找论文 | 无学生数据 | 只用 `web_service_impl.py` 的 `WebServiceFacade` | `deeptutor/services/search/` |
 | 文字识别客户端 | 给附件排识别任务、选引擎、防重复付费 | `user/ocr/` | `factory.get_ocr_service()` | `deeptutor/services/ocr/`；资料库的扫描件归证据的 `ocr_incremental/` |
@@ -123,7 +123,7 @@ flowchart TB
 
 | 模块 | 负责什么 | 只有它能改的数据 | 别人从哪里用它 | 代码 |
 |---|---|---|---|---|
-| 讲解 | 规划这一轮讲什么，写出回答，检查引用和公式；判断材料够不够、可不可信 | 只有自己的运行日志 | 后端用 `POST /v1/turns`（`tutor/service/tm_service/app.py`）；它向后端要东西只经 `service/tm_service/bridge.py` | `tutor/plugin/tm/services/`，先读 [tutor/AGENTS.md](../tutor/AGENTS.md) |
+| 讲解 | 规划这一轮讲什么，写出回答，检查引用和公式；判断材料够不够、可不可信 | 只有自己的运行日志 | 后端用 `POST /v1/turns`（`tutor/service/tm_service/app.py`）；它向后端要东西只经 `tutor/service/tm_service/bridge.py` | `tutor/plugin/tm/services/`，先读 [tutor/AGENTS.md](../tutor/AGENTS.md) |
 | 模型调用 | 调模型、重试、判断正文是否被截断 | 无 | 讲解内部调用 | `tutor/plugin/tm/infra/model_gateway.py`、`judge.py`，不归讲解 |
 
 ### 后端里找代码
@@ -138,10 +138,10 @@ flowchart TB
 
 **能力和工具：**
 
-- **能力**负责完整的一轮，如 `chat`、`tm_mastery`、`deep_research`。结束时都用 `emit_capability_result()`（`deeptutor/agents/_shared/capability_result.py`）给出结果和用量。
+- **能力**负责完整的一轮，如 `chat`、`tm_mastery`、`deep_research`。后端自己跑的能力（如 `chat`、`deep_research`）结束时用 `emit_capability_result()`（`deeptutor/agents/_shared/capability_result.py`）给出结果和用量；`tm_mastery` 转发讲解的事件，不用它。
 - **工具**是模型选用的一个操作，如 `web_search`。用户能开关的列在 `deeptutor/tools/builtin/__init__.py` 的 `USER_TOGGLEABLE_TOOL_NAMES`；其余按情境挂上，规则在 `deeptutor/agents/_shared/tool_composition.py`。
 - 工具出现在列表里，不等于有权访问资源。账号授权、工作区分配和模块开关在列出时和调用时都要检查。
-- 新增内置的工具或能力：在所属模块里实现，登记到 `deeptutor/modules/manifests/`，轻量描述写进 `deeptutor/tools/builtin_specs.py`。读描述时不能导入可选依赖。
+- 新增内置的工具或能力：在所属模块里实现，登记到 `deeptutor/modules/manifests/`。`deeptutor/tools/builtin_specs.py` 从清单读出，不用改。
 
 **谁来检查边界：**
 
@@ -150,7 +150,7 @@ flowchart TB
 | `lint-imports`（`pyproject.toml` 里的规则） | 后端模块之间只用公开入口。`ignore_imports` 是还没清理的旧引用，只减不加 |
 | `scripts/checks/tutor_boundary.py` | 后端和讲解不互相导入 |
 | `scripts/checks/session_storage.py`、`tests/learning/test_db_boundary.py` | 谁能打开哪个数据库、写哪张表 |
-| `npm run architecture:check`（在 `web/` 下） | `web/core/` 只引用允许的包 |
+| `npm run architecture:check`（在 `web/` 下） | 界面各目录之间的引用方向，不许循环引用；`web/core/` 只引用允许的包 |
 
 **还没做到：**
 
@@ -225,14 +225,17 @@ sequenceDiagram
 |---|---|---|
 | `user/settings/` | 设置和供应商密钥，JSON 和 YAML | 后端 |
 | `user/chat_history.db` | 对话、消息、轮次和事件；复习记录也还在这里 | 对话记录 |
-| `user/workspace/` | 默认工作区：学习记录 `learning/mastery/mastery.sqlite3`，收藏、笔记和生成的文件 | 学习记录归学务 |
+| `user/workspace/` | 默认工作区：学习记录 `learning/mastery/mastery.sqlite3`，收藏、笔记（`co-writer/documents/`）和生成的文件 | 学习记录归学务，笔记归账号与权限 |
 | `user/.runtime/` | 运行状态，如工作区登记 `workspaces.sqlite3` | 后端 |
 | `user/ocr/` | 附件的识别任务、结果和花费 | 文字识别客户端 |
 | `user/usage.sqlite3` | 模型用量 | 后端 |
-| `users/<账号 ID>/` | 其他账号的数据，结构和 `user/` 相同 | |
-| `knowledge_bases/` | 资料库的原文件和索引，每个版本一份 `tm_fts.sqlite3` | 证据 |
+| `users/<账号 ID>/` | 其他账号的数据，里面有自己的 `user/`、`knowledge_bases/` 等，结构和 `data/` 相同 | |
+| `knowledge_bases/` | 管理员账号的资料库：原文件和索引，每个版本一份 `tm_fts.sqlite3` | 证据 |
 | `parse_cache/` | 文档解析的缓存 | 证据 |
-| `system/` | 账号资料、登录会话（`account/sessions.db`）和审计 | 账号与权限 |
+| `system/` | 全部账号共用：账号资料、登录会话（`account/sessions.db`）、审计、各人的凭据（`user-secrets/`） | 账号与权限 |
+| `system/reading/positions.sqlite3` | 每个账号在每本书读到哪页 | 证据 |
+| `system/search_usage.json` | 网页搜索的用量 | 网页搜索 |
+| `system/modules.json` | 功能包开关 | 后端 |
 
 - 学生自建的工作区可以在别的目录，它的数据在该目录的 `.deeptutor/data/`，备份时别漏掉。
 - 讲解没有数据库。它的运行日志在部署时挂到 `data/tm-logs/`，可能含学生说的话，要定期删旧的。
@@ -261,10 +264,10 @@ sequenceDiagram
 
 | 哪里出错 | 怎么处理 |
 |---|---|
-| 讲解出错 | 先发 `error`，最后仍有 `done`。学生只看到固定的几句话（`tutor/plugin/tm/services/turn_outcome.py`） |
+| 讲解出错 | 先发 `error`，最后仍有 `done`。学生只看到固定的几句话：讲解写的提示在 `tutor/plugin/tm/services/turn_outcome.py`，后端只原样显示 `LESSON_NOTICE_CODES` 里的几种，其余换成自己的句子（`deeptutor/services/public_errors.py`） |
 | 证据没查成 | 返回“没查成”（`unavailable`），和“没找到好的”（`weak`）分开。讲解不能把没查成说成书里没有，没查成时也不联网 |
 | 解析学生的文件 | 在用完就退出的子进程里做，崩溃或内存不够不影响后端，也不在后端进程里重试 |
-| 删对话时某个模块没清理成功 | 先记下“已删除”的通知，再送给学务和证据，失败就重发，还定期核对 |
+| 删对话时某个模块没清理成功 | 先记下“已删除”的通知，再送给学务、证据、附件原文件和任务板（`deeptutor/services/session/deletion_lifecycle.py`），失败就重发，还定期核对 |
 | 删除、重新生成或编辑一轮 | 先改对话记录，再等学务作废这一轮，然后才开始讲新的 |
 
 ### 权限

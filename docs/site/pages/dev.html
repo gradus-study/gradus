@@ -22,7 +22,7 @@
 
 <h2>先装好</h2>
 <ul>
-<li>Git，和能访问仓库的 GitHub 账号</li>
+<li>Git，和 GitHub 账号（开 PR 用）</li>
 <li>Python 3.12</li>
 <li>Node.js 22（只改讲解就不用装）</li>
 <li>Docker 或 Podman，要带 compose 命令（要在本机登录才装）</li>
@@ -41,8 +41,9 @@ pip install -r ../requirements/tutor-dev.txt -c ../deploy/prod/constraints.txt</
 <pre><code>export PYTHONPATH=tests/stubs:$PWD
 export NO_PROXY=localhost,127.0.0.1,testserver
 python -m pytest -q -p no:cacheprovider -n 8 tests
-python scripts/export_contracts.py --check</code></pre>
-<p>测试约一分半。最后一条检查接口文件和代码是否一致。</p>
+python scripts/export_contracts.py --check
+for gate in gates/*/; do python -m pytest -q -p no:cacheprovider "$gate" || break; done</code></pre>
+<p>测试约一分半。<code>export_contracts.py</code> 检查接口文件和代码是否一致；最后一条跑 <code>gates/</code> 里冻结的验收，不为了通过去改它。</p>
 <p class="note">单独启动讲解服务的办法在 <code>{{tutor}}/service/README.md</code>。</p>
 
 <h2>改网页后端</h2>
@@ -51,19 +52,20 @@ python scripts/export_contracts.py --check</code></pre>
 cd {{app}}
 python3.12 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements/full.txt
+pip install -r requirements/full.txt -r requirements/dev.txt -c deploy/prod/constraints.txt
 pip install -e . --no-deps
-python scripts/install_extras.py dev
 pip install ruff==0.17.3</code></pre>
-<p class="note">倒数第二条装失败了也不报错停下。看到 <code>pip exited</code>，就再跑一次。</p>
+<p class="note">不要漏掉 <code>-c deploy/prod/constraints.txt</code>。它把版本固定成和 CI 一样，否则导出的接口文件会不同，CI 不通过。</p>
 <h3>提交前跑</h3>
 <p>先跑和改动有关的测试，例如学务：</p>
 <pre><code>python -m pytest -q -p no:cacheprovider -n 8 deeptutor/learning/tests</code></pre>
 <p>再跑检查：</p>
 <pre><code>ruff check deeptutor/
 lint-imports
+python scripts/check_architecture.py
 python scripts/export_contracts.py --check
 python scripts/build_router_index.py --check</code></pre>
+<p>改了给界面用的接口，还要跑 <code>python scripts/export_frontend_contracts.py</code> 和 <code>npm --prefix web run contracts:generate</code>，提交生成的文件。</p>
 <p>提交以后、开 PR 之前，再跑这两条：</p>
 <pre><code>python scripts/checks/context_scope.py
 python scripts/checks/plain_comments.py</code></pre>
@@ -100,6 +102,6 @@ DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782</code></pre>
 
 <h2>还没做到</h2>
 <ul>
-<li><b>一条命令在本机跑完 CI。</b>只有可视化仓库有：<code>ci/run.sh</code>，要先按 <code>ci/README.md</code> 准备镜像。其他仓库照上面逐条跑。</li>
+<li><b>一条命令在本机跑完 CI。</b>只有可视化仓库有：<code>ci/run.sh</code>，要先按 <code>ci/README.md</code> 装好环境。其他仓库照上面逐条跑。</li>
 </ul>
 <p>界面改动可以先做成单独的 demo 网页，再<a href="join.html#放-demo开讨论">开讨论</a>。</p>

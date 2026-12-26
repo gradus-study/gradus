@@ -1,4 +1,4 @@
-<!-- mermaid: 225c69182b2a -->
+<!-- mermaid: 906a109a9c24 -->
 <svg class="wide" viewBox="8 8 664 526" role="img" aria-label="图二：浏览器访问界面和登录页；界面把请求转给后端；后端调用讲解，讲解经 /internal/tm/ 向后端要材料和学生情况；后端连登录、data 目录、文字识别、网页搜索、模型网关和模型供应商；讲解经模型网关规划和写作，网关转给模型供应商。">
   <rect class="line" x="10" y="92" width="392" height="204" rx="8"/>
   <text class="lab l" x="22" y="112">app 容器</text>
@@ -15,10 +15,10 @@
   <path class="w" d="M260 285V343"/><path class="h" d="M260 349l-4.5 -8h9z"/>
   <path class="w" d="M378 285V389H511"/><path class="h" d="M517 389l-8 -4.5v9z"/>
   <path class="w" d="M358 285V510H511"/><path class="h" d="M517 510l-8 -4.5v9z"/>
-  <text class="lab l" x="208" y="78">页面、/api、/ws</text>
+  <text class="lab l" x="208" y="78">页面、/api /ws /files</text>
   <text class="lab m" x="395" y="20">登录页</text>
   <text class="lab m" x="426" y="76">登录，问能不能做</text>
-  <text class="lab l" x="208" y="208">转发 /api 和 /ws</text>
+  <text class="lab l" x="208" y="208">转发 /api、/ws、/files</text>
   <text class="lab m" x="460" y="212">POST /v1/turns</text>
   <text class="lab m" x="460" y="227">收 NDJSON 事件</text>
   <text class="lab m" x="460" y="282">/internal/tm/ 下</text>
@@ -49,11 +49,11 @@
   <path class="w" d="M153 30H211"/><path class="h" d="M217 30l-8 -4.5v9z"/>
   <path class="w" d="M84 203V235"/><path class="h" d="M84 241l-4.5 -8h9z"/>
   <path class="w" d="M312 241V93"/><path class="h" d="M312 87l-4.5 8h9z"/>
-  <text class="lab l" x="91" y="96">页面、/api、/ws</text>
+  <text class="lab l" x="91" y="96">页面、/api、/ws、/files</text>
   <text class="lab m" x="185" y="22">登录页</text>
   <text class="lab r" x="305" y="168">登录，</text>
   <text class="lab r" x="305" y="183">问能不能做</text>
-  <text class="lab l" x="91" y="226">转发 /api 和 /ws</text>
+  <text class="lab l" x="91" y="226">转发 /api、/ws、/files</text>
   <path class="w" d="M22 303V389"/><path class="h" d="M22 395l-4.5 -8h9z"/>
   <path class="w" d="M152 395V309"/><path class="h" d="M152 303l-4.5 8h9z"/>
   <text class="lab l" x="30" y="330">POST /v1/turns</text>
