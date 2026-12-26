@@ -9,11 +9,12 @@ write to the version of the outline that was read.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 import logging
 from typing import Any
 
+from deeptutor.capabilities.academic.confirm import ConfirmFirst
 from deeptutor.core.tool_protocol import ToolResult
 from deeptutor.learning.storage import LearningConflictError
 from deeptutor.runtime.registry.tool_registry import ToolRegistry
@@ -25,9 +26,13 @@ logger = logging.getLogger(__name__)
 GUIDES: Mapping[str, str] = {"academic_status": "academic_status"}
 #: Writing tool -> the reading tool that must come before it. Such a tool names one course in
 #: ``course_id``. It gets the version that was read as ``_read_version`` and, in the transaction of
-#: the write, raises ``LearningConflictError`` when the outline has another one. No tool here writes
-#: a student record yet.
-READ_FIRST: Mapping[str, str] = {}
+#: the write, raises ``LearningConflictError`` when the outline has another one.
+READ_FIRST: Mapping[str, str] = {
+    "create_course": "list_courses",
+    "write_outline": "academic_status",
+}
+#: Stands for the list of courses in a reading, for the tool that writes to no course yet.
+ANY_COURSE = ""
 
 
 _STEPS_START = "[Steps for this kind of task ("
@@ -73,6 +78,8 @@ class AcademicToolRegistry(ToolRegistry):
         # (reading tool, course id) -> outline version
         self._read: dict[tuple[str, str], int] = {}
         self._seen: dict[tuple[str, str], int] = {}
+        # card id -> what it asks about, with the tool and the reading it rests on
+        self._cards: dict[str, tuple[ConfirmFirst, str, tuple[str, str]]] = {}
 
     def begin_round(self) -> None:
         """The model now sees the results of the rounds before this one."""
@@ -92,19 +99,58 @@ class AcademicToolRegistry(ToolRegistry):
         return self._with_guide(resolved, result)
 
     async def _write(self, name: str, tool: str, reading: str, kwargs: dict[str, Any]) -> Any:
-        read = (reading, str(kwargs.get("course_id") or "").strip())
+        # Creating takes no course; one that the model adds must not hide that it read the list.
+        course = ANY_COURSE if reading == "list_courses" else str(kwargs.get("course_id") or "")
+        read = (reading, course.strip())
         # A reading in the same round does not count: the arguments were written without it.
         version = self._seen.get(read)
         if version is None:
-            return _not_written(f"Call {reading} for this course first", tool)
+            return _not_written(f"Call {reading} first", tool)
+        execute = super().execute
+        result = await self._attempt(
+            lambda: execute(name, **{**kwargs, "_read_version": version}), tool, read
+        )
+        if isinstance(result, ConfirmFirst):
+            self._cards[result.card_id] = (result, tool, read)
+        return result
+
+    async def _attempt(
+        self, write: Callable[[], Awaitable[Any]], tool: str, read: tuple[str, str]
+    ) -> Any:
         try:
-            result = await super().execute(name, **{**kwargs, "_read_version": version})
+            result = await write()
         except LearningConflictError:
             self._forget(read)
-            return _not_written(f"The course changed after you read it. Call {reading} again", tool)
-        if not isinstance(result, ToolResult) or result.success:
+            return _not_written(f"The course changed after you read it. Call {read[0]} again", tool)
+        written = not isinstance(result, ToolResult) or result.success
+        if written and not isinstance(result, ConfirmFirst):
             self._forget(read)  # The outline is no longer the one that was read.
         return result
+
+    def card(self, card_id: str) -> ConfirmFirst | None:
+        """The confirmation card with this id that is still unanswered."""
+        entry = self._cards.get(card_id)
+        return entry[0] if entry else None
+
+    async def settle(self, card_id: str, *, approved: bool) -> ToolResult:
+        """Close a card, and do its write if the student agreed."""
+        card, tool, read = self._cards.pop(card_id)
+        if not approved:
+            return ToolResult(
+                content="Nothing was written: the student did not press the confirm button."
+            )
+        try:
+            return await self._attempt(card.write, tool, read)
+        except Exception:
+            logger.exception("the confirmed write of %s failed", tool)
+            self._forget(read)  # It may have been written after all.
+            return ToolResult(
+                content=(
+                    "It could not be confirmed whether this was written. "
+                    f"Call {read[0]} to find out before you say or write anything more."
+                ),
+                success=False,
+            )
 
     def _forget(self, read: tuple[str, str]) -> None:
         self._read.pop(read, None)
@@ -144,6 +190,7 @@ def _not_written(reason: str, tool: str) -> ToolResult:
 
 
 __all__ = [
+    "ANY_COURSE",
     "GUIDES",
     "READ_FIRST",
     "AcademicToolRegistry",

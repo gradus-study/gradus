@@ -1,3 +1,4 @@
+# MIT-licensed project file (not derived from DeepTutor sources).
 """Unreadable library records must survive every metadata writer."""
 
 import asyncio

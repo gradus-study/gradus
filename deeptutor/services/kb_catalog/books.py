@@ -806,7 +806,7 @@ class BookCatalog:
         from deeptutor.access.knowledge import list_visible_knowledge_bases
 
         libraries = [
-            self._library(row, undecided_is_error=True)
+            self._library(row)
             for row in list_visible_knowledge_bases()
             if str(row.get("name") or "") in names
         ]

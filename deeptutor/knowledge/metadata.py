@@ -1,3 +1,4 @@
+# MIT-licensed project file (not derived from DeepTutor sources).
 """Strict reads of library bookkeeping shared by metadata writers."""
 
 import json
