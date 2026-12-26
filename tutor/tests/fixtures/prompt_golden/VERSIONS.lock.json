@@ -20,7 +20,7 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "14f7ac29eecb02fb9d3ed8cf0bf362156434c0cd9f33534299f481bfbe653588",
+    "sha256": "24490468b2a4badeac0f4eda49030f9c2abae2bd0e758a88925bb1e3397b3471",
     "version": 61
   },
   "dialogue/planner/runtime/course_points": {
@@ -124,7 +124,7 @@
     "version": 3
   },
   "dialogue/planner/wiki/T3-how-much-per-turn": {
-    "sha256": "c2fac21c14f54c58ef5dba4ad438ae640ce7edd1ca97de8b458c156faac904e3",
+    "sha256": "8e90c4ad3ad6707951b826bd6dbab3bef5c145f29b2697c901b7043f611c1fba",
     "version": 8
   },
   "dialogue/planner/wiki/T4-compare-with-known": {
