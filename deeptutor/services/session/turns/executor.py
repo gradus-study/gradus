@@ -38,7 +38,6 @@ from .._turn_runtime_shared import (
     _format_side_chat_context,
     _mastery_loop_managed,
     _mastery_path_id,
-    _repair_chinese_emphasis_for_persistence,
     _request_snapshot_metadata,
     _resolve_side_chat_context,
     _resolve_turn_failure_metadata,
@@ -47,6 +46,7 @@ from .._turn_runtime_shared import (
     _stamp_content_offset,
     _TurnExecution,
     _workspace_mode,
+    repair_chinese_emphasis_for_persistence,
 )
 from ..quote_attachments import is_quote, quote_block, read_quotes, with_quotes
 from .inbox import TurnInbox
@@ -1234,7 +1234,7 @@ class TurnExecutor:
             # Persist every published content segment. Apply the CJK Markdown
             # repair only after every streamed segment has
             # arrived, so no incomplete response is ever rewritten.
-            assistant_content = _repair_chinese_emphasis_for_persistence(
+            assistant_content = repair_chinese_emphasis_for_persistence(
                 _persisted_answer(),
                 str(payload.get("language", "en") or "en"),
             )

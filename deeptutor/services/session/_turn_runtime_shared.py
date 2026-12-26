@@ -109,7 +109,7 @@ def _assemble_persisted_answer(
 _INLINE_MATH_BOUNDARY_RE = re.compile(r"\\[^\n]|(?P<boundary>\$|\n)")
 
 
-def _protected_spans(content: str) -> Iterator[tuple[int, int]]:
+def protected_spans(content: str) -> Iterator[tuple[int, int]]:
     """Yield nonoverlapping code and math spans in linear time."""
     next_closers: dict[str, int] = {}
 
@@ -251,7 +251,8 @@ def _paired_emphasis_delimiters(line: str) -> list[tuple[str, int, int]]:
     return pairs
 
 
-def _repair_chinese_emphasis_line(line: str) -> str:
+def repair_chinese_emphasis_line(line: str) -> str:
+    """Repair paired Markdown emphasis boundaries in one unprotected text line."""
     insertions: set[int] = set()
     for marker, left_opener, right_closer in _paired_emphasis_delimiters(line):
         left_before = line[left_opener - 1] if left_opener else None
@@ -302,7 +303,7 @@ def _repair_chinese_emphasis_line(line: str) -> str:
 _CJK_EMPHASIS_LANGUAGES = ("zh", "ja", "ko")
 
 
-def _repair_chinese_emphasis_for_persistence(content: str, language: str) -> str:
+def repair_chinese_emphasis_for_persistence(content: str, language: str) -> str:
     """Normalize CJK Markdown emphasis before the assistant answer is stored.
 
     This deliberately runs only for Chinese, Japanese and Korean model output
@@ -318,14 +319,14 @@ def _repair_chinese_emphasis_for_persistence(content: str, language: str) -> str
 
     pieces: list[str] = []
     cursor = 0
-    for start, end in _protected_spans(content):
+    for start, end in protected_spans(content):
         pieces.append(content[cursor:start])
         protected.append(content[start:end])
         pieces.append(f"\x00CJK_PROTECTED_{len(protected) - 1}\x00")
         cursor = end
     pieces.append(content[cursor:])
     masked = "".join(pieces)
-    repaired = "\n".join(_repair_chinese_emphasis_line(line) for line in masked.split("\n"))
+    repaired = "\n".join(repair_chinese_emphasis_line(line) for line in masked.split("\n"))
     return re.sub(
         r"\x00CJK_PROTECTED_(\d+)\x00",
         lambda match: protected[int(match.group(1))],

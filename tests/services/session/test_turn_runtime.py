@@ -18,10 +18,10 @@ from deeptutor.services.session.turn_runtime import (
     _extract_selection_tutor_context,
     _format_followup_question_context,
     _format_selection_tutor_context,
-    _repair_chinese_emphasis_for_persistence,
     _resolve_selection_tutor_context,
     _should_capture_assistant_content,
     _stamp_content_offset,
+    repair_chinese_emphasis_for_persistence,
 )
 
 # ---------------------------------------------------------------------------
@@ -73,21 +73,21 @@ class TestShouldCaptureAssistantContent:
 class TestAssemblePersistedAnswer:
     def test_repairs_chinese_emphasis_boundaries_before_persistence(self) -> None:
         assert (
-            _repair_chinese_emphasis_for_persistence("中文*，重点*内容", "zh")
+            repair_chinese_emphasis_for_persistence("中文*，重点*内容", "zh")
             == "中文 *，重点* 内容"
         )
-        assert _repair_chinese_emphasis_for_persistence("**“你好”**啊", "zh-CN") == "**“你好”** 啊"
-        assert _repair_chinese_emphasis_for_persistence("中文*，重点*", "en") == "中文*，重点*"
+        assert repair_chinese_emphasis_for_persistence("**“你好”**啊", "zh-CN") == "**“你好”** 啊"
+        assert repair_chinese_emphasis_for_persistence("中文*，重点*", "en") == "中文*，重点*"
 
     def test_repairs_japanese_and_korean_emphasis_boundaries(self) -> None:
         # Both set a bracket flush against the next word, exactly as Chinese does.
         assert (
-            _repair_chinese_emphasis_for_persistence(
+            repair_chinese_emphasis_for_persistence(
                 "つまり、**関連付けは「どの表を見るか」**です。", "ja"
             )
             == "つまり、**関連付けは「どの表を見るか」** です。"
         )
-        assert _repair_chinese_emphasis_for_persistence("**“단어”**는", "ko") == "**“단어”** 는"
+        assert repair_chinese_emphasis_for_persistence("**“단어”**는", "ko") == "**“단어”** 는"
 
     def test_does_not_change_inner_whitespace_or_literal_stars(self) -> None:
         inputs = [
@@ -102,11 +102,11 @@ class TestAssemblePersistedAnswer:
             "说明 * 这里不是完整强调，后面有 *正常内容*",
         ]
         for content in inputs:
-            assert _repair_chinese_emphasis_for_persistence(content, "zh") == content
+            assert repair_chinese_emphasis_for_persistence(content, "zh") == content
 
     def test_preserves_code_math_and_nested_emphasis(self) -> None:
         content = "`中文*，重点*`\n$中文*，重点*$\n中文***，重点***内容"
-        assert _repair_chinese_emphasis_for_persistence(content, "zh") == content
+        assert repair_chinese_emphasis_for_persistence(content, "zh") == content
 
     def test_dollar_signs_in_code_and_literal_placeholders_survive(self) -> None:
         inputs = [
@@ -115,9 +115,9 @@ class TestAssemblePersistedAnswer:
             "原文 \x00CJK_PROTECTED_0\x00 与 `代码`",
         ]
         for content in inputs:
-            assert _repair_chinese_emphasis_for_persistence(content, "zh") == content
+            assert repair_chinese_emphasis_for_persistence(content, "zh") == content
         assert (
-            _repair_chinese_emphasis_for_persistence("`$b = $a`，中文*，重点*内容`$c`", "zh")
+            repair_chinese_emphasis_for_persistence("`$b = $a`，中文*，重点*内容`$c`", "zh")
             == "`$b = $a`，中文 *，重点* 内容`$c`"
         )
 

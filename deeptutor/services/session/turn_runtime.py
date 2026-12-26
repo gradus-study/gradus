@@ -4,6 +4,11 @@
 from __future__ import annotations
 
 from . import _turn_runtime_shared as _shared
+from ._turn_runtime_shared import (
+    protected_spans,
+    repair_chinese_emphasis_for_persistence,
+    repair_chinese_emphasis_line,
+)
 from .turns import (
     SessionTitleService,
     TurnContextAssembler,
@@ -51,4 +56,10 @@ def get_turn_runtime_manager() -> TurnRuntimeManager:
         return _runtime_instances[key]
 
 
-__all__ = ["TurnRuntimeManager", "get_turn_runtime_manager"]
+__all__ = [
+    "TurnRuntimeManager",
+    "get_turn_runtime_manager",
+    "protected_spans",
+    "repair_chinese_emphasis_for_persistence",
+    "repair_chinese_emphasis_line",
+]

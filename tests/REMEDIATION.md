@@ -187,12 +187,11 @@
 - `web/tests/latex-inline-tag.spec.ts`（1 处）
 - `web/tests/try-again.spec.ts`（1 处）
 
-### 附录 D：后端重度导入私有符号清单（导入 `>=3` 个 `_private` 符号，共 22 个文件）
+### 附录 D：后端重度导入私有符号清单（导入 `>=3` 个 `_private` 符号，共 20 个文件）
 
 - `tests/services/session/test_turn_runtime.py`（13）
 - `tests/services/workspace/test_data_migration.py`（11）
 - `tests/services/rag/test_attachment_library.py`（6）
-- `tests/services/session/test_persistence_emphasis_insertions.py`（6）
 - `tests/i18n/test_japanese_locale.py`（5）
 - `tests/services/config/test_chat_params_config.py`（5）
 - `tests/utils/test_pdf_backend.py`（5）
@@ -207,7 +206,6 @@
 - `tests/services/config/test_runtime_settings.py`（3）
 - `tests/services/rag/test_cheap_first_lanes.py`（3）
 - `tests/services/rag/test_cheap_first_language_queries.py`（3）
-- `tests/services/session/test_persistence_protected_spans.py`（3）
 - `tests/services/session/test_turn_runtime_subscribe.py`（3）
 - `tests/services/session/test_turn_runtime_title.py`（3）
 - `tests/services/test_subagent_backends.py`（3）
