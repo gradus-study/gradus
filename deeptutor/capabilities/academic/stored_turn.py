@@ -13,6 +13,11 @@ import json
 import re
 from typing import Any
 
+from deeptutor.capabilities.academic.course_tools import (
+    CONFIRMED_TOOLS,
+    WRITE_OUTLINE,
+    outline_names,
+)
 from deeptutor.capabilities.academic.reading import without_steps
 from deeptutor.services.llm.provider_core.openai_responses import split_tool_call_id
 
@@ -21,7 +26,7 @@ MAX_KEPT_TOKENS = 500
 #: Ends the first line of a result that says by itself what the rest is.
 BODY = "\n<sent_file "
 #: Their results are what the student wrote, which no later call brings back.
-_STUDENT_WORDS = frozenset({"ask_user"})
+_STUDENT_WORDS = frozenset({"ask_user"}) | CONFIRMED_TOOLS
 #: Arguments that hold the text of a file, and whether the call put that text into it.
 _FILE_TEXTS = {
     "write_file": {"content": True},
@@ -58,6 +63,8 @@ def condense(
             saved = _SAVED.fullmatch(content) if tool in _FILE_TEXTS else None
             if saved:
                 _shorten_file_texts(request, call, saved[1], is_long, can_read)
+            if tool == WRITE_OUTLINE:
+                _shorten_outline(request, call, is_long)
             if tool not in _STUDENT_WORDS:
                 message["content"] = _result(tool, without_steps(tool, content), is_long)
         elif message["role"] == "user" and isinstance(content, list):
@@ -99,6 +106,30 @@ def _shorten_file_texts(
             else ", which were replaced."
         )
         arguments[key] = f"{text[:_OPENING_CHARS]}\n[... {note}]"
+    _replace_arguments(message, call, arguments)
+
+
+def _shorten_outline(
+    message: dict[str, Any], call: dict[str, Any], is_long: Callable[[str], bool]
+) -> None:
+    """Keep the names of a long outline: what the student saw on the card and talks about."""
+    raw = call["function"].get("arguments") or ""
+    try:
+        arguments = json.loads(raw)
+    except (TypeError, ValueError):
+        return
+    if not isinstance(arguments, dict) or not is_long(raw):
+        return
+    arguments["sections"] = (
+        "[Shortened in this record only: the call itself had every point in full.]\n"
+        + outline_names(arguments.get("sections"))
+    )
+    _replace_arguments(message, call, arguments)
+
+
+def _replace_arguments(
+    message: dict[str, Any], call: dict[str, Any], arguments: dict[str, Any]
+) -> None:
     shortened = json.dumps(arguments, ensure_ascii=False)
     call["function"]["arguments"] = shortened
     # The Responses API gets its own copy of the call instead of the one above.
