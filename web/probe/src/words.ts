@@ -1,5 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import type { ComposerItem } from "../../core/composer/composer";
+import type { Book, Kept, Shelf } from "../../core/library/library";
+import type { PageContent, ReadingState } from "../../core/reading/open-book";
 import type { Status } from "../../core/turn/conversation-status";
 import type { Message } from "../../core/turn/messages";
 import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
@@ -28,4 +30,24 @@ export const phases: Record<Status["phase"], string> = {
 };
 export const states: Partial<Record<Message["state"], string>> = {
   sending: "发送中", unsent: "没有发出去", stopped: "已停止", failed: "没有写完",
+};
+type Why = Extract<ReadingState, { is: "unavailable" }>["why"];
+export const closedBook: Record<Why, string> = {
+  deleted: "已经删除了。", deletedOrNotAllowed: "已经删除，或者你没有权限看。", unreadable: "这个文件打不开。",
+  tooLarge: "文件太大，不能在这里看。", offline: "连不上服务器。", failed: "服务器出错了。",
+  accountChanged: "已换成另一个账号。",
+};
+export const pageTexts: Record<Extract<PageContent["text"], string>, string> = {
+  loading: "正在取文字…", recognizing: "这一页还在识别，先看图片。", none: "这一页没有文字，只有图片。",
+  failed: "没有取到文字。",
+};
+export const bookStates: Record<Book["reading"], string> = {
+  ready: "", recognizing: "（正在识别）", failed: "（没有识别出来）",
+};
+export const notLoaded: Record<NonNullable<Shelf["problem"]>, string> = {
+  offline: "连不上服务器。", failed: "没有取到。",
+};
+export const notKept: Record<Extract<Kept, { problem: string }>["problem"], string> = {
+  gone: "这个文件已经不在了。", notAllowed: "这个文件不能存进书架。", noLibrary: "你还没有自己的资料库。",
+  offline: "连接断了，不确定有没有存上。可以再试一次，不会存两份。", failed: "没有存进去。",
 };

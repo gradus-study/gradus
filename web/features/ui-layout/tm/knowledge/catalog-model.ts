@@ -1,5 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
+import { isNoAuthor } from "@/core/reading/author-names";
 import { encodeReaderBookId, readerLibraryName } from "@/lib/reader/book-id";
 
 import type { CatalogQueueStatus, OcrQueueState } from "./ocr-queue-types";
@@ -277,18 +278,6 @@ export class OcrBadge {
   }
 }
 
-/** Author values that stand for a missing name, not a person. */
-const PLACEHOLDER_AUTHOR_NAMES = new Set([
-  "unknown",
-  "未知",
-  "佚名",
-  "n/a",
-  "na",
-  "none",
-  "-",
-  "—",
-]);
-
 /**
  * A book's author line. Catalogue records may say "unknown" instead of
  * naming anyone; that is no author, so the row and the detail leave the
@@ -299,18 +288,13 @@ export class BookAuthors {
   private readonly etAl: boolean;
 
   constructor(book: Pick<CatalogBook, "authors" | "authorsEtAl">) {
-    this.names = book.authors.filter((name) => !BookAuthors.unknown(name));
+    this.names = book.authors.filter((name) => !isNoAuthor(name));
     this.etAl = book.authorsEtAl && this.names.length > 0;
   }
 
   label(etAlLabel = "et al."): string | null {
     if (!this.names.length) return null;
     return `${this.names.join(", ")}${this.etAl ? ` ${etAlLabel}` : ""}`;
-  }
-
-  private static unknown(name: string): boolean {
-    const text = name.trim().toLowerCase();
-    return !text || PLACEHOLDER_AUTHOR_NAMES.has(text);
   }
 }
 

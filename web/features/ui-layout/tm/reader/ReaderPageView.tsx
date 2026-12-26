@@ -18,6 +18,7 @@ import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { FORMULA_HINT_ID, FormulaClickCopy } from "@/components/common/FormulaCopy";
+import { drawFormulas } from "@/core/reading/page-text";
 import {
   ReaderImageGallery,
   pageGeometryFor,
@@ -30,13 +31,6 @@ import {
 
 import { useLazyPage } from "./useLazyPage";
 import type { ReaderPageEntry } from "./useReaderPages";
-
-const KATEX_OPTIONS = {
-  trust: false,
-  throwOnError: false,
-  maxExpand: 1000,
-  maxSize: 20,
-} as const;
 
 /**
  * How far ahead text is requested. A wheel flick covers about 2500 px in the
@@ -68,39 +62,9 @@ const ReaderPageProse = memo(function ReaderPageProse({
   useEffect(() => {
     const prose = proseRef.current;
     if (!prose) return;
-    // The server marks every formula, so a dollar sign in prose stays text.
-    const formulas = Array.from(
-      prose.querySelectorAll<HTMLElement>(".tm-reader-math:not([data-reader-math])"),
-    );
-    // Tables and captions have no formula markup, only `$` delimiters.
-    const delimited = Array.from(
-      prose.querySelectorAll<HTMLElement>(".tm-reader-dollar-math"),
-    ).filter((element) => element.textContent?.includes("$"));
-    if (!formulas.length && !delimited.length) return;
     let cancelled = false;
-    void Promise.all([
-      import("katex"),
-      delimited.length ? import("katex/contrib/auto-render") : null,
-    ]).then(([{ default: katex }, autoRender]) => {
-      if (cancelled) return;
-      for (const formula of formulas) {
-        const latex = formula.textContent ?? "";
-        formula.dataset.readerMath = "";
-        katex.render(latex, formula, {
-          ...KATEX_OPTIONS,
-          displayMode: formula.classList.contains("tm-reader-math-display"),
-        });
-      }
-      for (const element of delimited) {
-        autoRender?.default(element, {
-          ...KATEX_OPTIONS,
-          delimiters: [
-            { left: "$$", right: "$$", display: true },
-            { left: "$", right: "$", display: false },
-          ],
-          ignoredClasses: ["katex"],
-        });
-      }
+    void drawFormulas(prose, () => cancelled).then((hasDrawn) => {
+      if (!hasDrawn) return;
       // What FormulaBlock does in an answer: focusable, so Enter copies it too.
       for (const display of prose.querySelectorAll(".katex-display")) {
         const block = display.parentElement;
