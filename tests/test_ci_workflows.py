@@ -70,6 +70,28 @@ def test_ci_result_waits_for_every_job_and_fails_unless_each_passed_or_was_skipp
     assert run_ci_result({}) != 0
 
 
+@pytest.mark.parametrize(
+    ("job", "paths"),
+    [
+        (
+            "runtime-integration",
+            [
+                "tests/runtime/test_native_engine.py",
+                "tests/runtime/test_ts_engine.py",
+                "tests/runtime/coordination",
+                "deploy/tm-searxng/bridge/tests/test_bridge.py",
+            ],
+        ),
+        ("security-guard", ["tests/api/test_security_guard.py"]),
+    ],
+)
+def test_the_tests_that_need_more_than_the_backend_job_may_not_be_skipped(job, paths) -> None:
+    steps = load(ROOT / ".github/workflows/ci.yml")["jobs"][job]["steps"]
+    commands = [step.get("run", "") for step in steps]
+    assert all(any(path in command for command in commands) for path in paths)
+    assert any("run_summary.py" in command and "--require-all" in command for command in commands)
+
+
 def test_parts_cover_every_file_once_and_are_the_same_whatever_the_listing_order() -> None:
     sizes = {f"test_{index}.py": index * 7 % 50 for index in range(101)}
     parts = split(sizes, 4)
