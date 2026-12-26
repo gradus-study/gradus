@@ -84,7 +84,7 @@ def test_a_library_without_its_folder_is_not_replaced_by_the_default_one() -> No
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="One legacy name with a slash makes every library of the account unavailable",
+    reason="A legacy name with a slash makes the other libraries of its catalog answer 404",
 )
 def test_a_legacy_name_with_a_slash_leaves_the_other_libraries_available() -> None:
     manager = knowledge_router_module.current_kb_manager()
@@ -96,18 +96,18 @@ def test_a_legacy_name_with_a_slash_leaves_the_other_libraries_available() -> No
         {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
     )
 
-    app = _build_app()
-    with TestClient(app, headers=auth_headers(), raise_server_exceptions=False) as client:
+    with TestClient(_build_app(), headers=auth_headers()) as client:
         listing = client.get("/api/knowledge-bases")
         library = client.get("/api/knowledge-bases/Algebra/files")
 
-    assert (listing.status_code, library.status_code) == (200, 200)
+    assert {row["name"] for row in listing.json()} == {"Algebra", "数学/物理"}
+    assert library.status_code == 200
 
 
 @pytest.mark.xfail(
     strict=True,
     raises=AssertionError,
-    reason="One legacy name with a slash makes every library of the account unavailable",
+    reason="Authorization refuses a legacy name with a slash, so it cannot be deleted",
 )
 def test_delete_by_body_reaches_a_name_the_path_route_cannot(monkeypatch, tmp_path: Path) -> None:
     """A slash in the name breaks path addressing, not the manager.

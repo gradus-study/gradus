@@ -23,6 +23,24 @@ def load_grant(user_id):
     return deepcopy(_grants.get(user_id, normalize_grant(user_id, None)))
 
 
+def _published_libraries(root):
+    """The administrator's libraries, read without the server's own catalog checks.
+
+    Casdoor keeps answering when a catalog holds an entry that the server refuses.
+    """
+    catalog = root / "kb_config.json"
+    config = json.loads(catalog.read_text(encoding="utf-8")) if catalog.is_file() else {}
+    rows = {
+        name: entry
+        for name, entry in config.get("knowledge_bases", {}).items()
+        if isinstance(entry, dict) and "/" not in name
+    }
+    for directory in root.iterdir() if root.is_dir() else ():
+        if directory.is_dir() and not directory.name.startswith(("__", ".")):
+            rows.setdefault(directory.name, {"path": directory.name})
+    return rows.items()
+
+
 class PatientDeadline(Deadline):
     """A deadline with a minute on top of the real limit."""
 
@@ -89,7 +107,6 @@ def install(monkeypatch):
         ]
         remote = FakeCasdoor.__new__(FakeCasdoor)
         from deeptutor.knowledge.kb_types import is_connected_kb, is_default_shared_library
-        from deeptutor.knowledge.manager import KnowledgeBaseManager
         from deeptutor.multi_user import paths
 
         libraries = [
@@ -99,9 +116,7 @@ def install(monkeypatch):
                 "connected": is_connected_kb(row),
                 "type": row.get("type") or "book",
             }
-            for name, row in KnowledgeBaseManager.metadata_candidates(
-                paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
-            ).items()
+            for name, row in _published_libraries(paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases")
         ]
         references = {"knowledge_base": {}, "model": {}, "skill": {}, "mcp_tool": {}}
         references["knowledge_base"].update({row["id"]: row["id"] for row in libraries})
