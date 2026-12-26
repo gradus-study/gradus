@@ -89,6 +89,63 @@ def test_plain_table_renders_markdown_header_and_rows() -> None:
     )
 
 
+def test_short_rows_are_padded_without_moving_values_between_columns() -> None:
+    table = (
+        "<table>\n<tr><th>A</th><th>B</th><th>C</th></tr>"
+        "<tr><td>x</td></tr><tr><td>y</td><td>z</td></tr></table>"
+    )
+    assert HtmlTableToMarkdown().render(table) == (
+        "| A | B | C |\n| --- | --- | --- |\n| x |  |  |\n| y | z |  |"
+    )
+
+
+def test_one_cell_spanning_rows_and_columns_repeats_in_each_owned_position() -> None:
+    table = (
+        "<table><tr><th>A</th><th>B</th><th>C</th></tr>"
+        '<tr><td rowspan="3" colspan="2">shared</td><td>x</td></tr>'
+        "<tr><td>y</td></tr><tr><td>z</td></tr></table>"
+    )
+    assert HtmlTableToMarkdown().render(table) == (
+        "| A | B | C |\n| --- | --- | --- |\n"
+        "| shared | shared | x |\n| shared | shared | y |\n| shared | shared | z |"
+    )
+
+
+def test_nonnumeric_and_zero_spans_keep_single_cell_boundaries() -> None:
+    table = (
+        "<table><tr><th>A</th><th>B</th></tr>"
+        '<tr><td rowspan="bad" colspan="0">x</td><td>y</td></tr>'
+        '<tr><td rowspan="" colspan="oops">z</td><td>w</td></tr></table>'
+    )
+    assert HtmlTableToMarkdown().render(table) == (
+        "| A | B |\n| --- | --- |\n| x | y |\n| z | w |"
+    )
+
+
+def test_empty_table_keeps_caption_and_original_markup_in_writer_view() -> None:
+    table = "<table><caption>Empty observations</caption><tr></tr></table>"
+    assert HtmlTableToMarkdown().render(table) is None
+    view = _page_view(_table(table, caption=["Table 2"]))
+    assert view.writer_slice(0, len(view.text)) == (
+        "<table><caption>Empty observations</caption><tr></tr></table>\nTable 2"
+    )
+
+
+def test_nested_table_keeps_original_cells_in_writer_view() -> None:
+    table = (
+        "<table><tr><th>A</th><th>B</th></tr>"
+        "<tr><td><table><tr><td>inner</td></tr></table></td><td>y</td></tr></table>"
+    )
+    assert HtmlTableToMarkdown().render(table) is None
+    view = _page_view(_table(table))
+    assert view.writer_slice(0, len(view.text)) == table
+
+
+def test_self_closing_break_and_omitted_cell_end_tags_preserve_values() -> None:
+    table = "<table><tr><th>A<th>B<tr><td>x<br/>y<td>z</table>"
+    assert HtmlTableToMarkdown().render(table) == "| A | B |\n| --- | --- |\n| x y | z |"
+
+
 def test_rowspan_and_colspan_repeat_the_value() -> None:
     table = (
         "<table>"
@@ -297,6 +354,17 @@ def test_pipe_inside_a_cell_is_escaped() -> None:
     )
     assert HtmlTableToMarkdown().render(table) == (
         "| a\\|b | c |\n| --- | --- |\n| x\\|y | 2 |"
+    )
+
+
+def test_html_entities_and_inner_whitespace_are_cleaned_without_moving_boundaries() -> None:
+    table = (
+        "<table><tr><th> a&nbsp;|&nbsp;b </th><th>c</th></tr>"
+        "<tr><td> x &amp; y </td><td><b>2</b><br>kg</td></tr></table>"
+    )
+
+    assert HtmlTableToMarkdown().render(table) == (
+        "| a \\| b | c |\n| --- | --- |\n| x & y | 2 kg |"
     )
 
 
