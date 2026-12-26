@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Modified by the Gradus project, 2026.
 """AST-enforced dependency boundaries, including imports inside functions."""
 
 from __future__ import annotations
