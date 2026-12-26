@@ -153,6 +153,22 @@ test("duplicates are dropped and bounded out-of-order events are restored", () =
   assert.equal(scheduler.tasks.length, 1);
 });
 
+test("the first event of a new turn is accepted after the previous turn's high sequence", () => {
+  const { client, events, sockets } = harness();
+  client.connect();
+  sockets[0].open();
+  sockets[0].message(stream(1));
+  sockets[0].message(stream(2));
+  sockets[0].message(stream(3));
+  sockets[0].message({ ...stream(1), turn_id: "turn-2", content: "new answer" });
+
+  assert.deepEqual(
+    events.map(event => [event.seq, event.type]),
+    [[1, "content"], [2, "content"], [3, "content"], [1, "content"]],
+  );
+  assert.deepEqual(client.cursor, { turnId: "turn-2", afterSeq: 1 });
+});
+
 test("large sequence gaps request reconciliation instead of emitting", () => {
   const { client, events, reconciliations, sockets } = harness();
   client.setResumeCursor("turn-1", 1);
