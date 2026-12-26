@@ -296,6 +296,12 @@ def test_reindex_task_surfaces_failed_error_progress_write(monkeypatch, tmp_path
     assert progress["stage"] != "error"
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="A rebuilt index that can be searched is reported as failed when the record of its "
+    "completion cannot be written.",
+)
 @pytest.mark.parametrize("failed_sink", ["progress_file", "central_config"])
 def test_reindex_task_does_not_report_a_published_version_as_failed_when_bookkeeping_fails(
     monkeypatch, tmp_path: Path, failed_sink: str
@@ -335,22 +341,41 @@ def test_reindex_task_does_not_report_a_published_version_as_failed_when_bookkee
 
     _run_reindex_task(base_dir, task_id)
 
+    # Preconditions are checked without ``assert``, so that only the report can fail as expected.
+    if not failed_writes:
+        raise RuntimeError("the write that should fail was never tried")
+    if "Synthetic source text" not in _search_index(base_dir, "kb", "synthetic source"):
+        raise RuntimeError("the rebuilt index cannot be searched")
     task = task_manager.get_task_metadata(task_id)
-    assert task is not None
-    assert task["status"] == "error"
-    progress = json.loads((base_dir / "kb" / ".progress.json").read_text(encoding="utf-8"))
-    persisted = json.loads((base_dir / "kb_config.json").read_text(encoding="utf-8"))
-    entry = persisted["knowledge_bases"]["kb"]
-    if failed_sink == "progress_file":
-        assert progress["stage"] == "error"
-        assert entry["status"] == "error"
-        assert failed_writes == [base_dir / "kb" / ".progress.json"]
-    else:
-        assert progress["stage"] == "error"
-        assert entry["status"] == "error"
-        assert failed_writes == [base_dir / "kb_config.json"]
-    assert entry["needs_reindex"] is True
-    assert entry["embedding_mismatch"] == {"reason": "synthetic"}
+    if task is None:
+        raise RuntimeError("the task is not on record")
+    assert task["status"] == "completed"
+
+
+def test_reindex_shows_the_library_as_queued_before_the_rebuild_starts() -> None:
+    manager, _source = _seed_cheap_first_kb("queued-kb", "Granite cools slowly.")
+    seen: list[dict] = []
+    app = _build_app()
+
+    async def watched(scope, receive, send):
+        async def answer(message):
+            # The answer leaves before the background task starts.
+            if message["type"] == "http.response.start":
+                config = json.loads((manager.base_dir / "kb_config.json").read_text("utf-8"))
+                seen.append(config["knowledge_bases"]["queued-kb"])
+            await send(message)
+
+        await app(scope, receive, answer)
+
+    with TestClient(watched, headers=auth_headers()) as client:
+        response = client.post("/api/knowledge-bases/queued-kb/reindex")
+
+    assert response.status_code == 200, response.text
+    [entry] = seen
+    assert entry["status"] == "initializing"
+    assert entry["progress"]["task_id"] == response.json()["task_id"]
+    after = json.loads((manager.base_dir / "kb_config.json").read_text("utf-8"))
+    assert after["knowledge_bases"]["queued-kb"]["status"] == "ready"
 
 
 def test_retry_error_status_rebuilds_real_cheap_first_index(tmp_path: Path) -> None:

@@ -129,7 +129,7 @@ def test_create_folder_makes_subdir(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_create_folder_rejects_traversal(monkeypatch, tmp_path: Path) -> None:
-    manager = _ready_kb_manager(tmp_path)
+    _ready_kb_manager(tmp_path)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post("/api/knowledge-bases/kb/folders", json={"path": "../escape"})
@@ -293,7 +293,7 @@ async def test_raw_file_range_request_still_rejects_traversal(monkeypatch, tmp_p
 
 @pytest.mark.asyncio
 async def test_raw_file_range_request_missing_file_is_404(monkeypatch, tmp_path: Path) -> None:
-    manager = _ready_kb_manager(tmp_path)
+    _ready_kb_manager(tmp_path)
 
     response = await _get_with_asgi_client(
         _build_app(),
@@ -595,6 +595,20 @@ def test_file_preview_text_accepts_default_alias(monkeypatch, tmp_path: Path) ->
 
     assert response.status_code == 200
     assert response.text == "Synthetic preview text"
+
+
+def test_file_preview_text_is_cut_at_the_limit() -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(manager, "actual-kb", {"path": "actual-kb", "status": "ready"})
+    raw_dir = manager.base_dir / "actual-kb" / "raw"
+    raw_dir.mkdir(parents=True)
+    (raw_dir / "long.txt").write_text("a" * 250_000, encoding="utf-8")
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.get("/api/knowledge-bases/actual-kb/file-preview-text/long.txt")
+
+    assert response.status_code == 200
+    assert response.text.count("a") in range(200_000, 200_100)
 
 
 def test_file_preview_text_returns_422_for_extraction_errors(monkeypatch, tmp_path: Path) -> None:

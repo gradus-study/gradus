@@ -500,7 +500,7 @@ def test_shared_lightrag_settings_require_admin_over_http(monkeypatch, tmp_path,
 def test_lightrag_role_settings_validate_before_save(monkeypatch, tmp_path):
     from deeptutor.services.rag.pipelines.lightrag import roles
 
-    service = config_module.get_runtime_settings_service()
+    config_module.get_runtime_settings_service()
     observed = []
 
     def validate(models):

@@ -133,7 +133,7 @@ def test_create_rejects_invalid_kb_name_before_registering_kb(monkeypatch, tmp_p
 
 
 def test_create_normalizes_uploaded_extension_to_lowercase(monkeypatch, tmp_path: Path) -> None:
-    manager = knowledge_router_module.current_kb_manager()
+    knowledge_router_module.current_kb_manager()
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases",
