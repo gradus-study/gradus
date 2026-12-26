@@ -8,6 +8,7 @@ and the policy server are stand-ins.
 from __future__ import annotations
 
 import asyncio
+import errno
 
 from fastapi import FastAPI
 import httpx
@@ -23,6 +24,7 @@ from deeptutor.api.routers import attachments, kb_catalog
 from deeptutor.core.errors import AccessError
 from deeptutor.multi_user.paths import get_admin_path_service
 from deeptutor.services.config import get_kb_config_service
+from deeptutor.services.rag import attachment_library
 from tests.adapters.test_tm_library_copies import BOOK, MINE, NAME
 from tests.adapters.test_tm_library_copies import chat as chat  # noqa: F401
 from tests.adapters.test_tm_own_materials import LECTURE
@@ -206,3 +208,46 @@ def test_nothing_is_stored_while_access_is_undecided(chat, has_own, outage):  # 
     assert (answer.status_code, answer.headers.get("Retry-After")) == (503, "1"), answer.text
     assert chat.libraries() == before
     saved(*save("a"))
+
+
+@pytest.mark.parametrize("target", [None, "notes"])
+@pytest.mark.parametrize("place", ["own", "shared"])
+def test_a_library_file_that_cannot_be_read_is_passed_over(chat, caplog, place, target):  # noqa: F811
+    chat.world.own("bob", "notes", {"lecture.md": LECTURE})
+    chat.world.textbook({"other.md": LECTURE})
+    if place == "own":
+        with account_context("bob"):
+            raw = account_kb_manager().get_knowledge_base_path("notes") / "raw"
+    else:
+        raw = get_admin_path_service().get_knowledge_bases_root() / "textbooks" / "raw"
+    damaged = raw / "damaged.txt"
+    damaged.write_bytes(GUIDE)
+    read = attachment_library.content_hash
+
+    def content_hash(path):
+        if path == damaged:
+            raise PermissionError(errno.EACCES, "Permission denied", str(path))
+        return read(path)
+
+    chat.monkeypatch.setattr(attachment_library, "content_hash", content_hash)
+    chat.send(("a", "guide.txt", GUIDE))
+    library, material = saved(*save("a", target=target))
+    assert library == "account:" + chat.id("bob") + ":kb:notes"
+    assert (material != "damaged.txt", material in chat.libraries()["notes"]) == (True, True)
+    if (place, target) != ("shared", "notes"):  # Only this one is never looked at.
+        assert "damaged.txt" in caplog.text
+
+
+def test_a_library_whose_folder_cannot_be_made_is_not_left_behind(chat):  # noqa: F811
+    chat.send(("a", "guide.txt", GUIDE))
+    with chat.monkeypatch.context() as patch:
+        patch.setattr(
+            "deeptutor.knowledge.initializer.ensure_data_volume_writable",
+            lambda path: (_ for _ in ()).throw(OSError(errno.ENOSPC, "No space", str(path))),
+        )
+        (answer,) = save("a")
+    assert answer.status_code == 500
+    assert "No space" not in answer.text and "/" not in answer.json()["detail"]
+    assert chat.libraries() == {}
+    place = saved(*save("a"))
+    assert chat.libraries() == {MINE: [place[1]]}

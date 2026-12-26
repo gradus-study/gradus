@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -25,6 +26,8 @@ from deeptutor.utils.filenames import safe_filename
 
 if TYPE_CHECKING:
     from deeptutor.services.ocr_incremental.queue import QueuedFile
+
+logger = logging.getLogger(__name__)
 
 _ATTACHMENT_SAVES_KEY = "attachment_saves"
 #: A copy that is still being written, outside ``raw/`` so that nothing takes it for a material.
@@ -140,7 +143,7 @@ async def save_attachment_to_library(
             if existing := saved_material(kb_dir, attachment_id):
                 return existing, False
             # A file whose indexing is still running or failed has no recorded hash yet.
-            material_id = find_same_file(raw_dir, original, digest)
+            material_id = find_same_file(raw_dir, original, digest, skip_unreadable=True)
             created = material_id is None
             if material_id is None:
                 # Old conversations cite a deleted file by its name; only the same file may take it.
@@ -249,8 +252,14 @@ def saved_material(kb_dir: Path, attachment_id: str) -> str | None:
     return saved if isinstance(saved, str) and (kb_dir / "raw" / saved).is_file() else None
 
 
-def find_same_file(raw_dir: Path, original: Path, digest: str) -> str | None:
-    """A file of the library with exactly this content, indexed or not."""
+def find_same_file(
+    raw_dir: Path, original: Path, digest: str, *, skip_unreadable: bool = False
+) -> str | None:
+    """A file of the library with exactly this content, indexed or not.
+
+    With ``skip_unreadable`` a file that cannot be read counts as a different one. Whoever takes
+    the answer None for a deletion must not ask for that.
+    """
     size = original.stat().st_size
     for path in sorted(raw_dir.rglob("*")):
         try:
@@ -258,6 +267,10 @@ def find_same_file(raw_dir: Path, original: Path, digest: str) -> str | None:
                 return path.relative_to(raw_dir).as_posix()
         except FileNotFoundError:  # Deleted meanwhile.
             continue
+        except OSError as exc:
+            if not skip_unreadable:
+                raise
+            logger.warning("Passed over a library file that cannot be read: %s", exc)
     return None
 
 

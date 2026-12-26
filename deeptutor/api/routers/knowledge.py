@@ -48,7 +48,7 @@ from deeptutor.access.account import (
     reset_current_user,
     set_current_user,
 )
-from deeptutor.access.casdoor_client import Denied
+from deeptutor.access.casdoor_client import Denied, is_undecided
 from deeptutor.access.entry import require_create_library
 from deeptutor.access.knowledge import (
     assert_writable,
@@ -4744,6 +4744,22 @@ class _DetachedTasks:
         task.add_done_callback(self._running.discard)
 
 
+def _unregister_unfinished_library(manager: KnowledgeBaseManager, name: str) -> None:
+    """Free the name of a library whose folder could not be created.
+
+    Files on disk stay: they may have been there, unregistered, before.
+    """
+    from deeptutor.access.provisioning import library_publication
+
+    try:
+        with library_publication(manager, name, None):
+            manager.config = manager._load_config()
+            manager.config["knowledge_bases"].pop(name, None)
+            manager._save_config()
+    except Exception:
+        logger.exception("KB '%s' stays registered without its folder", name)
+
+
 def library_copy_ports():
     from deeptutor.services.rag import LibraryPorts
 
@@ -4938,6 +4954,8 @@ async def _create_knowledge_base_owned(
         try:
             await asyncio.to_thread(register_library)
         except Denied as exc:
+            if not is_undecided(exc):
+                raise
             # The policy server gave no answer, and nothing was registered.
             raise AccessError(503, "Access check is busy; retry shortly") from exc
         # Also store rag_provider in config (reload and update)
@@ -4971,7 +4989,15 @@ async def _create_knowledge_base_owned(
             owner=get_current_user(),
         )
 
-        initializer.create_directory_structure()
+        try:
+            initializer.create_directory_structure()
+        except Exception as exc:
+            logger.exception("Could not create the folder of KB '%s'", name)
+            await asyncio.to_thread(_unregister_unfinished_library, manager, name)
+            if kb_source == "admin":
+                raise
+            # The text names paths on the server.
+            raise HTTPException(status_code=500, detail=_INTERNAL_ERROR) from exc
         if indexing_snapshot is not None:
             from deeptutor.services.rag.pipelines.lightrag.indexing_policy import bind_target
 

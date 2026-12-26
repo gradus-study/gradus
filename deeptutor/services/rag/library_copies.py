@@ -253,7 +253,7 @@ def _own_library_with(original: Path) -> str | None:
         if is_connected_kb(manager.get_kb_entry(name) or {}):
             continue
         raw = manager.get_knowledge_base_path(name) / "raw"
-        if raw.is_dir() and find_same_file(raw, original, digest):
+        if raw.is_dir() and find_same_file(raw, original, digest, skip_unreadable=True):
             return f"account:kb:{name}"
     return None
 
@@ -314,7 +314,9 @@ def _find_shared(original: Path, rows: list[dict]) -> tuple[str, str] | None:
             continue
         ref = str(row["id"])
         raw = _shared_raw(ref)
-        if raw is not None and raw.is_dir() and (name := find_same_file(raw, original, digest)):
+        if raw is None or not raw.is_dir():
+            continue
+        if name := find_same_file(raw, original, digest, skip_unreadable=True):
             return ref, name
     return None
 

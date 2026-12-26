@@ -217,7 +217,7 @@ async def save_attachment(
     background_tasks: BackgroundTasks = None,
 ):
     """Copy the file into a library: the one named, or else the student's own."""
-    from deeptutor.access.casdoor_client import Denied
+    from deeptutor.access.casdoor_client import Denied, is_undecided
     from deeptutor.access.entry import Busy
     from deeptutor.api.routers.knowledge import _upload_submission, library_copy_ports
     from deeptutor.core.errors import AccessError
@@ -235,10 +235,21 @@ async def save_attachment(
             resolve_original=resolve_attachment_original,
         )
     except (Busy, Denied) as exc:
+        if isinstance(exc, Denied) and not is_undecided(exc):
+            raise
         raise AccessError(503, "Access check is busy; retry shortly") from exc
-    except PermissionError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except (FileNotFoundError, LookupError) as exc:
+    except OSError as exc:
+        if exc.errno is not None:  # The system's own text names paths on the server.
+            logger.warning("Attachment was not saved: %s", exc)
+            if isinstance(exc, FileNotFoundError):
+                raise HTTPException(status_code=404, detail="File not found") from exc
+            raise HTTPException(status_code=500, detail="The file could not be saved") from exc
+        if isinstance(exc, PermissionError):
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if isinstance(exc, FileNotFoundError):
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise
+    except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
