@@ -563,22 +563,27 @@ async def test_a_deleted_book_and_a_hidden_library_answer_alike(catalog) -> None
 
 
 @pytest.mark.asyncio
-async def test_each_of_two_waiting_uploads_is_found_by_its_own_name(catalog) -> None:
+async def test_each_of_two_waiting_uploads_of_one_name_is_found_in_its_folder(catalog) -> None:
+    uploads = {"x/a.pdf": (SHA_QUEUED, 1.0), "y/a.pdf": (SHA_PRIVATE, 5.0)}
     write_queue(
         catalog.state_dir,
         {"shared-x": "shared-x"},
         [
-            {"file_id": name, "kb": "shared-x", "sha256": sha, "name": f"{name}.pdf", "state": st}
-            for name, sha, st in (
-                ("first", SHA_QUEUED, "queued"),
-                ("second", SHA_PRIVATE, "failed_or_manual"),
-            )
+            {
+                "file_id": key[0],
+                "kb": "shared-x",
+                "sha256": sha,
+                "name": key,
+                "state": "queued",
+                "updated_at": at,
+            }
+            for key, (sha, at) in uploads.items()
         ],
     )
     ocr_service.reset_for_tests()
-    rows = await assert_same_rows(catalog, catalog.admin)
-    states = [rows[name]["ocr"]["state"] for name in ("first.pdf", "second.pdf")]
-    assert states == ["queued", "failed"]
+    for key, (sha, _at) in uploads.items():
+        reply = await presence(catalog, catalog.admin, kb="admin:kb:shared-x", document_key=key)
+        assert reply.json()["book"]["sha256"] == sha
 
 
 @pytest.mark.asyncio
