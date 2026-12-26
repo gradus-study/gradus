@@ -1,4 +1,4 @@
-"""Checks that the hand-written map and pages still match the code.
+"""Checks that contexts.yml and the hand-written pages still match the code.
 
 Each check returns sentences that say what differs and what to edit. They read
 the code through Places, so they follow it when it moves.
@@ -55,7 +55,7 @@ def contracts(domain: dict, files: dict[str, str], skipped: list[str]) -> list[s
         problems.append(f"{MAP}：接口 {name} 对不上，{now}。")
     for name in sorted(set(files) - named - elsewhere):
         problems.append(
-            f"{MAP}：新接口 {files[name]} 不在图上；写进它那条关系的 contracts，"
+            f"{MAP}：新接口 {files[name]} 不在 contexts.yml 里；写进它那条关系的 contracts，"
             "不属于哪条关系就写进 contracts_elsewhere。"
         )
     problems += [
@@ -85,7 +85,7 @@ def blocks(domain: dict, places, owned: dict[str, list[str]]) -> list[str]:
     """Find blocks that exist only in the code or only on the map."""
     names = {c.get("owned_as", c["名称"]) for c in domain["contexts"]}
     problems = [
-        f"{MAP}：根目录的 contexts.yml 登记了“{name}”，图上没有这一块；补上，或用 owned_as 写明是哪一块。"
+        f"{MAP}：根目录的 contexts.yml 登记了“{name}”，这里没有这一块；补上，或用 owned_as 写明是哪一块。"
         for name in owned
         if name not in names
     ]
@@ -108,8 +108,7 @@ def blocks(domain: dict, places, owned: dict[str, list[str]]) -> list[str]:
             real = places.real(place, path) if path.endswith("/AGENTS.md") else None
             if real and real not in guides:
                 problems.append(
-                    f"{MAP}：{places.shown(place, path)} 是一块的说明，"
-                    "图上没有哪一块的 pack 指向它。"
+                    f"{MAP}：{places.shown(place, path)} 是一块的说明，没有哪一块的 pack 指向它。"
                 )
     return sorted(set(problems))
 
@@ -136,18 +135,27 @@ def still_true(domain: dict, places) -> list[str]:
 
 
 def flows(domain: dict) -> list[str]:
-    """Every step between two blocks needs a relation between them on the map."""
+    """Every step needs modules that exist and, between two, a relation on the map."""
     known = {frozenset((r["from"], r["to"])) for r in domain["relations"]}
-    names = {c["id"]: c["short"] for c in domain["contexts"]}
+    names = {c["id"]: c["名称"] for c in domain["contexts"]}
+    unknown = [
+        f"{MAP}：流程“{flow['title']}”第 {n} 步的 {key} 不是任何一块的 id。"
+        for flow in domain["flows"]
+        for n, s in enumerate(flow["steps"], 1)
+        for key in dict.fromkeys((s["from"], s["to"]))
+        if key not in names
+    ]
+    if unknown:
+        return unknown
     problems = [
         f"{MAP}：流程“{flow['title']}”里有{names[s['from']]} → {names[s['to']]}，"
-        "图上这两块没有关系。"
+        "relations 里这两块没有关系。"
         for flow in domain["flows"]
         for s in flow["steps"]
         if s["from"] != s["to"] and frozenset((s["from"], s["to"])) not in known
     ]
     problems += [
-        f"{MAP}：“{gap['label']}”的两块之间没有关系，图上画不出来。"
+        f"{MAP}：“{gap['label']}”的两块之间没有关系，在 relations 里补上。"
         for gap in domain["deviations"]
         if frozenset(gap["between"]) not in known
     ]

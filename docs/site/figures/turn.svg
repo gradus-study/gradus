@@ -1,0 +1,50 @@
+<!-- mermaid: e8e462bbe80c -->
+<svg class="fig seq walk" viewBox="8 8 344 788" role="img" aria-label="图三：学习模式的一轮，编号和步骤列表对应。">
+  <rect class="line" x="10" y="484" width="340" height="302" rx="8"/>
+  <rect class="line" x="10" y="340" width="340" height="130" rx="8"/>
+  <path class="life" d="M36 68V794M93.6 68V794M151.2 68V794M208.8 68V794M266.4 68V794M324 68V794"/>
+  <path class="life" d="M10 694H350"/>
+  <path class="w" d="M36 92H84.6"/><path class="h" d="M90.6 92l-8 -4.5v9z"/>
+  <circle cx="36" cy="92" r="10"/><text class="n" x="36" y="96.3">1</text>
+  <path class="w" d="M103.6 128h18v17H102.6"/><path class="h" d="M96.6 145l8 -4.5v9z"/>
+  <circle cx="93.6" cy="130" r="10"/><text class="n" x="93.6" y="134.3">2</text>
+  <path class="w" d="M93.6 168H142.2"/><path class="h" d="M148.2 168l-8 -4.5v9z"/>
+  <circle cx="93.6" cy="168" r="10"/><text class="n" x="93.6" y="172.3">3</text>
+  <path class="w todo" d="M151.2 206H102.6"/><path class="h" d="M96.6 206l8 -4.5v9z"/>
+  <circle cx="151.2" cy="206" r="10"/><text class="n" x="151.2" y="210.3">4</text>
+  <path class="w" d="M93.6 244H199.8"/><path class="h" d="M205.8 244l-8 -4.5v9z"/>
+  <circle cx="93.6" cy="244" r="10"/><text class="n" x="93.6" y="248.3">5</text>
+  <path class="w" d="M208.8 282H160.2"/><path class="h" d="M154.2 282l8 -4.5v9z"/>
+  <circle cx="208.8" cy="282" r="10"/><text class="n" x="208.8" y="286.3">6</text>
+  <path class="w" d="M208.8 320H315"/><path class="h" d="M321 320l-8 -4.5v9z"/>
+  <circle cx="208.8" cy="320" r="10"/><text class="n" x="208.8" y="324.3">7</text>
+  <path class="w" d="M208.8 378H257.4"/><path class="h" d="M263.4 378l-8 -4.5v9z"/>
+  <circle cx="208.8" cy="378" r="10"/><text class="n" x="208.8" y="382.3">8</text>
+  <path class="w" d="M266.4 416H315"/><path class="h" d="M321 416l-8 -4.5v9z"/>
+  <circle cx="266.4" cy="416" r="10"/><text class="n" x="266.4" y="420.3">9</text>
+  <path class="w todo" d="M266.4 454H217.8"/><path class="h" d="M211.8 454l8 -4.5v9z"/>
+  <circle cx="266.4" cy="454" r="10"/><text class="n" x="266.4" y="458.3">10</text>
+  <path class="w" d="M208.8 522H315"/><path class="h" d="M321 522l-8 -4.5v9z"/>
+  <circle cx="208.8" cy="522" r="10"/><text class="n" x="208.8" y="526.3">11</text>
+  <path class="w todo" d="M208.8 560H102.6"/><path class="h" d="M96.6 560l8 -4.5v9z"/>
+  <circle cx="208.8" cy="560" r="10"/><text class="n" x="208.8" y="564.3">12</text>
+  <path class="w todo" d="M93.6 598H45"/><path class="h" d="M39 598l8 -4.5v9z"/>
+  <circle cx="93.6" cy="598" r="10"/><text class="n" x="93.6" y="602.3">13</text>
+  <path class="w" d="M93.6 636H142.2"/><path class="h" d="M148.2 636l-8 -4.5v9z"/>
+  <circle cx="93.6" cy="636" r="10"/><text class="n" x="93.6" y="640.3">14</text>
+  <path class="w" d="M161.2 672h18v17H160.2"/><path class="h" d="M154.2 689l8 -4.5v9z"/>
+  <circle cx="151.2" cy="674" r="10"/><text class="n" x="151.2" y="678.3">15</text>
+  <path class="w todo" d="M208.8 732H102.6"/><path class="h" d="M96.6 732l8 -4.5v9z"/>
+  <circle cx="208.8" cy="732" r="10"/><text class="n" x="208.8" y="736.3">16</text>
+  <path class="w" d="M93.6 770H142.2"/><path class="h" d="M148.2 770l-8 -4.5v9z"/>
+  <circle cx="93.6" cy="770" r="10"/><text class="n" x="93.6" y="774.3">17</text>
+  <text class="lab l" x="16" y="356">重复</text>
+  <text class="lab l" x="16" y="500">分支</text>
+  <text class="lab l" x="16" y="710">否则</text>
+  <g><rect x="10" y="10" width="52" height="58" rx="8"/><text x="36" y="44">浏览器</text></g>
+  <g><rect x="67.6" y="10" width="52" height="58" rx="8"/><text class="sub" x="93.6" y="27">后端</text><text x="93.6" y="44">对话</text><text x="93.6" y="61">记录</text></g>
+  <g><rect x="125.2" y="10" width="52" height="58" rx="8"/><text class="sub" x="151.2" y="35.5">后端</text><text x="151.2" y="52.5">学务</text></g>
+  <g class="on"><rect x="182.8" y="10" width="52" height="58" rx="8"/><text x="208.8" y="44">讲解</text></g>
+  <g><rect x="240.4" y="10" width="52" height="58" rx="8"/><text class="sub" x="266.4" y="35.5">后端</text><text x="266.4" y="52.5">证据</text></g>
+  <g><rect x="298" y="10" width="52" height="58" rx="8"/><text x="324" y="35.5">模型</text><text x="324" y="52.5">网关</text></g>
+</svg>
