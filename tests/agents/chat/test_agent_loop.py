@@ -19,11 +19,12 @@ from deeptutor.capabilities.mastery import MASTERY_TOOL_NAMES
 from deeptutor.capabilities.mastery.pipeline import MasteryLoopPipeline
 from deeptutor.core.context import TurnRuntimeContext, UnifiedContext
 from deeptutor.core.stream import StreamEvent, StreamEventType
-from deeptutor.core.tool_protocol import ToolResult
+from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
 from deeptutor.core.trace import ANSWER_BEARING_CALL_KINDS
 from deeptutor.learning.models import KnowledgePoint, LearningModule, LearningProgress
 from deeptutor.learning.storage import LearningStore
 from deeptutor.learning.tests.quiz_registration import bank_quiz_definition, register_quiz
+from deeptutor.runtime.registry.tool_registry import get_tool_registry
 from deeptutor.runtime.stream_bus import StreamBus
 from deeptutor.services.llm import LLMProviderTransportError, LLMReasoningBudgetExhausted
 from deeptutor.services.llm.provider_core.openai_responses import convert_messages
@@ -127,6 +128,9 @@ class _Registry:
     def deferred_tools(self):
         return []
 
+    def get_enabled(self, names):
+        return [SimpleNamespace(name=name) for name in names if name in {"web_search", "ask_user"}]
+
     def build_prompt_text(self, _enabled, **_kwargs):
         return "- `web_search` - Search the web"
 
@@ -166,6 +170,120 @@ class _Registry:
             metadata={"tool": name},
             success=True,
         )
+
+    def __new__(cls, *args, **kwargs):
+        """Use the process registry; test tools are registered at its boundary."""
+        if cls is _Registry:
+            return get_tool_registry()
+        return super().__new__(cls)
+
+
+class _LoopTestTool(BaseTool):
+    def __init__(
+        self,
+        name: str,
+        *,
+        result: ToolResult | None = None,
+        registry: Any = None,
+        add_images: bool = False,
+    ) -> None:
+        self._name = name
+        self.result = result or ToolResult(content="tool answer", success=True)
+        self.calls: list[dict[str, Any]] = []
+        self.registry = registry
+        self.add_images = add_images
+
+    def get_definition(self) -> ToolDefinition:
+        parameters = [
+            ToolParameter(
+                name="query",
+                type="string",
+                description="Synthetic query used by the test.",
+                required=False,
+            )
+        ]
+        if self._name == "ask_user":
+            parameters = [
+                ToolParameter(
+                    name="questions",
+                    type="array",
+                    description="Synthetic questions used by the test.",
+                    required=False,
+                    items={"type": "object"},
+                )
+            ]
+        return ToolDefinition(
+            name=self._name,
+            description="Synthetic tool registered for the agent-loop test.",
+            parameters=parameters,
+        )
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        self.calls.append(kwargs)
+        if self.registry is not None:
+            self.registry.executed.append({"name": self._name, "kwargs": kwargs})
+        result = ToolResult(
+            content=self.result.content,
+            sources=list(self.result.sources),
+            metadata=dict(self.result.metadata),
+            success=self.result.success,
+            terminate_turn=self.result.terminate_turn,
+            pause_for_user=self.result.pause_for_user,
+            model_message=self.result.model_message,
+        )
+        if self.add_images:
+            count = len(self.calls)
+            result.model_message = {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/png;base64,{count}{i}"},
+                    }
+                    for i in range(2)
+                ],
+            }
+        return result
+
+
+class _TrackingAskUserTool(BaseTool):
+    def __init__(self, registry: Any) -> None:
+        from deeptutor.tools.builtin import AskUserTool
+
+        self._delegate = AskUserTool()
+        self.registry = registry
+
+    def get_definition(self) -> ToolDefinition:
+        return self._delegate.get_definition()
+
+    async def execute(self, **kwargs: Any) -> ToolResult:
+        self.registry.executed.append({"name": "ask_user", "kwargs": kwargs})
+        return await self._delegate.execute(**kwargs)
+
+
+@pytest.fixture(autouse=True)
+def registered_test_tools():
+    """Temporarily register offline tools without replacing tool selection."""
+    registry = get_tool_registry()
+    names = ("web_search", *MASTERY_TOOL_NAMES)
+    previous = {name: registry.get(name) for name in names}
+    registry.executed = []
+    for name in names:
+        registry.register(_LoopTestTool(name, registry=registry))
+    previous_ask_user = registry.get("ask_user")
+    registry.register(_TrackingAskUserTool(registry))
+    try:
+        yield registry
+    finally:
+        if previous_ask_user is None:
+            registry.unregister("ask_user")
+        else:
+            registry.register(previous_ask_user)
+        for name, tool in previous.items():
+            if tool is None:
+                registry.unregister(name)
+            else:
+                registry.register(tool)
 
 
 @pytest.fixture(autouse=True)
@@ -230,9 +348,7 @@ async def test_active_mastery_retrieves_verified_pixels_without_persisting_them(
     store = VisualAssetStore(kb_dir)
     store.publish([candidate])
     if evidence == "missing":
-        store._path(
-            candidate.record["asset_id"], candidate.record["mime_type"]
-        ).unlink()
+        store._path(candidate.record["asset_id"], candidate.record["mime_type"]).unlink()
     monkeypatch.setattr(
         knowledge_access,
         "resolve_for_rag",
@@ -297,7 +413,6 @@ async def test_active_mastery_retrieves_verified_pixels_without_persisting_them(
     pipeline = MasteryLoopPipeline(language="en")
     pipeline.model = "gpt-3.5-turbo" if evidence == "text_only" else "gpt-4o"
     pipeline.registry = Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _: ["rag", "web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     monkeypatch.setattr(pipeline, "_capability_finish_instruction", lambda *_: None)
     context = UnifiedContext(session_id="s", user_message="Explain the original figure.")
@@ -357,19 +472,6 @@ async def test_active_loop_bounds_source_images_across_rounds_and_retains_fallba
 
     from deeptutor.services.llm.multimodal import has_image_parts
 
-    class Registry(_Registry):
-        async def execute(self, name, **kwargs):
-            result = await super().execute(name, **kwargs)
-            count = len(self.executed)
-            result.model_message = {
-                "role": "user",
-                "content": [
-                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{count}{i}"}}
-                    for i in range(2)
-                ],
-            }
-            return result
-
     client = _ScriptedChatClient(
         [
             [
@@ -404,8 +506,8 @@ async def test_active_loop_bounds_source_images_across_rounds_and_retains_fallba
     client.chat.completions.create = reject_latest_images
     pipeline = AgenticChatPipeline(language="en")
     pipeline.model = "gpt-3.5-turbo"
-    pipeline.registry = Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _: ["web_search"])
+    registry = get_tool_registry()
+    registry.register(_LoopTestTool("web_search", registry=registry, add_images=True))
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     context = UnifiedContext(session_id="s", user_message="Explain source figures.")
     await _run(pipeline, context)
@@ -446,10 +548,8 @@ async def test_rejected_forced_choice_keeps_schemas_for_all_later_rounds(monkeyp
 
     client.chat.completions.create = create
     pipeline = AgenticChatPipeline(language="en", initial_tool_choice="web_search")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
-    context = UnifiedContext(session_id="s", user_message="Search")
+    context = UnifiedContext(session_id="s", user_message="Search", enabled_tools=["web_search"])
     events = await _run(pipeline, context)
     assert _answer_text(events) == "Answer"
     assert len(attempts) == 3
@@ -480,8 +580,6 @@ async def test_context_guard_is_told_which_tool_schemas_each_request_carries(mon
 
     client.chat.completions.create = create
     pipeline = AgenticChatPipeline(language="en", initial_tool_choice="web_search")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     guard = pipeline._guard_context_window
     guarded_tools = []
@@ -529,7 +627,6 @@ async def test_persisted_tool_turn_extends_request_prefix_after_resume(monkeypat
     def pipeline():
         result = AgenticChatPipeline(language="en")
         result.registry = _Registry()
-        monkeypatch.setattr(result, "_compose_enabled_tools", lambda _: ["web_search"])
         monkeypatch.setattr(result, "_build_openai_client", lambda: client)
         return result
 
@@ -600,7 +697,6 @@ async def test_persisted_tool_turn_extends_request_prefix_after_resume(monkeypat
 
 def test_runtime_sections_are_updated_and_cleared_independently(monkeypatch):
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
     first = UnifiedContext(user_message="Hello", source_manifest="Lecture notes.")
     messages = pipeline._build_loop_messages(context=first, enabled_tools=[])
     second = UnifiedContext(
@@ -722,7 +818,6 @@ async def test_inline_think_streams_to_trace_not_bubble(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="Hi"))
@@ -757,7 +852,6 @@ async def test_multi_chunk_usage_counts_as_one_call(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="Hi"))
@@ -805,7 +899,6 @@ async def test_capability_can_intentionally_finish_with_empty_text(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     monkeypatch.setattr(pipeline, "_has_capability_finish_guard", lambda _context: True)
     monkeypatch.setattr(
@@ -842,7 +935,6 @@ async def test_empty_finish_gets_one_nudge_then_recovers(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="Make a PDF"))
@@ -893,9 +985,7 @@ async def test_empty_round_nudge_keeps_multimodal_user_parts(
         ]
     )
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
     pipeline._model_turn_start = 0
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     monkeypatch.setattr(pipeline, "_build_loop_messages", lambda *_args, **_kwargs: messages)
 
@@ -930,9 +1020,7 @@ async def test_pure_image_message_gets_its_own_directive_part(
         ]
     )
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
     pipeline._model_turn_start = 0
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     monkeypatch.setattr(pipeline, "_build_loop_messages", lambda *_args, **_kwargs: messages)
 
@@ -971,7 +1059,6 @@ async def test_explore_context_pre_pass_seeds_loop_without_polluting_answer(
     client = _ScriptedChatClient([[_llm_chunk(content="Here is what that chat did.")]])
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     context = UnifiedContext(
@@ -1010,7 +1097,6 @@ async def test_finish_first_round_no_tools(monkeypatch: pytest.MonkeyPatch) -> N
     client = _ScriptedChatClient([[_llm_chunk(content="A direct answer.")]])
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="Hello"))
@@ -1051,8 +1137,6 @@ async def test_anthropic_gateway_request_carries_cache_control_breakpoints(
     )
     client = _ScriptedChatClient([[_llm_chunk(content="Answer", finish_reason="stop")]])
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     durable = [
@@ -1113,8 +1197,6 @@ async def test_non_anthropic_gateway_request_gets_no_cache_control(
     )
     client = _ScriptedChatClient([[_llm_chunk(content="Answer", finish_reason="stop")]])
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     await _run(pipeline, UnifiedContext(session_id="s1", user_message="Hi"))
@@ -1147,8 +1229,6 @@ async def test_native_anthropic_binding_leaves_markers_to_the_provider(
     )
     client = _ScriptedChatClient([[_llm_chunk(content="Answer", finish_reason="stop")]])
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     await _run(pipeline, UnifiedContext(session_id="s1", user_message="Hi"))
@@ -1177,7 +1257,6 @@ async def test_finish_round_persists_provider_response_state(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     context = UnifiedContext(session_id="s1", user_message="Hello")
 
@@ -1226,7 +1305,6 @@ async def test_tool_batch_limit_preserves_all_call_results(
     if forced_finish:
         pipeline._max_rounds = 1
         monkeypatch.setattr(agent_loop_mod, "MAX_SETTLEMENT_ROUNDS", 0)
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -1282,7 +1360,6 @@ async def test_tool_round_then_finish(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -1348,7 +1425,6 @@ async def test_gemini_tool_round_replays_thought_signature(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     await _run(
@@ -1366,8 +1442,6 @@ async def test_gemini_tool_round_replays_thought_signature(
     assert assistant_call["extra_content"] == {
         "google": {"thought_signature": "signature-from-gemini"}
     }
-
-
 
 
 @pytest.mark.asyncio
@@ -1431,7 +1505,9 @@ async def test_mastery_choice_explanation_is_not_redirected(
                         {
                             "id": "quiz-1",
                             "name": "mastery_quiz",
-                            "arguments": json.dumps({"pending_action": "resume", "resume_question_id": "card"}),
+                            "arguments": json.dumps(
+                                {"pending_action": "resume", "resume_question_id": "card"}
+                            ),
                         }
                     ]
                 )
@@ -1440,7 +1516,6 @@ async def test_mastery_choice_explanation_is_not_redirected(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["mastery_quiz"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -1507,7 +1582,6 @@ async def test_graded_review_reaches_the_learner(
     )
     pipeline = AgenticChatPipeline(language="zh")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["mastery_grade"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -1535,8 +1609,6 @@ async def test_choice_prose_does_not_trigger_repeated_model_calls(
         [[_llm_chunk(content=plain_quiz)], [_llm_chunk(content=plain_quiz)]]
     )
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -1553,10 +1625,6 @@ async def test_choice_prose_does_not_trigger_repeated_model_calls(
     assert _answer_text(events) == plain_quiz
     assert not any(event.metadata.get("answer_visible") is False for event in events)
     assert _result(events).metadata["completed"] is True
-
-
-
-
 
 
 @pytest.mark.asyncio
@@ -1577,8 +1645,6 @@ async def test_truncated_pure_reasoning_round_is_told_to_act_not_continue(
         ]
     )
     pipeline = AgenticChatPipeline(language="zh")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="出题"))
@@ -1607,8 +1673,6 @@ async def test_truncated_reasoning_round_replays_state_and_keeps_tools(
         ]
     )
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -1657,8 +1721,6 @@ async def test_repeated_reasoning_budget_exhaustion_is_retryable_error(
         ]
     )
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     with pytest.raises(LLMReasoningBudgetExhausted) as raised:
@@ -1693,8 +1755,6 @@ async def test_reasoning_progress_is_throttled_and_contains_no_reasoning_text(
         ]
     )
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="Do it"))
@@ -1729,8 +1789,6 @@ async def test_reasoning_progress_stops_after_visible_action(
         ]
     )
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="Do it"))
@@ -1780,7 +1838,6 @@ async def test_stopping_while_a_round_ends_stops_the_answer(
     registry = _Registry()
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     turn = asyncio.create_task(
@@ -1823,7 +1880,6 @@ async def test_forced_finish_reasoning_budget_exhaustion_is_not_empty_success(
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     pipeline._max_rounds = 1
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     with pytest.raises(LLMReasoningBudgetExhausted) as raised:
@@ -1849,8 +1905,6 @@ async def test_truncated_round_with_visible_text_still_continues(
         ]
     )
     pipeline = AgenticChatPipeline(language="zh")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="讲一下"))
@@ -1882,9 +1936,7 @@ async def test_forced_tool_round_keeps_inline_reasoning_in_the_trace(
         ]
     )
     pipeline = AgenticChatPipeline(language="zh")
-    pipeline.registry = _Registry()
     pipeline.initial_tool_choice = "ask_user"
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -1906,8 +1958,6 @@ async def test_inline_think_is_never_answer_content(
     """An ordinary round splits inline reasoning off the reply."""
     client = _ScriptedChatClient([[_llm_chunk(content="<think>推导过程</think>结论是 A。")]])
     pipeline = AgenticChatPipeline(language="zh")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="算"))
@@ -1933,8 +1983,6 @@ async def test_mastery_teaching_prose_streams_chunk_by_chunk(
     pieces = ["先", "看", "这", "一", "步", "：", "分", "母", "不", "能", "为", "零"]
     client = _ScriptedChatClient([[_llm_chunk(content=piece) for piece in pieces]])
     pipeline = AgenticChatPipeline(language="zh")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -1963,8 +2011,6 @@ async def test_protocol_capabilities_still_withhold_their_rounds(
     pieces = ["draw", "ing ", "it"]
     client = _ScriptedChatClient([[_llm_chunk(content=piece) for piece in pieces]])
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     monkeypatch.setattr(pipeline, "_capability_buffers_visible_output", lambda _context: True)
 
@@ -2010,8 +2056,6 @@ async def test_non_streaming_endpoint_is_served_through_one_chunk(
             _ = parent
 
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", _NonStreamingClient)
     monkeypatch.setattr(agent_loop_mod, "supports_streaming", lambda _binding, _model: False)
 
@@ -2037,7 +2081,6 @@ async def test_mastery_labelled_teaching_examples_stay_direct(
     client = _ScriptedChatClient([[_llm_chunk(content=teaching)]])
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -2088,7 +2131,6 @@ async def test_dsml_round_keeps_clean_prose_visible_and_decodes_container_args(
     client = _ScriptedChatClient([[_llm_chunk(content=piece) for piece in dsml_chunks]])
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -2171,9 +2213,6 @@ async def test_dsml_container_schema_survives_native_tool_fallback(
     registry = _PausingRegistry()
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(
-        pipeline, "_compose_enabled_tools", lambda _context: ["web_search", "ask_user"]
-    )
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     await _run(
@@ -2237,7 +2276,6 @@ async def test_midloop_transport_failure_retries_current_round(
     client = _FailingThenFinishClient()
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -2284,10 +2322,8 @@ async def test_cold_start_stalled_provider_settles_with_bounded_retries(monkeypa
 
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
     monkeypatch.setattr(agent_loop_mod, "_PROVIDER_RETRY_DELAYS", (0, 0))
     monkeypatch.setattr(agent_loop_mod, "_STREAM_IDLE_TIMEOUT_SECONDS", 0.01)
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     bus = StreamBus()
     events, consumer = await _collect_bus_events(bus)
@@ -2331,9 +2367,7 @@ async def test_first_round_transport_failure_retries_then_becomes_structured_err
 
     client = _AlwaysFailClient()
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
     monkeypatch.setattr(agent_loop_mod, "_PROVIDER_RETRY_DELAYS", (0, 0))
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     bus = StreamBus()
@@ -2373,9 +2407,7 @@ async def test_transport_failure_before_output_recovers_without_duplicate_conten
 
     client = _RecoveringClient()
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
     monkeypatch.setattr(agent_loop_mod, "_PROVIDER_RETRY_DELAYS", (0, 0))
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="Hi"))
@@ -2414,9 +2446,7 @@ async def test_midstream_transport_failure_is_not_replayed(
 
     client = _InterruptedClient()
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
     monkeypatch.setattr(agent_loop_mod, "_PROVIDER_RETRY_DELAYS", (0, 0))
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     bus = StreamBus()
@@ -2481,9 +2511,7 @@ async def test_later_round_midstream_transport_failure_is_not_forced_finished(
 
     client = _ToolThenInterruptedClient()
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
     monkeypatch.setattr(agent_loop_mod, "_PROVIDER_RETRY_DELAYS", (0, 0))
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     bus = StreamBus()
@@ -2537,9 +2565,7 @@ async def test_forced_finish_transport_failure_remains_structured(
 
     client = _ToolThenFailingClient()
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
     monkeypatch.setattr(agent_loop_mod, "_PROVIDER_RETRY_DELAYS", (0, 0))
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     bus = StreamBus()
@@ -2596,8 +2622,6 @@ async def test_a_failed_later_round_names_the_kind_of_failure(
             self.chat = SimpleNamespace(completions=_Completions())
 
     pipeline = AgenticChatPipeline(language="zh")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", _Client)
 
     bus = StreamBus()
@@ -2661,7 +2685,6 @@ async def test_context_checkpoint_folds_completed_tool_rounds(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -2727,7 +2750,6 @@ async def test_context_checkpoint_state_replaces_instead_of_stacking(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = _StatefulCheckpointRegistry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     await _run(
@@ -2760,9 +2782,6 @@ async def test_ask_user_available_every_round(monkeypatch: pytest.MonkeyPatch) -
     client = _ScriptedChatClient([[_llm_chunk(content="Final answer.")]])
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(
-        pipeline, "_compose_enabled_tools", lambda _context: ["web_search", "ask_user"]
-    )
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     await _run(
@@ -2775,7 +2794,18 @@ async def test_ask_user_available_every_round(monkeypatch: pytest.MonkeyPatch) -
     )
 
     loop_tools = {t["function"]["name"] for t in client.calls[0]["tools"]}
-    assert loop_tools == {"web_search", "ask_user"}
+    assert loop_tools == {
+        "workspace_list",
+        "workspace_read",
+        "workspace_search",
+        "workspace_present",
+        "workspace_export",
+        "web_search",
+        "web_fetch",
+        "github",
+        "ask_user",
+        "cron",
+    }
 
 
 @pytest.mark.asyncio
@@ -2813,7 +2843,6 @@ async def test_initial_tool_choice_preserves_preamble_and_only_forces_first_roun
     )
     pipeline = AgenticChatPipeline(language="en", initial_tool_choice="ask_user")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     async def _waiter():
@@ -2874,7 +2903,6 @@ async def test_forced_ask_user_uses_a_card_when_provider_rejects_tool_schemas(
     client = _SchemaRejectingClient()
     pipeline = AgenticChatPipeline(language="en", initial_tool_choice="ask_user")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     async def _waiter():
@@ -2942,7 +2970,6 @@ async def test_ask_user_pause_resumes_and_streams_interleaved(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     async def _waiter():
@@ -3031,7 +3058,6 @@ async def test_ask_user_resume_end_loop_skips_further_llm(
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     monkeypatch.setattr(
         pipeline,
@@ -3098,7 +3124,6 @@ async def test_unresolved_ask_user_halts_turn(monkeypatch: pytest.MonkeyPatch) -
     )
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -3136,7 +3161,6 @@ async def test_round_budget_enters_tool_enabled_settlement_then_finishes(
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     pipeline._max_rounds = 1
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -3208,7 +3232,9 @@ async def test_budget_settlement_completes_quiz_ask_grade_and_feedback(
                         {
                             "id": "quiz-1",
                             "name": "mastery_quiz",
-                            "arguments": json.dumps({"pending_action": "resume", "resume_question_id": "card"}),
+                            "arguments": json.dumps(
+                                {"pending_action": "resume", "resume_question_id": "card"}
+                            ),
                         }
                     ]
                 )
@@ -3243,11 +3269,6 @@ async def test_budget_settlement_completes_quiz_ask_grade_and_feedback(
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     pipeline._max_rounds = 1
-    monkeypatch.setattr(
-        pipeline,
-        "_compose_enabled_tools",
-        lambda _context: ["mastery_quiz", "ask_user", "mastery_grade"],
-    )
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     async def _waiter():
@@ -3308,7 +3329,6 @@ async def test_settlement_hard_limit_forces_one_tool_less_finish(
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     pipeline._max_rounds = 1
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -3343,7 +3363,6 @@ async def test_length_finish_reason_continues_within_bounded_settlement(
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     pipeline._max_rounds = 1
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -3393,7 +3412,6 @@ async def test_repeated_reasoning_only_finishes_are_bounded(
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     pipeline._max_rounds = 1
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="Answer"))
@@ -3425,7 +3443,6 @@ async def test_reasoning_only_hard_finish_has_distinct_fallback(
     pipeline = AgenticChatPipeline(language="en")
     pipeline.registry = registry
     pipeline._max_rounds = 1
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="Answer"))
@@ -3498,7 +3515,7 @@ def test_augment_tool_kwargs_injects_mastery_path_id() -> None:
 
 def test_build_llm_tool_schemas_kb_name_enum_matches_attached() -> None:
     pipeline = AgenticChatPipeline.__new__(AgenticChatPipeline)
-    pipeline.registry = _Registry()
+    pipeline.registry = get_tool_registry()
 
     schemas = pipeline._build_llm_tool_schemas(
         ["web_search"],
@@ -3565,8 +3582,6 @@ async def test_ask_user_card_is_previewed_while_its_arguments_stream(
         ]
     )
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -3633,8 +3648,6 @@ async def test_native_adapter_tool_argument_previews_reach_the_card(
         ]
     )
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(
@@ -3678,8 +3691,6 @@ async def test_truncated_tool_call_says_the_output_hit_the_limit(
         ]
     )
     pipeline = AgenticChatPipeline(language="zh")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
 
     events = await _run(pipeline, UnifiedContext(session_id="s1", user_message="画一张图"))
@@ -3708,8 +3719,6 @@ async def test_wire_deduplicates_user_images_without_mutating_model_history(monk
     original = deepcopy(messages)
     client = _ScriptedChatClient([[_llm_chunk(content="answer")]])
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     pipeline._model_turn_start = 0
     monkeypatch.setattr(pipeline, "_build_loop_messages", lambda *_args, **_kwargs: messages)
@@ -3762,9 +3771,7 @@ async def test_request_guard_budgets_projected_images_and_preserves_tool_history
     client = _ScriptedChatClient([[_llm_chunk(content="answer")]])
     pipeline = AgenticChatPipeline(language="en")
     pipeline.llm_config = SimpleNamespace(context_window=60000, max_tokens=4096)
-    pipeline.registry = _Registry()
     pipeline._model_turn_start = 0
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: [])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     monkeypatch.setattr(pipeline, "_build_loop_messages", lambda *_args, **_kwargs: messages)
 
@@ -3818,9 +3825,7 @@ async def test_image_fallback_strips_all_canonical_copies_after_wire_deduplicati
     client.chat.completions.create = reject_images
     pipeline = AgenticChatPipeline(language="en")
     pipeline.model = "gpt-3.5-turbo"
-    pipeline.registry = _Registry()
     pipeline._model_turn_start = 0
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["web_search"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     monkeypatch.setattr(pipeline, "_build_loop_messages", lambda *_args, **_kwargs: messages)
     context = UnifiedContext(session_id="s", user_message="again")
@@ -3842,8 +3847,6 @@ async def test_mastery_objection_preserves_option_by_option_explanation(monkeypa
     )
     client = _ScriptedChatClient([[_llm_chunk(content=explanation)]])
     pipeline = AgenticChatPipeline(language="zh")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _context: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     context = UnifiedContext(
         session_id="objection",
@@ -3865,8 +3868,6 @@ async def test_public_answer_with_capability_notice_is_preserved_once(monkeypatc
     notice = "The profile change could not be saved."
     client = _ScriptedChatClient([[_llm_chunk(content=explanation)]])
     pipeline = AgenticChatPipeline(language="en")
-    pipeline.registry = _Registry()
-    monkeypatch.setattr(pipeline, "_compose_enabled_tools", lambda _: ["ask_user"])
     monkeypatch.setattr(pipeline, "_build_openai_client", lambda: client)
     monkeypatch.setattr(
         pipeline, "_capability_final_text_override", lambda _, text: notice + "\n\n" + text
