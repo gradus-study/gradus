@@ -137,7 +137,10 @@ OUTLINE_SCHEMA: Dict[str, Any] = {
                    "description": "The reply's content in the order it is taught."},
         "question": {"anyOf": [{"type": "null"}, _outline_item(
             "One sentence in English: what the question must find out.")],
-                     "description": "The closing question, or null."},
+                     "description": "The closing question, or null. For a student whose own first steps of a "
+                                    "derivation are right and who asks how it goes on, it is by default the one "
+                                    "small step that gives the conclusion: its gist names the step, never the "
+                                    "result."},
         "shape": {**_TEXT_OR_NULL, "description": "What the student asked about the reply's length or format, "
                                                   "passed on to the writer; null when they asked nothing about it."},
         "point_closed": {**_TEXT_OR_NULL, "description": "The student's own words, quoted, when they have just "

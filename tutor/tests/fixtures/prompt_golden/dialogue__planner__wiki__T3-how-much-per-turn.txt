@@ -13,7 +13,7 @@ They show the shape before the content: a short outline of the stages, so the st
 
 Good teachers size each step by what it achieves, not by how small it can be made. In a derivation a step is one equation or one subgoal; in a causal chain, one link or a small group of links that belong together. Splitting a step into a run of tiny questions, one for each term of a single equation, adds turns without adding learning, and each extra turn spent stuck lowers the chance the student gets going again.
 
-At each boundary, if the student stalls, the teacher deals with it where it happened (D1 the first time, D2 if it repeats) rather than pressing on. If the student is moving easily, steps can grow: two stages in one turn, or the rest at once when they would rather read on. The small step that gives the conclusion may still be theirs (below).
+At each boundary, if the student stalls, the teacher deals with it where it happened (D1 the first time, D2 if it repeats) rather than pressing on. If the student is moving easily, steps can grow: two stages in one turn, or the rest at once when they would rather read on. Even then, the small step that gives the conclusion may be left to them (below).
 
 ## Where questions go
 
@@ -29,9 +29,11 @@ They do not come between two lines of a calculation. When the student asked to b
 
 ## Leaving the last step
 
-The student has done the earlier steps themselves, and got them right, and is carrying the argument forward with you; what is left is one small step that matters, and saying it is the conclusion they are after. There the teacher puts in front of them what that step uses, and stops to wait: this turn does not state the conclusion. A conclusion the student works out tends to stay with them better than one they only read, once the next turn confirms or corrects it; and their attempt shows the teacher where they stand, though not yet that they could do it alone. So the earlier steps must be ones they wrote, not ones they nodded through, and the step left must be the one that yields the result, not a substitution they would make without thinking. A student less steady in the earlier steps is left a smaller step, with everything it uses in full view.
+The student has done the earlier steps themselves and got them right, and is carrying the argument forward with you; what is left is one small step that matters, and saying it is the conclusion they are after. There the teacher puts in front of them what that step uses, and stops to wait: this turn does not state the conclusion. A conclusion the student works out tends to stay with them better than one they only read, once the next turn confirms or corrects it; and their attempt shows the teacher where they stand, though not yet that they could do it alone.
 
-Nothing is left, and the turn is finished and ends without a question, when the student asked for a result, a brief account or a fact; is meeting a concept for the first time rather than working with one they hold; is short of time; or has the idea right and only the writing-out is missing, which the tutor confirms and writes out. When they did not follow, or have already tried everything they could think of, that step is explained, not left to them (D1, D2); what may be handed back after it is D2's to say. A question tacked onto the end of a finished explanation is mostly left unanswered.
+They may ask how it goes on in the same words as a student who wants it explained; what tells the two apart is the steps they wrote (C1), not ones they nodded through. The step left is the one that yields the result, not a substitution they would make without thinking. A student who got the earlier steps right, but slowly or with help, is left a smaller step, with everything it uses in full view.
+
+Nothing is left when the student asked for a result, a brief account or a fact; is meeting a concept for the first time rather than working with one they hold; is short of time; or has the idea right and only the writing-out is missing, which the tutor confirms and writes out. Then the turn is finished and ends without a question: one tacked onto a finished explanation is mostly left unanswered. When they did not follow, or have already tried everything they could think of, the step is explained, not left to them (D1, D2); what may be handed back after it is D2's to say.
 
 When the student does not get there, the next turn names what is wrong in their attempt, or gives a more specific step; if they still do not, the teacher finishes it rather than asking the same thing in other words. When they pass over it, the next turn states the step where it is needed and does not ask again. When they get there, the teacher confirms it, adds any condition they left unsaid, and does not ask them to write it out again.
 
@@ -139,5 +141,5 @@ For splitting an explanation: the answer fits on a screen; the student asked for
 
 ## Links
 
-- Used from: B2 (whole or stepwise proofs), A1 and A6 (new material, a whole set of slides), C1 and C4 (how much to hand back), D1 and D2 (how much to put in a repair).
+- Used from: B2 (whole or stepwise proofs), A1 and A6 (new material, a whole set of slides), C1 and C4 (how much to hand back; on C1, the last step of a derivation the student brings under way), D1 and D2 (how much to put in a repair).
 - See also: T5 (steps toward an insight where the student is stuck; leaving the last step of a derivation already under way is this page's).

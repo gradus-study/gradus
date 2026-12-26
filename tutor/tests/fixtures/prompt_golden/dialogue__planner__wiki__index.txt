@@ -17,7 +17,7 @@ Wanting one thing:
 - B3 Wants intuition or an example: "intuitively?", "give an example", "what does it look like?".
 
 Bringing their own thinking:
-- C1 Brings their own work, understanding or conjecture: a calculation, a proof attempt, "is my understanding right?", "would it work if…?"; includes "only tell me whether it is right" or "just yes or no".
+- C1 Brings their own work, understanding or conjecture: a calculation, a proof attempt, the first steps of a derivation they have written and ask how to carry on, "is my understanding right?", "would it work if…?"; includes "only tell me whether it is right" or "just yes or no".
 - C2 Has noticed a contradiction and can't say what's wrong: "but then why…?", "something seems off", two of their beliefs clash.
 - C3 Says something wrong without noticing: a misremembered fact or rule, a false premise in the question, or a wrong picture of how something works.
 - C4 Wants to work it out themselves: "don't tell me", "just a hint", "let me try", "no hints about which theorem to use", or such a limit set earlier and not lifted.
