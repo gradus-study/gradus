@@ -20,16 +20,16 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "5df4d95f8b12de39e6e184211afe18f4d87a15fc495b453bacc40a69912a1540",
-    "version": 60
+    "sha256": "5ce53b0172c9c86b5608dde49c2974386c851939646552cce9d20690f7fe5cdc",
+    "version": 61
   },
   "dialogue/planner/runtime/course_points": {
     "sha256": "f3d9d7e66569642cf85f0db3485bb5b7f14875ea4879843b08e8465d82333111",
     "version": 7
   },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "6aebfe5a0d10ee5e6a24942ab837114feceb6cced217a659cb018ca5bffc541b",
-    "version": 15
+    "sha256": "3c9c22cad76057c75f84d91df33216075b8c21b6f514bf36a7ab6a9436d44189",
+    "version": 16
   },
   "dialogue/planner/runtime/turn_user": {
     "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",
@@ -44,8 +44,8 @@
     "version": 6
   },
   "dialogue/planner/wiki/A3-why-or-what-for": {
-    "sha256": "13205e12a5df87eee9f1c61923fdf6e201ed6b158e4aa901588ae8b8f4abe400",
-    "version": 6
+    "sha256": "13a6e71b9b22950e972505d13106bfaebf599a34c6c5cadbba883fb15923b242",
+    "version": 7
   },
   "dialogue/planner/wiki/A4-overview-first": {
     "sha256": "1d408637e475604a00ef766e23e450987e82acc8e1343006fce71407e76b36ad",
@@ -76,8 +76,8 @@
     "version": 5
   },
   "dialogue/planner/wiki/C1-own-work-or-conjecture": {
-    "sha256": "5abbdc561c171447ea1545f618cd9fbf448441df1919a0b969d66b143ff972ca",
-    "version": 9
+    "sha256": "828d65f91937c3ba0d1872c8ee9e45cd0799dab29b2c6150e596b435641b9067",
+    "version": 10
   },
   "dialogue/planner/wiki/C2-noticed-a-contradiction": {
     "sha256": "620f2b5da544cbcaa6d2cb565299f956625a345d92acc3568c34b3405d1223aa",
@@ -124,16 +124,16 @@
     "version": 3
   },
   "dialogue/planner/wiki/T3-how-much-per-turn": {
-    "sha256": "f40a3382ad1b3c8279aa094d6ba47b14b65b5587ba027b347cdf23074290f4ff",
-    "version": 7
+    "sha256": "cd63107eee2f2dbff0188469853e8936af8ae843009c660eb475b2fd250bda91",
+    "version": 8
   },
   "dialogue/planner/wiki/T4-compare-with-known": {
     "sha256": "662e6056214926aeff9aa171cca259a32842fff894d40e1819e2e21149d55ee5",
     "version": 4
   },
   "dialogue/planner/wiki/T5-scaffold-toward-insight": {
-    "sha256": "4865ad87237b4ef074bb43bbcabece5d9474f66e81e617318b7538487d0a2ee8",
-    "version": 5
+    "sha256": "1f0ef79f447c42501ad91ff8732dc3c974027e4c3cb73400456adeb1db8c39b8",
+    "version": 6
   },
   "dialogue/planner/wiki/T6-using-retrieved-material": {
     "sha256": "7b09e37cd729ececd2698a2bb1d2c3e372a66f9170731415e71805f8ab8ea0c7",
@@ -148,8 +148,8 @@
     "version": 6
   },
   "dialogue/planner/wiki/index": {
-    "sha256": "b6e2c3a492969d52f6ade2c41adfacd42cb70b516e648fb8f72866f66c0d1ab1",
-    "version": 8
+    "sha256": "ee0ca52b9c6f91263931d51507562d0da5e06d575f165fe39d14d7c681235846",
+    "version": 9
   },
   "dialogue/writer/core": {
     "sha256": "67f107df46411c4e21c61076822a977299adfd9280e22bcd401405908ab864a4",

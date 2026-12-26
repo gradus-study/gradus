@@ -135,10 +135,15 @@ OUTLINE_SCHEMA: Dict[str, Any] = {
             "no citation; those come when it is filled. It is for you and for later turns; the writer does not read it."),
                    "description": "The reply's content in the order it is taught."},
         "question": {"anyOf": [{"type": "null"}, _outline_item(
-            "One sentence in English: what the question must find out. It is written before the points.",
+            "One sentence in English: what the question must find out. It is written before the points: decide first "
+            "whether this turn leaves a step to the student, and which; the points then go only as far as what that "
+            "step uses.",
             "The ids of the points it rests on, as they will be numbered below, or of items about the student; [] "
             "when there is none.")],
-                     "description": "The closing question, or null."},
+                     "description": "The closing question, or null, as in most turns. For a student whose own "
+                                    "first steps of a derivation are right and who asks how it goes on, it is by "
+                                    "default the one small step that gives the conclusion: its gist names the "
+                                    "step, never the result."},
         "shape": {**_TEXT_OR_NULL, "description": "What the student asked about the reply's length or format, "
                                                   "passed on to the writer; null when they asked nothing about it."},
         "point_closed": {**_TEXT_OR_NULL, "description": "The student's own words, quoted, when they have just "
@@ -196,7 +201,7 @@ FILL_SCHEMA: Dict[str, Any] = {
 
 
 #: The order in which a planner has to write these fields, because each is decided by those before it: who the
-#: student is, whether the reply closes with a question, then the points; of a line, what it says before what it
+#: student is, whether a step is left to them and which, then the points; of a line, what it says before what it
 #: rests on. A model writes the fields in the order of the schema it gets, and what lies between it and us may
 #: sort that by name, so the names it sees sort in this order too.
 _WRITING_ORDER = (("student", "question", "points"), ("note", "basis", "run"))
