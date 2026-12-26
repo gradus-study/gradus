@@ -8,6 +8,7 @@ from unittest.mock import Mock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
+from starlette.websockets import WebSocketDisconnect
 
 from deeptutor.api.contracts.turn_protocol import PROTOCOL_VERSION
 from deeptutor.api.routers import auth, unified_ws
@@ -140,6 +141,80 @@ def test_ws_requires_command_ids_for_retryable_mutations(protocol_client) -> Non
     assert frame["error_code"] == "invalid_command"
     assert frame["protocol_version"] == "8.0"
     assert turns.cancelled == []
+
+
+@pytest.fixture
+def authenticated_ws_app(mu_isolated_root, make_user):
+    from deeptutor.services.auth import issue_session
+
+    make_user("ws-user", username="ws-user")
+    app = FastAPI()
+    turns = _Turns()
+    app.state.application_container = SimpleNamespace(turns=turns)
+    app.include_router(unified_ws.router)
+    valid = issue_session("ws-user")
+    expired = issue_session("ws-user", latest_expiry=0)
+    return app, turns, valid, expired
+
+
+@pytest.mark.parametrize("credential", ["missing", "bad", "expired"])
+def test_ws_real_auth_rejects_missing_bad_and_expired_credentials(
+    authenticated_ws_app, credential
+) -> None:
+    app, turns, valid, expired = authenticated_ws_app
+    headers = {}
+    if credential == "bad":
+        headers["Authorization"] = "Bearer definitely-not-a-token"
+    elif credential == "expired":
+        headers["Authorization"] = f"Bearer {expired}"
+
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect("/ws", headers=headers):
+                pass
+    assert getattr(exc.value, "code", None) == 4001
+    assert turns.cancelled == []
+
+
+def test_ws_real_auth_accepts_valid_credential_and_rejects_bad_origin_without_turn(
+    authenticated_ws_app,
+) -> None:
+    app, turns, valid, _expired = authenticated_ws_app
+    with TestClient(app) as client:
+        with client.websocket_connect(
+            "/ws", headers={"Authorization": f"Bearer {valid}"}
+        ) as socket:
+            socket.send_json({"type": "ping", "protocol_version": PROTOCOL_VERSION})
+            assert socket.receive_json()["type"] == "pong"
+
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect(
+                "/ws",
+                headers={
+                    "Authorization": f"Bearer {valid}",
+                    "Origin": "https://evil.example",
+                },
+            ):
+                pass
+    assert getattr(exc.value, "code", None) == 4003
+    assert turns.cancelled == []
+
+
+def test_ws_invalid_json_is_rejected_and_next_valid_command_still_works(protocol_client):
+    client, _turns = protocol_client
+
+    with client.websocket_connect("/ws") as socket:
+        socket.send_text("{")
+        refused = socket.receive_json()
+        assert refused["type"] == "protocol_error"
+        assert refused["error_code"] == "invalid_json"
+        assert refused["protocol_version"] == PROTOCOL_VERSION
+
+        socket.send_json({"type": "ping", "protocol_version": PROTOCOL_VERSION})
+        assert socket.receive_json() == {
+            "type": "pong",
+            "protocol_version": PROTOCOL_VERSION,
+        }
 
 
 @pytest.mark.parametrize(

@@ -79,6 +79,70 @@ def test_requires_auth_and_isolates_accounts(client):
     assert client.delete(f"/api/calendar/events/{id}", headers=h("bob")).status_code == 404
 
 
+def test_invalid_event_is_rejected_without_creating_calendar_data(client):
+    response = client.post(
+        "/api/calendar/events",
+        headers=h(),
+        json={**event(), "start": "not-an-instant"},
+    )
+
+    assert response.status_code == 422
+    listed = client.get("/api/calendar/events", headers=h(), params={
+        "start": "2026-10-17T00:00:00Z",
+        "end": "2026-10-18T00:00:00Z",
+    })
+    assert listed.status_code == 200
+    assert listed.json()["occurrences"] == []
+
+
+def test_invalid_task_links_are_rejected_without_creating_calendar_data(client):
+    missing_pair = client.post(
+        "/api/calendar/events",
+        headers=h(),
+        json=event(task_workspace_id="workspace-without-task"),
+    )
+    assert missing_pair.status_code == 400
+
+    missing_task = client.post(
+        "/api/calendar/events",
+        headers=h(),
+        json=event(task_id="no-such-task", task_workspace_id="same-workspace"),
+    )
+    assert missing_task.status_code == 404
+
+    listed = client.get(
+        "/api/calendar/events",
+        headers=h(),
+        params={
+            "start": "2026-10-17T00:00:00Z",
+            "end": "2026-10-18T00:00:00Z",
+        },
+    )
+    assert listed.status_code == 200
+    assert listed.json()["occurrences"] == []
+
+
+def test_other_account_cannot_read_or_change_a_calendar(client):
+    created = client.post(
+        "/api/calendar/calendars", headers=h(), json={"name": "Alice", "color": "#112233"}
+    )
+    assert created.status_code == 201
+    calendar_id = created.json()["calendar"]["id"]
+
+    other_read = client.get(
+        "/api/calendar/export.ics", headers=h("bob"), params={"calendar_id": calendar_id}
+    )
+    assert other_read.status_code == 404
+    assert client.patch(
+        f"/api/calendar/calendars/{calendar_id}", headers=h("bob"), json={"name": "Stolen"}
+    ).status_code == 404
+    assert client.delete(f"/api/calendar/calendars/{calendar_id}", headers=h("bob")).status_code == 404
+
+    owner_view = client.get("/api/calendar/export.ics", headers=h(), params={"calendar_id": calendar_id})
+    assert owner_view.status_code == 200
+    assert b"X-WR-CALNAME:Alice" in owner_view.content
+
+
 def test_events_account_wide_but_task_links_workspace_scoped(client, as_user):
     with as_user("alice"):
         first = get_content_workspace_service().create_workspace("One")["workspace_id"]
