@@ -32,13 +32,7 @@ export default defineConfig({
       : {},
   },
   projects: [
-    {
-      name: "ui-audit",
-      testMatch: "**/*.audit.ts",
-      testIgnore: "**/e2e/turn-lifecycle.audit.ts",
-      use: { ...devices["Desktop Chrome"] },
-    },
-    // Down to mobile-keyboard-webkit: these need the whole app, see .github/scripts/browser-tests.sh.
+    // All of these need the whole app, see .github/scripts/browser-tests.sh.
     {
       name: "sign-in",
       testMatch: "**/e2e/sign-in.setup.ts",
@@ -59,11 +53,17 @@ export default defineConfig({
     {
       name: "signed-in-pages",
       testMatch: [
+        "**/e2e/chat-header-overlap.audit.ts",
         "**/e2e/compliance-and-ux.audit.ts",
+        "**/e2e/course-chat.audit.ts",
         "**/e2e/mobile-keyboard.audit.ts",
+        "**/e2e/reading.audit.ts",
         "**/e2e/release-ui-matrix.audit.ts",
+        "**/e2e/settings-navigation.audit.ts",
       ],
       dependencies: ["sign-in"],
+      timeout: 90_000,
+      expect: { timeout: 20_000 },
       use: { ...devices["Desktop Chrome"], ...SIGNED_IN },
     },
     {
@@ -71,6 +71,15 @@ export default defineConfig({
       testMatch: "**/e2e/mobile-keyboard.audit.ts",
       dependencies: ["sign-in"],
       use: { ...devices["iPhone 13"], ...SIGNED_IN },
+    },
+    {
+      name: "backend-restart",
+      testMatch: "**/e2e/backend-restart.audit.ts",
+      // After everything else that uses the backend. To run it alone: --project=sign-in, then this with --no-deps.
+      dependencies: ["critical-turns", "signed-in-pages", "mobile-keyboard-webkit"],
+      timeout: 90_000,
+      expect: { timeout: 20_000 },
+      use: { ...devices["Desktop Chrome"], ...SIGNED_IN },
     },
   ],
 });
