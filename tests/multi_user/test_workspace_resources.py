@@ -81,6 +81,26 @@ def test_default_word_never_replaces_an_unselected_library(as_user):
             assert resolve_kb("default").name == "Algebra"
 
 
+def test_an_id_that_ends_in_a_default_word_opens_nothing_else(as_user):
+    with as_user("alice"):
+        current_kb_manager().register_connected_entry(
+            "Algebra", {"type": "obsidian", "vault_path": "/unused"}
+        )
+        references = ("account:kb:默认", "user:kb:默认")
+        for reference in references:
+            with pytest.raises(AccessError):
+                resolve_kb(reference, require_write=True)
+        assert resolve_kb("默认").name == "Algebra"
+        row = ContentWorkspaceService().create_workspace(
+            "A", resources={"knowledge_bases": [qualified_kb_id("Algebra")]}
+        )
+        with workspace_context(row["workspace_id"]):
+            for reference in references:
+                with pytest.raises(AccessError):
+                    resolve_kb(reference, require_write=True)
+            assert resolve_kb("默认").name == "Algebra"
+
+
 def test_knowledge_origins_selection_and_grants(as_user):
     with as_user("alice"):
         current_kb_manager().register_connected_entry(
