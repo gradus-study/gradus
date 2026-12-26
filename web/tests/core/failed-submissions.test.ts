@@ -68,6 +68,17 @@ test("empty submissions are skipped, malformed records are ignored, and clear is
   assert.equal(clearFailedSubmission("draft:algebra", "sub-2"), true);
 });
 
+test("a failed message is offered for seven days and no longer", (context) => {
+  const savedAt = Date.UTC(2026, 0, 1);
+  const week = 7 * 24 * 60 * 60 * 1000;
+  context.mock.timers.enable({ apis: ["Date"], now: savedAt });
+  assert.equal(save("sub-week"), "sub-week");
+  context.mock.timers.setTime(savedAt + week);
+  assert.equal(readFailedSubmission("draft:algebra")?.submissionId, "sub-week");
+  context.mock.timers.setTime(savedAt + week + 1);
+  assert.deepEqual(readFailedSubmissions("draft:algebra"), []);
+});
+
 test("a message containing only an attachment remains recoverable", () => {
   assert.equal(storeFailedSubmission("draft:algebra", {
     submissionId: "sub-photo",
@@ -161,8 +172,10 @@ test("server acceptance matches the causal submission ID, not similar message te
   assert.equal(serverContainsFailedSubmission([
     { role: "user", content: "A question to recover", metadata: { client_submission_id: "another" } },
   ], record), false);
+  const answer = { role: "assistant", content: "", metadata: { client_submission_id: "sub-5" } };
+  assert.equal(serverContainsFailedSubmission([answer], record), false);
   assert.equal(serverContainsFailedSubmission([
-    { role: "assistant", content: "", metadata: { client_submission_id: "sub-5" } },
+    answer,
     { role: "user", content: "A question to recover", metadata: { client_submission_id: "sub-5" } },
   ], record), true);
 });

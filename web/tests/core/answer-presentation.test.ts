@@ -180,3 +180,14 @@ test("broken display delimiters are repaired without rewriting code or a streami
   assert.equal(mendDisplayMath("`$$not math$$`"), "`$$not math$$`");
   assert.equal(mendDisplayMath("text $$"), "text $$");
 });
+
+test("a formula without its end is closed after its last line, not inside a fraction or a row", () => {
+  assert.equal(
+    mendDisplayMath("$$\\frac{a\n+b}{2}\n\nNext words"),
+    "$$\\frac{a\n+b}{2}$$\n\nNext words",
+  );
+  assert.equal(
+    mendDisplayMath("$$a_1=1\\\\\nb=2\n\nNext words"),
+    "$$a_1=1\\\\\nb=2$$\n\nNext words",
+  );
+});

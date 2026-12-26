@@ -15,16 +15,24 @@ test("JSON requests retain structured server errors and return successful respon
       status: 503, headers: { "x-correlation-id": "req-7" },
     }),
     new Response("not json", { status: 200 }),
+    new Response(null, { status: 500 }),
   ];
-  globalThis.fetch = (async () => replies.shift()!) as typeof fetch;
+  const sent: Array<RequestInit | undefined> = [];
+  globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+    sent.push(init);
+    return replies.shift()!;
+  }) as typeof fetch;
   context.after(() => { globalThis.fetch = originalFetch; });
   assert.deepEqual(await requestJson<{ value: number }>("/books"), { value: 7 });
+  assert.equal(sent[0]?.credentials, "include");
   await assert.rejects(requestJson("/books", { scope: "session" }), (error: unknown) =>
     error instanceof ApiError && error.code === "book_busy" &&
     error.message === "Try shortly" && !error.retryable &&
     error.correlationId === "req-7" && error.appError.scope === "session");
   await assert.rejects(requestJson("/books"), (error: unknown) =>
     error instanceof ApiError && error.code === "invalid_response" && error.status === 200);
+  await assert.rejects(requestJson("/books"), (error: unknown) =>
+    error instanceof ApiError && error.code === "http_500" && error.retryable);
 });
 
 test("void and blob requests expose server failures and return response bodies", async (context) => {

@@ -22,7 +22,14 @@ class FakeRequest {
   status = 0;
   response: unknown;
   sent?: File;
-  open(_method: string, _url: string) { FakeRequest.requests.push(this); }
+  method = "";
+  url = "";
+  withCredentials = false;
+  open(method: string, url: string) {
+    this.method = method;
+    this.url = url;
+    FakeRequest.requests.push(this);
+  }
   setRequestHeader() {}
   send(file: File) { this.sent = file; }
   abort() { this.onabort?.(); this.onloadend?.(); }
@@ -77,11 +84,16 @@ test("upload requests report progress, map refusals, and reject connection failu
   context.after(() => { globalThis.XMLHttpRequest = originalRequest; });
 
   const sent: number[] = [];
-  const request = uploadFile(new File(["abcd"], "a file.pdf", { type: "application/pdf" }), {
+  const request = uploadFile(new File(["abcd"], "a & b.pdf", { type: "application/pdf" }), {
     onProgress: (count) => sent.push(count),
   });
   const [xhr] = FakeRequest.requests;
-  assert.equal(xhr.sent?.name, "a file.pdf");
+  assert.equal(xhr.sent?.name, "a & b.pdf");
+  const address = new URL(xhr.url, "https://study.invalid");
+  assert.deepEqual(
+    [xhr.method, address.pathname, address.searchParams.get("filename"), xhr.withCredentials],
+    ["POST", "/files/uploads", "a & b.pdf", true],
+  );
   xhr.upload.onprogress?.({ loaded: 3 });
   xhr.answer(201, stored);
   assert.deepEqual(await request, stored);
@@ -205,9 +217,10 @@ test("page uploads keep a local file through failure, retry, and server acceptan
 
   const cancelled = startUpload(new File(["cancel"], "cancel.pdf"), "upload-cancelled");
   const cancelledRequest = FakeRequest.requests[2];
+  let aborted = false;
+  cancelledRequest.onabort = ((stop) => () => { aborted = true; stop?.(); })(cancelledRequest.onabort);
   removeUpload(cancelled);
-  cancelledRequest.onabort?.();
-  cancelledRequest.onloadend?.();
+  assert.equal(aborted, true);
   await settle();
   assert.equal(uploadState(cancelled), undefined);
   assert.equal(FakeRequest.requests.length, 3);
