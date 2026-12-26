@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from deeptutor.services.search.base import ProviderHTTPError
 from deeptutor.services.search.providers.brave import BraveProvider
 from deeptutor.services.search.providers.jina import JinaProvider
 from deeptutor.services.search.providers.serper import SerperProvider
@@ -351,8 +352,9 @@ def test_bocha_surfaces_an_error_carried_inside_a_200(monkeypatch) -> None:
 
     from deeptutor.services.search.providers.bocha import BochaProvider
 
-    with pytest.raises(Exception, match="quota exhausted"):
+    with pytest.raises(Exception, match="Bocha API error: quota exhausted") as caught:
         BochaProvider(api_key="k").search("q")
+    assert type(caught.value) is Exception
 
 
 # --------------------------------------------------------------------------
@@ -618,7 +620,7 @@ def test_youcom_surfaces_http_errors(monkeypatch) -> None:
 
     from deeptutor.services.search.providers.youcom import YouComProvider
 
-    with pytest.raises(Exception, match="429 - rate limit exceeded"):
+    with pytest.raises(ProviderHTTPError, match="429 - rate limit exceeded"):
         YouComProvider(api_key="k").search("q")
 
 

@@ -593,5 +593,5 @@ def test_close_bib_caches_closes_and_forgets(tmp_path):
     assert config._workspace_cache(settings, None) is cache
     config.close_bib_caches()
     assert config._bib_caches == {}
-    with pytest.raises(Exception):
+    with pytest.raises(lk.CacheError, match="closed"):
         cache.get("isbn", ISBN)

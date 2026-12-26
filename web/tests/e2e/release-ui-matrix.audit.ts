@@ -65,8 +65,8 @@ for (const theme of themes) {
             await page.goto(`${BASE_URL}${path}`, {
               waitUntil: "domcontentloaded",
             });
-            await expect(page.locator("body")).toBeVisible();
-            await page.waitForTimeout(250);
+            // The page itself, not the frame drawn while it loads: that one always fits.
+            await expect(page.getByRole("main").getByRole("heading").first()).toBeVisible();
 
             const rootClasses = await page
               .locator("html")
@@ -96,7 +96,11 @@ for (const theme of themes) {
 
             const layout = await page.evaluate(() => ({
               viewport: window.innerWidth,
-              documentWidth: document.documentElement.scrollWidth,
+              // On a phone the document is clipped, so its width says nothing there.
+              documentWidth: Math.max(
+                document.documentElement.scrollWidth,
+                document.querySelector("main")!.getBoundingClientRect().right,
+              ),
               populatedPasswords: Array.from(
                 document.querySelectorAll<HTMLInputElement>(
                   'input[type="password"]',
