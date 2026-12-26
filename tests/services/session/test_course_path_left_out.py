@@ -15,6 +15,8 @@ import pytest
 
 from deeptutor.api.contracts.turn_protocol import StartTurnCommand
 from deeptutor.learning.course_binding import CourseBindingService
+from deeptutor.learning.turn_operations import AcademicTurnService
+from deeptutor.services.i18n import t
 from tests.acceptance.course_identity.harness import CourseEnv, TurnResult, build_env
 
 pytestmark = pytest.mark.asyncio
@@ -89,3 +91,47 @@ async def test_the_path_named_at_the_start_stays(
     assert _path(first) == course["path_id"]
     for next_mode in later:
         assert _path(await _ask(env, first.session_id, "继续", next_mode)) == course["path_id"]
+
+
+@pytest.mark.parametrize("named", ["in the message", "earlier"])
+async def test_an_outline_turn_that_cannot_reach_its_course_does_not_run(
+    env: CourseEnv, monkeypatch: pytest.MonkeyPatch, named: str
+) -> None:
+    """It would write its outline to a path of its own, which no course has."""
+    course = await env.create_course("线性代数", "math")
+    session_id = None
+    fields = {"mastery_path_id": course["path_id"]}
+    if named == "earlier":
+        session_id = (await _ask(env, None, "你好", "outline", **fields)).session_id
+        fields = {}
+
+    async def down(_self: Any, _request: Any) -> None:
+        raise RuntimeError("academic side down")
+
+    ran = env.turns.entered
+    with monkeypatch.context() as patch:
+        patch.setattr(AcademicTurnService, "course_context", down)
+        with pytest.raises(RuntimeError) as refused:
+            await _ask(env, session_id, "帮我列大纲", "outline", **fields)
+    assert str(refused.value) == t("turn.course_unavailable", language="en")
+    assert env.turns.entered == ran
+    if session_id:
+        assert _path(await _ask(env, session_id, "再来", "outline")) == course["path_id"]
+
+
+async def test_an_outline_conversation_without_a_course_goes_on_while_courses_are_down(
+    env: CourseEnv, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path it remembers is its own, so there is no course that it could miss."""
+    session_id = (await _ask(env, None, "你好", "outline")).session_id
+    preferences = (await env.turns.store.get_session(session_id))["preferences"]
+    assert preferences["mastery_path_id"] == session_id
+
+    async def down(_self: Any, _request: Any) -> None:
+        raise RuntimeError("academic side down")
+
+    monkeypatch.setattr(AcademicTurnService, "course_context", down)
+    ran = env.turns.entered
+    later = await _ask(env, session_id, "帮我列大纲", "outline")
+    assert env.turns.entered == ran + 1
+    assert _path(later) in {"", session_id}
