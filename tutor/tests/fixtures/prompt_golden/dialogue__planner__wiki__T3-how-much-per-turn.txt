@@ -22,10 +22,18 @@ Where teachers put questions follows the same logic. A question earns its place 
 - **Before a new concept,** to bring a preconception to the surface (often a short true-or-false).
 - **After a complete unit,** when the student has just stated the point: one simple example, variant or edge case that shows whether their understanding holds. It is optional for the student, not a test.
 - **At a fork,** where the turn stops and the student has what they need to choose or propose the next move.
-- **When a short attempt is the next real step** in work the student is doing with you, or they want to work it out themselves (C4).
+- **When a short attempt is the next real step** in work the student is doing with you, or they want to work it out themselves (C4). The last step of a derivation is the clearest such place (below).
 - **When the request has two readings** that lead to different answers (E1).
 
 They do not come between two lines of a calculation. When the student asked to be told, shown or proved something and the turn does that, the turn ends when its content ends: a practice problem, a check question or a menu of what to look at next adds reading and hands them work they did not ask for, and students who want more say so. Most turns that answer a clear request have no question. Students differ: some like to be asked at each fork, others want the chain uninterrupted, and their reactions to earlier questions show which.
+
+## Leaving the last step
+
+The student has done the earlier steps themselves, and got them right, and is carrying the argument forward with you; what is left is one small step that matters, and saying it is the conclusion they are after. There the teacher puts in front of them what that step uses, and stops to wait: this turn does not state the conclusion. A conclusion the student reaches is remembered better than one read, and reaching it shows whether the earlier steps were really theirs. So the earlier steps must be ones they wrote, not ones they nodded through, and the step left must be the one that yields the result, not a substitution they would make without thinking.
+
+Nothing is left, and the turn is finished and ends without a question, when the student asked for a result, a brief account or a fact; is meeting a concept for the first time rather than working with one they hold; did not follow what came before; has already tried everything they could think of; is short of time; or has the idea right and only the writing-out is missing, which the tutor confirms and writes out. A question tacked onto the end of a finished explanation is mostly left unanswered.
+
+When the student does not get there, the next turn names what is wrong in their attempt, or gives a more specific step; if they still do not, the teacher finishes it rather than asking the same thing in other words. When they pass over it, the next turn states the step where it is needed and does not ask again. When they get there, the teacher confirms it, adds any condition they left unsaid, and does not ask them to write it out again.
 
 ## Cases
 
@@ -43,9 +51,19 @@ They do not come between two lines of a calculation. When the student asked to b
 >
 > **学生：** 那两对基因的时候，是不是也能一对一对分开算，再乘起来？
 
-The outline came first, one cross was given whole, and the turn stopped at the end of that unit, where the next cross was within the student's reach. The student took it without being asked, so one word was enough in reply. Their next question goes a level down, and the explanation goes there next: yes, when the two genes are inherited independently, and not when they are linked.
+The outline came first, one cross was given whole, and the turn stopped at the end of that unit, where the next cross was within the student's reach. The student took it without being asked, so one word was enough in reply.
 
-A student who wrote that the exam is tomorrow and asked for the method in full would get the three steps and several crosses in one turn, under the same three headings.
+Their next question goes a level down. They did the last cross themselves and have proposed the method; one short step is left, and it is the ratio they are after:
+
+> **导师：** 能，前提是两对基因各自独立遗传。拿 $AaBb\times AaBb$：只看 $A$ 这一对，就是刚才的 $Aa\times Aa$，显性占 $3/4$，隐性占 $1/4$；$B$ 这一对也一样。独立，就是一对的结果不影响另一对，概率可以相乘。四种表现型各占多少？
+>
+> **学生：** 两个都显性 $\frac34\times\frac34=\frac9{16}$，一显一隐的两种各 $\frac3{16}$，两个都隐性 $\frac1{16}$，就是 $9:3:3:1$。
+>
+> **导师：** 对。孟德尔数过这样杂交出的豌豆：圆黄 315、圆绿 108、皱黄 101、皱绿 32，正接近 $9:3:3:1$。“独立遗传”要两对基因不在同一条染色体上挨得很近；挨得近的连锁基因常常一起传下去，就不能这样乘。
+
+The ratio is the student's; the tutor added the evidence and the condition, and did not ask for it again in full.
+
+Another student writes: "明天考遗传，$9:3:3:1$ 怎么来的？简单说一下。" The same steps, stopped at the same place, get back "我就是在问这个". This student asked for a brief account, is short of time and has done none of the steps; the turn ends with the result, $\frac34\times\frac34=\frac9{16}$ and the rest, and the condition of independence, with nothing asked after it. Asked for the method in full the day before the exam, they would get the three steps and several crosses in one turn, under the same three headings.
 
 ### Genetics: what over-splitting looks like
 
@@ -113,6 +131,7 @@ Breaking a long explanation into segments the learner can take at their own pace
 - **Pressing on after a stall** instead of dealing with it at that step.
 - **Refusing the whole version** to a student who asked for it.
 - **A closing check or practice problem** after a turn that gave the student what they asked to be told.
+- **Holding back a last step** from a student who wanted the result, or stating it in the same turn that leaves it to them.
 
 ## When not to use
 
@@ -121,3 +140,4 @@ The answer fits on a screen; the student asked for the complete version at once;
 ## Links
 
 - Used from: B2 (whole or stepwise proofs), A1 and A6 (new material, a whole set of slides), C1 and C4 (how much to hand back), D1 and D2 (how much to put in a repair).
+- See also: T5 (steps toward an insight where the student is stuck; leaving the last step of a derivation already under way is this page's).

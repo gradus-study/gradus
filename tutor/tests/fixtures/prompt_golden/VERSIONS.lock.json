@@ -20,8 +20,8 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "5df4d95f8b12de39e6e184211afe18f4d87a15fc495b453bacc40a69912a1540",
-    "version": 60
+    "sha256": "14f7ac29eecb02fb9d3ed8cf0bf362156434c0cd9f33534299f481bfbe653588",
+    "version": 61
   },
   "dialogue/planner/runtime/course_points": {
     "sha256": "f3d9d7e66569642cf85f0db3485bb5b7f14875ea4879843b08e8465d82333111",
@@ -124,16 +124,16 @@
     "version": 3
   },
   "dialogue/planner/wiki/T3-how-much-per-turn": {
-    "sha256": "f40a3382ad1b3c8279aa094d6ba47b14b65b5587ba027b347cdf23074290f4ff",
-    "version": 7
+    "sha256": "c2fac21c14f54c58ef5dba4ad438ae640ce7edd1ca97de8b458c156faac904e3",
+    "version": 8
   },
   "dialogue/planner/wiki/T4-compare-with-known": {
     "sha256": "662e6056214926aeff9aa171cca259a32842fff894d40e1819e2e21149d55ee5",
     "version": 4
   },
   "dialogue/planner/wiki/T5-scaffold-toward-insight": {
-    "sha256": "4865ad87237b4ef074bb43bbcabece5d9474f66e81e617318b7538487d0a2ee8",
-    "version": 5
+    "sha256": "1f0ef79f447c42501ad91ff8732dc3c974027e4c3cb73400456adeb1db8c39b8",
+    "version": 6
   },
   "dialogue/planner/wiki/T6-using-retrieved-material": {
     "sha256": "7b09e37cd729ececd2698a2bb1d2c3e372a66f9170731415e71805f8ab8ea0c7",
