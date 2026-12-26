@@ -15,14 +15,14 @@ export default defineConfig({
   plugins: [vue()],
   resolve: {
     alias: { "@": fileURLToPath(new URL("..", import.meta.url)) },
-    // What core/ uses comes from the packages of this page.
-    dedupe: ["katex", "remark-directive", "remark-gfm", "remark-math", "remark-parse", "unified"],
+    // What core/ and page-view/ use comes from the packages of this page.
+    dedupe: ["katex", "pdfjs-dist", "remark-directive", "remark-gfm", "remark-math", "remark-parse", "unified"],
   },
   server: {
-    fs: { allow: [".", "../core", "../contracts"] },
+    fs: { allow: [".", "../core", "../contracts", "../page-view"] },
     // The sign-in cookie is only sent over https.
     https: PROBE_CERT && PROBE_KEY
       ? { cert: readFileSync(PROBE_CERT), key: readFileSync(PROBE_KEY) } : undefined,
-    proxy: { "/api": toServer, "/files": toServer, "/ws": toServer },
+    proxy: { "/api": toServer, "/files": toServer, "/pdfjs": toServer, "/ws": toServer },
   },
 });

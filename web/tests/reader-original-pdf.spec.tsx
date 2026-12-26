@@ -11,11 +11,9 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
-import { PdfPage } from "@/features/ui-layout/tm/reader/PdfPage";
 import { ReaderScreen } from "@/features/ui-layout/tm/reader/ReaderScreen";
 import { initI18n } from "@/i18n/init";
 import { apiUrl } from "@/lib/api";
-import { loadPdfjs } from "@/lib/pdfjs-loader";
 import {
   encodeReaderBookId,
   ExistingApiReaderDataSource,
@@ -55,10 +53,10 @@ const pdf = vi.hoisted(() => {
   };
 });
 
-// Replace PDF.js at the loader boundary only. PdfDocumentView and PdfPage stay
+// Replace PDF.js at the loader boundary only. page-view/ stays
 // real, so the test exercises the same windowing, paint signal and page
 // rendering the reader uses.
-vi.mock("@/lib/pdfjs-loader", () => ({
+vi.mock("@/page-view/pdfjs", () => ({
   outputScale: () => 2,
   pdfjsWasmUrl: () => "/pdfjs/wasm/",
   pdfjsCMapUrl: () => "/pdfjs/cmaps/",
@@ -343,7 +341,7 @@ beforeEach(() => {
   pdf.fail = false;
   pdf.documentGate = null;
   pdf.renderGates.clear();
-  // PdfDocumentView measures its own width with ResizeObserver.
+  // page-view/ measures its own width with ResizeObserver.
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -581,7 +579,7 @@ describe("reader original view for PDF books", () => {
     // The PDF was rendered at the same zoom underneath the page images, so the
     // handoff changes the renderer without changing the page's size or page.
     await waitFor(() => expect(pdfPage(container).style.width).toBe("300px"));
-    expect(pdfCanvas(container).style.width).toBe("300px");
+    expect(pdfCanvas(container, 4).style.width).toBe("300px");
     expect(zoomValue()).toHaveTextContent("125%");
     expect(pageInput().value).toBe("4");
     expect(pdf.rendered).toContain(4);
@@ -808,41 +806,6 @@ describe("reader original view for PDF books", () => {
     );
     await waitFor(() => expect(pdfPage(container).style.width).toBe("240px"));
     held.resolve();
-  });
-
-  readerTest("reports the canvas unpainted as soon as a resize repaints it", async () => {
-    const pdfjs = await loadPdfjs();
-    const doc = await pdfjs.getDocument({ url: "unit/source.pdf" }).promise;
-    const onPainted = vi.fn();
-    const onUnpainted = vi.fn();
-    const element = (width: number) => (
-      <PdfPage
-        doc={doc}
-        locator={1}
-        width={width}
-        fallbackRatio={1.414}
-        active
-        annotations={[]}
-        onPainted={onPainted}
-        onUnpainted={onUnpainted}
-      />
-    );
-
-    const view = render(element(240));
-    await waitFor(() => expect(onPainted).toHaveBeenCalledTimes(1));
-    expect(onUnpainted).not.toHaveBeenCalled();
-
-    // Hold the repaint so the middle of the resize is inspectable: the old
-    // bitmap is gone, the new one has not landed, and the host must be told.
-    const held = pdf.gate();
-    pdf.renderGates.set(1, held);
-    view.rerender(element(300));
-    await waitFor(() => expect(onUnpainted).toHaveBeenCalledTimes(1));
-    expect(onPainted).toHaveBeenCalledTimes(1);
-
-    await act(async () => held.resolve());
-    await waitFor(() => expect(onPainted).toHaveBeenCalledTimes(2));
-    expect(onUnpainted).toHaveBeenCalledTimes(1);
   });
 
   readerTest("carries the in-page position from the image column into the PDF", async () => {

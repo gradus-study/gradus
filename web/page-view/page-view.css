@@ -1,0 +1,173 @@
+/* Modified by the Gradus project, 2026. */
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Derived from DeepTutor: web/app/globals.css. */
+
+/* What the parts of page-view/ need to look right. An interface loads this file and may set, on the
+   element that scrolls or above it:
+   --page-view-radius, --page-view-shadow   the sheet of a page
+   --page-view-quiet                        the number on a page that is not drawn, and failures
+   --page-view-accent                       frame, handles and marked places */
+
+.page-view {
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* The pages keep their place by themselves, and jump at once. */
+  overflow-anchor: none;
+  scroll-behavior: auto;
+}
+.page-view-zooms {
+  /* Two fingers belong to the pages, not to the browser. */
+  touch-action: pan-x pan-y;
+}
+/* As wide as a zoomed page, so that its left edge can be reached; else in the middle. */
+.page-view-column {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: max-content;
+  min-width: 100%;
+}
+.page-view-page {
+  position: relative;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: var(--page-view-radius, 10px);
+  background: #fff;
+  box-shadow: var(
+    --page-view-shadow,
+    0 0 0 1px rgb(0 0 0 / 0.06),
+    0 1px 3px rgb(0 0 0 / 0.1),
+    0 8px 24px -12px rgb(0 0 0 / 0.18)
+  );
+}
+.page-view-page::before {
+  content: attr(data-reader-unit);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--page-view-quiet, rgb(0 0 0 / 0.35));
+  font: 11px ui-monospace, monospace;
+}
+.page-view-page > canvas,
+.page-view-page > img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  max-width: none;
+}
+.page-view-page > img {
+  width: 100%;
+  height: 100%;
+}
+.page-view-failed {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: 0 1.5rem;
+  background: rgb(255 255 255 / 0.9);
+  color: var(--page-view-quiet, rgb(0 0 0 / 0.6));
+  font-size: 12px;
+  text-align: center;
+}
+.page-view-mark {
+  position: absolute;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--page-view-accent, #3b82f6) 30%, transparent);
+  mix-blend-mode: multiply;
+  pointer-events: none;
+}
+
+/* A frame around a figure. */
+.page-view-framing {
+  cursor: crosshair;
+  touch-action: none;
+}
+.page-view-framing .textLayer {
+  pointer-events: none;
+  user-select: none;
+}
+.page-view-frame {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  border: 2px solid var(--page-view-accent, #3b82f6);
+  background: color-mix(in srgb, var(--page-view-accent, #3b82f6) 12%, transparent);
+}
+.page-view-frame > span {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  /* Large enough for a finger. */
+  width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+}
+.page-view-frame > span::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--page-view-accent, #3b82f6);
+}
+.page-view-frame > [data-corner="nw"] { top: 0; left: 0; cursor: nwse-resize; }
+.page-view-frame > [data-corner="ne"] { top: 0; left: 100%; cursor: nesw-resize; }
+.page-view-frame > [data-corner="sw"] { top: 100%; left: 0; cursor: nesw-resize; }
+.page-view-frame > [data-corner="se"] { top: 100%; left: 100%; cursor: nwse-resize; }
+
+/* pdf.js text layer. Flattened from pdfjs-dist's own stylesheet (which uses
+   nested CSS this build's PostCSS pipeline does not compile) and scoped to the
+   class pdf.js itself sets. The spans are transparent and sit exactly over the
+   rendered glyphs — that alignment is what makes text selection in the reader
+   land on the words the user is pointing at. */
+.textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-align: initial;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(
+    var(--total-scale-factor, 1) * var(--min-font-size)
+  );
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.textLayer span,
+.textLayer br {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x))
+    scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent {
+  display: contents;
+}
+.textLayer ::selection {
+  /* The glyphs are transparent, so the selection tint IS the affordance. */
+  background: rgb(59 130 246 / 0.32);
+}

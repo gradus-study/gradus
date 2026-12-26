@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "katex": "0.16.27",
+    "pdfjs-dist": "6.2.108",
     "rehype-katex": "^7.0.1",
     "rehype-sanitize": "^6.0.0",
     "rehype-stringify": "^10.0.1",
