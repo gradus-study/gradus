@@ -108,6 +108,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
   let fitted = 0;
   let { zoom } = state.get();
   let isDestroyed = false;
+  let failedOffline = false;
   let isPinching = false;
   let zoomAtStart = 1;
   const drawn = new Set<PdfPage>();
@@ -301,10 +302,21 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
   let closeFile = () => {};
   function giveUpFile(error: unknown): void {
     closeFile();
+    failedOffline = !navigator.onLine;
     // An interface may go on with the images of the pages; only this says why.
     console.warn("[pdf] The document could not be opened", error);
     if (doc) for (const page of drawn) page.stuck();
     change({ is: "failed" });
+  }
+  function replaceFile(error: Error): void {
+    if (isDestroyed) return;
+    closeFile();
+    doc = null;
+    file = null;
+    stand(state.get().page);
+    console.warn("[pdf] The document changed while it was opening", error);
+    change({ is: "loading", pageCount: null });
+    void open();
   }
   async function open(): Promise<void> {
     const closing = new AbortController();
@@ -321,6 +333,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
           else for (const page of drawn) page.stuck();
         },
         onRefused: giveUpFile,
+        onChanged: replaceFile,
       });
       if (signal.aborted) return;
       const task = pdfjs.getDocument({
@@ -346,7 +359,8 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
       goTo(state.get().page, wantedRects);
       wantedRects = [];
     } catch (error) {
-      if (!signal.aborted) giveUpFile(error);
+      if (signal.aborted) return;
+      giveUpFile(error);
     }
   }
   function retry(): void {
@@ -362,7 +376,8 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
     for (const page of drawn) if (page.drawing === "failed") draw(page);
   }
   const onOnline = () => {
-    if (file?.isMissing()) retry();
+    // An interface that left for the images of the pages has closed this part by now.
+    if (file?.isMissing() || (failedOffline && state.get().is === "failed")) retry();
   };
 
   // -- what the student does -------------------------------------------------
