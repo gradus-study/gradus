@@ -208,6 +208,12 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
             atomic_write_json(metadata_file, original)
             raise
 
+    from deeptutor.services.rag.opening_index import forget as forget_opening_index
+
+    try:
+        forget_opening_index(kb_dir, hash_key)
+    except OSError:  # The sweep at the next start finds it.
+        logger.warning("The opening index of a deleted file is still there", exc_info=True)
     return RawDocumentRemoval(rel_path=hash_key, was_indexed=was_indexed)
 
 
@@ -318,6 +324,7 @@ class DocumentAdder:
 
         ingested_hashes = self.get_ingested_hashes()
         files_to_process: list[Path] = []
+        sent_again: list[Path] = []
         resolved_source_root = Path(source_root).resolve() if source_root else None
         deleted = deleted_files(self.raw_dir.parent)
 
@@ -338,6 +345,7 @@ class DocumentAdder:
             )
             if current_hash in known and not allow_duplicates:
                 logger.info(f"Skipped (content already indexed): {source_path.name}")
+                sent_again.append(source_path)
                 continue
 
             # Files already saved under raw/ (e.g. by the upload route, possibly
@@ -364,6 +372,10 @@ class DocumentAdder:
                 logger.info(f"Recovering staged file: {source_path.name}")
             files_to_process.append(staged_path)
 
+        from deeptutor.services.rag.opening_index import files_added
+
+        # One that was sent again has a new date, and its opening index goes by that.
+        files_added(self.raw_dir.parent, [*files_to_process, *sent_again])
         return files_to_process
 
     async def process_new_documents(

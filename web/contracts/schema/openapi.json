@@ -22658,6 +22658,25 @@
             }
           },
           {
+            "description": "For the PDF reader only. `latest` asks which index makes the file quick to open; the header `X-Opening-Index` answers. With that value the file is followed by the index, as one file. Without this, or when the value is out of date, the file is sent as it is.",
+            "in": "query",
+            "name": "opening_index",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 32,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For the PDF reader only. `latest` asks which index makes the file quick to open; the header `X-Opening-Index` answers. With that value the file is followed by the index, as one file. Without this, or when the value is out of date, the file is sent as it is.",
+              "title": "Opening Index"
+            }
+          },
+          {
             "in": "header",
             "name": "Authorization",
             "required": false,

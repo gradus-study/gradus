@@ -23,7 +23,7 @@ export type ReadingState =
     pageCount: number | null;
     views: BookView[];
     /** The file behind `original`; without it there are only the images of the pages. */
-    file: { url: string; kind: "pdf" | "image" } | null;
+    file: { url: string; kind: "image" } | { url: string; kind: "pdf"; hasOpeningIndex: boolean } | null;
   }
   | {
     is: "unavailable"; title: string | null;
@@ -171,7 +171,8 @@ export function openBook(at: BookPlace): Reading {
       is: "open", title: title ?? "", page,
       pageCount: known && Math.max(known, page),
       views: [...hasText ? ["text" as const] : [], ...hasPageImages && book.fileView !== "text" ? ["original" as const] : []],
-      file: book.originalPdfUrl ? { url: book.originalPdfUrl, kind: "pdf" }
+      file: book.originalPdfUrl
+        ? { url: book.originalPdfUrl, kind: "pdf", hasOpeningIndex: book.hasOpeningIndex === true }
         : book.fileView === "image" && book.fileUrl ? { url: book.fileUrl, kind: "image" } : null,
     });
     if (hasMoved) position.save(page);

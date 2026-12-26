@@ -42,7 +42,7 @@ const isPdf = ref(false);
           <button :disabled="!chapter.page" @click="reading.goTo(chapter.page!)">{{ chapter.title }}</button><br>
         </template>
       </details>
-      <BookPdf v-if="isPdf && book.file" :url="book.file.url" :page="book.page" :reading="reading"
+      <BookPdf v-if="isPdf && book.file?.kind === 'pdf'" :url="book.file.url" :has-opening-index="book.file.hasOpeningIndex" :page="book.page" :reading="reading"
         @ask="(passage) => emit('ask', passage)" />
       <BookPage v-else :key="book.page" :page="reading.page(book.page)" :is-image="isImage || !book.views.includes('text')"
         @again="reading.retryPage(book.page)" @ask="(passage) => emit('ask', passage)" />

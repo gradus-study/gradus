@@ -153,8 +153,12 @@ class UploadSubmission:
             raise ValueError(f"Unsupported file extension: {path.suffix}")
         snapshot = await asyncio.to_thread(self.prepare, manager, name, provider)
         if path.suffix.lower() == ".pdf" and entry.get("ocr_mode") == "modal_batch":
+            from deeptutor.services.rag.opening_index import files_added
+
             scope = await asyncio.to_thread(self.queue_scope, reference)
-            material_id = path.relative_to(manager.get_knowledge_base_path(name) / "raw").as_posix()
+            kb_dir = manager.get_knowledge_base_path(name)
+            material_id = path.relative_to(kb_dir / "raw").as_posix()
+            files_added(kb_dir, [path])  # It is there to read while the queue works.
             # enqueue_many requeues failed rows and retains their attempt history.
             return await commit_pdf_uploads(scope, [(path, material_id, None)], in_library=True)
         return self.submit(manager, name, [str(path)], provider, snapshot)

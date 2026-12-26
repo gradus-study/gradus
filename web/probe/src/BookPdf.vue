@@ -5,7 +5,7 @@ import "../../page-view/page-view.css";
 import type { Reading } from "../../core/reading/open-book";
 import { showPdf, type PdfState, type PdfView, type Selection } from "../../page-view/pdf-view";
 
-const { url, page, reading } = defineProps<{ url: string; page: number; reading: Reading }>();
+const { url, hasOpeningIndex, page, reading } = defineProps<{ url: string; hasOpeningIndex: boolean; page: number; reading: Reading }>();
 const emit = defineEmits<{ ask: [passage: string] }>();
 const box = ref<HTMLElement>();
 const pdf = shallowRef<PdfState>();
@@ -29,7 +29,7 @@ function pageImage(number: number): Promise<string | null> {
   });
 }
 onMounted(() => {
-  const shown = view = showPdf(box.value!, { url, page, pageImage, failedText: "这一页画不出来。" });
+  const shown = view = showPdf(box.value!, { url, hasOpeningIndex, page, pageImage, failedText: "这一页画不出来。" });
   pdf.value = shown.state.get();
   shown.state.subscribe(() => {
     const now = pdf.value = shown.state.get();

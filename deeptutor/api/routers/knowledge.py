@@ -62,6 +62,7 @@ from deeptutor.access.knowledge import list_visible_knowledge_bases as list_visi
 from deeptutor.access.provisioning import claim_library_name
 from deeptutor.api.routers.auth import require_admin
 from deeptutor.api.utils.http_headers import inline_file_headers
+from deeptutor.api.utils.indexed_pdf import indexed_pdf_response
 from deeptutor.api.utils.progress_broadcaster import ProgressBroadcaster
 from deeptutor.api.utils.task_id_manager import TaskIDManager
 from deeptutor.api.utils.task_log_stream import capture_task_logs, get_task_stream_manager
@@ -126,6 +127,9 @@ from deeptutor.services.rag.linked_kb import (
     reaches_other_account,
     stored_path_allowed,
 )
+from deeptutor.services.rag.opening_index import OPENING_WAIT_SECONDS, OpeningIndexes
+from deeptutor.services.rag.opening_index import files_moved as move_opening_indexes
+from deeptutor.services.rag.opening_index import find as find_opening_index
 from deeptutor.services.rag.pipelines.cheap_first.coverage import (
     failed_documents,
     indexed_documents,
@@ -3467,11 +3471,15 @@ def _resolve_raw_file_or_404(raw_dir: Path, filename: str) -> Path:
     return target
 
 
-def _resolve_kb_raw_file_or_404(kb_name: str, filename: str) -> Path:
-    """Resolve a raw KB file while preventing traversal outside raw/."""
+def _resolve_kb_dir_and_raw_file_or_404(kb_name: str, filename: str) -> tuple[Path, Path]:
+    """The library's folder and a raw file in it, preventing traversal outside raw/."""
     raw_dir = _resolve_kb_raw_dir(kb_name)
     assert raw_dir is not None  # allow_unsupported=False guarantees a path
-    return _resolve_raw_file_or_404(raw_dir, filename)
+    return raw_dir.parent, _resolve_raw_file_or_404(raw_dir, filename)
+
+
+def _resolve_kb_raw_file_or_404(kb_name: str, filename: str) -> Path:
+    return _resolve_kb_dir_and_raw_file_or_404(kb_name, filename)[1]
 
 
 def _unreadable_files(kb_name: str, kb_dir: Path) -> set[str]:
@@ -3627,6 +3635,9 @@ async def move_kb_file(kb_name: str, payload: MoveFilePayload):
     VisualAssetStore(manager.get_knowledge_base_path(kb_name)).move_source(
         source_rel, dest.relative_to(raw_dir.resolve()).as_posix()
     )
+    await asyncio.to_thread(
+        move_opening_indexes, manager.get_knowledge_base_path(kb_name), material_paths, dest
+    )
     return {"status": "ok", "path": dest.relative_to(raw_dir.resolve()).as_posix()}
 
 
@@ -3656,14 +3667,41 @@ async def serve_kb_raw_file_text_preview(kb_name: str, filename: str):
 
 
 @router.get("/knowledge-bases/{kb_name}/files/{filename:path}")
-async def serve_kb_raw_file(kb_name: str, filename: str):
+async def serve_kb_raw_file(
+    kb_name: str,
+    filename: str,
+    request: Request,
+    opening_index: Annotated[
+        str | None,
+        Query(
+            max_length=32,
+            description=(
+                "For the PDF reader only. `latest` asks which index makes the file quick to open; "
+                "the header `X-Opening-Index` answers. With that value the file is followed by the "
+                "index, as one file. Without this, or when the value is out of date, the file is "
+                "sent as it is."
+            ),
+        ),
+    ] = None,
+):
     """Serve a single raw document for inline preview / download.
 
     Resolution is sandboxed to the KB's raw/ directory; any path that
     escapes via traversal yields 403.
     """
-    target = await asyncio.to_thread(_resolve_kb_raw_file_or_404, kb_name, filename)
+    kb_dir, target = await asyncio.to_thread(_resolve_kb_dir_and_raw_file_or_404, kb_name, filename)
     media_type = FileTypeRouter.mime_type_for(target.name)
+    if opening_index:
+        if opening_index == "latest":
+            await OpeningIndexes.of(request.app).prepare(kb_dir, target, wait=OPENING_WAIT_SECONDS)
+        indexed = await asyncio.to_thread(find_opening_index, kb_dir, target)
+        # The version is in the address, so that a book keeps its length while it is being read.
+        if indexed is not None and opening_index in ("latest", indexed.version):
+            return indexed_pdf_response(
+                indexed,
+                request.headers,
+                {**inline_file_headers(media_type), "X-Opening-Index": indexed.version},
+            )
     return FileResponse(
         target,
         media_type=media_type,

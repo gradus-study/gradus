@@ -6,6 +6,8 @@ export interface OriginalState {
   status: number
   /** Differs after the file was replaced; empty if the server does not say. */
   version: string
+  /** Names what the server adds to a PDF to make it quick to open. */
+  openingIndex?: string
 }
 
 /** An original file's HTTP status and version, learned from one byte of it. */
@@ -21,13 +23,13 @@ export async function originalState(path: string, limit?: AbortSignal): Promise<
     // An empty file cannot satisfy any range, but it exists.
     const status = response.status === 416 ? 200 : response.status
     const { headers } = response
-    return { status, version: headers.get('etag') ?? headers.get('last-modified') ?? '' }
+    return {
+      status,
+      version: headers.get('etag') ?? headers.get('last-modified') ?? '',
+      openingIndex: headers.get('x-opening-index') ?? undefined,
+    }
   } finally {
     // A server that ignores Range would otherwise send the whole file.
     abort.abort()
   }
-}
-
-export async function originalStatus(path: string, limit?: AbortSignal): Promise<number> {
-  return (await originalState(path, limit)).status
 }

@@ -39,6 +39,8 @@ export interface Selection extends Picked {
 
 export interface PdfOptions {
   url: string;
+  /** The address sends a list of the pages with the file (`hasOpeningIndex` in `core/reading`). */
+  hasOpeningIndex?: boolean;
   page: number;
   zoom?: number;
   /** The widest a page gets at zoom 1, in CSS pixels. */
@@ -83,7 +85,12 @@ const A4 = 1.414;
  * pdf.js's 64 KB the first page came after 11–12 s, with 8 KB after 5–6 s. For the same reason
  * nothing is fetched ahead.
  */
-const RANGE_CHUNK_SIZE = 8 * 1024;
+const PART_SIZE = 8 * 1024;
+/**
+ * With an opening index only a few places of the file are read, one after the other. Larger parts
+ * then save waiting; without the index they would bring most of the file.
+ */
+const PART_SIZE_WITH_INDEX = 64 * 1024;
 
 const MAX_REPLACED = 3;
 
@@ -110,6 +117,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
   let fitted = 0;
   let { zoom } = state.get();
   let isDestroyed = false;
+  const partSize = options.hasOpeningIndex ? PART_SIZE_WITH_INDEX : PART_SIZE;
   let failedOffline = false;
   let replaced = 0;
   let isPinching = false;
@@ -333,7 +341,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
       const pdfjs = await loadPdfjs();
       if (signal.aborted) return;
       const fetched = await openFile(pdfjs, options.url, {
-        partSize: RANGE_CHUNK_SIZE,
+        partSize,
         signal,
         onStuck() {
           if (state.get().is !== "ready") giveUpFile(new Error("A part of the file did not come"));
@@ -352,7 +360,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
         cMapPacked: true,
         disableAutoFetch: true,
         disableStream: true,
-        rangeChunkSize: RANGE_CHUNK_SIZE,
+        rangeChunkSize: partSize,
       });
       // The task, not the document, gives back the worker.
       signal.addEventListener("abort", () => void task.destroy());

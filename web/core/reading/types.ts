@@ -24,6 +24,8 @@ export interface ReaderBook {
    * it null, and the existing page-image presentation stays in charge.
    */
   originalPdfUrl?: string | null;
+  /** That address sends the PDF with a list of its pages, so few and larger parts open it. */
+  hasOpeningIndex?: boolean;
   /** How a file is shown; set only by a source that `presentsFiles`. */
   fileView?: ReaderFileView;
   /**

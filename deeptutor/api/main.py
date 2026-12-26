@@ -288,6 +288,13 @@ async def _application_lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Book catalog prebuild failed to start: {e}")
 
+    opening_indexes = None
+    if module_enabled("knowledge"):
+        from deeptutor.services.rag.opening_index import OpeningIndexes
+
+        opening_indexes = OpeningIndexes.of(app)
+        opening_indexes.listen()
+
     from deeptutor.modules.services import module_service_callbacks
     from deeptutor.runtime.background_leader import BackgroundLeaderSupervisor
 
@@ -301,6 +308,9 @@ async def _application_lifespan(app: FastAPI):
     if catalog_prebuild is not None:
         start_callbacks.append(catalog_prebuild.start_leader_sweep)
         stop_callbacks.append(catalog_prebuild.stop_leader_sweep)
+    if opening_indexes is not None:
+        start_callbacks.append(opening_indexes.start_sweep)
+        stop_callbacks.append(opening_indexes.stop_sweep)
 
     background_supervisor = BackgroundLeaderSupervisor(
         application_container.coordinator,
@@ -347,6 +357,8 @@ async def _application_lifespan(app: FastAPI):
             await catalog_prebuild.stop()
         except Exception as e:
             logger.warning(f"Book catalog prebuild failed to stop: {e}")
+    if opening_indexes is not None:
+        await opening_indexes.stop()
 
     if ocr_ticker_started:
         try:

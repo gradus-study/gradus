@@ -386,6 +386,34 @@ test("closing gives up a file that is being converted, and lets go of one that w
   }
 });
 
+test("a PDF is shown with its opening index, which is asked for in the first look", async () => {
+  const addresses: string[] = [];
+  const answer = globalThis.fetch;
+  globalThis.fetch = (async (input: string, init?: RequestInit) => {
+    if (input.includes("/files/")) addresses.push(input);
+    return answer(input, init);
+  }) as typeof fetch;
+  const shown = async () => opened(await open()).file;
+
+  const plain = await shown();
+  assert.doesNotMatch(plain!.url, /opening_index/);
+  assert.equal(plain!.kind === "pdf" && plain!.hasOpeningIndex, false);
+  server.files = () => new Response("%", { status: 206, headers: { "x-opening-index": "a1" } });
+  const indexed = await shown();
+  assert.equal(indexed!.kind === "pdf" && indexed!.hasOpeningIndex, true);
+  const asksFor = (url: string) => {
+    const { pathname, searchParams } = new URL(url, "http://localhost");
+    assert.equal(pathname, "/api/knowledge-bases/Mine/files/unit/signals.pdf");
+    return searchParams.get("opening_index");
+  };
+  assert.deepEqual([indexed!.url, ...addresses].map(asksFor), ["a1", "latest", "latest"]);
+
+  row = { ...row, document_key: "unit/notes.md" };
+  const notes = opened(await open({ bookId: encodeReaderBookId("Mine", "unit/notes.md") }));
+  assert.equal(notes.file, null);
+  assert.match(addresses.at(-1)!, /notes\.md(?!.*opening_index)/);
+});
+
 test("it opens at the page asked for, else where this account stopped", async () => {
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "u1" });
   const reading = await open({ bookId: BOOK, page: 12 });

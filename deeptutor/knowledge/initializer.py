@@ -199,6 +199,9 @@ class KnowledgeBaseInitializer:
             )
             raise ValueError("No documents found to process")
 
+        from deeptutor.services.rag.opening_index import files_added
+
+        files_added(self.raw_dir.parent, doc_files)
         self.progress_tracker.update(
             ProgressStage.PROCESSING_DOCUMENTS,
             message_key="Found {{count}} documents, starting to process...",
