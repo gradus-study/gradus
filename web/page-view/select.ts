@@ -1,4 +1,6 @@
-// MIT-licensed project file (not derived from DeepTutor sources).
+// Modified by the Gradus project, 2026.
+// SPDX-License-Identifier: Apache-2.0
+// Derived from DeepTutor: web/components/reading/PdfDocumentView.tsx.
 /** What a student picks out on the pages: words, or a frame around a figure. */
 import {
   clamp01, cleanQuote, normaliseRects, placeAt, selectionTextWithoutLineNumbers, type Rect,
@@ -86,35 +88,38 @@ export function createFrame(box: HTMLElement, tell: (picked: Picked | null) => v
     frame.append(handle);
   }
   let isOn = false;
-  let rect: Rect | null = null;
-  /** The corner that stays, while another one is moved. */
-  let drag: { page: HTMLElement; x: number; y: number } | null = null;
+  let framed: { page: HTMLElement; rect: Rect } | null = null;
+  /** `x` and `y` are where it began, or the corner that stays while another one is moved. */
+  let drag: { page: HTMLElement; x: number; y: number; rect: Rect | null } | null = null;
 
-  function clear(): void {
-    drag = rect = null;
-    frame.remove();
+  function show(page: HTMLElement, rect: Rect): void {
+    placeAt(frame, rect);
+    if (frame.parentNode !== page) page.append(frame);
+  }
+  /** Give up the drag; what was framed before is there again. */
+  function giveUp(): void {
+    drag = null;
+    if (framed) show(framed.page, framed.rect);
+    else frame.remove();
   }
   box.addEventListener("pointerdown", (event) => {
     if (!isOn) return;
     // A second finger: this is going to be a zoom.
-    if (!event.isPrimary) {
-      if (drag) {
-        clear();
-        tell(null);
-      }
-      return;
-    }
+    if (!event.isPrimary) return giveUp();
     const page = pageOf(event.target);
     if (event.button !== 0 || !page) return;
     event.preventDefault();
     const corner = (event.target as HTMLElement).dataset.corner;
     const size = page.getBoundingClientRect();
-    drag = corner && rect
-      ? { page, x: corner.endsWith("w") ? rect.x1 : rect.x0, y: corner.startsWith("n") ? rect.y1 : rect.y0 }
-      : {
-        page, x: clamp01((event.clientX - size.left) / size.width),
+    if (corner && framed) {
+      const { x0, y0, x1, y1 } = framed.rect;
+      drag = { page, rect: null, x: corner.endsWith("w") ? x1 : x0, y: corner.startsWith("n") ? y1 : y0 };
+    } else {
+      drag = {
+        page, rect: null, x: clamp01((event.clientX - size.left) / size.width),
         y: clamp01((event.clientY - size.top) / size.height),
       };
+    }
     box.setPointerCapture?.(event.pointerId);
   }, { signal });
   box.addEventListener("pointermove", (event) => {
@@ -122,29 +127,34 @@ export function createFrame(box: HTMLElement, tell: (picked: Picked | null) => v
     const size = drag.page.getBoundingClientRect();
     const x = clamp01((event.clientX - size.left) / size.width);
     const y = clamp01((event.clientY - size.top) / size.height);
-    rect = {
+    drag.rect = {
       x0: Math.min(x, drag.x), y0: Math.min(y, drag.y), x1: Math.max(x, drag.x), y1: Math.max(y, drag.y),
     };
-    placeAt(frame, rect);
-    drag.page.append(frame);
+    show(drag.page, drag.rect);
   }, { signal });
-  for (const kind of ["pointerup", "pointercancel"] as const) {
-    box.addEventListener(kind, (event) => {
-      if (!drag || !event.isPrimary) return;
-      const { width, height } = drag.page.getBoundingClientRect();
-      const page = numberOf(drag.page);
-      drag = null;
-      const isFrame = rect && (rect.x1 - rect.x0) * width >= SMALLEST_PX && (rect.y1 - rect.y0) * height >= SMALLEST_PX;
-      if (!isFrame) clear();
-      tell(rect && { page, text: null, rects: [rect] });
-    }, { signal });
-  }
+  box.addEventListener("pointerup", (event) => {
+    if (!drag || !event.isPrimary) return;
+    const { page, rect } = drag;
+    const { width, height } = page.getBoundingClientRect();
+    if (!rect || (rect.x1 - rect.x0) * width < SMALLEST_PX || (rect.y1 - rect.y0) * height < SMALLEST_PX) {
+      return giveUp();
+    }
+    drag = null;
+    framed = { page, rect };
+    tell({ page: numberOf(page), text: null, rects: [rect] });
+  }, { signal });
+  box.addEventListener("pointercancel", (event) => {
+    if (drag && event.isPrimary) giveUp();
+  }, { signal });
   return {
     turn(on: boolean) {
       isOn = on;
       box.classList.toggle("page-view-framing", on);
     },
-    clear,
+    clear() {
+      framed = null;
+      giveUp();
+    },
     stop: () => listening.abort(),
   };
 }

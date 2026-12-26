@@ -83,7 +83,8 @@ const A4 = 1.414;
 const RANGE_CHUNK_SIZE = 8 * 1024;
 
 /** `box` is the element that scrolls. What is in it, and its padding, belong to this until
- *  `destroy`; its size, role and label belong to the interface. */
+ *  `destroy`; its size, role and label belong to the interface. This also adds and removes classes
+ *  of `box`: an interface that sets `class` anew while it is shown would wipe them. */
 export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
   const clampZoom = (zoom: number) => Math.min(LARGEST_ZOOM, Math.max(SMALLEST_ZOOM, zoom));
   const state = createStore<PdfState>({

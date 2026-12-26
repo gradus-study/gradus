@@ -14,7 +14,7 @@ const pdf = vi.hoisted(() => ({
   pages: 40, asked: [] as Record<string, unknown>[], fails: false, opening: null as Promise<void> | null,
   drawn: [] as number[], cleaned: [] as number[], cancelled: 0, destroyed: 0,
   held: new Map<number, Promise<void>>(), broken: new Set<number>(), scans: new Set<number>(),
-  tall: new Map<number, number>(),
+  tall: new Map<number, number>(), unit: new Map<number, number>(),
 }));
 vi.mock("@/page-view/pdfjs", () => ({
   outputScale: () => 2,
@@ -25,8 +25,12 @@ vi.mock("@/page-view/pdfjs", () => ({
       pdf.asked.push(options);
       const getPage = async (number: number) => ({
         cleanup: () => void pdf.cleaned.push(number),
-        getViewport: ({ scale }: { scale: number }) =>
-          ({ width: 500 * scale, height: (pdf.tall.get(number) ?? 1000) * scale }),
+        userUnit: pdf.unit.get(number) ?? 1,
+        // As in pdf.js, the size is in the unit of the page.
+        getViewport: ({ scale }: { scale: number }) => {
+          const all = scale * (pdf.unit.get(number) ?? 1);
+          return { width: 500 * all, height: (pdf.tall.get(number) ?? 1000) * all };
+        },
         render: () => {
           pdf.drawn.push(number);
           const promise = pdf.broken.has(number) ? Promise.reject(new Error("bad page"))
@@ -103,7 +107,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   Object.assign(pdf, { pages: 40, fails: false, opening: null, cancelled: 0, destroyed: 0 });
   for (const list of [pdf.asked, pdf.drawn, pdf.cleaned]) list.length = 0;
-  for (const set of [pdf.held, pdf.broken, pdf.scans, pdf.tall]) set.clear();
+  for (const set of [pdf.held, pdf.broken, pdf.scans, pdf.tall, pdf.unit]) set.clear();
   box = document.createElement("div");
   document.body.append(box);
   boxWidth = 600;
@@ -427,19 +431,56 @@ test("a frame is drawn only after it was turned on, and its corners can be moved
   expect([view.selection.get(), box.querySelector(".page-view-frame")]).toEqual([null, null]);
 });
 
-test("a frame ends at the edge of its page, and a tap is not a frame", async () => {
+test("a frame ends at the edge of its page, and a tap is not one", async () => {
   const view = await show();
   view.selectArea(true);
   drag([300, 600], [900, 5_000], page(1));
   expect(view.selection.get()!.rects[0]).toMatchObject({ x0: 0.5, y0: 0.5, x1: 1, y1: 1 });
+  view.clearSelection();
   drag([300, 600], [301, 601], page(1));
   expect([view.selection.get(), box.querySelector(".page-view-frame")]).toEqual([null, null]);
-  // A second finger zooms and gives the frame up.
-  page(1).dispatchEvent(point("pointerdown", 60, 120));
-  box.dispatchEvent(point("pointermove", 200, 300));
-  page(1).dispatchEvent(point("pointerdown", 400, 400, { pointerId: 2, isPrimary: false }));
-  box.dispatchEvent(point("pointerup", 200, 300));
-  expect(view.selection.get()).toBeNull();
+});
+
+test("a tap elsewhere, also on another page, leaves the frame as it is", async () => {
+  const view = await show();
+  view.selectArea(true);
+  drag([60, 120], [300, 600], page(1));
+  const before = view.selection.get();
+  await scrollTo(800);
+  const [there] = view.selection.get()!.rects;
+  drag([200, 700], [200, 700], page(2));
+  drag([200, 700], [203, 702], page(2));
+  expect(view.selection.get()).toMatchObject({ page: 1, rects: [there] });
+  expect(there).toEqual(before!.rects[0]);
+  expect(page(1).querySelector(".page-view-frame")).not.toBeNull();
+  // Drawn there, it belongs there.
+  drag([200, 750], [400, 790], page(2));
+  expect(view.selection.get()!.page).toBe(2);
+  expect(page(2).querySelector(".page-view-frame")).not.toBeNull();
+});
+
+test("a second finger gives up only the drag, and the frame from before is back", async () => {
+  const view = await show();
+  view.selectArea(true);
+  const second = () => page(1).dispatchEvent(point("pointerdown", 400, 400, { pointerId: 2, isPrimary: false }));
+  const start = (x: number, y: number, on: Element = page(1)) => {
+    on.dispatchEvent(point("pointerdown", x, y));
+    box.dispatchEvent(point("pointermove", 200, 300));
+    second();
+    box.dispatchEvent(point("pointerup", 200, 300));
+  };
+  start(60, 120);
+  expect([view.selection.get(), box.querySelector(".page-view-frame")]).toEqual([null, null]);
+  drag([60, 120], [300, 600], page(1));
+  const before = view.selection.get();
+  start(500, 700);
+  expect(view.selection.get()).toEqual(before);
+  start(300, 600, box.querySelector('[data-corner="se"]')!);
+  expect(view.selection.get()).toEqual(before);
+  expect(box.querySelector<HTMLElement>(".page-view-frame")!.style.width).toBe("40%");
+  // At rest it is not touched either.
+  second();
+  expect(view.selection.get()).toEqual(before);
 });
 
 const touch = (type: string, ...at: [number, number][]) => Object.assign(
@@ -465,6 +506,50 @@ test("two fingers zoom around the point between them, and it is drawn when they 
   const one = touch("touchmove", [100, 300]);
   box.dispatchEvent(one);
   expect(one.defaultPrevented).toBe(false);
+});
+
+test("two fingers zoom again although the words below them were laid anew meanwhile", async () => {
+  const view = await show();
+  const zoom = async (from: number, to: number) => {
+    const at = page(1).querySelector(".textLayer span")!;
+    // A finger goes on telling the element where it came down, also after that has left the page.
+    at.dispatchEvent(touch("touchstart", [200, 400], [200 + from, 400]));
+    await settle();
+    at.dispatchEvent(touch("touchmove", [200, 400], [200 + to, 400]));
+    at.dispatchEvent(touch("touchend", [200, 400]));
+    at.dispatchEvent(touch("touchend"));
+  };
+  await zoom(100, 150);
+  // Down again before the first drawing at the new size is done.
+  await zoom(100, 120);
+  await settle();
+  expect(view.state.get()).toMatchObject({ zoom: expect.closeTo(1.8, 5), pageIs: "drawn" });
+  await zoom(100, 50);
+  await settle();
+  expect(view.state.get()).toMatchObject({ zoom: expect.closeTo(0.9, 5), pageIs: "drawn" });
+});
+
+test("a page is drawn with no more pixels than a browser can hold", async () => {
+  const view = await show({ zoom: 3 });
+  boxWidth = 1_400;
+  resized();
+  await settle();
+  const { width, height, style } = canvas(1);
+  expect(style.width).toBe("4200px");
+  expect(width * height).toBeLessThanOrEqual(16_777_216);
+  expect(width / height).toBeCloseTo(0.5, 2);
+  view.zoomTo(0.5);
+  await settle();
+  // Small enough for twice the density.
+  expect(canvas(1).width).toBe(1_400);
+});
+
+test("words are laid in the unit that the page itself names", async () => {
+  pdf.unit.set(1, 2);
+  await show();
+  const factor = () => page(1).querySelector<HTMLElement>(".textLayer")!.style.getPropertyValue("--total-scale-factor");
+  // 600 px for 500 points of twice the size.
+  expect(Number(factor())).toBeCloseTo(1.2, 5);
 });
 
 test("the wheel zooms with ctrl, unless the interface does that by itself", async () => {

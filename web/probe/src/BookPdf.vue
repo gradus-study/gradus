@@ -56,6 +56,7 @@ const percent = (share: number) => Math.round(share * 100);
   </p>
   <p v-if="pdf?.is === 'loading'" class="quiet">正在打开原书…</p>
   <p v-if="pdf?.is === 'failed'" role="alert">原书打不开，只有图片。</p>
+  <p v-if="pdf?.is === 'ready' && pdf.pageIs === 'failed'" role="alert">这一页没有画出来，先看图片。</p>
   <p v-if="pdf?.canSelectText === false" class="quiet">这一页是扫描的，选不了文字，可以框图。</p>
   <p v-if="chosen" data-chosen class="quiet">
     第 {{ chosen.page }} 页，{{ chosen.text ? `选了 ${chosen.text.length} 个字` :

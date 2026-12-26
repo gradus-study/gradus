@@ -42,6 +42,9 @@ function afterPaint(): Promise<void> {
   });
 }
 
+/** What Safari on iPhone and iPad can hold; a larger canvas stays white there, without an error. */
+const MOST_PIXELS = 4096 * 4096;
+
 const isCancelled = (error: unknown) =>
   (error as { name?: string } | null)?.name === "RenderingCancelledException";
 
@@ -121,7 +124,7 @@ export function createPage(number: number, options: PageOptions): PdfPage {
     const viewport = read.getViewport({ scale });
 
     async function drawPicture(): Promise<void> {
-      const dpr = outputScale();
+      const dpr = Math.min(outputScale(), Math.sqrt(MOST_PIXELS / (viewport.width * viewport.height)));
       // pdf.js starts with a white sheet: until it is done, the image is the better picture.
       canvas.style.visibility = image?.isConnected ? "hidden" : "";
       words.before(canvas);
@@ -143,8 +146,9 @@ export function createPage(number: number, options: PageOptions): PdfPage {
       // Else two runs could both write, and one would wipe the words of the other.
       if (isOver()) return;
       words.replaceChildren();
-      // pdf.js sizes the words with this; without it all of them are tiny.
-      words.style.setProperty("--total-scale-factor", String(scale));
+      // pdf.js sizes the words with this; without it all of them are tiny. `viewport` has the unit
+      // of the page in it already.
+      words.style.setProperty("--total-scale-factor", String(scale * read.userUnit));
       const layer = new pdfjs.TextLayer({ textContentSource: content, container: words, viewport });
       stops.push(() => layer.cancel());
       await layer.render();

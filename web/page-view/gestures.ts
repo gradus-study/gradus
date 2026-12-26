@@ -182,11 +182,38 @@ export function onPinch(target: HTMLElement, tell: {
     tell.move(now.apart / first, middle, now.middle);
     middle = now.middle;
   };
+  /** A finger goes on telling the element where it came down. New words may have replaced that
+   *  meanwhile, and then `target` hears no more of it. */
+  const onLost = (event: TouchEvent) => {
+    if (target.contains(event.currentTarget as Node)) return;
+    if (event.type === "touchmove") onMove(event);
+    else onTouch(event);
+  };
+  let held: EventTarget[] = [];
+  const letGo = () => {
+    for (const element of held.splice(0)) {
+      for (const kind of ["touchmove", "touchend", "touchcancel"]) {
+        element.removeEventListener(kind, onLost as EventListener);
+      }
+    }
+  };
+  const onDown = (event: TouchEvent) => {
+    if (event.touches.length === 1) letGo();
+    const element = event.target;
+    if (!element || held.includes(element)) return;
+    held.push(element);
+    for (const kind of ["touchmove", "touchend", "touchcancel"]) {
+      element.addEventListener(kind, onLost as EventListener, { passive: false });
+    }
+  };
+  target.addEventListener("touchstart", onDown, { passive: true });
   const kinds = ["touchstart", "touchend", "touchcancel"] as const;
   for (const kind of kinds) target.addEventListener(kind, onTouch, { passive: true });
   target.addEventListener("touchmove", onMove, { passive: false });
   return () => {
     for (const kind of kinds) target.removeEventListener(kind, onTouch);
     target.removeEventListener("touchmove", onMove);
+    target.removeEventListener("touchstart", onDown);
+    letGo();
   };
 }
