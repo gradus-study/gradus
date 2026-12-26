@@ -29,6 +29,10 @@ test("a changed answer replaces only its path and keeps the other message", () =
   assert.equal(result.messages[1].text, "New answer");
 });
 
+test("a field that is gone does not come back from the earlier data", () => {
+  assert.deepEqual(keepSame({ text: "Hello", error: "offline" }, { text: "Hello" }), { text: "Hello" });
+});
+
 test("objects with non-plain prototypes are treated as replacement values", () => {
   const before = { when: new Date(0) };
   const now = { when: new Date(0) };

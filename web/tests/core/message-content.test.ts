@@ -13,13 +13,20 @@ test("a message with text and image parts remains readable in order", () => {
   ]), "Look here [image] Then this");
 });
 
-test("empty history and synthetic quiz hand-offs do not look like student questions", () => {
+test("a missing old message opens as empty text", () => {
   assert.equal(normalizeMessageContent(null), "");
+});
+
+test("only a quiz hand-off sent for the student is hidden from the questions", () => {
   assert.equal(isSyntheticUserMessage({
     role: "user",
     content: "[Quiz Performance] correct: 3",
   }), true);
   assert.equal(isSyntheticUserMessage({ role: "user", content: "My quiz score was 3" }), false);
+  assert.equal(isSyntheticUserMessage({
+    role: "assistant",
+    content: "[Quiz Performance] correct: 3",
+  }), false);
 });
 
 test("a long preview ends at the requested boundary and signals omitted text", () => {

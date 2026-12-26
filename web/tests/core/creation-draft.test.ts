@@ -39,6 +39,6 @@ test("an older saved proposal opens with defaults for fields it never stored", (
 
 test("a malformed later proposal does not replace the last readable one", () => {
   const draft = { draft_id: "b".repeat(32), kind: "persona", name: "Study partner" };
-  assert.equal(extractCreationDraft([event(draft), event({ ...draft, kind: "unknown" })])?.name,
+  assert.equal(extractCreationDraft([event(draft), event({ ...draft, kind: "unknown", name: "Broken" })])?.name,
     "Study partner");
 });

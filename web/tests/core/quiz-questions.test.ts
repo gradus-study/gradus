@@ -44,11 +44,12 @@ test("a saved quiz uses the result event turn id even when an earlier event name
     events: [
       event("progress", "old-turn", {}),
       event("result", "saved-turn", {
-        summary: { results: [{ qa_pair: { question_id: "q1", question: "Why?" } }] },
+        summary: { results: [{ qa_pair: { question_id: "q1", question: "Why?", correct_answer: "x = 4" } }] },
       }),
     ],
   });
 
   assert.equal(quiz?.turnId, "saved-turn");
   assert.equal(quiz?.questions[0].question, "Why?");
+  assert.equal(quiz?.questions[0].correct_answer, "x = 4");
 });
