@@ -639,6 +639,33 @@ class CourseBindingService:
             await self._after_change(store, session_id, course.path_id)
         return course, binding
 
+    async def create_in_turn(
+        self, *, session_id: str, name: str, discipline: str, discipline_sub: str = ""
+    ) -> tuple[Course, CourseBinding | None]:
+        """Create a course from a running turn of ``session_id``, which the student confirmed.
+
+        The conversation joins the course, with ``None`` returned instead of its binding when it
+        belongs to another one: only the student moves a conversation between courses.
+        """
+        store = await self.store()
+        user_id = self._user_id()
+
+        def create() -> tuple[Course, CourseBinding | None, int]:
+            binding = store.open_binding(session_id)
+            joins = binding is None or binding.state != "bound"
+            return store.create_course(
+                discipline=discipline,
+                discipline_sub=discipline_sub,
+                canonical_name=name,
+                user_id=user_id,
+                session_id=session_id if joins else "",
+            )
+
+        course, binding, _backfilled = await asyncio.to_thread(create)
+        if binding is not None:
+            await self._after_change(store, session_id, course.path_id)
+        return course, binding
+
     async def create_learning_session(
         self, course_id: str, *, mode: str = "study"
     ) -> tuple[dict[str, Any], CourseBinding]:

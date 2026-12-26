@@ -40,6 +40,7 @@
 - **课程不删除，只归档。** 归档的课程不参加自动匹配，学习记录还在。
 - **课程草案的模型排序要花钱，** 只由 `POST …/draft/rerank` 触发。读草案的 GET 只读缓存，不能让它触发。
 - **学务 agent 接手的开关是 `TM_SERVICE_ACCEPT_HANDOFF`，** 默认关。它能用的工具在 `capabilities/academic/tools.py`，每一步的说明在 `prompts/en/guides/`。学生的文件读不到时，要写明原因，不能当成没有文件。
+- **学务 agent 要学生确认的写入，走 `capabilities/academic/confirm.py`：** 工具只出卡片，学生点了确认才由代码写一次。新的写工具要登记到 `reading.py` 的 `READ_FIRST`，要弹卡的还要登记到 `runtime/agentic/tool_dispatch.py` 的 `PAUSE_LAST_TOOLS`。`typescript-native` 引擎用不了 `create_course` 和 `write_outline` 这两个写工具。
 - **课程、路径、主题、模块不是一回事。** `mastery_path`、`tm_mastery` 是代码里的名字，不写进界面和文档。
 - 学习库里的误概念表和它的四种状态是旧做法，新功能不要依赖它。
 

@@ -12,7 +12,8 @@ import json
 from pathlib import PurePosixPath
 from typing import Any
 
-from deeptutor.capabilities.academic.reading import CourseReading
+from deeptutor.capabilities.academic.course_tools import CONFIRMED_TOOLS
+from deeptutor.capabilities.academic.reading import ANY_COURSE, CourseReading
 from deeptutor.capabilities.academic.records import CourseRecords
 from deeptutor.core.tool_protocol import BaseTool, ToolDefinition, ToolParameter, ToolResult
 from deeptutor.tools.builtin import BookTocTool
@@ -40,6 +41,7 @@ ACADEMIC_TOOLS: frozenset[str] = frozenset(
         "workspace_search",
         "write_file",
     }
+    | CONFIRMED_TOOLS
 )
 
 
@@ -90,7 +92,8 @@ class ListCoursesTool(BaseTool):
 
     async def execute(self, **_kwargs: Any) -> ToolResult:
         courses = await asyncio.to_thread(lambda: CourseRecords().courses())
-        return ToolResult(content=json.dumps({"courses": courses}, ensure_ascii=False))
+        content = json.dumps({"courses": courses}, ensure_ascii=False)
+        return CourseReading(content=content, versions={ANY_COURSE: 0})
 
 
 class AcademicStatusTool(BaseTool):

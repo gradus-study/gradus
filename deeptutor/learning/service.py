@@ -2646,6 +2646,43 @@ class LearningService:
 
         return self._store.mutate(book_id, _apply)
 
+    def write_first_outline(
+        self,
+        course_id: str,
+        modules: list[LearningModule],
+        *,
+        read_version: int,
+        relation_refs: dict[str, RelationRefs] | None = None,
+        session_id: str = "",
+        turn_id: str = "",
+        check_only: bool = False,
+    ) -> None:
+        """Save the outline the student confirmed for a course that has none.
+
+        The outline, its version and the confirmation commit together. ``check_only`` makes the
+        same checks and writes nothing.
+
+        Raises:
+            LearningConflictError: The outline is not the one of ``read_version`` any more.
+            ModeNotApplicableError: The course already has an outline.
+            ObjectiveRelationError: The prerequisites do not fit together.
+        """
+        self._store._application.write_first_outline(
+            course_id,
+            lambda tx: self._replace_module_set(
+                tx,
+                modules,
+                event_type="path.built",
+                session_id=session_id,
+                turn_id=turn_id,
+                identity_mode="semantic",
+                relation_refs=relation_refs,
+                dry_run=check_only,
+            ),
+            read_version=read_version,
+            check_only=check_only,
+        )
+
     def _replace_module_set(
         self,
         tx,
