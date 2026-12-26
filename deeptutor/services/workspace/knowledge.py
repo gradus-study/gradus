@@ -69,6 +69,26 @@ def knowledge_metadata_candidates(account: PathService, owner_id: str) -> list[d
     ]
 
 
+def library_roots(account: PathService, owner_id: str) -> dict[str, Path]:
+    """Where each workspace of an account keeps libraries, archived ones too; "" is the account."""
+    from deeptutor.services.workspace.context import WorkspacePathService, WorkspaceScope
+
+    roots = {"": account.get_knowledge_bases_root()}
+    catalog = account.get_runtime_state_dir() / "workspaces.sqlite3"
+    if not catalog.exists():
+        return roots
+    with closing(sqlite3.connect(f"{catalog.absolute().as_uri()}?mode=ro", uri=True)) as conn:
+        rows = [json.loads(row[0]) for row in conn.execute("SELECT payload FROM workspaces")]
+    for row in rows:
+        if row["owner_id"] == owner_id and row["kind"] == "workspace":
+            scope = WorkspaceScope(
+                row["workspace_id"], account.workspace_root, Path(row["path"]).resolve()
+            )
+            paths = WorkspacePathService(account, scope)
+            roots[row["workspace_id"]] = paths.get_knowledge_bases_root()
+    return roots
+
+
 def workspace_id_for_kb_base_dir(base_dir: str | Path) -> str | None:
     """Find the owned storage scope for a KB directory used by a background job."""
     from deeptutor.multi_user.paths import get_account_path_service

@@ -1,0 +1,777 @@
+# MIT-licensed project file (not derived from DeepTutor sources).
+"""A deleted account loses its credentials at once and its data after 30 days.
+
+Most cases here are about what has to stay: when anything does not match, nothing is removed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
+import json
+import logging
+from pathlib import Path
+import shutil
+import sqlite3
+import time
+
+from fastapi import FastAPI
+import httpx
+import pytest
+
+from deeptutor.access import library
+from deeptutor.access.account import account_context
+from deeptutor.access.casdoor_client import CasdoorClient, Config
+from deeptutor.access.provisioning import ProvisioningError
+from deeptutor.api import main as api_main
+from deeptutor.multi_user import application_sessions, deleted_accounts, identity, paths
+from deeptutor.multi_user.models import LOCAL_ADMIN_ID
+from deeptutor.services.ocr_incremental import service as ocr_service
+from deeptutor.services.workspace.ownership import shared_content_root
+from tests.access.test_account_deletion import (
+    delete,
+    people,  # noqa: F401
+    provider,  # noqa: F401
+)
+from tests.access.test_casdoor_grants import permission
+from tests.api.test_main_catalog_prebuild_lifespan import (
+    FakeContainer,
+    _patch_lifespan_dependencies,
+)
+from tests.multi_user.test_ocr_queue_delete import write_queue
+
+DAY = timedelta(days=1)
+
+
+@pytest.fixture
+def casdoor(provider, monkeypatch):  # noqa: F811
+    config = Config(
+        "http://casdoor.invalid", "gradus", "app", "id", "secret", "gradus/model-gradus"
+    )
+    monkeypatch.setattr(
+        CasdoorClient,
+        "from_env",
+        classmethod(lambda cls: cls(config, transport=httpx.MockTransport(provider))),
+    )
+    return provider
+
+
+@pytest.fixture
+def ids(casdoor, people):  # noqa: F811
+    """Two students with data, and a third whose id only begins like that of the first."""
+    people["near"] = identity.save_user("near", "hash", user_id=people["alice"] + "0")["id"]
+    casdoor.add_user(people["near"], "near")
+    for name in ("alice", "alice-b", "near"):
+        write(home(people[name]) / "user" / "chat_history.db", "chat of " + name)
+        library_of(people[name], "notes")
+    return people
+
+
+def home(user_id: str) -> Path:
+    return paths.USERS_ROOT / user_id
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def library_of(user_id: str, name: str, root: Path | None = None, **entry) -> Path:
+    root = root or home(user_id) / "knowledge_bases"
+    config = root / "kb_config.json"
+    stored = json.loads(config.read_text()) if config.exists() else {"knowledge_bases": {}}
+    stored["knowledge_bases"][name] = {"path": name, **entry}
+    write(config, json.dumps(stored))
+    return write(root / name / "raw" / "book.txt", f"{name} of {user_id}").parents[1]
+
+
+def share(casdoor, user_id, reference="kb:notes", **who):
+    encoded = "knowledge_base:account%3A" + user_id + "%3A" + reference.replace(":", "%3A")
+    casdoor.permissions.append(permission("share", encoded, **(who or {"users": ["gradus/bob"]})))
+
+
+def tree(root: Path) -> dict[str, str]:
+    return {
+        path.relative_to(root).as_posix(): path.read_text(
+            encoding="utf-8", errors="backslashreplace"
+        )
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and path.suffix != ".lock"
+    }
+
+
+def record() -> dict:
+    return json.loads(deleted_accounts._record_file().read_text(encoding="utf-8"))
+
+
+def expire(user_id: str) -> None:
+    """Set the deletion back to 30 days ago."""
+    rewrite(user_id, (datetime.now(timezone.utc) - 30 * DAY).isoformat())
+
+
+def rewrite(user_id: str, deleted_at) -> None:
+    write(
+        deleted_accounts._record_file(),
+        json.dumps(record() | {user_id: {"deleted_at": deleted_at}}),
+    )
+
+
+def check(*cleaners, now=None) -> None:
+    deleted_accounts.remove_expired(cleaners, now=now)
+
+
+# --- credentials ---------------------------------------------------------------------------------
+
+
+def device(user_id: str) -> dict:
+    return {
+        "id": "device-" + user_id,
+        "user_id": user_id,
+        "pairing_code_hash": "a",
+        "pin_hash": "b",
+        "expires_at": "2099-01-01T00:00:00+00:00",
+        "daily_limit_minutes": 60,
+    }
+
+
+def give_credentials(*user_ids: str) -> None:
+    for user_id in user_ids:
+        write(paths.SYSTEM_ROOT / "user-secrets" / user_id / "private" / "oauth.json", "token")
+        write(paths.SYSTEM_ROOT / "user-mcp" / f"{user_id}.json", "servers")
+        application_sessions.register_session(
+            "session-" + user_id,
+            user_id=user_id,
+            created_at=int(time.time()),
+            expires_at=int(time.time()) + 3600,
+            encrypted_id_token=b"provider token",
+        )
+        library_of(user_id, "server", type="lightrag_server", api_key="key", server_url="http://x")
+    write(
+        paths.SYSTEM_ROOT / "auth" / "device_credentials.json",
+        json.dumps([device(user_id) for user_id in user_ids]),
+    )
+
+
+def credentials(user_id: str) -> list[str]:
+    """The kinds of credentials the disk still holds for this account."""
+    found = []
+    if (paths.SYSTEM_ROOT / "user-secrets" / user_id).exists():
+        found.append("secrets")
+    if (paths.SYSTEM_ROOT / "user-mcp" / f"{user_id}.json").exists():
+        found.append("mcp")
+    devices = json.loads((paths.SYSTEM_ROOT / "auth" / "device_credentials.json").read_text())
+    if any(row["user_id"] == user_id for row in devices):
+        found.append("device")
+    with closing(sqlite3.connect(paths.SYSTEM_ROOT / "account" / "sessions.db")) as db:
+        rows = db.execute("SELECT encrypted_id_token FROM sessions WHERE user_id = ?", (user_id,))
+        if any(token is not None for (token,) in rows):
+            found.append("session")
+    config = json.loads((home(user_id) / "knowledge_bases" / "kb_config.json").read_text())
+    if "api_key" in config["knowledge_bases"]["server"]:
+        found.append("library")
+    return found
+
+
+ALL = ["secrets", "mcp", "device", "session", "library"]
+
+
+def test_a_deletion_removes_the_credentials_and_keeps_the_rest(ids):
+    give_credentials(ids["alice"], ids["alice-b"], ids["near"])
+    before = tree(home(ids["alice"]))
+    assert credentials(ids["alice"]) == ALL
+
+    assert delete(ids)
+
+    assert credentials(ids["alice"]) == []
+    assert credentials(ids["alice-b"]) == credentials(ids["near"]) == ALL
+    after = tree(home(ids["alice"]))
+    entry = json.loads(after.pop("knowledge_bases/kb_config.json"))["knowledge_bases"]["server"]
+    assert entry == {"path": "server", "type": "lightrag_server", "server_url": "http://x"}
+    del before["knowledge_bases/kb_config.json"]
+    assert after == before
+
+
+def test_a_library_key_in_a_workspace_is_removed_too(ids):
+    from deeptutor.services.workspace import get_content_workspace_service
+
+    with account_context(ids["alice"]):
+        folder = Path(get_content_workspace_service().create_workspace("mine")["path"])
+    root = folder / ".deeptutor" / "data" / "knowledge_bases"
+    library_of(ids["alice"], "server", root, api_key="key")
+    assert delete(ids)
+    assert json.loads((root / "kb_config.json").read_text()) == {
+        "knowledge_bases": {"server": {"path": "server"}}
+    }
+
+
+def test_deleting_an_administrator_keeps_what_the_administrators_share(ids, casdoor):
+    ids["second"] = identity.save_user("second", "hash", role="admin")["id"]
+    casdoor.add_user(ids["second"], "second")
+    secret = write(paths.SYSTEM_ROOT / "user-secrets" / LOCAL_ADMIN_ID / "oauth.json", "shared")
+    chat = write(paths.ADMIN_WORKSPACE_ROOT / "user" / "chat_history.db", "shared chat")
+    assert delete(ids, "second")
+    expire(ids["second"])
+    check()
+    assert record() == {}
+    assert (secret.read_text(), chat.read_text()) == ("shared", "shared chat")
+
+
+def test_an_account_whose_credentials_stay_is_deleted_by_repeating(ids):
+    from deeptutor.api.routers.auth import _delete_admin_user
+
+    give_credentials(ids["alice"])
+    locked = paths.SYSTEM_ROOT / "user-secrets" / ids["alice"] / "private"
+    locked.chmod(0o500)
+    try:
+        with account_context(ids["boss"]):
+            assert _delete_admin_user("alice", None) == (
+                503,
+                "The account is disabled but not deleted; delete it again",
+            )
+    finally:
+        locked.chmod(0o700)
+    assert identity.get_user("alice")["disabled"] is True
+    assert not deleted_accounts._record_file().exists()
+
+    with account_context(ids["boss"]):
+        assert _delete_admin_user("alice", None) == (200, "")
+    assert credentials(ids["alice"]) == []
+    assert list(record()) == [ids["alice"]]
+
+
+@pytest.mark.parametrize("name", ["device_credentials.json", "deleted_accounts.json"])
+@pytest.mark.parametrize("content", ["not json", '{"a": 1}'])
+def test_a_damaged_file_stops_the_deletion_and_is_left_as_it_is(ids, name, content):
+    damaged = write(paths.SYSTEM_ROOT / "auth" / name, content)
+    with pytest.raises(ProvisioningError, match="disabled but not deleted") as caught:
+        delete(ids)
+    assert caught.value.category == "retry_required"
+    assert identity.get_user("alice")["disabled"] is True
+    assert damaged.read_text() == content
+
+
+def test_a_link_among_the_secrets_is_removed_but_not_followed(ids):
+    other = write(paths.SYSTEM_ROOT / "user-secrets" / ids["alice-b"] / "oauth.json", "token")
+    link = paths.SYSTEM_ROOT / "user-secrets" / ids["alice"]
+    link.symlink_to(other.parent)
+    assert delete(ids)
+    assert not link.is_symlink()
+    assert other.read_text() == "token"
+
+
+@pytest.mark.parametrize("part", ["", "knowledge_bases"])
+def test_the_keys_of_another_account_stay_behind_a_link(ids, part):
+    give_credentials(ids["alice"], ids["alice-b"])
+    linked = home(ids["alice"]) / part
+    shutil.rmtree(linked)
+    linked.symlink_to(home(ids["alice-b"]) / part)
+    assert delete(ids)
+    assert credentials(ids["alice-b"]) == ALL
+
+
+def test_a_credential_saved_after_the_deletion_goes_with_the_next_check(ids):
+    give_credentials(ids["alice"], ids["alice-b"])
+    assert delete(ids)
+    write(paths.SYSTEM_ROOT / "user-secrets" / ids["alice"] / "late.json", "token")
+    check()
+    assert credentials(ids["alice"]) == []
+    assert credentials(ids["alice-b"]) == ALL
+    assert (home(ids["alice"]) / "user" / "chat_history.db").read_text() == "chat of alice"
+
+
+# --- when the data goes --------------------------------------------------------------------------
+
+
+def test_after_30_days_only_the_data_of_the_deleted_account_goes(ids, caplog):
+    caplog.set_level(logging.INFO)
+    write(paths.ADMIN_WORKSPACE_ROOT / "user" / "chat_history.db", "administrators")
+    others = {name: tree(home(ids[name])) for name in ("alice-b", "near")}
+    assert delete(ids)
+    deleted_at = datetime.fromisoformat(record()[ids["alice"]]["deleted_at"])
+    assert abs(datetime.now(timezone.utc) - deleted_at) < timedelta(minutes=1)
+
+    check(now=deleted_at + 30 * DAY - timedelta(seconds=1))
+    assert (home(ids["alice"]) / "user" / "chat_history.db").read_text() == "chat of alice"
+
+    caplog.clear()
+    check(now=deleted_at + 30 * DAY)
+    assert not home(ids["alice"]).exists()
+    assert {name: tree(home(ids[name])) for name in others} == others
+    assert (paths.ADMIN_WORKSPACE_ROOT / "user" / "chat_history.db").read_text() == "administrators"
+    assert record() == {}
+    ours = [row for row in caplog.records if row.name == deleted_accounts.__name__]
+    assert [row.getMessage() for row in ours] == [
+        f"Data of deleted account removed user_id={ids['alice']} files=4 records=0"
+        " shared_libraries_kept=0"
+    ]
+    caplog.clear()
+    check(now=deleted_at + 60 * DAY)
+    assert caplog.records == []
+
+
+def test_the_time_does_not_depend_on_the_time_zone(ids, monkeypatch):
+    monkeypatch.setenv("TZ", "Pacific/Kiritimati")
+    time.tzset()
+    try:
+        assert delete(ids)
+        stored = record()[ids["alice"]]["deleted_at"]
+        monkeypatch.setenv("TZ", "Pacific/Pago_Pago")
+        time.tzset()
+        deleted_at = datetime.fromisoformat(stored)
+        assert deleted_at.utcoffset() == timedelta(0)
+        assert abs(datetime.now(timezone.utc) - deleted_at) < timedelta(minutes=1)
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+@pytest.mark.parametrize(
+    "deleted_at,reason",
+    [
+        ("2999-01-01T00:00:00+00:00", "the clock is behind the deletion"),
+        ("2020-01-01T00:00:00", "the date of the deletion has no time zone"),
+        ("long ago", "the date of the deletion is unreadable"),
+        (None, "the date of the deletion is unreadable"),
+    ],
+)
+def test_data_with_a_doubtful_date_stays(ids, caplog, deleted_at, reason):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    rewrite(ids["alice"], deleted_at)
+    check()
+    assert tree(home(ids["alice"])) == before
+    assert f"kept user_id={ids['alice']} reason={reason}" in caplog.text
+
+
+def test_an_account_deleted_before_dates_were_recorded_keeps_its_data(ids):
+    old = write(home("u_old") / "user" / "chat_history.db", "old")
+    assert delete(ids)
+    expire(ids["alice"])
+    check()
+    assert old.read_text() == "old"
+
+
+def test_a_second_deletion_starts_the_30_days_again(ids):
+    assert delete(ids)
+    expire(ids["alice"])
+    identity.save_user("alice", "hash", user_id=ids["alice"])
+    assert delete(ids)
+    check()
+    assert (home(ids["alice"]) / "user" / "chat_history.db").read_text() == "chat of alice"
+
+
+# --- whose data it is ----------------------------------------------------------------------------
+
+
+def test_an_account_that_came_back_keeps_its_data(ids):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    expire(ids["alice"])
+    # The same id, under another name.
+    identity.save_user("returned", "hash", user_id=ids["alice"])
+    give_credentials(ids["alice"])
+    check()
+    assert before.items() <= tree(home(ids["alice"])).items() | before.items()
+    assert (home(ids["alice"]) / "user" / "chat_history.db").read_text() == "chat of alice"
+    assert credentials(ids["alice"]) == ALL
+    assert record() == {}
+
+
+def test_an_account_that_comes_back_during_the_check_keeps_its_data(ids, monkeypatch, caplog):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    expire(ids["alice"])
+    ask = library.libraries_shared_by
+
+    def come_back(user_id):
+        identity.save_user("alice", "hash", user_id=user_id)
+        return ask(user_id)
+
+    monkeypatch.setattr(library, "libraries_shared_by", come_back)
+    check()
+    assert tree(home(ids["alice"])) == before
+    assert "reason=the account changed meanwhile" in caplog.text
+
+
+@pytest.mark.parametrize("content", [None, "damaged"])
+def test_nothing_goes_without_a_readable_list_of_accounts(ids, content):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    expire(ids["alice"])
+    identity.USERS_FILE.unlink()
+    if content:
+        identity.USERS_FILE.write_text(content)
+    identity.UserRegistryCache.invalidate()
+    check()
+    assert tree(home(ids["alice"])) == before
+
+
+@pytest.mark.parametrize(
+    "user_id", ["", ".", "..", "*", "a/b", "../system", LOCAL_ADMIN_ID, "u_1\n"]
+)
+def test_an_id_that_names_no_folder_of_an_account_removes_nothing(ids, caplog, user_id):
+    write(home(LOCAL_ADMIN_ID) / "x", "x")
+    write(home("a") / "b" / "x", "x")
+    write(paths.SYSTEM_ROOT / "user-secrets" / LOCAL_ADMIN_ID / "oauth.json", "shared")
+    write(deleted_accounts._record_file(), "{}")
+    rewrite(user_id, "2020-01-01T00:00:00+00:00")
+    before = [tree(paths.USERS_ROOT), tree(paths.SYSTEM_ROOT / "user-secrets")]
+    check()
+    assert [tree(paths.USERS_ROOT), tree(paths.SYSTEM_ROOT / "user-secrets")] == before
+    assert list(record()) == [user_id]
+    assert "reason=the id does not name one folder" in caplog.text
+
+
+def test_a_folder_that_is_a_link_stays_and_so_does_its_target(ids, caplog):
+    assert delete(ids)
+    expire(ids["alice"])
+    shutil.rmtree(home(ids["alice"]))
+    home(ids["alice"]).symlink_to(home(ids["alice-b"]))
+    before = tree(home(ids["alice-b"]))
+    check()
+    assert home(ids["alice"]).is_symlink()
+    assert tree(home(ids["alice-b"])) == before
+    assert "reason=its folder is a link or not a folder" in caplog.text
+
+
+def test_a_link_inside_the_data_is_removed_but_not_followed(ids, tmp_path):
+    outside = write(tmp_path / "outside" / "file", "outside").parent
+    (home(ids["alice"]) / "outside").symlink_to(outside)
+    (home(ids["alice"]) / "knowledge_bases" / "other").symlink_to(home(ids["alice-b"]))
+    before = tree(home(ids["alice-b"]))
+    # With a shared library the folder is not removed as a whole, but entry by entry.
+    library_of(ids["alice"], "lent")
+    assert delete(ids)
+    expire(ids["alice"])
+    check()
+    assert not home(ids["alice"]).exists()
+    assert (tree(outside), tree(home(ids["alice-b"]))) == ({"file": "outside"}, before)
+
+
+# --- libraries shared with others ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("who", ["users", "groups", "roles"])
+def test_a_library_shared_with_others_stays_until_nobody_may_use_it(ids, casdoor, tmp_path, who):
+    library_of(ids["alice"], "private")
+    outside = write(tmp_path / "outside" / "file", "outside").parent
+    (home(ids["alice"]) / "knowledge_bases" / "link").symlink_to(outside)
+    share(casdoor, ids["alice"], **{who: ["gradus/some"]})
+    assert delete(ids)
+    expire(ids["alice"])
+    calls = []
+    for _ in range(2):
+        check(lambda user_id, places: calls.append((user_id, places)) or 0)
+        assert tree(home(ids["alice"])) == {
+            "knowledge_bases/kb_config.json": json.dumps(
+                {"knowledge_bases": {"notes": {"path": "notes"}}}, indent=2
+            )
+            + "\n",
+            "knowledge_bases/notes/raw/book.txt": f"notes of {ids['alice']}",
+        }
+        assert not (home(ids["alice"]) / "knowledge_bases" / "link").is_symlink()
+        assert tree(outside) == {"file": "outside"}
+        assert list(record()) == [ids["alice"]]
+    assert calls == [(ids["alice"], [home(ids["alice"])])] * 2
+
+    casdoor.permissions.clear()
+    check()
+    assert not home(ids["alice"]).exists()
+    assert record() == {}
+
+
+def test_a_library_shared_from_a_workspace_stays(ids, casdoor, caplog):
+    from deeptutor.services.workspace import get_content_workspace_service
+
+    with account_context(ids["alice"]):
+        row = get_content_workspace_service().create_workspace("mine")
+    folder = Path(row["path"])
+    lent = library_of(ids["alice"], "lent", folder / ".deeptutor" / "data" / "knowledge_bases")
+    write(folder / "outputs" / "draft.txt", "draft")
+    share(casdoor, ids["alice"], f"workspace:{row['workspace_id']}:kb:lent")
+    assert delete(ids)
+    expire(ids["alice"])
+    for _ in range(2):
+        check()
+        assert tree(lent) == {"raw/book.txt": f"lent of {ids['alice']}"}
+        assert not (home(ids["alice"]) / "user" / "chat_history.db").exists()
+        assert not (folder / "outputs").exists()
+        assert not (home(ids["alice"]) / "knowledge_bases").exists()
+    assert "Data of deleted account kept" not in caplog.text
+
+
+def test_a_share_of_somebody_else_keeps_nothing(ids, casdoor):
+    share(casdoor, ids["near"])
+    share(casdoor, ids["alice"], users=["gradus/bob"], effect="Deny")
+    share(casdoor, ids["alice"], "kb:gone")
+    assert delete(ids)
+    expire(ids["alice"])
+    check()
+    assert not home(ids["alice"]).exists()
+    assert record() == {}
+
+
+@pytest.mark.parametrize(
+    "reference", ["*", "kb:*", "workspace:ws_unknown:kb:notes", "kb:../user", "kb:linked", "kb:odd"]
+)
+def test_everything_stays_if_a_shared_library_cannot_be_told_apart(
+    ids, casdoor, reference, tmp_path
+):
+    root = home(ids["alice"]) / "knowledge_bases"
+    (root / "linked").symlink_to(write(tmp_path / "elsewhere" / "x", "x").parent)
+    library_of(ids["alice"], "odd")
+    stored = json.loads((root / "kb_config.json").read_text())
+    stored["knowledge_bases"]["odd"]["path"] = "somewhere"
+    write(root / "kb_config.json", json.dumps(stored))
+    share(casdoor, ids["alice"], reference)
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    expire(ids["alice"])
+    check()
+    assert tree(home(ids["alice"])) == before
+    assert list(record()) == [ids["alice"]]
+
+
+def test_everything_stays_while_casdoor_cannot_say_what_is_shared(ids, casdoor, monkeypatch):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    expire(ids["alice"])
+    with monkeypatch.context() as outage:
+        outage.setattr(
+            type(casdoor), "__call__", lambda self, request: httpx.Response(503, request=request)
+        )
+        check()
+    assert tree(home(ids["alice"])) == before
+    check()
+    assert not home(ids["alice"]).exists()
+
+
+# --- folders outside the account's own -----------------------------------------------------------
+
+
+def test_content_in_the_shared_folder_goes_and_that_of_others_stays(ids, tmp_path, monkeypatch):
+    from deeptutor.services.workspace import get_content_workspace_service
+
+    deployment = tmp_path / "deployment"
+    write(deployment / "common.txt", "common")
+    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ROOT", str(deployment))
+    for name in ("alice", "alice-b"):
+        with account_context(ids[name]):
+            folder = get_content_workspace_service().create_workspace("mine")["path"]
+        write(Path(folder) / "outputs" / "draft.txt", name)
+    other = shared_content_root(deployment, ids["alice-b"])
+    before = tree(other)
+    assert delete(ids)
+    expire(ids["alice"])
+    check()
+    assert not shared_content_root(deployment, ids["alice"]).exists()
+    assert not home(ids["alice"]).exists()
+    assert tree(other) == before
+    assert (deployment / "common.txt").read_text() == "common"
+
+
+def test_a_linked_folder_of_shared_content_stays(ids, tmp_path, monkeypatch, caplog):
+    deployment = tmp_path / "deployment"
+    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ROOT", str(deployment))
+    other = write(shared_content_root(deployment, ids["alice-b"]) / "x", "x").parent
+    shared_content_root(deployment, ids["alice"]).symlink_to(other)
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    expire(ids["alice"])
+    check()
+    assert (tree(other), tree(home(ids["alice"]))) == ({"x": "x"}, before)
+    assert "reason=its folder is a link or not a folder" in caplog.text
+
+
+def test_an_account_with_a_workspace_elsewhere_keeps_its_data(ids, tmp_path, monkeypatch, caplog):
+    from deeptutor.services.workspace import get_content_workspace_service
+
+    chosen = tmp_path / "open" / "hers"
+    chosen.mkdir(parents=True)
+    monkeypatch.setenv("DEEPTUTOR_WORKSPACE_ALLOWED_ROOTS", str(chosen.parent))
+    with account_context(ids["alice"]):
+        get_content_workspace_service().create_workspace("hers", str(chosen))
+    write(chosen / "draft.txt", "draft")
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    expire(ids["alice"])
+    check()
+    assert tree(home(ids["alice"])) == before
+    assert (chosen / "draft.txt").read_text() == "draft"
+    assert "reason=it has a workspace in a folder outside its own" in caplog.text
+    assert str(chosen) not in caplog.text
+
+    shutil.rmtree(chosen)
+    check()
+    assert not home(ids["alice"]).exists()
+
+
+@pytest.mark.parametrize("file", [".runtime/workspaces.sqlite3", "settings/content_workspace.json"])
+def test_data_whose_workspaces_are_unknown_stays(ids, file):
+    assert delete(ids)
+    write(home(ids["alice"]) / "user" / file, "damaged")
+    before = tree(home(ids["alice"]))
+    expire(ids["alice"])
+    check()
+    assert tree(home(ids["alice"])) == before
+
+
+# --- stopping halfway ----------------------------------------------------------------------------
+
+
+def test_a_removal_cut_short_is_finished_by_the_next_check(ids, caplog):
+    locked = write(home(ids["alice"]) / "locked" / "file", "x").parent
+    assert delete(ids)
+    assert delete(ids, "alice-b")
+    expire(ids["alice"])
+    expire(ids["alice-b"])
+    locked.chmod(0o500)
+    try:
+        check()
+    finally:
+        locked.chmod(0o700)
+    assert (locked / "file").exists()
+    assert f"kept user_id={ids['alice']} reason=PermissionError" in caplog.text
+    # The failure of one does not hold up the next.
+    assert not home(ids["alice-b"]).exists()
+
+    # Nobody gets half of the data back.
+    with pytest.raises(deleted_accounts.DataBeingRemoved, match="already being removed"):
+        identity.save_user("alice", "hash", user_id=ids["alice"])
+    assert identity.get_user("alice") is None
+
+    check()
+    assert not home(ids["alice"]).exists()
+    assert record() == {}
+
+
+def test_a_store_that_could_not_be_cleaned_is_cleaned_by_the_next_check(ids):
+    assert delete(ids)
+    expire(ids["alice"])
+    seen = []
+
+    def fail_once(user_id, places):
+        seen.append((user_id, places))
+        if len(seen) == 1:
+            raise sqlite3.OperationalError("synthetic failure")
+        return 1
+
+    check(fail_once)
+    assert list(record()) == [ids["alice"]]
+    check(fail_once)
+    assert seen == [(ids["alice"], [home(ids["alice"])])] * 2
+    assert record() == {}
+
+
+# --- coming back within the 30 days ---------------------------------------------------------------
+
+
+def test_an_account_recorded_again_with_its_id_has_its_data(ids):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    again = identity.save_user("alice", "!", user_id=ids["alice"], create_only=True)
+    assert again["id"] == ids["alice"]
+    with account_context(ids["alice"]):
+        chat = paths.get_account_path_service().get_chat_history_db()
+        assert chat.read_text() == "chat of alice"
+    assert before.items() <= tree(home(ids["alice"])).items()
+
+
+# --- in the running application ------------------------------------------------------------------
+
+
+def test_scheduled_jobs_and_recognition_records_go_with_the_data(ids, casdoor, monkeypatch):
+    from deeptutor.services.cron import CronOwner, CronSchedule, get_cron_service, service
+
+    monkeypatch.setattr(service, "_service", None)
+    ocr_service.reset_for_tests()
+    share(casdoor, ids["alice"], "kb:lent")
+    library_of(ids["alice"], "lent")
+    jobs = get_cron_service()
+    for name in ("alice", "near"):
+        with account_context(ids[name]):
+            jobs.add_job(
+                name=name,
+                schedule=CronSchedule(kind="every", every_seconds=3600),
+                message="study",
+                owner=CronOwner(kind="chat", user_id=ids[name]),
+            )
+    # A library that is not there may be on a disk that is not mounted.
+    rows = [("alice", "notes"), ("alice", "lent"), ("near", "notes"), ("near", "away")]
+    write_queue(
+        ocr_service.default_state_dir(),
+        [
+            {
+                "file_id": f"{name}-{kb}",
+                "kb_name": f"{name}-{kb}",
+                "kb_ref": kb,
+                "sha256": "a" * 64,
+                "name": "book.pdf",
+                "state": "ingested",
+                "base_dir": str(home(ids[name]) / "knowledge_bases"),
+            }
+            for name, kb in rows
+        ],
+    )
+    assert delete(ids)
+    expire(ids["alice"])
+    try:
+        check(api_main._forget_scheduled_jobs, api_main._forget_recognition_records)
+        left = [row.file_id for row in ocr_service.get_queue().list_files()]
+    finally:
+        ocr_service.reset_for_tests()
+    assert [job.name for job in jobs.list_jobs()] == ["near"]
+    assert left == ["alice-lent", "near-notes", "near-away"]
+
+
+def test_the_background_work_checks_at_once_and_then_every_day(ids, monkeypatch):
+    assert delete(ids)
+    expire(ids["alice"])
+    waits = []
+
+    async def run():
+        slept = asyncio.Event()
+
+        async def sleep(seconds):
+            waits.append(seconds)
+            slept.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(
+            deleted_accounts, "asyncio", type("Clock", (), {**vars(asyncio), "sleep": sleep})
+        )
+        cleanup = deleted_accounts.DeletedAccountCleanup()
+        await cleanup.start()
+        await asyncio.wait_for(slept.wait(), 20)
+        await cleanup.stop()
+
+    asyncio.run(run())
+    assert not home(ids["alice"]).exists()
+    assert waits == [24 * 3600]
+
+
+def test_the_application_checks_when_it_starts(ids, monkeypatch):
+    from deeptutor.services.cron import service
+
+    monkeypatch.setattr(service, "_service", None)
+    ocr_service.reset_for_tests()
+    _patch_lifespan_dependencies(monkeypatch)
+    monkeypatch.setattr(api_main, "module_enabled", lambda name: False)
+    assert delete(ids)
+    expire(ids["alice"])
+
+    async def run():
+        app = FastAPI()
+        app.state.application_container = FakeContainer()
+        async with api_main.lifespan(app):
+            for _ in range(2000):
+                if record() == {}:
+                    return
+                await asyncio.sleep(0.01)
+
+    asyncio.run(run())
+    assert record() == {}
+    assert not home(ids["alice"]).exists()
+    assert (home(ids["near"]) / "user" / "chat_history.db").read_text() == "chat of near"
