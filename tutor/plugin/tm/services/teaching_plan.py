@@ -51,11 +51,10 @@ def _text_schema(description: str) -> Dict[str, Any]:
     return {"type": "string", "description": description}
 
 
-def _outline_item(gist: str) -> Dict[str, Any]:
+def _outline_item(gist: str, rests_on: str = "The ids of the earlier items it follows from or rests on, those about "
+                                             "the student included; [] when there is none.") -> Dict[str, Any]:
     properties = {"id": {"type": "string"}, "gist": {**_text_schema(gist), "minLength": 1},
-                  "from": {"type": "array", "items": {"type": "string"},
-                           "description": "The ids of the earlier items it follows from or rests on, "
-                                          "those about the student included; [] when there is none."}}
+                  "from": {"type": "array", "items": {"type": "string"}, "description": rests_on}}
     return {"type": "object", "additionalProperties": False, "required": list(properties), "properties": properties}
 
 
@@ -136,7 +135,9 @@ OUTLINE_SCHEMA: Dict[str, Any] = {
             "no citation; those come when it is filled. It is for you and for later turns; the writer does not read it."),
                    "description": "The reply's content in the order it is taught."},
         "question": {"anyOf": [{"type": "null"}, _outline_item(
-            "One sentence in English: what the question must find out.")],
+            "One sentence in English: what the question must find out. It is written before the points.",
+            "The ids of the points it rests on, as they will be numbered below, or of items about the student; [] "
+            "when there is none.")],
                      "description": "The closing question, or null."},
         "shape": {**_TEXT_OR_NULL, "description": "What the student asked about the reply's length or format, "
                                                   "passed on to the writer; null when they asked nothing about it."},
@@ -192,6 +193,39 @@ FILL_SCHEMA: Dict[str, Any] = {
                                       "out."},
     },
 }
+
+
+#: The order in which a planner has to write these fields, because each is decided by those before it: who the
+#: student is, whether the reply closes with a question, then the points; of a line, what it says before what it
+#: rests on. A model writes the fields in the order of the schema it gets, and what lies between it and us may
+#: sort that by name, so the names it sees sort in this order too.
+_WRITING_ORDER = (("student", "question", "points"), ("note", "basis", "run"))
+#: Each of these fields with the name the planner is given for it.
+NAMES_TO_WRITE = {name: f"{letter}_{name}" for names in _WRITING_ORDER for letter, name in zip("abc", names)}
+#: The names a planner may write, each with the one the plan has for it. The plain names are read as well.
+NAMES_WRITTEN = {written: name for name, written in NAMES_TO_WRITE.items()}
+
+
+def schema_to_write(schema: Mapping[str, Any]) -> Dict[str, Any]:
+    """``OUTLINE_SCHEMA`` or ``FILL_SCHEMA``, alone or with more fields, as the planner is given it.
+
+    Only its names and their order differ; :data:`NAMES_WRITTEN` leads back.
+    """
+    schema = json.loads(json.dumps(schema))
+    if "student" in schema["properties"]:
+        return _in_writing_order(schema, _WRITING_ORDER[0])
+    notes = schema["properties"]["items"]["items"]["properties"]["notes"]
+    notes["items"] = _in_writing_order(notes["items"], _WRITING_ORDER[1])
+    for name in _WRITING_ORDER[1]:  # the example shows lines as they are written
+        notes["description"] = notes["description"].replace(f'"{name}":', f'"{NAMES_TO_WRITE[name]}":')
+    return schema
+
+
+def _in_writing_order(schema: Dict[str, Any], first: Sequence[str]) -> Dict[str, Any]:
+    fields = schema["properties"]
+    names = [*first, *(name for name in fields if name not in first)]
+    return {**schema, "properties": {NAMES_TO_WRITE.get(name, name): fields[name] for name in names},
+            "required": [NAMES_TO_WRITE.get(name, name) for name in names if name in schema["required"]]}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -893,7 +927,7 @@ def _indented(note: str) -> str:
 
 __all__ = [
     "ACADEMIC_AFFAIRS", "CITATION", "ENTRIES_FORM", "FILL_SCHEMA", "Filled", "Given", "HANDOFFS", "LISTS", "MADE_UP",
-    "MAX_CLAIMS_PER_ITEM", "MAX_LINES_PER_ITEM", "NONE_MARK", "NoteLine", "OUTLINE_SCHEMA", "OWN_KNOWLEDGE", "PlanItem",
+    "MAX_CLAIMS_PER_ITEM", "MAX_LINES_PER_ITEM", "NAMES_TO_WRITE", "NAMES_WRITTEN", "NONE_MARK", "NoteLine", "OUTLINE_SCHEMA", "OWN_KNOWLEDGE", "PlanItem",
     "Problem", "SUBMIT_FIELD", "TurnPlan", "citation_problems", "citations", "cited_materials", "fill_plan",
-    "format_problems", "handoff_named", "plan_listing", "read_plan", "salvage",
+    "format_problems", "handoff_named", "plan_listing", "read_plan", "salvage", "schema_to_write",
 ]

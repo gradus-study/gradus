@@ -6,7 +6,7 @@ import time
 
 import httpx2
 import pytest
-from plans import teaching_plan
+from plans import as_written, teaching_plan
 from tm.infra.model_gateway import ModelGateway
 from tm.infra.prompt_registry import PromptRegistry
 from tm.infra.registry import ModelRegistry
@@ -399,8 +399,9 @@ def test_a_plan_that_arrived_whole_is_kept_when_the_stream_breaks_off(end, item_
     assert result.usage == {}
 
 
-def test_a_plan_and_its_submission_that_arrived_need_no_other_call():
-    upstream = Upstream(cut(*thinking(), *finished_call(1, "write_outline", PLAN), *finished_call(2, "submit_plan", {})))
+@pytest.mark.parametrize("plan", [PLAN, as_written(PLAN)], ids=["plain names", "names as given"])
+def test_a_plan_and_its_submission_that_arrived_need_no_other_call(plan):
+    upstream = Upstream(cut(*thinking(), *finished_call(1, "write_outline", plan), *finished_call(2, "submit_plan", {})))
     result = run_planner(upstream)
     assert isinstance(result, dp.PlannerResult) and result.completed_after == "" and len(upstream.bodies) == 1
 
