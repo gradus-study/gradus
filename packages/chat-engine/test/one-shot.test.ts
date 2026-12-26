@@ -1,10 +1,13 @@
-import { test } from "node:test";
+import { test as nodeTest, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { oneShot } from "../src/providers/one-shot.js";
 import { serviceCall } from "../src/providers/service-call.js";
 import { ProviderFailure } from "../src/providers/chat-completions.js";
 import type { ProviderConfig } from "../src/native/types.js";
+
+const test = (name: string, fn: (t: TestContext) => void | Promise<void>) =>
+  nodeTest(name, { timeout: 10_000 }, fn);
 
 function provider(endpoint: string): ProviderConfig {
   return {
@@ -153,4 +156,130 @@ test("aborting an in-flight one-shot call propagates the caller reason", async (
   } finally {
     await fixture.close();
   }
+});
+
+for (const [label, invoke, message] of [
+  ["one-shot", oneShot, "Model emitted tools in a tool-free request"],
+  [
+    "service call",
+    (input: Parameters<typeof oneShot>[0], signal: AbortSignal) =>
+      serviceCall(
+        input,
+        async () => assert.fail("Unexpected host event"),
+        signal,
+      ),
+    "Unexpected service tool call",
+  ],
+] as const) {
+  test(`${label} rejects a provider tool call`, async () => {
+    const fixture = await server((response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: "",
+                // Empty arguments also exercise service validation after completion.
+                tool_calls: [
+                  {
+                    id: "call-1",
+                    type: "function",
+                    function: { name: "unexpected_tool", arguments: "" },
+                  },
+                ],
+              },
+              finish_reason: "tool_calls",
+            },
+          ],
+        }),
+      );
+    });
+    try {
+      await assert.rejects(
+        invoke(
+          {
+            provider: provider(fixture.endpoint),
+            messages: [{ role: "user", content: "fixture" }],
+          },
+          new AbortController().signal,
+        ),
+        { name: "Error", message },
+      );
+    } finally {
+      await fixture.close();
+    }
+  });
+}
+
+for (const [label, messages] of [
+  ["non-array", {}],
+  ["invalid role", [{ role: "tool", content: "fixture" }]],
+  ["non-text content", [{ role: "user", content: 7 }]],
+] as const) {
+  test(`service call rejects ${label} messages before contacting the provider`, async () => {
+    let requests = 0;
+    const fixture = await server((response) => {
+      requests++;
+      success(response);
+    });
+    try {
+      await assert.rejects(
+        serviceCall(
+          { provider: provider(fixture.endpoint), messages },
+          async () => assert.fail("Unexpected host event"),
+          new AbortController().signal,
+        ),
+        { name: "Error", message: "Invalid text service messages" },
+      );
+      assert.equal(requests, 0);
+    } finally {
+      await fixture.close();
+    }
+  });
+}
+
+test("one-shot times out after 90 seconds without provider response headers", async (t) => {
+  let entered!: () => void;
+  const requested = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const fixture = await server(() => entered());
+  const controller = new AbortController();
+  t.after(async () => {
+    controller.abort();
+    t.mock.timers.reset();
+    await fixture.close();
+  });
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = oneShot(
+    {
+      provider: provider(fixture.endpoint),
+      messages: [{ role: "user", content: "fixture" }],
+    },
+    controller.signal,
+  );
+  let settled = false;
+  void pending.then(
+    () => {
+      settled = true;
+    },
+    () => {
+      settled = true;
+    },
+  );
+  await requested;
+  t.mock.timers.tick(89_999);
+  // Let socket errors and promise continuations run without advancing the clock.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+  const rejected = assert.rejects(pending, (error: unknown) => {
+    assert.ok(error instanceof ProviderFailure);
+    assert.equal(error.message, "The operation was aborted");
+    assert.equal(error.partialResponse, false);
+    assert.equal(error.message.includes("synthetic-secret-value"), false);
+    return true;
+  });
+  t.mock.timers.tick(1);
+  await rejected;
 });
