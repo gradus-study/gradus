@@ -51,6 +51,19 @@ export function readLcov(text) {
   return files;
 }
 
+/** Source lines excluded by Node's explicit ignore-next coverage comments. */
+export function excludedLines(source) {
+  const excluded = new Set();
+  const marker = /\/\*\s*node:coverage\s+ignore\s+next(?:\s+(\d+))?(?:\s+--[^\*]*)?\s*\*\//i;
+  for (const [index, line] of source.split("\n").entries()) {
+    const match = line.match(marker);
+    if (!match) continue;
+    const count = Number(match[1] ?? 1);
+    for (let offset = 1; offset <= count; offset += 1) excluded.add(index + 1 + offset);
+  }
+  return excluded;
+}
+
 function main(input, output) {
   const measured = readLcov(readFileSync(input, "utf8"));
   const rows = [];
@@ -59,8 +72,11 @@ function main(input, output) {
     const file = join("src", name);
     const map = JSON.parse(readFileSync(join("dist", file.replace(/\.ts$/, ".js.map")), "utf8"));
     const counts = measured.get(file);
+    const excluded = excludedLines(readFileSync(file, "utf8"));
     rows.push(`SF:${file}`);
-    for (const line of [...mappedLines(map.mappings)].sort((a, b) => a - b)) {
+    for (const line of [...mappedLines(map.mappings)]
+      .filter((sourceLine) => !excluded.has(sourceLine))
+      .sort((a, b) => a - b)) {
       rows.push(`DA:${line},${counts?.get(line) ?? 0}`);
     }
     rows.push("end_of_record");
