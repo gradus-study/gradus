@@ -82,6 +82,26 @@ def test_list_reports_persisted_indexing_error() -> None:
     assert item["progress"]["error"] == "Synthetic indexing failure"
 
 
+def test_list_keeps_a_library_whose_record_cannot_be_read() -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(manager, "good-kb", {"path": "good-kb", "status": "ready"})
+    # Progress is an object; text in its place is what a damaged catalog looks like.
+    _store_entry(
+        manager, "broken-kb", {"path": "broken-kb", "status": "ready", "progress": "damaged"}
+    )
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.get("/api/knowledge-bases")
+
+    assert response.status_code == 200
+    rows = {item["name"]: item for item in response.json()}
+    assert set(rows) == {"good-kb", "broken-kb"}
+    assert rows["good-kb"]["status"] == "ready"
+    assert rows["broken-kb"]["status"] == "error"
+    assert rows["broken-kb"]["progress"]["stage"] == "error"
+    assert "broken-kb" in rows["broken-kb"]["progress"]["error"]
+
+
 def test_list_returns_registered_libraries_and_the_selected_default() -> None:
     manager = knowledge_router_module.current_kb_manager()
     for name in ("kb-a", "kb-b", "kb-c"):
@@ -507,7 +527,9 @@ def test_move_cannot_bypass_bibliography_with_a_raw_symlink(monkeypatch, tmp_pat
 
 
 @pytest.mark.xfail(
-    strict=True, reason="Authorization resolves the default alias before an exact library name"
+    strict=True,
+    raises=AssertionError,
+    reason="Authorization resolves the default alias before an exact library name",
 )
 def test_list_files_preserves_kb_named_default(monkeypatch, tmp_path: Path) -> None:
     manager = knowledge_router_module.current_kb_manager()
