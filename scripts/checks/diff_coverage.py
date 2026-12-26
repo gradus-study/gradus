@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import argparse
 import ast
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
 import difflib
+from functools import cache
+import io
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -17,9 +20,9 @@ ROOT = Path(__file__).resolve().parents[2]
 THRESHOLD = 95
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 EXCLUSION_MARKER = re.compile(
-    r"(?:#\s*pragma\s*:?\s*no\s+cover|"
-    r"(?:/\*|//)\s*(?:istanbul|v8|c8|node:coverage)\s+ignore"
-    r"(?:\s+(?:next|if|else|file|start|stop))?)\b",
+    r"(?:#\s*pragma\s*:?\s*no\s*cover|"
+    r"(?:istanbul|v8|c8|node:coverage)\s+ignore"
+    r"(?:\s+(?:next(?:\s+\d+)?|if|else|file|start|stop))?)\b",
     re.IGNORECASE,
 )
 
@@ -176,6 +179,7 @@ def python_report_files(
     return files
 
 
+@cache
 def _python_statement_ranges(source: str) -> tuple[list[tuple[int, int, int]], dict[int, int]]:
     tree = ast.parse(source)
     compound = (
@@ -191,6 +195,7 @@ def _python_statement_ranges(source: str) -> tuple[list[tuple[int, int, int]], d
         ast.Try,
         ast.ExceptHandler,
         ast.Match,
+        ast.match_case,
     )
     docstrings = set()
     for scope in ast.walk(tree):
@@ -201,18 +206,27 @@ def _python_statement_ranges(source: str) -> tuple[list[tuple[int, int, int]], d
                 docstrings.add(id(body[0]))
     ranges: list[tuple[int, int, int]] = []
     decorators: dict[int, int] = {}
-    tokens = list(tokenize.generate_tokens(iter(source.splitlines(keepends=True)).__next__))
+    tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    token_lines = [token.start[0] for token in tokens]
+    case_lines = [
+        token.start[0]
+        for token in tokens
+        if token.string == "case" and not token.line[: token.start[1]].strip()
+    ]
     for node in ast.walk(tree):
-        if not isinstance(node, (ast.stmt, ast.ExceptHandler)):
+        if not isinstance(node, (ast.stmt, ast.ExceptHandler, ast.match_case)):
             continue
         if id(node) in docstrings:
             continue
-        end = node.end_lineno or node.lineno
+        if isinstance(node, ast.match_case):
+            # The tree has no position for a `case`, and its pattern may start on a later line.
+            start = max(line for line in case_lines if line <= node.pattern.lineno)
+        else:
+            start = node.lineno
+        end = getattr(node, "end_lineno", None) or start
         if isinstance(node, compound):
             depth = 0
-            for token in tokens:
-                if token.start[0] < node.lineno:
-                    continue
+            for token in tokens[bisect_left(token_lines, start) :]:
                 if token.type == tokenize.OP:
                     if token.string in "([{":
                         depth += 1
@@ -221,7 +235,7 @@ def _python_statement_ranges(source: str) -> tuple[list[tuple[int, int, int]], d
                     elif token.string == ":" and depth == 0:
                         end = token.start[0]
                         break
-        ranges.append((node.lineno, end, node.lineno))
+        ranges.append((start, end, start))
         if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef, ast.ClassDef)):
             for decorator in node.decorator_list:
                 decorators.update(
@@ -295,6 +309,8 @@ def json_report_files(paths: list[Path], block: str, root: Path = ROOT) -> dict[
         document = json.loads(report_path.read_text(encoding="utf-8"))
         for raw_path, data in document.items():
             path = normalize_path(data.get("path", raw_path), block, root)
+            # A file with only types or re-exports has no statement, but it was measured.
+            counts[path]
             for key, location in data["statementMap"].items():
                 start = location["start"]["line"]
                 end = location["end"]["line"]

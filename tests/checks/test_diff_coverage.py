@@ -172,21 +172,25 @@ def test_all_supported_exclusion_markers_require_a_reason():
     diff = """diff --git a/web/core.ts b/web/core.ts
 --- a/web/core.ts
 +++ b/web/core.ts
-@@ -0,0 +1,6 @@
+@@ -0,0 +1,9 @@
 +const a = 1; /* istanbul ignore next */
 +const b = 2; /* istanbul ignore next -- generated branch */
 +const c = 3; /* istanbul ignore else */
 +const d = 4; /* istanbul ignore if -- compatibility path */
 +const e = 5; /* istanbul ignore file -- vendored surface */
 +const f = 6; /* node:coverage ignore next */
++/** istanbul ignore next */
+  istanbul ignore next */
+/* node:coverage ignore next 3 -- platform fallback */
 """
 
     _, markers = changed_sources(diff)
     python_diff = """diff --git a/deeptutor/example.py b/deeptutor/example.py
 --- a/deeptutor/example.py
 +++ b/deeptutor/example.py
-@@ -0,0 +1 @@
+@@ -0,0 +1,2 @@
 +value = 1  # pragma no cover
++other = 2  # pragma: nocover
 """
     _, python_markers = changed_sources(python_diff)
     markers.extend(python_markers)
@@ -195,7 +199,10 @@ def test_all_supported_exclusion_markers_require_a_reason():
         "web/core.ts:1：覆盖排除标记必须在同一行用 `--` 写明原因。",
         "web/core.ts:3：覆盖排除标记必须在同一行用 `--` 写明原因。",
         "web/core.ts:6：覆盖排除标记必须在同一行用 `--` 写明原因。",
+        "web/core.ts:7：覆盖排除标记必须在同一行用 `--` 写明原因。",
+        "web/core.ts:8：覆盖排除标记必须在同一行用 `--` 写明原因。",
         "deeptutor/example.py:1：覆盖排除标记必须在同一行用 `--` 写明原因。",
+        "deeptutor/example.py:2：覆盖排除标记必须在同一行用 `--` 写明原因。",
     ]
 
 
@@ -262,6 +269,52 @@ def test_python_mapping_handles_conditional_expressions_inside_a_function():
     source = "def choose(flag):\n    return first if flag else second\n"
 
     assert statement_changed_lines("deeptutor/example.py", {2}, source, "backend") == {2}
+
+
+def test_a_changed_case_line_counts_as_the_case():
+    source = """def name(value):
+    match value:
+        case {"kind": "a"} if value:
+            return 1
+        case (
+            1 | 2
+        ):
+            return 2
+"""
+    assert statement_changed_lines("deeptutor/example.py", {3}, source, "backend") == {3}
+    assert statement_changed_lines("deeptutor/example.py", {6}, source, "backend") == {5}
+    assert statement_changed_lines("deeptutor/example.py", {4}, source, "backend") == {4}
+
+
+def test_unusual_line_separators_inside_a_string_do_not_break_the_python_mapping():
+    source = 'marks = "\u2028\x0c"\nif marks:\n    value = 1\n'
+    assert statement_changed_lines("deeptutor/example.py", {2, 3}, source, "backend") == {2, 3}
+
+
+def test_a_changed_web_file_without_statements_is_measured_and_skipped(tmp_path, capsys):
+    root, reports = tmp_path / "repo", tmp_path / "reports"
+    source = root / "web" / "core.ts"
+    source.parent.mkdir(parents=True)
+    reports.mkdir()
+    git = ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+    subprocess.run([*git, "init", "-q"], cwd=root, check=True)
+    subprocess.run([*git, "commit", "-qm", "base", "--allow-empty"], cwd=root, check=True)
+    source.write_text('export type { Kind } from "./kind";\n', encoding="utf-8")
+    document = {
+        "web/core.ts": {"path": "web/core.ts", "statementMap": {}, "s": {}},
+        "web/other.ts": {
+            "path": "web/other.ts",
+            "statementMap": {"0": {"start": {"line": 1}, "end": {"line": 1}}},
+            "s": {"0": 1},
+        },
+    }
+    (reports / "web.0.json").write_text(json.dumps(document), encoding="utf-8")
+    (reports / "web-node.lcov").write_text(
+        "SF:web/other.ts\nDA:1,1\nend_of_record\n", encoding="utf-8"
+    )
+
+    assert run("HEAD", reports, root=root) == 0
+    assert "改动行中没有可执行行" in capsys.readouterr().out
 
 
 def test_web_statements_map_to_the_smallest_statement_range():
