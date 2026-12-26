@@ -111,7 +111,9 @@ async function keepAsking(url: string, begin: number, end: number, signal: Abort
       return await fetchPart(url, begin, end, signal);
     } catch (error) {
       if (signal.aborted || error instanceof Refused) throw error;
-      await wait((error instanceof Busy ? error.waitMs : undefined) ?? spread(delayMs), signal);
+      // On top of what the server asked for, so that not everybody is back at once.
+      const asked = error instanceof Busy ? error.waitMs ?? 0 : 0;
+      await wait(asked + spread(delayMs), signal);
     }
   }
   return fetchPart(url, begin, end, signal);

@@ -634,25 +634,41 @@ test("at most six parts are in flight, and queued parts are cancelled with the f
   await settle();
 });
 
-test("a Retry-After response waits for the requested seconds before retrying", async () => {
+test("a Retry-After response is waited out, and a little more", async () => {
   await show();
   server.retryAfter = 5;
   server.answers.push(503);
   need(8192);
-  await settle(4_700);
+  await settle(5_000);
   expect(server.asked).toHaveLength(2);
-  await settle(100);
+  await settle(2_000);
   expect(server.asked).toHaveLength(3);
 });
 
 test("a changed total length discards the old file and opens the new version", async () => {
   const view = await show();
+  view.selectArea(true);
+  drag([60, 120], [300, 600], page(1));
+  expect(view.selection.get()).not.toBeNull();
   server.totalOverride = LENGTH + 100;
   need(8192);
   await settle();
   expect(view.state.get()).toMatchObject({ is: "ready", pageCount: 40 });
+  // Asked about now, it would mean another place.
+  expect(view.selection.get()).toBeNull();
   expect(pdf.destroyed).toBe(1);
   expect(server.asked).toEqual(["bytes=0-8191", "bytes=8192-16383", "bytes=0-8191"]);
+});
+
+test("a file that is another one each time is given up", async () => {
+  const view = await show();
+  for (let time = 1; time <= 4; time += 1) {
+    expect(view.state.get().is).toBe("ready");
+    server.totalOverride = LENGTH + time;
+    need(8192);
+    await settle();
+  }
+  expect(view.state.get().is).toBe("failed");
 });
 
 test("a file that could not be opened offline is opened when the connection is back", async () => {

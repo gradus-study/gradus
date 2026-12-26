@@ -85,6 +85,8 @@ const A4 = 1.414;
  */
 const RANGE_CHUNK_SIZE = 8 * 1024;
 
+const MAX_REPLACED = 3;
+
 /** `box` is the element that scrolls. What is in it, and its padding, belong to this until
  *  `destroy`; its size, role and label belong to the interface. This also adds and removes classes
  *  of `box`: an interface that sets `class` anew while it is shown would wipe them. */
@@ -109,6 +111,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
   let { zoom } = state.get();
   let isDestroyed = false;
   let failedOffline = false;
+  let replaced = 0;
   let isPinching = false;
   let zoomAtStart = 1;
   const drawn = new Set<PdfPage>();
@@ -310,6 +313,10 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
   }
   function replaceFile(error: Error): void {
     if (isDestroyed) return;
+    // While somebody is still writing the file, it would be another one each time.
+    if ((replaced += 1) > MAX_REPLACED) return giveUpFile(error);
+    // It lies on the old file.
+    clearSelection();
     closeFile();
     doc = null;
     file = null;
@@ -368,6 +375,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
     if (is === "failed") {
       // It lies on a page that will be replaced.
       clearSelection();
+      replaced = 0;
       change({ is: "loading" });
       void open();
     }
