@@ -449,7 +449,9 @@ export function TmKnowledgePage() {
     libraries: catalog?.libraries ?? [],
     refresh: refreshSilently,
     refreshQueue: ocrQueue.poll,
-    selectedUnavailable: Boolean(activeLibrary && !activeLibrary.available),
+    selectedUnavailable: activeLibrary
+      ? !activeLibrary.available
+      : catalog?.total === 0 && catalog.libraries.some((library) => !library.available),
     queuePending:
       ocrQueue.polling ||
       ocrUnsettledKbIds.length > 0 ||
@@ -752,7 +754,7 @@ export function TmKnowledgePage() {
             ) : null}
             {staleLink ? (
               <p className="kn-notice" role="status">
-                {t("This knowledge base isn't available on the server.")}
+                {t("This knowledge base could not be found. It may have been deleted, or you may not have access.")}
               </p>
             ) : null}
 
