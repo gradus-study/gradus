@@ -14,6 +14,28 @@ import venv
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def find_core_wheel(wheelhouse: Path) -> Path:
+    core = list(wheelhouse.glob("deeptutor-*-py3-none-any.whl"))
+    if len(core) != 1:
+        raise ValueError("Wheelhouse must contain exactly one core version")
+    return core[0]
+
+
+def data_snapshot(home: Path) -> dict[Path, str]:
+    return {
+        p.relative_to(home): hashlib.sha256(p.read_bytes()).hexdigest()
+        for p in home.rglob("*")
+        if p.is_file()
+        and p.name != "modules.json"
+        and p.suffix in {".json", ".sqlite3", ".db", ".docx", ".xlsx"}
+    }
+
+
+def ensure_data_preserved(name: str, before: dict[Path, str], after: dict[Path, str]) -> None:
+    if before != after:
+        raise RuntimeError(f"Removing {name} changed application data")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wheelhouse", required=True, type=Path)
@@ -36,10 +58,8 @@ def main():
         def run(*argv):
             subprocess.run([str(python), *map(str, argv)], cwd=scratch, env=env, check=True)
 
-        core = list(wheelhouse.glob("deeptutor-*-py3-none-any.whl"))
-        if len(core) != 1:
-            raise ValueError("Wheelhouse must contain exactly one core version")
-        run("-m", "pip", "install", core[0])
+        core = find_core_wheel(wheelhouse)
+        run("-m", "pip", "install", core)
 
         def module(action, name="research"):
             run(
@@ -80,19 +100,10 @@ assert load_workbook(root / "core.xlsx").active["A1"].value == "Core spreadsheet
         module("install")
         smoke("deep_research")
 
-        def snapshot():
-            return {
-                p.relative_to(home): hashlib.sha256(p.read_bytes()).hexdigest()
-                for p in home.rglob("*")
-                if p.is_file()
-                and p.name != "modules.json"
-                and p.suffix in {".json", ".sqlite3", ".db", ".docx", ".xlsx"}
-            }
-
-        before = snapshot()
+        before = data_snapshot(home)
         assert before
         module("uninstall")
-        assert before == snapshot(), "Uninstall changed application data"
+        ensure_data_preserved("research", before, data_snapshot(home))
         smoke()
         module("install")
         smoke("deep_research")
@@ -121,9 +132,9 @@ assert not layers.read_layers("fixture", start, start + timedelta(days=7), "UTC"
 """,
             )
             for name in ("research", "calendar", "parsing"):
-                preserved = snapshot()
+                preserved = data_snapshot(home)
                 module("uninstall", name)
-                assert preserved == snapshot(), f"Removing {name} changed application data"
+                ensure_data_preserved(name, preserved, data_snapshot(home))
                 smoke()
             run(
                 "-c",

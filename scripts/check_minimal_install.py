@@ -17,6 +17,8 @@ from pathlib import Path
 import sys
 import tempfile
 
+from install_validation import validate_capability_contracts
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--source-core", action="store_true")
 parser.add_argument("--capability", default="chat")
@@ -25,6 +27,8 @@ parser.add_argument("--full", action="store_true", help="Allow the full applicat
 parser.add_argument("--save-replay", type=Path, help="Save a durable turn to verify after upgrade")
 parser.add_argument("--verify-replay", type=Path, help="Replay a turn saved before the upgrade")
 args = parser.parse_args()
+
+
 runtime_home = tempfile.TemporaryDirectory(prefix="deeptutor-core-smoke-")
 os.environ["DEEPTUTOR_HOME"] = str(args.home) if args.home else runtime_home.name
 if args.source_core:
@@ -58,7 +62,9 @@ if args.source_core:
                     raise ModuleNotFoundError(f"Absent module {owner}: {fullname}", name=fullname)
 
     sys.meta_path.insert(0, BlockOptional())
+from deeptutor.access.account import account_context
 from deeptutor.app import DeepTutorApp
+from deeptutor.multi_user.identity import save_user
 
 
 async def main():
@@ -75,9 +81,7 @@ async def main():
             ] == saved["events"]
             print("Pre-upgrade session and durable turn replay: OK")
         contracts = {row["name"] for row in app.get_capability_contracts()}
-        assert {"chat", args.capability} <= contracts
-        if args.capability == "chat" and not args.full:
-            assert contracts == {"chat"}, contracts
+        validate_capability_contracts(contracts, args.capability, full=args.full)
         session, turn = await app.start_turn(
             {"content": "Hello", "capability": args.capability, "tools": []}
         )
@@ -182,7 +186,10 @@ config._LLM_CONFIG_CACHE = config.LLMConfig(
     wire_api="chat_completions",
 )
 try:
-    asyncio.run(asyncio.wait_for(main(), timeout=30))
+    # Sessions belong to an account. A home kept across an upgrade reuses the same one.
+    account = save_user("smoke", "no-password-login", role="admin")
+    with account_context(account["id"]):
+        asyncio.run(asyncio.wait_for(main(), timeout=30))
 finally:
     server.shutdown()
     runtime_home.cleanup()

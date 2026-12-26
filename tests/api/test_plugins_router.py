@@ -544,14 +544,33 @@ def test_lifecycle_api_uses_reviewed_snapshot_and_admin_authority(client, tmp_pa
         client.post("/api/plugins/org.deeptutor.learning_echo/enable").json()["status"] == "enabled"
     )
 
-    async def reject(request: Request):
-        raise HTTPException(403, "Admin access required")
+    assert "org.deeptutor.learning_echo" not in registry.state_snapshot()["disabled"]
 
-    client.app.dependency_overrides[plugins._require_admin] = reject
-    try:
-        assert client.post("/api/plugins/org.deeptutor.learning_echo/disable").status_code == 403
-    finally:
-        client.app.dependency_overrides.clear()
+
+def test_every_mutating_plugin_route_rejects_a_real_ordinary_account(
+    client, tmp_path, monkeypatch, make_user
+):
+    registry = _registry(tmp_path)
+    _use_registry(monkeypatch, registry)
+    make_user("ordinary-plugin-user", username="ordinary-plugin-user", role="user")
+    from deeptutor.services.auth import create_token
+
+    token = create_token("ordinary-plugin-user", "user", "ordinary-plugin-user")
+    headers = {"Authorization": f"Bearer {token}"}
+    before = registry.state_snapshot()
+    base = "/api/plugins/org.deeptutor.learning_echo"
+    requests = [
+        ("post", f"{base}/approve", {"json": {"snapshot_digest": "0" * 64}}),
+        ("post", f"{base}/enable", {}),
+        ("post", f"{base}/disable", {}),
+        ("post", f"{base}/install", {"json": {"version": "latest"}}),
+        ("post", f"{base}/rollback", {}),
+        ("delete", f"{base}/installation", {}),
+    ]
+    for method, path, kwargs in requests:
+        response = getattr(client, method)(path, headers=headers, **kwargs)
+        assert response.status_code == 403, (method, path, response.text)
+    assert registry.state_snapshot() == before
 
 
 def test_host_identity_is_established_before_resolving_scoped_plugin_state(
