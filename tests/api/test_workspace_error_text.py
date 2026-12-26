@@ -11,6 +11,11 @@ import pytest
 from deeptutor.api.routers import workspace
 from deeptutor.services.workspace import WorkspaceError
 
+# Loaded before any test replaces ``data_activity``: a module first loaded while it
+# is replaced would keep the replacement for every later test in the process.
+import deeptutor.services.workspace.data_migration  # noqa: F401
+import deeptutor.services.workspace.kb_move  # noqa: F401
+
 _ERRORS = [
     (OSError(13, "Permission denied", "/srv/data/x"), None),
     (ValueError("Workspace catalog escapes /srv/data"), None),

@@ -364,9 +364,12 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
         document_key="calculus.pdf",
     )
     assert listed.status_code == 200
+    row = listed.json().pop("book")
+    assert row["title"] == "Calculus"
     assert listed.json() == {
         "book_id": BookCatalog.book_id("admin:kb:shared-x", "calculus.pdf"),
         "present": True,
+        "book": row,
     }
 
     queued = await presence(
@@ -376,10 +379,8 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
         document_key="new-book.pdf",
     )
     assert queued.status_code == 200
-    assert queued.json() == {
-        "book_id": BookCatalog.book_id("admin:kb:shared-x", "new-book.pdf"),
-        "present": True,
-    }
+    assert queued.json()["book_id"] == BookCatalog.book_id("admin:kb:shared-x", "new-book.pdf")
+    assert queued.json()["present"] is True
 
     deleted = await presence(
         catalog,
@@ -391,6 +392,7 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
     assert deleted.json() == {
         "book_id": BookCatalog.book_id("admin:kb:shared-x", "deleted.pdf"),
         "present": False,
+        "book": None,
     }
 
 
@@ -413,17 +415,20 @@ async def test_book_presence_hides_another_users_private_book(catalog) -> None:
     )
     assert hidden.status_code == 200
     assert hidden.json()["present"] is False
+    assert hidden.json()["book"] is None
 
 
 @pytest.mark.asyncio
 async def test_book_presence_reads_one_document_without_assembling_the_library(
     catalog, monkeypatch
 ) -> None:
+    from deeptutor.services.kb_catalog import books
     from deeptutor.services.kb_catalog.books import BookCatalog, OcrQueue
 
     def forbidden(*_args, **_kwargs):
         raise AssertionError("book presence must not assemble the catalogue")
 
+    monkeypatch.setattr(books, "iter_kb_documents", forbidden)
     monkeypatch.setattr(BookCatalog, "_libraries", forbidden)
     monkeypatch.setattr(BookCatalog, "_items", forbidden)
     monkeypatch.setattr(OcrQueue, "snapshot_all", forbidden)
@@ -443,6 +448,175 @@ async def test_book_presence_reads_one_document_without_assembling_the_library(
         document_key="new-book.pdf",
     )
     assert queued.json()["present"] is True
+
+
+async def assert_same_rows(catalog, user) -> dict[str, dict]:
+    """Every listed book, asked for alone, is the row the listing carries."""
+    rows = {}
+    for row in (await get(catalog, user, limit=200)).json()["items"]:
+        key = row["document_key"] or row["file_name"]
+        alone = await presence(catalog, user, kb=row["kb_id"], document_key=key)
+        assert alone.status_code == 200
+        assert alone.json()["book"] == row
+        rows[key] = row
+    return rows
+
+
+@pytest.mark.asyncio
+async def test_one_book_is_the_row_the_listing_carries(catalog) -> None:
+    (catalog.root / "shared-x" / "raw" / "Plain Notes.pdf").write_bytes(b"%PDF-1.4 plain")
+    for user in (catalog.admin, catalog.alice, catalog.bob):
+        rows = await assert_same_rows(catalog, user)
+        assert set(rows["calculus.pdf"]) == BOOK_KEYS
+        # Still in the queue: not a library document yet, so it has no key of its own.
+        assert rows["new-book.pdf"]["document_key"] is None
+        assert rows["new-book.pdf"]["ocr"]["state"] == "queued"
+        # Nobody has recorded anything about this one but its file name.
+        assert rows["Plain Notes.pdf"]["title"] == "Plain Notes"
+        assert rows["Plain Notes.pdf"]["authors"] == []
+        assert rows["Plain Notes.pdf"]["page_count"] is None
+        details = [rows["failed.pdf"]["ocr"][name] for name in ("error", "attempts")]
+        assert details == (
+            ["engine failed at /srv/secret/path", 2] if user is catalog.admin else [None, None]
+        )
+
+
+@pytest.mark.asyncio
+async def test_one_book_of_several_sharing_a_queue_row_is_still_the_listed_row(catalog) -> None:
+    raw = catalog.root / "shared-x" / "raw"
+    copies = ["again.pdf", "folder/again.pdf", "folder/deep/other.pdf", "zoo.pdf"]
+    for name in copies:
+        (raw / name).parent.mkdir(parents=True, exist_ok=True)
+        (raw / name).write_bytes(b"%PDF-1.4 copy")
+    write_json(
+        raw.parent / "metadata.json",
+        {
+            "file_hashes": {
+                "calculus.pdf": SHA_CALCULUS,
+                "folder/deep/other.pdf": SHA_QUEUED,
+                "folder/again.pdf": SHA_ALGEBRA,
+                "zoo.pdf": SHA_QUEUED,
+            }
+        },
+    )
+    rows = [
+        ("by-sha", SHA_QUEUED, "again.pdf", "queued", 3.0),
+        ("by-name", SHA_FAILED, "again.pdf", "failed_or_manual", 4.0),
+        ("older", SHA_FAILED, "waiting.pdf", "queued", 1.0),
+        ("newer", SHA_FAILED, "waiting again.pdf", "queued", 5.0),
+        ("own", SHA_CALCULUS, "calculus.pdf", "ingested", 2.0),
+    ]
+    write_queue(
+        catalog.state_dir,
+        {"shared-x": "shared-x"},
+        [
+            {"file_id": i, "kb": "shared-x", "sha256": sha, "name": n, "state": st, "updated_at": at}
+            for i, sha, n, st, at in rows
+        ],
+    )
+    ocr_service.reset_for_tests()
+    listed = await assert_same_rows(catalog, catalog.admin)
+    # One upload belongs to one file, the first the listing meets.
+    states = {name: listed[name]["ocr"]["state"] for name in copies}
+    assert states["zoo.pdf"] == "queued"
+    assert states["folder/deep/other.pdf"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_one_book_takes_its_length_from_the_index_when_no_record_has_it(
+    catalog, monkeypatch
+) -> None:
+    from deeptutor.services.kb_catalog import books
+
+    write_json(catalog.root / "shared-x" / "doc_meta.json", {})
+    monkeypatch.setattr(books.IndexPageLengths, "of", lambda _kb_dir: {SHA_ALGEBRA: 321})
+    rows = await assert_same_rows(catalog, catalog.alice)
+    assert rows["algebra.pdf"]["page_count"] == 321
+
+
+@pytest.mark.asyncio
+async def test_an_excluded_book_is_shown_alone_to_an_administrator_only(catalog) -> None:
+    asked = {"kb": "admin:kb:shared-x", "document_key": "calculus.compare.pdf"}
+    seen = (await presence(catalog, catalog.admin, **asked)).json()
+    assert seen["book"]["ocr"]["state"] == "excluded"
+    hidden = (await presence(catalog, catalog.alice, **asked)).json()
+    assert (hidden["present"], hidden["book"]) == (False, None)
+
+
+@pytest.mark.asyncio
+async def test_a_deleted_book_and_a_hidden_library_answer_alike(catalog) -> None:
+    from deeptutor.services.kb_catalog.books import BookCatalog
+
+    (catalog.root / "shared-x" / "raw" / "algebra.pdf").unlink()
+    for kb, key in (
+        ("admin:kb:shared-x", "algebra.pdf"),
+        ("user:kb:bob-private", "bob.pdf"),
+        ("user:kb:never-existed", "bob.pdf"),
+    ):
+        reply = await presence(catalog, catalog.alice, kb=kb, document_key=key)
+        assert reply.status_code == 200
+        assert reply.json() == {
+            "book_id": BookCatalog.book_id(kb, key),
+            "present": False,
+            "book": None,
+        }
+
+
+@pytest.mark.asyncio
+async def test_each_of_two_waiting_uploads_of_one_name_is_found_in_its_folder(catalog) -> None:
+    uploads = {"x/a.pdf": (SHA_QUEUED, 1.0), "y/a.pdf": (SHA_PRIVATE, 5.0)}
+    write_queue(
+        catalog.state_dir,
+        {"shared-x": "shared-x"},
+        [
+            {
+                "file_id": key[0],
+                "kb": "shared-x",
+                "sha256": sha,
+                "name": key,
+                "state": "queued",
+                "updated_at": at,
+            }
+            for key, (sha, at) in uploads.items()
+        ],
+    )
+    ocr_service.reset_for_tests()
+    for key, (sha, _at) in uploads.items():
+        reply = await presence(catalog, catalog.admin, kb="admin:kb:shared-x", document_key=key)
+        assert reply.json()["book"]["sha256"] == sha
+
+
+@pytest.mark.asyncio
+async def test_another_accounts_library_is_not_mistaken_for_my_own_of_that_name(catalog) -> None:
+    from deeptutor.multi_user.knowledge_access import current_kb_base_dir
+
+    token = set_current_user(catalog.alice)
+    try:
+        mine = make_kb(current_kb_base_dir(), "bob-private")
+    finally:
+        reset_current_user(token)
+    (mine / "raw" / "bob.pdf").write_bytes(b"%PDF-1.4 alice")
+    asked = {"document_key": "bob.pdf"}
+    own = await presence(catalog, catalog.alice, kb="user:kb:bob-private", **asked)
+    assert own.json()["present"] is True
+    his = f"account:{catalog.bob.id}:kb:bob-private"
+    reply = await presence(catalog, catalog.alice, kb=his, **asked)
+    assert (reply.json()["present"], reply.json()["book"]) == (False, None)
+
+
+@pytest.mark.asyncio
+async def test_damaged_records_of_moved_libraries_do_not_make_a_book_look_gone(catalog) -> None:
+    from deeptutor.services.workspace.knowledge import _move_aliases_path
+
+    token = set_current_user(catalog.alice)
+    try:
+        path = _move_aliases_path()
+    finally:
+        reset_current_user(token)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError):
+        await presence(catalog, catalog.alice, kb="admin:kb:shared-x", document_key="algebra.pdf")
 
 
 @pytest.mark.asyncio

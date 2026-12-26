@@ -954,8 +954,18 @@
       },
       "BookPresenceModel": {
         "additionalProperties": false,
-        "description": "One exact book's presence, independent of any catalogue page.",
+        "description": "One exact book's presence and catalogue row, independent of any page.\n\n``book`` is the row ``GET /books`` lists for it. It is null when the book is\nnot present, and for a waiting upload that a newer one of the same file\nreplaced.\n\n``book_id`` is computed from the request as it was written; to open the book\nuse ``book.book_id``, which can differ.",
         "properties": {
+          "book": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CatalogBookModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "book_id": {
             "title": "Book Id",
             "type": "string"
@@ -967,7 +977,8 @@
         },
         "required": [
           "book_id",
-          "present"
+          "present",
+          "book"
         ],
         "title": "BookPresenceModel",
         "type": "object"
@@ -18083,7 +18094,7 @@
     },
     "/api/kb-catalog/book": {
       "get": {
-        "description": "Answers for one exact library document, not for a page of the catalogue. A browser uses it to clear a deleted failed upload's tombstone without having to load every page of a large library.",
+        "description": "Answers for one exact library document, not for a page of the catalogue, with the row the catalogue lists for it. A deleted book and a library the caller cannot see get the same answer. A browser opens a book with it, and clears a deleted failed upload's tombstone, without having to load every page of a large library.",
         "operationId": "book_presence_api_kb_catalog_book_get",
         "parameters": [
           {
@@ -18161,7 +18172,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Check whether one catalogue book still exists",
+        "summary": "Get one catalogue book, or learn that it is gone",
         "tags": [
           "knowledge-bases"
         ]

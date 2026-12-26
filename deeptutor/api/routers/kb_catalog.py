@@ -13,6 +13,7 @@ from deeptutor.services.kb_catalog.books import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
     BookCatalog,
+    BookItem,
     CatalogRequest,
     CatalogResult,
     UnknownLibrary,
@@ -81,6 +82,43 @@ class CatalogBookModel(BaseModel):
     ocr: OcrStatusModel
     indexed: bool | None = None
 
+    @classmethod
+    def from_item(cls, item: BookItem, *, is_admin: bool) -> CatalogBookModel:
+        return cls(
+            book_id=item.book_id,
+            kb_id=item.kb_id,
+            kb_name=item.kb_name,
+            kb_source=item.kb_source,  # type: ignore[arg-type]
+            document_key=item.document_key,
+            file_name=item.file_name,
+            sha256=item.sha256 or None,
+            title=item.title,
+            display_label=item.display_label,
+            subtitle=item.subtitle,
+            authors=list(item.authors),
+            authors_et_al=item.authors_et_al,
+            translators=list(item.translators),
+            edition=item.edition,
+            year=item.year,
+            publisher=item.publisher,
+            isbn=item.isbn,
+            kind=item.kind,
+            language=item.language,
+            discipline=item.discipline,
+            size=item.size,
+            modified=item.modified,
+            page_count=item.page_count,
+            has_text_layer=item.has_text_layer,
+            ocr=OcrStatusModel(
+                state=item.ocr_state,  # type: ignore[arg-type]
+                gap_pages=list(item.gap_pages) or None,
+                updated_at=item.ocr_updated_at,
+                error=item.ocr_error if is_admin else None,
+                attempts=item.ocr_attempts if is_admin else None,
+            ),
+            indexed=item.indexed,
+        )
+
 
 class LibraryOcrCountsModel(BaseModel):
     """How many books in a library sit in each OCR state."""
@@ -135,43 +173,7 @@ class CatalogResponse(BaseModel):
             total=result.total,
             offset=result.offset,
             limit=result.limit,
-            items=[
-                CatalogBookModel(
-                    book_id=item.book_id,
-                    kb_id=item.kb_id,
-                    kb_name=item.kb_name,
-                    kb_source=item.kb_source,  # type: ignore[arg-type]
-                    document_key=item.document_key,
-                    file_name=item.file_name,
-                    sha256=item.sha256 or None,
-                    title=item.title,
-                    display_label=item.display_label,
-                    subtitle=item.subtitle,
-                    authors=list(item.authors),
-                    authors_et_al=item.authors_et_al,
-                    translators=list(item.translators),
-                    edition=item.edition,
-                    year=item.year,
-                    publisher=item.publisher,
-                    isbn=item.isbn,
-                    kind=item.kind,
-                    language=item.language,
-                    discipline=item.discipline,
-                    size=item.size,
-                    modified=item.modified,
-                    page_count=item.page_count,
-                    has_text_layer=item.has_text_layer,
-                    ocr=OcrStatusModel(
-                        state=item.ocr_state,  # type: ignore[arg-type]
-                        gap_pages=list(item.gap_pages) or None,
-                        updated_at=item.ocr_updated_at,
-                        error=item.ocr_error if is_admin else None,
-                        attempts=item.ocr_attempts if is_admin else None,
-                    ),
-                    indexed=item.indexed,
-                )
-                for item in result.items
-            ],
+            items=[CatalogBookModel.from_item(item, is_admin=is_admin) for item in result.items],
             libraries=[
                 LibrarySummaryModel(
                     kb_id=library.kb_id,
@@ -203,12 +205,21 @@ class CatalogResponse(BaseModel):
 
 
 class BookPresenceModel(BaseModel):
-    """One exact book's presence, independent of any catalogue page."""
+    """One exact book's presence and catalogue row, independent of any page.
+
+    ``book`` is the row ``GET /books`` lists for it. It is null when the book is
+    not present, and for a waiting upload that a newer one of the same file
+    replaced.
+
+    ``book_id`` is computed from the request as it was written; to open the book
+    use ``book.book_id``, which can differ.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     book_id: str
     present: bool
+    book: CatalogBookModel | None
 
 
 class CatalogEndpoint:
@@ -234,11 +245,13 @@ class CatalogEndpoint:
             self.book_presence,
             methods=["GET"],
             response_model=BookPresenceModel,
-            summary="Check whether one catalogue book still exists",
+            summary="Get one catalogue book, or learn that it is gone",
             description=(
-                "Answers for one exact library document, not for a page of the catalogue. "
-                "A browser uses it to clear a deleted failed upload's tombstone without "
-                "having to load every page of a large library."
+                "Answers for one exact library document, not for a page of the catalogue, "
+                "with the row the catalogue lists for it. A deleted book and a library the "
+                "caller cannot see get the same answer. A browser opens a book with it, and "
+                "clears a deleted failed upload's tombstone, without having to load every "
+                "page of a large library."
             ),
         )
 
@@ -289,6 +302,7 @@ class CatalogEndpoint:
             return BookPresenceModel(
                 book_id=BookCatalog.book_id(kb_id, document_key),
                 present=False,
+                book=None,
             )
         user_id, is_admin = caller
         catalog = BookCatalog(
@@ -296,9 +310,11 @@ class CatalogEndpoint:
             user_id=user_id,
             request=CatalogRequest(),
         )
+        present, item = catalog.find(kb_id, document_key)
         return BookPresenceModel(
             book_id=BookCatalog.book_id(kb_id, document_key),
-            present=catalog.contains(kb_id, document_key),
+            present=present,
+            book=CatalogBookModel.from_item(item, is_admin=is_admin) if item else None,
         )
 
     @staticmethod
