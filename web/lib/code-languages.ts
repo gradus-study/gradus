@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 /**
  * Single source of truth for code-file syntax highlighting.
  *
@@ -10,7 +11,7 @@
  *   - shows the corresponding language label in the drawer header;
  *   - assumes the backend has been taught to accept the extension via
  *     ``FileTypeRouter.TEXT_EXTENSIONS`` (deeptutor/services/rag/file_routing.py)
- *     and the frontend's ``TEXT_LIKE_EXTS`` (web/lib/doc-attachments.ts).
+ *     and the frontend's ``TEXT_LIKE_EXTS`` (web/core/composer/file-kinds.ts).
  *
  * Adding a new language is a one-line edit here. Adding a brand-new file
  * extension also requires the two upload-side lists above so the backend

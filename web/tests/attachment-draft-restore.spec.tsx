@@ -3,8 +3,8 @@ import { useState } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ exists: vi.fn(), upload: vi.fn() }))
-vi.mock('@/features/chat/api/file-uploads', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/features/chat/api/file-uploads')>()),
+vi.mock('@/core/turn/file-uploads', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/core/turn/file-uploads')>()),
   uploadExists: api.exists,
   uploadFile: api.upload,
 }))

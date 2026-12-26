@@ -1,4 +1,5 @@
 // Modified by the Gradus project, 2026.
+import { DEFAULT_LIBRARY_FILE_BYTES } from "@/core/composer/limits";
 import { fetchList } from "@/core/http/try-again";
 import { apiFetch, apiUrl as baseApiUrl } from "@/lib/api";
 import { invalidateClientCache, withClientCache } from "@/lib/client-cache";
@@ -256,7 +257,7 @@ function normalizeUploadPolicy(data: unknown): KnowledgeUploadPolicy {
     max_file_size_bytes:
       typeof payload?.max_file_size_bytes === "number"
         ? payload.max_file_size_bytes
-        : 200 * 1024 * 1024,
+        : DEFAULT_LIBRARY_FILE_BYTES,
   };
 }
 

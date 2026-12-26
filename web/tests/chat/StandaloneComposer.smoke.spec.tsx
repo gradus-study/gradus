@@ -3,7 +3,7 @@ import { act, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
-import * as photoUpload from "@/lib/photo-upload";
+import * as photoUpload from "@/core/composer/photos";
 
 initI18n("en");
 

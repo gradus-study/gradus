@@ -9,7 +9,7 @@
  */
 
 import { langForFilename } from "@/lib/code-languages";
-import { extOf } from "@/lib/doc-attachments";
+import { extOf, officeKind } from "@/lib/doc-attachments";
 
 export type PreviewKind =
   | "pdf"
@@ -47,19 +47,6 @@ export interface FilePreviewSource {
   id?: string;
 }
 
-// OOXML formats with a browser fallback (docx-preview / exceljs).
-const DOCX_EXTS = new Set([".docx", ".docm"]);
-const XLSX_EXTS = new Set([".xlsx", ".xlsm"]);
-// PowerPoint and legacy Office formats use extracted text if PDF conversion
-// fails. A slide with only graphics has no extracted text to display.
-const OFFICE_BINARY_EXTS = new Set([".pptx", ".pptm", ".ppt", ".doc", ".xls"]);
-const OFFICE_TEXT_MIMES = new Set([
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
-  "application/vnd.ms-powerpoint",
-  "application/msword",
-  "application/vnd.ms-excel",
-]);
 const MARKDOWN_EXTS = new Set([".md", ".markdown", ".rst", ".asciidoc"]);
 const PLAIN_TEXT_EXTS = new Set([
   ".txt",
@@ -104,19 +91,9 @@ export function previewKindFor(source: FilePreviewSource): PreviewKind {
   if (isImage(source, ext)) return "image";
   if (VIDEO_EXTS.has(ext) || mime.startsWith("video/")) return "video";
   if (MARKDOWN_EXTS.has(ext) || mime === "text/markdown") return "markdown";
-  if (
-    DOCX_EXTS.has(ext) ||
-    mime ===
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-  )
-    return "docx";
-  if (
-    XLSX_EXTS.has(ext) ||
-    mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-  )
-    return "xlsx";
-  if (OFFICE_BINARY_EXTS.has(ext) || OFFICE_TEXT_MIMES.has(mime))
-    return "office-text";
+  // Office formats without a browser fallback use extracted text if PDF conversion fails.
+  const office = officeKind(source.filename || "", mime);
+  if (office) return office;
   // Catches both extension-based mappings (.js, .ts, .go, .vue, .lua, …)
   // and special filenames without extensions (Dockerfile, Makefile, …).
   if (langForFilename(source.filename || "")) return "code";

@@ -46,8 +46,8 @@ vi.mock("@/lib/quiz-judge", () => ({
   readFileAsBase64: mocks.readFileAsBase64,
 }));
 
-vi.mock("@/lib/photo-upload", async (original) => ({
-  ...(await original<typeof import("@/lib/photo-upload")>()),
+vi.mock("@/core/composer/photos", async (original) => ({
+  ...(await original<typeof import("@/core/composer/photos")>()),
   preparePhoto: mocks.preparePhoto,
 }));
 
