@@ -157,6 +157,10 @@ def install(monkeypatch):
                     if subject == "gradus/" + casdoor_name(uid, row["username"])
                 ],
             }
+        elif operation == "get-roles":
+            data = []
+        elif operation == "update-user":
+            data = "Affected"
         elif operation == "get-permissions":
             # Casdoor filters with a substring match on the stored field.
             field, value = (request.url.params.get(key, "") for key in ("field", "value"))
@@ -216,5 +220,10 @@ def install(monkeypatch):
     monkeypatch.setattr(casdoor_grants, "load_grant", load_grant)
     monkeypatch.setattr(casdoor_grants, "has_individual_grant", lambda uid: uid in _grants)
     monkeypatch.setattr(provisioning, "forbid_account", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        casdoor_grants,
+        "_writer",
+        lambda: provisioning.MigrationWriter(config, transport=transport),
+    )
     monkeypatch.setattr(provisioning, "enable_account", lambda *a, **kw: None)
     return client

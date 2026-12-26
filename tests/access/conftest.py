@@ -1,6 +1,7 @@
 """Reuse the isolated multi-user fixtures for facade tests."""
 
 from collections import defaultdict
+from contextlib import nullcontext
 
 import pytest
 
@@ -27,6 +28,7 @@ def fresh_account_event_handlers(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def account_lifecycle_provider(monkeypatch):
-    from deeptutor.access import provisioning
+    from deeptutor.access import casdoor_grants, provisioning
 
     monkeypatch.setattr(provisioning, "forbid_account", lambda *args, **kwargs: None)
+    monkeypatch.setattr(casdoor_grants, "clearing_account", lambda *a, **kw: nullcontext())

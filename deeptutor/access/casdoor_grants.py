@@ -561,6 +561,74 @@ def _save_lock(user_id, *, scope="user"):
         connection.close()
 
 
+@contextmanager
+def clearing_account(user_id, *, actor):
+    """Remove all that Casdoor holds for a shut-out account while the caller deletes it.
+
+    Nothing can be granted to the account until the caller is done. After a failure it can be
+    called again and goes on with what is left.
+    """
+    with _save_lock("default-editor", scope="system"), _save_lock(user_id):
+        try:
+            _clear_account(user_id, actor=actor)
+        except Exception as exc:
+            logger.error(
+                "Casdoor permissions of a deleted account remain user_id=%s reason=%s",
+                user_id,
+                exc if isinstance(exc, ProvisioningError) else type(exc).__name__,
+            )
+            raise ProvisioningError(
+                "The account is disabled but keeps its permissions; delete it again",
+                category="retry_required",
+            ) from None
+        yield
+
+
+def _clear_account(user_id, *, actor):
+    from deeptutor.multi_user.identity import get_user_by_id
+
+    found = get_user_by_id(user_id)
+    if found is None:
+        return  # Another request has deleted it.
+    name = casdoor_name(user_id, found[0])
+    writer = _writer()
+    try:
+        subject = writer.config.organization + "/" + name
+
+        def naming(rows):
+            return [row for row in rows if subject in (row.get("users") or [])]
+
+        def permissions():
+            return [
+                row
+                for row in writer.permission_rows(subject=subject)
+                if row.get("model") == writer.config.model_id
+            ]
+
+        def others(row):
+            return [user for user in row["users"] if user != subject]
+
+        for role in naming(writer.role_rows()):
+            writer.set_members("role", role, others(role), actor=actor)
+        # Denials last: a stop halfway must not leave more allowed than before.
+        for row in sorted(
+            permissions(), key=lambda row: str(row.get("effect") or "").lower() == "deny"
+        ):
+            if others(row) or row.get("groups") or row.get("roles"):
+                writer.set_members("permission", row, others(row), actor=actor)
+            else:
+                writer.delete_permission(row, actor=actor)
+        user = writer.read("user", {"owner": writer.config.organization, "id": user_id}, by_id=True)
+        if user is not None and user.get("groups"):
+            if user.get("id") != user_id or user.get("owner") != writer.config.organization:
+                raise ProvisioningError("account identity mismatch")
+            writer.set_user_groups(user, [], actor=actor)
+        if permissions() or naming(writer.role_rows()):
+            raise ProvisioningError("Permission removal could not be verified")
+    finally:
+        writer.close()
+
+
 def save_grant(user_id, grant, *, actor):
     with _save_lock("default-editor", scope="system"), _save_lock(user_id):
         return _save_grant(user_id, grant, actor=actor)

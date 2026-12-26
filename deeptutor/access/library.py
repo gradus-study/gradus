@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 from .account import Principal, current_principal, registered_users
 from .casdoor_grants import RuntimeGrantWriter, _save_lock, _subject
@@ -178,7 +178,11 @@ def grant_access(kb_ref: str, *, kind: str, subject: str, access: str) -> dict:
     actions = ("read", "use") if access == "read" else ("read", "use", "write")
     writer = _writer()
     try:
-        with library_lock(resource):
+        # The account's lock too: the account may be in the middle of being deleted.
+        account_lock = _save_lock(subject) if kind == "user" else nullcontext()
+        with library_lock(resource), account_lock:
+            if kind == "user":
+                target = _subject(subject)
             resource, actor = _authorized(kb_ref)
             value = _access_policy(
                 Permission(target, encode(ResourceType.knowledge_base, resource), actions).object()

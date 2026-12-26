@@ -552,7 +552,11 @@ def delete_user(username: str) -> bool:
             raise
     # Keep the disabled record on a provider failure so retry uses the same id.
     _finish_disable(user_id, actor)
-    with _users_write():
+    from deeptutor.access import casdoor_grants
+
+    # Not an event handler: a failure there is only logged, and the next account
+    # of this name would start with these permissions.
+    with casdoor_grants.clearing_account(user_id, actor=actor), _users_write():
         users = load_users()
         if users.get(username, {}).get("id") != user_id:
             return False
