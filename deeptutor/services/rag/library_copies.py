@@ -445,7 +445,13 @@ def _library_reading(session_id: str, attachment_id: str, filename: str) -> _Rea
         return None
     folder, name = found
     row = recognition_of(folder, name)
-    if name in (_metadata(folder).get("file_hashes") or {}):
+    try:
+        hashes = _metadata(folder).get("file_hashes") or {}
+    except MetadataReadError:
+        if ref:
+            return _Reading("failed")
+        hashes = {}  # The index below still tells whether a shared book can be read.
+    if name in hashes:
         return _Reading("done", tuple(row.gap_pages) if row else ())
     if row and row.state != "ingested":
         return _Reading("running" if row.state in {"queued", "ocr_running"} else "failed")

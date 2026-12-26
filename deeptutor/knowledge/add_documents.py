@@ -798,6 +798,9 @@ async def _bootstrap_index_from_files(
 
     requested = {str(Path(path).resolve()): str(Path(path)) for path in source_files}
     confirmed: set[str] = set()
+    # Unreadable records stop here, before the index is built.
+    with shared_path_lock(metadata_file):
+        recorded_before = _read_metadata(metadata_file).get("file_hashes") or {}
 
     def on_indexed_file(paths: list[str]) -> None:
         for path in paths:
@@ -827,7 +830,10 @@ async def _bootstrap_index_from_files(
             metadata = _read_metadata(metadata_file)
             file_hashes = metadata.setdefault("file_hashes", {})
             for name, digest in indexed_hashes.items():
-                file_hashes.setdefault(name, digest)
+                # A record written meanwhile is of a newer file; a file may also be gone.
+                unchanged = file_hashes.get(name) == recorded_before.get(name)
+                if unchanged and (raw_dir / name).is_file():
+                    file_hashes[name] = digest
             metadata["rag_provider"] = provider
             metadata["needs_reindex"] = False
             ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

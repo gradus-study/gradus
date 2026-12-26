@@ -325,21 +325,53 @@ def test_library_reading_marks_unreadable_copy_failed(monkeypatch):
     )
 
 
-def test_student_search_keeps_each_file_when_copy_state_is_unknown(monkeypatch):
-    from deeptutor.knowledge.metadata import MetadataReadError
-    import deeptutor.services.rag as rag_service
+def test_a_shared_book_stays_readable_when_its_library_has_damaged_records(records, monkeypatch):
+    from deeptutor.services.rag import library_copies
 
-    def state(_session, name):
-        if name == "unknown":
-            raise MetadataReadError("metadata unavailable")
-        return "deleted" if name == "deleted" else "kept"
+    records.path.write_bytes(b'{"file_hashes":')
+    monkeypatch.setattr(library_copies, "library_copy", lambda *_: "")
+    monkeypatch.setattr(library_copies, "_shared_book", lambda *_: (records.kb, "notes.txt"))
+    monkeypatch.setattr(library_copies, "recognition_of", lambda *_: None)
+    monkeypatch.setattr(library_copies, "is_worked_on", lambda *_: False)
+    monkeypatch.setattr(library_copies, "_searchable", lambda *_: {"notes.txt"})
 
-    monkeypatch.setattr(rag_service, "library_copy_state", state)
-    from deeptutor.adapters.tm_service.student_content_search import _still_there
-
-    assert _still_there("session", ["unknown", "deleted", "kept"]) == frozenset(
-        {"unknown", "kept"}
+    assert library_copies._library_reading("session", "attachment", "notes.txt") == (
+        library_copies._Reading("done")
     )
+
+
+@pytest.mark.parametrize("gone", [False, True])
+def test_first_index_replaces_an_old_hash_only_of_a_present_file(records, monkeypatch, gone):
+    documents._write_metadata(records.path, {"file_hashes": {"notes.txt": "old"}})
+
+    class Service:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def initialize(self, **kwargs):
+            kwargs["indexed_file_callback"]([str(records.source)])
+            return True
+
+        def _resolve_provider(self, _name):
+            return "tm_fts"
+
+    monkeypatch.setattr(documents, "RAGService", Service)
+    real_hashes = documents.hashes_for_indexed_files
+
+    def hash_then_delete(paths, raw_dir):
+        hashes = real_hashes(paths, raw_dir)
+        if gone:
+            records.source.unlink()
+        return hashes
+
+    monkeypatch.setattr(documents, "hashes_for_indexed_files", hash_then_delete)
+    asyncio.run(
+        documents._bootstrap_index_from_files(
+            "kb", [str(records.source)], str(records.kb.parent), records.manager
+        )
+    )
+    recorded = json.loads(records.path.read_text())["file_hashes"]["notes.txt"]
+    assert (recorded == "old") is gone
 
 
 @pytest.mark.parametrize(
