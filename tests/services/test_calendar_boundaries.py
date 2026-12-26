@@ -6,7 +6,12 @@ import threading
 
 import pytest
 
-from deeptutor.services.calendar.models import EventInput, EventPatch, EventPatchRequest
+from deeptutor.services.calendar.models import (
+    CreateCalendar,
+    EventInput,
+    EventPatch,
+    EventPatchRequest,
+)
 from deeptutor.services.calendar.recurrence import parse_instant
 from deeptutor.services.calendar.store import CalendarStore
 
@@ -116,6 +121,252 @@ def test_deleted_month_end_cannot_be_reintroduced_by_an_override(store):
     ]
     store.restore(deleted["undo_token"])
     assert listing(store, "2026-01-01T00:00:00Z", "2026-07-01T00:00:00Z") == before
+
+
+def test_editing_one_occurrence_twice_keeps_both_changes(store):
+    event = store.create(
+        EventInput(
+            title="Study",
+            start="2026-01-05T09:00:00Z",
+            end="2026-01-05T10:00:00Z",
+            rrule="FREQ=WEEKLY;COUNT=3",
+        )
+    )["event"]
+    key = "2026-01-12T09:00:00Z"
+    store.update(
+        event.id,
+        EventPatchRequest(scope="this", occurrence=key, changes=EventPatch(title="Review")),
+    )
+    store.update(
+        event.id,
+        EventPatchRequest(scope="this", occurrence=key, changes=EventPatch(notes="Chapter 2")),
+    )
+
+    rows = listing(store, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z")
+    assert [(row.start, row.title, row.notes, row.occurrence) for row in rows] == [
+        ("2026-01-05T09:00:00Z", "Study", "", "2026-01-05T09:00:00Z"),
+        ("2026-01-12T09:00:00Z", "Review", "Chapter 2", key),
+        ("2026-01-19T09:00:00Z", "Study", "", "2026-01-19T09:00:00Z"),
+    ]
+
+
+def test_following_rename_preserves_later_single_edits(store):
+    event = store.create(
+        EventInput(
+            title="Study",
+            start="2026-01-05T09:00:00Z",
+            end="2026-01-05T10:00:00Z",
+            rrule="FREQ=WEEKLY;COUNT=5",
+        )
+    )["event"]
+    store.update(
+        event.id,
+        EventPatchRequest(
+            scope="this",
+            occurrence="2026-01-26T09:00:00Z",
+            changes=EventPatch(
+                title="Moved study", start="2026-01-27T11:00:00Z", end="2026-01-27T12:00:00Z"
+            ),
+        ),
+    )
+    store.update(
+        event.id,
+        EventPatchRequest(
+            scope="following",
+            occurrence="2026-01-12T09:00:00Z",
+            changes=EventPatch(title="Seminar"),
+        ),
+    )
+
+    rows = listing(store, "2026-01-01T00:00:00Z", "2026-02-10T00:00:00Z")
+    assert [(row.start, row.title, row.occurrence) for row in rows] == [
+        ("2026-01-05T09:00:00Z", "Study", "2026-01-05T09:00:00Z"),
+        ("2026-01-12T09:00:00Z", "Seminar", "2026-01-12T09:00:00Z"),
+        ("2026-01-19T09:00:00Z", "Seminar", "2026-01-19T09:00:00Z"),
+        ("2026-01-27T11:00:00Z", "Moved study", "2026-01-26T09:00:00Z"),
+        ("2026-02-02T09:00:00Z", "Seminar", "2026-02-02T09:00:00Z"),
+    ]
+
+
+def test_following_reschedule_clears_later_single_edits(store):
+    event = store.create(
+        EventInput(
+            title="Study",
+            start="2026-01-05T09:00:00Z",
+            end="2026-01-05T10:00:00Z",
+            rrule="FREQ=WEEKLY;COUNT=5",
+        )
+    )["event"]
+    store.update(
+        event.id,
+        EventPatchRequest(
+            scope="this",
+            occurrence="2026-01-26T09:00:00Z",
+            changes=EventPatch(
+                title="Moved study", start="2026-01-27T11:00:00Z", end="2026-01-27T12:00:00Z"
+            ),
+        ),
+    )
+    store.update(
+        event.id,
+        EventPatchRequest(
+            scope="following",
+            occurrence="2026-01-12T09:00:00Z",
+            changes=EventPatch(
+                start="2026-01-13T10:00:00Z",
+                end="2026-01-13T11:00:00Z",
+            ),
+        ),
+    )
+
+    rows = listing(store, "2026-01-01T00:00:00Z", "2026-02-10T00:00:00Z")
+    assert [(row.start, row.title, row.occurrence) for row in rows] == [
+        ("2026-01-05T09:00:00Z", "Study", "2026-01-05T09:00:00Z"),
+        ("2026-01-13T10:00:00Z", "Study", "2026-01-13T10:00:00Z"),
+        ("2026-01-20T10:00:00Z", "Study", "2026-01-20T10:00:00Z"),
+        ("2026-01-27T10:00:00Z", "Study", "2026-01-27T10:00:00Z"),
+        ("2026-02-03T10:00:00Z", "Study", "2026-02-03T10:00:00Z"),
+    ]
+
+
+def test_delete_following_removes_moved_single_edit(store):
+    event = store.create(
+        EventInput(
+            title="Study",
+            start="2026-01-05T09:00:00Z",
+            end="2026-01-05T10:00:00Z",
+            rrule="FREQ=WEEKLY;COUNT=5",
+        )
+    )["event"]
+    moved = store.update(
+        event.id,
+        EventPatchRequest(
+            scope="this",
+            occurrence="2026-01-19T09:00:00Z",
+            changes=EventPatch(
+                title="Moved study", start="2026-01-30T11:00:00Z", end="2026-01-30T12:00:00Z"
+            ),
+        ),
+    )
+    rows = listing(store, "2026-01-01T00:00:00Z", "2026-02-10T00:00:00Z")
+    moved_occurrence = next(row for row in rows if row.title == "Moved study")
+    deleted = store.delete(moved_occurrence.event_id, "following", "2026-01-12T09:00:00Z")
+
+    assert [
+        (row.start, row.title, row.occurrence)
+        for row in listing(store, "2026-01-01T00:00:00Z", "2026-02-10T00:00:00Z")
+    ] == [("2026-01-05T09:00:00Z", "Study", "2026-01-05T09:00:00Z")]
+    assert deleted["revision"] == moved["revision"] + 1
+
+
+def test_dragging_all_day_series_moves_every_date(store):
+    event = store.create(
+        EventInput(
+            title="Study day",
+            start="2026-01-05",
+            end="2026-01-07",
+            all_day=True,
+            rrule="FREQ=WEEKLY;COUNT=3",
+        )
+    )["event"]
+    store.update(
+        event.id,
+        EventPatchRequest(
+            scope="all",
+            occurrence="2026-01-12",
+            changes=EventPatch(start="2026-01-14", end="2026-01-17"),
+        ),
+    )
+
+    rows = listing(store, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z")
+    assert [(row.start, row.end, row.title, row.occurrence) for row in rows] == [
+        ("2026-01-07", "2026-01-10", "Study day", "2026-01-07"),
+        ("2026-01-14", "2026-01-17", "Study day", "2026-01-14"),
+        ("2026-01-21", "2026-01-24", "Study day", "2026-01-21"),
+    ]
+
+
+def test_renaming_all_keeps_override_dates_and_renames_them_too(store):
+    event = store.create(
+        EventInput(
+            title="Study",
+            start="2026-01-05T09:00:00Z",
+            end="2026-01-05T10:00:00Z",
+            rrule="FREQ=WEEKLY;COUNT=3",
+        )
+    )["event"]
+    store.update(
+        event.id,
+        EventPatchRequest(
+            scope="this",
+            occurrence="2026-01-12T09:00:00Z",
+            changes=EventPatch(
+                title="Moved study", start="2026-01-13T11:00:00Z", end="2026-01-13T12:00:00Z"
+            ),
+        ),
+    )
+    store.update(
+        event.id,
+        EventPatchRequest(
+            scope="all",
+            occurrence="2026-01-19T09:00:00Z",
+            changes=EventPatch(title="Seminar"),
+        ),
+    )
+
+    rows = listing(store, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z")
+    assert [(row.start, row.title, row.occurrence) for row in rows] == [
+        ("2026-01-05T09:00:00Z", "Seminar", "2026-01-05T09:00:00Z"),
+        ("2026-01-13T11:00:00Z", "Seminar", "2026-01-12T09:00:00Z"),
+        ("2026-01-19T09:00:00Z", "Seminar", "2026-01-19T09:00:00Z"),
+    ]
+
+
+def test_edit_rejects_date_outside_series(store):
+    event = store.create(
+        EventInput(
+            title="Study",
+            start="2026-01-05T09:00:00Z",
+            end="2026-01-05T10:00:00Z",
+            rrule="FREQ=WEEKLY;COUNT=3",
+        )
+    )["event"]
+    with pytest.raises(ValueError, match="does not belong to this series"):
+        store.update(
+            event.id,
+            EventPatchRequest(
+                scope="this",
+                occurrence="2026-01-13T09:00:00Z",
+                changes=EventPatch(title="Wrong date"),
+            ),
+        )
+    assert [
+        (row.start, row.title, row.occurrence)
+        for row in listing(store, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z")
+    ] == [
+        ("2026-01-05T09:00:00Z", "Study", "2026-01-05T09:00:00Z"),
+        ("2026-01-12T09:00:00Z", "Study", "2026-01-12T09:00:00Z"),
+        ("2026-01-19T09:00:00Z", "Study", "2026-01-19T09:00:00Z"),
+    ]
+
+
+def test_undo_deleted_calendar_fails_without_restoring_events(store):
+    calendar = store.create_calendar(CreateCalendar(name="Temporary", color="#112233"))["calendar"]
+    event = store.create(
+        EventInput(
+            calendar_id=calendar.id,
+            title="Study",
+            start="2026-01-05T09:00:00Z",
+            end="2026-01-05T10:00:00Z",
+            rrule="FREQ=WEEKLY;COUNT=2",
+        )
+    )["event"]
+    deleted_event = store.delete(event.id)
+    store.delete_calendar(calendar.id)
+
+    with pytest.raises(ValueError, match="calendar has been deleted"):
+        store.restore(deleted_event["undo_token"])
+    assert listing(store, "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z") == []
 
 
 def test_simultaneous_partial_edits_keep_both_fields_and_revisions(store):

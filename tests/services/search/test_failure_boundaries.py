@@ -119,6 +119,30 @@ def test_private_page_is_rejected_before_contacting_reader(reader_http, url):
     assert calls == []
 
 
+@pytest.mark.parametrize(
+    "host,resolve",
+    [
+        ("unknown.example", "failure"),
+        ("localhost", "success"),
+        ("printer.local", "success"),
+    ],
+    ids=["dns-resolution-fails", "localhost", "local-domain"],
+)
+def test_unresolved_and_local_page_hosts_are_rejected(reader_http, monkeypatch, host, resolve):
+    _, calls = reader_http
+
+    def getaddrinfo(*_args, **_kwargs):
+        if resolve == "failure":
+            raise socket.gaierror("synthetic lookup failure")
+        return [(2, 1, 6, "", ("93.184.216.34", 443))]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    with pytest.raises(WebServiceError) as caught:
+        asyncio.run(WebServiceFacade().fetch(FetchQuery(url=f"https://{host}/")))
+    assert caught.value.source_status.error_code == "disallowed_host"
+    assert calls == []
+
+
 def test_reader_redirect_to_private_host_is_not_followed(reader_http):
     transport, calls = reader_http
     transport.handler = lambda _request: httpx.Response(
