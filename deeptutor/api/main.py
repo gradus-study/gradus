@@ -154,6 +154,10 @@ async def _application_lifespan(app: FastAPI):
         from deeptutor.services.rag import install_library_ports
 
         install_library_ports(library_copy_ports())
+        from deeptutor.access.account import AccountEvent, subscribe
+        from deeptutor.services.kb_catalog.reading import forget_account
+
+        subscribe(AccountEvent.deleted, forget_account)
     migration_reports = await application_container.run_startup_data_migrations()
     legacy_reports = migration_reports["legacy_chat"]
     migrated_reports = [report for report in legacy_reports if report.get("source_hash")]

@@ -28,7 +28,7 @@
 | `deeptutor/services/rag/__init__.py` 导出的名字 | 后端其他代码。`read_source_text`、`source_text_image` 不查权限，调用方要先查 |
 | `deeptutor/evidence/catalog.py`、`deeptutor/services/kb_catalog/books.py` 的 `BookCatalog` | 书目 |
 | `deeptutor/learning/qbank/service.py` 的 `QuestionBankService` | 题库选题，结果不带答案。答案只由 `QuestionBankStore.get_solution` 取 |
-| `deeptutor/api/routers/` 的 `kb_catalog.py`、`knowledge.py`、`question_bank.py` | 管理页面 |
+| `deeptutor/api/routers/` 的 `kb_catalog.py`、`knowledge.py`、`question_bank.py` | 管理页面；`kb_catalog.py` 还有书架用的阅读位置和最近在读 |
 
 接口文件是 [contracts/](../../../contracts/CONTRACTS.md) 里的 `dt.retrieval_search`、`dt.retrieval_figures`、`dt.source_text` 和 `dt.error`。`contracts/vendor/gradus-ocr/` 由识别服务提供，只同步，不手改。
 
@@ -98,6 +98,8 @@
 | 著录信息 | 课本的作者、出版社、年份、版次、ISBN 等著录项 | 证据 |
 | 用途 | 课本的属性：教材、手册、考研辅导等；检索按用途分开 | 证据 |
 | 学科 | 课本的属性，一本课本可属一个或多个学科；本轮按哪个学科检索由讲解在请求标准里给出 | 证据 |
+| 阅读位置 | 一个账号在一本课本或资料里最后翻到的页，和翻到那页的时间。只用来回到那一页，不表示学过 | 证据 |
+| 最近在读 | 一个账号有阅读位置、现在还能打开的课本和资料，按时间从新到旧 | 证据 |
 
 **题库**
 
