@@ -1,9 +1,1 @@
-{
-  "e2e/chat-header-overlap.audit.ts": "Out of date: looks for the removed 'Customize page' button.",
-  "e2e/reader-chapter-toc.audit.ts": "Out of date: 3 of 4 fail, expecting Chinese text on an English page.",
-  "e2e/reader-header-autohide.audit.ts": "Out of date: 3 of 4 fail, the stand-in book no longer opens fully.",
-  "e2e/reader-zoom.audit.ts": "Out of date: the stand-in book no longer opens.",
-  "e2e/settings-navigation.audit.ts": "Out of date: 15 of 16 fail on the current settings pages.",
-  "e2e/tm-mastery.audit.ts": "Needs the id of an existing course. turn-lifecycle asks in learning mode through the real tutor.",
-  "learning-source-scroll.audit.ts": "Out of date: the stand-in replies no longer open the source picker."
-}
+{}

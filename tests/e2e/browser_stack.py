@@ -11,6 +11,8 @@ through its arguments or a log.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -19,6 +21,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -38,7 +41,7 @@ def free_port() -> int:
 
 
 def write_model_settings(home: Path, model_url: str) -> None:
-    """Point the backend's own model, and the one for titles and other side jobs, at *model_url*."""
+    """Point the backend's own model, the one for side jobs and the one for search vectors at *model_url*."""
     profile = {
         "id": "scripted",
         "name": "Scripted",
@@ -54,7 +57,10 @@ def write_model_settings(home: Path, model_url: str) -> None:
         "active_model_id": "scripted",
         "profiles": [profile],
     }
-    catalog = {"version": 1, "connections": [], "services": {"llm": service, "task": service}}
+    vectors = {"id": "scripted", "name": "Scripted", "model": "scripted", "dimension": "8"}
+    embedding = {**service, "profiles": [{**profile, "models": [vectors]}]}
+    services = {"llm": service, "task": service, "embedding": embedding}
+    catalog = {"version": 1, "connections": [], "services": services}
     path = home / "data/user/settings/model_catalog.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(catalog), encoding="utf-8")
@@ -75,6 +81,36 @@ def wait_until_up(name: str, url: str, process: subprocess.Popen[bytes]) -> None
             pass
         time.sleep(0.3)
     raise SystemExit(f"{name} did not answer within {START_SECONDS} seconds")
+
+
+def stop(process: subprocess.Popen[bytes]) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+class ControlServer(ThreadingHTTPServer):
+    """Lets a test restart the backend: POST /restart-backend answers once it is up again."""
+
+    daemon_threads = True
+
+    def __init__(self, restart_backend: Callable[[], None]) -> None:
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                if self.path != "/restart-backend":
+                    self.send_error(404)
+                    return
+                restart_backend()
+                self.send_response(204)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: object) -> None:
+                return None
+
+        super().__init__(("127.0.0.1", 0), Handler)
 
 
 def main() -> int:
@@ -126,12 +162,24 @@ def main() -> int:
     # A cancelled job ends this process with SIGTERM, and the programs must not outlive it.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     running: dict[str, subprocess.Popen[bytes]] = {}
+
+    def start(name: str) -> None:
+        with (options.logs / f"{name}.log").open("ab") as log:
+            running[name] = subprocess.Popen(
+                programs[name][0], cwd=ROOT, env=environment, stdout=log, stderr=subprocess.STDOUT
+            )
+
+    def restart_backend() -> None:
+        stop(running["backend"])
+        start("backend")
+        wait_until_up("backend", programs["backend"][1], running["backend"])
+
+    control = ControlServer(restart_backend)
+    threading.Thread(target=control.serve_forever, daemon=True).start()
     try:
-        for name, (command, _) in programs.items():
-            with (options.logs / f"{name}.log").open("wb") as log:
-                running[name] = subprocess.Popen(
-                    command, cwd=ROOT, env=environment, stdout=log, stderr=subprocess.STDOUT
-                )
+        for name in programs:
+            (options.logs / f"{name}.log").unlink(missing_ok=True)
+            start(name)
         for name, (_, url) in programs.items():
             wait_until_up(name, url, running[name])
         print("The app is up.", flush=True)
@@ -139,6 +187,7 @@ def main() -> int:
             **os.environ,
             "WEB_BASE_URL": web,
             "E2E_MODEL_URL": model,
+            "E2E_CONTROL_URL": f"http://127.0.0.1:{control.server_port}",
             "E2E_USERNAME": settings["GRADUS_DEV_USERNAME"],
             "E2E_PASSWORD": settings["GRADUS_DEV_PASSWORD"],
         }
@@ -152,10 +201,7 @@ def main() -> int:
         for process in running.values():
             process.terminate()
         for process in running.values():
-            try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
+            stop(process)
 
 
 if __name__ == "__main__":

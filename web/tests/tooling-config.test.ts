@@ -97,7 +97,7 @@ test("package exposes deterministic frontend checks", () => {
   );
   assert.equal(
     scripts["test:e2e"],
-    "playwright test --project=critical-turns --project=signed-in-pages --project=mobile-keyboard-webkit",
+    "playwright test --project=critical-turns --project=signed-in-pages --project=mobile-keyboard-webkit --project=backend-restart",
   );
 });
 
