@@ -20,7 +20,7 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "ad4cc4f95b28a025ae279130667f5cec87be78cc7630b3772211050960832a51",
+    "sha256": "9cdd42a71fc2f59047e5c4760286895e6ca1242f9a470c9e468e9cace1a4851d",
     "version": 61
   },
   "dialogue/planner/runtime/course_points": {
@@ -28,8 +28,8 @@
     "version": 7
   },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "dbdc98222bfba8d724f41b22f0ae7330cace2a91ad22859f080e9a20d80cb8e7",
-    "version": 14
+    "sha256": "664c105c54e3deb262ffe25a6e2a817ed33c64e9815a6f30c0fdbc5346651b7f",
+    "version": 15
   },
   "dialogue/planner/runtime/turn_user": {
     "sha256": "59db5c1fe7368d226f1a9a2165fde544f9a2f64e998ba307baf2eb8da5bc54de",
@@ -76,7 +76,7 @@
     "version": 5
   },
   "dialogue/planner/wiki/C1-own-work-or-conjecture": {
-    "sha256": "ebb593022d727a2b5651d4b81cb05507156c56d1899cc1f3c406c4d62e20733c",
+    "sha256": "2a4cbc15963df2a4c1a0750890e83d7325c901640df67741a9cd56b8b0f45989",
     "version": 10
   },
   "dialogue/planner/wiki/C2-noticed-a-contradiction": {
@@ -124,7 +124,7 @@
     "version": 3
   },
   "dialogue/planner/wiki/T3-how-much-per-turn": {
-    "sha256": "fec1d17348015a0cc8f5a4de5a5355f220d221d6bc1f6704d2233e6d094fd63a",
+    "sha256": "ecb2cafdb1ba8410f3e0afd604ceb17c7c60b1b4ba41d3f169fce63aabfaa36e",
     "version": 8
   },
   "dialogue/planner/wiki/T4-compare-with-known": {

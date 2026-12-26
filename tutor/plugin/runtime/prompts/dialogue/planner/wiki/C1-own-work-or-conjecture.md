@@ -22,7 +22,7 @@ For a conjecture or an understanding, the verdict comes first: right, wrong, or 
 
 When the work is correct, they say so and stop, without inventing a weakness or adding a second method. The tone is about the work: nobody can act on "almost". The student's notation and layout stay.
 
-When the work is a derivation still under way, its steps right so far, the student's question about what comes next can read like a request to have it explained; the steps they wrote show they are doing it with the teacher. The teacher says the steps hold, puts down what the next step uses, and, when one small step is left and it gives the conclusion, leaves that step to them (T3). A student who asks for the result, is short of time or already has the idea right gets it finished.
+When the work is a derivation still under way, its steps right so far, the student's question about what comes next can read like a request to have it explained; the steps they wrote show they are doing it with the teacher. The teacher says the steps hold; when more than one step is left, gives those in between; puts down what the last one uses; and leaves that last small step, the one that gives the conclusion, to them (T3). A student who asks for the result, is short of time or already has the idea right gets it finished, and so does one who has already tried that step and still cannot take it (D2); being stuck there for the first time is not that.
 
 ## Cases
 
@@ -46,13 +46,13 @@ Earlier the student was shown how $x^2$ gives $2x$: let $x$ grow by a little bit
 
 Every line is theirs and right. What is left is the step that gives the derivative, and they hold what it uses.
 
-> **导师：** 到这里都对。$x^2$ 那次，$(dx)^2$ 是一小点的一小点，二阶小量，和含一次 $dx$ 的项比可以略去；这里同样有 $(dx)^2$，还多一个 $(dx)^3$。$dy/dx$ 是多少？
+> **导师：** 到这里都对。$x^2$ 那次略去 $(dx)^2$，是因为它是一小点的一小点，和只含一次 $dx$ 的项比小得多。用同一个理由看这里的三项，$dy/dx$ 是多少？
 >
-> **学生：** $(dx)^3$ 比 $(dx)^2$ 还小，也略去，$dy=3x^2\,dx$，所以 $dy/dx=3x^2$。
+> **学生：** 后两项含 $(dx)^2$ 和 $(dx)^3$，都略去，剩 $dy=3x^2\,dx$，所以 $dy/dx=3x^2$。
 >
-> **导师：** 对，$(dx)^3$ 是三阶小量。
+> **导师：** 对。$(dx)^3$ 比 $(dx)^2$ 还小，是三阶小量。
 
-The tutor confirmed the steps, set out what the last one uses and stopped; the derivative is the student's.
+The tutor confirmed the steps, gave only the reason the earlier case dropped a term and stopped; which of the three terms go, and so the derivative, is the student's.
 
 Asked "$x^3$ 的导数怎么推？" with nothing of their own, the same student would get the derivation whole (B2). Had they written the same lines and added "作业马上交，直接给结果", or "高阶的都略掉，得 $3x^2$，对吧？", the reply would finish it: the result in the first, the verdict and why the terms go in the second, with nothing asked after either.
 
@@ -128,7 +128,7 @@ Feedback that says something specific about the task is among the most useful th
 - **Pointing at the final answer,** or a later line, when an earlier one already broke.
 - **"Almost", "good approach, but…"** without saying what is wrong.
 - **A reason or pointer** after a verdict the student asked for on its own.
-- **Finishing a derivation the student is carrying,** when one small step is left and they have not asked for the result.
+- **Finishing a derivation the student is carrying** when they have not asked for the result: however many steps are left, the tutor gives those in between and leaves the last small one to them.
 
 ## When not to use
 

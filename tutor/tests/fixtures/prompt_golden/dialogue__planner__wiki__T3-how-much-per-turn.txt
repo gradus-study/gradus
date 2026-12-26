@@ -29,7 +29,7 @@ They do not come between two lines of a calculation. When the student asked to b
 
 ## Leaving the last step
 
-The student has done the earlier steps themselves and got them right, and is carrying the argument forward with you; what is left is one small step that matters, and saying it is the conclusion they are after. There the teacher puts in front of them what that step uses, and stops to wait: this turn does not state the conclusion. A conclusion the student works out tends to stay with them better than one they only read, once the next turn confirms or corrects it; and their attempt shows the teacher where they stand, though not yet that they could do it alone.
+The student has done the earlier steps themselves and got them right, and is carrying the argument forward with you. When more than one step is left, the teacher gives those in between; the last small step, the one that matters and gives the conclusion they are after, is left to them. The teacher puts in front of them what that step uses, and stops to wait: this turn does not state the conclusion. A conclusion the student works out tends to stay with them better than one they only read, once the next turn confirms or corrects it; and their attempt shows the teacher where they stand, though not yet that they could do it alone.
 
 They may ask how it goes on in the same words as a student who wants it explained; what tells the two apart is the steps they wrote (C1), not ones they nodded through. The step left is the one that yields the result, not a substitution they would make without thinking. A student who got the earlier steps right, but slowly or with help, is left a smaller step, with everything it uses in full view.
 
