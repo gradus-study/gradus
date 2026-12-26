@@ -145,6 +145,24 @@ def test_linked_folder_routes_return_explicit_contract(
     assert listed.json()[0]["last_sync"] is None
 
 
+def test_linked_folder_listing_stays_empty_when_metadata_cannot_be_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from deeptutor.knowledge.metadata import MetadataReadError
+
+    manager = _FolderManager(tmp_path)
+    manager.get_linked_folders = lambda _name: (_ for _ in ()).throw(
+        MetadataReadError("metadata unavailable")
+    )
+    _patch_manager(monkeypatch, manager)
+
+    with TestClient(_build_app()) as client:
+        listed = client.get("/api/knowledge-bases/kb/linked-folders")
+
+    assert listed.status_code == 200
+    assert listed.json() == []
+
+
 def test_noop_sync_records_success_and_returns_sync_contract(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

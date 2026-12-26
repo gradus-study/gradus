@@ -32,6 +32,7 @@ from deeptutor.access.library import list_access
 from deeptutor.core.errors import AccessError
 from deeptutor.knowledge.kb_types import is_connected_kb
 from deeptutor.knowledge.library_work import is_worked_on
+from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.knowledge.unfinished import unfinished_files
 from deeptutor.services.config.runtime_settings import get_chat_attachment_limits
 from deeptutor.services.ocr_incremental.kb_hashes import stream_sha256
@@ -385,6 +386,8 @@ def library_copy_state(session_id: str, attachment_id: str) -> Literal["kept", "
         return None
     try:
         return "kept" if _find_copy(ref, attachment_id) else "deleted"
+    except MetadataReadError:
+        return "kept"
     except (AccessError, ValueError) as exc:
         return "deleted" if getattr(exc, "status_code", 404) == 404 else "kept"
 
@@ -406,7 +409,7 @@ def _was_left(session_id: str, attachment_id: str) -> bool:
     ref = library_copy(session_id, attachment_id)
     try:
         found = _find_copy(ref, attachment_id) if ref else None
-    except (AccessError, ValueError):
+    except (AccessError, MetadataReadError, ValueError):
         return False
     if found is None:
         return False
@@ -434,13 +437,21 @@ def _library_reading(session_id: str, attachment_id: str, filename: str) -> _Rea
             if ref
             else _shared_book(session_id, attachment_id, filename)
         )
+    except MetadataReadError:
+        return _Reading("failed")
     except (AccessError, ValueError):
         return None
     if found is None:
         return None
     folder, name = found
     row = recognition_of(folder, name)
-    if name in (_metadata(folder).get("file_hashes") or {}):
+    try:
+        hashes = _metadata(folder).get("file_hashes") or {}
+    except MetadataReadError:
+        if ref:
+            return _Reading("failed")
+        hashes = {}  # The index below still tells whether a shared book can be read.
+    if name in hashes:
         return _Reading("done", tuple(row.gap_pages) if row else ())
     if row and row.state != "ingested":
         return _Reading("running" if row.state in {"queued", "ocr_running"} else "failed")

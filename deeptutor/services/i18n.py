@@ -20,6 +20,7 @@ def _parse_language(language: str | None) -> str:
 
 _MESSAGES: dict[str, dict[str, str]] = {
     "ja": {
+        "library.metadata_read_failed": "資料ライブラリのメタデータを読み取れませんでした。もう一度お試しください。続く場合は管理者にお問い合わせください。",
         "academic.course_ask": "コース「{name}」（{discipline}）を作成しますか？",
         "academic.course_elsewhere": "この会話は「{name}」のままです。",
         "academic.course_header": "コース作成",
@@ -127,6 +128,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "sandbox.no_backend": "利用可能なサンドボックスバックエンドがありません",
     },
     "en": {
+        "library.metadata_read_failed": "The library metadata could not be read. Please try again or contact an administrator.",
         "academic.course_ask": "Create the course “{name}” ({discipline})?",
         "academic.course_elsewhere": "This conversation stays in “{name}”.",
         "academic.course_header": "New course",
@@ -236,6 +238,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         "sandbox.no_backend": "no sandbox backend available",
     },
     "zh": {
+        "library.metadata_read_failed": "资料库元数据读不出来。请重试；如果仍然如此，请联系管理员。",
         "academic.course_ask": "要建《{name}》这门课吗？（{discipline}）",
         "academic.course_elsewhere": "这个对话仍然留在《{name}》。",
         "academic.course_header": "建课",

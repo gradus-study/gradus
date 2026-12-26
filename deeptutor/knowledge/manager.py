@@ -33,6 +33,7 @@ from deeptutor.knowledge.kb_types import (
     is_connected_kb,
 )
 from deeptutor.knowledge.manifest import iter_kb_documents
+from deeptutor.knowledge.metadata import MetadataReadError, read_library_metadata
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.rag.factory import (
@@ -1953,38 +1954,22 @@ class KnowledgeBaseManager:
         # Load existing linked folders from metadata
         kb_dir = self.base_dir / kb_name
         metadata_file = kb_dir / "metadata.json"
-        metadata: dict = {}
-
-        if metadata_file.exists():
-            try:
-                with open(metadata_file, encoding="utf-8") as fp:
-                    metadata = json.load(fp)
-            except Exception:
-                metadata = {}
-
-        if "linked_folders" not in metadata:
-            metadata["linked_folders"] = []
-
-        # Check if already linked
-        existing_ids = [item["id"] for item in metadata.get("linked_folders", [])]
-        if folder_id in existing_ids:
-            # If already linked, treat as success (idempotent)
-            # Find and return existing info
-            for item in metadata.get("linked_folders", []):
+        with shared_path_lock(metadata_file):
+            metadata = read_library_metadata(metadata_file)
+            linked = metadata.setdefault("linked_folders", [])
+            for item in linked:
                 if item["id"] == folder_id:
                     return item
 
-        # Add folder info
-        folder_info = {
-            "id": folder_id,
-            "path": str(folder),
-            "added_at": datetime.now().isoformat(),
-            "file_count": len(files),
-            "last_sync": None,
-        }
-        metadata["linked_folders"].append(folder_info)
-
-        atomic_write_json(metadata_file, metadata)
+            folder_info = {
+                "id": folder_id,
+                "path": str(folder),
+                "added_at": datetime.now().isoformat(),
+                "file_count": len(files),
+                "last_sync": None,
+            }
+            linked.append(folder_info)
+            atomic_write_json(metadata_file, metadata)
 
         return folder_info
 
@@ -2004,15 +1989,8 @@ class KnowledgeBaseManager:
         kb_dir = self.base_dir / kb_name
         metadata_file = kb_dir / "metadata.json"
 
-        if not metadata_file.exists():
-            return []
-
-        try:
-            with open(metadata_file, encoding="utf-8") as f:
-                metadata = json.load(f)
-                return metadata.get("linked_folders", [])
-        except Exception:
-            return []
+        metadata = read_library_metadata(metadata_file)
+        return metadata.get("linked_folders", [])
 
     def unlink_folder(self, kb_name: str, folder_id: str) -> bool:
         """
@@ -2031,24 +2009,14 @@ class KnowledgeBaseManager:
         kb_dir = self.base_dir / kb_name
         metadata_file = kb_dir / "metadata.json"
 
-        if not metadata_file.exists():
-            return False
-
-        try:
-            with open(metadata_file, encoding="utf-8") as f:
-                metadata = json.load(f)
-        except Exception:
-            return False
-
-        linked = metadata.get("linked_folders", [])
-        new_linked = [f for f in linked if f["id"] != folder_id]
-
-        if len(new_linked) == len(linked):
-            return False  # Not found
-
-        metadata["linked_folders"] = new_linked
-
-        atomic_write_json(metadata_file, metadata)
+        with shared_path_lock(metadata_file):
+            metadata = read_library_metadata(metadata_file)
+            linked = metadata.get("linked_folders", [])
+            new_linked = [f for f in linked if f["id"] != folder_id]
+            if len(new_linked) == len(linked):
+                return False
+            metadata["linked_folders"] = new_linked
+            atomic_write_json(metadata_file, metadata)
 
         return True
 
@@ -2155,47 +2123,33 @@ class KnowledgeBaseManager:
         kb_dir = self.base_dir / kb_name
         metadata_file = kb_dir / "metadata.json"
 
-        if not metadata_file.exists():
-            return
-
-        try:
-            with open(metadata_file, encoding="utf-8") as f:
-                metadata = json.load(f)
-        except Exception:
-            return
-
-        linked = metadata.get("linked_folders", [])
-
-        for folder in linked:
-            if folder["id"] == folder_id:
-                # Record sync timestamp
-                folder["last_sync"] = datetime.now().isoformat()
-
-                # Record file modification times
-                file_states = folder.get("synced_files", {})
-                for file_path in synced_files:
-                    try:
-                        if source_mtimes is not None:
-                            if file_path in source_mtimes:
-                                file_states[file_path] = source_mtimes[file_path]
-                        else:
-                            p = Path(file_path)
-                            if p.exists():
-                                mtime = datetime.fromtimestamp(p.stat().st_mtime)
-                                file_states[file_path] = mtime.isoformat()
-                    except Exception as exc:
-                        # Recording failed: leave the file un-recorded so the
-                        # next scan re-syncs it instead of trusting a missing
-                        # mtime, and make the degradation visible in logs.
-                        logger.warning(
-                            f"Failed to record sync state for '{file_path}' in folder "
-                            f"'{folder_id}' of KB '{kb_name}': {exc}"
-                        )
-
-                folder["synced_files"] = file_states
-                folder["file_count"] = len(file_states)
-                atomic_write_json(metadata_file, metadata)
-                break
+        with shared_path_lock(metadata_file):
+            metadata = read_library_metadata(metadata_file)
+            linked = metadata.get("linked_folders", [])
+            for folder in linked:
+                if folder["id"] == folder_id:
+                    folder["last_sync"] = datetime.now().isoformat()
+                    file_states = folder.get("synced_files", {})
+                    for file_path in synced_files:
+                        try:
+                            if source_mtimes is not None:
+                                if file_path in source_mtimes:
+                                    file_states[file_path] = source_mtimes[file_path]
+                            else:
+                                p = Path(file_path)
+                                if p.exists():
+                                    mtime = datetime.fromtimestamp(p.stat().st_mtime)
+                                    file_states[file_path] = mtime.isoformat()
+                        except Exception as exc:
+                            # Missing mtimes must be retried on the next sync.
+                            logger.warning(
+                                f"Failed to record sync state for '{file_path}' in folder "
+                                f"'{folder_id}' of KB '{kb_name}': {exc}"
+                            )
+                    folder["synced_files"] = file_states
+                    folder["file_count"] = len(file_states)
+                    atomic_write_json(metadata_file, metadata)
+                    break
 
     # ------------------------------------------------------------------
     # GitHub source management
@@ -2221,30 +2175,31 @@ class KnowledgeBaseManager:
         ).hexdigest()[:8]
         kb_dir = self.base_dir / kb_name
         metadata_file = kb_dir / "metadata.json"
-        metadata = self._read_kb_metadata(metadata_file)
-        sources = metadata.get("github_sources", [])
-        for existing in sources:
-            if existing.get("id") == source_id:
-                return existing
-        source_info = {
-            "id": source_id,
-            "repo": repo_clean,
-            "branch": branch,
-            "path": path,
-            "glob": glob,
-            "enabled": True,
-            "last_synced_sha": "",
-            "last_synced_at": "",
-            "last_sync_status": "pending",
-            "last_sync_error": None,
-            "files_synced": 0,
-            "added_at": datetime.now().isoformat(),
-        }
-        if added_by:
-            source_info["added_by"] = added_by
-        sources.append(source_info)
-        metadata["github_sources"] = sources
-        atomic_write_json(metadata_file, metadata)
+        with shared_path_lock(metadata_file):
+            metadata = read_library_metadata(metadata_file)
+            sources = metadata.get("github_sources", [])
+            for existing in sources:
+                if existing.get("id") == source_id:
+                    return existing
+            source_info = {
+                "id": source_id,
+                "repo": repo_clean,
+                "branch": branch,
+                "path": path,
+                "glob": glob,
+                "enabled": True,
+                "last_synced_sha": "",
+                "last_synced_at": "",
+                "last_sync_status": "pending",
+                "last_sync_error": None,
+                "files_synced": 0,
+                "added_at": datetime.now().isoformat(),
+            }
+            if added_by:
+                source_info["added_by"] = added_by
+            sources.append(source_info)
+            metadata["github_sources"] = sources
+            atomic_write_json(metadata_file, metadata)
         return source_info
 
     def remove_github_source(self, kb_name, source_id):
@@ -2252,13 +2207,14 @@ class KnowledgeBaseManager:
         if kb_name not in self.list_knowledge_bases():
             raise ValueError(f"Knowledge base not found: {kb_name}")
         metadata_file = self.base_dir / kb_name / "metadata.json"
-        metadata = self._read_kb_metadata(metadata_file)
-        sources = metadata.get("github_sources", [])
-        new_sources = [s for s in sources if s.get("id") != source_id]
-        if len(new_sources) == len(sources):
-            return False
-        metadata["github_sources"] = new_sources
-        atomic_write_json(metadata_file, metadata)
+        with shared_path_lock(metadata_file):
+            metadata = read_library_metadata(metadata_file)
+            sources = metadata.get("github_sources", [])
+            new_sources = [s for s in sources if s.get("id") != source_id]
+            if len(new_sources) == len(sources):
+                return False
+            metadata["github_sources"] = new_sources
+            atomic_write_json(metadata_file, metadata)
         return True
 
     def get_github_sources(self, kb_name):
@@ -2266,7 +2222,7 @@ class KnowledgeBaseManager:
         if kb_name not in self.list_knowledge_bases():
             raise ValueError(f"Knowledge base not found: {kb_name}")
         metadata_file = self.base_dir / kb_name / "metadata.json"
-        metadata = self._read_kb_metadata(metadata_file)
+        metadata = read_library_metadata(metadata_file)
         return metadata.get("github_sources", [])
 
     def update_github_source_state(self, kb_name, source_id, **fields):
@@ -2274,33 +2230,29 @@ class KnowledgeBaseManager:
         if kb_name not in self.list_knowledge_bases():
             raise ValueError(f"Knowledge base not found: {kb_name}")
         metadata_file = self.base_dir / kb_name / "metadata.json"
-        metadata = self._read_kb_metadata(metadata_file)
-        sources = metadata.get("github_sources", [])
-        for src in sources:
-            if src.get("id") == source_id:
-                src.update(fields)
-                atomic_write_json(metadata_file, metadata)
-                return
+        with shared_path_lock(metadata_file):
+            metadata = read_library_metadata(metadata_file)
+            sources = metadata.get("github_sources", [])
+            for src in sources:
+                if src.get("id") == source_id:
+                    src.update(fields)
+                    atomic_write_json(metadata_file, metadata)
+                    return
 
     def get_all_github_sources(self):
         """Scan every KB and return (kb_name, source_dict) pairs."""
         result = []
         for kb_name in self.list_knowledge_bases():
-            for src in self.get_github_sources(kb_name):
-                result.append((kb_name, src))
+            try:
+                for src in self.get_github_sources(kb_name):
+                    result.append((kb_name, src))
+            except MetadataReadError:
+                logger.warning(
+                    "Skipping GitHub sources in KB '%s' because its metadata is unreadable",
+                    kb_name,
+                    exc_info=True,
+                )
         return result
-
-    @staticmethod
-    def _read_kb_metadata(metadata_file):
-        """Load metadata.json, returning {} on absence or parse error."""
-        if not metadata_file.exists():
-            return {}
-        try:
-            with open(metadata_file, encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception:
-            return {}
-        return data if isinstance(data, dict) else {}
 
 
 def main():

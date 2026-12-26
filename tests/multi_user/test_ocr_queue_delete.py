@@ -205,6 +205,26 @@ async def test_admin_delete_failed_item_clears_row_staged_raw_and_index(env) -> 
 
 
 @pytest.mark.asyncio
+async def test_unreadable_metadata_stops_failed_item_deletion_before_index(env) -> None:
+    from deeptutor.knowledge.metadata import MetadataReadError
+
+    metadata = env.kb / "metadata.json"
+    metadata.write_bytes(b"{")
+
+    with pytest.raises(MetadataReadError):
+        await request(
+            env,
+            env.admin,
+            "DELETE",
+            "/api/knowledge-bases/shared-x/ocr-queue/row-failed",
+        )
+    assert env.pipeline.removed == []
+    assert (env.kb / "raw" / "book.pdf").exists()
+    assert env.staged.exists()
+    assert metadata.read_bytes() == b"{"
+
+
+@pytest.mark.asyncio
 async def test_delete_failed_item_forgets_its_persisted_reader_catalog(
     env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -268,6 +288,33 @@ async def test_reindex_refusal_keeps_the_failed_row_and_its_files(env) -> None:
     assert "row-failed" in {
         row.file_id for row in ocr_service.get_queue().list_files("shared-x")
     }
+
+
+@pytest.mark.asyncio
+async def test_unreadable_metadata_keeps_queue_row_and_raw_for_retry(env) -> None:
+    from deeptutor.knowledge.metadata import MetadataReadError
+
+    path = env.kb / "metadata.json"
+    damaged = b'{"adders":'
+    path.write_bytes(damaged)
+    with pytest.raises(MetadataReadError):
+        await request(
+            env, env.admin, "DELETE",
+            "/api/knowledge-bases/shared-x/ocr-queue/row-failed",
+        )
+    assert path.read_bytes() == damaged
+    assert (env.kb / "raw" / "book.pdf").read_bytes() == RAW_BYTES
+    assert env.staged.exists()
+    assert ocr_service.get_queue().status("row-failed").state == "failed_or_manual"
+    path.write_text("{}")
+    response = await request(
+        env, env.admin, "DELETE",
+        "/api/knowledge-bases/shared-x/ocr-queue/row-failed",
+    )
+    assert response.status_code == 200
+    assert not (env.kb / "raw" / "book.pdf").exists()
+    with pytest.raises(KeyError):
+        ocr_service.get_queue().status("row-failed")
 
 
 @pytest.mark.asyncio

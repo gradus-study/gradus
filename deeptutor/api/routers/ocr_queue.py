@@ -119,7 +119,9 @@ class FailedQueueItemRemoval:
     async def run(self, row: QueuedFile) -> tuple[bool, bool]:
         """Delete the row's raw file (when it holds this row's content) and index entries."""
         from deeptutor.api.routers import knowledge as kb_router
+        from deeptutor.knowledge.metadata import read_library_metadata
         from deeptutor.knowledge.staging import content_hash
+        from deeptutor.services.file_io import shared_path_lock
         from deeptutor.services.ocr_incremental.ingest import safe_raw_name
 
         try:
@@ -156,6 +158,13 @@ class FailedQueueItemRemoval:
             )
             return False, False
 
+        metadata_path = self.kb_dir / "metadata.json"
+
+        def validate_metadata() -> None:
+            with shared_path_lock(metadata_path):
+                read_library_metadata(metadata_path)
+
+        await asyncio.to_thread(validate_metadata)
         provider = self.provider()
         index_removed = False
         if provider in {
