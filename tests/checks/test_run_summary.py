@@ -15,8 +15,21 @@ JUNIT = """<testsuites><testsuite><testsuite>
 </testsuite></testsuite></testsuites>"""
 
 
-def spec(file: str, title: str, status: str) -> dict:
-    return {"file": file, "title": title, "tests": [{"status": status, "annotations": []}]}
+def spec(file: str, title: str, status: str, project: str = "turns") -> dict:
+    test = {"status": status, "annotations": [], "projectName": project}
+    return {"file": file, "title": title, "tests": [test]}
+
+
+def browser_tests(web: Path, files: list[str], listed: list[str]) -> Path:
+    """A web/tests directory whose CI script runs the projects "turns" and "webkit"."""
+    script = "playwright test --project=turns --project=webkit"
+    (web / "package.json").write_text(json.dumps({"scripts": {"test:e2e": script}}))
+    tests = web / "tests"
+    tests.mkdir()
+    for name in files:
+        (tests / f"{name}.audit.ts").touch()
+    (tests / "not-in-ci.json").write_text(json.dumps({f"{name}.audit.ts": "old" for name in listed}))
+    return tests
 
 
 def playwright(path: Path, *specs: dict) -> Path:
@@ -69,13 +82,31 @@ def test_missing_results_fail_instead_of_looking_like_no_skips(tmp_path: Path, c
 def test_every_browser_test_file_runs_or_is_listed(
     tmp_path: Path, capsys, files: list[str], listed: list[str], problem: str | None
 ) -> None:
-    for name in files:
-        (tmp_path / f"{name}.audit.ts").touch()
-    (tmp_path / "not-in-ci.json").write_text(json.dumps({f"{name}.audit.ts": "old" for name in listed}))
-    results = playwright(tmp_path / "results.json", spec("a.audit.ts", "works", "expected"))
+    tests = browser_tests(tmp_path, files, listed)
+    ran = [spec("a.audit.ts", "works", "expected", project) for project in ("turns", "webkit")]
+    results = playwright(tmp_path / "results.json", *ran)
 
-    code = main(["Browser", str(results), "--browser-tests", str(tmp_path)])
+    code = main(["Browser", str(results), "--browser-tests", str(tests)])
 
     shown = capsys.readouterr().out
     assert code == (1 if problem else 0)
     assert (f"- {problem}" if problem else "| b.audit.ts | old |") in shown
+
+
+@pytest.mark.parametrize(
+    ("second", "problem"),
+    [
+        (spec("a.audit.ts", "stops", "skipped"), "a.audit.ts › stops was skipped in turns"),
+        (spec("a.audit.ts", "stops", "expected"), "no test of the project webkit ran"),
+        (spec("a.audit.ts", "stops", "skipped", "webkit"), "no test of the project webkit ran"),
+    ],
+)
+def test_a_skipped_browser_test_or_a_project_without_tests_fails(
+    tmp_path: Path, capsys, second: dict, problem: str
+) -> None:
+    tests = browser_tests(tmp_path, ["a"], [])
+    results = playwright(tmp_path / "results.json", spec("a.audit.ts", "works", "expected"), second)
+
+    assert main(["Browser", str(results), "--browser-tests", str(tests)]) == 1
+
+    assert f"- {problem}" in capsys.readouterr().out

@@ -3,7 +3,7 @@
 // another conversation. The app is real and only the model is scripted; see tests/e2e/browser_stack.py. A
 // question names its scenario: "case:NAME" is answered with "Opening of NAME. Middle of NAME. Ending of NAME.",
 // ":hold" makes the answer wait after the opening until the test releases it, and ":ask" makes the model put a
-// question to the student first.
+// question to the student first and start its answer with the reply.
 import { expect, test, type Page } from "@playwright/test";
 
 const MODEL_URL = process.env.E2E_MODEL_URL;
@@ -31,12 +31,14 @@ async function release(name: string): Promise<void> {
   expect(response.ok).toBe(true);
 }
 
-/** How many times the model was asked for this answer. */
-async function timesAsked(name: string): Promise<number> {
+/** How many times the model was asked for this answer, wrote it to the end, or planned it for the tutor. */
+async function count(kind: "calls" | "written" | "planned", name: string): Promise<number> {
   const response = await fetch(`${MODEL_URL}/calls`);
-  const { calls } = (await response.json()) as { calls: string[] };
-  return calls.filter(call => call === name).length;
+  const log = (await response.json()) as Record<typeof kind, string[]>;
+  return log[kind].filter(call => call === name).length;
 }
+
+const timesAsked = (name: string) => count("calls", name);
 
 test("the answer appears while it is written and is still there after a reload", async ({ page }) => {
   const name = scenario("normal");
@@ -62,6 +64,8 @@ test("in learning mode the tutor answers, and the answer is still there after a 
   await ask(page, `case:${name}:hold`);
 
   await expect.poll(() => timesAsked(name)).toBe(1);
+  // Only the tutor plans; an ordinary chat would go straight to the answer.
+  expect(await count("planned", name)).toBeGreaterThan(0);
   await expect(stop(page)).toBeVisible();
   await release(name);
   await expect(answers(page)).toHaveText(wholeAnswer(name));
@@ -71,7 +75,7 @@ test("in learning mode the tutor answers, and the answer is still there after a 
   await expect(answers(page)).toHaveText(wholeAnswer(name));
 });
 
-test("stopping ends the answer, and the next question is answered", async ({ page }) => {
+test("stopping keeps what was written, also after a reload, and the next question is answered", async ({ page }) => {
   const [stopped, next] = [scenario("stopped"), scenario("after-stop")];
   await page.goto("/chat");
   await ask(page, `case:${stopped}:hold`);
@@ -80,6 +84,12 @@ test("stopping ends the answer, and the next question is answered", async ({ pag
   await stop(page).click();
   await expect(stop(page)).toBeHidden();
   await release(stopped);
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await expect(answers(page)).toHaveText(`Opening of ${stopped}.`);
+    await expect(page.getByRole("status").filter({ hasText: /^Stopped$/ })).toBeVisible();
+    await expect(stop(page)).toBeHidden();
+  }
 
   await ask(page, `case:${next}`);
   await expect(answers(page).last()).toHaveText(wholeAnswer(next));
@@ -92,8 +102,12 @@ test("an answer that goes on while the connection is down arrives whole, once", 
   let refuse = false;
   await page.routeWebSocket(/\/ws(\?|$)/, async socket => {
     if (refuse) return socket.close();
-    socket.connectToServer();
-    drops.push(() => socket.close());
+    const server = socket.connectToServer();
+    // Both ends, as when a network goes away: closing one leaves the other open.
+    drops.push(async () => {
+      await server.close();
+      await socket.close();
+    });
   });
   await page.goto("/chat");
   await ask(page, `case:${name}:hold`);
@@ -103,6 +117,8 @@ test("an answer that goes on while the connection is down arrives whole, once", 
   refuse = true;
   for (const drop of drops) await drop();
   await release(name);
+  await expect.poll(() => count("written", name)).toBe(1);
+  await expect(answers(page)).toHaveText(`Opening of ${name}.`);
   refuse = false;
 
   await expect(answers(page)).toHaveText(wholeAnswer(name));
@@ -169,6 +185,6 @@ test("the answer goes on once the student has replied to the model's question", 
   await page.getByRole("button", { name: `The start of ${name}` }).click();
   await page.getByRole("button", { name: "Submit", exact: true }).click();
 
-  await expect(answers(page).last()).toHaveText(wholeAnswer(name));
+  await expect(answers(page).last()).toHaveText(`You chose The start of ${name}. ${wholeAnswer(name)}`);
   await expect(stop(page)).toBeHidden();
 });

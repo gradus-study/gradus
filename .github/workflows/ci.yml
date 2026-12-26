@@ -178,7 +178,7 @@ jobs:
           'web=^(web/|contracts/)@@(\.md$|^docs/)'
           'tutor=^(tutor/|contracts/|requirements/tutor|deploy/prod/constraints\.txt$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
           'chat_engine=^packages/chat-engine/@@\.md$'
-          'browser=^(web/|contracts/|deeptutor/|tutor/|packages/|requirements/|deploy/local/|deploy/prod/constraints\.txt$|scripts/dev_setup\.py$|tests/e2e/|pyproject\.toml$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
+          'browser=^(web/|contracts/|deeptutor/|tutor/|packages/|requirements/|deploy/local/|deploy/prod/constraints\.txt$|scripts/(dev_setup|checks/run_summary|migrate/casdoor_configure_model)\.py$|tests/e2e/|pyproject\.toml$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
 
   lint:
     needs: changes

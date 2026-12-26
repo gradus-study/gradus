@@ -5,10 +5,11 @@ names its scenario, and the answer is made from that name, so a test knows every
 
     "case:tides"        streams "Opening of tides. Middle of tides. Ending of tides."
     "case:tides:hold"   stops after the opening until POST /release/tides
-    "case:tides:ask"    first calls ask_user, then answers once the student has replied
+    "case:tides:ask"    first calls ask_user, then starts the answer with "You chose REPLY." and the student's reply
 
 Holding makes "while the answer is still being written" a state the test controls instead of a race.
-GET /calls lists the scenario of each streamed answer that was asked for, in order.
+GET /calls lists scenarios in order: "calls" for each answer asked for, "written" for each one written to its
+end, and "planned" for each request of the tutor's planner.
 """
 
 from __future__ import annotations
@@ -26,6 +27,8 @@ import dialogue_tool_protocol
 from local_teaching_backend import _judge_answers
 
 SCENARIO = re.compile(r"case:([a-z0-9-]+)(:hold|:ask)?")
+# How the backend passes on the answer to one question of ask_user.
+REPLY = re.compile(r"-> (.*)")
 TITLE_REQUEST = "Generate a title for this conversation"
 HOLD_LIMIT_SECONDS = 120
 
@@ -36,6 +39,8 @@ class Endpoint(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int]) -> None:
         super().__init__(address, Handler)
         self.calls: list[str] = []
+        self.written: list[str] = []
+        self.planned: list[str] = []
         self._released: dict[str, threading.Event] = {}
         self._lock = threading.Lock()
 
@@ -51,7 +56,8 @@ class Handler(BaseHTTPRequestHandler):
         return None
 
     def do_GET(self) -> None:
-        self._json({"calls": self.server.calls})
+        server = self.server
+        self._json({"calls": server.calls, "written": server.written, "planned": server.planned})
 
     def do_POST(self) -> None:
         raw = self.rfile.read(int(self.headers.get("content-length") or 0))
@@ -63,6 +69,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.endswith("/decisions"):
             self._json({"answers": _judge_answers(body.get("questions") or {})})
         elif dialogue_tool_protocol.is_planner(body):
+            self.server.planned.append(self._scenario(body.get("input"))[0])
             self._stream(dialogue_tool_protocol.planning_events(body))
         elif self.path.endswith("/chat/completions"):
             self._answer(body, body.get("messages"), self._chat_event)
@@ -71,24 +78,31 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.send_error(404)
 
-    def _answer(self, body: dict, messages: object, event) -> None:
-        text = json.dumps(messages)
+    @staticmethod
+    def _scenario(messages: object) -> tuple[str, str]:
         # The last one: earlier questions of the conversation are sent along.
-        found = SCENARIO.findall(text)
-        name, option = found[-1] if found else ("nothing", "")
+        found = SCENARIO.findall(json.dumps(messages))
+        return found[-1] if found else ("nothing", "")
+
+    def _answer(self, body: dict, messages: object, event) -> None:
+        name, option = self._scenario(messages)
         if not body.get("stream"):
             # Side jobs. They never wait.
             self._json(event(f"About {name}", whole=True))
             return
-        if TITLE_REQUEST in text:
+        if TITLE_REQUEST in json.dumps(messages):
             self._stream([event(f"About {name}"), event("", last=True)])
             return
-        if option == ":ask" and not isinstance(messages, str) and messages[-1].get("role") != "tool":
-            self._stream([self._question(name), event("", last=True)])
-            return
+        opening = f"Opening of {name}. "
+        if option == ":ask":
+            if messages[-1].get("role") != "tool":
+                self._stream([self._question(name), event("", last=True)])
+                return
+            reply = REPLY.search(messages[-1]["content"])
+            opening = f"You chose {reply[1] if reply else 'nothing'}. {opening}"
         self.server.calls.append(name)
         self._start_stream()
-        for word in f"Opening of {name}. ".split(" "):
+        for word in opening.split(" "):
             self._send(event(word + " " if word else ""))
         if option == ":hold":
             released = self.server.released(name)
@@ -101,6 +115,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(event(word + " "))
         self._send(event("", last=True))
         self.wfile.write(b"data: [DONE]\n\n")
+        self.server.written.append(name)
 
     @staticmethod
     def _question(name: str) -> dict:

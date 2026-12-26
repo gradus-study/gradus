@@ -4,7 +4,8 @@
 
 RESULTS are JUnit files (.xml, from pytest, vitest or node) or a Playwright JSON report (.json). A missing file is
 an error: a suite that left no results must not look like one without skips. With --browser-tests, every
-*.audit.ts there must have run or be listed with a reason in its not-in-ci.json.
+*.audit.ts there must have run or be listed with a reason in its not-in-ci.json, every Playwright project that
+`npm run test:e2e` names must have run, and no test may be skipped: these are the ones students depend on.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from collections import Counter
 from collections.abc import Iterator
 import json
 from pathlib import Path
+import re
 import sys
 from typing import NamedTuple
 import xml.etree.ElementTree as ElementTree
@@ -24,6 +26,7 @@ class Result(NamedTuple):
     name: str
     outcome: str  # passed, failed, skipped or flaky
     reason: str = ""
+    project: str = ""
 
 
 def read_junit(path: Path) -> Iterator[Result]:
@@ -46,7 +49,9 @@ def read_playwright(path: Path) -> Iterator[Result]:
         for spec in suite.get("specs", []):
             for test in spec["tests"]:
                 reason = "; ".join(note.get("description") or "" for note in test["annotations"])
-                yield Result(spec["file"], spec["title"], outcomes[test["status"]], reason)
+                yield Result(
+                    spec["file"], spec["title"], outcomes[test["status"]], reason, test["projectName"]
+                )
         for inner in suite.get("suites", []):
             yield from walk(inner)
 
@@ -54,14 +59,19 @@ def read_playwright(path: Path) -> Iterator[Result]:
         yield from walk(suite)
 
 
-def browser_files(directory: Path, results: list[Result]) -> tuple[dict[str, str], list[str]]:
-    """The browser test files left out on purpose with their reasons, and what is wrong with that list."""
+def browser_gaps(directory: Path, results: list[Result]) -> tuple[dict[str, str], list[str]]:
+    """The browser test files left out on purpose with their reasons, and what else did not run."""
     listed: dict[str, str] = json.loads((directory / "not-in-ci.json").read_text(encoding="utf-8"))
     present = {path.relative_to(directory).as_posix() for path in directory.rglob("*.audit.ts")}
     ran = {result.file for result in results if result.outcome != "skipped"}
     wrong = [f"{name} did not run and is not in not-in-ci.json" for name in present - ran - set(listed)]
     wrong += [f"{name} is in not-in-ci.json but ran" for name in ran & set(listed)]
     wrong += [f"{name} is in not-in-ci.json but does not exist" for name in set(listed) - present]
+    package = json.loads((directory.parent / "package.json").read_text(encoding="utf-8"))
+    projects = set(re.findall(r"--project=(\S+)", package["scripts"]["test:e2e"]))
+    ran_projects = {result.project for result in results if result.outcome != "skipped"}
+    wrong += [f"no test of the project {name} ran" for name in projects - ran_projects]
+    wrong += [f"{r.file} › {r.name} was skipped in {r.project}" for r in results if r.outcome == "skipped"]
     return listed, sorted(wrong)
 
 
@@ -100,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
     print(table("Skipped", rows("skipped")), end="")
     if options.browser_tests is None:
         return 0
-    listed, wrong = browser_files(options.browser_tests, results)
+    listed, wrong = browser_gaps(options.browser_tests, results)
     print(table("Browser tests that do not run in CI", sorted(listed.items())), end="")
     for problem in wrong:
         print(f"\n- {problem}")

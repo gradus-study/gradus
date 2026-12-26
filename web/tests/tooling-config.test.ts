@@ -95,7 +95,10 @@ test("package exposes deterministic frontend checks", () => {
     scripts.check,
     "npm run check:fast && npm run build && npm run perf:check",
   );
-  assert.match(scripts["test:e2e"], /--project=critical-turns/);
+  assert.equal(
+    scripts["test:e2e"],
+    "playwright test --project=critical-turns --project=signed-in-pages --project=mobile-keyboard-webkit",
+  );
 });
 
 test("standalone typecheck ignores stale generated Next route validators", () => {
