@@ -424,6 +424,43 @@ def test_move_file_into_folder(monkeypatch, tmp_path: Path) -> None:
     assert not (raw / "demo.txt").exists()
 
 
+def test_move_refuses_to_replace_same_named_target_file(tmp_path: Path) -> None:
+    manager = _ready_kb_manager(tmp_path)
+    raw = manager.base_dir / "kb" / "raw"
+    (raw / "source.txt").write_text("source contents", encoding="utf-8")
+    (raw / "Target").mkdir()
+    target = raw / "Target" / "source.txt"
+    target.write_text("keep these contents", encoding="utf-8")
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post(
+            "/api/knowledge-bases/kb/files/move",
+            json={"source": "source.txt", "dest_folder": "Target"},
+        )
+
+    assert response.status_code == 409
+    assert target.read_text(encoding="utf-8") == "keep these contents"
+    assert (raw / "source.txt").read_text(encoding="utf-8") == "source contents"
+
+
+def test_move_refuses_to_put_folder_inside_itself(tmp_path: Path) -> None:
+    manager = _ready_kb_manager(tmp_path)
+    raw = manager.base_dir / "kb" / "raw"
+    source = raw / "Folder"
+    (source / "nested").mkdir(parents=True)
+    (source / "nested" / "note.txt").write_text("keep", encoding="utf-8")
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post(
+            "/api/knowledge-bases/kb/files/move",
+            json={"source": "Folder", "dest_folder": "Folder/nested"},
+        )
+
+    assert response.status_code == 400
+    assert source.is_dir()
+    assert (source / "nested" / "note.txt").read_text(encoding="utf-8") == "keep"
+
+
 @pytest.mark.parametrize("artifact", ["bib", "fts", "vector", "catalog", "corrupt"])
 @pytest.mark.parametrize("source", ["Folder/book.txt", "Folder"])
 def test_move_indexed_source_refused_without_mutation(monkeypatch, tmp_path, artifact, source):
@@ -550,24 +587,14 @@ def test_file_preview_text_accepts_default_alias(monkeypatch, tmp_path: Path) ->
     )
     raw_dir = manager.base_dir / "actual-kb" / "raw"
     raw_dir.mkdir(parents=True)
-    target = raw_dir / "slides.pptx"
-    target.write_bytes(b"PK\x03\x04")
-    calls: dict[str, object] = {}
-
-    def _fake_extract(path: Path, **kwargs) -> str:
-        calls["path"] = path
-        calls["kwargs"] = kwargs
-        return "--- Slide 1 ---\nTitle"
-
-    monkeypatch.setattr(knowledge_router_module, "extract_text_from_path", _fake_extract)
+    target = raw_dir / "notes.txt"
+    target.write_text("Synthetic preview text", encoding="utf-8")
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
-        response = client.get("/api/knowledge-bases/default/file-preview-text/slides.pptx")
+        response = client.get("/api/knowledge-bases/default/file-preview-text/notes.txt")
 
     assert response.status_code == 200
-    assert response.text == "--- Slide 1 ---\nTitle"
-    assert calls["path"] == target
-    assert calls["kwargs"]["max_chars"] == 200_000
+    assert response.text == "Synthetic preview text"
 
 
 def test_file_preview_text_returns_422_for_extraction_errors(monkeypatch, tmp_path: Path) -> None:
@@ -582,16 +609,10 @@ def test_file_preview_text_returns_422_for_extraction_errors(monkeypatch, tmp_pa
     )
     raw_dir = manager.base_dir / "actual-kb" / "raw"
     raw_dir.mkdir(parents=True)
-    (raw_dir / "slides.pptx").write_bytes(b"PK\x03\x04")
-    extraction_error = knowledge_router_module.DocumentExtractionError
-
-    def _fake_extract(*_args, **_kwargs) -> str:
-        raise extraction_error("slides.pptx: no extractable text")
-
-    monkeypatch.setattr(knowledge_router_module, "extract_text_from_path", _fake_extract)
+    (raw_dir / "broken.pdf").write_bytes(b"%PDF-1.4\nsynthetic but truncated")
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
-        response = client.get("/api/knowledge-bases/actual-kb/file-preview-text/slides.pptx")
+        response = client.get("/api/knowledge-bases/actual-kb/file-preview-text/broken.pdf")
 
     assert response.status_code == 422
-    assert "no extractable text" in response.json()["detail"]
+    assert "broken.pdf" in response.json()["detail"]

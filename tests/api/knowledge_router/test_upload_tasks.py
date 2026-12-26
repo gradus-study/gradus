@@ -59,20 +59,8 @@ def test_upload_task_marks_provider_failures_as_error(monkeypatch, tmp_path: Pat
         ),
         encoding="utf-8",
     )
-    source = tmp_path / "bad.txt"
-    source.write_text("bad", encoding="utf-8")
-
-    class _FailingRagService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, *_args, **_kwargs) -> bool:
-            raise RuntimeError("parse failed loudly")
-
-    monkeypatch.setattr(
-        "deeptutor.knowledge.add_documents.RAGService",
-        _FailingRagService,
-    )
+    source = tmp_path / "bad.pdf"
+    source.write_bytes(b"%PDF-1.4\nsynthetic truncated document")
 
     asyncio.run(
         knowledge_router_module.run_upload_processing_task(
@@ -88,7 +76,7 @@ def test_upload_task_marks_provider_failures_as_error(monkeypatch, tmp_path: Pat
     persisted = json.loads((base_dir / "kb_config.json").read_text(encoding="utf-8"))
     entry = persisted["knowledge_bases"]["kb"]
     assert entry["status"] == "error"
-    assert "parse failed loudly" in entry["last_error"]
+    assert "bad.pdf" in entry["last_error"]
     assert entry["progress"]["stage"] == "error"
     assert entry["progress"]["indexed_count"] == 0
 
@@ -245,10 +233,7 @@ def test_upload_progress_counts_completed_files_and_reports_reliable_stages(
     ]
 
 
-@pytest.mark.parametrize("first_upload_fails", [False, True])
-def test_create_empty_cheap_first_kb_then_upload_and_retry(
-    monkeypatch, tmp_path, first_upload_fails
-):
+def _exercise_empty_cheap_first_kb_upload_workflow(monkeypatch, tmp_path, first_upload_fails):
     """The Web's empty-KB workflow can index, retry, and add another file (#1458)."""
     from fastapi import BackgroundTasks
 
@@ -257,7 +242,6 @@ def test_create_empty_cheap_first_kb_then_upload_and_retry(
     manager = knowledge_router_module.current_kb_manager()
     base = manager.base_dir
     base.mkdir(exist_ok=True)
-    monkeypatch.setattr(knowledge_router_module, "_assert_provider_ready", lambda *_a, **_k: None)
     calls = []
     if first_upload_fails:
         # Inject failure at the parser boundary: cheap_first's real indexing,
@@ -315,3 +299,10 @@ def test_create_empty_cheap_first_kb_then_upload_and_retry(
         assert len(calls) == (3 if first_upload_fails else 0)
 
     asyncio.run(workflow())
+
+
+@pytest.mark.parametrize("first_upload_fails", [False, True])
+def test_create_empty_cheap_first_kb_then_upload_and_retry(
+    monkeypatch, tmp_path, first_upload_fails
+):
+    _exercise_empty_cheap_first_kb_upload_workflow(monkeypatch, tmp_path, first_upload_fails)

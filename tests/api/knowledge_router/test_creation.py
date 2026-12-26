@@ -164,16 +164,12 @@ def test_initialization_task_installs_owner_scope_and_restores_caller(
         if fail:
             raise RuntimeError("indexing failed")
 
-    tracker = SimpleNamespace(task_id=None, update=lambda *_args, **_kwargs: None)
-    initializer = SimpleNamespace(
-        owner=owner,
-        progress_tracker=tracker,
-        kb_name="kb",
-        base_dir=manager.base_dir,
-        raw_dir=raw_dir,
-        process_documents=process_documents,
-        index_published=False,
+    from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
+
+    initializer = KnowledgeBaseInitializer(
+        "kb", base_dir=str(manager.base_dir), owner=owner, rag_provider="cheap_first"
     )
+    initializer.process_documents = process_documents
     token = set_current_user(ambient)
     try:
         asyncio.run(
@@ -220,21 +216,19 @@ def test_upload_ready_kb_returns_task_id(monkeypatch, tmp_path: Path) -> None:
         },
     )
 
-    async def _noop_upload_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_upload_processing_task", _noop_upload_task)
-
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post("/api/knowledge-bases/ready-kb/upload", files=_upload_payload())
 
     assert response.status_code == 200
     body = response.json()
     assert isinstance(body.get("task_id"), str) and body["task_id"]
+    assert (manager.base_dir / "ready-kb" / "raw" / "demo.txt").read_text() == "hello"
+    assert manager._load_config()["knowledge_bases"]["ready-kb"]["status"] == "ready"
 
 
-def test_upload_flips_ready_kb_to_processing_before_dispatch(monkeypatch, tmp_path: Path) -> None:
-    """The route persists queued state before the background task starts."""
+def test_upload_queues_real_processing_task_and_persists_start_state(
+    monkeypatch, tmp_path: Path
+) -> None:
     manager = knowledge_router_module.current_kb_manager()
     _store_entry(
         manager,
@@ -246,11 +240,6 @@ def test_upload_flips_ready_kb_to_processing_before_dispatch(monkeypatch, tmp_pa
             "status": "ready",
         },
     )
-
-    async def _noop_upload_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_upload_processing_task", _noop_upload_task)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post("/api/knowledge-bases/ready-kb/upload", files=_upload_payload())
