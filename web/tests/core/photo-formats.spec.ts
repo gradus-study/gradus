@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { preparePhoto, UnreadablePhotoError } from "@/lib/photo-upload";
+import { preparePhoto, UnreadablePhotoError } from "@/core/composer/photos";
 
 const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));
 

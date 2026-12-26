@@ -17,8 +17,8 @@ import {
 
 initI18n("en");
 
-vi.mock("@/lib/photo-upload", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/photo-upload")>()),
+vi.mock("@/core/composer/photos", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/core/composer/photos")>()),
   preparePhoto: async (file: File) => file,
 }));
 vi.mock("@/features/chat/controllers/useChatRouteSession", () => {

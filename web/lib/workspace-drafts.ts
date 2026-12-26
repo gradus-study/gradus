@@ -1,24 +1,11 @@
 // Modified by the Gradus project, 2026.
+import type { DraftAttachment } from '@/core/composer/pending-files'
+import { onUploadStored } from '@/core/composer/uploads'
 import { activeWorkspaceId } from './workspace-scope'
 import { fetchAuthStatus } from './auth'
 import { pageAccount, recoveryPrincipal } from './recovery-principal'
 
-export type DraftAttachment = {
-  filename: string
-  mimeType?: string
-  type?: string
-  size?: number
-  /** A quoted passage. */
-  text?: string
-  /** An upload that was still running; only the page that started it can go on with it. */
-  uploadKey?: string
-  /** An uploaded file, by its id on the server. */
-  stored?: { id: string; expiresAt?: number }
-  /** A file that the conversation already has. */
-  sent?: { id: string; url: string }
-  /** The whole file, in drafts of older pages. Read only. */
-  base64?: string
-}
+export type { DraftAttachment }
 
 export type WorkspaceDraft = {
   text: string
@@ -139,7 +126,7 @@ export function addToWorkspaceDraft(
  * An upload has arrived. The drafts that list it learn where it is, also of conversations that
  * are not open: only this page knows it by its key.
  */
-export function noteUploadInDrafts(
+function noteUploadInDrafts(
   uploadKey: string,
   file: Partial<DraftAttachment>,
   account: string | null
@@ -164,6 +151,11 @@ export function noteUploadInDrafts(
     })
   })
 }
+
+onUploadStored((key, file, account) => {
+  // Without it a reload asks for the file again, as it does when drafts cannot be stored.
+  void noteUploadInDrafts(key, file, account).catch(() => {})
+})
 
 export function readWorkspaceDraft(
   location = currentWorkspaceDraftLocation()

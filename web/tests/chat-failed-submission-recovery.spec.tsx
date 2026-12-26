@@ -67,7 +67,7 @@ vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   },
 }));
 
-vi.mock("@/features/chat/api/file-uploads", () => ({
+vi.mock("@/core/turn/file-uploads", () => ({
   uploadInlineFiles: async (files: Array<Record<string, unknown>>) =>
     files.map(({ base64: _base64, ...rest }) => ({ ...rest, id: "up-1", upload: true })),
 }));

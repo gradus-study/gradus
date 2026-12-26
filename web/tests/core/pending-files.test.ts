@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { selectAttachmentFiles } from '../features/chat/controllers/pending-attachments'
-import { DEFAULT_ATTACHMENT_LIMITS as limits } from '../lib/attachment-limits'
+import { fromDraftAttachment, newFileTotals, selectAttachmentFiles } from '../../core/composer/pending-files'
+import { DEFAULT_ATTACHMENT_LIMITS as limits } from '../../core/composer/limits'
 
 const MB = 1024 * 1024
 const none = { bytes: 0, photos: 0 }
@@ -52,4 +52,24 @@ test('unknown and empty files are left out', () => {
     { name: 'tool.exe', reason: 'unsupported' },
     { name: 'empty.txt', reason: 'empty' },
   ])
+})
+
+test('a stored draft gives back quotes, files the server has, and nothing where only a name is left', () => {
+  const file = { type: 'file', filename: 'a.pdf', size: 3, mimeType: 'application/pdf' }
+  const quote = fromDraftAttachment({ filename: 'quote.md', text: 'A line.' })
+  assert.deepEqual([quote?.type, quote?.text], ['quote', 'A line.'])
+  const older = fromDraftAttachment({ filename: 'quote.md', base64: btoa('A line.') })
+  assert.deepEqual(older, quote)
+  const stored = { id: 'u1', expiresAt: 5 }
+  assert.deepEqual(fromDraftAttachment({ ...file, stored }), { ...file, stored })
+  const sent = { id: 'f1', url: '/files/f1' }
+  assert.deepEqual(fromDraftAttachment({ ...file, sent }), { ...file, sent })
+  assert.equal(fromDraftAttachment({ ...file, uploadKey: 'of another page' }), null)
+  assert.equal(fromDraftAttachment({ ...file, base64: 'eA==' }), null)
+})
+
+test('files that the conversation already has count toward no limit', () => {
+  const photo = { type: 'image', filename: 'a.jpg', size: 2 }
+  const sent = { id: 'f1', url: '/files/f1' }
+  assert.deepEqual(newFileTotals([photo, { ...photo, sent }]), { bytes: 2, photos: 1 })
 })

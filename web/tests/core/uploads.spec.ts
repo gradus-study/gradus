@@ -5,25 +5,26 @@ vi.mock('@/core/http/client', () => ({
   apiUrl: (path: string) => path,
 }))
 
-import { apiFetch } from '@/lib/api'
+import { apiFetch } from '@/core/http/client'
 import { logout } from '@/lib/auth'
-import { updateRecoveryPrincipal } from '@/lib/recovery-principal'
+import { updateRecoveryPrincipal } from '@/core/account/recovery-principal'
 import {
   attachmentSourceUrl,
   currentUrl,
   localUrl,
+  onUploadStored,
   releaseSentFiles,
   removeUpload,
   retryUpload,
   startUpload,
   uploadState,
-} from '@/features/chat/controllers/uploads'
+} from '@/core/composer/uploads'
 import {
   pendingFile,
   pendingPreviewUrl,
   pendingUpload,
   toOutgoingAttachment,
-} from '@/features/chat/controllers/pending-attachments'
+} from '@/core/composer/pending-files'
 
 class FakeRequest {
   static all: FakeRequest[] = []
@@ -109,6 +110,32 @@ it('reports progress, then names the file by the id and name the server gave', a
     id: 'u1',
     upload: true,
   })
+})
+
+it('tells once where a file has arrived, and nothing when it was removed before', async () => {
+  signIn('x')
+  const told = vi.fn()
+  const stop = onUploadStored(told)
+  const key = start()
+  const removed = start()
+  removeUpload(removed)
+  const file = stored('u1')
+  FakeRequest.all[0].answer(201, file)
+  await settled()
+  stop()
+  start()
+  FakeRequest.all[2].answer(201, stored('u3'))
+  await settled()
+  expect(told).toHaveBeenCalledExactlyOnceWith(
+    key,
+    {
+      type: 'file',
+      filename: 'notes.pdf',
+      mimeType: 'application/pdf',
+      stored: { id: 'u1', expiresAt: file.expires_at },
+    },
+    'user:x'
+  )
 })
 
 it('previews an Office file from the server and a PDF from this page', async () => {

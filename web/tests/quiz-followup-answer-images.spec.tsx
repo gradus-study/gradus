@@ -23,8 +23,8 @@ vi.mock('@/core/turn/UnifiedTurnClient', () => ({
     }
   },
 }))
-vi.mock('@/features/chat/api/file-uploads', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/features/chat/api/file-uploads')>()),
+vi.mock('@/core/turn/file-uploads', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/core/turn/file-uploads')>()),
   uploadFile: fixture.upload,
 }))
 

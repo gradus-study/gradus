@@ -5,8 +5,8 @@ import test from 'node:test'
 import {
   hasAttachableFile,
   prepareAttachmentFiles,
-} from '../features/chat/controllers/pending-attachments'
-import { photoUploadSize } from '../lib/photo-upload'
+} from '../../core/composer/pending-files'
+import { photoUploadSize } from '../../core/composer/photos'
 
 test('ordinary photos and screenshots are sent untouched', () => {
   for (const [width, height] of [

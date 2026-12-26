@@ -1,5 +1,6 @@
 // Modified by the Gradus project, 2026.
 import type { TFunction } from "i18next";
+import { DEFAULT_LIBRARY_FILE_BYTES } from "@/core/composer/limits";
 
 export interface KnowledgeUploadPolicy {
   extensions: string[];
@@ -11,7 +12,7 @@ export interface KnowledgeUploadPolicy {
 export const DEFAULT_UPLOAD_POLICY: KnowledgeUploadPolicy = {
   extensions: [],
   accept: "",
-  max_file_size_bytes: 200 * 1024 * 1024,
+  max_file_size_bytes: DEFAULT_LIBRARY_FILE_BYTES,
   allow_any_extension: false,
 };
 

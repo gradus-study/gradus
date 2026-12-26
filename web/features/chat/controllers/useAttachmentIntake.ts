@@ -11,8 +11,7 @@ import {
 import type { TFunction } from "i18next";
 import { uploadExists } from "@/features/chat/api/file-uploads";
 import type { AttachmentLimits } from "@/lib/attachment-limits";
-import { inlineFile, inlineText } from "@/lib/inline-files";
-import { QUOTE_ATTACHMENT_FILENAME, quoteAttachment } from "@/lib/quote-attachments";
+import { inlineFile } from "@/lib/inline-files";
 import { pageAccount } from "@/lib/recovery-principal";
 import {
   addToWorkspaceDraft,
@@ -23,41 +22,13 @@ import {
 import {
   attachmentRejectionMessage,
   fileToPendingAttachment,
+  fromDraftAttachment,
+  newFileTotals,
   type PendingAttachment,
-  pendingUpload,
   prepareAttachmentFiles,
   selectAttachmentFiles,
   toDraftAttachment,
 } from "./pending-attachments";
-
-/** What the server already has from earlier messages does not count as new. */
-function newFiles(items: PendingAttachment[]): { bytes: number; photos: number } {
-  const files = items.filter((item) => !item.sent);
-  return {
-    bytes: files.reduce((total, item) => total + (item.size ?? 0), 0),
-    photos: files.filter((item) => item.type === "image").length,
-  };
-}
-
-/** Drafts of older pages hold a quote as a small Markdown file. */
-function inlineQuote({ filename, base64 }: DraftAttachment): PendingAttachment | null {
-  return filename === QUOTE_ATTACHMENT_FILENAME && base64
-    ? quoteAttachment(inlineText(base64))
-    : null;
-}
-
-/** A draft's attachment as the composer holds it; null when only its name is left. */
-function keptAttachment(item: DraftAttachment): PendingAttachment | null {
-  if (item.text) return quoteAttachment(item.text);
-  if (item.base64) return inlineQuote(item);
-  const { type = "file", filename, size, mimeType, uploadKey, stored, sent } = item;
-  const kept = { type, filename, size, mimeType };
-  if (sent) return { ...kept, sent };
-  const running = { ...kept, uploadKey };
-  // Known only on the page that started it; elsewhere an unfinished upload is gone.
-  if (pendingUpload(running)) return running;
-  return stored ? { ...kept, stored } : null;
-}
 
 /** The composer while it shows one conversation. */
 interface Place {
@@ -145,7 +116,7 @@ export function useAttachmentIntake({
           (current.current === place || isSameDraft(current.current, place));
         const { accepted, rejected } = selectAttachmentFiles(
           prepared,
-          newFiles(isShown ? current.current.items : place.items),
+          newFileTotals(isShown ? current.current.items : place.items),
           limits,
         );
         const problems = [...unreadable, ...rejected];
@@ -173,7 +144,7 @@ export function useAttachmentIntake({
   const restore = useCallback(
     async (items: DraftAttachment[]) => {
       const place = current.current;
-      const kept = items.map(keptAttachment);
+      const kept = items.map(fromDraftAttachment);
       add(kept.filter((item) => item !== null));
       const missing: string[] = [];
       const inline: File[] = [];

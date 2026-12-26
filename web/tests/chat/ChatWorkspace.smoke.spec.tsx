@@ -17,7 +17,7 @@ import { readerPageRoute } from '@/lib/learning-routes'
 import { encodeReaderBookId } from '@/lib/reader'
 import { updateSessionOrganization } from '@/lib/session-api'
 import type { SessionSummary } from '@/lib/session-api'
-import * as photoUpload from '@/lib/photo-upload'
+import * as photoUpload from '@/core/composer/photos'
 import { isKnowledgeBaseGone, listKnowledgeBases } from '@/features/knowledge/api/catalog'
 import { getEnabledOptionalTools } from '@/lib/tools-settings'
 

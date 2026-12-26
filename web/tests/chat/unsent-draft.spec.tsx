@@ -17,13 +17,13 @@ const server = vi.hoisted(() => ({
   /** Until then the stored drafts cannot be read. */
   known: Promise.resolve(),
 }));
-vi.mock("@/features/chat/api/file-uploads", async (original) => ({
-  ...(await original<typeof import("@/features/chat/api/file-uploads")>()),
+vi.mock("@/core/turn/file-uploads", async (original) => ({
+  ...(await original<typeof import("@/core/turn/file-uploads")>()),
   uploadFile: server.upload,
   uploadExists: async () => true,
 }));
-vi.mock("@/lib/photo-upload", async (original) => ({
-  ...(await original<typeof import("@/lib/photo-upload")>()),
+vi.mock("@/core/composer/photos", async (original) => ({
+  ...(await original<typeof import("@/core/composer/photos")>()),
   preparePhoto: server.photo,
 }));
 vi.mock("@/lib/auth", async (original) => ({
