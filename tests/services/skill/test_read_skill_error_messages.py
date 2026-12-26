@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests that read_skill distinguishes missing skill from missing file."""
 
 from pathlib import Path

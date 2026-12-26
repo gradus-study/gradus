@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """DISABLE_SSL_VERIFY coverage for embedding adapters that use raw httpx.
 
 Companion to ``tests/services/llm/test_openai_http_client.py`` (SDK clients) and
