@@ -279,6 +279,28 @@ test("does nothing more once it is stopped", async () => {
   assert.equal(Socket.all.length, 1);
 });
 
+test("offers a first question that fails later in the new conversation that is open by then", async () => {
+  for (const fail of [
+    () => refuse("start_turn_rejected"), () => refuse("attachment_unavailable"),
+    async () => { Socket.reachable = false; last().drop(); await pass(200_000); },
+  ]) {
+    const { ask, flow, stop } = await page([]);
+    flow.startConversation();
+    await ask("Why?");
+    const second = flow.startConversation();
+    const shown = () => flow.conversations.get().sessions[second].messages
+      .map(({ content, failedSubmission }) => [content, failedSubmission]);
+    assert.deepEqual(shown(), []);
+    await fail();
+    await pass(200);
+    assert.deepEqual(shown(), [["Why?", true]]);
+    assert.equal(flow.conversations.get().selectedKey, second);
+    assert.equal(flow.discardUnsent(flow.conversations.get().sessions[second].messages[0].id!), true);
+    Socket.reachable = true;
+    stop();
+  }
+});
+
 test("does not wait for the end of a turn that was refused", async () => {
   const at = await page([]);
   await at.ask("Why?");

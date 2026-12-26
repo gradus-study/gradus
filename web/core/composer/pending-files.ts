@@ -62,6 +62,10 @@ export interface DraftAttachment {
   stored?: StoredUpload;
   /** A file that the conversation already has. */
   sent?: { id: string; url: string };
+  /** An earlier message has it as well. */
+  inMessage?: boolean;
+  /** Why it was not added; only its name is here. */
+  failed?: { code: AttachmentFailure; limit?: number };
   /** The whole file, in drafts of older pages. Read only. */
   base64?: string;
 }
@@ -143,9 +147,12 @@ export function keptForNextMessage(attachments: PendingAttachment[]): PendingAtt
 
 /** What the draft keeps, so that a reload finds the uploaded files again. */
 export function toDraftAttachment(attachment: PendingAttachment): DraftAttachment {
-  const { size, text, uploadKey, sent } = attachment;
+  const { size, text, uploadKey, sent, inMessage } = attachment;
   const { type, filename, mimeType } = pendingFile(attachment);
-  return { type, filename, size, mimeType, text, uploadKey, sent, stored: storedFile(attachment) };
+  return {
+    type, filename, size, mimeType, text, uploadKey, sent, stored: storedFile(attachment),
+    ...(inMessage ? { inMessage } : {}),
+  };
 }
 
 /** Drafts of older pages hold a quote as a small Markdown file. */
@@ -157,10 +164,11 @@ function inlineQuote({ filename, base64 }: DraftAttachment): PendingAttachment |
 
 /** A draft's attachment as the composer holds it; null when only its name is left. */
 export function fromDraftAttachment(item: DraftAttachment): PendingAttachment | null {
+  if (item.failed) return null;
   if (item.text) return quoteAttachment(item.text);
   if (item.base64) return inlineQuote(item);
-  const { type = "file", filename, size, mimeType, uploadKey, stored, sent } = item;
-  const kept = { type, filename, size, mimeType };
+  const { type = "file", filename, size, mimeType, uploadKey, stored, sent, inMessage } = item;
+  const kept = { type, filename, size, mimeType, ...(inMessage ? { inMessage } : {}) };
   if (sent) return { ...kept, sent };
   const running = { ...kept, uploadKey };
   // Known only on the page that started it; elsewhere an unfinished upload is gone.
@@ -193,6 +201,10 @@ export type AttachmentRejectionReason =
   | "quota"
   | "too_many_photos"
   | "unreadable_photo";
+
+/** Why a file is not in the message. `missing`: the server did not take it with the message. */
+export type AttachmentFailure =
+  Exclude<AttachmentRejectionReason, "quota"> | "message_too_large" | "missing";
 
 export interface AttachmentRejection {
   name: string;
@@ -266,13 +278,13 @@ export function selectAttachmentFiles(
   return { accepted, rejected };
 }
 
-/** Start the upload of a file and list it. */
-export function fileToPendingAttachment(file: File): PendingAttachment {
+/** Start the upload of a file and list it, under a key that it can have been given before. */
+export function fileToPendingAttachment(file: File, key?: string): PendingAttachment {
   return {
     type: isPicture(file) ? "image" : "file",
     filename: file.name,
     size: file.size,
     mimeType: file.type || undefined,
-    uploadKey: startUpload(file),
+    uploadKey: startUpload(file, key),
   };
 }

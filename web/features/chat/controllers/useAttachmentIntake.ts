@@ -121,7 +121,7 @@ export function useAttachmentIntake({
         );
         const problems = [...unreadable, ...rejected];
         if (problems.length) showError(attachmentRejectionMessage(problems, limits, t));
-        const items = accepted.map(fileToPendingAttachment);
+        const items = accepted.map((file) => fileToPendingAttachment(file));
         if (isShown) add(items);
         else if (items.length) {
           place.items = [...place.items, ...items];

@@ -1,12 +1,11 @@
 <!-- MIT-licensed project file (not derived from DeepTutor sources). -->
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { watch } from "vue";
 import AnswerText from "./AnswerText.vue";
 import Question from "./Question.vue";
 import TutorAsks from "./TutorAsks.vue";
 import { follow } from "./follow";
-import { phases, states } from "./words";
-import type { MessageAttachment } from "../../core/turn/attachments";
+import { failures, phases, states } from "./words";
 import type { Conversation } from "../../core/turn/conversation";
 
 const { talk } = defineProps<{ talk: Conversation }>();
@@ -14,34 +13,19 @@ const emit = defineEmits<{ saved: [id: string]; again: [id: string] }>();
 const messages = follow(talk.messages);
 const status = follow(talk.status);
 const settings = follow(talk.settings);
-const text = ref("");
-const files = ref<MessageAttachment[]>([]);
-
-let isSending = false;
-async function send() {
-  // The words stay in the box until they are on screen.
-  if (isSending) return;
-  isSending = true;
-  const sent = { text: text.value, files: files.value };
-  const taken = await talk.ask(sent).finally(() => void (isSending = false));
-  // What was added while this was on its way is still to be sent.
-  if (taken.text && text.value.startsWith(sent.text)) {
-    text.value = text.value.slice(sent.text.length).trimStart();
-  }
-  if (taken.files) files.value = files.value.filter((file) => !sent.files.includes(file));
-}
+const { composer } = talk;
+const box = follow(composer.state);
 /** Enter can also choose a word while typing Chinese. */
 function onEnter(event: KeyboardEvent) {
   if (event.isComposing) return;
   event.preventDefault();
-  void send();
+  void composer.send();
 }
-watch(() => status.value.returned, (back) => {
-  if (!back) return;
-  text.value = [text.value, back.text].filter(Boolean).join("\n\n");
-  files.value = [...files.value, ...back.files];
-  talk.tookReturned();
-}, { immediate: true });
+function add(event: Event) {
+  const input = event.target as HTMLInputElement;
+  composer.addFiles([...input.files ?? []]);
+  input.value = "";
+}
 watch(() => status.value.id, (id, before) => {
   if (id && !before) emit("saved", id);
 });
@@ -82,13 +66,22 @@ watch(() => status.value.id, (id, before) => {
     这句会替换：{{ messages.find(({ key }) => key === status.rewording)?.text }}
     <button @click="talk.forgetEdit()">不改了</button>
   </p>
-  <p v-if="files.length" class="quiet">
-    附件：{{ files.map(({ filename }) => filename).join("、") }} <button @click="files = []">去掉</button>
+  <p v-for="one in box.items" :key="one.id" class="quiet" data-item>
+    {{ one.kind === "quote" ? `“${one.text}”` : one.name }}
+    <template v-if="one.state.is === 'preparing'">正在处理</template>
+    <template v-else-if="one.state.is === 'uploading'">{{ one.state.percent }}%</template>
+    <template v-else-if="one.state.is === 'failed'">{{ failures[one.state.code] }}
+      <button v-if="one.state.canRetry" @click="composer.retry(one.id)">重传</button></template>
+    <button @click="composer.remove(one.id)">去掉</button>
   </p>
-  <form @submit.prevent="send">
-    <textarea v-model="text" rows="3" aria-label="输入框" @keydown.enter.exact="onEnter" />
+  <form @submit.prevent="composer.send()">
+    <textarea :value="box.text" rows="3" aria-label="输入框" @keydown.enter.exact="onEnter"
+      @input="composer.write(($event.target as HTMLTextAreaElement).value)" />
+    <p v-if="!box.isKept" class="quiet">浏览器存不下这段草稿，刷新会丢。</p>
+    <input type="file" multiple aria-label="加文件" @change="add" />
     <label><input type="checkbox" :checked="settings.webSearch"
       @change="talk.change({ webSearch: !settings.webSearch })" /> 联网搜索</label>
-    <button>发送</button>
+    <button v-if="box.sending === 'files'" type="button" @click="composer.cancelSend()">等附件传完，点这里取消</button>
+    <button v-else :disabled="!box.canSend">发送</button>
   </form>
 </template>

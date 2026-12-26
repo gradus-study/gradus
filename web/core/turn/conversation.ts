@@ -1,5 +1,6 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 /** The open conversation: what an interface shows of it, and what the student can do in it. */
+import type { Composer, ComposerPlace, OpenedComposer } from "../composer/composer";
 import { ApiError } from "../http/errors";
 import { createStore, type Readable } from "../store";
 import type { AskUserAnswer } from "./ask-user-card";
@@ -44,6 +45,8 @@ export interface Conversation {
   messages: Readable<readonly Message[]>;
   status: Readable<Status>;
   settings: Readable<Settings>;
+  /** Where the student writes the next message. Who uses it leaves `status.returned` to it. */
+  readonly composer: Composer;
 
   /** Say something: a question, or in words the answer to what the tutor asks. While another
    *  question or its answer is on its way it waits, or is read by the running turn. Resolves with
@@ -109,6 +112,7 @@ export interface ConversationOptions {
   liveProposals(): LiveProposals | null;
   server: Pick<ConversationServer, "getSession"> &
     Pick<typeof turnSettingsServer, "changeLearningMode">;
+  openComposer(place: ComposerPlace, id: string | null): OpenedComposer;
   onProblem: TurnReport["onProblem"];
   onNotice: TurnReport["onNotice"];
 }
@@ -122,6 +126,10 @@ export interface OpenedConversation {
   /** The key it has in the state. */
   stateKey(): string;
   noteTurnOver(): void;
+  /** It is the open one now: what is written from here on is written in it. */
+  enter(): void;
+  /** Another one is open now, or none. */
+  leave(): void;
 }
 
 export function openConversation(options: ConversationOptions): OpenedConversation {
@@ -365,7 +373,8 @@ export function openConversation(options: ConversationOptions): OpenedConversati
   const waitsForStudent = (session: SessionEntry) => !runsInOtherVersion(session) &&
     session.activeTurnId !== null && session.status !== "completed" &&
     hasPendingAskUserInMessages(session.messages, session.activeTurnId);
-  async function ask({ text, files = [] }: Parameters<Conversation["ask"]>[0]): Promise<Taken> {
+  /** What was not taken stays with the caller. */
+  async function askNow(text: string, files: MessageAttachment[]): Promise<Taken> {
     const session = here();
     if (!session || (!text.trim() && !files.length)) return NOTHING;
     const card = pendingAskUserCard(messagesInView(session).at(-1)?.events);
@@ -373,7 +382,11 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       !(posed?.isAnswered && posed.card === card && posed.turnId === session.activeTurnId);
     // The question takes one answer in words, and the one before may still arrive.
     if (asksBack ? working.size : !text.trim() && waitsForStudent(session)) return NOTHING;
-    const taken = await busy(() => say(text, files, asksBack));
+    return busy(() => say(text, files, asksBack));
+  }
+  async function ask({ text, files = [] }: Parameters<Conversation["ask"]>[0]): Promise<Taken> {
+    if (!here()) return NOTHING;
+    const taken = await askNow(text, files);
     if (!taken.text && !here() && find()) {
       flow.giveBack({
         sessionKey: stateKey, content: text, attachments: files, missing: [], edit: rewording,
@@ -461,8 +474,29 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     }));
   }
 
+  function tookReturned(): void {
+    if (!here()) return;
+    const edit = flow.state.get().returned[stateKey]?.edit;
+    // The composer has words for something else too.
+    rewording = rewording && rewording.messageId !== edit?.messageId ? undefined : edit;
+    flow.acceptReturned();
+  }
+
+  const openComposer = () => options.openComposer({
+    status, isCurrent, subscribe: flow.state.subscribe, say: askNow, tookReturned,
+    outcome() {
+      const session = find();
+      if (session?.sessionId) return { id: session.sessionId };
+      return session && !hasTurn(session) && !working.size ? "lost" : null;
+    },
+  }, options.id);
+  let composer: OpenedComposer;
+
   const conversation: Conversation = {
     key, messages, status, settings,
+    get composer() {
+      return composer.use();
+    },
     ask,
     stop,
     async answerAgain() {
@@ -527,13 +561,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     async rename(title) {
       if (here()) await flow.rename(title);
     },
-    tookReturned() {
-      if (!here()) return;
-      const edit = flow.state.get().returned[stateKey]?.edit;
-      // The composer has words for something else too.
-      rewording = rewording && rewording.messageId !== edit?.messageId ? undefined : edit;
-      flow.acceptReturned();
-    },
+    tookReturned,
   };
 
   return {
@@ -545,5 +573,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     },
     stateKey: () => find()?.key ?? stateKey,
     noteTurnOver: () => void (endedTurns += 1),
+    enter: () => void (composer = openComposer()),
+    leave: () => composer.leave(),
   };
 }

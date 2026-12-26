@@ -1,4 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
+import type { ComposerItem } from "../../core/composer/composer";
 import type { Status } from "../../core/turn/conversation-status";
 import type { Message } from "../../core/turn/messages";
 import type { TurnNotice, TurnProblem } from "../../core/turn/turn-report";
@@ -14,6 +15,12 @@ export const problems: Record<TurnProblem["code"], string> = {
 };
 export const notices: Partial<Record<TurnNotice["code"], string>> = {
   pageOutdated: "页面太旧了，请刷新。", sentAsMessage: "导师的问题已经结束，这句当新消息发出了。",
+};
+type Failure = Extract<ComposerItem["state"], { is: "failed" }>["code"];
+export const failures: Record<Failure, string> = {
+  unsupported: "不支持这种文件", empty: "是空文件", too_large: "太大了", message_too_large: "加上它，这条消息就太大了",
+  too_many_photos: "照片太多了", unreadable_photo: "照片打不开", quota: "空间满了", storage: "服务器没能存下",
+  interrupted: "没传完", signed_out: "登录过期，没传完", expired: "放太久，已过期，要重新加", missing: "服务器没收下，要重新加",
 };
 export const phases: Record<Status["phase"], string> = {
   loading: "正在打开…", unavailable: "打不开。", accountChanged: "已换成另一个账号。", idle: "",
