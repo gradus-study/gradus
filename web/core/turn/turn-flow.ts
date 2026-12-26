@@ -107,6 +107,10 @@ export function createTurnFlow(options: TurnFlowOptions): TurnFlow {
       const state = store.get();
       const next = reduce(state.conversations, action);
       store.set(next === state.conversations ? state : { ...state, conversations: next });
+      // Nobody can go back to a new conversation without an id. The question that ended there is
+      // offered in the one that is open now.
+      if (action.type === "STREAM_END" && action.key !== next.selectedKey &&
+          next.sessions[action.key]?.sessionId === null) changes.ensureConversation();
     },
     step,
   };

@@ -160,8 +160,7 @@ if (typeof window !== "undefined") {
 }
 
 /** Upload a file; the answer is the key by which this page knows it. */
-export function startUpload(file: File): string {
-  const key = randomUuid();
+export function startUpload(file: File, key: string = randomUuid()): string {
   uploads.set(key, {
     file,
     status: { state: "uploading", percent: 0 },

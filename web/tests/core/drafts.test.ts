@@ -5,7 +5,9 @@ import { afterEach, beforeEach, mock, test } from "node:test";
 
 import { updateRecoveryPrincipal } from "../../core/account/recovery-principal";
 import { createDrafts, type Draft } from "../../core/composer/drafts";
-import { fileToPendingAttachment, fromDraftAttachment } from "../../core/composer/pending-files";
+import {
+  fileToPendingAttachment, fromDraftAttachment, toDraftAttachment,
+} from "../../core/composer/pending-files";
 import { quoteAttachment } from "../../core/turn/quote-attachments";
 import { pass, standInBrowser } from "./stand-ins";
 
@@ -76,6 +78,7 @@ function tab() {
 const tell = () => news.splice(0).forEach((item) =>
   void window.dispatchEvent(Object.assign(new Event("storage"), item)));
 const text = (draft: Draft) => draft.content.get().text;
+const send = (draft: Draft) => draft.arrived(draft.take());
 const files = (draft: Draft) =>
   draft.content.get().attachments.map(({ filename, stored }) => [filename, stored?.id]);
 const pdf = () => fileToPendingAttachment(new File(["x"], "a.pdf", { type: "application/pdf" }));
@@ -121,6 +124,13 @@ test("a reload during an upload still names the file, which then has to be added
   assert.equal(fromDraftAttachment({ ...item, uploadKey: "of the page before" }), null);
 });
 
+test("a file that an earlier message has as well stays marked, so that nothing deletes it", () => {
+  const file = { type: "file", filename: "a.pdf", stored: { id: "u1" }, inMessage: true };
+  tab().open("s1").change({ attachments: [toDraftAttachment(file)] });
+  const [item] = tab().open("s1").content.get().attachments;
+  assert.equal(fromDraftAttachment(item)?.inMessage, true);
+});
+
 test("words stay on the page when the browser stores nothing, and are stored when it can", () => {
   const drafts = tab();
   const draft = drafts.open("s1");
@@ -155,7 +165,7 @@ test("what was sent does not come back, unless it was not accepted", () => {
   draft.change({ text: "Why?", attachments: [quoteAttachment("A line.")!] });
   const sent = draft.take();
   assert.deepEqual([sent.text, sent.attachments.length], ["Why?", 1]);
-  assert.deepEqual([text(draft), text(tab().open("s1"))], ["", ""]);
+  assert.equal(text(draft), "");
   draft.change({ text: "And", selection: { anchor: 3, head: 3 } });
   draft.putBack(sent);
   assert.equal(text(draft), "Why?\n\nAnd");
@@ -171,15 +181,30 @@ test("what was sent does not come back either when the browser is full", () => {
   b.change({ text: "one two" });
   tell();
   isFull = true;
-  a.take();
+  send(a);
   assert.equal(text(tab().open("s1")), "");
+});
+
+test("a message on its way is stored although there is no room for it twice", () => {
+  const draft = tab().open("s1");
+  draft.change({ text: "x".repeat(1_000) });
+  const { setItem } = window.localStorage;
+  window.localStorage.setItem = (key, value) => {
+    const others = Array.from({ length: window.localStorage.length },
+      (_, index) => window.localStorage.key(index)!).filter((name) => name !== key);
+    const used = others.reduce((sum, name) => sum + window.localStorage.getItem(name)!.length, 0);
+    if (used + value.length > 1_800) throw new Error("full");
+    setItem(key, value);
+  };
+  draft.take();
+  assert.equal(text(tab().open("s1")).length, 1_000);
 });
 
 test("words written while a new conversation gets its id go along", () => {
   const drafts = tab();
   const draft = drafts.open(null);
   draft.change({ text: "Why?" });
-  draft.take();
+  send(draft);
   draft.change({ text: "And then?" });
   draft.named("s1");
   assert.equal(text(draft), "And then?");
@@ -193,7 +218,7 @@ test("words written while a new conversation gets its id go along", () => {
 test("a new conversation that gets its id keeps what another tab has written there", () => {
   const draft = tab().open(null);
   draft.change({ text: "Why?" });
-  draft.take();
+  send(draft);
   draft.change({ text: "from here" });
   tab().open("s1").change({ text: "from there" });
   draft.named("s1");
@@ -207,7 +232,7 @@ test("a second new conversation starts empty while the first one still waits for
   first.change({ text: "Why?" });
   // Nothing was sent: it is the same new conversation.
   assert.equal(drafts.open(null), first);
-  first.take();
+  send(first);
   first.change({ text: "for the first" });
   const second = drafts.open(null);
   assert.equal(text(second), "");
@@ -261,7 +286,7 @@ test("two tabs, one written in after the other: both show the newest", () => {
   // Showing it is no change of one's own.
   a.change({ text: "one two three" });
   assert.equal(news.length, 0);
-  b.take();
+  send(b);
   tell();
   assert.deepEqual([text(a), text(tab().open("s1"))], ["", ""]);
 });
@@ -288,7 +313,7 @@ test("sending in one tab leaves what another has written on its own", () => {
   a.change({ text: "from a" });
   b.change({ text: "from b" });
   tell();
-  a.take();
+  send(a);
   tell();
   assert.deepEqual([text(a), text(b), text(tab().open("s1"))], ["", "from b", "from b"]);
 });
@@ -297,7 +322,7 @@ test("a new conversation that gets its id takes no words of another tab along", 
   const [a, b] = [tab().open(null), tab().open(null)];
   a.change({ text: "Why?" });
   tell();
-  a.take();
+  send(a);
   tell();
   assert.equal(text(b), "");
   b.change({ text: "something else" });
@@ -340,7 +365,7 @@ test("emptied drafts do not pile up", () => {
   const [a, b] = [tab().open("s1"), tab().open("s1")];
   a.change({ text: "one" });
   tell();
-  b.take();
+  send(b);
   assert.equal(window.localStorage.length, 1);
   tab();
   assert.equal(window.localStorage.length, 1);
@@ -349,7 +374,7 @@ test("emptied drafts do not pile up", () => {
   assert.equal(window.localStorage.length, 0);
   const alone = tab().open("s2");
   alone.change({ text: "one" });
-  alone.take();
+  send(alone);
   assert.equal(window.localStorage.length, 0);
 });
 
@@ -386,7 +411,7 @@ test("a conversation that began in two tabs goes on in both, and no word of the 
   tell();
   b.open(null).change({ text: "Why?" });
   tell();
-  first.take();
+  send(first);
   tell();
   first.named("s1");
   tell();
@@ -403,7 +428,7 @@ test("what is written after sending is not taken for what was there before", () 
   const [a, b] = [tab().open("s1"), tab().open("s1")];
   a.change({ text: "Why?" });
   tell();
-  a.take();
+  send(a);
   a.change({ text: "from a" });
   // This tab has not been told yet, and goes on with the question that was sent.
   b.change({ text: "Why? from b" });
