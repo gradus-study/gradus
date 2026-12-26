@@ -53,7 +53,8 @@ class Arguments:
     problem: str = ""
 
 
-def read_arguments(raw: str, schema: Optional[Mapping[str, Any]] = None) -> Arguments:
+def read_arguments(raw: str, schema: Optional[Mapping[str, Any]] = None,
+                   aliases: Mapping[str, str] = {}) -> Arguments:
     """The arguments of a tool call, as :func:`parse_json_object` reads them, and in two more cases.
 
     An object that holds only ``arguments`` stands for what is in it: some models wrap a call once more.
@@ -61,18 +62,41 @@ def read_arguments(raw: str, schema: Optional[Mapping[str, Any]] = None) -> Argu
     every field then stands where it belongs. Otherwise one may be missing further up, and what follows would
     be read as part of something else. Any other mistake could be put right in more than one way, so it is left
     to the model.
+
+    Args:
+        aliases: names some fields may also have, each with the name ``schema`` and the value returned have for it.
     """
-    read = _read(raw, schema)
+    read = _read(raw, schema, aliases)
     if read.value is not None and set(read.value) == {"arguments"}:
         inner = read.value["arguments"]
         if isinstance(inner, dict):
-            return Arguments(inner)
-        if isinstance(inner, str):
-            return _read(inner, schema)
-    return read
+            read = Arguments(inner)
+        elif isinstance(inner, str):
+            read = _read(inner, schema, aliases)
+    if read.value is None or not aliases:
+        return read
+    return Arguments(_renamed(read.value, schema or {}, aliases))
 
 
-def _read(raw: str, schema: Optional[Mapping[str, Any]]) -> Arguments:
+def _renamed(value: Any, schema: Mapping[str, Any], aliases: Mapping[str, str]) -> Any:
+    """``value`` with the names ``schema`` has. Names that are the model's own, as of the variables of a claim, stay."""
+    if isinstance(value, list):
+        return [_renamed(row, schema.get("items") or {}, aliases) for row in value]
+    if not isinstance(value, dict):
+        return value
+    known = _object_schema(schema)
+    if known is not None and not known.get("properties"):
+        return value
+    fields = (known or {}).get("properties") or {}
+    renamed: Dict[str, Any] = {}
+    for written, cell in value.items():
+        name = written if written in fields else aliases.get(written, written)
+        if name not in renamed or renamed[name] in (None, "", [], {}):
+            renamed[name] = _renamed(cell, fields.get(name) or {}, aliases)
+    return renamed
+
+
+def _read(raw: str, schema: Optional[Mapping[str, Any]], aliases: Mapping[str, str]) -> Arguments:
     value = parse_json_object(raw)
     if value is not None:
         return Arguments(value)
@@ -90,10 +114,10 @@ def _read(raw: str, schema: Optional[Mapping[str, Any]]) -> Arguments:
         value = parse_json_object(body + closing)
         if value is not None and isinstance(value.get("arguments", {}), dict):
             whole = value["arguments"] if set(value) == {"arguments"} else value
-            name = next(_misplaced(whole, schema, _names(schema)), None)
+            name = next(_misplaced(whole, schema, _names(schema), aliases), None)
             if name is not None:
                 return Arguments(None, _where_it_slipped(body, closing, name))
-            if set(schema.get("required") or ()) <= set(whole):
+            if set(schema.get("required") or ()) <= set(whole) | {aliases.get(name, name) for name in whole}:
                 return Arguments(value)
     return Arguments(None, _where_it_breaks(body))
 
@@ -138,22 +162,23 @@ def _names(schema: Any) -> "set[str]":
         *(_names(schema.get(part)) for part in ("items", "anyOf", "additionalProperties")))
 
 
-def _misplaced(value: Any, schema: Mapping[str, Any], names: "set[str]") -> Iterator[str]:
+def _misplaced(value: Any, schema: Mapping[str, Any], names: "set[str]", aliases: Mapping[str, str]) -> Iterator[str]:
     """The fields of ``value`` that ``schema`` does not have in their place, in order.
 
     Where any field is allowed, as for the variables of a claim, it is one that belongs elsewhere (``names``).
     """
     if isinstance(value, list):
         for row in value:
-            yield from _misplaced(row, schema.get("items") or {}, names)
+            yield from _misplaced(row, schema.get("items") or {}, names, aliases)
     elif isinstance(value, dict):
         known = _object_schema(schema)
         fields = (known or {}).get("properties")
-        for name, cell in value.items():
+        for written, cell in value.items():
+            name = written if written in (fields or ()) else aliases.get(written, written)
             if known is None or (name in names if fields is None else name not in fields):
-                yield name
+                yield written
             else:
-                yield from _misplaced(cell, (fields or {}).get(name) or {}, names)
+                yield from _misplaced(cell, (fields or {}).get(name) or {}, names, aliases)
 
 
 def _where_it_slipped(body: str, closing: str, name: str) -> str:

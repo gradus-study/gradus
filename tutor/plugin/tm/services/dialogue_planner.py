@@ -32,7 +32,8 @@ from tm.services.dialogue_memory import EarlierTurns, SessionMemory
 from tm.services.plan_claims import CHECK_POOL, CLAIM_SECONDS, ClaimRunner
 from tm.services.plan_drafting import FILL, OUTLINE, SUBMIT, TOOL_NAMES, PlanDrafting
 from tm.services.source_identity import MaterialKind
-from tm.services.teaching_plan import FILL_SCHEMA, OUTLINE_SCHEMA, SUBMIT_FIELD, Given, TurnPlan
+from tm.services.teaching_plan import (FILL_SCHEMA, NAMES_TO_WRITE, NAMES_WRITTEN, OUTLINE_SCHEMA, SUBMIT_FIELD, Given, TurnPlan,
+                                       schema_to_write)
 from tm.services.turn_points import POINTS_ROLE
 from tm.services.transient_errors import TRANSIENT_RETRY_DELAY_SECONDS, is_transient
 from tm.services.writer_budget import evidence
@@ -129,6 +130,11 @@ def _parameters(definition: Callable[..., Dict[str, Any]], *args: Any) -> Dict[s
     return definition("responses", *args)["parameters"]
 
 
+#: Said of a tool whose fields have a letter before their name (:func:`~tm.services.teaching_plan.schema_to_write`).
+_LETTERS = (" The letters in front of {names} only set the order to write these fields in; the instructions and "
+            "results name them without the letters.")
+
+
 def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
     return _tool(protocol, OUTLINE,
                  "Write the outline of this turn's plan in English, whole: every item in one sentence, with the items it "
@@ -136,8 +142,8 @@ def outline_tool_definition(protocol: str, course: Optional[CoursePoints] = None
                  "written so far; to change part of a plan, use fill_plan. The result lists the outline; read it "
                  "there as a whole, then fill it with fill_plan. What there is none of is null or [], not a word for"
                  " it. With handoff academic_affairs, student and points may be [], nothing is checked, and "
-                 "submit_plan hands it in.",
-                 plan_schema(OUTLINE_SCHEMA, course))
+                 "submit_plan hands it in." + _LETTERS.format(names="a_student, b_question and c_points"),
+                 schema_to_write(plan_schema(OUTLINE_SCHEMA, course)))
 
 
 def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -> Dict[str, Any]:
@@ -157,9 +163,10 @@ def fill_tool_definition(protocol: str, course: Optional[CoursePoints] = None) -
                  "plan is handed in and planning ends, and with one it comes back as from submit_plan. Leave submit "
                  "out when you want to read the whole plan or the results of the claims before you decide. In an "
                  "item null is a cell not given. shape, point_closed and handoff_request are taken away by null."
+                 + _LETTERS.format(names="a_note, b_basis and c_run")
                  + (f" After changing or deleting points, see whether {FOCUS_FIELD} still says what this turn "
                     "explains; when it does not, give it here again, whole." if course else ""),
-                 plan_schema(FILL_SCHEMA, course, required=False))
+                 schema_to_write(plan_schema(FILL_SCHEMA, course, required=False)))
 
 
 def submit_tool_definition(protocol: str) -> Dict[str, Any]:
@@ -1084,8 +1091,8 @@ class _Reply:
 
     def _read_text(self, course: Optional[CoursePoints]) -> Arguments:
         return read_arguments(self.text, {"type": "object", "required": ["outline"], "properties": {
-            "outline": _parameters(outline_tool_definition, course),
-            "fill": _parameters(fill_tool_definition, course)}})
+            "outline": plan_schema(OUTLINE_SCHEMA, course),
+            "fill": plan_schema(FILL_SCHEMA, course, required=False)}}, NAMES_WRITTEN)
 
     def problem(self, course: Optional[CoursePoints] = None) -> str:
         """Why no plan could be read in the text."""
@@ -1104,13 +1111,14 @@ class _Reply:
             if plan is None or self.mode != "json" and not set(plan) & {"outline", "fill", "points", "handoff"}:
                 return []
             return _calls_of_text(plan)
-        schemas = {OUTLINE: _parameters(outline_tool_definition, course),
-                   FILL: _parameters(fill_tool_definition, course), SUBMIT: _parameters(submit_tool_definition)}
+        schemas = {OUTLINE: plan_schema(OUTLINE_SCHEMA, course),
+                   FILL: plan_schema(FILL_SCHEMA, course, required=False), SUBMIT: _parameters(submit_tool_definition)}
         found = []
         for call in self.calls:
             function = call.get("function") or {}
             if function.get("name") in TOOL_NAMES:
-                read = read_arguments(str(function.get("arguments") or ""), schemas[function["name"]])
+                read = read_arguments(str(function.get("arguments") or ""), schemas[function["name"]],
+                                      NAMES_WRITTEN)
                 found.append((str(call.get("id") or call.get("call_id") or ""), str(function["name"]),
                               read.problem if read.value is None else read.value))
         return found
@@ -1367,7 +1375,7 @@ class _Caller:
                 *model.address, conversation, *sizes, instructions=system,
                 tools=self._tools("responses", plan_only),
                 tool_choice="required", parallel_tool_calls=True, on_output=on_output,
-                on_cancelled=on_cancelled)
+                on_cancelled=on_cancelled, aliases=NAMES_TO_WRITE)
             _raise_on(error)
             return self._streamed_reply(reply, "broke_off")
         messages = [{"role": "system", "content": system}, *conversation]
@@ -1385,7 +1393,7 @@ class _Caller:
         return _Reply("json", text)
 
 
-_JSON_FORM = ('{"outline": {"student": [], "points": [{"id", "gist", "from"}], "question": null, ...}, '
+_JSON_FORM = ('{"outline": {"student": [], "question": null, "points": [{"id", "gist", "from"}], ...}, '
               '"fill": {"items": [{"id", "notes": [{"note", "basis", "run"}]}]}}')
 _NOT_JSON = "{problem} Return the plan as one JSON object and nothing else: " + _JSON_FORM.replace(
     "{", "{{").replace("}", "}}")

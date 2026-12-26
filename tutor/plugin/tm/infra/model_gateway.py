@@ -31,7 +31,7 @@ import logging
 import platform
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import httpx2
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI
@@ -452,7 +452,7 @@ def _broke_off(exc: Exception) -> bool:
 
 
 def _received_calls(items: Dict[int, Dict[str, Any]], finished: set,
-                    tools: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+                    tools: Sequence[Dict[str, Any]], aliases: Mapping[str, str]) -> List[Dict[str, Any]]:
     """The output of a stream that broke off, as far as it can be used and sent back; ``[]`` without a call.
 
     It ends with the last call before the first one that did not arrive whole: a later call may rely on that
@@ -470,7 +470,7 @@ def _received_calls(items: Dict[int, Dict[str, Any]], finished: set,
     for index in range(max(items, default=-1) + 1):
         item = items.get(index) or {}
         if item.get("type") == "function_call":
-            arguments = read_arguments(item.get("arguments") or "", schemas.get(item.get("name"))).value
+            arguments = read_arguments(item.get("arguments") or "", schemas.get(item.get("name")), aliases).value
             if (index not in finished or item.get("status") == "incomplete" or not item.get("call_id")
                     or item.get("name") not in schemas or arguments is None
                     or not set(schemas[item["name"]].get("required") or ()) <= set(arguments)):
@@ -855,7 +855,7 @@ class ModelGateway:
         first_token_timeout: float | None = None, structured_result: bool = False,
         propagate_exceptions: tuple[type[Exception], ...] = (),
         request_started_at: float | None = None, on_output: Optional[Callable[[str], None]] = None,
-        on_cancelled: Optional[Callable[[Dict[str, Any]], None]] = None,
+        on_cancelled: Optional[Callable[[Dict[str, Any]], None]] = None, aliases: Mapping[str, str] = {},
     ) -> Tuple[Dict[str, Any], Optional[str]]:
         """Stream function calls to the validator before completion; return output items for stateless replay.
 
@@ -866,6 +866,7 @@ class ModelGateway:
         A stream that breaks off or falls silent after finished calls still returns those, with ``broke_off`` set
         (:func:`_received_calls`); its usage is unknown. A caller that ends the call itself, by a timeout around
         it, gets nothing returned: ``on_cancelled`` is given that same reply before the cancellation goes on.
+        ``aliases`` are names fields may also have in such calls (:func:`~tm.infra.model_json.read_arguments`).
 
         A callback runs once per call, even when both argument-done and item-done are emitted.
         Cancellation closes the SSE response and the client. No tool arguments enter logs here.
@@ -907,7 +908,7 @@ class ModelGateway:
             return await self._consume_tool_stream(
                 stream, on_tool_call, started, tools=tools, first_token_timeout=first_token_timeout,
                 structured_result=structured_result, propagate_exceptions=propagate_exceptions,
-                on_output=on_output, on_cancelled=on_cancelled)
+                on_output=on_output, on_cancelled=on_cancelled, aliases=aliases)
         except propagate_exceptions:
             raise
         except Exception as exc:
@@ -934,7 +935,7 @@ class ModelGateway:
         *, tools: Sequence[Dict[str, Any]] = (), first_token_timeout: float | None = None,
         structured_result: bool = False, propagate_exceptions: tuple[type[Exception], ...] = (),
         on_output: Optional[Callable[[str], None]] = None,
-        on_cancelled: Optional[Callable[[Dict[str, Any]], None]] = None,
+        on_cancelled: Optional[Callable[[Dict[str, Any]], None]] = None, aliases: Mapping[str, str] = {},
     ) -> Tuple[Dict[str, Any], Optional[str]]:
         items: Dict[int, Dict[str, Any]] = {}
         item_indices: Dict[str, int] = {}
@@ -959,7 +960,7 @@ class ModelGateway:
 
         def received() -> Dict[str, Any]:
             """The reply made of what arrived before the stream broke off; empty when no call did."""
-            output = _received_calls(items, finished, tools)
+            output = _received_calls(items, finished, tools, aliases)
             return {"output": output, "broke_off": True, "first_reasoning_seconds": first_reasoning,
                     "tool_calls": [{"id": item["call_id"], "type": "function", "function": {
                         "name": item["name"], "arguments": item["arguments"]}}

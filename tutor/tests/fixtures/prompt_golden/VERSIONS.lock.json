@@ -28,7 +28,7 @@
     "version": 7
   },
   "dialogue/planner/runtime/json_mode": {
-    "sha256": "664c105c54e3deb262ffe25a6e2a817ed33c64e9815a6f30c0fdbc5346651b7f",
+    "sha256": "3c9c22cad76057c75f84d91df33216075b8c21b6f514bf36a7ab6a9436d44189",
     "version": 15
   },
   "dialogue/planner/runtime/turn_user": {
