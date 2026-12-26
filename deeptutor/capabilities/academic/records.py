@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from deeptutor.learning import policy
 from deeptutor.learning.course_books import CourseBooks
+from deeptutor.learning.course_models import CourseNameKey
 
 if TYPE_CHECKING:
     from deeptutor.learning.course_models import Course
@@ -56,6 +57,23 @@ class CourseRecords:
         if self._service is None:
             return ""
         return self._service.conversation_course_id(session_id, path_id)
+
+    def course(self, course_id: str) -> Course | None:
+        """A course that is not archived."""
+        return next((c for c in self._active() if c.course_id == course_id), None)
+
+    def named(self, name: str, discipline: str) -> Course | None:
+        """The course that keeps this name from being used again, archived or not."""
+        key = CourseNameKey.of(name)
+        for course in self._service.all_courses() if self._service else []:
+            names = {CourseNameKey.of(known) for known in (course.canonical_name, *course.aliases)}
+            if course.discipline == discipline and key in names:
+                return course
+        return None
+
+    def _active(self) -> list[Course]:
+        courses = self._service.all_courses() if self._service else []
+        return [course for course in courses if course.status == "active"]
 
     def courses(self) -> list[dict[str, Any]]:
         if self._service is None:

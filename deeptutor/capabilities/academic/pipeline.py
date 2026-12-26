@@ -10,6 +10,12 @@ from typing import Any
 from deeptutor.agents._shared.capability_result import emit_capability_result
 from deeptutor.agents.loop.pipeline import AgenticLoopPipeline
 from deeptutor.agents.loop.prompt_blocks import LoopPromptAssembler
+from deeptutor.capabilities.academic.confirm import Replies, words
+from deeptutor.capabilities.academic.course_tools import (
+    CONFIRMED_TOOLS,
+    CreateCourseTool,
+    WriteOutlineTool,
+)
 from deeptutor.capabilities.academic.export.tool import NAME as EXPORT_TOOL
 from deeptutor.capabilities.academic.export.tool import ExportDocumentTool
 from deeptutor.capabilities.academic.reading import AcademicToolRegistry
@@ -25,6 +31,7 @@ from deeptutor.capabilities.academic.tools import (
 )
 from deeptutor.capabilities.protocol import PromptBlock
 from deeptutor.core.context import UnifiedContext
+from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.core.tool_protocol import BaseTool
 from deeptutor.runtime.agentic.tool_dispatch import DispatchOutcome
 from deeptutor.runtime.providers.view import ProviderToolView
@@ -44,6 +51,12 @@ _FOREIGN_BLOCKS = frozenset({"skills", "extended_tools", "sources"})
 #: A runtime section of the loop: sent beside the conversation, never as part of the system prompt,
 #: and left out when a later turn replays this one.
 _FILES_BLOCK = "sources"
+
+
+_OUTCOME_UNKNOWN = (
+    "The student confirmed, but it is unknown whether this was written. "
+    "Check with list_courses or academic_status first."
+)
 
 
 class AcademicPromptAssembler(LoopPromptAssembler):
@@ -83,6 +96,7 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
         self._files = SentFiles((), self._count_text)
         self._web_search_allowed = False
         self._rounds_spent = False
+        self._replies: Replies | None = None
 
     async def run(self, context: UnifiedContext, stream: StreamBus) -> dict[str, Any]:
         self._rounds_spent = False
@@ -90,9 +104,13 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
         await stream.progress("", source=self.event_source, stage=self.event_stage)
         self._files = await SentFiles.load(context, self._count_text)
         self._prompt_assembler.files = self._files.render(self._t("loop.sent_files"))
+        waiter = context.runtime.wait_for_user_reply
+        self._replies = None if waiter is None else Replies(waiter)
+        context.runtime.wait_for_user_reply = self._replies
         try:
             payload = await super().run(context, stream)
         finally:
+            context.runtime.wait_for_user_reply = waiter
             # Also for a turn that was stopped: its exchange is stored as well.
             if context.runtime.model_turn is not None:
                 condense(
@@ -184,11 +202,13 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
         own: tuple[BaseTool, ...] = (
             AcademicBookTocTool(),
             AcademicStatusTool(),
+            CreateCourseTool(),
             AcademicEditFileTool(),
             ExportDocumentTool(self._files),
             ListCoursesTool(),
             ReadSentFileTool(self._files),
             AcademicWriteFileTool(),
+            WriteOutlineTool(),
         )
         tools = {tool.name: tool for tool in own}
         for name in ACADEMIC_TOOLS - tools.keys():
@@ -220,6 +240,63 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
         self._mounted.begin_round()
         return await super()._dispatch_tool_calls(**kwargs)
 
+    # ---- confirmed writes ------------------------------------------------
+
+    async def _await_user_reply_and_resolve(
+        self, *, context: UnifiedContext, stream: StreamBus, dispatch: DispatchOutcome
+    ) -> bool:
+        asked = ((dispatch.pause_payload or {}).get("ask_user") or {}).get("questions") or [{}]
+        card = self._mounted.card(str(asked[0].get("id") or ""))
+        replies = self._replies
+        if card is None or replies is None:
+            return await super()._await_user_reply_and_resolve(
+                context=context, stream=stream, dispatch=dispatch
+            )
+        replies.card_id = card.card_id
+        try:
+            resumed = await super()._await_user_reply_and_resolve(
+                context=context, stream=stream, dispatch=dispatch
+            )
+        finally:
+            replies.card_id = ""
+        reply = replies.last
+        if not resumed or reply is None:
+            return resumed
+        said = words(reply) or "(skipped)"
+
+        def record(outcome: str) -> None:
+            for message in dispatch.tool_messages:
+                if message.get("tool_call_id") == dispatch.pause_tool_call_id:
+                    message["content"] = f"{outcome}\nThe student's answer to the card: {said}"
+
+        approved = card.approved(reply)
+        if approved:
+            # Stands in the record if the turn ends during the write, which goes on by itself.
+            record(_OUTCOME_UNKNOWN)
+        result = await self._mounted.settle(card.card_id, approved=approved)
+        record(result.content)
+        if result.metadata.get("course"):
+            try:
+                await self._enter_course(context, stream, result.metadata["course"])
+            except Exception:
+                logger.warning("the new course was not announced to the page", exc_info=True)
+        return True
+
+    async def _enter_course(
+        self, context: UnifiedContext, stream: StreamBus, course: dict[str, Any]
+    ) -> None:
+        """Let the rest of the turn and the open page know the conversation's new course."""
+        from deeptutor.learning.service import course_session_metadata
+
+        context.metadata["mastery_path_id"] = course["path_id"]
+        await stream.emit(
+            StreamEvent(
+                type=StreamEventType.SESSION_META,
+                source=self.event_source,
+                metadata={"tm_course": course_session_metadata(course)},
+            )
+        )
+
     def _active_loop_capabilities(self, context: UnifiedContext) -> tuple[Any, ...]:
         """None: each of them brings its own tools or prompt."""
         return ()
@@ -236,6 +313,10 @@ class AcademicLoopPipeline(AgenticLoopPipeline):
         if tool_name == "academic_status":
             kwargs["_session_id"] = context.session_id
             kwargs["_course_path_id"] = str(context.metadata.get("mastery_path_id") or "")
+        if tool_name in CONFIRMED_TOOLS:
+            kwargs["_session_id"] = context.session_id
+            kwargs["_turn_id"] = context.runtime.turn_id
+            kwargs["_language"] = self.language
         workspace = context.runtime.workspace
         if tool_name == EXPORT_TOOL:
             kwargs["_session_id"] = context.session_id

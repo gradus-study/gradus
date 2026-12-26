@@ -39,6 +39,7 @@ EXPECTED_TOOLS = {
     "academic_status",
     "ask_user",
     "book_toc",
+    "create_course",
     "edit_file",
     "export_document",
     "list_courses",
@@ -50,6 +51,7 @@ EXPECTED_TOOLS = {
     "workspace_read",
     "workspace_search",
     "write_file",
+    "write_outline",
 }
 
 #: Offered only in a conversation with a file to read.
@@ -70,7 +72,7 @@ def _model(monkeypatch):
     monkeypatch.setattr("deeptutor.agents.loop.pipeline.get_llm_config", lambda: config)
 
 
-def _call(name: str, call_id: str = "call", **arguments) -> list:
+def _call(name: str, call_id: str = "call", /, **arguments) -> list:
     return [
         _llm_chunk(
             tool_calls=[{"id": call_id, "name": name, "arguments": json.dumps(arguments)}],
