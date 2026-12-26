@@ -14,7 +14,8 @@ export function spread(delayMs: number): number {
   return delayMs * (0.8 + Math.random() * 0.4);
 }
 
-function wait(delayMs: number, signal?: AbortSignal | null): Promise<void> {
+/** Rejects once `signal` is aborted, and leaves no timer. */
+export function wait(delayMs: number, signal?: AbortSignal | null): Promise<void> {
   return new Promise((resolve, reject) => {
     const abort = () => {
       clearTimeout(timer);

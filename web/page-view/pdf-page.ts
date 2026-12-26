@@ -25,6 +25,8 @@ export interface PdfPage {
   resize(width: number, ratio: number): void;
   /** Draw it at its size, again if it is drawn. Before there is a file, only its image is shown. */
   draw(doc: PdfDocument | null): void;
+  /** What it needs cannot be had now. Should that come after all, the drawing still goes on. */
+  stuck(): void;
   /** Give back the picture. The page keeps its size, so nothing moves. */
   clear(): void;
   /** Give back what pdf.js keeps of the page: tens of MB for a scan. */
@@ -76,6 +78,8 @@ export function createPage(number: number, options: PageOptions): PdfPage {
 
   function change(drawing: Drawing, hasText = page.hasText): void {
     if (drawing === page.drawing && hasText === page.hasText) return;
+    if (drawing === "failed") canvas.style.visibility = "hidden";
+    if (drawing === "drawn") removeMessage();
     [page.drawing, page.hasText] = [drawing, hasText];
     options.onChange();
   }
@@ -92,14 +96,19 @@ export function createPage(number: number, options: PageOptions): PdfPage {
       if (!url || image !== shown || page.drawing === "drawn") return;
       shown.src = url;
       element.prepend(shown);
-      message?.remove();
-      message = null;
+      // What pdf.js has drawn so far is a white sheet over it.
+      canvas.style.visibility = "hidden";
+      removeMessage();
     };
     const url = options.image?.() ?? null;
     if (url instanceof Promise) url.then(put, () => {});
     else put(url);
   }
 
+  function removeMessage(): void {
+    message?.remove();
+    message = null;
+  }
   /** Only when there is nothing at all to see. */
   function showMessage(): void {
     if (page.drawing !== "failed" || message || image?.isConnected || !options.failedText) return;
@@ -169,8 +178,7 @@ export function createPage(number: number, options: PageOptions): PdfPage {
     resize,
     draw(doc) {
       giveUp();
-      message?.remove();
-      message = null;
+      removeMessage();
       showImage();
       change("drawing");
       if (!doc || width <= 0) return;
@@ -186,6 +194,11 @@ export function createPage(number: number, options: PageOptions): PdfPage {
         showMessage();
       });
     },
+    stuck() {
+      if (page.drawing !== "drawing") return;
+      change("failed");
+      showMessage();
+    },
     clear() {
       giveUp();
       giveUp = () => {};
@@ -193,8 +206,8 @@ export function createPage(number: number, options: PageOptions): PdfPage {
       canvas.remove();
       words.replaceChildren();
       image?.remove();
-      message?.remove();
-      image = message = null;
+      image = null;
+      removeMessage();
       change("drawing");
     },
     forget: () => {

@@ -3470,6 +3470,7 @@
   "Practice selected ({{count}})": "练习已选题目（{{count}}）",
   "Practice this page": "练习本页题目",
   "Question pages": "题目分页",
+  "Page {{page}} could not be shown.": "第 {{page}} 页没有显示出来。",
   "Page {{page}} of {{pages}}": "第 {{page}} 页，共 {{pages}} 页",
   "Import questions": "导入题目",
   "Close import": "关闭导入",
