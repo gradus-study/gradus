@@ -19,6 +19,7 @@ import pytest
 
 from deeptutor.api.routers import attachments as attachments_router
 from deeptutor.api.routers import file_preview
+from deeptutor.services.rag.library_copies import SavedMaterial
 from deeptutor.services.session import attachments as session_attachments
 from deeptutor.services.session import cited_attachments
 from deeptutor.services.session.sqlite_reader import SQLiteSessionReader
@@ -404,10 +405,10 @@ async def test_a_deleted_conversation_neither_parses_nor_saves_its_files(
         lambda: SimpleNamespace(get_turn=get_turn),
     )
 
-    async def save(*_args: Any, **_kwargs: Any) -> str:
-        return "conversation/notes.txt"
+    async def save(*_args: Any, **_kwargs: Any) -> SavedMaterial:
+        return SavedMaterial("account:u:kb:notes", "conversation/notes.txt")
 
-    monkeypatch.setattr("deeptutor.services.rag.save_attachment_to_library", save)
+    monkeypatch.setattr("deeptutor.services.rag.save_for_student", save)
     await files_api.store.create_session(session_id="lesson-1")
     parsed = await submit_attachment_parse(
         "lesson-1", "a2", filename="notes.txt", content=b"Resonance", media_type="text/plain"

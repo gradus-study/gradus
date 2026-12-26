@@ -48,6 +48,7 @@ from deeptutor.access.account import (
     reset_current_user,
     set_current_user,
 )
+from deeptutor.access.casdoor_client import Denied
 from deeptutor.access.entry import require_create_library
 from deeptutor.access.knowledge import (
     assert_writable,
@@ -4934,7 +4935,11 @@ async def _create_knowledge_base_owned(
                     },
                 )
 
-        await asyncio.to_thread(register_library)
+        try:
+            await asyncio.to_thread(register_library)
+        except Denied as exc:
+            # The policy server gave no answer, and nothing was registered.
+            raise AccessError(503, "Access check is busy; retry shortly") from exc
         # Also store rag_provider in config (reload and update)
         manager.config = manager._load_config()
         if name in manager.config.get("knowledge_bases", {}):

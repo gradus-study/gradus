@@ -1,5 +1,8 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
-"""Keep a sent file that is too long or too large for an attachment in the student's own library.
+"""Keep files of a conversation in the student's own library.
+
+One that is too long or too large for an attachment goes there by itself, any other when the
+student saves it.
 
 The conversation goes on using its own copy, so the file can be opened,
 read and searched as something the student sent, before the library has indexed it. A long scan is
@@ -19,9 +22,11 @@ from deeptutor.access.account import current_principal
 from deeptutor.access.knowledge import (
     account_kb_manager,
     admin_kb_base_dir,
+    assert_writable,
     list_visible_knowledge_bases,
     manager_for_resource,
     resolve_kb,
+    resolve_kb_in_scope,
 )
 from deeptutor.access.library import list_access
 from deeptutor.core.errors import AccessError
@@ -37,6 +42,7 @@ from deeptutor.utils.file_types import FileTypeRouter
 
 from .attachment_library import (
     _metadata,
+    attachment_original,
     find_same_file,
     recognition_of,
     save_attachment_to_library,
@@ -145,7 +151,7 @@ async def _keep(ports: LibraryPorts, session_id: str, attachment_id: str, status
         original = await asyncio.to_thread(_original, session_id, attachment_id, status["filename"])
         if original is None or not await _belongs_in_library(status, original):
             return
-        async with _locks.setdefault(current_principal().user_id, asyncio.Lock()):
+        async with _account_lock():
             ref = await asyncio.to_thread(library_copy, session_id, attachment_id)
             if not ref:
                 ref = await _choose_library(ports, original)
@@ -164,6 +170,94 @@ async def _keep(ports: LibraryPorts, session_id: str, attachment_id: str, status
         logger.warning("Attachment was not kept in a library: %s", type(exc).__name__)
 
 
+def _account_lock() -> asyncio.Lock:
+    return _locks.setdefault(current_principal().user_id, asyncio.Lock())
+
+
+@dataclass(frozen=True)
+class SavedMaterial:
+    """Where a saved file is, under the names the book catalogue lists it by."""
+
+    library_id: str
+    material_id: str
+
+
+async def save_for_student(
+    session_id: str,
+    attachment_id: str,
+    target_kb: str | None,
+    *,
+    ports: LibraryPorts,
+    resolve_original: Callable[[str, str, str], Path | None],
+) -> SavedMaterial:
+    """Save a file of the conversation because the student asked for it.
+
+    Without ``target_kb`` it goes where a file too large for an attachment goes. If a library the
+    student can open has it already, that one is named and nothing is stored.
+
+    Raises:
+        AccessError: 503 when it is undecided what the student may use, otherwise a refusal.
+        PermissionError: The conversation belongs to another account.
+        FileNotFoundError: There is no such attachment, or its file is gone.
+        ValueError: The library, or libraries in general, cannot take the file.
+    """
+    submission = ports.submission()
+
+    async def save(reference: str) -> SavedMaterial:
+        library_id = await asyncio.to_thread(_catalogue_id, reference)
+        material_id = await save_attachment_to_library(
+            session_id,
+            attachment_id,
+            reference,
+            submission=submission,
+            resolve_original=resolve_original,
+        )
+        return SavedMaterial(library_id, material_id)
+
+    if target := (target_kb or "").strip():
+        return await save(target)
+    # Asked first, so that a file no library takes does not leave a new, empty one.
+    _, original = await attachment_original(
+        session_id, attachment_id, submission=submission, resolve_original=resolve_original
+    )
+    if await asyncio.to_thread(_stores_shared_catalog):
+        raise ValueError("Choose the library; an administrator's libraries are shared")
+    async with _account_lock():
+        reference = await asyncio.to_thread(_own_library_with, original)
+        if reference is None:
+            rows = await asyncio.to_thread(list_visible_knowledge_bases)
+            if shared := await asyncio.to_thread(_find_shared, original, rows):
+                return SavedMaterial(*shared)
+            reference = await _own_library(ports)
+        return await save(reference)
+
+
+def _catalogue_id(reference: str) -> str:
+    """The id under which the book catalogue lists a library that the student may write to."""
+    from deeptutor.services.workspace.context import workspace_context
+    from deeptutor.services.workspace.knowledge import parse_kb_id
+
+    resource = assert_writable(reference)
+    own = parse_kb_id(resource.id)
+    if own is None:
+        return resource.id
+    with workspace_context(own[0]):
+        return resolve_kb_in_scope(f"user:kb:{own[1]}").id
+
+
+def _own_library_with(original: Path) -> str | None:
+    """An own library that has exactly this content, even one that takes no new file."""
+    manager = account_kb_manager()
+    digest = stream_sha256(original)
+    for name in manager.list_knowledge_bases():
+        if is_connected_kb(manager.get_kb_entry(name) or {}):
+            continue
+        raw = manager.get_knowledge_base_path(name) / "raw"
+        if raw.is_dir() and find_same_file(raw, original, digest):
+            return f"account:kb:{name}"
+    return None
+
+
 def _original(session_id: str, attachment_id: str, filename: str) -> Path | None:
     return get_attachment_store().resolve_path(
         session_id=session_id, attachment_id=attachment_id, filename=filename
@@ -176,6 +270,11 @@ async def _choose_library(ports: LibraryPorts, original: Path) -> str | None:
         return None
     if await asyncio.to_thread(_is_in_shared_library, original):
         return ""
+    return await _own_library(ports)
+
+
+async def _own_library(ports: LibraryPorts) -> str:
+    """The library that takes the file; a new one if the student has none that can."""
     if ref := await asyncio.to_thread(_private_library):
         return ref
     taken = await asyncio.to_thread(lambda: set(account_kb_manager().list_knowledge_bases()))
@@ -195,18 +294,21 @@ def _stores_shared_catalog() -> bool:
 
 def _is_in_shared_library(original: Path) -> bool:
     """Whether a book of the shared catalog has exactly this content."""
-    return _find_shared(original) is not None
+    return _find_shared(original, _listed_libraries()) is not None
 
 
-def _find_shared(original: Path) -> tuple[str, str] | None:
-    """The shared library that has exactly this content, and the name of the book in it."""
-    digest = stream_sha256(original)
+def _listed_libraries() -> list[dict]:
     try:
-        rows = list_visible_knowledge_bases()
+        return list_visible_knowledge_bases()
     except AccessError as exc:
         if exc.status_code != 503:
             raise
-        rows = []  # Undecided: a second copy does less harm than none.
+        return []  # Undecided: a second copy does less harm than none.
+
+
+def _find_shared(original: Path, rows: list[dict]) -> tuple[str, str] | None:
+    """The shared library that has exactly this content, and the name of the book in it."""
+    digest = stream_sha256(original)
     for row in rows:
         if row.get("source") != "admin":
             continue
@@ -234,7 +336,7 @@ def _shared_book(session_id: str, attachment_id: str, filename: str) -> tuple[Pa
     if original is None:
         return None
     for place in (_shared_books.get(original), None):
-        place = place or _find_shared(original)
+        place = place or _find_shared(original, _listed_libraries())
         if place is None:
             break
         raw = _shared_raw(place[0])

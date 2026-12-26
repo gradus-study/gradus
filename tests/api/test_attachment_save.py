@@ -1,7 +1,10 @@
 import pytest
 
+from deeptutor.access.casdoor_client import Denied
+from deeptutor.access.entry import Busy
 from deeptutor.api.routers import attachments
 from deeptutor.core.errors import AccessError
+from deeptutor.services.rag.library_copies import SavedMaterial
 from deeptutor.services.session.attachments import resolve_attachment_original
 
 
@@ -11,12 +14,12 @@ def _open_conversation(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_save_attachment_route_returns_material_id(monkeypatch):
-    async def save(session_id, attachment_id, target_kb, *, submission, resolve_original):
+async def test_save_attachment_route_names_the_library_and_the_material(monkeypatch):
+    async def save(session_id, attachment_id, target_kb, *, ports, resolve_original):
         assert (session_id, attachment_id, target_kb) == ("session", "attachment", "target")
-        return "conversation/material.txt"
+        return SavedMaterial("account:u:kb:target", "conversation/material.txt")
 
-    monkeypatch.setattr("deeptutor.services.rag.save_attachment_to_library", save)
+    monkeypatch.setattr("deeptutor.services.rag.save_for_student", save)
 
     result = await attachments.save_attachment(
         "session",
@@ -24,7 +27,10 @@ async def test_save_attachment_route_returns_material_id(monkeypatch):
         attachments.AttachmentSaveRequest(target_kb="target"),
     )
 
-    assert result.material_id == "conversation/material.txt"
+    assert (result.kb_id, result.material_id) == (
+        "account:u:kb:target",
+        "conversation/material.txt",
+    )
 
 
 @pytest.mark.asyncio
@@ -37,6 +43,9 @@ async def test_save_attachment_route_returns_material_id(monkeypatch):
         (AccessError(403, "denied"), 403),
         (AccessError(404, "missing"), 404),
         (AccessError(409, "conflict"), 409),
+        (AccessError(503, "busy"), 503),
+        (Busy("no answer"), 503),
+        (Denied("rpc_error"), 503),
     ],
 )
 async def test_save_error_mapping(monkeypatch, failure, status):
@@ -45,7 +54,8 @@ async def test_save_error_mapping(monkeypatch, failure, status):
     async def save(*args, **kwargs):
         raise failure
 
-    monkeypatch.setattr("deeptutor.services.rag.save_attachment_to_library", save)
-    with pytest.raises(HTTPException) as caught:
+    monkeypatch.setattr("deeptutor.services.rag.save_for_student", save)
+    # The application answers an ``AccessError`` itself, with ``Retry-After`` on a 503.
+    with pytest.raises((HTTPException, AccessError)) as caught:
         await attachments.save_attachment("session", "attachment")
     assert caught.value.status_code == status

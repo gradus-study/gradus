@@ -490,12 +490,17 @@
       },
       "AttachmentSaveResponse": {
         "properties": {
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
           "material_id": {
             "title": "Material Id",
             "type": "string"
           }
         },
         "required": [
+          "kb_id",
           "material_id"
         ],
         "title": "AttachmentSaveResponse",
@@ -45128,6 +45133,7 @@
     },
     "/files/attachments/{session_id}/{attachment_id}/save": {
       "post": {
+        "description": "Copy the file into a library: the one named, or else the student's own.",
         "operationId": "save_attachment_files_attachments__session_id___attachment_id__save_post",
         "parameters": [
           {
