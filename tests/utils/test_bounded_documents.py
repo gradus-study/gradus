@@ -692,13 +692,13 @@ async def test_a_directory_left_just_before_a_restart_is_removed_later(monkeypat
     monkeypatch.setattr(api_main, "_application_lifespan", inner)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     assert iw._ABANDONED_AFTER_SECONDS < iw._SECOND_CLEANUP_SECONDS <= 90
-    monkeypatch.setattr(iw, "_ABANDONED_AFTER_SECONDS", 0.5)
-    monkeypatch.setattr(iw, "_SECOND_CLEANUP_SECONDS", 0.7)
+    monkeypatch.setattr(iw, "_SECOND_CLEANUP_SECONDS", 0.1)
     left = tmp_path / "deeptutor-worker-left"
     left.mkdir()
     (left / iw._LOCK_NAME).touch()
     async with api_main.lifespan(FastAPI()):
         assert left.exists()
+        os.utime(left, (0, 0))  # The minute that makes it old enough has passed.
         async with asyncio.timeout(10):
             while left.exists():
                 await asyncio.sleep(0.05)
