@@ -1,10 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Tests that read_skill distinguishes missing skill from missing file."""
 
 from pathlib import Path
 
 import pytest
 
-from deeptutor.services.skill.service import SkillService
+from deeptutor.services.skill.service import SkillFileNotFoundError, SkillService
 
 
 class TestReadSkillErrorMessages:
@@ -16,7 +17,7 @@ class TestReadSkillErrorMessages:
 
     def test_missing_file_returns_file_error(self, tmp_path: Path) -> None:
         service = self._make_skill(tmp_path)
-        with pytest.raises(Exception) as exc_info:
+        with pytest.raises(SkillFileNotFoundError) as exc_info:
             service.read_skill_file("ncea-tutor", "references/qbank.md")
         assert "ncea-tutor/references/qbank.md" in str(exc_info.value)
         assert "not found" in str(exc_info.value).lower()
