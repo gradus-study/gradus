@@ -155,7 +155,7 @@ def test_builtin_skill_is_visible_but_ordinary_account_cannot_modify_it(client):
 
 
 def test_skill_workspace_stores_and_reads_only_from_the_selected_workspace(client):
-    item, isolated_root = client
+    item, _isolated_root = client
     from deeptutor.access.account import resolve_user
     from deeptutor.multi_user.paths import user_context
     from deeptutor.services.workspace import get_content_workspace_service
@@ -176,11 +176,8 @@ def test_skill_workspace_stores_and_reads_only_from_the_selected_workspace(clien
         params={"skill_workspace": workspace_id},
     )
     assert "Workspace body" in detail.json()["content"]
-    assert (
-        not (isolated_root / "data" / "users" / "alice" / "workspace" / "skills")
-        .joinpath("workspace-only", "SKILL.md")
-        .exists()
-    )
+    in_account = item.get("/api/skills/workspace-only", headers=_headers("alice"))
+    assert in_account.status_code == 404
 
 
 def test_skill_workspace_cannot_be_used_by_another_account(client):
