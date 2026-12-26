@@ -79,6 +79,134 @@ def test_requires_auth_and_isolates_accounts(client):
     assert client.delete(f"/api/calendar/events/{id}", headers=h("bob")).status_code == 404
 
 
+def test_invalid_event_is_rejected_without_creating_calendar_data(client):
+    response = client.post(
+        "/api/calendar/events",
+        headers=h(),
+        json={**event(), "start": "not-an-instant"},
+    )
+
+    assert response.status_code == 422
+    listed = client.get(
+        "/api/calendar/events",
+        headers=h(),
+        params={
+            "start": "2026-10-17T00:00:00Z",
+            "end": "2026-10-18T00:00:00Z",
+        },
+    )
+    assert listed.status_code == 200
+    assert listed.json()["occurrences"] == []
+
+
+def test_invalid_task_links_are_rejected_without_creating_calendar_data(client):
+    missing_pair = client.post(
+        "/api/calendar/events",
+        headers=h(),
+        json=event(task_workspace_id="workspace-without-task"),
+    )
+    assert missing_pair.status_code == 400
+
+    missing_task = client.post(
+        "/api/calendar/events",
+        headers=h(),
+        json=event(task_id="no-such-task"),
+    )
+    assert missing_task.status_code == 404
+
+    listed = client.get(
+        "/api/calendar/events",
+        headers=h(),
+        params={
+            "start": "2026-10-17T00:00:00Z",
+            "end": "2026-10-18T00:00:00Z",
+        },
+    )
+    assert listed.status_code == 200
+    assert listed.json()["occurrences"] == []
+
+
+def test_archived_task_links_are_rejected_without_creating_calendar_data(client, as_user):
+    from deeptutor.services.task_board import CreateCard, UpdateCard, get_task_board_store
+
+    with as_user("alice"):
+        card = get_task_board_store().create(CreateCard(title="Archived task")).cards[-1]
+        get_task_board_store().update(card.id, UpdateCard(archived=True), workspace_id="")
+
+    response = client.post(
+        "/api/calendar/events",
+        headers=h(),
+        json=event(task_id=card.id),
+    )
+
+    assert response.status_code == 404
+    listed = client.get(
+        "/api/calendar/events",
+        headers=h(),
+        params={
+            "start": "2026-10-17T00:00:00Z",
+            "end": "2026-10-18T00:00:00Z",
+        },
+    )
+    assert listed.status_code == 200
+    assert listed.json()["occurrences"] == []
+
+
+def test_calendar_undo_expires_after_fifteen_minutes(client, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from deeptutor.services.calendar import store as calendar_store
+
+    created = client.post("/api/calendar/events", headers=h(), json=event())
+    assert created.status_code == 201
+    event_id = created.json()["event"]["id"]
+    deleted = client.delete(f"/api/calendar/events/{event_id}", headers=h())
+    assert deleted.status_code == 200
+
+    real_now = datetime.now(timezone.utc)
+
+    class ShiftedDateTime:
+        @classmethod
+        def now(cls, tz=None):
+            shifted = real_now + timedelta(minutes=16)
+            return shifted if tz is None else shifted.astimezone(tz)
+
+    monkeypatch.setattr(calendar_store, "datetime", ShiftedDateTime)
+    response = client.post(
+        f"/api/calendar/undo/{deleted.json()['undo_token']}",
+        headers=h(),
+    )
+    assert response.status_code == 404
+
+
+def test_other_account_cannot_read_or_change_a_calendar(client):
+    created = client.post(
+        "/api/calendar/calendars", headers=h(), json={"name": "Alice", "color": "#112233"}
+    )
+    assert created.status_code == 201
+    calendar_id = created.json()["calendar"]["id"]
+
+    other_read = client.get(
+        "/api/calendar/export.ics", headers=h("bob"), params={"calendar_id": calendar_id}
+    )
+    assert other_read.status_code == 404
+    assert (
+        client.patch(
+            f"/api/calendar/calendars/{calendar_id}", headers=h("bob"), json={"name": "Stolen"}
+        ).status_code
+        == 404
+    )
+    assert (
+        client.delete(f"/api/calendar/calendars/{calendar_id}", headers=h("bob")).status_code == 404
+    )
+
+    owner_view = client.get(
+        "/api/calendar/export.ics", headers=h(), params={"calendar_id": calendar_id}
+    )
+    assert owner_view.status_code == 200
+    assert b"X-WR-CALNAME:Alice" in owner_view.content
+
+
 def test_events_account_wide_but_task_links_workspace_scoped(client, as_user):
     with as_user("alice"):
         first = get_content_workspace_service().create_workspace("One")["workspace_id"]
