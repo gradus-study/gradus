@@ -75,7 +75,7 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 来源 | 违反规范条款 | 现状与具体问题 | 修复验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|---|---|
-| `ADD-01` | 用户界面（`web/core/` 战略共享层） | `web/core/reading/`（0/4 直接单测）、`web/core/storage/`（0/3 直接单测）、`web/core/answer/`（5/18 直接单测）、`web/core/turn/`（12/40 直接单测） | Gradus 架构演进 | 公开接口、持久化格式与错误恢复必须有直接独立测试，不能仅靠旧 UI 组件间接传递覆盖 | 新旧前端共用的 72 个 `web/core/` 模块直接单测导入率仅 29.2%，大量核心状态机与存储逻辑仅靠旧 React 组件测试被动触达 | 为 `web/core/` 下全部公开模块补齐无 DOM、无 React 的独立单元测试与异常/空值边界用例 | P0 | 待修 |
+| `ADD-01` | 用户界面（`web/core/` 战略共享层） | `web/core/reading/`（0/4 直接单测）、`web/core/storage/`（0/3 直接单测）、`web/core/answer/`（5/18 直接单测）、`web/core/turn/`（12/40 直接单测） | Gradus 架构演进 | 公开接口、持久化格式与错误恢复必须有直接独立测试，不能仅靠旧 UI 组件间接传递覆盖 | 新旧前端共用的 72 个 `web/core/` 模块直接单测导入率仅 29.2%，大量核心状态机与存储逻辑仅靠旧 React 组件测试被动触达 | 为 `web/core/` 下全部公开模块补齐无 DOM、无 React 的独立单元测试与异常/空值边界用例 | P0 | 已完成 |
 | `ADD-02` | 共享服务（`chat-engine`） | `packages/chat-engine/src/transport/stdio.ts`（201L）、`src/providers/service-call.ts`（51L）、`src/providers/one-shot.ts`（28L） | 上游/演进 | 跨进程协议与提供方边界需有独立行为与错误恢复测试 | 3 个文件共计 280 LOC 完全没有直接单元测试，其中 `stdio.ts` 承担 Python↔TS JSON-RPC 传输 | 补齐帧粘包/分片解析、非法 JSON/未知方法报错、取消与半关闭流处理、以及单次调用错误映射测试 | P0 | 已完成 |
 | `ADD-03` | 账号与会话 | `deeptutor/services/session/turns/request_preparer.py`（1,139 LOC，22 函数） | 演进新增 | 公开入口与关键准备流程应有直接行为与边界测试 | 全仓体积最大的无直接单测模块，仅靠上游集成测试间接走过主路径，边界条件与失败回退缺乏隔离验证；本模块没有额度检查，按学生的额度尚未实现 | 按公开准备入口补齐模式路由、来源/附件注入、配额/权限拒绝与部分失败降级对照用例 | P0 | 已完成 |
 | `ADD-04` | 共享服务 / 学务 | `deeptutor/learning/fill_blank_worker.py` | 上游/演进 | 新增或保留的生产逻辑需有相应行为与边界测试 | 填空 worker 被 `fill_blank.py` 调用但 0 直接测试；`tools/vision/` 的坐标、框解析、图片三个文件和 `/api/agent-config` 没有任何调用者 | 填空 worker 的结果顺序、坏输入有直接测试；没有调用者的四个文件已删除 | P1 | 已完成 |
