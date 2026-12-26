@@ -90,6 +90,9 @@
 {"router": "deeptutor.api.routers.imports:router", "path": "/chat-history", "name": "list_imported_chat_history", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.kb_catalog:router", "path": "/books", "name": "list_books", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.kb_catalog:router", "path": "/book", "name": "book_presence", "kind": "http", "methods": ["GET"]}
+{"router": "deeptutor.api.routers.kb_catalog:router", "path": "/reading", "name": "recent_books", "kind": "http", "methods": ["GET"]}
+{"router": "deeptutor.api.routers.kb_catalog:router", "path": "/book/position", "name": "save_position", "kind": "http", "methods": ["PUT"]}
+{"router": "deeptutor.api.routers.kb_catalog:router", "path": "/book/position", "name": "clear_position", "kind": "http", "methods": ["DELETE"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/health", "name": "health_check", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-providers", "name": "get_rag_providers", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.knowledge:router", "path": "/knowledge-bases/rag-providers/{provider}/mode", "name": "set_rag_provider_mode", "kind": "http", "methods": ["PUT"]}

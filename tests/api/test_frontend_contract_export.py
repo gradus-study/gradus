@@ -137,7 +137,7 @@ def test_book_catalogue_route_and_models_are_exported() -> None:
     success = alone["responses"]["200"]["content"]["application/json"]["schema"]
     assert success["$ref"].endswith("/BookPresenceModel")
     presence = openapi["components"]["schemas"]["BookPresenceModel"]
-    assert set(presence["required"]) == {"book_id", "present", "book"}
+    assert set(presence["required"]) == {"book_id", "present", "book", "position"}
     assert {"$ref": "#/components/schemas/CatalogBookModel"} in (
         presence["properties"]["book"]["anyOf"]
     )
