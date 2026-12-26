@@ -1,37 +1,28 @@
 // Modified by the Gradus project, 2026.
-import React, { useState } from 'react'
+import React, { useEffect } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { initI18n } from '@/i18n/init'
 import { VoicePreviewPanel } from '@/components/settings/VoicePreviewPanel'
 import { VoiceModelFields } from '@/components/settings/VoiceModelFields'
 import { ModelsWorkspace } from '@/components/settings/ModelsWorkspace'
 import { PlayAudioButton } from '@/features/chat/messages/ChatMessageList'
+import {
+  SettingsProvider,
+  useSettings,
+  type SettingsContextValue,
+} from '@/features/settings/store/SettingsStore'
+import { subscribeNotifications, type Notification } from '@/lib/notifications'
 import { voiceModelOptions } from '@/lib/voice-settings'
-import type { SettingsContextValue } from '@/features/settings/store/SettingsStore'
 import type { Catalog, VoiceOptions } from '@/lib/model-catalog-types'
+import { AppShellTestProvider, jsonResponse, stubFetch } from '@/tests/helpers/boundary'
 
-const mock = vi.hoisted(() => ({ settings: {} as SettingsContextValue, fetch: vi.fn(), notify: vi.fn() }))
-vi.mock('@/lib/notifications', () => ({ notify: mock.notify }))
-vi.mock('@/features/settings/store/SettingsStore', () => ({ useSettings: () => mock.settings }))
-vi.mock('@/lib/api', () => ({
-  apiUrl: (url: string) => url,
-  apiFetch: (...args: unknown[]) => mock.fetch(...args),
+initI18n('en')
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({
-    t: (s: string, opts?: Record<string, unknown>) =>
-      opts ? s.replace(/\{\{(\w+)\}\}/g, (_m, key: string) => String(opts[key] ?? '')) : s,
-    i18n: { language: 'en' },
-  }),
-}))
-vi.mock('@/hooks/useVoiceAutoplay', () => ({
-  useVoiceAutoplay: () => ({
-    autoplayEnabled: false,
-    enableForSession: vi.fn(),
-    markPrompted: vi.fn(),
-    shouldPromptOnFirstPlay: () => true,
-  }),
-}))
+
 const options: VoiceOptions = {
   models: [
     {
@@ -57,6 +48,7 @@ const options: VoiceOptions = {
   fallback: { id: '', label: '', voices: [], languages: [], formats: ['mp3', 'wav'] },
   docs_url: 'https://example.test/docs',
 }
+
 function fixture(): Catalog {
   const services = Object.fromEntries(
     ['llm', 'task', 'embedding', 'search', 'tts', 'stt'].map(key => [
@@ -90,48 +82,37 @@ function fixture(): Catalog {
   }
   return { version: 1, services, connections: [] }
 }
-function Harness({ workspace = false, timeout }: { workspace?: boolean; timeout?: string }) {
-  const [catalog, setCatalog] = useState(() => {
-    const initial = fixture()
-    if (timeout) initial.services.tts.profiles[0].models[1].request_timeout = timeout
-    return initial
-  })
-  // eslint-disable-next-line react-hooks/immutability
-  mock.settings = {
-    catalog,
-    providers: { tts: [{ value: 'volcengine_speech', voice_options: options }] },
-    connectionTargets: [],
-    catalogEditable: true,
-    modelTests: {},
-    testRunning: null,
-    saveRegistryWithStatus: async (edit: any) => {
-      setCatalog(current => {
-        const next = structuredClone(current)
-        if (edit.kind === 'model' && edit.service === 'tts' && edit.model) {
-          const profile = next.services.tts.profiles.find(p => p.id === edit.profile_id)
-          if (profile) {
-            const index = profile.models.findIndex(m => m.id === edit.model.id)
-            if (index >= 0) profile.models[index] = edit.model
-          }
-        }
-        return next
-      })
-      return { ok: true, message: null }
-    },
-    saveRegistry: async () => true,
-  } as unknown as SettingsContextValue
-  return workspace ? (
-    <ModelsWorkspace page="voice" />
-  ) : (
+
+let serverCatalog: Catalog
+let capturedSettings: SettingsContextValue | null = null
+let previewHandler: ((request: { json(): unknown; signal?: AbortSignal }) => Response | Promise<Response>) | null = null
+let ttsHandler: (() => Response | Promise<Response>) | null = null
+let fetchControl: ReturnType<typeof stubFetch>
+let notifications: Notification[] = []
+let unsubscribeNotifications: (() => void) | null = null
+
+function CaptureSettings() {
+  const settings = useSettings()
+  useEffect(() => {
+    capturedSettings = settings
+  }, [settings])
+  return null
+}
+
+function PreviewHarnessInner() {
+  const { catalog, saveRegistryWithStatus } = useSettings()
+  return (
     <>
       <button
-        onClick={() =>
-          setCatalog(c => {
-            const next = structuredClone(c)
-            next.services.tts.profiles[0].models[1].voice = 'custom-speaker'
-            return next
+        onClick={() => {
+          const current = catalog.services.tts.profiles[0].models[1]
+          void saveRegistryWithStatus({
+            kind: 'model',
+            service: 'tts',
+            profile_id: 'p',
+            model: { ...current, voice: 'custom-speaker' },
           })
-        }
+        }}
       >
         Change voice
       </button>
@@ -139,14 +120,95 @@ function Harness({ workspace = false, timeout }: { workspace?: boolean; timeout?
     </>
   )
 }
+
+function Harness({ workspace = false }: { workspace?: boolean }) {
+  return (
+    <AppShellTestProvider>
+      <SettingsProvider>
+        <CaptureSettings />
+        {workspace ? <ModelsWorkspace page="voice" /> : <PreviewHarnessInner />}
+      </SettingsProvider>
+    </AppShellTestProvider>
+  )
+}
+
+async function renderHarness(opts: { workspace?: boolean; timeout?: string } = {}) {
+  if (opts.timeout) {
+    serverCatalog.services.tts.profiles[0].models[1].request_timeout = opts.timeout
+  }
+  render(<Harness workspace={opts.workspace} />)
+  await waitFor(() => expect(capturedSettings?.catalogEditable).toBe(true))
+}
+
 beforeEach(() => {
-  mock.fetch.mockReset()
-  mock.fetch.mockResolvedValue({ ok: true, json: async () => ({ status: 'unsupported', scope: 'none', voices: [] }) })
-  mock.notify.mockReset()
-  vi.stubGlobal('matchMedia', () => ({ matches: false }))
+  serverCatalog = fixture()
+  capturedSettings = null
+  previewHandler = null
+  ttsHandler = null
+  notifications = []
+  unsubscribeNotifications = subscribeNotifications(n => {
+    notifications.push(n)
+  })
+  fetchControl = stubFetch(request => {
+    if (request.pathname === '/api/settings' && request.method === 'GET') {
+      return jsonResponse({
+        catalog: serverCatalog,
+        providers: {
+          llm: [],
+          task: [],
+          embedding: [],
+          search: [],
+          tts: [{ value: 'volcengine_speech', voice_options: options }],
+          stt: [],
+        },
+        connection_targets: [],
+        ui: {
+          theme: 'snow',
+          language: 'en',
+          response_language: 'en',
+          voice_autoplay: false,
+        },
+      })
+    }
+    if (request.pathname === '/api/settings/apply/registry' && request.method === 'POST') {
+      const edit = request.json() as {
+        kind?: string
+        service?: string
+        profile_id?: string
+        model?: Catalog['services']['tts']['profiles'][number]['models'][number]
+      }
+      const next = structuredClone(serverCatalog)
+      if (edit.kind === 'model' && edit.service === 'tts' && edit.model) {
+        const profile = next.services.tts.profiles.find(p => p.id === edit.profile_id)
+        if (profile) {
+          const index = profile.models.findIndex(m => m.id === edit.model!.id)
+          if (index >= 0) profile.models[index] = edit.model
+        }
+      }
+      serverCatalog = next
+      return jsonResponse({ catalog: serverCatalog })
+    }
+    if (request.pathname === '/api/settings/voice/voices') {
+      return jsonResponse({ status: 'unsupported', scope: 'none', voices: [] })
+    }
+    if (request.pathname === '/api/settings/voice/preview' && previewHandler) {
+      const rawInit = fetchControl.fetchSpy.mock.calls[fetchControl.fetchSpy.mock.calls.length - 1]?.[1]
+      return previewHandler({ json: () => request.json(), signal: rawInit?.signal ?? undefined })
+    }
+    if (request.pathname === '/api/voice/tts' && ttsHandler) {
+      return ttsHandler()
+    }
+    return undefined
+  })
   URL.createObjectURL = vi.fn(() => 'blob:preview')
   URL.revokeObjectURL = vi.fn()
   window.history.replaceState({}, '', '/settings/voice?profile=p')
+})
+
+afterEach(() => {
+  unsubscribeNotifications?.()
+  unsubscribeNotifications = null
+  vi.unstubAllGlobals()
 })
 
 it('selects model families without inventing voices for unknown models', () => {
@@ -208,75 +270,89 @@ it('shows the Qwen-Audio voice, regional guidance and documentation for the sele
 })
 
 it('switching model preserves an explicit voice without substituting a static voice', async () => {
-  render(<Harness workspace />)
+  await renderHarness({ workspace: true })
   fireEvent.click(screen.getByRole('button', { name: /Draft voice/ }))
-  fireEvent.change(screen.getByRole('combobox', { name: 'Model \/ resource ID' }), {
+  fireEvent.change(screen.getByRole('combobox', { name: 'Model / resource ID' }), {
     target: { value: 'seed-tts-1.0' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
-  await waitFor(() => expect(mock.settings.catalog.services.tts.profiles[0].models[1].voice).toBe('vivi-v2'))
-  await waitFor(() => expect(screen.getByText('settings.voiceDiscovery.unsupported')).toBeTruthy())
+  await waitFor(() => expect(capturedSettings!.catalog.services.tts.profiles[0].models[1].voice).toBe('vivi-v2'))
+  await waitFor(() =>
+    expect(
+      screen.getByText(
+        'This provider/model has no supported live voice lookup with this connection. You can enter a voice ID from your provider; no built-in voice list is used.'
+      )
+    ).toBeTruthy()
+  )
   expect(screen.queryByRole('textbox', { name: 'Voice instructions' })).toBeNull()
-  expect(mock.settings.catalog.services.tts.active_model_id).toBe('old')
+  expect(capturedSettings!.catalog.services.tts.active_model_id).toBe('old')
 })
 
 it('previews the unsaved model, exposes playback and discards the clip after edits', async () => {
-  mock.fetch.mockResolvedValue({
-    ok: true,
-    blob: async () => new Blob(['audio'], { type: 'audio/wav' }),
-  })
-  render(<Harness />)
+  previewHandler = () =>
+    new Response(new Blob(['audio'], { type: 'audio/wav' }), {
+      status: 200,
+      headers: { 'Content-Type': 'audio/wav' },
+    })
+  await renderHarness()
   fireEvent.change(screen.getByRole('textbox', { name: 'Preview text' }), {
     target: { value: 'Hello there' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Preview voice' }))
   await waitFor(() => expect(screen.getByLabelText('Generated voice preview')).toBeTruthy())
-  const body = JSON.parse(mock.fetch.mock.calls[0][1].body)
+  const previewCall = fetchControl.calls.find(c => c.pathname === '/api/settings/voice/preview')!
+  const body = previewCall.json() as {
+    model_id: string
+    text: string
+    catalog: Catalog
+  }
   expect(body.model_id).toBe('new')
   expect(body.text).toBe('Hello there')
   expect(body.catalog.services.tts.active_model_id).toBe('old')
   fireEvent.click(screen.getByText('Change voice'))
-  expect(screen.queryByLabelText('Generated voice preview')).toBeNull()
+  await waitFor(() => expect(screen.queryByLabelText('Generated voice preview')).toBeNull())
   expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:preview')
 })
 
 it('aborts stale previews and does not display late audio after voice changes', async () => {
-  let finish!: (value: unknown) => void
-  mock.fetch.mockReturnValue(
-    new Promise(resolve => {
+  let finish!: (value: Response) => void
+  let previewSignal!: AbortSignal
+  previewHandler = ({ signal }) => {
+    previewSignal = signal!
+    return new Promise<Response>(resolve => {
       finish = resolve
     })
-  )
-  render(<Harness />)
+  }
+  await renderHarness()
   fireEvent.click(screen.getByRole('button', { name: 'Preview voice' }))
-  const signal = mock.fetch.mock.calls[0][1].signal
+  await waitFor(() => expect(previewSignal).toBeDefined())
   fireEvent.click(screen.getByText('Change voice'))
-  expect(signal.aborted).toBe(true)
-  finish({ ok: true, blob: async () => new Blob(['late'], { type: 'audio/wav' }) })
+  await waitFor(() => expect(previewSignal.aborted).toBe(true))
+  finish(
+    new Response(new Blob(['late'], { type: 'audio/wav' }), {
+      status: 200,
+      headers: { 'Content-Type': 'audio/wav' },
+    })
+  )
   await waitFor(() => expect(screen.queryByLabelText('Generated voice preview')).toBeNull())
   expect(URL.createObjectURL).not.toHaveBeenCalled()
 })
 
 it('reports failures and allows retry without applying settings', async () => {
-  mock.fetch.mockResolvedValue({
-    ok: false,
-    json: async () => ({ detail: 'Check the Speech key' }),
-  })
-  render(<Harness />)
+  previewHandler = () => jsonResponse({ detail: 'Check the Speech key' }, 400)
+  await renderHarness()
   fireEvent.click(screen.getByRole('button', { name: 'Preview voice' }))
   await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Check the Speech key'))
   expect(screen.getByRole('button', { name: 'Preview voice' }).hasAttribute('disabled')).toBe(false)
 })
 
 it('shows the HTTP status for a non-JSON error body instead of a JSON parse error', async () => {
-  mock.fetch.mockResolvedValue({
-    ok: false,
-    status: 502,
-    json: async () => {
-      throw new SyntaxError("Unexpected token '<', \"<!DOCTYPE \"... is not valid JSON")
-    },
-  })
-  render(<Harness />)
+  previewHandler = () =>
+    new Response('<!DOCTYPE html><html>Bad Gateway</html>', {
+      status: 502,
+      headers: { 'Content-Type': 'text/html' },
+    })
+  await renderHarness()
   fireEvent.click(screen.getByRole('button', { name: 'Preview voice' }))
   await waitFor(() =>
     expect(screen.getByRole('alert').textContent).toBe('Voice preview failed (HTTP 502).')
@@ -286,18 +362,22 @@ it('shows the HTTP status for a non-JSON error body instead of a JSON parse erro
 })
 
 it('lets a slow preview use the configured timeout and cancels at that deadline', async () => {
+  await renderHarness({ timeout: '180' })
+  let previewSignal!: AbortSignal
+  previewHandler = ({ signal }) => {
+    previewSignal = signal!
+    return new Promise<Response>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+    })
+  }
   vi.useFakeTimers()
   try {
-    mock.fetch.mockImplementation((_url, options) => new Promise((_resolve, reject) => {
-      options.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
-    }))
-    render(<Harness timeout="180" />)
     fireEvent.click(screen.getByRole('button', { name: 'Preview voice' }))
-    const signal = mock.fetch.mock.calls[0][1].signal
+    expect(previewSignal).toBeDefined()
     await act(async () => { await vi.advanceTimersByTimeAsync(65000) })
-    expect(signal.aborted).toBe(false)
+    expect(previewSignal.aborted).toBe(false)
     await act(async () => { await vi.advanceTimersByTimeAsync(120000) })
-    expect(signal.aborted).toBe(true)
+    expect(previewSignal.aborted).toBe(true)
     expect(screen.getByRole('alert').textContent).toContain('Request timeout (seconds)')
   } finally {
     vi.useRealTimers()
@@ -311,13 +391,17 @@ it('shows a playback timeout instead of silently returning to idle', async () =>
     load = vi.fn()
   }
   vi.stubGlobal('Audio', FakeAudio)
-  mock.fetch.mockResolvedValue({ ok: false, status: 504 })
+  ttsHandler = () => new Response('', { status: 504 })
   render(<PlayAudioButton content="Hello" autoPlayFresh={false} />)
   fireEvent.click(screen.getByRole('button', { name: 'Play aloud' }))
-  await waitFor(() => expect(mock.notify).toHaveBeenCalledWith(
-    expect.stringContaining('Request timeout (seconds)'),
-    { tone: 'error' }
-  ))
+  await waitFor(() =>
+    expect(notifications).toContainEqual(
+      expect.objectContaining({
+        message: expect.stringContaining('Request timeout (seconds)'),
+        tone: 'error',
+      })
+    )
+  )
   expect(screen.queryByText('Auto-play replies in this conversation?')).toBeNull()
   expect(screen.getByRole('button', { name: 'Play aloud' }).hasAttribute('disabled')).toBe(false)
 })

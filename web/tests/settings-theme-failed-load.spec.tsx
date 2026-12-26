@@ -1,65 +1,33 @@
 // Modified by the Gradus project, 2026.
 import React, { useEffect } from "react";
 import { act, render, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+import { initI18n } from "@/i18n/init";
 import {
   SettingsProvider,
   useSettings,
 } from "@/features/settings/store/SettingsStore";
 import { THEME_STORAGE_KEY } from "@/lib/theme";
 import { SKIN_STORAGE_KEY } from "@/lib/theme-skins";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+} from "@/tests/helpers/boundary";
 
-const mocks = vi.hoisted(() => ({ fetch: vi.fn() }));
+initI18n("en");
 
-vi.mock("@/lib/api", () => ({
-  apiUrl: (s: string) => s,
-  apiFetch: (...args: unknown[]) => mocks.fetch(...args),
-}));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-const t = (key: string) => key;
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t, i18n: { language: "en" } }),
-}));
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({
-    codeBlockTheme: "github",
-    codeBlockShowLineNumbers: false,
-    codeBlockWrapLongLines: false,
-  }),
-}));
-vi.mock("@/lib/llm-options", () => ({ invalidateLLMOptionsCache: vi.fn() }));
 
 let settings: ReturnType<typeof useSettings>;
+let settingsOk = true;
+let serverTheme = "system";
+let fetchControl: ReturnType<typeof stubFetch>;
 
-function reply(value: unknown, ok = true, status = ok ? 200 : 503) {
-  return {
-    ok,
-    status,
-    statusText: ok ? "OK" : "Service Unavailable",
-    json: async () => value,
-  };
-}
-
-function installFetch(settingsOk: boolean, theme: string) {
-  mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    const method = init?.method ?? "GET";
-    if (url === "/api/settings" && method === "GET") {
-      if (!settingsOk) return reply({ detail: "down" }, false);
-      return reply({
-        ui: {
-          theme,
-          language: "en",
-          response_language: "en",
-          code_block_theme: "github",
-          code_block_show_line_numbers: false,
-          code_block_wrap_long_lines: false,
-        },
-      });
-    }
-    if (url === "/api/system/status") return reply({ detail: "down" }, false);
-    return reply({ draft: null });
-  });
+function installFetch(ok: boolean, theme: string) {
+  settingsOk = ok;
+  serverTheme = theme;
 }
 
 function Capture() {
@@ -72,18 +40,24 @@ function Capture() {
 
 async function ready() {
   render(
-    <SettingsProvider>
-      <Capture />
-    </SettingsProvider>,
+    <AppShellTestProvider
+      value={{
+        codeBlockTheme: "github",
+        codeBlockShowLineNumbers: false,
+        codeBlockWrapLongLines: false,
+      }}
+    >
+      <SettingsProvider>
+        <Capture />
+      </SettingsProvider>
+    </AppShellTestProvider>,
   );
   await waitFor(() => expect(settings.settingsLoading).toBe(false));
 }
 
 function uiPuts() {
-  return mocks.fetch.mock.calls.filter(
-    ([url, init]) =>
-      url === "/api/settings/ui" &&
-      (init as RequestInit | undefined)?.method === "PUT",
+  return fetchControl.calls.filter(
+    (c) => c.pathname === "/api/settings/ui" && c.method === "PUT",
   );
 }
 
@@ -93,6 +67,31 @@ beforeEach(() => {
   // maps every palette onto light/dark only (tests/theme-follow-system.spec.tsx).
   localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
   document.documentElement.className = "";
+  settingsOk = true;
+  serverTheme = "system";
+  fetchControl = stubFetch((request) => {
+    if (request.pathname === "/api/settings" && request.method === "GET") {
+      if (!settingsOk) return jsonResponse({ detail: "down" }, 503);
+      return jsonResponse({
+        ui: {
+          theme: serverTheme,
+          language: "en",
+          response_language: "en",
+          code_block_theme: "github",
+          code_block_show_line_numbers: false,
+          code_block_wrap_long_lines: false,
+        },
+      });
+    }
+    if (request.pathname === "/api/system/status") {
+      return jsonResponse({ detail: "down" }, 503);
+    }
+    return jsonResponse({ draft: null });
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 it("shows a stored palette after settings fail to load, instead of the system placeholder", async () => {
@@ -120,7 +119,7 @@ it("applies a theme the user picks even when settings failed to load", async () 
   expect(document.documentElement.classList.contains("dark")).toBe(true);
   const puts = uiPuts();
   expect(puts).toHaveLength(1);
-  const body = JSON.parse(String((puts[0][1] as RequestInit).body));
+  const body = puts[0].json() as Record<string, unknown>;
   expect(body.language).toBe("zh");
   expect(body).not.toHaveProperty("theme");
 });
@@ -134,7 +133,7 @@ it("does not persist system when nothing is stored and settings fail to load", a
   });
 
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
-  const body = JSON.parse(String((uiPuts()[0][1] as RequestInit).body));
+  const body = uiPuts()[0].json() as Record<string, unknown>;
   expect(body).not.toHaveProperty("theme");
 });
 
@@ -148,7 +147,7 @@ it("keeps the local theme when the server has a different one", async () => {
     await settings.updateLanguage("zh");
   });
 
-  const body = JSON.parse(String((uiPuts()[0][1] as RequestInit).body));
+  const body = uiPuts()[0].json() as Record<string, unknown>;
   expect(body).not.toHaveProperty("theme");
   expect(body.language).toBe("zh");
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("glass");
@@ -184,9 +183,8 @@ it("choosing a theme never writes it to the settings API", async () => {
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
 
   expect(uiPuts()).toHaveLength(0);
-  const bodies = mocks.fetch.mock.calls
-    .map(([, init]) => (init as RequestInit | undefined)?.body)
-    .filter((body): body is string => typeof body === "string")
-    .map((body) => JSON.parse(body) as Record<string, unknown>);
+  const bodies = fetchControl.calls
+    .map((c) => c.json())
+    .filter((body): body is Record<string, unknown> => body !== null && typeof body === "object");
   expect(bodies.some((body) => "theme" in body)).toBe(false);
 });

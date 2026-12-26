@@ -1,10 +1,8 @@
 // Modified by the Gradus project, 2026.
-import { readFileSync } from "node:fs";
-import path from "node:path";
-
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { AppShellProvider, useAppShell } from "@/context/AppShellContext";
 import { initI18n } from "@/i18n/init";
 import ThemeScript from "@/components/ThemeScript";
 import AppearanceSettingsSection from "@/features/settings/sections/AppearanceSettingsSection";
@@ -251,10 +249,51 @@ describe("appearance settings", () => {
     );
   });
 
-  it("starts the live system listener from the app shell", () => {
-    const source = readFileSync(path.join(process.cwd(), "context", "AppShellContext.tsx"), "utf8");
+  it("starts the live system listener from the app shell", async () => {
+    const media = installColorScheme(false);
+    localStorage.setItem(SKIN_STORAGE_KEY, "deeptutor");
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ enabled: false, authenticated: false }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        ),
+      );
 
-    expect(source).toMatch(/initializeTheme\s*\(/);
+    function ThemeProbe() {
+      const { theme } = useAppShell();
+      return <span data-testid="shell-theme">{theme}</span>;
+    }
+
+    try {
+      const view = render(
+        <AppShellProvider>
+          <ThemeProbe />
+        </AppShellProvider>,
+      );
+
+      expect(media.listenerCount()).toBe(1);
+      expect(screen.getByTestId("shell-theme")).toHaveTextContent("snow");
+      expect(html().classList.contains("theme-snow")).toBe(true);
+
+      act(() => {
+        media.setDark(true);
+      });
+
+      expect(screen.getByTestId("shell-theme")).toHaveTextContent("dark");
+      expect(html().classList.contains("dark")).toBe(true);
+      expect(html().classList.contains("theme-snow")).toBe(false);
+
+      view.unmount();
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });
 

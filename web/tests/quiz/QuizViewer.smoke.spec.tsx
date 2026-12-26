@@ -2,48 +2,20 @@
 import { StrictMode } from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
+import { QuizFollowupProvider } from "@/context/QuizFollowupContext";
 import QuizViewer from "@/components/quiz/QuizViewer";
 import { UnreadablePhotoError } from "@/lib/photo-upload";
 import type { QuizQuestion } from "@/lib/quiz-types";
-import type { QuizJudgeHandlers } from "@/lib/quiz-judge";
+import type { QuizJudgeRequest } from "@/lib/quiz-judge";
+import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
 
 initI18n("en");
 
 const mocks = vi.hoisted(() => ({
-  lookupNotebookEntry: vi.fn(),
-  updateNotebookEntry: vi.fn(),
-  upsertNotebookEntry: vi.fn(),
-  listCategories: vi.fn(),
-  addEntryToCategory: vi.fn(),
-  createCategory: vi.fn(),
-  recordQuizResults: vi.fn(),
-  startQuizJudge: vi.fn(),
-  readFileAsBase64: vi.fn(),
-  openFollowupTab: vi.fn(),
   preparePhoto: vi.fn(),
-  judgeHandle: { close: vi.fn(), cancel: vi.fn() },
-  judgeHandlers: null as QuizJudgeHandlers | null,
-}));
-
-vi.mock("@/lib/notebook-api", () => ({
-  lookupNotebookEntry: mocks.lookupNotebookEntry,
-  updateNotebookEntry: mocks.updateNotebookEntry,
-  upsertNotebookEntry: mocks.upsertNotebookEntry,
-  listCategories: mocks.listCategories,
-  addEntryToCategory: mocks.addEntryToCategory,
-  createCategory: mocks.createCategory,
-}));
-
-vi.mock("@/lib/session-api", () => ({
-  recordQuizResults: mocks.recordQuizResults,
-}));
-
-vi.mock("@/lib/quiz-judge", () => ({
-  startQuizJudge: mocks.startQuizJudge,
-  readFileAsBase64: mocks.readFileAsBase64,
 }));
 
 vi.mock("@/core/composer/photos", async (original) => ({
@@ -51,18 +23,41 @@ vi.mock("@/core/composer/photos", async (original) => ({
   preparePhoto: mocks.preparePhoto,
 }));
 
-vi.mock("@/context/QuizFollowupContext", () => ({
-  useQuizFollowupController: () => ({
-    openFollowupTab: mocks.openFollowupTab,
-  }),
-  useAllFollowupThreads: () => ({}),
-}));
+class FakeJudgeWebSocket {
+  static instances: FakeJudgeWebSocket[] = [];
+  readyState = 1;
+  sent: string[] = [];
+  closed = false;
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  onclose: ((ev: { code?: number }) => void) | null = null;
 
-// Keep the passthrough text so assertions can target question/option/
-// judgment strings without pulling react-markdown + KaTeX into jsdom.
-vi.mock("@/components/common/MarkdownRenderer", () => ({
-  default: ({ content }: { content: string }) => <>{content}</>,
-}));
+  constructor(public url: string) {
+    FakeJudgeWebSocket.instances.push(this);
+    queueMicrotask(() => {
+      if (!this.closed) this.onopen?.();
+    });
+  }
+
+  send(data: string) {
+    this.sent.push(data);
+  }
+
+  close() {
+    this.closed = true;
+    this.readyState = 3;
+  }
+
+  lastPayload(): QuizJudgeRequest | null {
+    const raw = this.sent[this.sent.length - 1];
+    return raw ? (JSON.parse(raw) as QuizJudgeRequest) : null;
+  }
+
+  receive(frame: { type: string; content?: string }) {
+    this.onmessage?.({ data: JSON.stringify(frame) });
+  }
+}
 
 const choiceQuestion: QuizQuestion = {
   question_id: "q_1",
@@ -98,39 +93,57 @@ function renderViewer(questions: QuizQuestion[], props: {
 } = {}) {
   return render(
     <StrictMode>
-      <QuizViewer
-        questions={questions}
-        sessionId={props.sessionId ?? null}
-        turnId={props.turnId ?? null}
-        language="en"
-      />
+      <QuizFollowupProvider>
+        <QuizViewer
+          questions={questions}
+          sessionId={props.sessionId ?? null}
+          turnId={props.turnId ?? null}
+          language="en"
+        />
+      </QuizFollowupProvider>
     </StrictMode>,
   );
 }
 
+let fetchCalls: RecordedFetch[] = [];
+
 beforeEach(() => {
-  mocks.lookupNotebookEntry.mockResolvedValue(null);
-  mocks.updateNotebookEntry.mockResolvedValue({});
-  mocks.upsertNotebookEntry.mockResolvedValue({
-    id: 11,
-    bookmarked: false,
-    user_answer_images: [],
-  });
-  mocks.listCategories.mockResolvedValue([]);
-  mocks.addEntryToCategory.mockResolvedValue(undefined);
-  mocks.createCategory.mockResolvedValue({
-    id: 1,
-    name: "new",
-    created_at: 0,
-    entry_count: 0,
-  });
-  mocks.recordQuizResults.mockResolvedValue(undefined);
-  mocks.startQuizJudge.mockImplementation(
-    (_payload: unknown, handlers: QuizJudgeHandlers) => {
-      mocks.judgeHandlers = handlers;
-      return mocks.judgeHandle;
-    },
-  );
+  mocks.preparePhoto.mockReset();
+  FakeJudgeWebSocket.instances = [];
+  vi.stubGlobal("WebSocket", FakeJudgeWebSocket);
+
+  ({ calls: fetchCalls } = stubFetch((req) => {
+    if (req.pathname === "/api/question-notebook/entries/lookup/by-question" && req.method === "GET") {
+      return new Response(null, { status: 204 });
+    }
+    if (req.pathname === "/api/question-notebook/entries/upsert" && req.method === "POST") {
+      return jsonResponse({
+        id: 11,
+        bookmarked: false,
+        user_answer_images: [],
+      });
+    }
+    if (/^\/api\/question-notebook\/entries\/\d+$/.test(req.pathname) && req.method === "PATCH") {
+      return jsonResponse({ updated: true });
+    }
+    if (req.pathname === "/api/question-notebook/categories" && req.method === "GET") {
+      return jsonResponse([]);
+    }
+    if (/^\/api\/question-notebook\/entries\/\d+\/categories$/.test(req.pathname) && req.method === "POST") {
+      return jsonResponse({ added: true });
+    }
+    if (req.pathname === "/api/question-notebook/categories" && req.method === "POST") {
+      return jsonResponse({ id: 1, name: "new", created_at: 0, entry_count: 0 });
+    }
+    if (/^\/api\/sessions\/[^/]+\/quiz-results$/.test(req.pathname) && req.method === "POST") {
+      return jsonResponse({ recorded: true });
+    }
+    return undefined;
+  }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe("QuizViewer smoke", () => {
@@ -139,9 +152,9 @@ describe("QuizViewer smoke", () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it("renders the quiz card with question, options and progress (render smoke)", () => {
+  it("renders the quiz card with question, options and progress (render smoke)", async () => {
     renderViewer([choiceQuestion, conceptQuestion]);
-    expect(screen.getByText("What is the capital of France?")).toBeInTheDocument();
+    expect(await screen.findByText("What is the capital of France?")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Berlin/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Paris/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Madrid/ })).toBeInTheDocument();
@@ -155,14 +168,14 @@ describe("QuizViewer smoke", () => {
   it("grades a correct choice answer and shows the explanation (answer → submit → feedback)", async () => {
     const user = userEvent.setup();
     renderViewer([choiceQuestion]);
-    await user.click(screen.getByRole("button", { name: /Paris/ }));
+    await user.click(await screen.findByRole("button", { name: /Paris/ }));
     const submit = screen.getByRole("button", { name: /Check Answer/ });
     expect(submit).toBeEnabled();
     await user.click(submit);
 
     expect(screen.getByText("Correct")).toBeInTheDocument();
     expect(screen.getByText("Explanation")).toBeInTheDocument();
-    expect(screen.getByText("Paris is the capital of France.")).toBeInTheDocument();
+    expect(await screen.findByText("Paris is the capital of France.")).toBeInTheDocument();
     // Options lock after submission; the action row flips to retry/judge.
     expect(screen.getByRole("button", { name: /Paris/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Retry/ })).toBeInTheDocument();
@@ -173,7 +186,7 @@ describe("QuizViewer smoke", () => {
   it("marks a wrong choice selection as incorrect and highlights both options", async () => {
     const user = userEvent.setup();
     renderViewer([choiceQuestion]);
-    await user.click(screen.getByRole("button", { name: /Berlin/ }));
+    await user.click(await screen.findByRole("button", { name: /Berlin/ }));
     await user.click(screen.getByRole("button", { name: /Check Answer/ }));
 
     expect(screen.getByText("Incorrect")).toBeInTheDocument();
@@ -189,7 +202,7 @@ describe("QuizViewer smoke", () => {
   it("retry (redo) path clears selection and feedback, then regrades a new answer", async () => {
     const user = userEvent.setup();
     renderViewer([choiceQuestion]);
-    await user.click(screen.getByRole("button", { name: /Paris/ }));
+    await user.click(await screen.findByRole("button", { name: /Paris/ }));
     await user.click(screen.getByRole("button", { name: /Check Answer/ }));
     expect(screen.getByText("Correct")).toBeInTheDocument();
 
@@ -220,12 +233,12 @@ describe("QuizViewer smoke", () => {
     const user = userEvent.setup();
     renderViewer([choiceQuestion, conceptQuestion]);
 
-    await user.click(screen.getByRole("button", { name: /Paris/ }));
+    await user.click(await screen.findByRole("button", { name: /Paris/ }));
     await user.click(screen.getByRole("button", { name: /Check Answer/ }));
     expect(screen.getByText("1/2")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Next" }));
-    expect(screen.getByText("The Earth is perfectly flat.")).toBeInTheDocument();
+    expect(await screen.findByText("The Earth is perfectly flat.")).toBeInTheDocument();
     // Chip 1 is no longer current and was graded correct → green tint.
     expect(screen.getByRole("button", { name: "1" }).className).toContain(
       "bg-green-100",
@@ -234,29 +247,37 @@ describe("QuizViewer smoke", () => {
 
     // Chips are also a navigation surface.
     await user.click(screen.getByRole("button", { name: "1" }));
-    expect(screen.getByText("What is the capital of France?")).toBeInTheDocument();
+    expect(await screen.findByText("What is the capital of France?")).toBeInTheDocument();
   });
 
-  it("persists each submit and records results once every question is answered (mock API)", async () => {
+  it("persists each submit and records results once every question is answered", async () => {
     const user = userEvent.setup();
     renderViewer([choiceQuestion, conceptQuestion], {
       sessionId: "session-1",
       turnId: "turn-1",
     });
 
-    // Turn-scoped notebook lookups hydrate prior answers (#487/#677).
+    // Turn-scoped notebook lookups hydrate prior answers.
     await waitFor(() => {
-      expect(mocks.lookupNotebookEntry).toHaveBeenCalledWith(
-        "session-1",
-        "q_1",
-        "turn-1",
-      );
+      expect(
+        fetchCalls.some(
+          (call) =>
+            call.method === "GET" &&
+            call.pathname === "/api/question-notebook/entries/lookup/by-question" &&
+            call.searchParams.get("session_id") === "session-1" &&
+            call.searchParams.get("question_id") === "q_1" &&
+            call.searchParams.get("turn_id") === "turn-1",
+        ),
+      ).toBe(true);
     });
 
-    await user.click(screen.getByRole("button", { name: /Paris/ }));
+    await user.click(await screen.findByRole("button", { name: /Paris/ }));
     await user.click(screen.getByRole("button", { name: /Check Answer/ }));
     await waitFor(() => {
-      expect(mocks.upsertNotebookEntry).toHaveBeenCalledWith(
+      const upsert = fetchCalls.find(
+        (call) => call.method === "POST" && call.pathname === "/api/question-notebook/entries/upsert",
+      );
+      expect(upsert?.json()).toEqual(
         expect.objectContaining({
           session_id: "session-1",
           turn_id: "turn-1",
@@ -272,45 +293,55 @@ describe("QuizViewer smoke", () => {
     await user.click(screen.getByRole("button", { name: /Check Answer/ }));
 
     await waitFor(() => {
-      expect(mocks.recordQuizResults).toHaveBeenCalledTimes(1);
+      expect(
+        fetchCalls.filter(
+          (call) => call.method === "POST" && call.pathname === "/api/sessions/session-1/quiz-results",
+        ),
+      ).toHaveLength(1);
     });
-    const [sessionId, results, turnId] = mocks.recordQuizResults.mock.calls[0];
-    expect(sessionId).toBe("session-1");
-    expect(turnId).toBe("turn-1");
-    expect(results).toEqual([
-      expect.objectContaining({
-        question_id: "q_1",
-        question_type: "choice",
-        user_answer: "B",
-        correct_answer: "B",
-        is_correct: true,
-      }),
-      expect.objectContaining({
-        question_id: "q_2",
-        question_type: "concept",
-        user_answer: "false",
-        is_correct: true,
-      }),
-    ]);
+    const recordCall = fetchCalls.find(
+      (call) => call.method === "POST" && call.pathname === "/api/sessions/session-1/quiz-results",
+    )!;
+    expect(recordCall.json()).toEqual({
+      turn_id: "turn-1",
+      answers: [
+        expect.objectContaining({
+          question_id: "q_1",
+          question_type: "choice",
+          user_answer: "B",
+          correct_answer: "B",
+          is_correct: true,
+        }),
+        expect.objectContaining({
+          question_id: "q_2",
+          question_type: "concept",
+          user_answer: "false",
+          is_correct: true,
+        }),
+      ],
+    });
   });
 
   it("stays local-only without a turn id: no notebook or result-report calls", async () => {
     const user = userEvent.setup();
     renderViewer([choiceQuestion], { sessionId: "session-1" });
 
-    await user.click(screen.getByRole("button", { name: /Paris/ }));
+    await user.click(await screen.findByRole("button", { name: /Paris/ }));
     await user.click(screen.getByRole("button", { name: /Check Answer/ }));
 
     // Let microtasks settle; none of the API writes may fire.
     await waitFor(() => {
       expect(screen.getByText("Correct")).toBeInTheDocument();
     });
-    expect(mocks.lookupNotebookEntry).not.toHaveBeenCalled();
-    expect(mocks.upsertNotebookEntry).not.toHaveBeenCalled();
-    expect(mocks.recordQuizResults).not.toHaveBeenCalled();
+    expect(
+      fetchCalls.some((call) => call.pathname.startsWith("/api/question-notebook/entries")),
+    ).toBe(false);
+    expect(
+      fetchCalls.some((call) => call.pathname.endsWith("/quiz-results")),
+    ).toBe(false);
   });
 
-  it("streams AI judge feedback into the judgment view (mock API)", async () => {
+  it("streams AI judge feedback into the judgment view", async () => {
     const user = userEvent.setup();
     renderViewer([shortAnswerQuestion]);
 
@@ -328,9 +359,10 @@ describe("QuizViewer smoke", () => {
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /AI Judge/ }));
-    expect(mocks.startQuizJudge).toHaveBeenCalledTimes(1);
-    const [payload] = mocks.startQuizJudge.mock.calls[0];
-    expect(payload).toEqual(
+    await waitFor(() => expect(FakeJudgeWebSocket.instances).toHaveLength(1));
+    const socket = FakeJudgeWebSocket.instances[0];
+    await waitFor(() => expect(socket.sent).toHaveLength(1));
+    expect(socket.lastPayload()).toEqual(
       expect.objectContaining({
         question: "Explain photosynthesis briefly.",
         question_type: "short_answer",
@@ -343,7 +375,8 @@ describe("QuizViewer smoke", () => {
       expect(screen.getByText("Judging...")).toBeInTheDocument();
     });
     act(() => {
-      mocks.judgeHandlers!.onDone("Plants use light to build glucose.");
+      socket.receive({ type: "text", content: "Plants use light to build glucose." });
+      socket.receive({ type: "done" });
     });
     await waitFor(() => {
       expect(
@@ -368,11 +401,6 @@ describe("QuizViewer smoke", () => {
       await new Promise<void>((resolve) => (finish = resolve));
       return new File(["small"], "a.jpg", { type: "image/jpeg" });
     });
-    mocks.readFileAsBase64.mockImplementation(async (file: File) => ({
-      base64: await file.text(),
-      mime: file.type,
-      name: file.name,
-    }));
     await user.upload(container.querySelector<HTMLInputElement>("input[type=file]")!, [
       new File(["a huge photo"], "a.heic"),
       new File(["odd"], "b.heic", { type: "image/heic" }),
@@ -386,13 +414,16 @@ describe("QuizViewer smoke", () => {
 
     await user.click(screen.getByRole("button", { name: /Check Answer/ }));
     await user.click(screen.getByRole("button", { name: /AI Judge/ }));
-    const [payload] = mocks.startQuizJudge.mock.lastCall!;
+    await waitFor(() => expect(FakeJudgeWebSocket.instances).toHaveLength(1));
+    const socket = FakeJudgeWebSocket.instances[0];
+    await waitFor(() => expect(socket.sent).toHaveLength(1));
+    const payload = socket.lastPayload()!;
     expect(payload.user_answer).toBe("see photo");
     expect(payload.user_answer_images).toEqual([
-      { base64: "small", url: null, filename: "a.jpg", mime_type: "image/jpeg" },
+      { base64: btoa("small"), url: null, filename: "a.jpg", mime_type: "image/jpeg" },
     ]);
     const tooLarge = "The photos are too large together. Press Retry, remove some and try again.";
-    act(() => mocks.judgeHandlers!.onError(tooLarge));
+    act(() => socket.receive({ type: "error", content: tooLarge }));
     expect(screen.getByText(tooLarge)).toBeInTheDocument();
   });
 
@@ -403,9 +434,9 @@ describe("QuizViewer smoke", () => {
     await user.type(screen.getByPlaceholderText("Type your answer..."), "hi");
     await user.click(screen.getByRole("button", { name: /Check Answer/ }));
     await user.click(screen.getByRole("button", { name: /AI Judge/ }));
-    expect(mocks.startQuizJudge).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(FakeJudgeWebSocket.instances).toHaveLength(1));
 
     unmount();
-    expect(mocks.judgeHandle.close).toHaveBeenCalled();
+    expect(FakeJudgeWebSocket.instances[0].closed).toBe(true);
   });
 });

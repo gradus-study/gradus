@@ -1,9 +1,18 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
+import { invalidateAuthStatusCache } from "@/lib/auth";
+import { SettingsAccessProvider } from "@/features/settings/navigation/SettingsAccessProvider";
+import { resetLibraryProbeCache } from "@/features/settings/sections/library-availability";
+import { SettingsProvider } from "@/features/settings/store/SettingsStore";
 import SettingsMain from "@/components/settings/SettingsMain";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+} from "@/tests/helpers/boundary";
 
 initI18n("en");
 
@@ -18,63 +27,53 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
 }));
 
-const device = vi.hoisted(() => ({
-  device: "desktop",
-  isMobile: false,
-  isTablet: false,
-  isDesktop: true,
-  isCompact: false,
-}));
+type DeviceMode = "mobile" | "tablet" | "desktop";
+let currentDevice: DeviceMode = "desktop";
+const widthListeners: Array<{ query: string; listener: (event: MediaQueryListEvent) => void }> = [];
 
-vi.mock("@/hooks/useDevice", () => ({ useDevice: () => device }));
-
-function setDevice(next: "mobile" | "tablet" | "desktop") {
-  device.device = next;
-  device.isMobile = next === "mobile";
-  device.isTablet = next === "tablet";
-  device.isDesktop = next === "desktop";
-  device.isCompact = next !== "desktop";
+function matchesQuery(query: string): boolean {
+  if (query.includes("max-width")) return currentDevice === "mobile";
+  if (query.includes("min-width")) return currentDevice === "desktop";
+  return false;
 }
 
-const access = vi.hoisted(() => ({
-  resolved: true,
-  hideAdminOnly: true,
-}));
+Object.defineProperty(window, "matchMedia", {
+  configurable: true,
+  value: (query: string) => {
+    const isWidthQuery = query.includes("max-width") || query.includes("min-width");
+    return {
+      get matches() {
+        return matchesQuery(query);
+      },
+      media: query,
+      onchange: null,
+      addListener: (cb: (event: MediaQueryListEvent) => void) => {
+        if (isWidthQuery) widthListeners.push({ query, listener: cb });
+      },
+      removeListener: (cb: (event: MediaQueryListEvent) => void) => {
+        const idx = widthListeners.findIndex((entry) => entry.listener === cb && entry.query === query);
+        if (idx >= 0) widthListeners.splice(idx, 1);
+      },
+      addEventListener: (_event: string, cb: (event: MediaQueryListEvent) => void) => {
+        if (isWidthQuery) widthListeners.push({ query, listener: cb });
+      },
+      removeEventListener: (_event: string, cb: (event: MediaQueryListEvent) => void) => {
+        const idx = widthListeners.findIndex((entry) => entry.listener === cb && entry.query === query);
+        if (idx >= 0) widthListeners.splice(idx, 1);
+      },
+      dispatchEvent: () => false,
+    };
+  },
+});
 
-vi.mock("@/features/settings/navigation/SettingsAccessProvider", () => ({
-  useSettingsAccess: () => access,
-}));
-
-const api = vi.hoisted(() => ({ fetch: vi.fn() }));
-
-vi.mock("@/lib/api", () => ({
-  apiUrl: (path: string) => path,
-  apiFetch: (...args: unknown[]) => api.fetch(...args),
-}));
-
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => ({
-    setActiveSection: vi.fn(),
-  }),
-}));
-vi.mock("@/components/settings/SettingsLoadStatusBanner", () => ({
-  SettingsLoadStatusBanner: () => null,
-}));
-vi.mock("@/components/common/Modal", () => ({
-  default: ({
-    isOpen,
-    children,
-  }: {
-    isOpen: boolean;
-    children: React.ReactNode;
-  }) => (isOpen ? <div role="dialog">{children}</div> : null),
-}));
+function setDevice(next: DeviceMode) {
+  currentDevice = next;
+  for (const { query, listener } of [...widthListeners]) {
+    listener({ matches: matchesQuery(query), media: query } as MediaQueryListEvent);
+  }
+}
 
 const content = <div data-settings-page="general">General tab content</div>;
-
-// The Library storage probe resolves on a microtask; settle it inside act so
-// the strict render setup does not see an out-of-act state update.
-const settle = () => act(async () => {});
 
 const priorScroll = Object.getOwnPropertyDescriptor(
   HTMLElement.prototype,
@@ -97,24 +96,63 @@ beforeEach(() => {
   nav.push.mockReset();
   nav.replace.mockReset();
   setDevice("desktop");
-  access.resolved = true;
-  access.hideAdminOnly = true;
-  api.fetch.mockReset();
-  api.fetch.mockImplementation(async () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({
-      features: [
-        { feature: "knowledge_bases", bytes: 1073741824, files: 3, error: "" },
-      ],
-    }),
-  }));
+  invalidateAuthStatusCache();
+  resetLibraryProbeCache();
+  stubFetch((req) => {
+    if (req.pathname === "/api/auth/status") {
+      return jsonResponse({
+        enabled: true,
+        authenticated: true,
+        role: "user",
+        is_admin: false,
+        user_id: "u1",
+      });
+    }
+    if (req.pathname === "/api/settings/workspace/data/discover") {
+      return jsonResponse({
+        features: [
+          { feature: "knowledge_bases", bytes: 1073741824, files: 3, error: "" },
+        ],
+      });
+    }
+    if (req.pathname === "/api/settings") {
+      return jsonResponse({
+        ui: {
+          theme: "system",
+          language: "en",
+          response_language: "en",
+          code_block_theme: "github-dark",
+          code_block_show_line_numbers: false,
+          code_block_wrap_long_lines: true,
+          content_font_scale: 100,
+          content_line_spacing: "normal",
+        },
+      });
+    }
+    return undefined;
+  });
 });
+
+async function renderLayout() {
+  const view = render(
+    <AppShellTestProvider>
+      <SettingsAccessProvider>
+        <SettingsProvider>
+          <SettingsMain>{content}</SettingsMain>
+        </SettingsProvider>
+      </SettingsAccessProvider>
+    </AppShellTestProvider>,
+  );
+  await waitFor(() =>
+    expect(screen.queryByText("Loading settings...")).toBeNull(),
+  );
+  await act(async () => {});
+  return view;
+}
 
 describe("desktop (>=1024px)", () => {
   it("shows the rail beside a centred reading column, with the page title and a way back", async () => {
-    const { container } = render(<SettingsMain>{content}</SettingsMain>);
-    await settle();
+    const { container } = await renderLayout();
     expect(container.querySelector("[data-settings-rail]")).toBeTruthy();
     expect(container.querySelector("[data-settings-scroll]")).toBeTruthy();
     expect(screen.getByText("General tab content")).toBeTruthy();
@@ -140,8 +178,7 @@ describe("desktop (>=1024px)", () => {
 
   it("renders the first tab at /settings", async () => {
     nav.pathname = "/settings";
-    const { container } = render(<SettingsMain>{content}</SettingsMain>);
-    await settle();
+    const { container } = await renderLayout();
     expect(container.querySelector("[data-settings-scroll]")).toBeTruthy();
     expect(screen.getByText("General tab content")).toBeTruthy();
     expect(screen.getByRole("tab", { name: "General" })).toHaveAttribute(
@@ -152,8 +189,7 @@ describe("desktop (>=1024px)", () => {
 
   it("caps every user tab at the reading width (admin editors live in /admin)", async () => {
     nav.pathname = "/settings/appearance";
-    const { container } = render(<SettingsMain>{content}</SettingsMain>);
-    await settle();
+    const { container } = await renderLayout();
     const pageContainer = container.querySelector("[data-page-container]");
     expect(pageContainer?.className).toContain("max-w-[1180px]");
     expect(pageContainer?.className).toContain("mx-auto");
@@ -165,8 +201,7 @@ describe("desktop (>=1024px)", () => {
 describe("tablet (768-1023px)", () => {
   it("keeps a narrower icon rail with accessible labels and content filling the rest", async () => {
     setDevice("tablet");
-    const { container } = render(<SettingsMain>{content}</SettingsMain>);
-    await settle();
+    const { container } = await renderLayout();
     const rail = container.querySelector("[data-settings-rail]");
     expect(rail).toBeTruthy();
     expect(rail?.className).toContain("w-[68px]");
@@ -183,8 +218,7 @@ describe("tablet (768-1023px)", () => {
 
   it("carries the collapsed rail's hints in the shared Tooltip, never native title", async () => {
     setDevice("tablet");
-    render(<SettingsMain>{content}</SettingsMain>);
-    await settle();
+    await renderLayout();
     for (const tab of screen.getAllByRole("tab")) {
       expect(tab.getAttribute("title")).toBeNull();
     }
@@ -201,8 +235,7 @@ describe("mobile (<768px)", () => {
   it("shows the tab list as the first screen at /settings", async () => {
     setDevice("mobile");
     nav.pathname = "/settings";
-    const { container } = render(<SettingsMain>{content}</SettingsMain>);
-    await settle();
+    const { container } = await renderLayout();
     expect(container.querySelector("[data-settings-list]")).toBeTruthy();
     expect(container.querySelector("[data-settings-rail]")).toBeNull();
     expect(container.querySelector("[data-settings-scroll]")).toBeNull();
@@ -215,8 +248,7 @@ describe("mobile (<768px)", () => {
   it("opens a tab from the list (list -> tab)", async () => {
     setDevice("mobile");
     nav.pathname = "/settings";
-    render(<SettingsMain>{content}</SettingsMain>);
-    await settle();
+    await renderLayout();
     fireEvent.click(screen.getByRole("tab", { name: "Appearance" }));
     expect(nav.push).toHaveBeenCalledWith("/settings/appearance");
   });
@@ -224,8 +256,7 @@ describe("mobile (<768px)", () => {
   it("shows content with a back button to the list (tab -> back)", async () => {
     setDevice("mobile");
     nav.pathname = "/settings/appearance";
-    const { container } = render(<SettingsMain>{content}</SettingsMain>);
-    await settle();
+    const { container } = await renderLayout();
     expect(container.querySelector("[data-settings-scroll]")).toBeTruthy();
     expect(container.querySelector("[data-settings-list]")).toBeNull();
     const back = screen.getByRole("button", { name: "Back to settings" });
@@ -237,8 +268,7 @@ describe("mobile (<768px)", () => {
   it("guards against horizontal overflow", async () => {
     setDevice("mobile");
     nav.pathname = "/settings/appearance";
-    const { container } = render(<SettingsMain>{content}</SettingsMain>);
-    await settle();
+    const { container } = await renderLayout();
     expect(
       container.querySelector("[data-settings-scroll]")?.className,
     ).toContain("overflow-x-hidden");

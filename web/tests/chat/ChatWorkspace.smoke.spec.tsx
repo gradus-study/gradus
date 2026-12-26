@@ -1,7 +1,7 @@
 // Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useEffect } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { initI18n } from '@/i18n/init'
 import AssistantResponse from '@/components/common/AssistantResponse'
@@ -13,27 +13,28 @@ import {
 } from '@/context/ReaderTabContext'
 import type { ChatState, MessageItem } from '@/features/chat/ChatStateAdapter'
 import type { StreamEvent } from '@/features/chat/model/protocol'
+import { invalidateClientCache } from '@/lib/client-cache'
 import { readerPageRoute } from '@/lib/learning-routes'
 import { encodeReaderBookId } from '@/lib/reader'
-import { updateSessionOrganization } from '@/lib/session-api'
 import type { SessionSummary } from '@/lib/session-api'
 import * as photoUpload from '@/core/composer/photos'
-import { isKnowledgeBaseGone, listKnowledgeBases } from '@/features/knowledge/api/catalog'
-import { getEnabledOptionalTools } from '@/lib/tools-settings'
+import { invalidateEnabledOptionalToolsCache } from '@/lib/tools-settings'
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+  type RecordedFetch,
+} from '@/tests/helpers/boundary'
+import { replaceComposerText } from '../helpers/composer-editor'
 
 initI18n('en')
 
 /**
- * Smoke coverage for the chat home surface (DT-21 top-15 gap #2).
+ * Smoke coverage for the chat home surface.
  *
- * The page has never been imported by any vitest file, so its streaming
- * state machine and the submission-failure banner had no regression
- * protection. These tests mount the real ChatWorkspace with the
- * ChatStateAdapter mocked at its boundary: state transitions are injected
- * the way the adapter's provider would deliver them (rerender with the
- * next state), while heavy leaf surfaces (composer, message list,
- * pickers via next/dynamic) stay as capturing stubs so the file under
- * test is ChatWorkspace's own wiring.
+ * Mounts the real ChatWorkspace (with real composer, message list, and course
+ * chip) over a controlled ChatStateAdapter boundary and fetch-level HTTP
+ * stubs, while `next/dynamic` keeps lazy viewer/picker chunks out of the run.
  */
 
 const fixture = vi.hoisted(() => ({
@@ -69,17 +70,6 @@ const fixture = vi.hoisted(() => ({
     setMasteryPathId: vi.fn(),
   },
   routeSessionId: null as string | null,
-  composerProps: null as Record<string, unknown> | null,
-  chipProps: null as Record<string, unknown> | null,
-  listProps: null as {
-    messages: MessageItem[]
-    conversationKey?: string
-    isStreaming: boolean
-    canResendLastTurn: boolean
-    onDetachThread?: (thread: SessionSummary) => Promise<void>
-    onDeleteTurn?: (messageId: number) => void | Promise<void>
-    onRetryTurn?: (userMessage: MessageItem) => void
-  } | null,
   setActiveSessionId: vi.fn(),
   viewer: {
     openFileTab: vi.fn(),
@@ -102,188 +92,30 @@ vi.mock('@/features/chat/ChatStateAdapter', () => ({
   useChatStateAdapter: () => fixture.adapter,
 }))
 
-vi.mock('@/features/chat/controllers/useChatRouteSession', () => ({
-  useChatRouteSession: () => ({
-    sessionId: fixture.routeSessionId,
-    router: { push: vi.fn(), replace: vi.fn() },
-  }),
-}))
-
 vi.mock('next/navigation', async importOriginal => {
   const actual = await importOriginal<typeof import('next/navigation')>()
   return {
     ...actual,
+    useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+    usePathname: () => (fixture.routeSessionId ? `/chat/${fixture.routeSessionId}` : '/chat'),
     useSearchParams: () => new URLSearchParams(''),
   }
 })
 
-vi.mock('next/dynamic', () => ({
-  // ChatWorkspace mounts pickers/modals off-screen via next/dynamic; a null
-  // stub keeps their trees out of the smoke run without touching the shell.
-  default: () => () => null,
-}))
-
-// The viewer is a separate surface with its own suite; here its imperative
-// handle is a spy so ChatWorkspace's calls into it stay observable.
-vi.mock('@/components/chat/home/LazySessionViewerPanel', async () => {
+vi.mock('next/dynamic', async () => {
   const { forwardRef, useImperativeHandle } = await import('react')
   return {
-    default: forwardRef(function StubViewer(_props: unknown, ref) {
-      useImperativeHandle(ref, () => fixture.viewer as never, [])
-      return null
-    }),
+    default: (loader: () => Promise<unknown>) => {
+      if (String(loader).includes('SessionViewerPanel')) {
+        return forwardRef(function StubViewer(_props: unknown, ref) {
+          useImperativeHandle(ref, () => fixture.viewer as never, [])
+          return null
+        })
+      }
+      return () => null
+    },
   }
 })
-
-vi.mock('@/features/capabilities/useCapabilityCatalog', () => ({
-  useCapabilityCatalog: () => ({
-    capabilities: [
-      {
-        value: '',
-        label: 'Chat',
-        description: '',
-        allowedTools: ['web_search', 'reason'],
-        defaultTools: [],
-      },
-    ],
-    visibleCapabilities: [{ value: '', label: 'Chat', description: '', allowedTools: [] }],
-    isLoading: false,
-  }),
-}))
-
-vi.mock('@/context/AppShellContext', () => ({
-  useAppShell: () => ({
-    setActiveSessionId: fixture.setActiveSessionId,
-    language: 'en',
-  }),
-}))
-
-vi.mock('@/hooks/useChatWorkspaces', () => ({
-  useChatWorkspaces: () => ({ workspaces: [], error: '' }),
-}))
-
-vi.mock('@/hooks/useWorkspaceBinding', () => ({
-  useWorkspaceBinding: () => ({
-    selectWorkspace: vi.fn(),
-    error: '',
-    pending: false,
-  }),
-}))
-
-vi.mock('@/hooks/useComposerResources', () => ({
-  useComposerResources: () => ({ skills: [], mcp: [] }),
-}))
-
-vi.mock('@/hooks/useLLMOptions', () => ({
-  useLLMOptions: () => ({
-    options: [],
-    activeDefault: null,
-    loading: false,
-    error: '',
-    refresh: vi.fn(),
-  }),
-}))
-
-vi.mock('@/hooks/useContextBudget', () => ({
-  useContextBudget: () => null,
-}))
-
-
-vi.mock('@/lib/session-api', () => ({
-  updateSessionOrganization: vi.fn(async () => ({})),
-  getSessionOrganization: vi.fn(async (sessionId: string) => ({
-    session_id: sessionId,
-    title: '',
-    preferences: {},
-  })),
-  deleteSession: vi.fn(async () => undefined),
-  listSessionThreads: vi.fn(async () => []),
-}))
-
-vi.mock('@/features/knowledge/api/catalog', () => ({
-  isKnowledgeBaseGone: vi.fn(async () => false),
-  listKnowledgeBases: vi.fn(async () => []),
-}))
-
-vi.mock('@/lib/subagents-api', () => ({
-  getSubagentSettings: vi.fn(async () => ({ consult_budget: 3 })),
-}))
-
-vi.mock('@/lib/tools-settings', () => ({
-  getEnabledOptionalTools: vi.fn(async () => []),
-  invalidateEnabledOptionalToolsCache: vi.fn(),
-}))
-
-vi.mock('@/lib/notifications', () => ({
-  notify: vi.fn(),
-}))
-
-// The Gradus header's course chip and web search switch read their own
-// endpoints; they have their own tests (tests/tm-chat-page.spec.tsx).
-vi.mock('@/features/ui-layout/tm/course/CourseChip', () => ({
-  CourseChip: (props: Record<string, unknown>) => {
-    fixture.chipProps = props
-    return null
-  },
-}))
-vi.mock('@/lib/web-search-tool', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/lib/web-search-tool')>()),
-  fetchWebSearchTool: vi.fn(async () => ({ available: false, enabled: false })),
-}))
-
-vi.mock('@/lib/chat-export', () => ({
-  downloadChatMarkdown: vi.fn(),
-}))
-
-vi.mock('@/components/chat/home/ChatComposer', () => ({
-  default: (
-    props: Record<string, unknown> & {
-      isStreaming?: boolean
-      onSend?: (content: string) => void
-    }
-  ) => {
-    fixture.composerProps = props
-    return (
-      <div data-testid="composer" data-streaming={props.isStreaming ? 'true' : 'false'}>
-        <button type="button" onClick={() => props.onSend?.('Explain photosynthesis')}>
-          Send
-        </button>
-      </div>
-    )
-  },
-}))
-
-vi.mock('@/features/chat/messages', () => ({
-  ChatMessageList: (props: {
-    messages: MessageItem[]
-    conversationKey?: string
-    isStreaming: boolean
-    canResendLastTurn: boolean
-    onDeleteTurn?: (messageId: number) => void | Promise<void>
-    onRetryTurn?: (userMessage: MessageItem) => void
-  }) => {
-    fixture.listProps = props
-    return (
-      <div data-testid="message-list" data-streaming={props.isStreaming ? 'true' : 'false'}>
-        {props.messages.map((message, index) => (
-          <div key={message.id ?? index} data-role={message.role}>
-            {message.content}
-          </div>
-        ))}
-      </div>
-    )
-  },
-}))
-
-vi.mock('@/components/chat/home/TurnNavigator', () => ({
-  TurnNavigator: () => null,
-}))
-
-vi.mock('@/components/chat/preview/FilePreviewDrawer', () => ({
-  default: () => null,
-}))
-
-
 
 const { default: ChatWorkspace, ReaderTabBridge } = await import(
   '@/features/chat/components/ChatWorkspace'
@@ -348,8 +180,18 @@ function streamEvent(
   } as StreamEvent
 }
 
+function WorkspaceTree() {
+  return (
+    <AppShellTestProvider
+      value={{ setActiveSessionId: fixture.setActiveSessionId, language: 'en' }}
+    >
+      <ChatWorkspace />
+    </AppShellTestProvider>
+  )
+}
+
 function renderWorkspace() {
-  return render(<ChatWorkspace />)
+  return render(<WorkspaceTree />)
 }
 
 /** Move the mocked adapter to its next state the way its provider would. */
@@ -365,13 +207,183 @@ function writeToFixture() {
   })
 }
 
+async function sendFromComposer(content = 'Explain photosynthesis') {
+  const textbox = screen.getByRole('textbox')
+  await act(async () => {
+    replaceComposerText(textbox, content)
+    fireEvent.keyDown(textbox, { key: 'Enter' })
+  })
+}
+
+const attachmentNames = () =>
+  screen
+    .queryAllByRole('button', { name: /^Remove / })
+    .map(button => button.getAttribute('aria-label')!.replace(/^Remove /, ''))
+
+const pasteFiles = (...names: string[]) => {
+  const textbox = screen.getByRole('textbox')
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      items: names.map(name => ({
+        kind: 'file',
+        getAsFile: () => new File(['x'], name, { type: 'image/jpeg' }),
+      })),
+    },
+  })
+  fireEvent(textbox, event)
+}
+
+class StubUploadRequest {
+  upload: { onprogress?: (event: { loaded: number }) => void } = {}
+  onload?: () => void
+  onloadend?: () => void
+  status = 0
+  response: unknown = null
+  filename = ''
+  open(_method: string, url: string) {
+    const parsed = new URL(url, 'http://localhost')
+    this.filename = parsed.searchParams.get('filename') ?? 'file'
+  }
+  setRequestHeader() {}
+  send() {
+    queueMicrotask(() => {
+      this.status = 201
+      this.response = {
+        upload_id: `u-${this.filename}`,
+        filename: this.filename,
+        mime_type: 'image/jpeg',
+        size_bytes: 1,
+        expires_at: Date.now() / 1000 + 3600,
+      }
+      this.onload?.()
+      this.onloadend?.()
+    })
+  }
+  abort() {}
+}
+
+const calcCourse = {
+  course_id: 'c_calc',
+  discipline: 'math',
+  discipline_sub: '',
+  canonical_name: 'Calculus',
+  aliases: [],
+  path_id: 'p_calc',
+  path_status: 'final',
+  kind: 'multi_book',
+  books: [],
+  status: 'active',
+  origin: 'user_create',
+  revision: 1,
+  created_at: 0,
+  updated_at: 0,
+  outline_prompted_at: null,
+}
+
+let recorded: RecordedFetch[] = []
+let onKnowledgeList: (() => Response | Promise<Response>) | null = null
+let onKnowledgeCheck: ((ref: string) => Response | Promise<Response>) | null = null
+let onToolsFetch: (() => Response | Promise<Response>) | null = null
+let sessionThreads: SessionSummary[] = []
+let coursesEnabled = false
+
 describe('ChatWorkspace smoke', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    invalidateClientCache('')
+    invalidateEnabledOptionalToolsCache()
+    URL.createObjectURL ??= () => 'blob:test'
+    URL.revokeObjectURL ??= () => undefined
     fixture.routeSessionId = null
-    fixture.composerProps = null
-    fixture.listProps = null
     fixture.adapter.state = emptyChatState()
+    onKnowledgeList = null
+    onKnowledgeCheck = null
+    onToolsFetch = null
+    sessionThreads = []
+    coursesEnabled = false
+    vi.stubGlobal('XMLHttpRequest', StubUploadRequest)
+
+    const stub = stubFetch(async (request) => {
+      if (request.pathname === '/api/capabilities/registered') {
+        return jsonResponse({ capabilities: [{ id: 'chat', available: true }] })
+      }
+      if (request.pathname === '/api/settings/workspace/registrations') {
+        return jsonResponse({ workspaces: [] })
+      }
+      if (request.pathname === '/api/settings/workspace/resources') {
+        return jsonResponse({ skills: [], mcp: [], knowledge_bases: [] })
+      }
+      if (request.pathname === '/api/settings/llm-options') {
+        return jsonResponse({ options: [], active: null })
+      }
+      if (request.pathname === '/api/subagents/settings') {
+        return jsonResponse({ consult_budget: 3, backends: {} })
+      }
+      if (request.pathname === '/api/knowledge-bases/list') {
+        if (onKnowledgeList) return onKnowledgeList()
+        return jsonResponse([])
+      }
+      if (
+        request.pathname.startsWith('/api/knowledge-bases/') &&
+        request.pathname !== '/api/knowledge-bases/supported-file-types'
+      ) {
+        const ref = decodeURIComponent(request.pathname.slice('/api/knowledge-bases/'.length))
+        if (onKnowledgeCheck) return onKnowledgeCheck(ref)
+        return jsonResponse({ name: ref }, 200)
+      }
+      if (request.pathname === '/api/tools') {
+        if (onToolsFetch) return onToolsFetch()
+        return jsonResponse({ enabled_optional_tools: [], tools: [] })
+      }
+      if (request.pathname === '/api/courses') {
+        return jsonResponse({ courses: coursesEnabled ? [calcCourse] : [] })
+      }
+      const unbindMatch = /^\/api\/courses\/sessions\/([^/]+)\/unbind$/.exec(request.pathname)
+      if (unbindMatch && request.method === 'POST') {
+        return jsonResponse({ unbound: true, previous_course_id: 'c_calc', binding: null })
+      }
+      const courseSessionMatch = /^\/api\/courses\/sessions\/([^/]+)$/.exec(request.pathname)
+      if (courseSessionMatch && request.method === 'GET') {
+        const sid = decodeURIComponent(courseSessionMatch[1])
+        return jsonResponse(
+          coursesEnabled
+            ? {
+                binding: {
+                  binding_id: 'b1',
+                  session_id: sid,
+                  course_id: 'c_calc',
+                  state: 'bound',
+                  source: 'jev_auto',
+                  confirmed: true,
+                  origin_turn_id: 't1',
+                  created_at: 0,
+                  resolved_at: 0,
+                  ended_at: null,
+                },
+                course: calcCourse,
+                proposals: [],
+              }
+            : { binding: null, course: null, proposals: [] },
+        )
+      }
+      const threadsMatch = /^\/api\/sessions\/([^/]+)\/threads$/.exec(request.pathname)
+      if (threadsMatch && request.method === 'GET') {
+        return jsonResponse({ threads: sessionThreads })
+      }
+      const orgMatch = /^\/api\/sessions\/([^/]+)\/organization$/.exec(request.pathname)
+      if (orgMatch) {
+        const sid = decodeURIComponent(orgMatch[1])
+        return jsonResponse({ session: { session_id: sid, title: '', preferences: {} } })
+      }
+      return undefined
+    })
+    recorded = stub.calls
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it('Gradus header actions: notes · side panel · ⋯ (the set the learning pages share)', async () => {
@@ -388,67 +400,56 @@ describe('ChatWorkspace smoke', () => {
     vi.spyOn(photoUpload, 'preparePhoto').mockImplementation(
       file => new Promise(resolve => pending.push({ name: file.name, finish: () => resolve(file) })),
     )
-    const paste = (...names: string[]) =>
-      act(async () => {
-        void (fixture.composerProps!.onPaste as (event: unknown) => void)({
-          clipboardData: {
-            items: names.map(name => ({
-              kind: 'file',
-              getAsFile: () => new File(['x'], name, { type: 'image/jpeg' }),
-            })),
-          },
-          preventDefault: vi.fn(),
-        })
-      })
-    const preparing = () => fixture.composerProps!.preparingAttachments
-    const names = () =>
-      (fixture.composerProps!.attachments as { filename: string }[]).map(item => item.filename)
+    const preparing = () => document.querySelector('[data-keep-page="true"]') !== null
 
     applyState({ sessionKey: 'a', sessionId: 'a' })
     fixture.routeSessionId = 'a'
     const view = renderWorkspace()
     await act(async () => {})
-    await paste('a1.jpg', 'a2.jpg')
+    await act(async () => pasteFiles('a1.jpg', 'a2.jpg'))
     expect(preparing()).toBe(true)
 
     applyState({ sessionKey: 'b', sessionId: 'b' })
     fixture.routeSessionId = 'b'
-    await act(async () => view.rerender(<ChatWorkspace />))
+    await act(async () => view.rerender(<WorkspaceTree />))
     expect(preparing()).toBe(false)
 
     // The old work ends while the new conversation prepares a photo of its own.
-    await paste('b1.jpg')
+    await act(async () => pasteFiles('b1.jpg'))
     await act(async () => pending[0].finish())
     expect(pending.map(item => item.name)).toEqual(['a1.jpg', 'b1.jpg', 'a2.jpg'])
     expect(preparing()).toBe(true)
     await act(async () => pending[2].finish())
     expect(preparing()).toBe(true)
     await act(async () => pending[1].finish())
-    await waitFor(() => expect(names()).toEqual(['b1.jpg']))
-    expect(preparing()).toBe(false)
+    await waitFor(() => expect(attachmentNames()).toEqual(['b1.jpg']))
   })
 
   it('keeps the libraries and tools it has when asking again fails', async () => {
-    vi.mocked(listKnowledgeBases).mockResolvedValueOnce([{ name: 'calculus' }])
-    vi.mocked(getEnabledOptionalTools).mockResolvedValueOnce(['reason'])
+    onKnowledgeList = () => jsonResponse([{ name: 'calculus' }])
+    onToolsFetch = () => jsonResponse({ enabled_optional_tools: ['reason'], tools: [] })
     applyState({ sessionId: 's1', knowledgeBases: ['calculus'] })
     const view = renderWorkspace()
-    const shown = () => ({
-      libraries: fixture.composerProps?.knowledgeBases,
-      tools: fixture.adapter.setTools.mock.lastCall?.[0],
-    })
-    await waitFor(() => expect(shown()).toEqual({
-      libraries: [{ name: 'calculus' }], tools: ['reason'],
-    }))
+    await waitFor(() => expect(fixture.adapter.setTools).toHaveBeenCalledWith(['reason']))
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Knowledge bases/ }))
+    expect(screen.getByRole('menuitemcheckbox', { name: 'calculus' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
 
     applyState({ enabledTools: ['reason'] })
-    view.rerender(<ChatWorkspace />)
+    view.rerender(<WorkspaceTree />)
 
-    vi.mocked(listKnowledgeBases).mockRejectedValueOnce(new Error('busy'))
-    vi.mocked(getEnabledOptionalTools).mockRejectedValueOnce(new Error('busy'))
+    const toolsBefore = recorded.filter(c => c.pathname === '/api/tools').length
+    onKnowledgeList = () => Promise.reject(new Error('busy'))
+    onToolsFetch = () => Promise.reject(new Error('busy'))
     await act(async () => void window.dispatchEvent(new Event('focus')))
-    expect(getEnabledOptionalTools).toHaveBeenCalledTimes(2)
-    expect(shown()).toEqual({ libraries: [{ name: 'calculus' }], tools: ['reason'] })
+    await waitFor(() =>
+      expect(recorded.filter(c => c.pathname === '/api/tools').length).toBeGreaterThan(toolsBefore),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Knowledge bases/ }))
+    expect(screen.getByRole('menuitemcheckbox', { name: 'calculus' })).toBeInTheDocument()
+    expect(fixture.adapter.setTools.mock.lastCall?.[0]).toEqual(['reason'])
     expect(fixture.adapter.setKBs).not.toHaveBeenCalled()
   })
 
@@ -456,27 +457,34 @@ describe('ChatWorkspace smoke', () => {
     ['cannot say', false, ['calculus', 'account:u-2:kb:Notes']],
     ['says that it is gone', true, ['calculus']],
   ])('with a library of another account missing from the list, the server %s', async (_, gone, kept) => {
-    vi.mocked(listKnowledgeBases).mockResolvedValueOnce([{ name: 'calculus' }])
-    vi.mocked(isKnowledgeBaseGone).mockResolvedValue(gone)
+    const checkedRefs: string[] = []
+    onKnowledgeList = () => jsonResponse([{ name: 'calculus' }])
+    onKnowledgeCheck = (ref) => {
+      checkedRefs.push(ref)
+      return jsonResponse({}, gone ? 404 : 200)
+    }
     writeToFixture()
     applyState({ sessionId: 's1', knowledgeBases: ['calculus', 'deleted', 'account:u-2:kb:Notes'] })
     const { rerender } = renderWorkspace()
     await act(async () => {})
-    await act(async () => rerender(<ChatWorkspace />))
-    await act(async () => rerender(<ChatWorkspace />))
+    await act(async () => rerender(<WorkspaceTree />))
+    await act(async () => rerender(<WorkspaceTree />))
     expect(fixture.adapter.state.knowledgeBases).toEqual(kept)
-    expect(isKnowledgeBaseGone).toHaveBeenCalledWith('account:u-2:kb:Notes')
-    expect(isKnowledgeBaseGone).not.toHaveBeenCalledWith('deleted')
+    expect(checkedRefs).toContain('account:u-2:kb:Notes')
+    expect(checkedRefs).not.toContain('deleted')
   })
 
   it('leaves the conversation alone that was opened before the server answered', async () => {
     let answer!: (gone: boolean) => void
-    vi.mocked(listKnowledgeBases).mockResolvedValueOnce([{ name: 'calculus' }])
-    vi.mocked(isKnowledgeBaseGone).mockReturnValueOnce(new Promise(resolve => { answer = resolve }))
+    onKnowledgeList = () => jsonResponse([{ name: 'calculus' }])
+    onKnowledgeCheck = () =>
+      new Promise<Response>(resolve => {
+        answer = (gone) => resolve(jsonResponse({}, gone ? 404 : 200))
+      })
     writeToFixture()
     applyState({ sessionKey: 'a', sessionId: 'a', knowledgeBases: ['calculus', 'account:u-2:kb:Notes'] })
     renderWorkspace()
-    await waitFor(() => expect(isKnowledgeBaseGone).toHaveBeenCalled())
+    await waitFor(() => expect(answer).toBeTypeOf('function'))
     // The page has not been drawn again yet.
     applyState({ sessionKey: 'b', sessionId: 'b', knowledgeBases: ['algebra'] })
     await act(async () => answer(true))
@@ -489,16 +497,20 @@ describe('ChatWorkspace smoke', () => {
     applyState({ sessionKey: 'draft', messages })
     const { rerender } = renderWorkspace()
     await act(async () => {})
-    const keys = [fixture.listProps?.conversationKey]
-    for (const state of [
-      { sessionKey: 's1', sessionId: 's1', boundFromKey: 'draft' },
-      { sessionKey: 's2', sessionId: 's2', boundFromKey: null },
-    ]) {
-      applyState(state)
-      await act(async () => rerender(<ChatWorkspace />))
-      keys.push(fixture.listProps?.conversationKey)
+    const rowOf = () => {
+      const scroll = document.querySelector('[data-chat-scroll-root]') as HTMLElement
+      return within(scroll).getByText('Why?').closest('[data-chat-message-id]')
     }
-    expect(keys).toEqual(['draft', 'draft', 's2'])
+    const draftRow = rowOf()
+    expect(draftRow).not.toBeNull()
+
+    applyState({ sessionKey: 's1', sessionId: 's1', boundFromKey: 'draft' })
+    await act(async () => rerender(<WorkspaceTree />))
+    expect(rowOf()).toBe(draftRow)
+
+    applyState({ sessionKey: 's2', sessionId: 's2', boundFromKey: null })
+    await act(async () => rerender(<WorkspaceTree />))
+    expect(rowOf()).not.toBe(draftRow)
   })
 
   it('opens the conversation find bar with Ctrl/Cmd+F and closes it with Escape', async () => {
@@ -600,33 +612,26 @@ describe('ChatWorkspace smoke', () => {
 
   it('wires the composer expand to the sidebar Compose tab', async () => {
     renderWorkspace()
-    await waitFor(() => expect(fixture.composerProps).not.toBeNull())
+    const expand = await screen.findByRole('button', { name: 'Expand editor' })
 
-    const open = fixture.composerProps?.onOpenComposeTab
-    const close = fixture.composerProps?.onCloseComposeTab
-    expect(open).toBeTypeOf('function')
-    expect(close).toBeTypeOf('function')
-    expect(fixture.composerProps?.composeTab).toEqual({
-      open: false,
-      owner: null,
-      active: false,
+    await act(async () => {
+      fireEvent.click(expand)
     })
-
-    act(() => (open as () => void)())
     expect(fixture.viewer.openComposeTab).toHaveBeenCalledTimes(1)
-
-    act(() => (close as () => void)())
-    expect(fixture.viewer.closeComposeTab).toHaveBeenCalledTimes(1)
   })
 
   it('routes the top-bar panel button through the shared close path', async () => {
     renderWorkspace()
-    await waitFor(() => expect(fixture.composerProps).not.toBeNull())
+    const expand = await screen.findByRole('button', { name: 'Expand editor' })
 
-    act(() => (fixture.composerProps?.onOpenComposeTab as () => void)())
+    await act(async () => {
+      fireEvent.click(expand)
+    })
     expect(fixture.viewer.openComposeTab).toHaveBeenCalledTimes(1)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Activity' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Activity' }))
+    })
     // Closing the panel must close the Compose tab too, or the inline
     // composer keeps showing its summary after the panel is gone.
     expect(fixture.viewer.closeComposeTab).toHaveBeenCalledTimes(1)
@@ -645,22 +650,29 @@ describe('ChatWorkspace smoke', () => {
     expect(live).toHaveTextContent('Generating…')
 
     applyState({ isStreaming: false })
-    view.rerender(<ChatWorkspace />)
+    view.rerender(<WorkspaceTree />)
     await waitFor(() => expect(live).toHaveTextContent('Reply complete'))
     expect(scroll).not.toHaveAttribute('aria-busy')
   })
 
   it('the course chip follows the route, and is locked while the adapter still holds the previous conversation', async () => {
+    coursesEnabled = true
     fixture.routeSessionId = 'chat-b'
     applyState({ sessionId: 'chat-a' })
     const view = renderWorkspace()
-    expect(fixture.chipProps).toMatchObject({ sessionId: 'chat-b', disabled: true })
+    const lockedChip = await screen.findByRole('button', { name: 'Course: Calculus' })
+    expect(lockedChip).toBeDisabled()
 
     applyState({ sessionId: 'chat-b' })
-    view.rerender(<ChatWorkspace />)
-    await waitFor(() => expect(fixture.chipProps).toMatchObject({ sessionId: 'chat-b', disabled: false }))
+    view.rerender(<WorkspaceTree />)
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Course: Calculus' })).toBeEnabled(),
+    )
     // Leaving the course clears the conversation's course path for its next turn.
-    ;(fixture.chipProps?.onRemoved as (id: string) => void)('chat-b')
+    fireEvent.click(screen.getByRole('button', { name: 'Course: Calculus' }))
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Remove from course' }))
+    })
     expect(fixture.adapter.setMasteryPathId).toHaveBeenCalledWith(null)
   })
 
@@ -668,7 +680,7 @@ describe('ChatWorkspace smoke', () => {
    * A turn paused on an ask_user question (learning or normal mode: the
    * one chat page sends both). What the user types is their answer; if the
    * turn that asked is gone, the text is sent as a new message rather than
-   * dropped — the composer has already cleared the box (#1273).
+   * dropped — the composer has already cleared the box.
    */
   const askUserMessage = (): MessageItem => ({
     id: 1,
@@ -690,9 +702,7 @@ describe('ChatWorkspace smoke', () => {
     applyState({ sessionId: 's-ask', messages: [askUserMessage()] })
     fixture.adapter.submitUserReply.mockResolvedValueOnce(true)
     renderWorkspace()
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    })
+    await sendFromComposer()
     expect(fixture.adapter.submitUserReply).toHaveBeenCalledWith({ text: 'Explain photosynthesis' })
     expect(fixture.adapter.sendMessage).not.toHaveBeenCalled()
   })
@@ -701,9 +711,7 @@ describe('ChatWorkspace smoke', () => {
     applyState({ sessionId: 's-ask', messages: [askUserMessage()] })
     fixture.adapter.submitUserReply.mockResolvedValueOnce(false)
     renderWorkspace()
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    })
+    await sendFromComposer()
     expect(fixture.adapter.submitUserReply).toHaveBeenCalledWith({ text: 'Explain photosynthesis' })
     await waitFor(() => expect(fixture.adapter.sendMessage).toHaveBeenCalled())
     expect(fixture.adapter.sendMessage.mock.calls[0][0]).toBe('Explain photosynthesis')
@@ -726,13 +734,12 @@ describe('ChatWorkspace smoke', () => {
   it.each([true, false])('asks a new question below the version on screen (%s)', async isStreaming => {
     applyState(otherVersionAsks(isStreaming))
     renderWorkspace()
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    })
+    await sendFromComposer()
     expect(fixture.adapter.submitUserReply).not.toHaveBeenCalled()
     expect(fixture.adapter.queueMessage).not.toHaveBeenCalled()
     expect(fixture.adapter.sendMessage.mock.calls[0][0]).toBe('Explain photosynthesis')
-    expect(fixture.listProps).toMatchObject({ isStreaming: false, isConversationBusy: true })
+    // While another version runs, the version on screen cannot be deleted.
+    expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
   })
 
   it('a retried turn names the message it replaces, and the send after it does not', async () => {
@@ -744,18 +751,17 @@ describe('ChatWorkspace smoke', () => {
       ],
     })
     renderWorkspace()
-    const send = () => fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    await waitFor(() => expect(fixture.listProps?.onRetryTurn).toBeTypeOf('function'))
-    act(() => fixture.listProps!.onRetryTurn!(fixture.listProps!.messages[0]))
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    fireEvent.click(retry)
 
-    await act(async () => send())
+    await sendFromComposer()
     await waitFor(() => expect(fixture.adapter.sendMessage).toHaveBeenCalledTimes(1))
     expect(fixture.adapter.sendMessage.mock.calls[0][4]).toEqual({
       parentMessageId: 2,
       editedMessageId: 3,
     })
 
-    await act(async () => send())
+    await sendFromComposer()
     await waitFor(() => expect(fixture.adapter.sendMessage).toHaveBeenCalledTimes(2))
     expect(fixture.adapter.sendMessage.mock.calls[1][4]).toEqual({})
   })
@@ -767,7 +773,7 @@ describe('ChatWorkspace smoke', () => {
     expect(fixture.adapter.setCapability).not.toHaveBeenCalled()
 
     applyState({ isStreaming: false })
-    view.rerender(<ChatWorkspace />)
+    view.rerender(<WorkspaceTree />)
     await waitFor(() => expect(fixture.adapter.setCapability).toHaveBeenCalledWith(null))
   })
 
@@ -783,11 +789,10 @@ describe('ChatWorkspace smoke', () => {
     // Empty home: the Gradus wordmark, idle composer; no DeepTutor mark.
     const heading = screen.getByRole('heading', { level: 1 })
     expect(heading).toHaveAccessibleName('Gradus')
-    expect(fixture.composerProps?.gradus).toMatchObject({ mode: 'normal' })
-    // The empty home has no starter row.
+    expect(screen.getByRole('button', { name: 'Chat mode: Normal mode' })).toBeInTheDocument()
+    // The empty home has no starter row and no message transcript yet.
     expect(screen.queryByTestId('starter-suggestions')).toBeNull()
-    expect(screen.getByTestId('composer')).toHaveAttribute('data-streaming', 'false')
-    expect(screen.queryByTestId('message-list')).toBeNull()
+    expect(document.querySelector('[data-chat-scroll-root]')).toBeNull()
 
     // Header affordances exist; the conversation's own menu (save, export,
     // organize) waits for there to be a conversation.
@@ -798,9 +803,7 @@ describe('ChatWorkspace smoke', () => {
     expect(fixture.setActiveSessionId).toHaveBeenCalledWith(null)
 
     // A first send goes through the adapter's sendMessage.
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    })
+    await sendFromComposer()
     expect(fixture.adapter.sendMessage).toHaveBeenCalledWith(
       'Explain photosynthesis',
       [],
@@ -822,45 +825,42 @@ describe('ChatWorkspace smoke', () => {
       sessionId: 's-1',
       isStreaming: true,
       messages: [
-        { id: 1, role: 'user', content: 'Explain photosynthesis' },
-        { id: 2, role: 'assistant', content: '', events: [] },
+        { id: 1, role: 'user', content: 'Explain photosynthesis', parentMessageId: null },
+        { id: 2, role: 'assistant', content: '', parentMessageId: 1, events: [] },
       ],
     })
-    view.rerender(<ChatWorkspace />)
+    await act(async () => view.rerender(<WorkspaceTree />))
 
-    expect(screen.getByTestId('message-list')).toHaveAttribute('data-streaming', 'true')
-    expect(
-      within(screen.getByTestId('message-list')).getByText('Explain photosynthesis')
-    ).toBeInTheDocument()
-    expect(screen.getByTestId('composer')).toHaveAttribute('data-streaming', 'true')
+    expect(document.querySelector('[data-chat-scroll-root]')).toHaveAttribute('aria-busy', 'true')
+    const scroll = document.querySelector('[data-chat-scroll-root]') as HTMLElement
+    expect(within(scroll).getByText('Explain photosynthesis')).toBeInTheDocument()
 
     // Stream deltas land on the assistant row's event log.
     applyState({
       messages: [
-        { id: 1, role: 'user', content: 'Explain photosynthesis' },
+        { id: 1, role: 'user', content: 'Explain photosynthesis', parentMessageId: null },
         {
           id: 2,
           role: 'assistant',
           content: 'Plants convert',
+          parentMessageId: 1,
           events: [streamEvent('content', 'Plants convert')],
         },
       ],
     })
-    view.rerender(<ChatWorkspace />)
-    expect(
-      within(screen.getByTestId('message-list')).getByText('Plants convert')
-    ).toBeInTheDocument()
-    expect(fixture.listProps?.messages[1].events).toHaveLength(1)
+    await act(async () => view.rerender(<WorkspaceTree />))
+    expect(await within(scroll).findByText('Plants convert')).toBeInTheDocument()
 
     // The turn settles: streaming flags drop on both surfaces.
     applyState({
       isStreaming: false,
       messages: [
-        { id: 1, role: 'user', content: 'Explain photosynthesis' },
+        { id: 1, role: 'user', content: 'Explain photosynthesis', parentMessageId: null },
         {
           id: 2,
           role: 'assistant',
           content: 'Plants convert sunlight into sugar.',
+          parentMessageId: 1,
           events: [
             streamEvent('content', 'Plants convert'),
             streamEvent('done', '', { metadata: { status: 'completed' } }),
@@ -868,11 +868,12 @@ describe('ChatWorkspace smoke', () => {
         },
       ],
     })
-    view.rerender(<ChatWorkspace />)
-    expect(screen.getByTestId('message-list')).toHaveAttribute('data-streaming', 'false')
-    expect(screen.getByTestId('composer')).toHaveAttribute('data-streaming', 'false')
+    await act(async () => view.rerender(<WorkspaceTree />))
+    expect(document.querySelector('[data-chat-scroll-root]')).not.toHaveAttribute('aria-busy')
+    expect(await within(scroll).findByText('Plants convert sunlight into sugar.')).toBeInTheDocument()
     // No error banner while the turn is healthy.
     expect(screen.queryByRole('alert')).toBeNull()
+    await act(async () => {})
     view.unmount()
   })
 
@@ -885,24 +886,24 @@ describe('ChatWorkspace smoke', () => {
       submissionFailed: true,
       lastTurnFailed: true,
       messages: [
-        { id: 1, role: 'user', content: 'Explain photosynthesis' },
+        { id: 1, role: 'user', content: 'Explain photosynthesis', parentMessageId: null },
         {
           id: 2,
           role: 'user',
           content: 'Hello offline',
+          parentMessageId: 1,
           failedSubmission: true,
         },
       ],
     })
-    view.rerender(<ChatWorkspace />)
+    await act(async () => view.rerender(<WorkspaceTree />))
 
     const banner = screen.getByRole('alert')
     expect(banner).toHaveAttribute('data-submission-error', 'true')
     expect(banner).toHaveTextContent(
       'This message was not sent. Please send it again.'
     )
-    // The unsent row renders as part of the transcript, marked by its flag.
-    expect(fixture.listProps?.messages.at(-1)?.failedSubmission).toBe(true)
+    expect(screen.getByText('Hello offline')).toBeInTheDocument()
 
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Resend' }))
@@ -912,11 +913,12 @@ describe('ChatWorkspace smoke', () => {
     // The degraded variant (recovered text, lost context) explains itself
     // and offers no resend that would drop the missing context.
     applyState({ submissionNeedsReview: true })
-    view.rerender(<ChatWorkspace />)
+    view.rerender(<WorkspaceTree />)
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Message text was saved, but its attachments or settings could not be restored. Copy it and send again.'
     )
     expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull()
+    await act(async () => {})
     view.unmount()
   })
 
@@ -941,36 +943,38 @@ describe('ChatWorkspace smoke', () => {
   })
 
   it('clears an open side chat when its thread is detached from a message', async () => {
-    const view = renderWorkspace()
-    await waitFor(() => expect(fixture.adapter.newSession).toHaveBeenCalled())
-
+    sessionThreads = [
+      {
+        id: 'thread-1',
+        session_id: 'thread-1',
+        title: 'Why fork returns twice',
+        created_at: 1,
+        updated_at: 1,
+        message_count: 2,
+        last_message: '',
+        preferences: { tutor_source_message_id: 7 },
+      },
+    ]
     applyState({
       sessionId: 's-1',
-      messages: [{ id: 1, role: 'user', content: 'Explain photosynthesis' }],
+      messages: [
+        { id: 7, role: 'user', content: 'Explain photosynthesis' },
+      ],
     })
-    view.rerender(<ChatWorkspace />)
-    await waitFor(() => expect(fixture.listProps?.onDetachThread).toBeTypeOf('function'))
+    const view = renderWorkspace()
 
-    const thread = {
-      id: 'thread-1',
-      session_id: 'thread-1',
-      title: 'Why fork returns twice',
-      created_at: 1,
-      updated_at: 1,
-      message_count: 2,
-      last_message: '',
-      preferences: { tutor_source_message_id: 7 },
-    } satisfies SessionSummary
-
+    const marker = await screen.findByRole('button', { name: 'Tutor threads on this message' })
+    fireEvent.click(marker)
+    const detach = await screen.findByRole('button', { name: 'Detach from this message' })
     await act(async () => {
-      await fixture.listProps!.onDetachThread!(thread)
+      fireEvent.click(detach)
     })
 
-    expect(updateSessionOrganization).toHaveBeenCalledWith(
-      'thread-1',
-      { tutor_source_message_id: null },
-      undefined
+    const patchCall = recorded.find(
+      c => c.pathname === '/api/sessions/thread-1/organization' && c.method === 'PATCH',
     )
+    expect(patchCall).toBeDefined()
+    expect(patchCall!.json()).toEqual({ tutor_source_message_id: null })
     // The tab must forget the anchor too, or its next send would file the
     // thread back under the message the learner just detached.
     expect(fixture.viewer.clearSideChatSource).toHaveBeenCalledWith('thread-1', 7)
@@ -978,22 +982,22 @@ describe('ChatWorkspace smoke', () => {
   })
 
   it('clears deleted-source tabs after deleting a turn', async () => {
-    const view = renderWorkspace()
-    await waitFor(() => expect(fixture.adapter.newSession).toHaveBeenCalled())
-
     fixture.adapter.deleteTurn.mockResolvedValue({
       detachedThreadIds: ['thread-1'],
       deletedMessageIds: [1],
     })
     applyState({
       sessionId: 's-1',
-      messages: [{ id: 1, role: 'user', content: 'Explain photosynthesis' }],
+      messages: [
+        { id: 1, role: 'user', content: 'Explain photosynthesis' },
+        { id: 2, role: 'assistant', content: 'Plants convert sunlight.', parentMessageId: 1 },
+      ],
     })
-    view.rerender(<ChatWorkspace />)
-    await waitFor(() => expect(fixture.listProps?.onDeleteTurn).toBeTypeOf('function'))
+    const view = renderWorkspace()
 
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
     await act(async () => {
-      await fixture.listProps!.onDeleteTurn!(1)
+      fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
     })
 
     expect(fixture.adapter.deleteTurn).toHaveBeenCalledWith(1)

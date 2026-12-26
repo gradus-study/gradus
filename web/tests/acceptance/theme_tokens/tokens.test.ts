@@ -213,6 +213,66 @@ test("globals.css no longer references the undefined --font-geist-mono and uses 
   assert.match(css, /font-family:\s*var\(--font-mono/);
 });
 
+test("every visual theme publishes the complete semantic token contract", () => {
+  const tokens = read("app/themes/tokens.css");
+  const selectors = [
+    ":root",
+    ".dark",
+    ".theme-snow",
+    ".theme-glass",
+    ':root[data-skin="clarity"]',
+    ':root[data-skin="clarity"].dark',
+    ':root[data-skin="radix"]',
+    ':root[data-skin="radix"].dark',
+  ];
+  const requiredTokens = [
+    "--background",
+    "--foreground",
+    "--card",
+    "--primary",
+    "--muted",
+    "--destructive",
+    "--destructive-surface",
+    "--destructive-surface-foreground",
+    "--success",
+    "--success-surface",
+    "--warning",
+    "--warning-surface",
+    "--info",
+    "--info-surface",
+    "--chart-1",
+    "--chart-8",
+    "--chart-9",
+    "--chart-10",
+    "--chart-11",
+    "--chart-12",
+    "--chart-13",
+    "--chart-14",
+    "--chart-15",
+    "--chart-16",
+    "--surface-raised",
+    "--shadow-raised",
+  ];
+  for (const selector of selectors) {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const block =
+      tokens.match(new RegExp(`${escaped}\\s*\\{([^}]+)\\}`))?.[1] ?? "";
+    assert.ok(block, `missing theme block ${selector}`);
+    for (const token of requiredTokens) {
+      assert.match(block, new RegExp(`${token}\\s*:`), `${selector} is missing ${token}`);
+    }
+  }
+});
+
+test("reduced-motion and keyboard focus policies are global", () => {
+  const css = read("app/globals.css");
+  assert.match(css, /prefers-reduced-motion:\s*reduce/);
+  assert.match(css, /:focus-visible/);
+  assert.match(css, /--motion-fast:\s*120ms/);
+  assert.match(css, /--motion-base:\s*180ms/);
+  assert.match(css, /--motion-slow:\s*240ms/);
+});
+
 test("tailwind fontFamily sans/serif/mono keep their stacks after fallback resolution", () => {
   for (const key of Object.keys(HEAD_FONT_FAMILY)) {
     const got = (resolved.fontFamily[key] as string[]).map((s) => resolveVars(s).value);

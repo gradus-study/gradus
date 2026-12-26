@@ -20,24 +20,8 @@ import {
   ReplyStage,
 } from "@/features/ui-layout/tm/chat/reply-pdf";
 import { initI18n } from "@/i18n/init";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 
-const api = vi.hoisted(() => ({
-  apiFetch: vi.fn(),
-  notify: vi.fn(),
-  download: vi.fn(),
-}));
-vi.mock("@/lib/api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/api")>()),
-  apiFetch: api.apiFetch,
-}));
-vi.mock("@/lib/notifications", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/notifications")>()),
-  notify: api.notify,
-}));
-vi.mock("@/lib/chat-export", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/chat-export")>()),
-  downloadChatMarkdown: api.download,
-}));
 // Mermaid measures a live layout; a stub keeps the document test about the
 // document, and can draw late (or never) the way a real chart sometimes does.
 // The syntax highlighter is heavy and has its own tests.
@@ -79,20 +63,37 @@ describe("a reply taken out of the conversation", () => {
 });
 
 describe("export", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("downloads the question and reply as Markdown", async () => {
     const user = userEvent.setup();
+    let capturedBlob: Blob | null = null;
+    let capturedDownload = "";
+    const createObjectURL = vi.spyOn(URL, "createObjectURL").mockImplementation((obj: Blob | MediaSource) => {
+      capturedBlob = obj as Blob;
+      return "blob:markdown-export";
+    });
+    const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      capturedDownload = this.download;
+    });
+
     render(<ReplyActions turn={turn} />);
     await user.click(screen.getByRole("button", { name: "Export" }));
     const menu = screen.getByRole("menu", { name: "Export" });
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Markdown", "PDF"]);
     await user.click(within(menu).getByRole("menuitem", { name: "Markdown" }));
-    expect(api.download).toHaveBeenCalledWith(
-      [
-        { role: "user", content: turn.question },
-        { role: "assistant", content: turn.answer, capability: undefined },
-      ],
-      { title: "How does damping change overshoot?" },
-    );
+
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:markdown-export");
+    expect(capturedDownload).toMatch(/^How-does-damping-change-overshoot-\d{4}-\d{2}-\d{2}\.md$/);
+    const markdown = await capturedBlob!.text();
+    expect(markdown).toContain("# How does damping change overshoot?");
+    expect(markdown).toContain(`## User\n\n${turn.question}`);
+    expect(markdown).toContain(`## Assistant\n\n${turn.answer}`);
     expect(screen.queryByRole("menu", { name: "Export" })).toBeNull();
   });
 });
@@ -126,6 +127,10 @@ describe("export as PDF", () => {
     // The print frame lives outside React, so a test that never closes its
     // dialog would otherwise leave it for the next one.
     document.querySelectorAll("iframe").forEach((frame) => frame.remove());
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   /**
@@ -454,10 +459,11 @@ function MermaidShape({ chart }: { chart: string }) {
 
 describe("the Gradus reply row", () => {
   beforeEach(() => {
-    api.apiFetch.mockResolvedValue({
-      ok: true,
-      json: async () => ({ ui: { voice_autoplay: false } }),
-    });
+    stubFetch(() => jsonResponse({ ui: { voice_autoplay: false } }));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   const messages = [
@@ -819,5 +825,4 @@ describe("the Gradus reply row", () => {
     expect(onRetryTurn).toHaveBeenCalledWith(expect.objectContaining({ id: 10, capability: "chat" }));
     unmount();
   });
-
 });

@@ -1,45 +1,24 @@
 // Modified by the Gradus project, 2026.
-import React, { useEffect } from "react";
+import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, expect, it } from "vitest";
+import { initI18n } from "@/i18n/init";
+import { invalidateClientCache } from "@/lib/client-cache";
 import { SubagentSettingsEditor } from "@/components/settings/SubagentSettingsEditor";
+import {
+  jsonResponse,
+  stubFetch,
+  type RecordedFetch,
+} from "@/tests/helpers/boundary";
 
-const mocks = vi.hoisted(() => ({ fetch: vi.fn(), theme: vi.fn() }));
-vi.mock("@/lib/api", () => ({
-  apiUrl: (s: string) => s,
-  apiFetch: (...args: unknown[]) => mocks.fetch(...args),
-}));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
-const t = (key: string) => key;
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t, i18n: { language: "en" } }),
-}));
-vi.mock("@/lib/theme", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/theme")>("@/lib/theme");
-  return {
-    ...actual,
-    setTheme: (...args: unknown[]) => mocks.theme(...args),
-  };
-});
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({
-    codeBlockTheme: "github",
-    codeBlockShowLineNumbers: false,
-    codeBlockWrapLongLines: false,
-  }),
-}));
-vi.mock("@/lib/llm-options", () => ({ invalidateLLMOptionsCache: vi.fn() }));
+initI18n("en");
 
 let failPut = false;
 let subagents: {
   consult_budget: number;
   backends: Record<string, Record<string, unknown>>;
 };
-const reply = (value: unknown, ok = true) => ({
-  ok,
-  status: ok ? 200 : 422,
-  json: async () => value,
-});
+let calls: RecordedFetch[] = [];
 
 const OPENCODE_OPTIONS = {
   kind: "opencode",
@@ -68,22 +47,25 @@ const OPENCODE_OPTIONS = {
 };
 
 beforeEach(() => {
+  invalidateClientCache("subagents:");
   failPut = false;
   subagents = { consult_budget: 5, backends: {} };
-  mocks.fetch.mockReset();
-  mocks.fetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    const method = init?.method ?? "GET";
-    if (url === "/api/subagents/backends/options")
-      return reply({ backends: [OPENCODE_OPTIONS] });
-    if (url === "/api/subagents/settings") {
-      if (method === "PUT") {
-        if (failPut) return reply({ detail: "Subagent write failed" }, false);
-        const body = JSON.parse(String(init?.body)) as {
+  ({ calls } = stubFetch((req) => {
+    if (req.pathname === "/api/subagents/backends/options") {
+      return jsonResponse({ backends: [OPENCODE_OPTIONS] });
+    }
+    if (req.pathname === "/api/subagents/settings") {
+      if (req.method === "PUT") {
+        if (failPut) {
+          return jsonResponse({ detail: "Subagent write failed" }, 422);
+        }
+        const body = req.json() as {
           consult_budget?: number;
           backends?: Record<string, Record<string, unknown>>;
         };
-        if (typeof body.consult_budget === "number")
+        if (typeof body.consult_budget === "number") {
           subagents.consult_budget = body.consult_budget;
+        }
         for (const [kind, cfg] of Object.entries(body.backends ?? {})) {
           subagents.backends[kind] = {
             ...(subagents.backends[kind] ?? {}),
@@ -91,10 +73,10 @@ beforeEach(() => {
           };
         }
       }
-      return reply(subagents);
+      return jsonResponse(subagents);
     }
-    return reply({});
-  });
+    return undefined;
+  }));
 });
 
 function App() {
@@ -102,9 +84,7 @@ function App() {
 }
 
 const puts = (endpoint: string) =>
-  mocks.fetch.mock.calls.filter(
-    ([url, init]) => url === endpoint && init?.method === "PUT",
-  );
+  calls.filter((c) => c.pathname === endpoint && c.method === "PUT");
 
 it("persists CLI-app dropdown edits immediately without draft toolbar and keeps them after reload", async () => {
   const view = render(<App />);
@@ -116,7 +96,9 @@ it("persists CLI-app dropdown edits immediately without draft toolbar and keeps 
   fireEvent.change(model, { target: { value: "gpt-5.2-codestop" } });
   await waitFor(() => expect(puts("/api/subagents/settings")).toHaveLength(1));
 
-  const body = JSON.parse(String(puts("/api/subagents/settings")[0][1]?.body));
+  const body = puts("/api/subagents/settings")[0].json() as {
+    backends: Record<string, Record<string, unknown>>;
+  };
   expect(body.backends.opencode).toMatchObject({
     model: "gpt-5.2-codestop",
   });

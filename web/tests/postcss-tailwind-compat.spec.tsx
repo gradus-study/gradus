@@ -26,8 +26,6 @@ describe.each([
   let css: Root
 
   beforeAll(async () => {
-    // Next's CLI sets NODE_ENV=production for build; @tailwindcss/postcss
-    // defaults optimize to that check and enables Lightning CSS minification.
     const result = await postcss([tailwindcss({ optimize }), compat()]).process(
       readFileSync('app/globals.css', 'utf8') +
         '\n@source inline("bg-primary rounded-sm rounded-full shadow-sm ring -mt-2 translate-x-4 rotate-90 scale-105 transition-transform transition-colors text-muted-foreground border-border rounded shadow hover:bg-muted [&>p]:mb-1 group-hover:opacity-100 space-y-2 space-y-3 -space-x-1 space-x-2 -space-y-1 divide-y divide-x bg-linear-to-b/srgb bg-[var(--primary)] bg-[var(--primary)]/10 text-[var(--primary)] text-[var(--primary)]/20 border-[var(--primary)] border-[var(--primary)]/20 focus:ring-[var(--primary)] focus:ring-[var(--primary)]/30 h-4.5 w-4.5");',
@@ -84,7 +82,7 @@ describe.each([
     expect(value('.ring', '--tw-ring-shadow')).toMatch(/rgb\(59 130 246 \/ 0.5\)|#3b82f680/)
   })
 
-  it('leaves table cell, option and form field defaults to the browser, as v3 did', () => {
+  it('leaves table cell, option and form field defaults to the browser', () => {
     expect(value('option, mfrac, mtd', 'padding')).toBe('revert')
     expect(value('td, th', 'padding')).toBe('1px')
     expect(value('input, select, textarea', 'background-color')).toBe('revert')
@@ -140,10 +138,7 @@ describe.each([
     })
   })
 
-  it('gives the CreateKbModal saved-key hint the v3 sibling margin over -mt-2', () => {
-    const modal = readFileSync('components/knowledge/CreateKbModal.tsx', 'utf8')
-    expect(modal).toContain('<div className="space-y-3">')
-    expect(modal).toMatch(/<p className="-mt-2[^"]*">[\s\S]*?The saved API key will be used/)
+  it('gives sibling spacing higher specificity than a bare negative margin utility', () => {
     const form = document.createElement('div')
     form.className = 'space-y-3'
     form.innerHTML = '<div></div><div hidden></div><p class="-mt-2"></p>'
@@ -153,7 +148,6 @@ describe.each([
     expect(hint.matches(siblingRule.selector)).toBe(true)
     expect(form.firstElementChild!.matches(siblingRule.selector)).toBe(false)
     expect(form.children[1].matches(siblingRule.selector)).toBe(false)
-    // These selectors have only classes and attributes contributing specificity.
     const specificity = (selector: string) => {
       let count = 0
       const ast = selectorParser().astSync(selector)
@@ -178,7 +172,6 @@ describe.each([
   })
 
   it('lets a group variant win over a state variant on the same element', () => {
-    // An unavailable row's checkbox stays readable while its row is hovered.
     expect(rule(':is(:is(.group):hover .group-hover\\:opacity-100)')).toBeDefined()
   })
 

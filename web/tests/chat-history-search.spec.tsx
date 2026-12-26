@@ -1,130 +1,123 @@
 // Modified by the Gradus project, 2026.
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ChatHistorySection from "@/components/space/ChatHistorySection";
-import { searchAllSessions, updateSessionOrganization } from "@/lib/session-api";
+import { initI18n } from "@/i18n/init";
+import { invalidateClientCache } from "@/lib/client-cache";
+import {
+  AppShellTestProvider,
+  jsonResponse,
+  stubFetch,
+  type RecordedFetch,
+} from "@/tests/helpers/boundary";
 
-const searchMock = vi.mocked(searchAllSessions);
+initI18n("en");
 
-const fixture = vi.hoisted(() => ({
-  calls: [] as Array<{ query: string; signal?: AbortSignal }>,
-}));
-
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn() }),
+  usePathname: () => "/space/history",
 }));
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({
-    activeSessionId: null,
-    setActiveSessionId: vi.fn(),
-  }),
-}));
-vi.mock("@/lib/workspace-scope", () => ({
-  navigateTask: vi.fn(),
-}));
-vi.mock("@/lib/learning-api", () => ({
-  fetchMasteryTopicIndex: vi.fn(async () => []),
-}));
-vi.mock("@/lib/session-archive", () => ({
-  collectArchivedConversations: vi.fn(() => ({ groups: [] })),
-}));
-vi.mock("@/lib/session-events", () => ({
-  notifySessionsChanged: vi.fn(),
-}));
-vi.mock("@/components/space/SpaceSectionHeader", () => ({
-  default: ({ title }: { title: string }) => <h1>{title}</h1>,
-}));
-vi.mock("@/components/space/ArchivedConversations", () => ({
-  default: ({ onRestore }: { onRestore: (id: string) => void }) => (
-    <button onClick={() => onRestore("older")}>Unarchive</button>
-  ),
-}));
-vi.mock("@/components/sessions/OrganizedSessionList", () => ({
-  default: ({
-    sessions,
-  }: {
-    sessions: Array<{
-      session_id: string;
-      title: string;
-      match_excerpt?: string;
-    }>;
-  }) => (
-    <div>
-      {sessions.map((session) => (
-        <div key={session.session_id}>
-          <span>{session.title}</span>
-          {session.match_excerpt ? (
-            <span>{session.match_excerpt}</span>
-          ) : null}
-        </div>
-      ))}
-    </div>
-  ),
-}));
-vi.mock("@/lib/session-api", () => ({
-  sessionWorkspaceId: (session?: { content_workspace_id?: string }) => session?.content_workspace_id ?? "",
-  listAllSessions: vi.fn(async () => [
-    {
-      id: "recent",
-      session_id: "recent",
-      title: "Recent chat",
-      created_at: 1,
-      updated_at: 1,
-      message_count: 2,
-      last_message: "unrelated ending",
-    },
-  ]),
-  searchAllSessions: vi.fn(
-    async (query: string, signal?: AbortSignal) => {
-      fixture.calls.push({ query, signal });
-      return [
-        {
-          id: "older",
-          session_id: "older",
-          title: "Older conversation",
-          created_at: 1,
-          updated_at: 2,
-          message_count: 4,
-          last_message: "unrelated ending",
-          match_excerpt: "Earlier transcript contains the term",
-          match_role: "user",
-          match_message_id: 7,
-          match_created_at: 1,
-        },
-      ];
-    },
-  ),
-  updateSessionTitle: vi.fn(),
-  updateSessionOrganization: vi.fn(),
-  deleteSession: vi.fn(),
-}));
+
+const defaultSearchHit = {
+  id: "older",
+  session_id: "older",
+  title: "Older conversation",
+  created_at: 1,
+  updated_at: 2,
+  message_count: 4,
+  last_message: "unrelated ending",
+  match_excerpt: "Earlier transcript contains the term",
+  match_role: "user",
+  match_message_id: 7,
+  match_created_at: 1,
+};
+
+const searchCalls: Array<{ query: string; signal?: AbortSignal | null }> = [];
+let recorded: RecordedFetch[] = [];
+let onSearch:
+  | ((
+      query: string,
+      signal?: AbortSignal | null,
+    ) => Response | Promise<Response>)
+  | null = null;
+
+function renderSection() {
+  return render(
+    <AppShellTestProvider>
+      <ChatHistorySection />
+    </AppShellTestProvider>,
+  );
+}
+
+beforeEach(() => {
+  invalidateClientCache("");
+  searchCalls.length = 0;
+  onSearch = null;
+  const stub = stubFetch(async (request) => {
+    if (request.pathname === "/api/sessions" && request.method === "GET") {
+      return jsonResponse({
+        sessions: [
+          {
+            id: "recent",
+            session_id: "recent",
+            title: "Recent chat",
+            created_at: 1,
+            updated_at: 1,
+            message_count: 2,
+            last_message: "unrelated ending",
+          },
+        ],
+      });
+    }
+    if (request.pathname === "/api/mastery-paths/topics/index") {
+      return jsonResponse({ topics: [] });
+    }
+    if (request.pathname === "/api/sessions/search") {
+      const query = request.searchParams.get("q") ?? "";
+      const init = stub.fetchSpy.mock.calls.at(-1)?.[1] as
+        | RequestInit
+        | undefined;
+      const signal = init?.signal ?? null;
+      searchCalls.push({ query, signal });
+      if (onSearch) return onSearch(query, signal);
+      return jsonResponse({
+        sessions: [defaultSearchHit],
+        total: 1,
+        limit: 100,
+        offset: 0,
+      });
+    }
+    if (
+      request.pathname.startsWith("/api/sessions/") &&
+      request.pathname.endsWith("/organization") &&
+      request.method === "PATCH"
+    ) {
+      return jsonResponse({ session: {} });
+    }
+    return undefined;
+  });
+  recorded = stub.calls;
+});
 
 afterEach(() => {
   vi.useRealTimers();
-  fixture.calls.length = 0;
+  vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
 
 it("searches the full account history, then restores the unfiltered index", async () => {
-  render(<ChatHistorySection />);
+  renderSection();
 
-  await act(async () => {
-    await Promise.resolve();
-  });
-  expect(screen.getByText("Recent chat")).toBeInTheDocument();
+  expect(await screen.findByText("Recent chat")).toBeInTheDocument();
 
   vi.useFakeTimers();
   const input = screen.getByPlaceholderText("Search chat history...");
   fireEvent.change(input, { target: { value: "Bayes" } });
   await act(async () => {
-    vi.advanceTimersByTime(300);
+    await vi.advanceTimersByTimeAsync(300);
   });
 
-  expect(fixture.calls.map((call) => call.query)).toEqual(["Bayes"]);
-  expect(screen.getByText("Earlier transcript contains the term")).toBeInTheDocument();
+  expect(searchCalls.map((call) => call.query)).toEqual(["Bayes"]);
   expect(screen.getByText("Older conversation")).toBeInTheDocument();
   expect(screen.queryByText("Recent chat")).toBeNull();
 
@@ -134,16 +127,15 @@ it("searches the full account history, then restores the unfiltered index", asyn
 });
 
 it("cancels a stale search when the query changes", async () => {
-  render(<ChatHistorySection />);
+  renderSection();
 
-  await act(async () => {
-    await Promise.resolve();
-  });
+  expect(await screen.findByText("Recent chat")).toBeInTheDocument();
 
   vi.useFakeTimers();
-  searchMock.mockImplementationOnce(
-    (query: string, signal?: AbortSignal) => {
-      fixture.calls.push({ query, signal });
+  let firstCall = true;
+  onSearch = (_query, signal) => {
+    if (firstCall) {
+      firstCall = false;
       return new Promise((_resolve, reject) => {
         signal?.addEventListener(
           "abort",
@@ -151,58 +143,123 @@ it("cancels a stale search when the query changes", async () => {
           { once: true },
         );
       });
-    },
-  );
+    }
+    return jsonResponse({
+      sessions: [defaultSearchHit],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+  };
 
   const input = screen.getByPlaceholderText("Search chat history...");
   await act(async () => {
     fireEvent.change(input, { target: { value: "Bay" } });
   });
   await act(async () => {
-    vi.advanceTimersByTime(300);
+    await vi.advanceTimersByTimeAsync(300);
   });
 
   await act(async () => {
     fireEvent.change(input, { target: { value: "Bayes" } });
   });
   await act(async () => {
-    vi.advanceTimersByTime(300);
+    await vi.advanceTimersByTimeAsync(300);
   });
 
-  expect(fixture.calls.map((call) => call.query)).toEqual(["Bay", "Bayes"]);
-  expect(fixture.calls[0].signal?.aborted).toBe(true);
-  expect(fixture.calls[1].signal?.aborted).toBe(false);
+  expect(searchCalls.map((call) => call.query)).toEqual(["Bay", "Bayes"]);
+  expect(searchCalls[0].signal?.aborted).toBe(true);
+  expect(searchCalls[1].signal?.aborted).toBe(false);
   expect(screen.getByText("Older conversation")).toBeInTheDocument();
 });
 
 it("reports a failed transcript search and retries the same query", async () => {
-  render(<ChatHistorySection />);
-  await act(async () => { await Promise.resolve(); });
+  renderSection();
+  expect(await screen.findByText("Recent chat")).toBeInTheDocument();
+
   vi.useFakeTimers();
-  searchMock.mockRejectedValueOnce(new Error("Network unavailable"));
-  fireEvent.change(screen.getByPlaceholderText("Search chat history..."), { target: { value: "Bayes" } });
-  await act(async () => { vi.advanceTimersByTime(300); });
-  expect(screen.getByRole("alert")).toHaveTextContent("Could not search chat history. Try again.");
+  let failOnce = true;
+  onSearch = () => {
+    if (failOnce) {
+      failOnce = false;
+      return Promise.reject(new Error("Network unavailable"));
+    }
+    return jsonResponse({
+      sessions: [defaultSearchHit],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+  };
+
+  fireEvent.change(screen.getByPlaceholderText("Search chat history..."), {
+    target: { value: "Bayes" },
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Could not search chat history. Try again.",
+  );
+
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  await act(async () => { vi.advanceTimersByTime(300); });
-  expect(searchMock).toHaveBeenLastCalledWith("Bayes", expect.any(AbortSignal));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(searchCalls.map((call) => call.query)).toEqual(["Bayes", "Bayes"]);
+  expect(searchCalls[1].signal).toBeInstanceOf(AbortSignal);
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByText("Older conversation")).toBeInTheDocument();
 });
 
 it("restores an archived search match in its own workspace", async () => {
-  render(<ChatHistorySection />);
-  await act(async () => { await Promise.resolve(); });
+  renderSection();
+  expect(await screen.findByText("Recent chat")).toBeInTheDocument();
+
   vi.useFakeTimers();
-  searchMock.mockResolvedValueOnce([{
-    id: "older", session_id: "older", title: "Archived chat", created_at: 1, updated_at: 2,
-    message_count: 4, last_message: "", content_workspace_id: "other-workspace",
-    preferences: { archived: true }, match_excerpt: "Bayes", match_role: "user",
-    match_message_id: 7, match_created_at: 1,
-  }]);
-  fireEvent.change(screen.getByLabelText("Filter by archive status"), { target: { value: "archived" } });
-  fireEvent.change(screen.getByPlaceholderText("Search chat history..."), { target: { value: "Bayes" } });
-  await act(async () => { vi.advanceTimersByTime(300); });
-  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Unarchive" })); });
-  expect(updateSessionOrganization).toHaveBeenCalledWith("older", { archived: false }, "other-workspace");
+  onSearch = () =>
+    jsonResponse({
+      sessions: [
+        {
+          id: "older",
+          session_id: "older",
+          title: "Archived chat",
+          created_at: 1,
+          updated_at: 2,
+          message_count: 4,
+          last_message: "",
+          content_workspace_id: "other-workspace",
+          preferences: { archived: true },
+          match_excerpt: "Bayes",
+          match_role: "user",
+          match_message_id: 7,
+          match_created_at: 1,
+        },
+      ],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+
+  fireEvent.change(screen.getByLabelText("Filter by archive status"), {
+    target: { value: "archived" },
+  });
+  fireEvent.change(screen.getByPlaceholderText("Search chat history..."), {
+    target: { value: "Bayes" },
+  });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Unarchive" }));
+  });
+
+  const restoreCall = recorded.find(
+    (call) =>
+      call.pathname === "/api/sessions/older/organization" &&
+      call.method === "PATCH",
+  );
+  expect(restoreCall).toBeDefined();
+  expect(restoreCall!.json()).toEqual({ archived: false });
+  expect(restoreCall!.searchParams.get("dt_workspace")).toBe("other-workspace");
 });

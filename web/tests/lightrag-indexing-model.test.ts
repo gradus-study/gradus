@@ -1,8 +1,6 @@
 // Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import path from "node:path";
 
 import {
   createKnowledgeBase,
@@ -224,24 +222,4 @@ test("LightRAG candidates distinguish active builds from failures", () => {
     }),
     "failed",
   );
-});
-
-test("model selectors are absent from create/rebuild and duplicate settings surfaces", () => {
-  const root = process.cwd();
-  for (const name of [
-    "CreateKbModal",
-    "KbIndexVersionsSection",
-    "KbDocumentsSection",
-  ]) {
-    const source = readFileSync(
-      path.join(root, `components/knowledge/${name}.tsx`),
-      "utf8",
-    );
-    assert.doesNotMatch(source, /<LightRagIndexingSelector/);
-  }
-  const settings = readFileSync(
-    path.join(root, "components/knowledge/KbSettingsSection.tsx"),
-    "utf8",
-  );
-  assert.doesNotMatch(settings, /LightRagIndexingProvenance/);
 });

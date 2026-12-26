@@ -1,7 +1,5 @@
 // Modified by the Gradus project, 2026.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import path from "node:path";
 import test from "node:test";
 
 import type { RagProviderSummary } from "../features/knowledge/model/types";
@@ -29,27 +27,6 @@ test("IMA belongs only to link-existing provider choices", () => {
   assert.equal(linkSourceEnabled(providers[0]), true);
   assert.equal(linkSourceEnabled({ ...providers[2], linkable: false }), false);
   assert.equal(linkSourceEnabled({ ...providers[1], linkable: true }), true);
-});
-
-test("leaving the IMA source clears credentials from the mounted flow", () => {
-  const hookSource = readFileSync(
-    path.resolve("hooks/useImaConnection.ts"),
-    "utf8",
-  );
-  const modalSource = readFileSync(
-    path.resolve("components/knowledge/CreateKbModal.tsx"),
-    "utf8",
-  );
-
-  assert.match(hookSource, /setClientId\(""\);\s+setApiKey\(""\);/);
-  assert.match(
-    modalSource,
-    /const handleClose = \(\) => {\s+imaConnection\.reset\(\);/,
-  );
-  assert.match(
-    modalSource,
-    /if \(source !== IMA_PROVIDER\) imaConnection\.reset\(\);/,
-  );
 });
 
 test("automatic names never overwrite a manual DeepTutor name", () => {

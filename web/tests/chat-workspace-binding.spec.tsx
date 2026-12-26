@@ -1,48 +1,20 @@
+// Modified by the Gradus project, 2026.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { WorkspacePill } from '@/components/workspaces/WorkspacePill'
 import { useWorkspaceBinding } from '@/hooks/useWorkspaceBinding'
-import type { ChatWorkspaceRegistration } from '@/lib/workspaces-api'
+import type { ChatWorkspaceRegistration, ServerFolderListing } from '@/lib/workspaces-api'
 import WorkspaceSettingsSection from '@/features/settings/sections/WorkspaceSettingsSection'
 import { buildStartTurnInput } from '@/features/chat/controllers/buildStartTurnInput'
+import { initI18n } from '@/i18n/init'
+import { invalidateAuthStatusCache } from '@/lib/auth'
+import { invalidateClientCache } from '@/lib/client-cache'
+import { registerWorkspaceNavigator } from '@/lib/workspace-scope'
+import { installBrowserDatabase } from './helpers/browser-database'
+import { jsonResponse, stubFetch, type RecordedFetch } from './helpers/boundary'
 
-const fixtures = vi.hoisted(() => ({
-  state: {
-    sessionKey: 'draft-a',
-    sessionId: null as string | null,
-    workspaceId: null as string | null,
-    isStreaming: false,
-  },
-  configure: vi.fn(),
-  list: vi.fn(),
-  save: vi.fn(),
-  move: vi.fn(),
-  catalog: vi.fn(),
-  migrate: vi.fn(),
-  snapshot: vi.fn(),
-  navigateWorkspace: vi.fn(),
-  browse: vi.fn(),
-}))
-vi.mock('@/lib/workspace-scope', () => ({ selectWorkspace: fixtures.navigateWorkspace }))
-vi.mock('@/features/chat/ChatStateAdapter', () => ({
-  useChatStateAdapter: () => ({ state: fixtures.state, configureSession: fixtures.configure }),
-}))
-vi.mock('@/lib/workspaces-api', () => ({
-  browseServerFolders: fixtures.browse,
-  inheritedWorkspaceResources: () => ({ skills: null, mcp: null, knowledge_bases: null }),
-  getWorkspaceResources: async () => ({ skills: [], mcp: [], knowledge_bases: [] }),
-  listWorkspaces: fixtures.list,
-  getWorkspaceCatalog: fixtures.catalog,
-  migrateWorkspace: fixtures.migrate,
-  getSystemWorkspaceSnapshot: fixtures.snapshot,
-  workspaceLabel: (row: { display_name: string }) => row.display_name,
-  saveWorkspace: fixtures.save,
-  workspaceChatHref: (id: string) => `/chat?workspace=${id}`,
-}))
-vi.mock('@/lib/session-api', () => ({ updateSessionOrganization: fixtures.move }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
-}))
+initI18n('en')
+
 const workspace: ChatWorkspaceRegistration = {
   workspace_id: 'ws_a',
   kind: 'workspace',
@@ -54,42 +26,147 @@ const workspace: ChatWorkspaceRegistration = {
   error: '',
   created_at: '',
 }
-function BindingHarness() {
-  const binding = useWorkspaceBinding(fixtures.state, fixtures.configure)
-  return <WorkspacePill workspaces={[workspace]} workspaceId={fixtures.state.workspaceId || ''} onSelect={binding.selectWorkspace} error={binding.error} disabled={fixtures.state.isStreaming || binding.pending} />
+
+let state = {
+  sessionKey: 'draft-a',
+  sessionId: null as string | null,
+  workspaceId: null as string | null,
+  isStreaming: false,
 }
-function openPicker() { fireEvent.click(screen.getByRole('button', { name: 'Conversation workspace' })) }
-function pickAlgebra() { openPicker(); fireEvent.click(screen.getByRole('menuitemradio', { name: 'Algebra' })) }
+const configure = vi.fn()
+const navigateSpy = vi.fn()
+let unregisterNavigator: (() => void) | undefined
+let recorded: RecordedFetch[] = []
+let folderListing: ServerFolderListing | null = null
+let onMoveRequest: ((request: RecordedFetch) => Response | Promise<Response>) | null = null
+let onMigrateRequest: ((request: RecordedFetch) => Response | Promise<Response>) | null = null
+
+function BindingHarness() {
+  const binding = useWorkspaceBinding(state, configure)
+  return (
+    <WorkspacePill
+      workspaces={[workspace]}
+      workspaceId={state.workspaceId || ''}
+      onSelect={binding.selectWorkspace}
+      error={binding.error}
+      disabled={state.isStreaming || binding.pending}
+    />
+  )
+}
+function openPicker() {
+  fireEvent.click(screen.getByRole('button', { name: 'Conversation workspace' }))
+}
+function pickAlgebra() {
+  openPicker()
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Algebra' }))
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
+  invalidateClientCache('')
+  invalidateAuthStatusCache()
+  installBrowserDatabase()
   window.history.replaceState(null, '', '/chat')
-  fixtures.state = { sessionKey: 'draft-a', sessionId: null, workspaceId: null, isStreaming: false }
-  fixtures.list.mockResolvedValue([workspace])
-  fixtures.catalog.mockResolvedValue({ root: '/root', workspaces: [workspace] })
-  fixtures.migrate.mockResolvedValue({ root: '/new-root', workspaces: [workspace] })
-  fixtures.save.mockResolvedValue(workspace)
-  fixtures.move.mockResolvedValue({})
+  state = { sessionKey: 'draft-a', sessionId: null, workspaceId: null, isStreaming: false }
+  folderListing = null
+  onMoveRequest = null
+  onMigrateRequest = null
+  unregisterNavigator = registerWorkspaceNavigator(navigateSpy)
+
+  const stub = stubFetch(async (request) => {
+    if (request.pathname === '/api/auth/status') {
+      return jsonResponse({ enabled: true, authenticated: true, user_id: 'u1' })
+    }
+    if (request.pathname === '/api/settings/workspace/registrations' && request.method === 'GET') {
+      return jsonResponse({ root: '/root', workspaces: [workspace] })
+    }
+    if (request.pathname === '/api/settings/workspace/registrations' && request.method === 'POST') {
+      return jsonResponse({ workspace })
+    }
+    if (
+      request.pathname.startsWith('/api/settings/workspace/registrations/') &&
+      request.method === 'PATCH'
+    ) {
+      return jsonResponse({ workspace })
+    }
+    if (
+      request.pathname === '/api/settings/workspace/registrations/migrate-root' ||
+      request.pathname.endsWith('/migrate')
+    ) {
+      if (onMigrateRequest) return onMigrateRequest(request)
+      return jsonResponse({ root: '/new-root', workspaces: [workspace] })
+    }
+    if (request.pathname === '/api/settings/workspace/folders') {
+      return jsonResponse(
+        folderListing ?? { roots: [], path: '', name: '', parent: null, folders: [], truncated: false },
+      )
+    }
+    if (request.pathname === '/api/settings/workspace/resources') {
+      return jsonResponse({ skills: [], mcp: [], knowledge_bases: [] })
+    }
+    if (
+      request.pathname.startsWith('/api/sessions/') &&
+      request.pathname.endsWith('/organization') &&
+      request.method === 'PATCH'
+    ) {
+      if (onMoveRequest) return onMoveRequest(request)
+      return jsonResponse({ session: {} })
+    }
+    return undefined
+  })
+  recorded = stub.calls
 })
-afterEach(cleanup)
+
+afterEach(() => {
+  unregisterNavigator?.()
+  vi.unstubAllGlobals()
+  cleanup()
+})
+
+const saveCalls = () =>
+  recorded.filter(
+    (call) =>
+      (call.pathname === '/api/settings/workspace/registrations' && call.method === 'POST') ||
+      (call.pathname.startsWith('/api/settings/workspace/registrations/') && call.method === 'PATCH'),
+  )
+const migrateCalls = () =>
+  recorded.filter(
+    (call) =>
+      call.pathname === '/api/settings/workspace/registrations/migrate-root' ||
+      call.pathname.endsWith('/migrate'),
+  )
+const moveCalls = () =>
+  recorded.filter(
+    (call) =>
+      call.pathname.startsWith('/api/sessions/') &&
+      call.pathname.endsWith('/organization') &&
+      call.method === 'PATCH',
+  )
 
 it('selects an existing server directory without renaming or rewriting its resources', async () => {
-  fixtures.browse.mockResolvedValue({ roots: [{ name: 'materials', path: '/materials' }],
-    path: workspace.path, name: 'algebra', parent: '/materials', folders: [], truncated: false })
+  folderListing = {
+    roots: [{ name: 'materials', path: '/materials' }],
+    path: workspace.path,
+    name: 'algebra',
+    parent: '/materials',
+    folders: [],
+    truncated: false,
+  }
   render(<BindingHarness />)
   openPicker()
   fireEvent.click(screen.getByRole('menuitem', { name: 'Choose a server folder' }))
   await screen.findByText('No subfolders')
   fireEvent.click(screen.getByRole('button', { name: 'Select this folder' }))
-  await waitFor(() => expect(fixtures.navigateWorkspace).toHaveBeenCalledWith('ws_a', '/chat', expect.anything()))
-  expect(fixtures.save).not.toHaveBeenCalled()
+  await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith('/chat?dt_workspace=ws_a'))
+  expect(saveCalls()).toHaveLength(0)
 })
 
 it('binds a draft and preserves omitted versus explicit null on the wire', async () => {
   render(<BindingHarness />)
   pickAlgebra()
-  expect(fixtures.configure).not.toHaveBeenCalled()
-  expect(fixtures.move).not.toHaveBeenCalled()
-  expect(fixtures.navigateWorkspace).toHaveBeenCalledWith('ws_a', '/chat', expect.objectContaining({ beforeNavigate: expect.any(Function) }))
+  expect(configure).not.toHaveBeenCalled()
+  expect(moveCalls()).toHaveLength(0)
+  await waitFor(() => expect(navigateSpy).toHaveBeenCalledWith('/chat?dt_workspace=ws_a'))
   expect(buildStartTurnInput({ content: 'hello', workspaceId: 'ws_a' }).workspace_id).toBe('ws_a')
   expect(buildStartTurnInput({ content: 'hello', workspaceId: null }).workspace_id).toBeNull()
   expect(buildStartTurnInput({ content: 'continue', sessionId: 'existing' })).not.toHaveProperty(
@@ -97,38 +174,39 @@ it('binds a draft and preserves omitted versus explicit null on the wire', async
   )
 })
 it('persists a move before updating the existing session UI', async () => {
-  fixtures.state.sessionId = 'existing'
-  fixtures.state.workspaceId = 'ws_a'
+  state.sessionId = 'existing'
+  state.workspaceId = 'ws_a'
   render(<BindingHarness />)
   openPicker()
   fireEvent.click(screen.getByRole('button', { name: 'Default workspace' }))
   await waitFor(() =>
-    expect(fixtures.configure).toHaveBeenCalledWith({ workspaceId: null }, 'draft-a')
+    expect(configure).toHaveBeenCalledWith({ workspaceId: null }, 'draft-a')
   )
-  expect(fixtures.move).toHaveBeenCalledWith('existing', { workspace_id: null })
+  expect(moveCalls()).toHaveLength(1)
+  expect(moveCalls()[0].pathname).toBe('/api/sessions/existing/organization')
+  expect(moveCalls()[0].json()).toEqual({ workspace_id: null })
 })
 it('keeps the source session key if the user switches while a move is pending', async () => {
-  fixtures.state.sessionId = 'existing'
+  state.sessionId = 'existing'
   let resolve!: () => void
-  fixtures.move.mockReturnValue(
-    new Promise<void>(done => {
-      resolve = done
+  onMoveRequest = () =>
+    new Promise<Response>(done => {
+      resolve = () => done(jsonResponse({ session: {} }))
     })
-  )
   render(<BindingHarness />)
   pickAlgebra()
-  fixtures.state = { ...fixtures.state, sessionKey: 'draft-b', sessionId: 'other' }
+  state = { ...state, sessionKey: 'draft-b', sessionId: 'other' }
   await act(async () => resolve())
-  expect(fixtures.configure).toHaveBeenCalledWith({ workspaceId: 'ws_a' }, 'draft-a')
+  expect(configure).toHaveBeenCalledWith({ workspaceId: 'ws_a' }, 'draft-a')
 })
 it('keeps ownership on failure and disables moving a running turn', async () => {
-  fixtures.state.sessionId = 'existing'
-  fixtures.move.mockRejectedValue(new Error('Turn is running'))
+  state.sessionId = 'existing'
+  onMoveRequest = () => Promise.reject(new Error('Turn is running'))
   const { rerender } = render(<BindingHarness />)
   pickAlgebra()
   expect(await screen.findByRole('alert')).toHaveTextContent('Turn is running')
-  expect(fixtures.configure).not.toHaveBeenCalled()
-  fixtures.state.isStreaming = true
+  expect(configure).not.toHaveBeenCalled()
+  state.isStreaming = true
   rerender(<BindingHarness />)
   expect(screen.getByRole('button', { name: 'Conversation workspace' })).toBeDisabled()
 })
@@ -140,7 +218,12 @@ it('creates managed folders and registers existing folders from settings', async
     target: { value: 'Geometry' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }))
-  await waitFor(() => expect(fixtures.save).toHaveBeenCalledWith({ name: 'Geometry', resources: { skills: null, mcp: null, knowledge_bases: null } }))
+  await waitFor(() => expect(saveCalls()).toHaveLength(1))
+  expect(saveCalls()[0].method).toBe('POST')
+  expect(saveCalls()[0].json()).toEqual({
+    name: 'Geometry',
+    resources: { skills: null, mcp: null, knowledge_bases: null },
+  })
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Create workspace' })).toBeNull())
   fireEvent.click(screen.getByRole('button', { name: 'New workspace' }))
   fireEvent.change(screen.getByPlaceholderText('e.g. Probability'), {
@@ -150,9 +233,13 @@ it('creates managed folders and registers existing folders from settings', async
     target: { value: '/my/research' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Create workspace' }))
-  await waitFor(() =>
-    expect(fixtures.save).toHaveBeenCalledWith({ name: 'Research', path: '/my/research', resources: { skills: null, mcp: null, knowledge_bases: null } })
-  )
+  await waitFor(() => expect(saveCalls()).toHaveLength(2))
+  expect(saveCalls()[1].method).toBe('POST')
+  expect(saveCalls()[1].json()).toEqual({
+    name: 'Research',
+    path: '/my/research',
+    resources: { skills: null, mcp: null, knowledge_bases: null },
+  })
 })
 
 it('migrates the root through the explicit location action', async () => {
@@ -162,7 +249,9 @@ it('migrates the root through the explicit location action', async () => {
     target: { value: '/new-root' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Migrate to new root' }))
-  await waitFor(() => expect(fixtures.migrate).toHaveBeenCalledWith('/new-root'))
+  await waitFor(() => expect(migrateCalls()).toHaveLength(1))
+  expect(migrateCalls()[0].pathname).toBe('/api/settings/workspace/registrations/migrate-root')
+  expect(migrateCalls()[0].json()).toEqual({ path: '/new-root' })
 })
 
 it('hides system, general, archived and invalid workspaces as new chat destinations', () => {
@@ -172,7 +261,7 @@ it('hides system, general, archived and invalid workspaces as new chat destinati
     { ...workspace, workspace_id: 'archive', display_name: 'Archive', archived: true },
     { ...workspace, workspace_id: 'invalid', display_name: 'Invalid', status: 'invalid' },
     workspace,
-  ]} workspaceId="ws_a" onSelect={fixtures.configure} />)
+  ]} workspaceId="ws_a" onSelect={configure} />)
   openPicker()
   expect(screen.getByRole('button', { name: 'Default workspace' })).toBeInTheDocument()
   expect(screen.getByRole('menuitemradio', { name: 'Invalid' })).toBeDisabled()
@@ -182,15 +271,18 @@ it('hides system, general, archived and invalid workspaces as new chat destinati
 })
 
 it('blocks duplicate moves while persistence is pending', async () => {
-  fixtures.state.sessionId = 'existing'
+  state.sessionId = 'existing'
   let resolve!: () => void
-  fixtures.move.mockReturnValue(new Promise<void>(done => { resolve = done }))
+  onMoveRequest = () =>
+    new Promise<Response>(done => {
+      resolve = () => done(jsonResponse({ session: {} }))
+    })
   render(<BindingHarness />)
   pickAlgebra()
   expect(screen.getByRole('button', { name: 'Conversation workspace' })).toBeDisabled()
-  expect(fixtures.configure).not.toHaveBeenCalled()
+  expect(configure).not.toHaveBeenCalled()
   await act(async () => resolve())
-  expect(fixtures.configure).toHaveBeenCalledOnce()
+  expect(configure).toHaveBeenCalledOnce()
 })
 
 it('renames and archives a workspace through its row actions', async () => {
@@ -199,14 +291,20 @@ it('renames and archives a workspace through its row actions', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Rename workspace' }))
   fireEvent.change(screen.getByLabelText('Workspace name'), { target: { value: 'Geometry' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(fixtures.save).toHaveBeenCalledWith({ name: 'Geometry' }, 'ws_a'))
+  await waitFor(() => expect(saveCalls()).toHaveLength(1))
+  expect(saveCalls()[0].method).toBe('PATCH')
+  expect(saveCalls()[0].pathname).toBe('/api/settings/workspace/registrations/ws_a')
+  expect(saveCalls()[0].json()).toEqual({ name: 'Geometry' })
   await waitFor(() => expect(screen.queryByLabelText('Workspace name')).toBeNull())
   fireEvent.click(screen.getByRole('button', { name: 'Archive workspace' }))
-  await waitFor(() => expect(fixtures.save).toHaveBeenCalledWith({ archived: true }, 'ws_a'))
+  await waitFor(() => expect(saveCalls()).toHaveLength(2))
+  expect(saveCalls()[1].method).toBe('PATCH')
+  expect(saveCalls()[1].pathname).toBe('/api/settings/workspace/registrations/ws_a')
+  expect(saveCalls()[1].json()).toEqual({ archived: true })
 })
 
 it('keeps a failed migration form open with its destination and error', async () => {
-  fixtures.migrate.mockRejectedValue(new Error('Destination already exists'))
+  onMigrateRequest = () => jsonResponse({ detail: 'Destination already exists' }, 409)
   render(<WorkspaceSettingsSection />)
   await screen.findByText('Algebra')
   fireEvent.click(screen.getByRole('button', { name: 'Move folder' }))
@@ -214,14 +312,20 @@ it('keeps a failed migration form open with its destination and error', async ()
   fireEvent.click(screen.getByRole('button', { name: 'Start migration' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Destination already exists')
   expect(screen.getByLabelText('New storage folder')).toHaveValue('/existing')
-  expect(fixtures.migrate).toHaveBeenCalledWith('/existing', 'ws_a')
+  expect(migrateCalls()).toHaveLength(1)
+  expect(migrateCalls()[0].pathname).toBe('/api/settings/workspace/registrations/ws_a/migrate')
+  expect(migrateCalls()[0].json()).toEqual({ path: '/existing' })
 })
-
 
 it('saves an explicit empty resource selection without changing other resource types', async () => {
   render(<WorkspaceSettingsSection />)
   fireEvent.click(await screen.findByRole('button', { name: 'Assigned resources' }))
   fireEvent.change(screen.getAllByRole('combobox')[0], { target: { value: 'selected' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(fixtures.save).toHaveBeenCalledWith({ resources: { skills: [], mcp: null, knowledge_bases: null } }, 'ws_a'))
+  await waitFor(() => expect(saveCalls()).toHaveLength(1))
+  expect(saveCalls()[0].method).toBe('PATCH')
+  expect(saveCalls()[0].pathname).toBe('/api/settings/workspace/registrations/ws_a')
+  expect(saveCalls()[0].json()).toEqual({
+    resources: { skills: [], mcp: null, knowledge_bases: null },
+  })
 })

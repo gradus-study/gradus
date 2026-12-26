@@ -3,28 +3,24 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MessageCircle } from 'lucide-react'
 
+import { initI18n } from '@/i18n/init'
+import { invalidateClientCache } from '@/lib/client-cache'
 import { encodeReaderBookId } from '@/lib/reader/book-id'
 import type { SessionSummary } from '@/lib/session-api'
+import { CommandPalette } from '@/components/sidebar/CommandPalette'
+import { jsonResponse, stubFetch, type RecordedFetch } from '@/tests/helpers/boundary'
 
 import { rawBook, rawCatalog } from './knowledge-fixtures'
 
+initI18n('en')
+
 const nav = vi.hoisted(() => ({ push: vi.fn() }))
-const catalog = vi.hoisted(() => ({ list: vi.fn() }))
 const close = vi.hoisted(() => ({ onClose: vi.fn() }))
 
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: nav.push }) }))
-vi.mock('react-i18next', () => ({
-  useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: nav.push }),
+  usePathname: () => '/learning',
 }))
-vi.mock('@/features/capabilities/useCapabilityCatalog', () => ({ useCapabilityFilter: () => null }))
-vi.mock('@/hooks/useLearningIndex', () => ({ useLearningIndex: () => ({ sources: {} }) }))
-vi.mock('@/lib/learning-dashboard', () => ({ allLearningActivity: () => [] }))
-vi.mock('@/features/ui-layout/tm/knowledge/catalog-api', () => ({
-  KnowledgeCatalogClient: { list: catalog.list },
-  UnknownLibraryError: class UnknownLibraryError extends Error {},
-}))
-
-const { CommandPalette } = await import('@/components/sidebar/CommandPalette')
 
 const categories = [{ id: 'learning', label: 'My learning', icon: MessageCircle, href: '/learning' }]
 const BOOK_SEARCH_DELAY = 250
@@ -59,10 +55,17 @@ function renderPalette({ sessions = [] }: { sessions?: SessionSummary[] } = {}) 
   )
 }
 
+async function flushMicrotasks() {
+  for (let i = 0; i < 6; i += 1) {
+    await Promise.resolve()
+  }
+}
+
 async function type(value: string) {
   fireEvent.change(screen.getByRole('combobox'), { target: { value } })
   await act(async () => {
     await vi.advanceTimersByTimeAsync(260)
+    await flushMicrotasks()
   })
 }
 
@@ -90,29 +93,48 @@ function changeOutsideAct(value: string) {
   }
 }
 
+let catalogRequests: RecordedFetch[]
+let catalogResponder: (request: RecordedFetch) => Response | Promise<Response>
+
 beforeEach(() => {
   vi.useFakeTimers()
+  invalidateClientCache('')
   nav.push.mockReset()
-  catalog.list.mockReset()
   close.onClose.mockReset()
+  window.history.replaceState({}, '', '/learning?dt_workspace=')
+  catalogRequests = []
+  catalogResponder = () => jsonResponse(rawCatalog({ total: 0, items: [] }))
+  stubFetch((request) => {
+    if (request.pathname === '/api/capabilities/registered') {
+      return jsonResponse({ capabilities: [] })
+    }
+    if (request.pathname === '/api/dashboard/learning-index') {
+      return jsonResponse({ sources: { mastery: [], practice: [] }, failed: [] })
+    }
+    if (request.pathname === '/api/kb-catalog/books') {
+      catalogRequests.push(request)
+      return catalogResponder(request)
+    }
+    return undefined
+  })
   // jsdom has no layout; the palette keeps the active row in view.
   Element.prototype.scrollIntoView = () => {}
 })
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllGlobals()
 })
 
 it('finds a book by title and opens its reader route', async () => {
-  catalog.list.mockResolvedValue(rawCatalog({ total: 1, items: [LINEAR] }))
+  catalogResponder = () => jsonResponse(rawCatalog({ total: 1, items: [LINEAR] }))
   renderPalette()
 
   await type('linear')
 
-  expect(catalog.list).toHaveBeenCalledTimes(1)
-  const query = catalog.list.mock.calls[0][0]
-  expect(query.params().get('q')).toBe('linear')
-  expect(query.params().get('limit')).toBe('6')
+  expect(catalogRequests).toHaveLength(1)
+  expect(catalogRequests[0].searchParams.get('q')).toBe('linear')
+  expect(catalogRequests[0].searchParams.get('limit')).toBe('6')
   expect(screen.getByText('Books')).toBeInTheDocument()
   expect(screen.getByText('Linear Algebra')).toBeInTheDocument()
   expect(screen.getByText('Gilbert Strang · Textbooks')).toBeInTheDocument()
@@ -131,99 +153,101 @@ it('makes no catalogue request for an empty query or one ASCII letter, and accep
   await act(async () => {
     await vi.advanceTimersByTimeAsync(1000)
   })
-  expect(catalog.list).not.toHaveBeenCalled()
+  expect(catalogRequests).toHaveLength(0)
 
   await type('l')
-  expect(catalog.list).not.toHaveBeenCalled()
+  expect(catalogRequests).toHaveLength(0)
 
-  catalog.list.mockResolvedValue(rawCatalog({ total: 1, items: [LINEAR] }))
+  catalogResponder = () => jsonResponse(rawCatalog({ total: 1, items: [LINEAR] }))
   await type('li')
-  expect(catalog.list).toHaveBeenCalledTimes(1)
+  expect(catalogRequests).toHaveLength(1)
 
   await type('线')
-  expect(catalog.list).toHaveBeenCalledTimes(2)
+  expect(catalogRequests).toHaveLength(2)
 })
 
 it('ignores a stale response when a newer query has already answered', async () => {
-  const first = deferred<ReturnType<typeof rawCatalog>>()
-  const second = deferred<ReturnType<typeof rawCatalog>>()
-  catalog.list.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+  const first = deferred<Response>()
+  const second = deferred<Response>()
+  let call = 0
+  catalogResponder = () => (call++ === 0 ? first.promise : second.promise)
   renderPalette()
 
   await type('li')
   await type('lin')
-  expect(catalog.list).toHaveBeenCalledTimes(2)
+  expect(catalogRequests).toHaveLength(2)
 
   await act(async () => {
-    second.resolve(rawCatalog({ total: 1, items: [LINEAR] }))
-    await Promise.resolve()
-    await Promise.resolve()
+    second.resolve(jsonResponse(rawCatalog({ total: 1, items: [LINEAR] })))
+    await flushMicrotasks()
   })
   expect(screen.getByText('Linear Algebra')).toBeInTheDocument()
 
   await act(async () => {
     first.resolve(
-      rawCatalog({
-        total: 1,
-        items: [rawBook({ title: 'Stale result', document_key: 'books/stale.pdf', ocr: { state: 'done' } })],
-      }),
+      jsonResponse(
+        rawCatalog({
+          total: 1,
+          items: [rawBook({ title: 'Stale result', document_key: 'books/stale.pdf', ocr: { state: 'done' } })],
+        }),
+      ),
     )
-    await Promise.resolve()
-    await Promise.resolve()
+    await flushMicrotasks()
   })
   expect(screen.queryByText('Stale result')).not.toBeInTheDocument()
   expect(screen.getByText('Linear Algebra')).toBeInTheDocument()
 })
 
 it('keeps the other groups when the catalogue request fails', async () => {
-  catalog.list.mockRejectedValue(new Error('catalogue unavailable'))
+  catalogResponder = () => jsonResponse({ detail: 'catalogue unavailable' }, 500)
   renderPalette()
 
   await type('learn')
 
-  expect(catalog.list).toHaveBeenCalledTimes(1)
+  expect(catalogRequests).toHaveLength(1)
   expect(screen.getByText('My learning')).toBeInTheDocument()
   expect(screen.queryByText('Books')).not.toBeInTheDocument()
 })
 
 it('answers a repeated query from the cache without another request', async () => {
-  catalog.list.mockResolvedValue(rawCatalog({ total: 1, items: [LINEAR] }))
+  catalogResponder = () => jsonResponse(rawCatalog({ total: 1, items: [LINEAR] }))
   renderPalette()
 
   await type('linear')
-  expect(catalog.list).toHaveBeenCalledTimes(1)
+  expect(catalogRequests).toHaveLength(1)
 
   await type('')
   await type('linear')
 
-  expect(catalog.list).toHaveBeenCalledTimes(1)
+  expect(catalogRequests).toHaveLength(1)
   expect(screen.getByText('Linear Algebra')).toBeInTheDocument()
 })
 
 it('retires an older request as soon as a cache hit writes its rows', async () => {
-  catalog.list.mockResolvedValue(rawCatalog({ total: 1, items: [LINEAR] }))
+  catalogResponder = () => jsonResponse(rawCatalog({ total: 1, items: [LINEAR] }))
   renderPalette()
 
   await type('linear')
   expect(screen.getByText('Linear Algebra')).toBeInTheDocument()
   await type('')
 
-  const stale = deferred<ReturnType<typeof rawCatalog>>()
-  catalog.list.mockReturnValueOnce(stale.promise)
+  const stale = deferred<Response>()
+  catalogResponder = () => stale.promise
   await type('li')
-  expect(catalog.list).toHaveBeenCalledTimes(2)
+  expect(catalogRequests).toHaveLength(2)
 
   // The cache hit and its invalidation happen inside this event. Resolve the
   // older request before the effect for the new query has had time to run.
   changeOutsideAct('linear')
   stale.resolve(
-    rawCatalog({
-      total: 1,
-      items: [rawBook({ title: 'Stale result', document_key: 'books/stale.pdf' })],
-    }),
+    jsonResponse(
+      rawCatalog({
+        total: 1,
+        items: [rawBook({ title: 'Stale result', document_key: 'books/stale.pdf' })],
+      }),
+    ),
   )
-  await Promise.resolve()
-  await Promise.resolve()
+  await flushMicrotasks()
   await act(async () => {})
 
   expect(screen.queryByText('Stale result')).not.toBeInTheDocument()
@@ -231,15 +255,15 @@ it('retires an older request as soon as a cache hit writes its rows', async () =
 })
 
 it('keeps the active row by identity when the Books group arrives above it', async () => {
-  const books = deferred<ReturnType<typeof rawCatalog>>()
-  catalog.list.mockReturnValue(books.promise)
+  const books = deferred<Response>()
+  catalogResponder = () => books.promise
   renderPalette({ sessions: [session('s1', 'Algebra one'), session('s2', 'Algebra two')] })
 
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'algebra' } })
   await act(async () => {
     await vi.advanceTimersByTimeAsync(BOOK_SEARCH_DELAY)
   })
-  expect(catalog.list).toHaveBeenCalledTimes(1)
+  expect(catalogRequests).toHaveLength(1)
 
   // The conversations are already there; put the selection on the second one.
   const input = screen.getByRole('combobox')
@@ -247,7 +271,8 @@ it('keeps the active row by identity when the Books group arrives above it', asy
   expect(screen.getByRole('option', { name: 'Algebra two' })).toHaveAttribute('aria-selected', 'true')
 
   await act(async () => {
-    books.resolve(rawCatalog({ total: 1, items: [LINEAR] }))
+    books.resolve(jsonResponse(rawCatalog({ total: 1, items: [LINEAR] })))
+    await flushMicrotasks()
   })
   expect(screen.getByText('Books')).toBeInTheDocument()
 
@@ -260,50 +285,50 @@ it('keeps the active row by identity when the Books group arrives above it', asy
 })
 
 it('searches books for an ordinary account', async () => {
-  catalog.list.mockResolvedValue(rawCatalog({ total: 1, items: [LINEAR] }))
+  catalogResponder = () => jsonResponse(rawCatalog({ total: 1, items: [LINEAR] }))
   renderPalette()
 
   await type('linear')
 
-  expect(catalog.list).toHaveBeenCalledTimes(1)
+  expect(catalogRequests).toHaveLength(1)
   expect(screen.getByText('Books')).toBeInTheDocument()
   expect(screen.getByText('Linear Algebra')).toBeInTheDocument()
 })
 
 it('waits for the book request before saying there are no results', async () => {
-  const books = deferred<ReturnType<typeof rawCatalog>>()
-  catalog.list.mockReturnValue(books.promise)
+  const books = deferred<Response>()
+  catalogResponder = () => books.promise
   renderPalette()
 
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'linear' } })
   // Still inside the debounce: no answer yet, so no empty state either.
-  expect(screen.queryByText('navigation.noResults')).not.toBeInTheDocument()
+  expect(screen.queryByText('No matching records')).not.toBeInTheDocument()
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(BOOK_SEARCH_DELAY)
   })
-  expect(catalog.list).toHaveBeenCalledTimes(1)
+  expect(catalogRequests).toHaveLength(1)
   // The request is in flight and matches nothing else: keep the empty state back.
-  expect(screen.queryByText('navigation.noResults')).not.toBeInTheDocument()
+  expect(screen.queryByText('No matching records')).not.toBeInTheDocument()
 
   await act(async () => {
-    books.resolve(rawCatalog({ total: 0, items: [] }))
+    books.resolve(jsonResponse(rawCatalog({ total: 0, items: [] })))
+    await flushMicrotasks()
   })
-  expect(screen.getByText('navigation.noResults')).toBeInTheDocument()
+  expect(screen.getByText('No matching records')).toBeInTheDocument()
 })
 
 it('shows the empty state once a failed request has settled', async () => {
-  catalog.list.mockRejectedValue(new Error('catalogue unavailable'))
+  catalogResponder = () => jsonResponse({ detail: 'catalogue unavailable' }, 500)
   renderPalette()
 
   fireEvent.change(screen.getByRole('combobox'), { target: { value: 'linear' } })
-  expect(screen.queryByText('navigation.noResults')).not.toBeInTheDocument()
+  expect(screen.queryByText('No matching records')).not.toBeInTheDocument()
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(BOOK_SEARCH_DELAY)
-    await Promise.resolve()
-    await Promise.resolve()
+    await flushMicrotasks()
   })
-  expect(catalog.list).toHaveBeenCalledTimes(1)
-  expect(screen.getByText('navigation.noResults')).toBeInTheDocument()
+  expect(catalogRequests).toHaveLength(1)
+  expect(screen.getByText('No matching records')).toBeInTheDocument()
 })

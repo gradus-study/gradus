@@ -1,11 +1,12 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // What the student has not sent yet, in the real composer, while the page goes from one
 // conversation to another.
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
+import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";
 import { installBrowserDatabase } from "../helpers/browser-database";
 import { composerText, replaceComposerText } from "../helpers/composer-editor";
 import "@/app/(workspace)/chat/layout";
@@ -13,28 +14,19 @@ import "@/app/(workspace)/chat/layout";
 initI18n("en");
 
 const server = vi.hoisted(() => ({
-  upload: vi.fn(), photo: vi.fn(), user: "u1",
+  photo: vi.fn(),
+  user: "u1",
   /** Until then the stored drafts cannot be read. */
   known: Promise.resolve(),
+  /** Optional custom upload resolver for tests that hold an upload open. */
+  onUpload: null as ((filename: string) => Promise<Record<string, unknown>>) | null,
 }));
-vi.mock("@/core/turn/file-uploads", async (original) => ({
-  ...(await original<typeof import("@/core/turn/file-uploads")>()),
-  uploadFile: server.upload,
-  uploadExists: async () => true,
-}));
+
 vi.mock("@/core/composer/photos", async (original) => ({
   ...(await original<typeof import("@/core/composer/photos")>()),
   preparePhoto: server.photo,
 }));
-vi.mock("@/lib/auth", async (original) => ({
-  ...(await original<typeof import("@/lib/auth")>()),
-  fetchAuthStatus: async () => {
-    await server.known;
-    return { enabled: true, authenticated: true, user_id: server.user };
-  },
-}));
 vi.mock("next/dynamic", () => ({ default: () => () => null }));
-vi.mock("@/components/chat/home/LazySessionViewerPanel", () => ({ default: () => null }));
 
 const page = vi.hoisted(() => ({
   route: null as string | null,
@@ -54,25 +46,11 @@ const usePage = () =>
 vi.mock("@/features/chat/ChatStateAdapter", () => ({
   useChatStateAdapter: () => (usePage(), { ...page.adapter, state: page.state }),
 }));
-vi.mock("@/features/chat/controllers/useChatRouteSession", () => ({
-  useChatRouteSession: () => (
-    usePage(), { sessionId: page.route, router: { push() {}, replace() {} } }
-  ),
-}));
 vi.mock("next/navigation", async (original) => ({
   ...(await original<typeof import("next/navigation")>()),
-  usePathname: () => "/chat",
+  usePathname: () => (usePage(), page.route ? `/chat/${page.route}` : "/chat"),
   useRouter: () => ({ push() {}, replace() {} }),
   useSearchParams: () => new URLSearchParams(""),
-}));
-vi.mock("@/context/AppShellContext", () => ({
-  useAppShell: () => ({ setActiveSessionId() {}, language: "en" }),
-}));
-vi.mock("@/hooks/useChatWorkspaces", () => ({
-  useChatWorkspaces: () => ({ workspaces: [], error: "" }),
-}));
-vi.mock("@/hooks/useAuthStatus", () => ({
-  useAuthStatus: () => ({ authenticated: true, loading: false, user: null }),
 }));
 
 const conversation = (id: string | null, over = {}) => ({
@@ -116,30 +94,104 @@ const uploaded = (name: string) => ({
   expires_at: Date.now() / 1000 + 3600,
 });
 
+class StubUploadRequest {
+  upload: { onprogress?: (event: { loaded: number }) => void } = {};
+  onload?: () => void;
+  onerror?: () => void;
+  onabort?: () => void;
+  onloadend?: () => void;
+  status = 0;
+  response: unknown = null;
+  filename = "";
+  aborted = false;
+  open(_method: string, url: string) {
+    const parsed = new URL(url, "http://localhost");
+    this.filename = parsed.searchParams.get("filename") ?? "file";
+  }
+  setRequestHeader() {}
+  send() {
+    const work = server.onUpload
+      ? server.onUpload(this.filename)
+      : Promise.resolve(uploaded(this.filename));
+    void work.then(
+      (payload) => {
+        if (this.aborted) return;
+        this.status = 201;
+        this.response = payload;
+        this.onload?.();
+        this.onloadend?.();
+      },
+      () => {
+        if (this.aborted) return;
+        this.status = 500;
+        this.onerror?.();
+        this.onloadend?.();
+      },
+    );
+  }
+  abort() {
+    this.aborted = true;
+    this.onabort?.();
+    this.onloadend?.();
+  }
+}
+
 async function open(id: string | null) {
   page.route = id;
   page.state = conversation(id);
   window.history.replaceState(null, "", id ? `/chat/${id}` : "/chat");
   const { updateRecoveryPrincipal } = await import("@/lib/recovery-principal");
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: server.user });
+  const { AppShellTestProvider } = await import("@/tests/helpers/boundary");
   const { default: ChatWorkspace } = await import("@/features/chat/components/ChatWorkspace");
-  const view = render(<ChatWorkspace />);
+  const view = render(
+    <AppShellTestProvider>
+      <ChatWorkspace />
+    </AppShellTestProvider>,
+  );
   await pause(300);
   return view;
 }
 
+let nowOffset = 0;
+const realNow = Date.now;
+
+async function delayAuthCheck(): Promise<() => void> {
+  let arrive!: () => void;
+  server.known = new Promise<void>((done) => (arrive = done));
+  // Expire `fetchAuthStatus`'s 5s cache without firing a principal-change event.
+  nowOffset += 10_000;
+  return arrive;
+}
+
 let stored: Map<string, unknown>;
 beforeEach(() => {
+  nowOffset = 0;
+  vi.spyOn(Date, "now").mockImplementation(() => realNow() + nowOffset);
   window.localStorage.clear();
   stored = installBrowserDatabase();
   server.user = "u1";
   server.known = Promise.resolve();
+  server.onUpload = null;
   page.sent = [];
   page.load = async () => undefined;
-  server.upload.mockReset().mockImplementation(async (file: File) => uploaded(file.name));
   server.photo.mockReset().mockImplementation(async (file: File) => file);
   URL.createObjectURL = () => "blob:local";
   URL.revokeObjectURL = () => {};
+  vi.stubGlobal("XMLHttpRequest", StubUploadRequest);
+  stubFetch(async (request) => {
+    if (request.pathname === "/api/auth/status") {
+      await server.known;
+      return jsonResponse({ enabled: true, authenticated: true, user_id: server.user });
+    }
+    if (request.pathname === "/api/settings/workspace/registrations") {
+      return jsonResponse({ workspaces: [] });
+    }
+    if (request.pathname.startsWith("/files/uploads/")) {
+      return jsonResponse({ exists: true }, 200);
+    }
+    return undefined;
+  });
   page.adapter = new Proxy({}, {
     get: (_, name) =>
       name === "submitUserReply" ? page.reply
@@ -159,6 +211,8 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await vi.dynamicImportSettled();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.resetModules();
 });
 
@@ -222,8 +276,8 @@ it.each(["away", "back"])("adds a photo where it was chosen, with the student %s
 });
 
 it("finds a file after a reload that arrived while another conversation was open", async () => {
-  let finish!: (file: unknown) => void;
-  server.upload.mockReturnValue(new Promise((done) => (finish = done)));
+  let finish!: (file: Record<string, unknown>) => void;
+  server.onUpload = () => new Promise((done) => (finish = done));
   let view = await open("a");
   await attach("a.pdf");
   await goTo("b");
@@ -244,6 +298,8 @@ it("shows nobody the files of the account before", async () => {
   await attach("a.pdf");
   await pause(700);
   server.user = "u2";
+  const { invalidateAuthStatusCache } = await import("@/lib/auth");
+  invalidateAuthStatusCache();
   const { updateRecoveryPrincipal } = await import("@/lib/recovery-principal");
   await act(async () =>
     updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "u2" }));
@@ -338,8 +394,8 @@ it("does not send another conversation's words when it was left waiting for a fi
   const view = await open("b");
   type("about b");
   await goTo("a");
-  let finish!: (file: unknown) => void;
-  server.upload.mockReturnValue(new Promise((done) => (finish = done)));
+  let finish!: (file: Record<string, unknown>) => void;
+  server.onUpload = () => new Promise((done) => (finish = done));
   type("about a");
   await attach("a.pdf");
   await send();
@@ -359,8 +415,7 @@ it.each(["here", "away"])("does not bring back what was sent before its draft ar
   await attach("a.pdf");
   await pause(700);
   await goTo("b");
-  let arrive!: () => void;
-  server.known = new Promise((done) => (arrive = done));
+  const arrive = await delayAuthCheck();
   await goTo("a");
   expect([text(), lists("a.pdf")]).toEqual(["about a", false]);
   await send();
@@ -382,8 +437,7 @@ it("does not bring back the first question of a conversation that got its id mea
   await attach("a.pdf");
   await pause(700);
   await goTo("b");
-  let arrive!: () => void;
-  server.known = new Promise((done) => (arrive = done));
+  const arrive = await delayAuthCheck();
   await goTo(null);
   await send();
   await update(conversation("s1", { boundFromKey: "draft:1" }), null);

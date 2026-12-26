@@ -44,8 +44,8 @@ const config = [
           message: "Use @/shared/ui/Tooltip instead of a local tooltip implementation.",
         },
         {
-          selector: "FunctionDeclaration[id.name=/Icon(Button|Btn)$/] JSXOpeningElement[name.type='JSXIdentifier'][name.name=/^[a-z]/] > JSXAttribute[name.name='title']",
-          message: "Icon button hints must use @/shared/ui/Tooltip so they work on keyboard and touch.",
+          selector: "JSXOpeningElement[name.type='JSXIdentifier'][name.name=/^(button|a)$/] > JSXAttribute[name.name='title']",
+          message: "Replace interactive native title hints with @/shared/ui/Tooltip and an accessible name.",
         },
       ],
     },

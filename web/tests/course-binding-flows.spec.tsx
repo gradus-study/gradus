@@ -16,7 +16,7 @@ import "./fixtures/mock-academic-metadata";
 import { StrictMode, useEffect } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import i18next from "i18next";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CourseBindingNotice } from "@/components/chat/home/CourseBindingNotice";
 import { courseErrorMessage } from "@/components/chat/home/CourseCreateForm";
@@ -29,22 +29,11 @@ import { useLearningMode } from "@/features/chat/learning/useLearningMode";
 import { useCourseSession } from "@/hooks/useCourseSession";
 import type { Proposal } from "@/lib/course-api";
 import { initI18n } from "@/i18n/init";
+import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";
 
 const mocks = vi.hoisted(() => ({
   replace: vi.fn(),
   push: vi.fn(),
-  topic: vi.fn(),
-  sessions: vi.fn(),
-  getSession: vi.fn(),
-  listCourses: vi.fn(),
-  lookupCourse: vi.fn(),
-  createCourse: vi.fn(),
-  suggestCourseName: vi.fn(),
-  getCourseSession: vi.fn(),
-  putCourseBinding: vi.fn(),
-  declineCourse: vi.fn(),
-  dismissCourseProposal: vi.fn(),
-  markCourseOutlinePrompted: vi.fn(),
 }));
 
 vi.mock("next/navigation", () => ({
@@ -55,30 +44,6 @@ vi.mock("next/navigation", () => ({
     prefetch: vi.fn(),
     back: vi.fn(),
   }),
-}));
-vi.mock("@/lib/course-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/course-api")>()),
-  listCourses: mocks.listCourses,
-  lookupCourse: mocks.lookupCourse,
-  createCourse: mocks.createCourse,
-  suggestCourseName: mocks.suggestCourseName,
-  getCourseSession: mocks.getCourseSession,
-  putCourseBinding: mocks.putCourseBinding,
-  declineCourse: mocks.declineCourse,
-  dismissCourseProposal: mocks.dismissCourseProposal,
-  markCourseOutlinePrompted: mocks.markCourseOutlinePrompted,
-}));
-vi.mock("@/lib/learning-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/learning-api")>()),
-  fetchMasteryTopic: mocks.topic,
-  fetchMasteryTopicSessions: mocks.sessions,
-}));
-vi.mock("@/lib/session-api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/session-api")>()),
-  getSession: mocks.getSession,
-}));
-vi.mock("@/hooks/useMasteryPathActivity", () => ({
-  useMasteryPathActivity: () => ({ revision: 0, refresh: vi.fn() }),
 }));
 vi.mock("@/core/turn/UnifiedTurnClient", () => ({
   UnifiedTurnClient: class {
@@ -92,6 +57,18 @@ vi.mock("@/core/turn/UnifiedTurnClient", () => ({
     }
   },
 }));
+
+class FakeWebSocket {
+  readyState = 1;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  onerror: ((event: unknown) => void) | null = null;
+  onclose: ((event: { code?: number }) => void) | null = null;
+  send() {}
+  close() {
+    this.readyState = 3;
+  }
+}
 
 initI18n("zh");
 
@@ -116,17 +93,109 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-beforeEach(() => {
-  for (const mock of Object.values(mocks)) mock.mockReset();
-  mocks.listCourses.mockResolvedValue({ courses: [COURSE] });
-  mocks.lookupCourse.mockResolvedValue({ exact: null, alias_hit: null, similar: [] });
-  mocks.createCourse.mockResolvedValue({ course: NEW_COURSE });
-  mocks.putCourseBinding.mockResolvedValue({ binding: { state: "bound" } });
-  mocks.getCourseSession.mockResolvedValue({
-    binding: { state: "bound" },
-    course: NEW_COURSE,
-    proposals: [],
+let fetchCalls: RecordedFetch[] = [];
+let pendingTopicPromises: Promise<unknown>[] = [];
+
+const handlers = {
+  listCourses: (_req: RecordedFetch): Promise<Response> | Response =>
+    jsonResponse({ courses: [COURSE] }),
+  lookupCourse: (_req: RecordedFetch): Promise<Response> | Response =>
+    jsonResponse({ exact: null, alias_hit: null, similar: [] }),
+  createCourse: (_req: RecordedFetch): Promise<Response> | Response =>
+    jsonResponse({ course: NEW_COURSE }),
+  suggestCourseName: (_req: RecordedFetch): Promise<Response> | Response =>
+    jsonResponse({ suggested_name: "", suggested_discipline: "" }),
+  getCourseSession: (_sessionId: string): Promise<Response> | Response =>
+    jsonResponse({
+      binding: { state: "bound" },
+      course: NEW_COURSE,
+      proposals: [],
+    }),
+  putCourseBinding: (_sessionId: string, _req: RecordedFetch): Promise<Response> | Response =>
+    jsonResponse({ binding: { state: "bound" } }),
+  topic: (pathId: string): Promise<Response> | Response => jsonResponse(topic(pathId)),
+  getSession: (_sessionId: string): Promise<Response> | Response =>
+    jsonResponse({ detail: "not found" }, 404),
+};
+
+const callsFor = (method: string, matcher: string | RegExp) =>
+  fetchCalls.filter((call) => {
+    if (call.method !== method) return false;
+    return typeof matcher === "string"
+      ? call.pathname === matcher
+      : matcher.test(call.pathname);
   });
+
+beforeEach(() => {
+  vi.stubGlobal("WebSocket", FakeWebSocket);
+  mocks.replace.mockReset();
+  mocks.push.mockReset();
+  pendingTopicPromises = [];
+  handlers.listCourses = () => jsonResponse({ courses: [COURSE] });
+  handlers.lookupCourse = () => jsonResponse({ exact: null, alias_hit: null, similar: [] });
+  handlers.createCourse = () => jsonResponse({ course: NEW_COURSE });
+  handlers.suggestCourseName = () => jsonResponse({ suggested_name: "", suggested_discipline: "" });
+  handlers.getCourseSession = () =>
+    jsonResponse({
+      binding: { state: "bound" },
+      course: NEW_COURSE,
+      proposals: [],
+    });
+  handlers.putCourseBinding = () => jsonResponse({ binding: { state: "bound" } });
+  handlers.topic = (pathId) => jsonResponse(topic(pathId));
+  handlers.getSession = () => jsonResponse({ detail: "not found" }, 404);
+
+  ({ calls: fetchCalls } = stubFetch((req) => {
+    if (req.pathname === "/api/courses" && req.method === "GET") {
+      return handlers.listCourses(req);
+    }
+    if (req.pathname === "/api/courses/lookup" && req.method === "POST") {
+      return handlers.lookupCourse(req);
+    }
+    if (req.pathname === "/api/courses" && req.method === "POST") {
+      return handlers.createCourse(req);
+    }
+    if (req.pathname === "/api/courses/suggest-name" && req.method === "POST") {
+      return handlers.suggestCourseName(req);
+    }
+    const courseSessionMatch = req.pathname.match(/^\/api\/courses\/sessions\/([^/]+)$/);
+    if (courseSessionMatch && req.method === "GET") {
+      return handlers.getCourseSession(decodeURIComponent(courseSessionMatch[1]));
+    }
+    if (courseSessionMatch && req.method === "PUT") {
+      return handlers.putCourseBinding(decodeURIComponent(courseSessionMatch[1]), req);
+    }
+    if (/^\/api\/courses\/sessions\/[^/]+\/decline$/.test(req.pathname) && req.method === "POST") {
+      return jsonResponse({ binding: { state: "declined" } });
+    }
+    if (/^\/api\/courses\/sessions\/[^/]+\/proposals\/[^/]+\/dismiss$/.test(req.pathname) && req.method === "POST") {
+      return jsonResponse({ proposal: {} });
+    }
+    if (/^\/api\/courses\/[^/]+\/outline-prompted$/.test(req.pathname) && req.method === "POST") {
+      return jsonResponse({ course: COURSE });
+    }
+    const topicMatch = req.pathname.match(/^\/api\/mastery-paths\/topics\/([^/]+)$/);
+    if (topicMatch && req.method === "GET") {
+      const response = Promise.resolve(handlers.topic(decodeURIComponent(topicMatch[1])));
+      pendingTopicPromises.push(response);
+      return response;
+    }
+    if (/^\/api\/mastery-paths\/topics\/[^/]+\/sessions$/.test(req.pathname) && req.method === "GET") {
+      return jsonResponse({ sessions: [] });
+    }
+    if (/^\/api\/mastery-paths\/progress\/[^/]+\/events$/.test(req.pathname) && req.method === "GET") {
+      return jsonResponse({ events: [] });
+    }
+    const sessionMatch = req.pathname.match(/^\/api\/sessions\/([^/]+)$/);
+    if (sessionMatch && req.method === "GET") {
+      return handlers.getSession(decodeURIComponent(sessionMatch[1]));
+    }
+    return undefined;
+  }));
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 const createForm = () => screen.getByTestId("course-create-form");
@@ -142,38 +211,47 @@ describe("a bound conversation is corrected onto a created or joined course", ()
   it("creates the course unattached, then corrects the binding onto it", async () => {
     render(<CoursePickerDialog open sessionId="sess_1" bindingState="bound" onClose={vi.fn()} />);
     fireEvent.submit(fillCreateForm("概率论"));
-    await waitFor(() => expect(mocks.putCourseBinding).toHaveBeenCalled());
-    const body = mocks.createCourse.mock.calls[0][0];
+    await waitFor(() => expect(callsFor("PUT", "/api/courses/sessions/sess_1")).toHaveLength(1));
+    const createIndex = fetchCalls.findIndex(
+      (call) => call.method === "POST" && call.pathname === "/api/courses",
+    );
+    const putIndex = fetchCalls.findIndex(
+      (call) => call.method === "PUT" && call.pathname === "/api/courses/sessions/sess_1",
+    );
+    expect(createIndex).toBeGreaterThanOrEqual(0);
+    expect(createIndex).toBeLessThan(putIndex);
+    const body = fetchCalls[createIndex].json();
     expect(body).toEqual(expect.objectContaining({ canonical_name: "概率论", discipline: "math" }));
     expect(body).not.toHaveProperty("session_id");
     expect(body).not.toHaveProperty("proposal_id");
-    expect(mocks.putCourseBinding).toHaveBeenCalledWith("sess_1", { course_id: "crs_9", mode: "correct" });
-    expect(mocks.createCourse.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.putCourseBinding.mock.invocationCallOrder[0],
-    );
+    expect(fetchCalls[putIndex].json()).toEqual({ course_id: "crs_9", mode: "correct" });
     // The conversation stays on the chat page; nothing navigates.
-    await waitFor(() => expect(mocks.getCourseSession).toHaveBeenCalledWith("sess_1"));
+    await waitFor(() => expect(callsFor("GET", "/api/courses/sessions/sess_1").length).toBeGreaterThan(0));
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(mocks.push).not.toHaveBeenCalled();
   });
 
   it("joins an existing course found by the lookup with mode correct", async () => {
-    mocks.lookupCourse.mockResolvedValue({ exact: COURSE, alias_hit: null, similar: [] });
+    handlers.lookupCourse = () => jsonResponse({ exact: COURSE, alias_hit: null, similar: [] });
     render(<CoursePickerDialog open sessionId="sess_1" bindingState="bound" onClose={vi.fn()} />);
     fireEvent.submit(fillCreateForm("线性代数"));
     fireEvent.click(await screen.findByRole("button", { name: /归入既有课程/ }));
-    await waitFor(() =>
-      expect(mocks.putCourseBinding).toHaveBeenCalledWith("sess_1", { course_id: "crs_1", mode: "correct" }),
-    );
-    expect(mocks.createCourse).not.toHaveBeenCalled();
+    await waitFor(() => expect(callsFor("PUT", "/api/courses/sessions/sess_1")).toHaveLength(1));
+    expect(callsFor("PUT", "/api/courses/sessions/sess_1")[0].json()).toEqual({
+      course_id: "crs_1",
+      mode: "correct",
+    });
+    expect(callsFor("POST", "/api/courses")).toHaveLength(0);
   });
 
   it("an unbound conversation still creates with its session (resolve)", async () => {
     render(<CoursePickerDialog open sessionId="sess_1" bindingState="pending" onClose={vi.fn()} />);
     fireEvent.submit(fillCreateForm("概率论"));
-    await waitFor(() => expect(mocks.createCourse).toHaveBeenCalled());
-    expect(mocks.createCourse.mock.calls[0][0]).toEqual(expect.objectContaining({ session_id: "sess_1" }));
-    expect(mocks.putCourseBinding).not.toHaveBeenCalled();
+    await waitFor(() => expect(callsFor("POST", "/api/courses")).toHaveLength(1));
+    expect(callsFor("POST", "/api/courses")[0].json()).toEqual(
+      expect.objectContaining({ session_id: "sess_1" }),
+    );
+    expect(callsFor("PUT", "/api/courses/sessions/sess_1")).toHaveLength(0);
   });
 });
 
@@ -219,9 +297,9 @@ function PathCourseHarness({ sessionId }: { pathId: string; sessionId?: string }
  * update escapes act and fails whichever test runs next.
  */
 async function settleTopics() {
-  await waitFor(() => expect(mocks.topic).toHaveBeenCalled());
+  await waitFor(() => expect(pendingTopicPromises.length).toBeGreaterThan(0));
   await act(async () => {
-    await Promise.allSettled(mocks.topic.mock.results.map((result) => result.value));
+    await Promise.allSettled(pendingTopicPromises);
   });
 }
 
@@ -235,32 +313,32 @@ const pathView = (pathId: string, sessionId?: string) => (
 
 describe("no course change from the previous conversation while the route loads", () => {
   it("a stale bound session on screen is not acted on, and nothing navigates", async () => {
-    mocks.topic.mockImplementation(async (pathId: string) => topic(pathId));
-    const pendingNew = deferred<Record<string, unknown>>();
-    mocks.getSession.mockImplementation((sessionId: string) =>
+    handlers.topic = (pathId) => jsonResponse(topic(pathId));
+    const pendingNew = deferred<Response>();
+    handlers.getSession = (sessionId) =>
       sessionId === "sess_old"
-        ? Promise.resolve({
+        ? jsonResponse({
             session_id: "sess_old",
             messages: [],
             preferences: { workspace_mode: "mastery_path", mastery_path_id: "path_B", mastery_session_mode: "study" },
           })
-        : pendingNew.promise,
-    );
+        : pendingNew.promise;
     // The old conversation's course is on another path: were it acted on, the
     // conversation on screen would take that path.
-    mocks.getCourseSession.mockResolvedValue({
-      binding: { state: "bound" },
-      course: { ...COURSE, path_id: "path_C" },
-      proposals: [],
-    });
+    handlers.getCourseSession = () =>
+      jsonResponse({
+        binding: { state: "bound" },
+        course: { ...COURSE, path_id: "path_C" },
+        proposals: [],
+      });
 
     const rendered = render(pathView("path_B", "sess_old"));
     await waitFor(() => expect(screen.getByTestId("course-session")).toHaveTextContent("sess_old"));
-    await waitFor(() => expect(mocks.getCourseSession).toHaveBeenCalledWith("sess_old"));
+    await waitFor(() => expect(callsFor("GET", "/api/courses/sessions/sess_old").length).toBeGreaterThan(0));
     // Settled and bound: the conversation takes its course's path in place.
     await waitFor(() => expect(screen.getByTestId("path")).toHaveTextContent("path_C"));
     expect(mocks.replace).not.toHaveBeenCalled();
-    const reads = mocks.getCourseSession.mock.calls.length;
+    const reads = callsFor("GET", /^\/api\/courses\/sessions\/[^/]+$/).length;
 
     // Open another conversation; it is still loading, so the adapter keeps
     // showing the previous one, which learning mode must leave alone.
@@ -270,20 +348,21 @@ describe("no course change from the previous conversation while the route loads"
     });
     expect(screen.getByTestId("selected")).toHaveTextContent("sess_old");
     expect(screen.getByTestId("course-session")).toHaveTextContent("none");
-    expect(mocks.getCourseSession).toHaveBeenCalledTimes(reads);
+    expect(callsFor("GET", /^\/api\/courses\/sessions\/[^/]+$/).length).toBe(reads);
     expect(mocks.replace).not.toHaveBeenCalled();
     expect(mocks.push).not.toHaveBeenCalled();
     await settleTopics();
   });
 
   it("/chat/A → /chat: the new conversation's URL names none, and A is not taken for it", async () => {
-    mocks.topic.mockImplementation(async (pathId: string) => topic(pathId));
-    mocks.getSession.mockResolvedValue({
-      session_id: "sess_old",
-      messages: [],
-      preferences: { workspace_mode: "mastery_path", mastery_path_id: "path_B", mastery_session_mode: "study" },
-    });
-    mocks.getCourseSession.mockResolvedValue({ binding: null, course: null, proposals: [] });
+    handlers.topic = (pathId) => jsonResponse(topic(pathId));
+    handlers.getSession = () =>
+      jsonResponse({
+        session_id: "sess_old",
+        messages: [],
+        preferences: { workspace_mode: "mastery_path", mastery_path_id: "path_B", mastery_session_mode: "study" },
+      });
+    handlers.getCourseSession = () => jsonResponse({ binding: null, course: null, proposals: [] });
     const rendered = render(pathView("path_B", "sess_old"));
     await waitFor(() => expect(screen.getByTestId("course-session")).toHaveTextContent("sess_old"));
     // The draft is not created yet: the chat state still holds the old one.
@@ -306,11 +385,12 @@ const unfiledView = (sessionId?: string) => (
 
 describe("a conversation opens in its own mode on the chat page, never reconfigured", () => {
   it("an ordinary chat stays in normal mode", async () => {
-    mocks.getSession.mockResolvedValue({
-      session_id: "sess_chat",
-      messages: [],
-      preferences: { workspace_mode: "chat", capability: "chat" },
-    });
+    handlers.getSession = () =>
+      jsonResponse({
+        session_id: "sess_chat",
+        messages: [],
+        preferences: { workspace_mode: "chat", capability: "chat" },
+      });
     render(unfiledView("sess_chat"));
     await waitFor(() => expect(screen.getByTestId("selected")).toHaveTextContent("sess_chat"));
     expect(screen.getByTestId("active")).toHaveTextContent("false");
@@ -318,13 +398,14 @@ describe("a conversation opens in its own mode on the chat page, never reconfigu
   });
 
   it("a conversation on a path keeps its path", async () => {
-    mocks.topic.mockResolvedValue(topic("path_1"));
-    mocks.getCourseSession.mockResolvedValue({ binding: null, course: null, proposals: [] });
-    mocks.getSession.mockResolvedValue({
-      session_id: "sess_path",
-      messages: [],
-      preferences: { workspace_mode: "mastery_path", mastery_path_id: "path_1" },
-    });
+    handlers.topic = () => jsonResponse(topic("path_1"));
+    handlers.getCourseSession = () => jsonResponse({ binding: null, course: null, proposals: [] });
+    handlers.getSession = () =>
+      jsonResponse({
+        session_id: "sess_path",
+        messages: [],
+        preferences: { workspace_mode: "mastery_path", mastery_path_id: "path_1" },
+      });
     render(unfiledView("sess_path"));
     await waitFor(() => expect(screen.getByTestId("selected")).toHaveTextContent("sess_path"));
     expect(screen.getByTestId("active")).toHaveTextContent("true");
@@ -333,12 +414,13 @@ describe("a conversation opens in its own mode on the chat page, never reconfigu
   });
 
   it("a pathless tutoring conversation opens in learning mode, outside a course", async () => {
-    mocks.getCourseSession.mockResolvedValue({ binding: null, course: null, proposals: [] });
-    mocks.getSession.mockResolvedValue({
-      session_id: "sess_unfiled",
-      messages: [],
-      preferences: { workspace_mode: "mastery_path", capability: "tm_mastery", mastery_session_mode: "study" },
-    });
+    handlers.getCourseSession = () => jsonResponse({ binding: null, course: null, proposals: [] });
+    handlers.getSession = () =>
+      jsonResponse({
+        session_id: "sess_unfiled",
+        messages: [],
+        preferences: { workspace_mode: "mastery_path", capability: "tm_mastery", mastery_session_mode: "study" },
+      });
     render(unfiledView("sess_unfiled"));
     await waitFor(() => expect(screen.getByTestId("selected")).toHaveTextContent("sess_unfiled"));
     expect(screen.getByTestId("mode")).toHaveTextContent("mastery_path");
@@ -354,23 +436,29 @@ function ViewHarness({ sessionId }: { sessionId: string }) {
 
 describe("proposal cards wait for a successful course view", () => {
   it("retries a failed read once, and stays unread when both fail", async () => {
-    mocks.getCourseSession.mockRejectedValue(courseError("network_error", 0));
+    handlers.getCourseSession = () => Promise.reject(new TypeError("offline"));
     render(<ViewHarness sessionId="sess_1" />);
-    await waitFor(() => expect(mocks.getCourseSession).toHaveBeenCalledTimes(2), { timeout: 4000 });
+    await waitFor(
+      () => expect(callsFor("GET", "/api/courses/sessions/sess_1")).toHaveLength(2),
+      { timeout: 4000 },
+    );
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 100));
     });
-    expect(mocks.getCourseSession).toHaveBeenCalledTimes(2);
+    expect(callsFor("GET", "/api/courses/sessions/sess_1")).toHaveLength(2);
     expect(screen.getByTestId("live")).toHaveTextContent("unread");
   });
 
   it("a successful retry makes the view readable", async () => {
-    mocks.getCourseSession
-      .mockRejectedValueOnce(courseError("network_error", 0))
-      .mockResolvedValue({ binding: null, course: null, proposals: [] });
+    let attempts = 0;
+    handlers.getCourseSession = () => {
+      attempts += 1;
+      if (attempts === 1) return Promise.reject(new TypeError("offline"));
+      return jsonResponse({ binding: null, course: null, proposals: [] });
+    };
     render(<ViewHarness sessionId="sess_1" />);
     await waitFor(() => expect(screen.getByTestId("live")).toHaveTextContent(/^read$/), { timeout: 4000 });
-    expect(mocks.getCourseSession).toHaveBeenCalledTimes(2);
+    expect(callsFor("GET", "/api/courses/sessions/sess_1")).toHaveLength(2);
   });
 });
 
@@ -417,20 +505,23 @@ const upgradeProposal = (overrides: Partial<Proposal> = {}): Proposal => ({
 
 describe("the upgrade card", () => {
   it("offers the existing course on 409 course_exists and files the conversation under it", async () => {
-    mocks.createCourse.mockRejectedValue(courseError("course_exists", 409, { existing: COURSE }));
+    handlers.createCourse = () =>
+      jsonResponse(
+        { detail: { code: "course_exists", message: "exists", existing: COURSE } },
+        409,
+      );
     render(<CourseBindingNotice proposal={upgradeProposal({ suggested_name: "线性代数" })} sessionId="sess_1" />);
     fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "math" } });
     fireEvent.click(screen.getByRole("button", { name: /升级为课程/ }));
     fireEvent.click(await screen.findByRole("button", { name: /归入既有课程/ }));
-    await waitFor(() =>
-      expect(mocks.putCourseBinding).toHaveBeenCalledWith("sess_1", {
-        course_id: "crs_1",
-        mode: "resolve",
-        proposal_id: "prop_up",
-      }),
-    );
+    await waitFor(() => expect(callsFor("PUT", "/api/courses/sessions/sess_1")).toHaveLength(1));
+    expect(callsFor("PUT", "/api/courses/sessions/sess_1")[0].json()).toEqual({
+      course_id: "crs_1",
+      mode: "resolve",
+      proposal_id: "prop_up",
+    });
     // The course view is read back for the conversation; nothing navigates.
-    await waitFor(() => expect(mocks.getCourseSession).toHaveBeenCalledWith("sess_1"));
+    await waitFor(() => expect(callsFor("GET", "/api/courses/sessions/sess_1").length).toBeGreaterThan(0));
     expect(mocks.replace).not.toHaveBeenCalled();
   });
 
@@ -452,17 +543,22 @@ describe("the upgrade card", () => {
 describe("the picker", () => {
   it("loads the opening list at once and debounces typing", async () => {
     render(<CoursePickerDialog open sessionId="sess_1" bindingState="none" onClose={vi.fn()} />);
-    await waitFor(() => expect(mocks.listCourses).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(callsFor("GET", "/api/courses")).toHaveLength(1));
     const search = screen.getByRole("searchbox");
     fireEvent.change(search, { target: { value: "线" } });
     fireEvent.change(search, { target: { value: "线性" } });
-    expect(mocks.listCourses).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(mocks.listCourses).toHaveBeenCalledTimes(2));
-    expect(mocks.listCourses.mock.calls[1][0]).toEqual(expect.objectContaining({ q: "线性" }));
+    expect(callsFor("GET", "/api/courses")).toHaveLength(1);
+    await waitFor(() => expect(callsFor("GET", "/api/courses")).toHaveLength(2));
+    expect(callsFor("GET", "/api/courses")[1].searchParams.get("q")).toBe("线性");
   });
 
   it("clears a failed search's error once a later search succeeds", async () => {
-    mocks.listCourses.mockRejectedValueOnce(courseError("network_error", 0));
+    let attempts = 0;
+    handlers.listCourses = () => {
+      attempts += 1;
+      if (attempts === 1) return Promise.reject(new TypeError("offline"));
+      return jsonResponse({ courses: [COURSE] });
+    };
     render(<CoursePickerDialog open sessionId="sess_1" bindingState="none" onClose={vi.fn()} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("无法连接服务器");
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "线" } });
@@ -470,19 +566,21 @@ describe("the picker", () => {
   });
 
   it("Escape and the backdrop do not close it while the create form is busy", async () => {
-    const lookup = deferred<{ exact: null; alias_hit: null; similar: [] }>();
-    mocks.lookupCourse.mockReturnValue(lookup.promise);
+    const lookup = deferred<Response>();
+    handlers.lookupCourse = () => lookup.promise;
     const onClose = vi.fn();
     const { container } = render(
       <CoursePickerDialog open sessionId="sess_1" bindingState="none" onClose={onClose} />,
     );
     fireEvent.submit(fillCreateForm("概率论"));
-    await waitFor(() => expect(mocks.lookupCourse).toHaveBeenCalled());
+    await waitFor(() => expect(callsFor("POST", "/api/courses/lookup")).toHaveLength(1));
     fireEvent.keyDown(document, { key: "Escape" });
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     fireEvent.mouseDown(container.firstElementChild as Element);
     expect(onClose).not.toHaveBeenCalled();
-    await act(async () => lookup.resolve({ exact: null, alias_hit: null, similar: [] }));
+    await act(async () =>
+      lookup.resolve(jsonResponse({ exact: null, alias_hit: null, similar: [] })),
+    );
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
 });
