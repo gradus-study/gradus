@@ -169,6 +169,23 @@ def test_build_modules_plan_reports_ownership_and_dependencies() -> None:
     assert plan["requirements"][0].startswith("deeptutor==")
 
 
+def test_build_modules_plan_keeps_own_and_module_requirements() -> None:
+    manifest = json.loads(
+        (ROOT / "deeptutor/modules/manifests/mastery.json").read_text(encoding="utf-8")
+    )
+    assert manifest["requirements"] and manifest["requires"] == ["knowledge"]
+
+    result = run_script("build_modules.py", "--plan", "--module", "mastery")
+
+    assert result.returncode == 0
+    requirements = json.loads(result.stdout)["requirements"]
+    assert requirements[: len(manifest["requirements"])] == manifest["requirements"]
+    assert [item.split("==")[0] for item in requirements[len(manifest["requirements"]) :]] == [
+        "deeptutor",
+        "deeptutor-knowledge",
+    ]
+
+
 def test_build_modules_plan_rejects_an_unknown_module() -> None:
     result = run_script("build_modules.py", "--plan", "--module", "does-not-exist")
 

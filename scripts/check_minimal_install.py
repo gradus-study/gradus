@@ -187,7 +187,7 @@ config._LLM_CONFIG_CACHE = config.LLMConfig(
 )
 try:
     # Sessions belong to an account. A home kept across an upgrade reuses the same one.
-    account = save_user("smoke", "no-password-login")
+    account = save_user("smoke", "no-password-login", role="admin")
     with account_context(account["id"]):
         asyncio.run(asyncio.wait_for(main(), timeout=30))
 finally:
