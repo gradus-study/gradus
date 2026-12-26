@@ -146,6 +146,10 @@ def libraries_shared_by(user_id: str) -> frozenset[str]:
         rows = writer.permission_rows()
     finally:
         writer.close()
+    if not rows:
+        # The default permissions are always there, so these are not the permissions in use:
+        # an incomplete answer, or all of them belong to another model.
+        raise ValueError("Casdoor named no permission at all")
     found = set()
     for row in rows:
         if str(row.get("effect") or "").lower() != "allow":

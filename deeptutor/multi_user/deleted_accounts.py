@@ -28,6 +28,7 @@ from .models import LOCAL_ADMIN_ID
 logger = logging.getLogger(__name__)
 
 KEPT_FOR = timedelta(days=30)
+CONFIRMED_AFTER = timedelta(hours=20)
 CHECK_EVERY_SECONDS = 24 * 3600
 
 _ID = re.compile(r"[A-Za-z0-9_-]+")
@@ -92,8 +93,10 @@ def remove_credentials(user_id: str) -> None:
     forget_id_tokens(user_id)
     delete_device_credentials_for_user(user_id)
     # Administrators share the storage of LOCAL_ADMIN_ID, which outlives each of them.
-    if user_id == LOCAL_ADMIN_ID or not _ID.fullmatch(user_id):
+    if user_id in {"", LOCAL_ADMIN_ID}:
         return
+    if not _ID.fullmatch(user_id):
+        raise _Refused("the id does not name one folder")
     secrets = paths.SYSTEM_ROOT / paths.USER_SECRETS_DIRNAME / user_id
     if secrets.is_symlink():
         secrets.unlink()
@@ -138,7 +141,7 @@ def _entries(stored: object) -> dict:
 
 
 def remove_expired(cleaners: Iterable[Cleaner] = (), *, now: datetime | None = None) -> None:
-    """Remove the data of every account that was deleted more than ``KEPT_FOR`` ago.
+    """Remove the data of every account whose time has been up since an earlier check.
 
     An account deleted before deletions were recorded has no date and is left alone.
     """
@@ -180,20 +183,24 @@ def _remove_if_expired(user_id: str, cleaners: Sequence[Cleaner], now: datetime)
             _write(stored)
             logger.info("Deleted account is back, its data stays user_id=%s", user_id)
             return
-        # A turn that was still running may have saved a renewed credential after the deletion.
-        remove_credentials(user_id)
-    if not _expired(stored[user_id], now):
+        try:
+            due = _confirmed_due(stored, user_id, now)
+        finally:
+            # A turn that was still running may have saved a renewed credential meanwhile.
+            remove_credentials(user_id)
+    if not due:
         return
     if user_id == LOCAL_ADMIN_ID or not _ID.fullmatch(user_id):
         raise _Refused("the id does not name one folder")
 
+    row = stored[user_id]
     places = _own_places(user_id)
     folders = [folder for folder in places if _is_there(folder)]
     kept, lists = _shared_libraries(user_id, folders)
     with _users_write():
         stored = _read()
         # The account may have come back while Casdoor was asked. From here on it cannot.
-        if not _still_deleted(user_id) or not _expired(stored.get(user_id, {}), now):
+        if not _still_deleted(user_id) or stored.get(user_id) != row:
             raise _Refused("the account changed meanwhile")
         stored[user_id]["removing"] = True
         _write(stored)
@@ -214,6 +221,38 @@ def _remove_if_expired(user_id: str, cleaners: Sequence[Cleaner], now: datetime)
             stored = _read()
             stored.pop(user_id, None)
             _write(stored)
+
+
+def _confirmed_due(stored: dict[str, dict], user_id: str, now: datetime) -> bool:
+    """Whether the time is up and already was at a check ``CONFIRMED_AFTER`` ago.
+
+    A clock that is ahead for a while then costs nobody their data. The time between the checks
+    counts, not their number: every start of the application checks at once.
+    """
+    row = stored[user_id]
+    if row.get("removing"):
+        return True
+    since = None
+    try:
+        if _expired(row, now):
+            since = _due_since(row, now)
+    finally:
+        if since != row.get("due_since"):
+            row.pop("due_since", None)
+            if since is not None:
+                row["due_since"] = since
+            _write(stored)
+    return since is not None and now - datetime.fromisoformat(since) >= CONFIRMED_AFTER
+
+
+def _due_since(row: dict, now: datetime) -> str | None:
+    """The mark of the first check that found the time up; None if it cannot be right."""
+    if row.get("due_since") is None:
+        return now.isoformat()
+    try:
+        return row["due_since"] if datetime.fromisoformat(row["due_since"]) <= now else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _expired(row: dict, now: datetime) -> bool:

@@ -11,6 +11,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import json
 import logging
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -54,6 +55,8 @@ def casdoor(provider, monkeypatch):  # noqa: F811
         "from_env",
         classmethod(lambda cls: cls(config, transport=httpx.MockTransport(provider))),
     )
+    default = permission("default", "tool:brainstorm", groups=["gradus/default-standard"])
+    provider.permissions = [default]
     return provider
 
 
@@ -107,14 +110,15 @@ def record() -> dict:
 
 
 def expire(user_id: str) -> None:
-    """Set the deletion back to 30 days ago."""
-    rewrite(user_id, (datetime.now(timezone.utc) - 30 * DAY).isoformat())
+    """Set the deletion back to 31 days ago, and the check that found the time up to yesterday."""
+    now = datetime.now(timezone.utc)
+    rewrite(user_id, (now - 31 * DAY).isoformat(), due_since=(now - DAY).isoformat())
 
 
-def rewrite(user_id: str, deleted_at) -> None:
+def rewrite(user_id: str, deleted_at, **more) -> None:
     write(
         deleted_accounts._record_file(),
-        json.dumps(record() | {user_id: {"deleted_at": deleted_at}}),
+        json.dumps(record() | {user_id: {"deleted_at": deleted_at, **more}}),
     )
 
 
@@ -296,7 +300,10 @@ def test_after_30_days_only_the_data_of_the_deleted_account_goes(ids, caplog):
     assert (home(ids["alice"]) / "user" / "chat_history.db").read_text() == "chat of alice"
 
     caplog.clear()
-    check(now=deleted_at + 30 * DAY)
+    due = deleted_at + 30 * DAY
+    check(now=due)
+    assert record()[ids["alice"]]["due_since"] == due.isoformat()
+    check(now=due + timedelta(hours=20))
     assert not home(ids["alice"]).exists()
     assert {name: tree(home(ids[name])) for name in others} == others
     assert (paths.ADMIN_WORKSPACE_ROOT / "user" / "chat_history.db").read_text() == "administrators"
@@ -309,6 +316,49 @@ def test_after_30_days_only_the_data_of_the_deleted_account_goes(ids, caplog):
     caplog.clear()
     check(now=deleted_at + 60 * DAY)
     assert caplog.records == []
+
+
+def test_checks_shortly_after_one_another_remove_nothing(ids):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    due = datetime.fromisoformat(record()[ids["alice"]]["deleted_at"]) + 30 * DAY
+    for minutes in (0, 1, 2, 20 * 60 - 1):
+        check(now=due + timedelta(minutes=minutes))
+        assert tree(home(ids["alice"])) == before
+        assert record()[ids["alice"]]["due_since"] == due.isoformat()
+
+
+@pytest.mark.parametrize("back", [DAY, -DAY], ids=["before it is due", "before the deletion"])
+def test_a_clock_that_was_ahead_for_a_while_removes_nothing(ids, back):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    deleted_at = datetime.fromisoformat(record()[ids["alice"]]["deleted_at"])
+    check(now=deleted_at + 365 * DAY)
+    check(now=deleted_at + back)
+    assert record() == {ids["alice"]: {"deleted_at": deleted_at.isoformat()}}
+    # The time that passed since the wrong check does not count.
+    check(now=deleted_at + 400 * DAY)
+    assert tree(home(ids["alice"])) == before
+    assert list(record()) == [ids["alice"]]
+
+
+@pytest.mark.parametrize("mark", ["2999-01-01T00:00:00+00:00", "2020-01-01T00:00:00", "?", 5])
+def test_a_mark_that_cannot_be_right_is_dropped(ids, mark):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    deleted_at = (datetime.now(timezone.utc) - 31 * DAY).isoformat()
+    rewrite(ids["alice"], deleted_at, due_since=mark)
+    check()
+    assert tree(home(ids["alice"])) == before
+    assert record() == {ids["alice"]: {"deleted_at": deleted_at}}
+
+
+def test_a_removal_that_has_begun_goes_on_whatever_the_clock_says(ids):
+    assert delete(ids)
+    rewrite(ids["alice"], "2999-01-01T00:00:00+00:00", removing=True)
+    check()
+    assert not home(ids["alice"]).exists()
+    assert record() == {}
 
 
 def test_the_time_does_not_depend_on_the_time_zone(ids, monkeypatch):
@@ -373,7 +423,11 @@ def test_an_account_that_came_back_keeps_its_data(ids):
     identity.save_user("returned", "hash", user_id=ids["alice"])
     give_credentials(ids["alice"])
     check()
-    assert before.items() <= tree(home(ids["alice"])).items() | before.items()
+    after = tree(home(ids["alice"]))
+    # The new credentials put a key into the list of libraries.
+    for files in (before, after):
+        del files["knowledge_bases/kb_config.json"]
+    assert before.items() <= after.items()
     assert (home(ids["alice"]) / "user" / "chat_history.db").read_text() == "chat of alice"
     assert credentials(ids["alice"]) == ALL
     assert record() == {}
@@ -416,7 +470,8 @@ def test_an_id_that_names_no_folder_of_an_account_removes_nothing(ids, caplog, u
     write(home("a") / "b" / "x", "x")
     write(paths.SYSTEM_ROOT / "user-secrets" / LOCAL_ADMIN_ID / "oauth.json", "shared")
     write(deleted_accounts._record_file(), "{}")
-    rewrite(user_id, "2020-01-01T00:00:00+00:00")
+    long_ago = "2020-01-01T00:00:00+00:00"
+    rewrite(user_id, long_ago, due_since=long_ago)
     before = [tree(paths.USERS_ROOT), tree(paths.SYSTEM_ROOT / "user-secrets")]
     check()
     assert [tree(paths.USERS_ROOT), tree(paths.SYSTEM_ROOT / "user-secrets")] == before
@@ -434,6 +489,31 @@ def test_a_folder_that_is_a_link_stays_and_so_does_its_target(ids, caplog):
     assert home(ids["alice"]).is_symlink()
     assert tree(home(ids["alice-b"])) == before
     assert "reason=its folder is a link or not a folder" in caplog.text
+
+
+def test_an_account_whose_id_names_no_folder_is_not_deleted(ids, casdoor):
+    identity.save_user("odd", "hash", user_id="u.odd")
+    casdoor.add_user("u.odd", "odd")
+    with pytest.raises(ProvisioningError, match="disabled but not deleted"):
+        delete(ids, "odd")
+    assert identity.get_user("odd")["disabled"] is True
+    assert not deleted_accounts._record_file().exists()
+
+
+def test_a_folder_listed_under_another_name_stays(ids, monkeypatch, caplog):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    expire(ids["alice"])
+    listed = os.listdir
+    # A file system that ignores case finds the folder and lists it as it was created.
+    monkeypatch.setattr(
+        deleted_accounts.os,
+        "listdir",
+        lambda path: [n.upper() if n == ids["alice"] else n for n in listed(path)],
+    )
+    check()
+    assert tree(home(ids["alice"])) == before
+    assert "reason=its folder has another name" in caplog.text
 
 
 def test_a_link_inside_the_data_is_removed_but_not_followed(ids, tmp_path):
@@ -476,7 +556,7 @@ def test_a_library_shared_with_others_stays_until_nobody_may_use_it(ids, casdoor
         assert list(record()) == [ids["alice"]]
     assert calls == [(ids["alice"], [home(ids["alice"])])] * 2
 
-    casdoor.permissions.clear()
+    del casdoor.permissions[1:]
     check()
     assert not home(ids["alice"]).exists()
     assert record() == {}
@@ -546,6 +626,39 @@ def test_everything_stays_while_casdoor_cannot_say_what_is_shared(ids, casdoor, 
     assert tree(home(ids["alice"])) == before
     check()
     assert not home(ids["alice"]).exists()
+
+
+@pytest.mark.parametrize("answer", ["nothing", "another model"])
+def test_everything_stays_if_casdoor_names_no_permission_at_all(ids, casdoor, answer, caplog):
+    share(casdoor, ids["alice"])
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    expire(ids["alice"])
+    if answer == "nothing":
+        casdoor.permissions.clear()
+    else:
+        for row in casdoor.permissions:
+            row["model"] = "gradus/other"
+    check()
+    assert tree(home(ids["alice"])) == before
+    assert list(record()) == [ids["alice"]]
+    assert "removing" not in record()[ids["alice"]]
+    assert f"kept user_id={ids['alice']} reason=ValueError" in caplog.text
+
+
+def test_everything_stays_if_a_shared_library_lies_outside_the_folders(
+    ids, casdoor, tmp_path, caplog
+):
+    root = home(ids["alice"]) / "knowledge_bases"
+    root.rename(tmp_path / "elsewhere")
+    root.symlink_to(tmp_path / "elsewhere")
+    share(casdoor, ids["alice"])
+    assert delete(ids)
+    before = [tree(home(ids["alice"])), tree(tmp_path / "elsewhere")]
+    expire(ids["alice"])
+    check()
+    assert [tree(home(ids["alice"])), tree(tmp_path / "elsewhere")] == before
+    assert "reason=a library shared with others is not an ordinary folder" in caplog.text
 
 
 # --- folders outside the account's own -----------------------------------------------------------
@@ -677,6 +790,36 @@ def test_an_account_recorded_again_with_its_id_has_its_data(ids):
         chat = paths.get_account_path_service().get_chat_history_db()
         assert chat.read_text() == "chat of alice"
     assert before.items() <= tree(home(ids["alice"])).items()
+
+
+def test_an_account_is_restored_by_the_documented_steps(ids, casdoor):
+    assert delete(ids)
+    before = tree(home(ids["alice"]))
+    assert casdoor.users[ids["alice"]]["isForbidden"] is True
+
+    identity.save_user("alice", "!", create_only=True, user_id=ids["alice"])
+    identity.set_disabled(ids["alice"], True, sync_provider=False)
+    assert identity.get_user("alice")["disabled"] is True
+    casdoor.users[ids["alice"]]["groups"] = ["gradus/all-users", "gradus/default-standard"]
+    with account_context(ids["boss"]):
+        assert identity.set_disabled(ids["alice"], False)
+
+    account = identity.get_user("alice")
+    assert (account["id"], account["role"], account["disabled"]) == (ids["alice"], "user", False)
+    assert casdoor.users[ids["alice"]]["isForbidden"] is False
+    later = datetime.now(timezone.utc) + 60 * DAY
+    check(now=later)
+    check(now=later + DAY)
+    assert before.items() <= tree(home(ids["alice"])).items()
+
+
+def test_a_name_that_was_given_away_cannot_be_restored(ids):
+    assert delete(ids)
+    new = identity.save_user("alice", "hash")["id"]
+    with pytest.raises(identity.UsernameConflict):
+        identity.save_user("alice", "!", create_only=True, user_id=ids["alice"])
+    assert identity.get_user("alice")["id"] == new
+    assert list(record()) == [ids["alice"]]
 
 
 # --- in the running application ------------------------------------------------------------------
