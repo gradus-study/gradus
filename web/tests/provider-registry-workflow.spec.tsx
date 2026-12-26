@@ -651,6 +651,7 @@ it("preserves typed add model input when the catalog gains another model", async
 it("restores a typed add model across a remount", async () => {
   window.history.replaceState(null, "", "/settings/llm?add=1&service=llm&provider=llm%3Alegacy&model=custom-unsaved");
   const view = await mountHarness("llm");
+  await screen.findByRole("region", { name: "Add model" });
   expect((screen.getByLabelText("Model ID") as HTMLInputElement).value).toBe("custom-unsaved");
   fireEvent.change(screen.getByLabelText("Configured provider"), { target: { value: "" } });
   expect(new URLSearchParams(window.location.search).has("provider")).toBe(false);
