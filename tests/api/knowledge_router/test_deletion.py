@@ -32,11 +32,57 @@ else:  # pragma: no cover - optional dependency in lightweight envs
 
 from tests.api.knowledge_router.support import (
     _build_app,
+    _store_entry,
 )
 
 
 @pytest.mark.xfail(
-    strict=True, reason="Legacy slash-containing catalog names make the storage scope unavailable"
+    strict=True,
+    raises=AssertionError,
+    reason="Authorization resolves the default alias before an exact library name",
+)
+@pytest.mark.parametrize("name", ["默认", "default", "current"])
+def test_delete_removes_the_named_library_not_the_default_one(name: str) -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(manager, "Algebra", {"path": "Algebra", "status": "ready"})
+    _store_entry(manager, name, {"path": name, "status": "ready"})
+    manager.set_default("Algebra")
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post("/api/knowledge-bases/delete", json={"name": name})
+
+    assert response.status_code == 200
+    assert (manager.base_dir / "Algebra").is_dir()
+    assert set(manager._load_config()["knowledge_bases"]) == {"Algebra"}
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="One legacy name with a slash makes every library of the account unavailable",
+)
+def test_a_legacy_name_with_a_slash_leaves_the_other_libraries_available() -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    _store_entry(manager, "Algebra", {"path": "Algebra", "status": "ready"})
+    # Creation refuses such a name now; catalogs written before that can hold one.
+    _store_entry(
+        manager,
+        "数学/物理",
+        {"type": "weknora", "server_url": "http://localhost:8080", "knowledge_base_id": "kb-1"},
+    )
+
+    app = _build_app()
+    with TestClient(app, headers=auth_headers(), raise_server_exceptions=False) as client:
+        listing = client.get("/api/knowledge-bases")
+        library = client.get("/api/knowledge-bases/Algebra/files")
+
+    assert (listing.status_code, library.status_code) == (200, 200)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="One legacy name with a slash makes every library of the account unavailable",
 )
 def test_delete_by_body_reaches_a_name_the_path_route_cannot(monkeypatch, tmp_path: Path) -> None:
     """A slash in the name breaks path addressing, not the manager.
