@@ -70,6 +70,18 @@ def test_missing_results_fail_instead_of_looking_like_no_skips(tmp_path: Path, c
     assert "gone.xml is missing" in capsys.readouterr().out
 
 
+def test_require_all_fails_for_skips_and_empty_results(tmp_path: Path, capsys) -> None:
+    results = tmp_path / "results.xml"
+    results.write_text(JUNIT)
+    assert main(["Runtime", str(results), "--require-all"]) == 1
+    assert "test(s) were skipped" in capsys.readouterr().out
+
+    empty = tmp_path / "empty.xml"
+    empty.write_text("<testsuites/>")
+    assert main(["Runtime", str(empty), "--require-all"]) == 1
+    assert "No tests ran" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     ("files", "listed", "problem"),
     [
