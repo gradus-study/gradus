@@ -30,6 +30,7 @@ permissions:
 env:
   PIP_INDEX_URL: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://mirrors.aliyun.com/pypi/simple/' || 'https://pypi.org/simple/' }}
   UV_DEFAULT_INDEX: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://mirrors.aliyun.com/pypi/simple/' || 'https://pypi.org/simple/' }}
+  DIFF_COVERAGE: ${{ github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch }}
   # npm also fetches the registry.npmjs.org addresses of a lockfile from this registry.
   npm_config_registry: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && 'https://registry.npmmirror.com' || 'https://registry.npmjs.org' }}
   PYTEST_WORKERS: ${{ contains(vars.CI_RUNS_ON, 'self-hosted') && '8' || '4' }}
@@ -237,6 +238,7 @@ jobs:
       - name: Pytest (offline suite)
         env:
           SHARD: ${{ matrix.shard }}
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.${{ strategy.job-index }}
           TIKTOKEN_CACHE_DIR: ${{ runner.tool_cache }}/tiktoken
           # Offline: accidental network calls fail fast. Set on this step only
           # (a job-level proxy would break checkout and pip).
@@ -246,8 +248,25 @@ jobs:
         # wall_clock: tests whose limit is close to their real time run afterwards, one at a time.
         # Exit code 5 means that this part holds none of them.
         run: |
-          bash .github/scripts/backend-tests.sh "$SHARD" -n "$PYTEST_WORKERS" -m "not wall_clock"
-          bash .github/scripts/backend-tests.sh "$SHARD" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
+          cov_args=()
+          append_args=()
+          if [ "$DIFF_COVERAGE" = true ]; then
+            export COVERAGE_CORE=sysmon
+            cov_args=(-p pytest_cov --cov=deeptutor --cov-report=)
+            append_args=(--cov-append)
+          fi
+          bash .github/scripts/backend-tests.sh "$SHARD" -n "$PYTEST_WORKERS" "${cov_args[@]}" -m "not wall_clock"
+          bash .github/scripts/backend-tests.sh "$SHARD" "${cov_args[@]}" "${append_args[@]}" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
+      - name: Save Python coverage shard
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-backend-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/.coverage.backend.${{ strategy.job-index }}
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 3
 
   tutor-tests:
     needs: changes
@@ -272,17 +291,45 @@ jobs:
       # The setup action keeps context variables out of new threads, as the image does for the backend.
       # tutor/service/start.sh drops that setting, so the tutor tests run without it.
       - name: Pytest (offline)
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.tutor
         # wall_clock: tests whose limit is close to their real time run afterwards, one at a time.
         run: |
-          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -n "$PYTEST_WORKERS" -m "not wall_clock" tests
-          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -m wall_clock tests
+          cov_args=()
+          append_args=()
+          if [ "$DIFF_COVERAGE" = true ]; then
+            export COVERAGE_CORE=sysmon
+            cov_args=(-p pytest_cov --cov=plugin --cov=service --cov-report=)
+            append_args=(--cov-append)
+          fi
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider "${cov_args[@]}" -n "$PYTEST_WORKERS" -m "not wall_clock" tests
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider "${cov_args[@]}" "${append_args[@]}" -m wall_clock tests
       - name: Frozen gates (each directory has its own conftest, so each runs in its own pytest)
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.tutor
         run: |
+          cov_args=()
+          append_args=()
+          if [ "$DIFF_COVERAGE" = true ]; then
+            export COVERAGE_CORE=sysmon
+            cov_args=(-p pytest_cov --cov=plugin --cov=service --cov-report=)
+            append_args=(--cov-append)
+          fi
           for gate in gates/*/; do
             echo "::group::$gate"
-            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider "$gate"
+            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider "${cov_args[@]}" "${append_args[@]}" "$gate"
             echo "::endgroup::"
           done
+      - name: Save tutor coverage
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-tutor
+          path: ${{ runner.temp }}/.coverage.tutor
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 3
 
   web:
     needs: changes
@@ -344,7 +391,26 @@ jobs:
       - run: '[ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0'
       - run: npm ci
       - name: Unit tests (vitest, worker count from vitest.config.mts)
-        run: npm run test:unit -- --shard=${{ matrix.shard }}
+        env:
+          SHARD: ${{ matrix.shard }}
+          WEB_COVERAGE_FILE: ${{ runner.temp }}/web.${{ strategy.job-index }}.lcov
+        run: |
+          if [ "$DIFF_COVERAGE" = true ]; then
+            npm run test:unit -- --coverage --coverage.reporter=lcov \
+              --coverage.reportsDirectory="$RUNNER_TEMP/web-coverage" --shard="$SHARD"
+            cp "$RUNNER_TEMP/web-coverage/lcov.info" "$WEB_COVERAGE_FILE"
+          else
+            npm run test:unit -- --shard="$SHARD"
+          fi
+      - name: Save web coverage shard
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-web-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/web.${{ strategy.job-index }}.lcov
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
 
   chat-engine:
     needs: changes
@@ -360,7 +426,64 @@ jobs:
         with:
           node-version: "22"
       - run: npm ci
-      - run: npm test
+      - name: Tests and coverage
+        env:
+          COVERAGE_DIR: ${{ runner.temp }}
+        run: |
+          if [ "$DIFF_COVERAGE" = true ]; then
+            npm run test:coverage
+          else
+            npm test
+          fi
+      - name: Save chat-engine coverage
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-chat-engine
+          path: ${{ runner.temp }}/chat-engine.lcov
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
+
+  diff-coverage:
+    needs: [changes, backend, tutor-tests, web-unit, chat-engine]
+    if: >-
+      always() &&
+      github.event_name == 'pull_request' &&
+      github.base_ref == github.event.repository.default_branch &&
+      !github.event.pull_request.draft &&
+      needs.changes.result == 'success' &&
+      needs.backend.result != 'failure' &&
+      needs.backend.result != 'cancelled' &&
+      needs.tutor-tests.result != 'failure' &&
+      needs.tutor-tests.result != 'cancelled' &&
+      needs.web-unit.result != 'failure' &&
+      needs.web-unit.result != 'cancelled' &&
+      needs.chat-engine.result != 'failure' &&
+      needs.chat-engine.result != 'cancelled'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-py315t
+      - run: python -m pip install coverage==7.18.0 pytest==9.2.0 pytest-xdist==3.9.0
+      - name: Test diff-coverage logic
+        run: >-
+          python -m pytest -q -c /dev/null -p no:cacheprovider -n 3
+          --import-mode=importlib --confcutdir=tests/checks tests/checks/test_diff_coverage.py
+      - name: Download test coverage shards
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: diff-coverage-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/diff-coverage
+      - name: Check changed executable lines
+        env:
+          REPORT_DIR: ${{ runner.temp }}/diff-coverage
+        # The checkout is the merge commit; its first parent is the main branch it was made from.
+        run: python scripts/checks/diff_coverage.py --base "HEAD^1" --reports "$REPORT_DIR" --summary "$GITHUB_STEP_SUMMARY"
 
   # A job that a path filter skipped is fine; one that failed or was cancelled is not. always() makes this job run,
   # and so report, in every one of those cases.
@@ -378,6 +501,7 @@ jobs:
       - web
       - web-unit
       - chat-engine
+      - diff-coverage
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 3
