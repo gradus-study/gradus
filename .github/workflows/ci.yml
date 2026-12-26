@@ -365,9 +365,22 @@ jobs:
           npm run contracts:check
           npm run architecture:check
           npm run typecheck
-          npm run test:node
+          if [ "$DIFF_COVERAGE" = true ]; then
+            NODE_TEST_COVERAGE_FILE="$RUNNER_TEMP/web-node.lcov" npm run test:node
+          else
+            npm run test:node
+          fi
           npx eslint . --cache --cache-strategy content --cache-location "$HOME/.cache/eslint/gradus/"
           npm run i18n:check
+      - name: Save web Node coverage
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-web-node
+          path: ${{ runner.temp }}/web-node.lcov
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
 
   web-unit:
     needs: changes
@@ -393,12 +406,11 @@ jobs:
       - name: Unit tests (vitest, worker count from vitest.config.mts)
         env:
           SHARD: ${{ matrix.shard }}
-          WEB_COVERAGE_FILE: ${{ runner.temp }}/web.${{ strategy.job-index }}.lcov
         run: |
           if [ "$DIFF_COVERAGE" = true ]; then
-            npm run test:unit -- --coverage --coverage.reporter=lcov \
+            npm run test:unit -- --coverage --coverage.reporter=json \
               --coverage.reportsDirectory="$RUNNER_TEMP/web-coverage" --shard="$SHARD"
-            cp "$RUNNER_TEMP/web-coverage/lcov.info" "$WEB_COVERAGE_FILE"
+            cp "$RUNNER_TEMP/web-coverage/coverage-final.json" "$RUNNER_TEMP/web.${{ strategy.job-index }}.json"
           else
             npm run test:unit -- --shard="$SHARD"
           fi
@@ -407,7 +419,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: diff-coverage-web-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/web.${{ strategy.job-index }}.lcov
+          path: ${{ runner.temp }}/web.${{ strategy.job-index }}.json
           if-no-files-found: error
           overwrite: true
           retention-days: 3
@@ -446,7 +458,7 @@ jobs:
           retention-days: 3
 
   diff-coverage:
-    needs: [changes, backend, tutor-tests, web-unit, chat-engine]
+    needs: [changes, backend, tutor-tests, web, web-unit, chat-engine]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
@@ -457,6 +469,8 @@ jobs:
       needs.backend.result != 'cancelled' &&
       needs.tutor-tests.result != 'failure' &&
       needs.tutor-tests.result != 'cancelled' &&
+      needs.web.result != 'failure' &&
+      needs.web.result != 'cancelled' &&
       needs.web-unit.result != 'failure' &&
       needs.web-unit.result != 'cancelled' &&
       needs.chat-engine.result != 'failure' &&

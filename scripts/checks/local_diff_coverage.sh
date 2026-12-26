@@ -6,7 +6,15 @@ base="${1:-origin/main}"
 reports="$(mktemp -d "$HOME/.cache/gradus-diff-coverage.XXXXXX")"
 backend_data="$reports/.coverage.backend.local"
 tutor_data="$reports/.coverage.tutor"
+web_source="$reports/web-source"
+git_common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
+git_binary="$(readlink -f "$(command -v git)")"
+git_mounts=(-v "$git_binary:/usr/local/bin/git:ro")
+if [[ "$git_binary" == /nix/store/* ]]; then
+  git_mounts+=(-v /nix/store:/nix/store:ro)
+fi
 mkdir -p "$reports/node-cache" "$reports/npm-web" "$reports/npm-chat" "$reports/chat-engine-dist"
+cp -a web "$web_source"
 
 echo "覆盖率报告保存在：$reports"
 
@@ -40,14 +48,16 @@ fi
   done
 )
 
-podman run --rm --pull=never -v "$PWD:/workspace:ro" \
-  -v "$reports/npm-web:/workspace/web/node_modules" -v "$reports:/reports" \
-  -v "$reports/node-cache:/root/.npm" -w /workspace/web \
+podman run --rm --pull=never -v "$PWD:$PWD:ro" \
+  -v "$web_source:$PWD/web" -v "$git_common_dir:$git_common_dir:ro" \
+  "${git_mounts[@]}" -v "$reports/npm-web:$PWD/web/node_modules" -v "$reports:/reports" \
+  -v "$reports/node-cache:/root/.npm" -w "$PWD/web" \
   docker.io/library/node:22.23.4-slim sh -c 'set -e
 npx --yes npm@11.19.0 ci
-./node_modules/.bin/vitest run --coverage --coverage.reporter=lcov \
+NODE_TEST_COVERAGE_FILE=/reports/web-node.lcov npm run test:node
+./node_modules/.bin/vitest run --coverage --coverage.reporter=json \
   --coverage.reportsDirectory=/reports/web-run --shard=1/1
-cp /reports/web-run/lcov.info /reports/web.0.lcov'
+cp /reports/web-run/coverage-final.json /reports/web.0.json'
 
 podman run --rm --pull=never -v "$PWD:/workspace:ro" \
   -v "$reports/npm-chat:/workspace/packages/chat-engine/node_modules" \

@@ -1,4 +1,5 @@
-import { readdirSync, rmSync, statSync } from "node:fs";
+// Modified by the Gradus project, 2026.
+import { mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,7 @@ const __dirname = path.dirname(__filename);
 const webRoot = path.resolve(__dirname, "..");
 const distRoot = path.join(webRoot, "dist", "node-tests");
 const testRoot = path.join(distRoot, "tests");
+const coverageFile = process.env.NODE_TEST_COVERAGE_FILE;
 
 function run(cmd, args) {
   const result = spawnSync(cmd, args, {
@@ -40,11 +42,13 @@ function collectTests(dir) {
 
 rmSync(distRoot, { recursive: true, force: true });
 
-run(process.execPath, [
+const compileArgs = [
   path.join(webRoot, "node_modules", "typescript", "bin", "tsc"),
   "-p",
   "tsconfig.node-tests.json",
-]);
+];
+if (coverageFile) compileArgs.push("--sourceMap", "--inlineSources", "--removeComments");
+run(process.execPath, compileArgs);
 
 const testFiles = collectTests(testRoot);
 if (testFiles.length === 0) {
@@ -52,9 +56,29 @@ if (testFiles.length === 0) {
   process.exit(1);
 }
 
-run(process.execPath, [
+const testArgs = [
   "-r",
   "./scripts/register-node-test-aliases.cjs",
-  "--test",
-  ...testFiles,
-]);
+];
+if (coverageFile) {
+  const rawCoverageFile = `${coverageFile}.raw`;
+  mkdirSync(path.dirname(coverageFile), { recursive: true });
+  testArgs.push(
+    "--experimental-test-coverage",
+    "--test-coverage-exclude=**/tests/**",
+    "--test-reporter=spec",
+    "--test-reporter-destination=stdout",
+    "--test-reporter=lcov",
+    `--test-reporter-destination=${rawCoverageFile}`,
+  );
+}
+testArgs.push("--test", ...testFiles);
+run(process.execPath, testArgs);
+
+if (coverageFile) {
+  run(process.execPath, [
+    path.join(webRoot, "scripts", "node-line-coverage.mjs"),
+    `${coverageFile}.raw`,
+    coverageFile,
+  ]);
+}
