@@ -631,7 +631,9 @@ class TestKbRecordVisibility:
         from deeptutor.services.parsing.engines import factory
 
         monkeypatch.setattr(parsing, "get_parse_service", lambda: FakeParseService())
-        monkeypatch.setattr(factory, "get_parser", lambda _engine: FakeParser())
+        # Replacing ``get_parser`` itself would outlive this test in every module that is
+        # first imported while it is replaced.
+        monkeypatch.setitem(factory._ENGINE_LOADERS, "mineru", lambda: FakeParser)
         monkeypatch.setattr(
             embedding_config,
             "get_embedding_config",

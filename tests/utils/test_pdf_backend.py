@@ -843,7 +843,10 @@ def test_reset_handles_missing_worker_mapping(monkeypatch):
 
 @pytest.mark.parametrize("asynchronous", [False, True])
 def test_retry_preserves_deadline(monkeypatch, asynchronous):
+    """The retry gets the 0.1 s that are left, not another 30 s."""
     pdf.shutdown()
+    now = 0.0
+    monkeypatch.setattr(pdf._pool, "monotonic", lambda: now)
     submitted = []
     threads = []
 
@@ -853,8 +856,9 @@ def test_retry_preserves_deadline(monkeypatch, asynchronous):
         if len(submitted) == 1:
 
             def reset():
+                nonlocal now
                 pdf.shutdown()
-                sleep(0.2)
+                now = 29.9
                 future.set_exception(BrokenProcessPool())
 
             thread = threading.Thread(target=reset)
@@ -866,11 +870,11 @@ def test_retry_preserves_deadline(monkeypatch, asynchronous):
     before = monotonic()
     with pytest.raises(TimeoutError, match="pool reset"):
         if asynchronous:
-            asyncio.run(pdf.async_page_count(b"input", timeout=0.3))
+            asyncio.run(pdf.async_page_count(b"input", timeout=30))
         else:
-            pdf.page_count(b"input", timeout=0.3)
+            pdf.page_count(b"input", timeout=30)
     assert len(submitted) == 2
-    assert monotonic() - before < 0.45
+    assert monotonic() - before < 15
     for thread in threads:
         thread.join()
 

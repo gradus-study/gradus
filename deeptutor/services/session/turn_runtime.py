@@ -4,6 +4,20 @@
 from __future__ import annotations
 
 from . import _turn_runtime_shared as _shared
+from ._turn_runtime_shared import (
+    extract_followup_question_context,
+    extract_selection_tutor_context,
+    format_followup_question_context,
+    format_selection_tutor_context,
+    looks_like_error_payload,
+    protected_spans,
+    repair_chinese_emphasis_for_persistence,
+    repair_chinese_emphasis_line,
+    resolve_selection_tutor_context,
+    resolve_turn_failure_metadata,
+    resolve_turn_outcome,
+    sanitize_session_title,
+)
 from .turns import (
     SessionTitleService,
     TurnContextAssembler,
@@ -51,4 +65,19 @@ def get_turn_runtime_manager() -> TurnRuntimeManager:
         return _runtime_instances[key]
 
 
-__all__ = ["TurnRuntimeManager", "get_turn_runtime_manager"]
+__all__ = [
+    "TurnRuntimeManager",
+    "extract_followup_question_context",
+    "extract_selection_tutor_context",
+    "format_followup_question_context",
+    "format_selection_tutor_context",
+    "get_turn_runtime_manager",
+    "looks_like_error_payload",
+    "protected_spans",
+    "repair_chinese_emphasis_for_persistence",
+    "repair_chinese_emphasis_line",
+    "resolve_selection_tutor_context",
+    "resolve_turn_failure_metadata",
+    "resolve_turn_outcome",
+    "sanitize_session_title",
+]

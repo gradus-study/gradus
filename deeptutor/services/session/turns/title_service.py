@@ -12,9 +12,9 @@ from deeptutor.core.stream import StreamEvent, StreamEventType
 
 from .._turn_runtime_shared import (
     _clip_text,
-    _looks_like_error_payload,
-    _sanitize_session_title,
     _TurnExecution,
+    looks_like_error_payload,
+    sanitize_session_title,
 )
 
 logger = logging.getLogger(__name__)
@@ -136,10 +136,10 @@ class SessionTitleService:
             # inner task copies it; with no task model configured it is a no-op.
             with task_llm_scope(TaskKind.SESSION_TITLE):
                 raw_title = await asyncio.wait_for(_collect_title(), timeout=20.0)
-            if _looks_like_error_payload(raw_title):
+            if looks_like_error_payload(raw_title):
                 logger.debug("Title model streamed an error payload — falling back")
                 raw_title = ""
-            title = _sanitize_session_title(raw_title)
+            title = sanitize_session_title(raw_title)
         except asyncio.TimeoutError:
             logger.debug("Title LLM call timed out — falling back")
         except Exception:
