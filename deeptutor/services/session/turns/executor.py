@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 import contextlib
 from contextvars import Token
 import logging
@@ -64,6 +64,12 @@ logger = logging.getLogger(__name__)
 TEACHING_PARSE_WAIT_S = 5.0
 
 
+#: How long a cancelled turn may still take to store and announce its complete answer.
+_FINISH_GRACE_SECONDS = 5.0
+#: After that it is cancelled this often, for a step that lets a cancellation pass.
+_FINISH_CANCEL_INTERVAL_SECONDS = 0.5
+
+
 def _card_inputs(answer: Any, skip: Any):
     """Project untrusted card payloads onto the academic card value contract."""
     from deeptutor.learning.turn_hooks import CardAnswer, CardSkip
@@ -87,6 +93,35 @@ def _mastery_mode_after_turn(context: Any) -> str:
     return str(
         metadata.get("pending_mastery_session_mode") or metadata.get("mastery_session_mode") or ""
     )
+
+
+async def _finish_despite_cancellation(
+    execution: _TurnExecution, work: Coroutine[Any, Any, None]
+) -> None:
+    """Await ``work``; a cancellation that arrives meanwhile is raised after it.
+
+    Work that hangs is cancelled ``_FINISH_GRACE_SECONDS`` after that, so it
+    cannot hold up a shutdown. A turn that lost its lease may not write any
+    more: its work is cancelled at once.
+    """
+    clock = asyncio.get_running_loop().time
+    task = asyncio.create_task(work)
+    deadline: float | None = None
+    while not task.done():
+        wait = None if deadline is None else deadline - clock()
+        if wait is not None and wait <= 0:
+            task.cancel()
+            wait = _FINISH_CANCEL_INTERVAL_SECONDS
+        try:
+            await asyncio.wait({task}, timeout=wait)
+        except asyncio.CancelledError:
+            if execution.lease_lost:
+                deadline = clock()
+            elif deadline is None:
+                deadline = clock() + _FINISH_GRACE_SECONDS
+    task.result()
+    if deadline is not None:
+        raise asyncio.CancelledError
 
 
 class TurnExecutor:
@@ -268,6 +303,7 @@ class TurnExecutor:
         generated_attachments: list[dict[str, Any]] = []
         seen_artifact_urls: set[str] = set()
         stream_done_sent = False
+        answer_save: asyncio.Task[int | str] | None = None
         llm_scope_token: Token[LLMConfig | None] | None = None
         reset_active_llm_selection: Callable[[Token[LLMConfig | None] | None], None] | None = None
         # One queue per turn for ``ask_user`` style pause-resume.
@@ -1203,104 +1239,97 @@ class TurnExecutor:
                 str(payload.get("language", "en") or "en"),
             )
 
-            # Assistant continues the same branch as the user message it
-            # answers. If we just persisted a new user row we chain off
-            # that; if we did not (regenerate path) and the caller pinned a
-            # parent, we use it; otherwise we let the store auto-append
-            # (legacy behavior).
-            if new_user_message_id is not None:
-                assistant_message_id = await self.store.add_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=assistant_content,
-                    capability=capability_name,
-                    events=[],
-                    attachments=generated_attachments or None,
-                    parent_message_id=new_user_message_id,
-                    metadata=assistant_provider_metadata,
+            turn_status = ""
+
+            async def _finish_turn() -> None:
+                """Save the complete answer, end the turn and send DONE."""
+                nonlocal answer_save, assistant_message_id, course_message_id
+                nonlocal course_turn_status, pending_done_event, stream_done_sent, turn_status
+
+                # Assistant continues the same branch as the user message it
+                # answers. If we just persisted a new user row we chain off
+                # that; if we did not (regenerate path) and the caller pinned a
+                # parent, we use it; otherwise we let the store auto-append
+                # (legacy behavior).
+                parent: dict[str, Any] = {}
+                if new_user_message_id is not None:
+                    parent = {"parent_message_id": new_user_message_id}
+                elif branch_parent_explicit:
+                    parent = {"parent_message_id": branch_parent_id}
+                elif is_regenerate and payload.get("regenerated_from_message_id") is not None:
+                    # Regenerate reuses the saved user row; keep its explicit
+                    # link to hide an older failed attempt.
+                    parent = {"parent_message_id": payload["regenerated_from_message_id"]}
+                self._check_turn_ownership(execution)
+                # Kept apart: the write goes on when the wait for it is
+                # cancelled, and the branch below must learn what became of it.
+                answer_save = asyncio.create_task(
+                    self.store.add_message(
+                        session_id=session_id,
+                        role="assistant",
+                        content=assistant_content,
+                        capability=capability_name,
+                        events=[],
+                        attachments=generated_attachments or None,
+                        metadata=assistant_provider_metadata,
+                        **parent,
+                    )
                 )
-            elif branch_parent_explicit:
-                assistant_message_id = await self.store.add_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=assistant_content,
-                    capability=capability_name,
-                    events=[],
-                    attachments=generated_attachments or None,
-                    parent_message_id=branch_parent_id,
-                    metadata=assistant_provider_metadata,
+                assistant_message_id = await asyncio.shield(answer_save)
+                self._check_turn_ownership(execution)
+                await self.store.link_turn_message(turn_id, assistant_message_id)
+                course_message_id = assistant_message_id
+                turn_status, turn_error = _resolve_turn_outcome(
+                    assistant_events,
+                    pending_done_event,
                 )
-            elif is_regenerate and payload.get("regenerated_from_message_id") is not None:
-                # Regenerate reuses the saved user row; keep its explicit
-                # link to hide an older failed attempt.
-                assistant_message_id = await self.store.add_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=assistant_content,
-                    capability=capability_name,
-                    events=[],
-                    attachments=generated_attachments or None,
-                    parent_message_id=payload["regenerated_from_message_id"],
-                    metadata=assistant_provider_metadata,
+                failure_code, retryable = _resolve_turn_failure_metadata(assistant_events)
+                if pending_done_event is None:
+                    pending_done_event = StreamEvent(
+                        type=StreamEventType.DONE,
+                        source=capability_name,
+                        metadata={"status": turn_status},
+                    )
+                else:
+                    pending_done_event.metadata = {
+                        **pending_done_event.metadata,
+                        "status": turn_status,
+                    }
+                if failure_code:
+                    pending_done_event.metadata["error_code"] = failure_code
+                if retryable:
+                    pending_done_event.metadata["retryable"] = True
+                pending_done_event.metadata = {**pending_done_event.metadata, **_persisted_ids()}
+                # Commit all non-terminal events and the terminal row before DONE
+                # becomes visible. The DONE envelope itself is then appended and
+                # synchronously flushed, so a reconnect can never observe a
+                # terminal row with a missing durable event prefix.
+                await self._flush_buffered_events(execution)
+                transitioned = await self._transition_execution(
+                    execution,
+                    turn_status,
+                    turn_error,
+                    failure_code=failure_code,
+                    retryable=retryable,
                 )
-            else:
-                assistant_message_id = await self.store.add_message(
-                    session_id=session_id,
-                    role="assistant",
-                    content=assistant_content,
-                    capability=capability_name,
-                    events=[],
-                    attachments=generated_attachments or None,
-                    metadata=assistant_provider_metadata,
-                )
-            await self.store.link_turn_message(turn_id, assistant_message_id)
-            course_message_id = assistant_message_id
-            turn_status, turn_error = _resolve_turn_outcome(
-                assistant_events,
-                pending_done_event,
-            )
-            failure_code, retryable = _resolve_turn_failure_metadata(assistant_events)
-            if pending_done_event is None:
-                pending_done_event = StreamEvent(
-                    type=StreamEventType.DONE,
-                    source=capability_name,
-                    metadata={"status": turn_status},
-                )
-            else:
-                pending_done_event.metadata = {
-                    **pending_done_event.metadata,
-                    "status": turn_status,
-                }
-            if failure_code:
-                pending_done_event.metadata["error_code"] = failure_code
-            if retryable:
-                pending_done_event.metadata["retryable"] = True
-            pending_done_event.metadata = {**pending_done_event.metadata, **_persisted_ids()}
-            # Commit all non-terminal events and the terminal row before DONE
-            # becomes visible. The DONE envelope itself is then appended and
-            # synchronously flushed, so a reconnect can never observe a
-            # terminal row with a missing durable event prefix.
-            await self._flush_buffered_events(execution)
-            transitioned = await self._transition_execution(
-                execution,
-                turn_status,
-                turn_error,
-                failure_code=failure_code,
-                retryable=retryable,
-            )
-            if not transitioned:
-                execution.lease_lost = True
-                raise asyncio.CancelledError
-            if turn_status in {"failed", "cancelled"}:
-                course_turn_status = turn_status
-            # The terminal row is durable, so release admission before DONE
-            # lets a client immediately submit its next turn. The open tail
-            # keeps the subscribers for DONE and the title.
-            await self._open_turn_tail(execution)
-            await self._release_turn_lease(execution)
-            await self._publish_live_event(execution, pending_done_event)
-            stream_done_sent = True
-            await self._flush_buffered_events(execution)
+                if not transitioned:
+                    execution.lease_lost = True
+                    raise asyncio.CancelledError
+                if turn_status in {"failed", "cancelled"}:
+                    course_turn_status = turn_status
+                # The terminal row is durable, so release admission before DONE
+                # lets a client immediately submit its next turn. The open tail
+                # keeps the subscribers for DONE and the title.
+                await self._open_turn_tail(execution)
+                await self._release_turn_lease(execution)
+                await self._publish_live_event(execution, pending_done_event)
+                stream_done_sent = True
+                await self._flush_buffered_events(execution)
+
+            # The answer is complete. A shutdown or a cancellation from here on
+            # must not leave it saved without its turn being finished, nor have
+            # the branch below save it again.
+            await _finish_despite_cancellation(execution, _finish_turn())
             if not is_regenerate and turn_status == "completed":
                 # Title generation is post-turn metadata. Keep it after DONE
                 # so the composer and duration clock stop as soon as the
@@ -1336,13 +1365,21 @@ class TurnExecutor:
             # targeted in-place swap is unreachable).
             await self._flush_buffered_events(execution)
         except asyncio.CancelledError:
-            if not stream_done_sent:
-                # A turn whose DONE already went out keeps its terminal status.
+            if not stream_done_sent and not execution.terminal_persisted:
+                # A turn that already ended keeps its terminal status.
                 course_turn_status = "cancelled"
             if execution.lease_lost:
                 # The owner can no longer prove it holds the fencing token.
                 # Do not publish or persist anything else; leader recovery
                 # preserves the shared stream and writes worker_lost.
+                if answer_save is not None:
+                    answer_save.cancel()
+                raise
+            if stream_done_sent or execution.terminal_persisted:
+                # The turn is over and its answer saved: nothing is left to
+                # store, and no other status or end may follow.
+                with contextlib.suppress(Exception):
+                    await self._flush_buffered_events(execution)
                 raise
             terminal_status = "failed" if execution.shutdown_requested else "cancelled"
             terminal_error = (
@@ -1352,21 +1389,20 @@ class TurnExecutor:
             )
             failure_code = "server_shutdown" if execution.shutdown_requested else ""
             retryable = execution.shutdown_requested
-            if not stream_done_sent:
-                await self._publish_live_event(
-                    execution,
-                    StreamEvent(
-                        type=StreamEventType.ERROR,
-                        source=capability_name,
-                        content=terminal_error,
-                        metadata={
-                            "turn_terminal": True,
-                            "status": terminal_status,
-                            "error_code": failure_code,
-                            "retryable": retryable,
-                        },
-                    ),
-                )
+            await self._publish_live_event(
+                execution,
+                StreamEvent(
+                    type=StreamEventType.ERROR,
+                    source=capability_name,
+                    content=terminal_error,
+                    metadata={
+                        "turn_terminal": True,
+                        "status": terminal_status,
+                        "error_code": failure_code,
+                        "retryable": retryable,
+                    },
+                ),
+            )
             with contextlib.suppress(Exception):
                 await self._flush_buffered_events(execution)
             # Best-effort: persist what the turn already produced (streamed
@@ -1377,7 +1413,23 @@ class TurnExecutor:
             # suppressed separately so the status update below always runs —
             # a turn left "running" gets mislabelled as a restart orphan.
             partial_content = _persisted_answer()
-            if partial_content or generated_attachments or assistant_events:
+            answer_may_be_saved = False
+            if answer_save is not None and assistant_message_id is None:
+                await asyncio.wait({answer_save}, timeout=_FINISH_GRACE_SECONDS)
+                if not answer_save.done():
+                    # It most likely still succeeds: a second copy is worse.
+                    answer_may_be_saved = True
+                    logger.warning(
+                        "Turn %s ended while its answer was still being stored; not storing it again",
+                        turn_id,
+                    )
+                elif not answer_save.cancelled() and answer_save.exception() is None:
+                    assistant_message_id = answer_save.result()
+            if (
+                assistant_message_id is None
+                and not answer_may_be_saved
+                and (partial_content or generated_attachments or assistant_events)
+            ):
                 with contextlib.suppress(Exception):
                     assistant_message_id = await asyncio.shield(
                         self.store.add_message(
@@ -1414,10 +1466,11 @@ class TurnExecutor:
                             ),
                         )
                     )
-                    with contextlib.suppress(Exception):
-                        await asyncio.shield(
-                            self.store.link_turn_message(turn_id, assistant_message_id)
-                        )
+            if assistant_message_id is not None:
+                with contextlib.suppress(Exception):
+                    await asyncio.shield(
+                        self.store.link_turn_message(turn_id, assistant_message_id)
+                    )
             transitioned = False
             with contextlib.suppress(Exception):
                 transitioned = await self._transition_execution(
@@ -1427,7 +1480,7 @@ class TurnExecutor:
                     failure_code=failure_code,
                     retryable=retryable,
                 )
-            if not stream_done_sent and transitioned:
+            if transitioned:
                 await self._open_turn_tail(execution)
                 await self._release_turn_lease(execution)
                 await self._publish_live_event(
@@ -1448,7 +1501,7 @@ class TurnExecutor:
                     await self._flush_buffered_events(execution)
             raise
         except Exception as exc:
-            if not course_turn_status:
+            if not course_turn_status and not execution.terminal_persisted:
                 course_turn_status = "failed"
             failure_code = str(getattr(exc, "error_code", "") or "")
             retryable_attr = getattr(exc, "retryable", None)
@@ -1456,7 +1509,8 @@ class TurnExecutor:
             resolved_failure_code = failure_code or "internal_error"
             resolved_retryable = retryable if failure_code else True
             shown_error = error_text(exc, language=str(payload.get("language", "en") or "en"))
-            if stream_done_sent:
+            if stream_done_sent or execution.terminal_persisted:
+                # The turn has ended: no other status or end may follow.
                 logger.error(
                     "Post-stream persistence for turn %s failed, shown as %r: %s",
                     turn_id,
@@ -1464,19 +1518,8 @@ class TurnExecutor:
                     exc,
                     exc_info=True,
                 )
-                # Suppress each step separately: a flush failure must not
-                # also skip the status update, or the turn stays "running"
-                # forever and gets mislabelled as a server-restart orphan.
                 with contextlib.suppress(Exception):
                     await self._flush_buffered_events(execution)
-                with contextlib.suppress(Exception):
-                    await self._transition_execution(
-                        execution,
-                        "failed",
-                        shown_error,
-                        failure_code=resolved_failure_code,
-                        retryable=resolved_retryable,
-                    )
             else:
                 logger.error(
                     "Turn %s failed, shown as %r: %s", turn_id, shown_error, exc, exc_info=True
