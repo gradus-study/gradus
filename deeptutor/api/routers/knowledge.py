@@ -128,6 +128,7 @@ from deeptutor.services.rag.linked_kb import (
     stored_path_allowed,
 )
 from deeptutor.services.rag.opening_index import OPENING_WAIT_SECONDS, OpeningIndexes
+from deeptutor.services.rag.opening_index import files_moved as move_opening_indexes
 from deeptutor.services.rag.opening_index import find as find_opening_index
 from deeptutor.services.rag.pipelines.cheap_first.coverage import (
     failed_documents,
@@ -3633,6 +3634,9 @@ async def move_kb_file(kb_name: str, payload: MoveFilePayload):
     )
     VisualAssetStore(manager.get_knowledge_base_path(kb_name)).move_source(
         source_rel, dest.relative_to(raw_dir.resolve()).as_posix()
+    )
+    await asyncio.to_thread(
+        move_opening_indexes, manager.get_knowledge_base_path(kb_name), material_paths, dest
     )
     return {"status": "ok", "path": dest.relative_to(raw_dir.resolve()).as_posix()}
 

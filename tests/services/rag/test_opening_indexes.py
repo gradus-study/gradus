@@ -279,7 +279,8 @@ def test_a_file_that_enters_a_library_gets_its_index_at_once(library, tmp_path):
                 await asyncio.sleep(0.02)
         await indexes.stop()
         opening_index.files_added(library, [add(library, "after.pdf")])
-        assert not indexes._begun
+        await asyncio.sleep(0)
+        assert not indexes._added
 
     asyncio.run(run())
 
@@ -302,3 +303,84 @@ def test_a_new_library_builds_for_the_files_it_starts_with(library, monkeypatch)
     assert [(kb.resolve(), [one.resolve() for one in paths]) for kb, paths in named] == [
         (library, [path])
     ]
+
+
+async def _until_found(library: Path, path: Path) -> None:
+    async with asyncio.timeout(30):
+        while find(library, path) is None:
+            await asyncio.sleep(0.02)
+
+
+def test_a_reader_waits_for_one_of_many_new_files_at_most(library, builds):
+    new = [add(library, f"{number}.pdf") for number in range(6)]
+    wanted = add(library, "wanted.pdf")
+
+    async def run():
+        indexes = OpeningIndexes()
+        indexes.listen()
+        opening_index.files_added(library, new)
+        async with asyncio.timeout(30):
+            while not builds:
+                await asyncio.sleep(0.01)
+        await indexes.prepare(library, wanted)
+        await indexes.stop()
+
+    asyncio.run(run())
+    assert builds.index("wanted.pdf") <= 2
+
+
+def test_nothing_starts_after_the_stop(library, builds):
+    path = add(library)
+
+    async def run():
+        indexes = OpeningIndexes()
+        indexes.listen()
+        opening_index.files_added(library, [path])
+        await indexes.stop()
+        await asyncio.sleep(0.05)
+        assert not indexes._added
+
+    asyncio.run(run())
+    assert builds == []
+
+
+def test_a_moved_file_and_one_sent_again_keep_an_index(library):
+    path = add(library)
+
+    async def run():
+        indexes = OpeningIndexes()
+        indexes.listen()
+        await indexes.prepare(library, path)
+        folder = library / "raw" / "elsewhere"
+        shutil.move(library / "raw" / "book.pdf", library / "raw" / "unit" / "book.pdf")
+        (library / "raw" / "unit").rename(folder)
+        opening_index.files_moved(library, ["book.pdf"], folder)
+        await _until_found(library, folder / "book.pdf")
+        assert kept(library) == [".tail"]
+
+        os.utime(folder / "book.pdf", (5, 5))
+        assert find(library, folder / "book.pdf") is None
+        adder = DocumentAdder(
+            kb_name=library.name, base_dir=str(library.parent), rag_provider="tm_fts"
+        )
+        known = {"elsewhere/book.pdf": adder._get_file_hash(folder / "book.pdf")}
+        adder.get_ingested_hashes = lambda: known
+        assert await asyncio.to_thread(adder.add_documents, [str(folder / "book.pdf")]) == []
+        await _until_found(library, folder / "book.pdf")
+        await indexes.stop()
+
+    asyncio.run(run())
+
+
+def test_a_file_deleted_before_its_turn_is_no_failure(library, caplog):
+    path = add(library)
+
+    async def run():
+        indexes = OpeningIndexes()
+        target = opening_index._wanted(library, path)
+        path.unlink()
+        await indexes._build(library, path, target)
+        assert not indexes._stopped
+
+    asyncio.run(run())
+    assert "could not be built" not in caplog.text

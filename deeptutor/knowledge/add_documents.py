@@ -324,6 +324,7 @@ class DocumentAdder:
 
         ingested_hashes = self.get_ingested_hashes()
         files_to_process: list[Path] = []
+        sent_again: list[Path] = []
         resolved_source_root = Path(source_root).resolve() if source_root else None
         deleted = deleted_files(self.raw_dir.parent)
 
@@ -344,6 +345,7 @@ class DocumentAdder:
             )
             if current_hash in known and not allow_duplicates:
                 logger.info(f"Skipped (content already indexed): {source_path.name}")
+                sent_again.append(source_path)
                 continue
 
             # Files already saved under raw/ (e.g. by the upload route, possibly
@@ -372,7 +374,8 @@ class DocumentAdder:
 
         from deeptutor.services.rag.opening_index import files_added
 
-        files_added(self.raw_dir.parent, files_to_process)
+        # One that was sent again has a new date, and its opening index goes by that.
+        files_added(self.raw_dir.parent, [*files_to_process, *sent_again])
         return files_to_process
 
     async def process_new_documents(

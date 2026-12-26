@@ -172,7 +172,10 @@ class OpeningIndexes:
         self._stopped: set[Path] = set()
         self._one_at_a_time = asyncio.Semaphore(1)
         self._sweep: asyncio.Task[None] | None = None
-        self._begun: set[asyncio.Task[None]] = set()
+        self._listens = False
+        self._added: set[asyncio.Task[None]] = set()
+        #: Held for all files that came in, so that a reader waits for one of them at most.
+        self._adding = asyncio.Lock()
 
     @classmethod
     def of(cls, app: object) -> OpeningIndexes:
@@ -185,13 +188,20 @@ class OpeningIndexes:
     def listen(self) -> None:
         """From now on build for the files that :func:`files_added` names."""
         global _listening
+        self._listens = True
         _listening = (self, asyncio.get_running_loop())
 
     def _begin(self, kb_dir: Path, paths: list[Path]) -> None:
-        for path in paths:
-            task = asyncio.create_task(self.prepare(kb_dir, path))
-            self._begun.add(task)
-            task.add_done_callback(self._begun.discard)
+        if not self._listens:  # Stopped since the files were named.
+            return
+        task = asyncio.create_task(self._prepare_added(kb_dir, paths))
+        self._added.add(task)
+        task.add_done_callback(self._added.discard)
+
+    async def _prepare_added(self, kb_dir: Path, paths: list[Path]) -> None:
+        async with self._adding:
+            for path in paths:
+                await self.prepare(kb_dir, path)
 
     async def prepare(self, kb_dir: Path, path: Path, *, wait: float | None = None) -> None:
         """Build the index of ``path`` if it needs one.
@@ -225,6 +235,8 @@ class OpeningIndexes:
         except FileNotFoundError:
             pass  # Deleted meanwhile.
         except (IsolatedWorkerError, IsolatedWorkerTimeout, OSError) as error:
+            if getattr(error, "remote_type", "") == "FileNotFoundError":
+                return  # Deleted meanwhile, as the limited process saw it.
             self._stopped.add(target)
             logger.warning("The opening index for %s could not be built: %s", shown, error)
 
@@ -241,10 +253,11 @@ class OpeningIndexes:
 
     async def stop(self) -> None:
         global _listening
+        self._listens = False
         if _listening is not None and _listening[0] is self:
             _listening = None
         await self.stop_sweep()
-        building = [*self._begun, *self._building.values()]
+        building = [*self._added, *self._building.values()]
         for task in building:
             task.cancel()
         await asyncio.gather(*building, return_exceptions=True)
@@ -290,11 +303,20 @@ def files_added(kb_dir: Path, paths: Iterable[Path]) -> None:
         loop.call_soon_threadsafe(indexes._begin, kb_dir, inside)
 
 
+def files_moved(kb_dir: Path, names: Iterable[str], to: Path) -> None:
+    """``names`` below ``raw/`` are gone, and ``to`` is the file or folder they became."""
+    with contextlib.suppress(OSError):  # The sweep at the next start finds the rest.
+        for name in names:
+            forget(kb_dir, name)
+        files_added(kb_dir, [to] if to.is_file() else to.rglob("*"))
+
+
 __all__ = [
     "OPENING_WAIT_SECONDS",
     "IndexedPdf",
     "OpeningIndexes",
     "files_added",
+    "files_moved",
     "find",
     "forget",
     "is_unchanged",
