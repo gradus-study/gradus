@@ -358,6 +358,36 @@ test("a preview keeps the seed rows of a disjoint legacy tool event", () => {
   );
 });
 
+test("legacy citations keep distinct blocks from the same page after a saved turn is reopened", () => {
+  const first = {
+    type: "rag",
+    kb_name: "math kb",
+    document_key: "unit/source.pdf",
+    page: 12,
+    block_ids: ["block-a"],
+    title: "Block A",
+  };
+  const second = { ...first, block_ids: ["block-b"], title: "Block B" };
+  const preview = compactTracePreview([
+    {
+      ...event("sources", "", { sources: [first] }),
+      seq: 2,
+      turn_id: "turn-1",
+    },
+    {
+      ...event("sources", "", { sources: [second] }),
+      seq: 3,
+      turn_id: "turn-1",
+    },
+    { ...event("done", "", { status: "completed" }), seq: 4, turn_id: "turn-1" },
+  ]);
+
+  const source = preview.events.find(item => item.type === "sources");
+  const rows = (source?.metadata as { sources: Array<Record<string, unknown>> }).sources;
+  assert.deepEqual(rows.map(row => row.title), ["Block A", "Block B"]);
+  assert.equal(preview.truncated, false);
+});
+
 test("the merged sources event spends one of the preview's event slots", () => {
   // Selection fills `maxEvents` ordinary rows and then appended the sources
   // event, so a bounded preview came out one event over its budget.

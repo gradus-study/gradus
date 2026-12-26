@@ -141,10 +141,28 @@ test('sent attachments and library slides expose the correct file shape', async 
     filename: '课件.pptx',
   })
   assert.equal(decodeLibrarySlidesId(encodeReaderBookId('kb', 'book.pdf')), null)
-  globalThis.fetch = (async () => new Response(null, { status: 404 })) as typeof fetch
   const source = new AttachmentReaderDataSource()
   const deletedId = encodeReaderAttachmentId({ kind: 'deleted', filename: 'missing.txt' })
   const deleted = await source.getBook(deletedId)
   assert.equal(deleted.unavailable, 'deleted')
   assert.equal((await source.getToc(deletedId)).pages.length, 0)
+})
+
+test('a missing sent attachment is reported as deleted after its file request returns 404', async () => {
+  const requested: string[] = []
+  globalThis.fetch = (async input => {
+    requested.push(String(input))
+    return new Response(null, { status: 404 })
+  }) as typeof fetch
+  const source = new AttachmentReaderDataSource()
+  const id = encodeReaderAttachmentId({
+    kind: 'file',
+    sessionId: 'session-1',
+    attachmentId: 'attachment-1',
+    filename: 'notes.pdf',
+  })
+
+  assert.equal((await source.getBook(id)).unavailable, 'deleted')
+  assert.equal(requested.length, 1)
+  assert.match(requested[0], /files\/attachments\/session-1\/attachment-1\/notes\.pdf/)
 })

@@ -150,6 +150,7 @@ jobs:
       tutor: ${{ steps.filter.outputs.tutor }}
       chat_engine: ${{ steps.filter.outputs.chat_engine }}
       browser: ${{ steps.filter.outputs.browser }}
+      runtime_integration: ${{ steps.filter.outputs.runtime_integration }}
     steps:
       # Only .github is checked out (no blobs of the rest); the base commit's trees are fetched by the script.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -178,6 +179,7 @@ jobs:
           'web=^(web/|contracts/)@@(\.md$|^docs/)'
           'tutor=^(tutor/|contracts/|requirements/tutor|deploy/prod/constraints\.txt$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
           'chat_engine=^packages/chat-engine/@@\.md$'
+          'runtime_integration=^(deeptutor/|packages/chat-engine/|tests/(.*/)?conftest\.py$|tests/(casdoor_fake\.py$|api/test_security_guard\.py|runtime/test_(native_engine|ts_engine)\.py|runtime/coordination/)|scripts/checks/run_summary\.py$|deploy/tm-searxng/bridge/|requirements/|deploy/prod/constraints\.txt$|pyproject\.toml$)@@\.md$'
           'browser=^(web/|contracts/|deeptutor/|tutor/|packages/|requirements/|deploy/local/|deploy/prod/constraints\.txt$|scripts/(dev_setup|checks/run_summary|migrate/casdoor_configure_model)\.py$|tests/e2e/|pyproject\.toml$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
 
   lint:
@@ -464,6 +466,139 @@ jobs:
           overwrite: true
           retention-days: 3
 
+  runtime-integration:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.runtime_integration == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 15
+    env:
+      COVERAGE_CORE: sysmon
+      DEEPTUTOR_TEST_REDIS_URL: redis://127.0.0.1:6379/15
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-py315t
+        with:
+          pip-cache: runtime-integration
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.23.4"
+          cache: ${{ !contains(vars.CI_RUNS_ON, 'self-hosted') && 'npm' || '' }}
+          cache-dependency-path: packages/chat-engine/package-lock.json
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          for i in 1 2 3; do
+            pip install -r requirements/dev.txt \
+              -r requirements/modules/parsing.txt \
+              -r requirements/modules/mastery.txt \
+              -r requirements/modules/calendar.txt \
+              -r requirements/modules/providers.txt \
+              -r requirements/modules/research.txt \
+              -c deploy/prod/constraints.txt && break
+            [ "$i" = 3 ] && exit 1
+          done
+          pip install flask requests
+          pip install -e . --no-deps
+      - name: Build chat-engine
+        working-directory: packages/chat-engine
+        run: npm ci && npm run build
+      # No proxy settings here: behind a proxy the app leaves the TypeScript engine for the Python one.
+      - name: Engine tests
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.runtime
+        run: >-
+          python -m pytest -q -rs -p no:cacheprovider -n "$PYTEST_WORKERS"
+          -p pytest_cov --cov=deeptutor --cov-report= --junitxml="$RUNNER_TEMP/runtime-engine.xml"
+          tests/runtime/test_native_engine.py tests/runtime/test_ts_engine.py
+      - name: Redis tests
+        env:
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.runtime
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1,testserver
+        run: >-
+          python -m pytest -q -rs -p no:cacheprovider
+          -p pytest_cov --cov=deeptutor --cov-report= --cov-append --junitxml="$RUNNER_TEMP/runtime-redis.xml"
+          -m redis_integration tests/runtime/coordination
+      - name: Search bridge tests
+        env:
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1,testserver
+        run: >-
+          python -m pytest -q -rs -p no:cacheprovider --junitxml="$RUNNER_TEMP/runtime-bridge.xml"
+          deploy/tm-searxng/bridge/tests/test_bridge.py
+      - name: Skipped tests
+        if: always()
+        run: >-
+          python scripts/checks/run_summary.py "Runtime integration tests" "$RUNNER_TEMP/runtime-engine.xml"
+          "$RUNNER_TEMP/runtime-redis.xml" "$RUNNER_TEMP/runtime-bridge.xml" --require-all >> "$GITHUB_STEP_SUMMARY"
+      - name: Save Python coverage
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-backend-runtime
+          path: ${{ runner.temp }}/.coverage.backend.runtime
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 3
+
+  # fastapi-guard has no release for Python 3.15, which the other jobs and the production image use.
+  security-guard:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.runtime_integration == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+        with:
+          enable-cache: false
+      - name: Install dependencies
+        run: |
+          uv venv --python 3.13 "$RUNNER_TEMP/guard"
+          uv pip install --python "$RUNNER_TEMP/guard" -r requirements/dev.txt \
+            -r requirements/modules/parsing.txt -r requirements/modules/mastery.txt \
+            -r requirements/modules/calendar.txt -r requirements/guard.txt
+          uv pip install --python "$RUNNER_TEMP/guard" --no-deps -e .
+      - name: Security guard tests
+        env:
+          COVERAGE_CORE: sysmon
+          COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.guard
+          HTTP_PROXY: http://127.0.0.1:9
+          HTTPS_PROXY: http://127.0.0.1:9
+          NO_PROXY: localhost,127.0.0.1,testserver
+        run: >-
+          "$RUNNER_TEMP/guard/bin/python" -m pytest -q -rs -p no:cacheprovider
+          -p pytest_cov --cov=deeptutor --cov-report=
+          --junitxml="$RUNNER_TEMP/guard.xml" tests/api/test_security_guard.py
+      - name: Skipped tests
+        if: always()
+        run: >-
+          python3 scripts/checks/run_summary.py "Security guard tests" "$RUNNER_TEMP/guard.xml"
+          --require-all >> "$GITHUB_STEP_SUMMARY"
+      - name: Save Python coverage
+        if: success() && env.DIFF_COVERAGE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: diff-coverage-backend-guard
+          path: ${{ runner.temp }}/.coverage.backend.guard
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 3
+
   # The app as a student uses it, with a real backend, tutor and sign-in service and a scripted model. No secrets,
   # so it is the same for a pull request from a fork. What it leaves out is listed in web/tests/not-in-ci.json.
   browser:
@@ -519,7 +654,7 @@ jobs:
           retention-days: 7
 
   diff-coverage:
-    needs: [changes, backend, tutor-tests, web-unit, chat-engine]
+    needs: [changes, backend, tutor-tests, web-unit, chat-engine, runtime-integration, security-guard]
     if: >-
       always() &&
       github.event_name == 'pull_request' &&
@@ -533,7 +668,11 @@ jobs:
       needs.web-unit.result != 'failure' &&
       needs.web-unit.result != 'cancelled' &&
       needs.chat-engine.result != 'failure' &&
-      needs.chat-engine.result != 'cancelled'
+      needs.chat-engine.result != 'cancelled' &&
+      needs.runtime-integration.result != 'failure' &&
+      needs.runtime-integration.result != 'cancelled' &&
+      needs.security-guard.result != 'failure' &&
+      needs.security-guard.result != 'cancelled'
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
     timeout-minutes: 5
     steps:
@@ -574,6 +713,8 @@ jobs:
       - web
       - web-unit
       - chat-engine
+      - runtime-integration
+      - security-guard
       - browser
       - diff-coverage
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
