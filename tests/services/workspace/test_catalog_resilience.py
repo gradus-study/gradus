@@ -7,6 +7,7 @@ from pathlib import Path
 import resource
 import shutil
 import signal
+import sqlite3
 
 import pytest
 
@@ -45,7 +46,7 @@ def workspace_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Conten
     return ContentWorkspaceService()
 
 
-def test_listing_skips_a_missing_workspace_but_keeps_healthy_registration(
+def test_a_missing_workspace_is_listed_as_invalid_beside_healthy_ones(
     workspace_service: ContentWorkspaceService,
 ) -> None:
     healthy = workspace_service.create_workspace("Healthy")
@@ -76,6 +77,34 @@ def test_recreating_a_missing_workspace_folder_reuses_its_saved_identity(
 
     assert recreated["workspace_id"] == original["workspace_id"]
     assert recreated["display_name"] == "Recreated"
+
+
+def test_creating_a_workspace_in_an_archived_folder_brings_it_back(
+    workspace_service: ContentWorkspaceService,
+) -> None:
+    original = workspace_service.create_workspace("Original")
+    workspace_service.update_workspace(original["workspace_id"], archived=True)
+
+    again = workspace_service.create_workspace("Again", original["path"])
+
+    assert again["workspace_id"] == original["workspace_id"]
+    assert again["archived"] is False
+
+
+def test_one_damaged_registration_is_reported_as_a_workspace_error(
+    workspace_service: ContentWorkspaceService,
+    tmp_path: Path,
+) -> None:
+    damaged = workspace_service.create_workspace("Damaged")
+    catalog = tmp_path / "runtime" / "user" / ".runtime" / "workspaces.sqlite3"
+    with sqlite3.connect(catalog) as connection:
+        connection.execute(
+            "UPDATE workspaces SET payload = '{' WHERE id = ?", (damaged["workspace_id"],)
+        )
+    connection.close()
+
+    with pytest.raises(WorkspaceError, match="registry could not be read"):
+        workspace_service.registered_workspace_rows()
 
 
 def test_corrupt_catalog_is_reported_as_a_workspace_error(
@@ -145,7 +174,7 @@ def test_migration_lock_blocks_live_process_and_recovers_after_process_death(
         )
     finally:
         if process.is_alive():
-            process.terminate()
+            process.kill()
         process.join(10)
         parent.close()
         child.close()

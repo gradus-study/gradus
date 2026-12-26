@@ -128,6 +128,37 @@ async def test_selection_never_exposes_more_than_five_record_details(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_each_step_gets_the_question_and_the_plan_but_no_private_reasoning(
+    monkeypatch, agent
+) -> None:
+    responses = iter(
+        [
+            "<think>private plan</think>Look at the limits.",
+            '{"selected_record_ids": ["a"]}',
+            "<think>private check</think>The limits differ.",
+        ]
+    )
+    prompts = []
+
+    async def fake_stream(**kwargs):
+        prompts.append(kwargs["prompt"])
+        yield next(responses)
+
+    monkeypatch.setattr("deeptutor.agents.notebook.analysis_agent.llm_stream", fake_stream)
+    records = [{"id": "a", "output": "start " + "x" * 5000 + " end"}]
+
+    answer = await agent.analyze(user_question="Why do the limits differ?", records=records)
+
+    assert answer == "The limits differ."
+    assert all("Why do the limits differ?" in prompt for prompt in prompts)
+    assert all("Look at the limits." in prompt for prompt in prompts[1:])
+    assert not any("private" in prompt for prompt in prompts)
+    # A long record is cut, so one note cannot crowd out the rest of the request.
+    assert "start x" in prompts[2]
+    assert "x end" not in prompts[2]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("failed_stage", [0, 1, 2], ids=["thinking", "acting", "observing"])
 async def test_model_failure_propagates_without_publishing_success(
     monkeypatch, agent, failed_stage

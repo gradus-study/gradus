@@ -16,9 +16,11 @@ from deeptutor.runtime.stream_bus import StreamBus
 class ScriptedModel:
     def __init__(self, rounds):
         self.rounds = iter(rounds)
+        self.requests = []
         self.chat = SimpleNamespace(completions=self)
 
-    async def create(self, **_kwargs):
+    async def create(self, **kwargs):
+        self.requests.append(list(kwargs["messages"]))
         response = next(self.rounds)
         if isinstance(response, Exception):
             raise response
@@ -46,7 +48,7 @@ def model_configuration(monkeypatch):
     )
 
 
-async def run_answer(context, responses):
+async def run_answer(context, model):
     bus = StreamBus()
     events = []
 
@@ -61,7 +63,7 @@ async def run_answer(context, responses):
             pipeline=AgenticChatPipeline(language="en"),
             context=context,
             stream=bus,
-            client=ScriptedModel(responses),
+            client=model,
             enabled_tools=[],
             tool_schemas=None,
         ).run()
@@ -79,7 +81,8 @@ async def test_unsaved_profile_retries_once_and_keeps_each_visible_answer_once()
     )
     context.extension("mastery")["profile_write_pending"] = True
 
-    result, visible, _events = await run_answer(context, ["First explanation.", "More detail."])
+    model = ScriptedModel(["First explanation.", "More detail."])
+    result, visible, _events = await run_answer(context, model)
 
     first, more, notice = (
         visible.find("First explanation."),
@@ -93,6 +96,11 @@ async def test_unsaved_profile_retries_once_and_keeps_each_visible_answer_once()
     assert result["completed"] is True
     assert result["scheduler"] == "python"
     assert context.extension("mastery")["profile_receipt"] == {"status": "not_saved"}
+    # Asked to go on, the model sees what it has already told the student.
+    first_request, second_request = model.requests
+    said = [message["content"] for message in second_request if message["role"] == "assistant"]
+    assert said == ["First explanation."]
+    assert not any(message["role"] == "assistant" for message in first_request)
 
 
 @pytest.mark.asyncio
@@ -102,7 +110,7 @@ async def test_failed_outline_adds_storage_notice_without_repeating_the_explanat
     )
     context.extension("mastery")["last_build_success"] = False
 
-    result, visible, _events = await run_answer(context, ["Start with the definition."])
+    result, visible, _events = await run_answer(context, ScriptedModel(["Start with the definition."]))
 
     expected = (
         "Start with the definition.\n\n"
@@ -120,11 +128,13 @@ async def test_error_after_visible_answer_finishes_without_quoting_provider_deta
 
     result, visible, events = await run_answer(
         context,
-        [
-            "Partial explanation.",
-            RuntimeError("private provider payload"),
-            "Useful conclusion.",
-        ],
+        ScriptedModel(
+            [
+                "Partial explanation.",
+                RuntimeError("private provider payload"),
+                "Useful conclusion.",
+            ]
+        ),
     )
 
     assert visible.count("Partial explanation.") == 1

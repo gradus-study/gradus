@@ -165,6 +165,11 @@ def test_rowspan_and_colspan_repeat_the_value() -> None:
 def test_malformed_or_degenerate_tables_return_none() -> None:
     converter = HtmlTableToMarkdown()
     assert converter.render("<table><tr><td>a</td><td>b</td>") is None
+    # Cut off in the last row: turning it into a table would drop that row without a word.
+    cut_off = (
+        "<table><tr><td>A</td><td>B</td></tr><tr><td>1</td><td>2</td></tr><tr><td>3</td><td>4"
+    )
+    assert converter.render(cut_off) is None
     assert converter.render("<table></table>") is None
     assert converter.render("<table><tr><td>only</td></tr></table>") is None
     assert (
