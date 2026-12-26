@@ -3,15 +3,7 @@
 
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
-/**
- * How much wheel travel adds up to one zoom step.
- *
- * A mouse wheel notch reports ~100px in one event and must move exactly one
- * step. A trackpad pinch reports a stream of small deltas whose direction
- * flips with the fingers; accumulating them means a pinch walks through the
- * steps instead of jumping to the end of the range.
- */
-const WHEEL_STEP_THRESHOLD = 50;
+import { onCtrlWheel, panWithMiddleButton } from "@/page-view/gestures";
 
 export interface CtrlWheelZoomOptions {
   targetRef: RefObject<HTMLElement | null>;
@@ -47,35 +39,7 @@ export function useCtrlWheelZoom({
   useEffect(() => {
     const target = targetRef.current;
     if (!target || !enabled) return;
-    let accumulated = 0;
-
-    const onWheel = (event: WheelEvent) => {
-      // On macOS the pinch gesture can also report the Meta key.
-      if (!event.ctrlKey && !event.metaKey) return;
-      // This gesture belongs to the reader, not to the page's zoom or scroll.
-      event.preventDefault();
-      if (event.deltaY === 0) return;
-      // A line- or page-mode wheel only comes from a discrete mouse notch
-      // (Firefox reports lines), so one event is exactly one step.
-      if (event.deltaMode !== 0) {
-        accumulated = 0;
-        onStepRef.current(event.deltaY < 0 ? 1 : -1, event);
-        return;
-      }
-      const delta = event.deltaY;
-      // Turning the fingers around starts a new gesture rather than paying off
-      // the previous direction's leftover travel.
-      if (accumulated !== 0 && Math.sign(delta) !== Math.sign(accumulated)) {
-        accumulated = 0;
-      }
-      accumulated += delta;
-      if (Math.abs(accumulated) < WHEEL_STEP_THRESHOLD) return;
-      accumulated = 0;
-      onStepRef.current(delta < 0 ? 1 : -1, event);
-    };
-
-    target.addEventListener("wheel", onWheel, { passive: false });
-    return () => target.removeEventListener("wheel", onWheel);
+    return onCtrlWheel(target, (direction, event) => onStepRef.current(direction, event));
   }, [enabled, targetRef]);
 }
 
@@ -169,94 +133,6 @@ export function useMiddleButtonPan({
     const target = targetRef.current;
     if (!target || !enabled) return;
 
-    const scrollable = () =>
-      target.scrollWidth > target.clientWidth ||
-      target.scrollHeight > target.clientHeight;
-
-    let pan: {
-      pointerId: number;
-      startX: number;
-      startY: number;
-      left: number;
-      top: number;
-    } | null = null;
-    let restoreStyles: (() => void) | null = null;
-
-    const restore = () => {
-      restoreStyles?.();
-      restoreStyles = null;
-    };
-
-    // The default actions of these two events are the Linux paste and the
-    // link/new-tab open; pointerdown's own cancel does not cover auxclick.
-    const blockMiddleClick = (event: MouseEvent) => {
-      if (event.button !== 1 || !scrollable()) return;
-      event.preventDefault();
-    };
-
-    const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 1 || event.pointerType !== "mouse") return;
-      if (!scrollable()) return;
-      // Kills autoscroll and middle-click paste before the drag starts.
-      event.preventDefault();
-      pan = {
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startY: event.clientY,
-        left: target.scrollLeft,
-        top: target.scrollTop,
-      };
-      target.setPointerCapture?.(event.pointerId);
-      const body = document.body;
-      const previousCursor = target.style.cursor;
-      const previousScrollBehavior = target.style.scrollBehavior;
-      const previousBodyCursor = body.style.cursor;
-      const previousUserSelect = body.style.userSelect;
-      target.style.cursor = "grabbing";
-      // The app opts into smooth scrolling globally; a pan must not animate.
-      target.style.scrollBehavior = "auto";
-      body.style.cursor = "grabbing";
-      body.style.userSelect = "none";
-      restoreStyles = () => {
-        target.style.cursor = previousCursor;
-        target.style.scrollBehavior = previousScrollBehavior;
-        body.style.cursor = previousBodyCursor;
-        body.style.userSelect = previousUserSelect;
-      };
-    };
-
-    const onPointerMove = (event: PointerEvent) => {
-      if (!pan || event.pointerId !== pan.pointerId) return;
-      // The content follows the pointer 1:1: drag right and the view moves left.
-      target.scrollLeft = pan.left - (event.clientX - pan.startX);
-      target.scrollTop = pan.top - (event.clientY - pan.startY);
-    };
-
-    const endPan = (event: PointerEvent) => {
-      if (!pan || event.pointerId !== pan.pointerId) return;
-      if (target.hasPointerCapture?.(event.pointerId)) {
-        target.releasePointerCapture?.(event.pointerId);
-      }
-      pan = null;
-      restore();
-    };
-
-    target.addEventListener("pointerdown", onPointerDown);
-    target.addEventListener("pointermove", onPointerMove);
-    target.addEventListener("pointerup", endPan);
-    target.addEventListener("pointercancel", endPan);
-    target.addEventListener("lostpointercapture", endPan);
-    target.addEventListener("mousedown", blockMiddleClick);
-    target.addEventListener("auxclick", blockMiddleClick);
-    return () => {
-      target.removeEventListener("pointerdown", onPointerDown);
-      target.removeEventListener("pointermove", onPointerMove);
-      target.removeEventListener("pointerup", endPan);
-      target.removeEventListener("pointercancel", endPan);
-      target.removeEventListener("lostpointercapture", endPan);
-      target.removeEventListener("mousedown", blockMiddleClick);
-      target.removeEventListener("auxclick", blockMiddleClick);
-      restore();
-    };
+    return panWithMiddleButton(target);
   }, [bindKey, enabled, targetRef]);
 }

@@ -45,11 +45,10 @@ import { useDevice } from "@/hooks/useDevice";
 import Tooltip from "@/shared/ui/Tooltip";
 import { AppShellContext } from "@/context/AppShellContext";
 import {
-  PDF_PAGE_GAP,
   PdfDocumentView,
-  READER_PDF_RANGE_CHUNK_SIZE,
   type JumpRequest,
 } from "@/features/ui-layout/tm/reader/PdfDocumentView";
+import { PDF_PAGE_GAP } from "@/page-view/pdf-view";
 import {
   LocalReaderFontSizeStore,
   LocalReaderLayoutStore,
@@ -1289,8 +1288,8 @@ export function ReaderScreen({
   // `handlePdfVisibleLocator` still suppresses stale reports made *during* the
   // jump; by the time this runs the scroller is already at the target.
   const handlePdfJumpHandled = useCallback(
-    (locator: number, landed: boolean) => {
-      if (landed) pdfLandedLocatorRef.current = locator;
+    (locator: number) => {
+      pdfLandedLocatorRef.current = locator;
       pdfPendingLocatorRef.current = null;
     },
     [],
@@ -1831,10 +1830,6 @@ export function ReaderScreen({
     setPdfSwappedBookId(null);
     setPdfFailedBookId(bookId);
   }, [bookId]);
-
-  // The reader's PDF surface is presentation only: selection, annotations and
-  // the copy/save image toolbar belong to the reflow view and its lightbox.
-  const ignorePdfSelection = useCallback(() => undefined, []);
 
   const closeImage = useCallback(() => {
     setViewer((current) => {
@@ -2630,11 +2625,8 @@ export function ReaderScreen({
             >
               <PdfDocumentView
                 key={bookId}
-                url={book?.originalPdfUrl ?? undefined}
-                unitCount={pages.length}
-                annotations={[]}
+                url={book?.originalPdfUrl ?? ""}
                 jump={pdfJump}
-                onSelection={ignorePdfSelection}
                 // Until the handoff the PDF is a background loader; its own
                 // page-one position must not pull the reader backwards.
                 onVisibleLocatorChange={
@@ -2644,12 +2636,6 @@ export function ReaderScreen({
                 onJumpHandled={handlePdfJumpHandled}
                 onPagePainted={handlePdfPagePainted}
                 onPagePaintFailed={handlePdfPagePaintFailed}
-                disableAutoFetch
-                disableStream
-                // Opening a large scan reads every page dictionary,
-                // so 8 KB ranges (measured) beat PDF.js's 64 KB default.
-                rangeChunkSize={READER_PDF_RANGE_CHUNK_SIZE}
-                releaseJump
                 // The page-image column owns the reading scroll element while
                 // it is on top; the PDF takes it over at the handoff.
                 scrollContainerRef={
@@ -2665,7 +2651,6 @@ export function ReaderScreen({
                 // changes the renderer, not the page's size or position.
                 className="tm-reader-pdf-surface"
                 maxPageWidth={768}
-                horizontalPadding={0}
                 // One zoom state spans both renderers: the background PDF is
                 // already drawn at the same size as the page images, so the
                 // handoff keeps the page and its zoom.

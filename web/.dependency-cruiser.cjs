@@ -24,6 +24,15 @@ module.exports = {
       to: { path: "^(?!(core|contracts)/|(node_modules/)?(unified|remark-[^/]+|katex)/)" },
     },
     {
+      name: "page-view-knows-no-interface",
+      comment:
+        "page-view/ draws pages for every interface, so it may use only itself, core/ and pdf.js. " +
+        "What it should say or fetch is passed in.",
+      severity: "error",
+      from: { path: "^page-view/" },
+      to: { path: "^(?!(page-view|core)/|(node_modules/)?pdfjs-dist/)" },
+    },
+    {
       name: "shared-does-not-depend-up",
       severity: "error",
       from: { path: "^shared/" },

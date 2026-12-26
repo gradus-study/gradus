@@ -89,7 +89,7 @@ nav { overflow: auto; padding: 1rem; border-right: 1px solid #ddd; }
 nav a, nav [data-book], nav [data-recent] { display: block; max-width: 100%; overflow: hidden; padding: .3rem 0; white-space: nowrap; text-overflow: ellipsis; }
 main { overflow: auto; padding: 1rem 2rem; }
 aside { overflow: auto; padding: 1rem; border-left: 1px solid #ddd; }
-aside img { max-width: 100%; }
+aside > img { max-width: 100%; }
 #app:has(> aside) { grid-template-columns: 12rem minmax(0, 1fr) minmax(0, 1fr); }
 nav input { width: 8rem; }
 textarea { box-sizing: border-box; width: 100%; font: inherit; }
