@@ -142,7 +142,7 @@ cache/
 .ruff_cache
 .import_linter_cache/
 .playwright-cli/
-# Written by `npm run audit` (the playwright ui-audit project).
+# Written by the browser tests (`npm run test:e2e`).
 web/test-results/
 web/playwright-report/
 
