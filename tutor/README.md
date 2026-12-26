@@ -13,7 +13,7 @@
 | `plugin/tm/pipeline/` | 一轮之内传递的数据 |
 | `plugin/runtime/` | 模型注册表和提示词 |
 | `gates/` | 冻结的验收测试，不为了通过而改 |
-| `scripts/` | 导出接口、提示词版本工具、离线文风检查 |
+| `scripts/` | 导出接口、核对调研引文 |
 | `tests/` | 见下面的“测试” |
 
 接口文件和样例在仓库根目录的 `contracts/`，和后端共用一份。正文的格式见 [presentation-contract.md](docs/specs/presentation-contract.md)。
