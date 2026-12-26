@@ -12,6 +12,7 @@ from deeptutor.core.stream import StreamEvent, StreamEventType
 from deeptutor.runtime.coordination import MemoryCoordinator
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
 from deeptutor.services.session.turn_runtime import TurnRuntimeManager
+from deeptutor.services.session.turns import executor
 from deeptutor.services.workspace.activity import data_activity
 from tests.services.workspace.test_data_scope import account as account
 
@@ -661,13 +662,23 @@ async def test_a_turn_that_lost_its_lease_writes_nothing_more(
 async def test_an_answer_that_is_slow_to_store_is_not_stored_again(
     monkeypatch, two_workers, ends
 ) -> None:
-    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.3)
+    monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 0.05)
+    finish, gave_up = executor._finish_despite_cancellation, asyncio.Event()
+
+    async def observed(*args):
+        try:
+            await finish(*args)
+        finally:
+            # From here on the turn only waits for the row; no slow machine may run out of that time.
+            monkeypatch.setattr(f"{_EXECUTOR}._FINISH_GRACE_SECONDS", 30)
+            gave_up.set()
+
+    monkeypatch.setattr(f"{_EXECUTOR}._finish_despite_cancellation", observed)
     started, go_on = _hold_answer(monkeypatch, two_workers.runtime.store)
     session, turn = await two_workers.a.start_turn(_payload())
     await asyncio.wait_for(started.wait(), timeout=3)
     interruption = asyncio.create_task(_interrupt(two_workers, turn["id"], ends))
-    # Longer than the turn may take to finish, not than it then waits for the row.
-    await asyncio.sleep(0.45)
+    await asyncio.wait_for(gave_up.wait(), timeout=3)
     go_on.set()
     await asyncio.wait_for(interruption, timeout=3)
 

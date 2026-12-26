@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -16,6 +17,11 @@ from deeptutor.modules import catalog, lifecycle
 
 @pytest.fixture(autouse=True)
 def isolated_state(tmp_path, monkeypatch):
+    # The locks live in the temporary directory, and other test processes hold the shared ones.
+    temporary_directory = tmp_path / "temporary"
+    temporary_directory.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(temporary_directory))
+    monkeypatch.setenv("TMPDIR", str(temporary_directory))
     monkeypatch.setattr(catalog, "state_path", lambda: tmp_path / "modules.json")
     monkeypatch.setattr(lifecycle, "state_path", lambda: tmp_path / "modules.json")
 
