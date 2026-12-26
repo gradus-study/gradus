@@ -1,6 +1,9 @@
 # Modified by the Gradus project, 2026.
 """Semantic decisions are bounded, fenced, and never manufactured from a failure."""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from deeptutor.learning.models import InteractionStatus
@@ -10,6 +13,97 @@ from tests.capabilities.test_mastery_question_groups import group, leaf
 pytest_plugins = ["tests.capabilities.test_mastery_question_groups"]
 
 
+def model_reply(monkeypatch, *, judge=None, support=None):
+    """Return provider JSON while exercising source authorization and response parsing."""
+    from deeptutor.services.llm import factory
+
+    previous = factory.complete_with_config
+    judge = judge or getattr(previous, "judge", None)
+    support = support or getattr(previous, "support", None)
+
+    async def complete(**kwargs):
+        messages = kwargs["messages"]
+        payload = json.loads(messages[1]["content"])
+        if isinstance(payload, list):
+            verdicts = await judge(kwargs["config"], payload)
+            response = {
+                "verdicts": [
+                    {"question_id": question_id, **verdict.model_dump(exclude={"judge"})}
+                    for question_id, verdict in verdicts.items()
+                ]
+            }
+        else:
+            response = await support(kwargs["config"], messages[0]["content"], payload)
+        return json.dumps(response)
+
+    complete.judge = judge
+    complete.support = support
+    monkeypatch.setattr(factory, "complete_with_config", complete)
+
+
+def model_judge(monkeypatch, answer):
+    model_reply(monkeypatch, judge=answer)
+
+
+@pytest.fixture(autouse=True)
+def source_library(casdoor_kbs):
+    casdoor_kbs("test-kb")
+
+
+def prepare_sources(service, progress):
+    """Publish a synthetic PDF and real searchable page catalog for saved packets."""
+    from deeptutor.access.knowledge import resolve_for_rag
+    from deeptutor.learning import lesson_evidence
+    from deeptutor.learning.models import TopicMetadata, TopicSource, TopicSourceKind
+    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.source_pages import SourceRef, source_digest
+    from tests._support.pdf_fixtures import PDFBuilder
+
+    resource = resolve_for_rag("test-kb")
+    directory = Path(resource.base_dir) / resource.name
+    raw = directory / "raw"
+    raw.mkdir(exist_ok=True)
+    pdf_path = raw / "lesson.pdf"
+    pdf = PDFBuilder()
+    pdf.add_page().text((20, 30), "Synthetic alpha and beta evidence.")
+    pdf.write(pdf_path)
+    version = directory / "version-1"
+    storage.create_database(version / "tm_fts.sqlite3").close()
+    storage.LocatorSchema.write_metadata(version)
+    (directory / "metadata.json").write_text(json.dumps({"rag_provider": "tm_fts"}))
+    ref = SourceRef(
+        kb_ref="test-kb",
+        document_key="lesson.pdf",
+        source_digest=source_digest(pdf_path),
+        page_index=0,
+    ).model_dump()
+    (version / "source_pages.json").write_text(json.dumps({"schema_version": 1, "pages": [ref]}))
+    service.store.put_topic(
+        TopicMetadata(path_id="p"),
+        [
+            TopicSource(
+                id="s",
+                kind=TopicSourceKind.FILE,
+                label="Synthetic lesson",
+                source_id="lesson.pdf",
+                metadata={"kb_name": "test-kb", "path": "lesson.pdf"},
+            )
+        ],
+    )
+    progress.lesson_evidence = json.loads(json.dumps(progress.lesson_evidence))
+    for kp_id, packet in progress.lesson_evidence.items():
+        packet.update(
+            schema_version=1,
+            status="ready",
+            objective_fingerprint=lesson_evidence.objective_fingerprint(progress, kp_id),
+            scope_fingerprint=lesson_evidence.scope_snapshot(
+                service.store.get_topic("p"), progress, kp_id
+            )[0],
+        )
+        for source in packet["sources"]:
+            source["ref"] = ref
+    progress.version = service.store.load("p").version
+    service.save(progress)
 
 
 @pytest.mark.parametrize("grouped", [False, True])
@@ -55,7 +149,7 @@ async def test_corrected_key_does_not_inherit_old_aliases(service, monkeypatch):
         assert items[0]["answer"] == "first letter"
         return {"q1": semantic.Verdict(result="correct", confidence=0.99, feedback="Alias.")}
 
-    monkeypatch.setattr(semantic, "judge_answers", first_judge)
+    model_judge(monkeypatch, first_judge)
     await service.grade_interaction_semantic("p", answer="first letter", question_id="q1")
 
     async def judge(config, items):
@@ -69,7 +163,7 @@ async def test_corrected_key_does_not_inherit_old_aliases(service, monkeypatch):
             )
         }
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_judge(monkeypatch, judge)
     progress, receipt = await service.repair_question_semantic(
         "p", "q1", action="correct", expected_answer="beta", reason="Corrected the mistaken key."
     )
@@ -96,7 +190,7 @@ async def test_challenged_group_grade_reassesses_saved_answer_and_repairs_all_re
             for item in items
         }
 
-    monkeypatch.setattr(semantic, "judge_answers", historical_judge)
+    model_judge(monkeypatch, historical_judge)
     await service.grade_interaction_semantic(
         "p",
         answer="",
@@ -112,7 +206,7 @@ async def test_challenged_group_grade_reassesses_saved_answer_and_repairs_all_re
             )
         }
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_judge(monkeypatch, judge)
     progress, receipt = await service.repair_question_semantic(
         "p",
         "q1",
@@ -144,7 +238,7 @@ async def test_paraphrase_is_semantic_and_replay_is_free(service, monkeypatch):
             for item in items
         }
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_judge(monkeypatch, judge)
     service.register_question("p", leaf(expected="photosynthesis"))
     progress, interaction, _ = await service.grade_interaction_semantic(
         "p", answer="Plants turn sunlight into stored chemical energy.", question_id="q1"
@@ -173,7 +267,7 @@ async def test_uncertain_group_keeps_only_unfinished_leaf_revisable(service, mon
             for item in items
         }
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_judge(monkeypatch, judge)
     service.register_question("p", group())
     progress, interaction, _ = await service.grade_interaction_semantic(
         "p", answer="", question_id="g", answers={"q1": "alpha", "q2": "maybe"}
@@ -198,7 +292,7 @@ async def test_provider_failure_does_not_save_wrong_answer(service, monkeypatch)
     async def judge(config, items):
         raise semantic.AssessmentUnavailable("Retry connection")
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_judge(monkeypatch, judge)
     service.register_question("p", leaf())
     with pytest.raises(MasteryInteractionError, match="Retry"):
         await service.grade_interaction_semantic("p", answer="a paraphrase", question_id="q1")
@@ -217,7 +311,7 @@ async def test_partial_has_own_evidence_without_error_record(service, monkeypatc
             for item in items
         }
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_judge(monkeypatch, judge)
     service.register_question("p", leaf())
     progress, interaction, _ = await service.grade_interaction_semantic(
         "p", answer="some of it", question_id="q1"
@@ -245,7 +339,7 @@ async def test_changed_contract_while_judging_cannot_commit(service, monkeypatch
         service.store.mutate("p", change)
         return {"q1": semantic.Verdict(result="correct", confidence=0.95, feedback="Matches")}
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_judge(monkeypatch, judge)
     service.register_question("p", leaf())
     with pytest.raises(MasteryInteractionError, match="changed"):
         await service.grade_interaction_semantic("p", answer="paraphrase", question_id="q1")
@@ -254,22 +348,28 @@ async def test_changed_contract_while_judging_cannot_commit(service, monkeypatch
 
 @pytest.mark.asyncio
 async def test_permission_rechecked_after_judgment(service, monkeypatch):
-    from deeptutor.learning import lesson_evidence
+    from deeptutor.access.knowledge import resolve_for_rag
     from deeptutor.learning import semantic_assessment as semantic
 
-    allowed = True
-
-    def validate(*args, **kwargs):
-        if not allowed:
-            raise lesson_evidence.LessonUnavailable("Source access changed")
+    progress = service.store.load("p")
+    progress.lesson_evidence["kp1"] = _source_packet("alpha is the first letter")
+    prepare_sources(service, progress)
+    resource = resolve_for_rag("test-kb")
 
     async def judge(config, items):
-        nonlocal allowed
-        allowed = False
+        # Removing the selected PDF makes the real post-model source check fail.
+        path = Path(resource.base_dir) / resource.name / "raw" / "lesson.pdf"
+        path.rename(path.with_suffix(".unavailable"))
         return {"q1": semantic.Verdict(result="correct", confidence=0.95, feedback="Matches")}
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", validate)
+    async def support(*args, **kwargs):
+        return {
+            "supported": True,
+            "citations": [{"index": 0, "quote": "alpha is the first letter"}],
+        }
+
+    model_reply(monkeypatch, support=support)
+    model_judge(monkeypatch, judge)
     service.register_question("p", leaf())
     with pytest.raises(MasteryInteractionError, match="access"):
         await service.grade_interaction_semantic("p", answer="paraphrase", question_id="q1")
@@ -289,7 +389,7 @@ async def test_single_uncertain_answer_revises_without_reopening_lifecycle(servi
             )
         }
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_judge(monkeypatch, judge)
     service.register_question("p", leaf())
     service.record_question_answer("p", "unclear", interaction_id="q1")
     progress, row, _ = await service.grade_interaction_semantic(
@@ -318,15 +418,14 @@ async def test_negation_is_not_a_lexical_fast_pass(service, monkeypatch):
             )
         }
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_judge(monkeypatch, judge)
     service.register_question("p", leaf())
     progress, row, _ = await service.grade_interaction_semantic(
         "p", answer="not alpha", question_id="q1"
     )
     assert row.result["result"] == "incorrect"
+    assert row.result["is_correct"] is False
     assert len(progress.error_records) == 1
-
-
 
 
 @pytest.mark.asyncio
@@ -348,7 +447,7 @@ async def test_partial_packet_binds_only_exact_question_and_rejects_forged_origi
             }
         ],
     }
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", lambda *args, **kwargs: None)
+    prepare_sources(service, progress)
 
     async def request(*args, **kwargs):
         return {
@@ -357,7 +456,7 @@ async def test_partial_packet_binds_only_exact_question_and_rejects_forged_origi
             "provenance": "original",
         }
 
-    monkeypatch.setattr(semantic, "_request", request)
+    model_reply(monkeypatch, support=request)
     question = leaf()
     await semantic.bind_question(service.store, progress, question)
     assert question.source_evidence["assessment_contract"]["provenance"] == "adapted"
@@ -374,12 +473,12 @@ async def test_question_support_must_quote_real_evidence(service, monkeypatch):
 
     progress = service.store.load("p")
     progress.lesson_evidence["kp1"] = {"sources": [{"ref": {}, "text": "unrelated material"}]}
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", lambda *args, **kwargs: None)
+    prepare_sources(service, progress)
 
     async def request(*args, **kwargs):
         return {"supported": True, "citations": [{"index": 0, "quote": "fabricated fact"}]}
 
-    monkeypatch.setattr(semantic, "_request", request)
+    model_reply(monkeypatch, support=request)
     with pytest.raises(semantic.AssessmentUnavailable, match="absent"):
         await semantic.bind_question(service.store, progress, leaf())
 
@@ -404,10 +503,9 @@ async def test_restated_correct_question_is_refused_without_spending_a_request(
 
     progress = service.store.load("p")
     progress.lesson_evidence["kp1"] = _source_packet("alpha is the first letter")
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", lambda *args, **kwargs: None)
+    prepare_sources(service, progress)
     prior = leaf(expected="alpha")
-    prior.source_evidence = _source_packet("alpha is the first letter")
-    service.store.save(progress)
+    prior.source_evidence = progress.lesson_evidence["kp1"]
     service.register_question("p", prior)
 
     # The short answer is graded by the semantic judge (stubbed offline),
@@ -421,8 +519,8 @@ async def test_restated_correct_question_is_refused_without_spending_a_request(
     async def judge(config, items):
         return {"q1": semantic.Verdict(result="correct", confidence=0.99, feedback="Correct.")}
 
-    monkeypatch.setattr(semantic, "_request", support)
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_reply(monkeypatch, support=support)
+    model_judge(monkeypatch, judge)
     await service.grade_interaction_semantic("p", answer="alpha", question_id="q1")
     assert service.store.load("p").quiz_attempts[0].is_correct
 
@@ -435,7 +533,7 @@ async def test_restated_correct_question_is_refused_without_spending_a_request(
             "citations": [{"index": 0, "quote": "alpha is the first letter"}],
         }
 
-    monkeypatch.setattr(semantic, "_request", request)
+    model_reply(monkeypatch, support=request)
     restated = leaf("q2")
     restated.prompt = prior.prompt  # Exact source-backed exercise, not a fuzzy match.
     with pytest.raises(semantic.AssessmentUnavailable, match="already answered correctly"):
@@ -450,7 +548,7 @@ async def test_distinct_question_on_the_same_objective_is_not_refused(service, m
 
     progress = service.store.load("p")
     progress.lesson_evidence["kp1"] = _source_packet("alpha and beta are letters")
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", lambda *args, **kwargs: None)
+    prepare_sources(service, progress)
     service.register_question("p", leaf(expected="alpha"))
     service.grade_interaction("p", answer="alpha", question_id="q1")
 
@@ -460,7 +558,7 @@ async def test_distinct_question_on_the_same_objective_is_not_refused(service, m
             "citations": [{"index": 0, "quote": "alpha and beta are letters"}],
         }
 
-    monkeypatch.setattr(semantic, "_request", request)
+    model_reply(monkeypatch, support=request)
     distinct = leaf("q2", expected="beta")
     distinct.prompt = "How many distinct letters follow the open relationship?"
     await semantic.bind_question(service.store, progress, distinct)
@@ -474,7 +572,7 @@ async def test_same_answer_key_with_a_different_stem_is_not_refused(service, mon
 
     progress = service.store.load("p")
     progress.lesson_evidence["kp1"] = _source_packet("alpha is the first letter")
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", lambda *args, **kwargs: None)
+    prepare_sources(service, progress)
     service.register_question("p", leaf(expected="alpha"))
     service.grade_interaction("p", answer="alpha", question_id="q1")
 
@@ -484,7 +582,7 @@ async def test_same_answer_key_with_a_different_stem_is_not_refused(service, mon
             "citations": [{"index": 0, "quote": "alpha is the first letter"}],
         }
 
-    monkeypatch.setattr(semantic, "_request", request)
+    model_reply(monkeypatch, support=request)
     same_key = leaf("q2", expected="alpha")
     same_key.prompt = "How many moons does Jupiter have?"
     await semantic.bind_question(service.store, progress, same_key)
@@ -519,7 +617,7 @@ async def test_faithful_citation_tolerates_formatting_only_differences(
 
     progress = service.store.load("p")
     progress.lesson_evidence["kp1"] = {"sources": [{"ref": {}, "text": source_text}]}
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", lambda *args, **kwargs: None)
+    prepare_sources(service, progress)
 
     async def request(*args, **kwargs):
         return {
@@ -528,7 +626,7 @@ async def test_faithful_citation_tolerates_formatting_only_differences(
             "provenance": "adapted",
         }
 
-    monkeypatch.setattr(semantic, "_request", request)
+    model_reply(monkeypatch, support=request)
     question = leaf()
     await semantic.bind_question(service.store, progress, question)
     assert question.source_evidence["assessment_contract"]["citations"] == [
@@ -543,12 +641,12 @@ async def test_whitespace_only_quote_still_rejected_after_normalization(service,
 
     progress = service.store.load("p")
     progress.lesson_evidence["kp1"] = {"sources": [{"ref": {}, "text": "alpha and beta"}]}
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", lambda *args, **kwargs: None)
+    prepare_sources(service, progress)
 
     async def request(*args, **kwargs):
         return {"supported": True, "citations": [{"index": 0, "quote": " \n\t*_`| "}]}
 
-    monkeypatch.setattr(semantic, "_request", request)
+    model_reply(monkeypatch, support=request)
     with pytest.raises(semantic.AssessmentUnavailable, match="absent"):
         await semantic.bind_question(service.store, progress, leaf())
 
@@ -561,7 +659,7 @@ async def test_group_source_binding_is_one_call_with_individual_contracts(servic
     progress = service.store.load("p")
     packet = {"sources": [{"ref": {}, "text": "alpha and beta are letters"}]}
     progress.lesson_evidence = {"kp1": packet, "kp2": packet}
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", lambda *args, **kwargs: None)
+    prepare_sources(service, progress)
     calls = []
 
     async def request(config, instruction, payload, **kwargs):
@@ -578,7 +676,7 @@ async def test_group_source_binding_is_one_call_with_individual_contracts(servic
             ]
         }
 
-    monkeypatch.setattr(semantic, "_request", request)
+    model_reply(monkeypatch, support=request)
     question = group()
     await semantic.bind_questions(service.store, progress, question.questions)
     assert len(calls) == 1
@@ -589,28 +687,26 @@ async def test_group_source_binding_is_one_call_with_individual_contracts(servic
 
 
 @pytest.mark.asyncio
-async def test_source_assessment_sends_pixels_with_no_silent_fallback(monkeypatch):
-    from contextlib import nullcontext
-
+async def test_source_assessment_sends_pixels_with_no_silent_fallback(service, monkeypatch):
     from deeptutor.learning import lesson_evidence
     from deeptutor.learning import semantic_assessment as semantic
     from deeptutor.services.llm import factory
-    from deeptutor.services.workspace import knowledge
 
-    source = {"ref": {"kb_ref": "test-kb"}}
-    image = {
-        "role": "user",
-        "content": [{"type": "image_url", "image_url": {"url": "data:image/png;base64,synthetic"}}],
-    }
-    monkeypatch.setattr(lesson_evidence, "image_message", lambda sources: image)
-    monkeypatch.setattr(knowledge, "learning_source_access", lambda names: nullcontext())
+    progress = service.store.load("p")
+    progress.lesson_evidence["kp1"] = _source_packet("Synthetic visual relationship.")
+    prepare_sources(service, progress)
+    source = progress.lesson_evidence["kp1"]["sources"][0]
+    image = lesson_evidence.image_message([source])
+    expected_images = [part for part in image["content"] if part["type"] == "image_url"]
+    assert len(expected_images) == 1
+    assert expected_images[0]["image_url"]["url"].startswith("data:image/")
 
     async def complete(**kwargs):
         assert kwargs["allow_image_fallback"] is False
         assert kwargs["messages"][-1]["role"] == "user"
         assert [
             part for part in kwargs["messages"][-1]["content"] if part["type"] == "image_url"
-        ] == image["content"]
+        ] == expected_images
         return '{"verdicts":[{"question_id":"q","result":"correct","confidence":0.99,"feedback":"The visual relationship matches."}]}'
 
     monkeypatch.setattr(factory, "complete_with_config", complete)
@@ -620,13 +716,8 @@ async def test_source_assessment_sends_pixels_with_no_silent_fallback(monkeypatc
     assert result["q"].result == "correct"
 
 
-@pytest.mark.asyncio
-async def test_scoped_group_clarification_resume_and_exactly_once_credit(service, monkeypatch):
-    from deeptutor.learning import lesson_evidence
-    from deeptutor.learning import semantic_assessment as semantic
-    from deeptutor.learning.pending import public_pending_question
-
-    packet = {
+def focused_packet():
+    return {
         "id": "scoped-source",
         "coverage": {"scope": "focus", "complete": False},
         "sources": [
@@ -639,24 +730,29 @@ async def test_scoped_group_clarification_resume_and_exactly_once_credit(service
         ],
     }
 
-    def source_check(store, progress, kp_id, evidence, *, allow_partial=False):
-        assert evidence["id"] == "scoped-source"
-        if not allow_partial:
-            raise lesson_evidence.LessonUnavailable("Only this focused teaching slice is covered")
 
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", source_check)
+async def focused_support(*args, **kwargs):
+    return {
+        "supported": True,
+        "citations": [{"index": 0, "quote": "alpha and beta are letters"}],
+        "provenance": "adapted",
+    }
 
-    async def support(*args, **kwargs):
-        return {
-            "supported": True,
-            "citations": [{"index": 0, "quote": "alpha and beta are letters"}],
-            "provenance": "adapted",
-        }
 
-    monkeypatch.setattr(semantic, "_request", support)
+@pytest.mark.asyncio
+async def test_scoped_group_clarification_resume_and_exactly_once_credit(service, monkeypatch):
+    from deeptutor.learning import lesson_evidence
+    from deeptutor.learning import semantic_assessment as semantic
+    from deeptutor.learning.pending import public_pending_question
+
+    model_reply(monkeypatch, support=focused_support)
     progress = service.store.load("p")
-    progress.lesson_evidence = {"kp1": packet, "kp2": packet}
-    service.save(progress)
+    progress.lesson_evidence = {"kp1": focused_packet(), "kp2": focused_packet()}
+    prepare_sources(service, progress)
+    with pytest.raises(lesson_evidence.LessonUnavailable, match="teaching slice"):
+        lesson_evidence.validate_evidence(
+            service.store, progress, "kp1", progress.lesson_evidence["kp1"]
+        )
     question = group()
     for child in question.questions:
         await semantic.bind_question(service.store, progress, child)
@@ -679,7 +775,7 @@ async def test_scoped_group_clarification_resume_and_exactly_once_credit(service
             for item in items
         }
 
-    monkeypatch.setattr(semantic, "judge_answers", judge)
+    model_judge(monkeypatch, judge)
     service.record_question_answer(
         "p", "", interaction_id="g", answers={"q1": "alpha", "q2": "maybe"}
     )
@@ -722,12 +818,12 @@ async def test_citation_normalization_does_not_accept_changed_math_or_words(
 
     progress = service.store.load("p")
     progress.lesson_evidence["kp1"] = {"sources": [{"ref": {}, "text": source_text}]}
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", lambda *args, **kwargs: None)
+    prepare_sources(service, progress)
 
     async def request(*args, **kwargs):
         return {"supported": True, "citations": [{"index": 0, "quote": quote}]}
 
-    monkeypatch.setattr(semantic, "_request", request)
+    model_reply(monkeypatch, support=request)
     with pytest.raises(semantic.AssessmentUnavailable, match="absent"):
         await semantic.bind_question(service.store, progress, leaf())
 
@@ -764,11 +860,11 @@ async def test_review_stage_can_repeat_an_answered_question(service, monkeypatch
     progress = service.store.load("p")
     progress.current_stage = "review"
     progress.lesson_evidence["kp1"] = _source_packet("alpha is the first letter")
+    prepare_sources(service, progress)
     prior = leaf(expected="alpha")
     prior.source_evidence = progress.lesson_evidence["kp1"]
     service.register_question("p", prior)
     service.grade_interaction("p", answer="alpha", question_id="q1")
-    monkeypatch.setattr(lesson_evidence, "validate_evidence", lambda *a, **kw: None)
 
     async def support(*a, **kw):
         return {
@@ -776,5 +872,5 @@ async def test_review_stage_can_repeat_an_answered_question(service, monkeypatch
             "citations": [{"index": 0, "quote": "alpha is the first letter"}],
         }
 
-    monkeypatch.setattr(semantic, "_request", support)
+    model_reply(monkeypatch, support=support)
     await semantic.bind_question(service.store, progress, leaf("review", expected="alpha"))
