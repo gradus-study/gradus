@@ -519,7 +519,9 @@ async def test_scanned_pdf_queues_budget_failure_persists_and_retries(library, r
 
 @pytest.mark.parametrize("ocr_mode", [None, "modal_batch"])
 @pytest.mark.asyncio
-async def test_waiting_for_the_metadata_does_not_block_the_server(library, recognition, ocr_mode):
+async def test_waiting_for_the_metadata_does_not_block_the_server(
+    library, recognition, ocr_mode, monkeypatch
+):
     from deeptutor.services.file_io import PathLock
 
     manager, kb_dir = library
@@ -529,6 +531,19 @@ async def test_waiting_for_the_metadata_does_not_block_the_server(library, recog
     submit.queue_scope = lambda _ref: SimpleNamespace(
         key="k", base_dir=str(manager.base_dir), owner="u", name="personal"
     )
+    # Someone else may hold the lock at any step, so no step may take it on the loop's thread.
+    # Held locks alone would miss a step that happens to run just after a release.
+    loop_thread = threading.get_ident()
+    takers = []
+    locked = PathLock.locked
+    metadata_lock = PathLock(kb_dir / "metadata.json").path
+
+    def noted(self):
+        if self.path == metadata_lock:
+            takers.append(threading.get_ident())
+        return locked(self)
+
+    monkeypatch.setattr(PathLock, "locked", noted)
     for _ in range(2):
         held, release = threading.Event(), threading.Event()
         expired = []
@@ -559,6 +574,7 @@ async def test_waiting_for_the_metadata_does_not_block_the_server(library, recog
             release.set()
             await asyncio.to_thread(holder.join, 2)
             await asyncio.wait_for(saving, timeout=5)
+    assert takers and loop_thread not in takers
 
 
 @pytest.mark.asyncio

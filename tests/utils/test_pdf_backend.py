@@ -471,13 +471,15 @@ def test_bib_backend_metadata_and_partial_text(sample, tmp_path, monkeypatch, lo
         upload_refs=[],
     )
     write_doc_meta(job)
-    text.get_text_bounded.side_effect = ["Synthetic text", ValueError("unreadable page")]
-    assert (
-        write_bib(job, lookup=BibLookup(cache=None), clock=SimClock(0), allow_network=False)
-        == "final"
-    )
+    text.get_text_bounded.side_effect = [
+        "Synthetic text\nISBN 978-0-306-40615-7",
+        ValueError("unreadable page"),
+    ]
+    result = write_bib(job, lookup=BibLookup(cache=None), clock=SimClock(0), allow_network=False)
     entry = json.loads((tmp_path / "books" / "doc_meta.json").read_text())[filename]
     assert entry["bib"]["title"] == "Synthetic title"
+    assert "9780306406157" in json.dumps(entry["bib"])
+    assert result == "pending"
     assert entry["bib"]["sources"]["title"] == "pdf_meta"
 
 

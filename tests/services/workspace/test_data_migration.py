@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import locale
 from pathlib import Path
 import re
 import sqlite3
@@ -245,7 +244,8 @@ async def test_move_chat_preserves_presented_file_and_denies_source(account):
 
 
 @pytest.mark.asyncio
-async def test_crash_after_session_commit_can_restore_both_stores(account):
+async def test_crash_after_session_commit_can_restore_both_stores(account, monkeypatch):
+    from deeptutor.services.session import workspace_io
     from deeptutor.services.workspace.data_migration import (
         assert_no_pending_recovery,
         operations,
@@ -256,17 +256,16 @@ async def test_crash_after_session_commit_can_restore_both_stores(account):
     store = get_sqlite_session_store()
     session = await store.create_session("Recover me")
     await store.add_message(session["id"], "user", "retained")
-    completed = migrate_data("", target, ["chat"])
-    journal = (
-        get_account_path_service().get_runtime_state_dir()
-        / "data-migrations"
-        / completed["id"]
-        / "operation.json"
-    )
-    # A process can die after SQLite commits but before the journal advances.
-    interrupted = json.loads(journal.read_text(encoding="utf-8"))
-    interrupted["status"] = "transferring"
-    journal.write_text(json.dumps(interrupted), encoding="utf-8")
+
+    transfer = workspace_io.transfer_workspace_sessions
+
+    def crash(*args, **kwargs):
+        transfer(*args, **kwargs)
+        raise KeyboardInterrupt("simulated process termination")
+
+    monkeypatch.setattr(workspace_io, "transfer_workspace_sessions", crash)
+    with pytest.raises(KeyboardInterrupt):
+        migrate_data("", target, ["chat"])
     op = operations()[0]
     assert op["status"] == "transferring"
     with pytest.raises(WorkspaceError, match="recovery"):
@@ -327,7 +326,9 @@ def test_unreadable_journal_blocks_only_migration_paths(account):
         assert_no_pending_recovery()
 
 
-def test_crash_during_copy_tracks_partial_destination(account):
+def test_crash_during_copy_tracks_partial_destination(account, monkeypatch):
+    import shutil
+
     from deeptutor.services.workspace.data_migration import operations, recover_operation
 
     target = account.create_workspace("Destination")["workspace_id"]
@@ -335,22 +336,14 @@ def test_crash_during_copy_tracks_partial_destination(account):
     source.mkdir(parents=True, exist_ok=True)
     (source / "draft.md").write_text("keep source")
 
-    completed = migrate_data("", target, ["co-writer"])
-    source.mkdir(parents=True, exist_ok=True)
-    (source / "draft.md").write_text("keep source")
-    with workspace_context(target):
-        destination = get_path_service().get_co_writer_dir()
-    (destination / "draft.md").unlink()
-    (destination / "partial.txt").write_text("partial")
-    journal = (
-        get_account_path_service().get_runtime_state_dir()
-        / "data-migrations"
-        / completed["id"]
-        / "operation.json"
-    )
-    interrupted = json.loads(journal.read_text(encoding="utf-8"))
-    interrupted["status"] = "copying"
-    journal.write_text(json.dumps(interrupted), encoding="utf-8")
+    def interrupted(src, dst, **kwargs):
+        Path(dst).mkdir(parents=True, exist_ok=True)
+        (Path(dst) / "partial.txt").write_text("partial")
+        raise KeyboardInterrupt("simulated process termination")
+
+    monkeypatch.setattr(shutil, "copytree", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        migrate_data("", target, ["co-writer"])
     op = operations()[0]
     assert op["status"] == "copying"
     assert recover_operation(op["id"])["status"] == "recovered"
@@ -637,20 +630,20 @@ def test_structurally_invalid_journal_requires_manual_repair(account, payload):
     assert journal.read_text() == content
 
 
-@pytest.fixture
-def legacy_locale():
-    previous = locale.setlocale(locale.LC_CTYPE)
-    try:
-        locale.setlocale(locale.LC_CTYPE, "C")
-        assert locale.getencoding().lower() not in {"utf-8", "utf8"}
-        yield
-    finally:
-        locale.setlocale(locale.LC_CTYPE, previous)
+def _force_legacy_locale_reads(monkeypatch):
+    """Decode UTF-8 state files with cp1252, like a legacy locale default."""
+    real = Path.read_text
+
+    def read_text(self, encoding=None, errors=None, *args, **kwargs):
+        return real(self, encoding=encoding or "cp1252", errors=errors, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
 
 
-def test_migration_journal_is_read_as_utf8_regardless_of_locale(account, legacy_locale):
+def test_migration_journal_is_read_as_utf8_regardless_of_locale(account, monkeypatch):
     from deeptutor.services.workspace.data_migration import operations
 
+    _force_legacy_locale_reads(monkeypatch)
     operation_id = "c" * 32
     root = get_account_path_service().get_runtime_state_dir() / "data-migrations" / operation_id
     root.mkdir(parents=True)
@@ -677,30 +670,34 @@ def test_migration_journal_retries_a_transient_share_lock(account, monkeypatch):
     payload = {"id": operation_id, "status": "completed"}
     journal.write_text(json.dumps(payload), encoding="utf-8")
     attempts = []
+    failures = []
 
     def unlock_after_backoff(seconds):
         attempts.append(seconds)
-        if len(attempts) == 2:
-            journal.chmod(0o600)
 
-    journal.chmod(0)
+    real = Path.read_text
+
+    def locked(self, encoding=None, errors=None, *args, **kwargs):
+        if self == journal and len(failures) < 2:
+            failures.append(self)
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, encoding=encoding, errors=errors, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", locked)
     monkeypatch.setattr(file_io.time, "sleep", unlock_after_backoff)
-    try:
-        with pytest.raises(PermissionError):
-            journal.read_text(encoding="utf-8")
-        assert operations()[0]["id"] == operation_id
-        assert operations()[0]["status"] == "completed"
-        assert attempts == [0.2, 0.4]
-    finally:
-        journal.chmod(0o600)
+    assert operations()[0]["id"] == operation_id
+    assert operations()[0]["status"] == "completed"
+    assert len(failures) == 2
+    assert attempts == [0.2, 0.4]
 
 
 @pytest.mark.asyncio
-async def test_document_manifest_with_cjk_title_survives_non_utf8_locale(account, legacy_locale):
+async def test_document_manifest_with_cjk_title_survives_non_utf8_locale(account, monkeypatch):
     target = account.create_workspace("Destination")["workspace_id"]
+    _force_legacy_locale_reads(monkeypatch)
     with workspace_context():
         store = get_sqlite_session_store()
-        cited = await store.create_session("Cited by CJK book")
+        cited = await store.create_session("Cited by CJK book", "会话-synthetic-01")
         books = get_path_service().get_co_writer_dir()
         book = books / "book_cjk_title"
         book.mkdir(parents=True, exist_ok=True)
