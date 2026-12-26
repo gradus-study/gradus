@@ -64,6 +64,23 @@ async def test_legacy_and_selected_skills_and_local_shadow(as_user):
             assert "account version" in skill_manifest()
 
 
+def test_default_word_never_replaces_an_unselected_library(as_user):
+    with as_user("alice"):
+        for name in ("Algebra", "默认"):
+            current_kb_manager().register_connected_entry(
+                name, {"type": "obsidian", "vault_path": "/unused"}
+            )
+        service = ContentWorkspaceService()
+        row = service.create_workspace(
+            "A", resources={"knowledge_bases": [qualified_kb_id("Algebra")]}
+        )
+        with workspace_context(row["workspace_id"]):
+            for reference in ("默认", "user:kb:默认", "account:kb:默认"):
+                with pytest.raises(AccessError, match="not assigned"):
+                    resolve_kb(reference, require_write=True)
+            assert resolve_kb("default").name == "Algebra"
+
+
 def test_knowledge_origins_selection_and_grants(as_user):
     with as_user("alice"):
         current_kb_manager().register_connected_entry(

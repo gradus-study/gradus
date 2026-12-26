@@ -4196,6 +4196,10 @@ def _delete_kb(kb_name: str) -> dict[str, str]:
     """Delete ``kb_name``, whichever route addressed it."""
     try:
         manager, resolved_name, _ = _writable_kb(kb_name)
+        # Words such as "default" open the default library elsewhere. Deleting takes only the
+        # library's own name or id: a stale page must not remove another library.
+        if kb_name != resolved_name and not kb_name.endswith(f":kb:{resolved_name}"):
+            raise HTTPException(status_code=404, detail=f"Knowledge base '{kb_name}' not found")
         from deeptutor.access.library import deleting_library, require_library_owner
 
         try:

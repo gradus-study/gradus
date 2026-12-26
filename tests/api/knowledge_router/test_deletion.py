@@ -51,33 +51,47 @@ def test_delete_removes_the_named_library_not_the_default_one(name: str) -> None
     assert set(manager._load_config()["knowledge_bases"]) == {"Algebra"}
 
 
-def test_deleting_a_library_twice_by_id_leaves_the_default_one() -> None:
+@pytest.mark.parametrize("by_id", [True, False])
+def test_deleting_a_library_twice_leaves_the_default_one(by_id: bool) -> None:
     manager = knowledge_router_module.current_kb_manager()
     _store_entry(manager, "Algebra", {"path": "Algebra", "status": "ready"})
     _store_entry(manager, "默认", {"path": "默认", "status": "ready"})
     manager.set_default("Algebra")
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
-        [library_id] = [
-            row["id"] for row in client.get("/api/knowledge-bases").json() if row["name"] == "默认"
-        ]
-        first = client.post("/api/knowledge-bases/delete", json={"name": library_id})
-        second = client.post("/api/knowledge-bases/delete", json={"name": library_id})
+        [row] = [r for r in client.get("/api/knowledge-bases").json() if r["name"] == "默认"]
+        body = {"name": row["id"] if by_id else row["name"]}
+        first = client.post("/api/knowledge-bases/delete", json=body)
+        second = client.post("/api/knowledge-bases/delete", json=body)
 
     assert (first.status_code, second.status_code) == (200, 404)
     assert set(manager._load_config()["knowledge_bases"]) == {"Algebra"}
 
 
+def test_deleting_by_a_name_in_other_letter_case_removes_nothing() -> None:
+    manager = knowledge_router_module.current_kb_manager()
+    for name in ("Algebra", "Default"):
+        _store_entry(manager, name, {"path": name, "status": "ready"})
+    manager.set_default("Algebra")
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post("/api/knowledge-bases/delete", json={"name": "default"})
+
+    assert response.status_code == 404
+    assert set(manager._load_config()["knowledge_bases"]) == {"Algebra", "Default"}
+
+
 def test_a_library_without_its_folder_is_not_replaced_by_the_default_one() -> None:
     manager = knowledge_router_module.current_kb_manager()
-    _store_entry(manager, "Algebra", {"path": "Algebra", "status": "ready"})
-    _store_entry(manager, "default", {"path": "default", "status": "ready"})
+    for name in ("Algebra", "default"):
+        _store_entry(manager, name, {"path": name, "status": "ready"})
     manager.set_default("Algebra")
     (manager.base_dir / "default").rmdir()
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
-        client.post("/api/knowledge-bases/delete", json={"name": "default"})
+        response = client.post("/api/knowledge-bases/delete", json={"name": "default"})
 
+    assert response.status_code == 404
     assert "Algebra" in manager._load_config()["knowledge_bases"]
 
 

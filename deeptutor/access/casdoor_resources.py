@@ -82,9 +82,7 @@ def owner_paths(principal, administrative=False, account_only=False):
     from deeptutor.services.path_service import PathService
     from deeptutor.services.workspace.context import WorkspacePathService, get_workspace_scope
 
-    root = (
-        paths.ADMIN_WORKSPACE_ROOT if administrative else child(paths.USERS_ROOT, principal.user_id)
-    )
+    root = paths.ADMIN_WORKSPACE_ROOT if administrative else child(paths.USERS_ROOT, principal.user_id)
     contained(root, root / "user")
     contained(root, root / "user" / "workspace")
     contained(root, root / "user" / ".runtime")
@@ -126,9 +124,7 @@ def administrative_scope():
     from deeptutor.services.workspace.context import get_workspace_scope
 
     scope = get_workspace_scope()
-    return (
-        scope is not None and scope.account_root.resolve() == paths.ADMIN_WORKSPACE_ROOT.resolve()
-    )
+    return scope is not None and scope.account_root.resolve() == paths.ADMIN_WORKSPACE_ROOT.resolve()
 
 
 def storage_owner(principal, administrative):
@@ -142,15 +138,12 @@ def storage_owner(principal, administrative):
 def _audit(principal, resource):
     from deeptutor.multi_user.audit import _write
 
-    _write(
-        {
-            "time": datetime.now(timezone.utc).isoformat(),
-            "actor_id": principal.user_id,
-            "resource_type": resource.type.value,
-            "resource_id": resource.id,
-            "action": "read" if resource.type is ResourceType.session else "rag_query",
-        }
-    )
+    _write({
+        "time": datetime.now(timezone.utc).isoformat(),
+        "actor_id": principal.user_id, "resource_type": resource.type.value,
+        "resource_id": resource.id, "action": "read" if resource.type is ResourceType.session
+        else "rag_query",
+    })
 
 
 def _usable_paths(root: Path, entry: dict) -> dict:
@@ -187,7 +180,7 @@ def knowledge(principal, action, resource, administrative=False):
     owner = storage_owner(principal, administrative)
     foreign = False
     if rid.startswith("account:") and ":kb:" in rid and not rid.startswith("account:kb:"):
-        account_id, name = rid[len("account:") :].split(":kb:", 1)
+        account_id, name = rid[len("account:"):].split(":kb:", 1)
         if account_id != owner.user_id:
             from deeptutor.services.path_service import PathService
 
@@ -205,18 +198,19 @@ def knowledge(principal, action, resource, administrative=False):
             owner = Principal(account_id, "")
             foreign = True
     source = None
-    for prefix, label in (("admin:kb:", "admin"), ("user:kb:", "user"), ("account:kb:", "user")):
+    for prefix, label in (("admin:kb:", "admin"), ("user:kb:", "user"),
+                          ("account:kb:", "user")):
         if rid.startswith(prefix):
-            source, rid = label, rid[len(prefix) :]
+            source, rid = label, rid[len(prefix):]
             break
     own_prefix = qualify(owner, "kb", "", workspace)
     if rid.startswith(own_prefix):
-        source, rid = "user", rid[len(own_prefix) :]
+        source, rid = "user", rid[len(own_prefix):]
     if rid.startswith("workspace:"):
         prefix = f"workspace:{workspace}:kb:"
         if not workspace or not rid.startswith(prefix):
             raise Denied("owner_scope")
-        source, rid = "user", rid[len(prefix) :]
+        source, rid = "user", rid[len(prefix):]
     own_root = own.get_knowledge_bases_root()
     contained(own.workspace_root, own_root)
     admin_root = paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
@@ -249,8 +243,8 @@ def knowledge(principal, action, resource, administrative=False):
         # word that no library bears stands for the default one.
         if (
             source is None
-            and rid not in entries
             and rid.lower() in DEFAULT_KB_ALIASES
+            and rid.lower() not in {key.lower() for key in entries}
             and available
         ):
             default = config.get("defaults", {}).get("default_kb")
@@ -262,20 +256,14 @@ def knowledge(principal, action, resource, administrative=False):
         if administrative and label == "user" and not workspace and not foreign:
             canonical = f"admin:kb:{name}"
         value = KnowledgeResource(
-            id=canonical,
-            name=name,
-            base_dir=root,
-            source=label,
-            assigned=label == "admin" or foreign,
-            read_only=label == "admin" or foreign,
+            id=canonical, name=name, base_dir=root, source=label,
+            assigned=label == "admin" or foreign, read_only=label == "admin" or foreign,
             metadata=_usable_paths(root, available[name]),
         )
         return OwnerPlan(
-            canonical,
-            owned=label == "user" and not foreign,
+            canonical, owned=label == "user" and not foreign,
             admin_required=label == "admin" and action is Action.write,
-            audit=_audit if label == "admin" and action is Action.use else None,
-            value=value,
+            audit=_audit if label == "admin" and action is Action.use else None, value=value,
             shared_admin_library=label == "admin",
             granted_library=foreign,
         )
@@ -310,7 +298,9 @@ def granted_library_names(principal, resources, administrative=False):
     names = {}
     for encoded in sorted(resources):
         library_id = unquote(encoded.removeprefix(prefix))
-        if not encoded.startswith(prefix) or library_id.startswith(f"account:{principal.user_id}:"):
+        if not encoded.startswith(prefix) or library_id.startswith(
+            f"account:{principal.user_id}:"
+        ):
             continue
         try:
             plan = knowledge(
@@ -357,18 +347,10 @@ def model_rows(principal, administrative=False):
     rows = []
     for source, root in (("personal", own.workspace_root), ("admin", paths.ADMIN_WORKSPACE_ROOT)):
         # Settings and credentials remain account-local in content workspaces.
-        path = (
-            own.get_settings_dir() if source == "personal" else root / "user" / "settings"
-        ) / "model_catalog.json"
+        path = (own.get_settings_dir() if source == "personal" else root / "user" / "settings") / "model_catalog.json"
         boundary = (
-            (
-                paths.ADMIN_WORKSPACE_ROOT
-                if administrative
-                else child(paths.USERS_ROOT, principal.user_id)
-            )
-            if source == "personal"
-            else root
-        )
+            paths.ADMIN_WORKSPACE_ROOT if administrative else child(paths.USERS_ROOT, principal.user_id)
+        ) if source == "personal" else root
         contained(boundary, path)
         if not path.exists():
             continue
@@ -386,56 +368,35 @@ def model_rows(principal, administrative=False):
 
                     store = CodexCredentialStore(boundary / "user")
                     credential = store.load_credentials()
-                    if not credential or profile.get(
-                        "codex_account_binding"
-                    ) != _codex_account_binding(credential.account_id):
+                    if not credential or profile.get("codex_account_binding") != _codex_account_binding(credential.account_id):
                         continue
                 pid, mid = profile["id"], model["id"]
-                canonical = (
-                    qualify(principal, "model", pid + "/" + mid)
-                    if source == "personal"
-                    else f"admin:model:{pid}/{mid}"
-                )
+                canonical = (qualify(principal, "model", pid + "/" + mid)
+                             if source == "personal" else f"admin:model:{pid}/{mid}")
                 if source == "personal":
                     # Reuse the owner's credential-free public row projection.
                     personal = personal_llm_rows(profiles=[{**profile, "models": [model]}])[0]
-                    rows.append(
-                        {
-                            **personal,
-                            "canonical_id": canonical,
-                            "profile_name": profile.get("name") or pid,
-                            "admin_required": False,
-                            "is_active_default": False,
-                        }
-                    )
-                    continue
-                rows.append(
-                    {
-                        "canonical_id": canonical,
-                        "profile_id": pid,
-                        "model_id": mid,
-                        "name": model.get("name") or mid,
+                    rows.append({
+                        **personal, "canonical_id": canonical,
                         "profile_name": profile.get("name") or pid,
-                        "model": model.get("model") or "",
-                        "provider": effective.get("binding") or "",
-                        "source": source,
-                        "available": True,
-                        "admin_required": source == "admin" and bound,
-                        "is_active_default": (
-                            pid == service.get("active_profile_id")
-                            and mid == service.get("active_model_id")
-                        ),
-                        "reasoning_effort": model.get("reasoning_effort"),
-                        "supported_reasoning_efforts": model.get(
-                            "codex_supported_reasoning_levels"
-                        ),
-                        **{
-                            f"declared_{key}": value
-                            for key, value in model.get("capabilities", {}).items()
-                            if key in {"reasoning", "vision"} and type(value) is bool
-                        },
-                    }
-                )
+                        "admin_required": False, "is_active_default": False,
+                    })
+                    continue
+                rows.append({
+                    "canonical_id": canonical, "profile_id": pid, "model_id": mid,
+                    "name": model.get("name") or mid, "profile_name": profile.get("name") or pid,
+                    "model": model.get("model") or "", "provider": effective.get("binding") or "",
+                    "source": source, "available": True,
+                    "admin_required": source == "admin" and bound,
+                    "is_active_default": (
+                        pid == service.get("active_profile_id")
+                        and mid == service.get("active_model_id")
+                    ),
+                    "reasoning_effort": model.get("reasoning_effort"),
+                    "supported_reasoning_efforts": model.get("codex_supported_reasoning_levels"),
+                    **{f"declared_{key}": value for key, value in model.get("capabilities", {}).items()
+                       if key in {"reasoning", "vision"} and type(value) is bool},
+                })
     return rows
 
 
@@ -446,16 +407,13 @@ def model(principal, action, resource, administrative=False):
     if resource.id == "llm":
         if any(row["source"] == "personal" for row in rows):
             return OwnerPlan("llm", owned=True)
-        return OwnerPlan(
-            "llm",
-            selections=tuple(row["canonical_id"] for row in rows if not row["admin_required"]),
-        )
+        return OwnerPlan("llm", selections=tuple(
+            row["canonical_id"] for row in rows if not row["admin_required"]
+        ))
     for row in rows:
         if resource.id == row["canonical_id"]:
             return OwnerPlan(
-                resource.id,
-                owned=row["source"] == "personal",
-                value=row,
+                resource.id, owned=row["source"] == "personal", value=row,
                 admin_required=row["admin_required"],
             )
     raise Denied("owner_unavailable")
@@ -472,35 +430,26 @@ def file_resource(principal, action, resource, administrative=False):
     owner = storage_owner(principal, administrative)
     prefix = qualify(owner, kind, "", workspace if kind == "skill" else "")
     if name.startswith(prefix):
-        name = name[len(prefix) :]
+        name = name[len(prefix):]
     shared = name.startswith(f"admin:{kind}:")
     builtin = name.startswith(f"builtin:{kind}:")
     if shared:
-        name = name[len(f"admin:{kind}:") :]
+        name = name[len(f"admin:{kind}:"):]
     elif builtin:
-        name = name[len(f"builtin:{kind}:") :]
+        name = name[len(f"builtin:{kind}:"):]
     feature = "skills" if kind == "skill" else "personas"
     filename = "SKILL.md" if kind == "skill" else "PERSONA.md"
     own_root = own.get_workspace_dir() / feature
     if kind == "persona" and workspace:
         own_root = own.account.get_workspace_dir() / feature
     contained(
-        (
-            paths.ADMIN_WORKSPACE_ROOT
-            if administrative
-            else child(paths.USERS_ROOT, principal.user_id)
-        )
-        if kind == "persona"
-        else own.workspace_root,
+        (paths.ADMIN_WORKSPACE_ROOT if administrative else child(paths.USERS_ROOT, principal.user_id))
+        if kind == "persona" else own.workspace_root,
         own_root,
     )
-    sources = [
-        ("user", own_root),
-        ("admin", paths.ADMIN_WORKSPACE_ROOT / "user" / "workspace" / feature),
-    ]
+    sources = [("user", own_root), ("admin", paths.ADMIN_WORKSPACE_ROOT / "user" / "workspace" / feature)]
     if kind == "skill":
         from deeptutor.services.skill.service import BUILTIN_SKILLS_ROOT
-
         sources.append(("builtin", BUILTIN_SKILLS_ROOT))
     for source, root in sources:
         if (shared and source != "admin") or (builtin and source != "builtin"):
@@ -509,14 +458,10 @@ def file_resource(principal, action, resource, administrative=False):
         file = child(directory, filename)
         if not file.is_file():
             continue
-        canonical = (
-            qualify(owner, kind, name, workspace if kind == "skill" else "")
-            if source == "user"
-            else f"{source}:{kind}:{name}"
-        )
+        canonical = (qualify(owner, kind, name, workspace if kind == "skill" else "")
+                     if source == "user" else f"{source}:{kind}:{name}")
         return OwnerPlan(
-            canonical,
-            owned=source in {"user", "builtin"},
+            canonical, owned=source in {"user", "builtin"},
             allowed=action is not Action.write or source != "builtin",
             admin_required=action is Action.write and source == "admin",
         )
@@ -560,8 +505,7 @@ def session(principal, action, resource, administrative=False):
         raise Denied("owner_unavailable")
     canonical = qualify(canonical_owner, "session", rid, workspace)
     return OwnerPlan(
-        canonical,
-        owned=owner == principal or owner.user_id == principal.user_id,
+        canonical, owned=owner == principal or owner.user_id == principal.user_id,
         allowed=owner.user_id == principal.user_id or action is Action.read,
         audit=_audit if owner.user_id != principal.user_id else None,
         admin_required=owner.user_id != principal.user_id,
@@ -616,9 +560,7 @@ def listing_candidates(principal, kind, administrative=False):
             rows.append((public_id, policy_id, True))
         if not administrative:
             admin_metadata = KnowledgeBaseManager.metadata_candidates(
-                contained(
-                    paths.ADMIN_WORKSPACE_ROOT, paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
-                )
+                contained(paths.ADMIN_WORKSPACE_ROOT, paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases")
             )
             for name in admin_metadata:
                 rows.append((f"admin:kb:{name}", f"admin:kb:{name}", False))
@@ -645,9 +587,7 @@ def listing_candidates(principal, kind, administrative=False):
         # its private application-data tree.
         workspace_root = own.scope.content_root if workspace_id else None
         contained(account.workspace_root, account_root / "skills")
-        contained(
-            paths.ADMIN_WORKSPACE_ROOT, paths.ADMIN_WORKSPACE_ROOT / "user" / "workspace" / "skills"
-        )
+        contained(paths.ADMIN_WORKSPACE_ROOT, paths.ADMIN_WORKSPACE_ROOT / "user" / "workspace" / "skills")
         if workspace_root is not None:
             contained(workspace_root, workspace_root / "skills")
         rows = []
@@ -678,11 +618,7 @@ def listing_candidates(principal, kind, administrative=False):
         admin_root = paths.ADMIN_WORKSPACE_ROOT / "user" / "workspace" / "personas"
         contained(paths.ADMIN_WORKSPACE_ROOT, admin_root)
         own_rows = [
-            (
-                item.name,
-                qualify(storage_owner(principal, administrative), "persona", item.name),
-                True,
-            )
+            (item.name, qualify(storage_owner(principal, administrative), "persona", item.name), True)
             for item in own_service.list_personas(strict=True)
         ]
         shared_rows = [
@@ -710,7 +646,8 @@ def listing_candidates(principal, kind, administrative=False):
         metadata_candidates = getattr(manager, "tool_metadata_candidates", None)
         if callable(metadata_candidates):
             names_by_owner = {
-                owner: metadata_candidates(owner) for owner in (principal.user_id, SHARED_OWNER)
+                owner: metadata_candidates(owner)
+                for owner in (principal.user_id, SHARED_OWNER)
             }
         else:
             # Lightweight manager doubles may expose only live adapters.
@@ -735,12 +672,9 @@ def listing_candidates(principal, kind, administrative=False):
 def resolve(principal, action, resource, administrative=False):
     """Resolve availability and storage ownership without legacy authorization."""
     resolver = {
-        ResourceType.knowledge_base: knowledge,
-        ResourceType.model: model,
-        ResourceType.skill: file_resource,
-        ResourceType.persona: file_resource,
-        ResourceType.session: session,
-        ResourceType.mcp_tool: mcp,
+        ResourceType.knowledge_base: knowledge, ResourceType.model: model,
+        ResourceType.skill: file_resource, ResourceType.persona: file_resource,
+        ResourceType.session: session, ResourceType.mcp_tool: mcp,
     }.get(resource.type)
     if resolver is None:
         raise Denied("unsupported_request")
