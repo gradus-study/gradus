@@ -1,5 +1,7 @@
 """Teaching plans in the shape the planner writes them, for tests that need one."""
 
+from tm.services.teaching_plan import NAMES_TO_WRITE
+
 FILLING = ("notes",)
 
 
@@ -68,3 +70,14 @@ def plan_calls(plan):
 
 def is_plan(arguments):
     return isinstance(arguments, dict) and "points" in arguments
+
+
+def as_written(value):
+    """Arguments under the names the planner is given for them."""
+    if isinstance(value, list):
+        return [as_written(row) for row in value]
+    if not isinstance(value, dict):
+        return value
+    # An assumption about the student has a basis too, whose place among its fields does not matter.
+    kept = () if "note" in value else ("basis",)
+    return {name if name in kept else NAMES_TO_WRITE.get(name, name): as_written(cell) for name, cell in value.items()}

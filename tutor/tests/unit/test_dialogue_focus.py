@@ -245,7 +245,7 @@ def test_without_a_course_the_planner_request_does_not_change(snapshot):
     result = run(gateway, course=none)
     assert result.attempts == 1 and result.turn_focus is None
     assert FIELD not in _sent(gateway) and "course_points" not in _sent(gateway)
-    assert dp.outline_tool_definition("chat", None)["function"]["parameters"] == dp.OUTLINE_SCHEMA
+    assert dp.outline_tool_definition("chat", None)["function"]["parameters"] == dp.schema_to_write(dp.OUTLINE_SCHEMA)
 
 
 def test_the_planner_sees_each_point_and_what_was_explained_before():
