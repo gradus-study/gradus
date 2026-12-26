@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from deeptutor.plugins.lifecycle import PluginLifecycleError
 from deeptutor.plugins.registry import PluginStateError
 from deeptutor.plugins.runtime import PluginRuntimeError
 from tests.plugins.test_lifecycle import _manager, _wheel
@@ -68,7 +69,7 @@ def test_failed_same_version_reinstall_preserves_current_environment_and_artifac
     before = record.installation.artifact_path.read_bytes()
     sentinel = record.installation.venv_path / "retained.txt"
     sentinel.write_text("old environment")
-    with pytest.raises(Exception, match="install exited"):
+    with pytest.raises(PluginLifecycleError, match="install exited"):
         _manager(tmp_path, fail_install=True).install(artifact, allow_reinstall=True)
     assert sentinel.read_text() == "old environment"
     assert record.installation.artifact_path.read_bytes() == before
@@ -84,7 +85,7 @@ def test_rollback_requires_the_retained_artifact_to_match_its_pin(tmp_path):
     Path(
         state["plugins"]["org.author.example"]["history"][0]["installation"]["artifact_path"]
     ).write_bytes(b"tampered")
-    with pytest.raises(Exception, match="SHA-256"):
+    with pytest.raises(PluginLifecycleError, match="SHA-256"):
         manager.rollback("org.author.example")
     assert manager.registry.state_path.read_bytes() == original
 

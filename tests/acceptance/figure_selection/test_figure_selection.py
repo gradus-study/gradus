@@ -59,6 +59,7 @@ import importlib
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import ValidationError
 import pytest
 
 from deeptutor.adapters.tm_service.retrieval_endpoint import TmRetrievalEndpoint
@@ -437,7 +438,7 @@ def test_request_rejects_extra_fields_at_route_and_model() -> None:
     resp = _client(service).post(ROUTE, json=_body(anchor="x"), headers=_headers())
     assert resp.status_code == 400
     assert service.calls == []
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError, match="anchor"):
         _request_model().model_validate(_body(anchor="x"))
 
 
@@ -448,14 +449,14 @@ def test_request_rejects_empty_ref_chunk_ids() -> None:
     )
     assert resp.status_code == 400
     assert service.calls == []
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError, match="ref_chunk_ids"):
         _request_model().model_validate(_body(ref_chunk_ids=[]))
 
 
 def test_request_discipline_is_optional_and_discipline_route_is_rejected() -> None:
     model = _request_model().model_validate(_body())
     assert model.discipline is None
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError, match="discipline_route"):
         _request_model().model_validate(_body(discipline_route="medicine"))
     model3 = _request_model().model_validate(_body(discipline={"main": "medical", "source": "jev"}))
     assert model3.discipline is not None and model3.discipline.main == "medical"
