@@ -176,8 +176,13 @@ def test_skill_workspace_stores_and_reads_only_from_the_selected_workspace(clien
         params={"skill_workspace": workspace_id},
     )
     assert "Workspace body" in detail.json()["content"]
-    in_account = item.get("/api/skills/workspace-only", headers=_headers("alice"))
-    assert in_account.status_code == 404
+
+    def names(**params):
+        listed = item.get("/api/skills/list", headers=_headers("alice"), params=params)
+        return {skill["name"] for skill in listed.json()["skills"]}
+
+    assert "workspace-only" in names(skill_workspace=workspace_id)
+    assert "workspace-only" not in names()
 
 
 def test_skill_workspace_cannot_be_used_by_another_account(client):
