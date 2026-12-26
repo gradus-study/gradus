@@ -1,16 +1,14 @@
+# Modified by the Gradus project, 2026.
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
 
 from deeptutor.runtime.agentic import client as agentic_client
 from deeptutor.runtime.agentic.client import (
-    _NATIVE_ADAPTER_BUILDERS,
-    _NATIVE_TOOL_BACKENDS,
     LLMClientConfig,
-    _ProviderOpenAIAdapter,
-    _ProviderOpenAIStream,
     build_completion_kwargs,
     build_openai_client,
     can_use_native_tool_calling,
@@ -99,7 +97,7 @@ def test_agentic_kwargs_preserve_legacy_shape_without_binding() -> None:
 
 
 @pytest.mark.asyncio
-async def test_provider_stream_exposes_final_reasoning_content() -> None:
+async def test_provider_stream_exposes_final_reasoning_content(monkeypatch) -> None:
     class FakeProvider:
         async def chat_stream(self, **_kwargs):
             return LLMResponse(
@@ -108,17 +106,7 @@ async def test_provider_stream_exposes_final_reasoning_content() -> None:
                 reasoning_content="private reasoning",
             )
 
-    stream = _ProviderOpenAIStream(
-        provider=FakeProvider(),
-        messages=[],
-        tools=None,
-        model="deepseek-v4-pro",
-        max_tokens=32,
-        temperature=0.7,
-        reasoning_effort=None,
-        tool_choice=None,
-        extra_kwargs={},
-    )
+    stream = await _stream_for(FakeProvider(), monkeypatch, model="deepseek-v4-pro")
 
     chunks = [chunk async for chunk in stream]
 
@@ -154,22 +142,42 @@ def _content_of(chunks: list) -> str:
     return "".join(out)
 
 
-def _stream_for(provider: object) -> _ProviderOpenAIStream:
-    return _ProviderOpenAIStream(
-        provider=provider,
-        messages=[],
-        tools=None,
-        model="m",
-        max_tokens=32,
-        temperature=0.7,
-        reasoning_effort=None,
-        tool_choice=None,
-        extra_kwargs={},
+async def _collect(stream) -> list:
+    return [chunk async for chunk in stream]
+
+
+async def _create_and_collect(client, **kwargs) -> list:
+    return await _collect(await client.chat.completions.create(**kwargs))
+
+
+async def _stream_for(provider: object, monkeypatch, **request_kwargs):
+    """Exercise provider streaming through the public OpenAI-compatible client."""
+    monkeypatch.setattr(
+        "deeptutor.services.llm.provider_core.AnthropicProvider",
+        lambda **_kwargs: provider,
+    )
+    monkeypatch.setattr(
+        agentic_client, "load_system_settings", lambda: {"disable_ssl_verify": False}
+    )
+    client = build_openai_client(
+        LLMClientConfig(
+            binding="custom_anthropic",
+            model="m",
+            api_key="test-key",
+            base_url="https://provider.example/v1",
+        )
+    )
+    return await client.chat.completions.create(
+        model=request_kwargs.pop("model", "m"),
+        messages=request_kwargs.pop("messages", []),
+        stream=True,
+        max_tokens=request_kwargs.pop("max_tokens", 32),
+        **request_kwargs,
     )
 
 
 @pytest.mark.asyncio
-async def test_provider_stream_forwards_reasoning_deltas_as_they_arrive() -> None:
+async def test_provider_stream_forwards_reasoning_deltas_as_they_arrive(monkeypatch) -> None:
     """Reasoning streams on its own channel, not just as a final summary.
 
     The adapter used to accept ``on_content_delta`` only, so an extended
@@ -192,7 +200,7 @@ async def test_provider_stream_forwards_reasoning_deltas_as_they_arrive() -> Non
                 reasoning_content="weighing",
             )
 
-    chunks = [chunk async for chunk in _stream_for(ThinkingProvider())]
+    chunks = [chunk async for chunk in await _stream_for(ThinkingProvider(), monkeypatch)]
 
     assert seen["got_reasoning_callback"] is True
     assert _reasoning_of(chunks) == "weighing"
@@ -200,7 +208,9 @@ async def test_provider_stream_forwards_reasoning_deltas_as_they_arrive() -> Non
 
 
 @pytest.mark.asyncio
-async def test_provider_stream_raises_an_error_response_instead_of_streaming_it() -> None:
+async def test_provider_stream_raises_an_error_response_instead_of_streaming_it(
+    monkeypatch,
+) -> None:
     """A provider's error text must not arrive as though the model wrote it.
 
     Providers in this family report failure by returning ``finish_reason ==
@@ -215,7 +225,7 @@ async def test_provider_stream_raises_an_error_response_instead_of_streaming_it(
                 finish_reason="error",
             )
 
-    stream = _stream_for(StalledProvider())
+    stream = await _stream_for(StalledProvider(), monkeypatch)
 
     with pytest.raises(LLMProviderTransportError) as excinfo:
         [chunk async for chunk in stream]
@@ -227,7 +237,7 @@ async def test_provider_stream_raises_an_error_response_instead_of_streaming_it(
 
 
 @pytest.mark.asyncio
-async def test_closing_native_stream_awaits_provider_cancellation() -> None:
+async def test_closing_native_stream_awaits_provider_cancellation(monkeypatch) -> None:
     import asyncio
 
     started = asyncio.Event()
@@ -241,20 +251,21 @@ async def test_closing_native_stream_awaits_provider_cancellation() -> None:
             finally:
                 stopped.set()
 
-    stream = _stream_for(Provider())
-    stream.__aiter__()
+    stream = await _stream_for(Provider(), monkeypatch)
+    consuming = asyncio.create_task(stream.__anext__())
     await started.wait()
     await stream.close()
+    with pytest.raises(StopAsyncIteration):
+        await consuming
     assert stopped.is_set()
 
 
 def test_agentic_sdk_does_not_multiply_the_loop_retry_budget():
     # The real SDK constructor pins the absence of its hidden retry ladder.
-    client = agentic_client._build_openai_client(
+    client = build_openai_client(
         LLMClientConfig(
             binding="custom", model="test", api_key="k", base_url="https://provider.example/v1"
         ),
-        disable_ssl_verify=False,
     )
     assert client.max_retries == 0
     import asyncio
@@ -263,7 +274,7 @@ def test_agentic_sdk_does_not_multiply_the_loop_retry_budget():
 
 
 @pytest.mark.asyncio
-async def test_provider_stream_marks_an_error_after_output_as_partial() -> None:
+async def test_provider_stream_marks_an_error_after_output_as_partial(monkeypatch) -> None:
     """An error that interrupts a visible answer must not be replayed."""
 
     class InterruptedProvider:
@@ -272,13 +283,13 @@ async def test_provider_stream_marks_an_error_after_output_as_partial() -> None:
             return LLMResponse(content="503 server error", finish_reason="error")
 
     with pytest.raises(LLMProviderTransportError) as excinfo:
-        [chunk async for chunk in _stream_for(InterruptedProvider())]
+        [chunk async for chunk in await _stream_for(InterruptedProvider(), monkeypatch)]
 
     assert excinfo.value.partial_response is True
 
 
 @pytest.mark.asyncio
-async def test_provider_stream_does_not_retry_a_permanent_error() -> None:
+async def test_provider_stream_does_not_retry_a_permanent_error(monkeypatch) -> None:
     """An authentication failure is not a transport blip; retrying is waste."""
 
     class RejectedProvider:
@@ -289,7 +300,7 @@ async def test_provider_stream_does_not_retry_a_permanent_error() -> None:
             )
 
     with pytest.raises(LLMProviderError) as excinfo:
-        [chunk async for chunk in _stream_for(RejectedProvider())]
+        [chunk async for chunk in await _stream_for(RejectedProvider(), monkeypatch)]
 
     assert not isinstance(excinfo.value, LLMProviderTransportError)
     assert "x-api-key" in str(excinfo.value)
@@ -357,10 +368,11 @@ def test_agentic_kwargs_keep_temperature_for_gpt_4o(binding: str) -> None:
     assert kwargs["temperature"] == pytest.approx(0.2)
 
 
-def test_native_tool_backends_all_have_adapter_builders() -> None:
-    # Every tool-gated backend must be adapter-routed, or tool schemas would be
-    # attached to a plain AsyncOpenAI client speaking a non-OpenAI wire format.
-    assert _NATIVE_TOOL_BACKENDS <= set(_NATIVE_ADAPTER_BUILDERS)
+@pytest.mark.parametrize(
+    "binding", ["custom_anthropic", "openai_codex", "codebuddy", "claude_code"]
+)
+def test_native_provider_adapters_accept_tool_calling(binding: str) -> None:
+    assert can_use_native_tool_calling(binding=binding, model="test-model") is True
 
 
 def test_build_openai_client_routes_anthropic_backend_through_adapter(monkeypatch) -> None:
@@ -369,6 +381,10 @@ def test_build_openai_client_routes_anthropic_backend_through_adapter(monkeypatc
     class FakeProvider:
         def __init__(self, **kwargs):
             captured.update(kwargs)
+
+        async def chat_stream(self, **kwargs):
+            captured["request"] = kwargs
+            return LLMResponse(content="anthropic answer", finish_reason="stop")
 
     monkeypatch.setattr(
         "deeptutor.services.llm.provider_core.AnthropicProvider",
@@ -385,7 +401,16 @@ def test_build_openai_client_routes_anthropic_backend_through_adapter(monkeypatc
         )
     )
 
-    assert isinstance(client, _ProviderOpenAIAdapter)
+    chunks = asyncio.run(
+        _create_and_collect(
+            client,
+            model="claude-test",
+            messages=[{"role": "user", "content": "hello"}],
+            stream=True,
+        )
+    )
+    assert _content_of(chunks) == "anthropic answer"
+    assert captured["request"]["model"] == "claude-test"
     assert captured["api_key"] == "sk-test"
     assert captured["api_base"] == "https://anthropic.example/v1"
     assert captured["default_model"] == "claude-test"
@@ -398,6 +423,10 @@ def test_build_openai_client_routes_oauth_backend_through_adapter(monkeypatch) -
     class FakeProvider:
         def __init__(self, **kwargs):
             captured.update(kwargs)
+
+        async def chat_stream(self, **kwargs):
+            captured["request"] = kwargs
+            return LLMResponse(content="codex answer", finish_reason="stop")
 
     monkeypatch.setattr(
         "deeptutor.services.llm.provider_core.OpenAICodexProvider",
@@ -413,7 +442,16 @@ def test_build_openai_client_routes_oauth_backend_through_adapter(monkeypatch) -
         )
     )
 
-    assert isinstance(client, _ProviderOpenAIAdapter)
+    chunks = asyncio.run(
+        _create_and_collect(
+            client,
+            model="openai-codex/gpt-5.5",
+            messages=[{"role": "user", "content": "hello"}],
+            stream=True,
+        )
+    )
+    assert _content_of(chunks) == "codex answer"
+    assert captured["request"]["model"] == "openai-codex/gpt-5.5"
     assert captured["default_model"] == "openai-codex/gpt-5.5"
 
 
@@ -469,6 +507,10 @@ def test_build_openai_client_routes_github_copilot_backend_through_adapter(monke
         def __init__(self, **kwargs):
             captured.update(kwargs)
 
+        async def chat_stream(self, **kwargs):
+            captured["request"] = kwargs
+            return LLMResponse(content="copilot answer", finish_reason="stop")
+
     monkeypatch.setattr(
         "deeptutor.services.llm.provider_core.GitHubCopilotProvider",
         FakeProvider,
@@ -483,7 +525,16 @@ def test_build_openai_client_routes_github_copilot_backend_through_adapter(monke
         )
     )
 
-    assert isinstance(client, _ProviderOpenAIAdapter)
+    chunks = asyncio.run(
+        _create_and_collect(
+            client,
+            model="github-copilot/gpt-4.1",
+            messages=[{"role": "user", "content": "hello"}],
+            stream=True,
+        )
+    )
+    assert _content_of(chunks) == "copilot answer"
+    assert captured["request"]["model"] == "github-copilot/gpt-4.1"
     assert captured["default_model"] == "github-copilot/gpt-4.1"
 
 
@@ -493,6 +544,10 @@ def test_build_openai_client_routes_codebuddy_backend_through_adapter(monkeypatc
     class FakeProvider:
         def __init__(self, **kwargs):
             captured.update(kwargs)
+
+        async def chat_stream(self, **kwargs):
+            captured["request"] = kwargs
+            return LLMResponse(content="codebuddy answer", finish_reason="stop")
 
     monkeypatch.setattr(
         "deeptutor.services.llm.provider_core.codebuddy_http_provider.CodeBuddyHTTPProvider",
@@ -508,9 +563,51 @@ def test_build_openai_client_routes_codebuddy_backend_through_adapter(monkeypatc
         )
     )
 
-    assert isinstance(client, _ProviderOpenAIAdapter)
+    chunks = asyncio.run(
+        _create_and_collect(
+            client,
+            model="codebuddy/hy3",
+            messages=[{"role": "user", "content": "hello"}],
+            stream=True,
+        )
+    )
+    assert _content_of(chunks) == "codebuddy answer"
+    assert captured["request"]["model"] == "codebuddy/hy3"
     assert captured["api_key"] == "sk-codebuddy"
     assert captured["default_model"] == "codebuddy/hy3"
+
+
+def test_build_openai_client_routes_claude_code_backend_through_adapter(monkeypatch) -> None:
+    captured = {}
+
+    class FakeProvider:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        async def chat_stream(self, **kwargs):
+            captured["request"] = kwargs
+            return LLMResponse(content="claude code answer", finish_reason="stop")
+
+    monkeypatch.setattr("deeptutor.services.llm.provider_core.ClaudeCodeProvider", FakeProvider)
+    client = build_openai_client(
+        LLMClientConfig(
+            binding="claude_code",
+            model="claude-code/sonnet",
+            api_key=None,
+            base_url=None,
+        )
+    )
+    chunks = asyncio.run(
+        _create_and_collect(
+            client,
+            model="claude-code/sonnet",
+            messages=[{"role": "user", "content": "hello"}],
+            stream=True,
+        )
+    )
+
+    assert _content_of(chunks) == "claude code answer"
+    assert captured["request"]["model"] == "claude-code/sonnet"
 
 
 @pytest.mark.asyncio
@@ -584,7 +681,6 @@ async def test_direct_openai_gpt5_agentic_tools_use_provider_adapter(monkeypatch
     )
     chunks = [chunk async for chunk in stream]
 
-    assert isinstance(client, _ProviderOpenAIAdapter)
     assert captured["init"]["base_url"] == "https://api.openai.com/v1"
     assert captured["request"]["stream"] is True
     assert captured["request"]["tools"][0]["name"] == "web_search"
@@ -683,7 +779,7 @@ def test_unknown_binding_does_not_enable_native_tools() -> None:
 
 
 @pytest.mark.asyncio
-async def test_anthropic_adapter_streams_openai_style_chunks() -> None:
+async def test_anthropic_adapter_streams_openai_style_chunks(monkeypatch) -> None:
     captured = {}
 
     class FakeProvider:
@@ -697,12 +793,12 @@ async def test_anthropic_adapter_streams_openai_style_chunks() -> None:
                 usage={"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5},
             )
 
-    client = _ProviderOpenAIAdapter(FakeProvider())
-    stream = await client.chat.completions.create(
+    stream = await _stream_for(
+        FakeProvider(),
+        monkeypatch,
         model="claude-test",
         messages=[{"role": "user", "content": "hello"}],
-        stream=True,
-        max_completion_tokens=12,
+        max_tokens=12,
         temperature=0.2,
     )
 
@@ -719,7 +815,7 @@ async def test_anthropic_adapter_streams_openai_style_chunks() -> None:
 
 
 @pytest.mark.asyncio
-async def test_anthropic_adapter_emits_final_tool_call_delta() -> None:
+async def test_anthropic_adapter_emits_final_tool_call_delta(monkeypatch) -> None:
     class FakeProvider:
         async def chat_stream(self, **kwargs):
             return LLMResponse(
@@ -734,11 +830,11 @@ async def test_anthropic_adapter_emits_final_tool_call_delta() -> None:
                 finish_reason="tool_calls",
             )
 
-    client = _ProviderOpenAIAdapter(FakeProvider())
-    stream = await client.chat.completions.create(
+    stream = await _stream_for(
+        FakeProvider(),
+        monkeypatch,
         model="claude-test",
         messages=[{"role": "user", "content": "read"}],
-        stream=True,
         max_tokens=8,
         tools=[
             {
@@ -763,22 +859,6 @@ async def test_anthropic_adapter_emits_final_tool_call_delta() -> None:
 @pytest.mark.asyncio
 async def test_agentic_client_pool_reuses_and_bounds_clients(monkeypatch) -> None:
     await agentic_client.close_agentic_client_pool()
-    built = []
-
-    class FakeClient:
-        def __init__(self) -> None:
-            self.closed = 0
-            self.chat = SimpleNamespace(completions=SimpleNamespace(create=None))
-
-        async def close(self) -> None:
-            self.closed += 1
-
-    def _build(config, *, disable_ssl_verify):
-        client = FakeClient()
-        built.append(client)
-        return client
-
-    monkeypatch.setattr(agentic_client, "_build_openai_client", _build)
     monkeypatch.setattr(
         agentic_client, "load_system_settings", lambda: {"disable_ssl_verify": False}
     )
@@ -791,28 +871,30 @@ async def test_agentic_client_pool_reuses_and_bounds_clients(monkeypatch) -> Non
 
     first = build_openai_client(base)
     assert build_openai_client(base) is first
-    for index in range(1, agentic_client._AGENTIC_CLIENT_POOL_MAXSIZE + 1):
-        build_openai_client(
-            LLMClientConfig(
-                binding="openai",
-                model=f"model-{index}",
-                api_key="secret",
-                base_url="https://example.test/v1",
+    clients = [first]
+    for index in range(1, 4):
+        clients.append(
+            build_openai_client(
+                LLMClientConfig(
+                    binding="openai",
+                    model=f"model-{index}",
+                    api_key="secret",
+                    base_url="https://example.test/v1",
+                )
             )
         )
 
     import asyncio
 
     await asyncio.sleep(0)
-    assert agentic_client.agentic_client_pool_size() == (
-        agentic_client._AGENTIC_CLIENT_POOL_MAXSIZE
-    )
-    assert built[0].closed == 1
+    # The product's bounded client pool retains two clients; the third build evicts the first.
+    assert agentic_client.agentic_client_pool_size() == 2
+    assert clients[0].is_closed
     await agentic_client.close_agentic_client_pool()
 
 
 @pytest.mark.asyncio
-async def test_provider_stream_reports_signed_thinking_blocks() -> None:
+async def test_provider_stream_reports_signed_thinking_blocks(monkeypatch) -> None:
     """The adapter carries Anthropic's signed blocks back to the loop."""
     blocks = [{"type": "thinking", "thinking": "weighing", "signature": "sig-1"}]
 
@@ -824,7 +906,7 @@ async def test_provider_stream_reports_signed_thinking_blocks() -> None:
                 thinking_blocks=blocks,
             )
 
-    chunks = [chunk async for chunk in _stream_for(SignedThinkingProvider())]
+    chunks = [chunk async for chunk in await _stream_for(SignedThinkingProvider(), monkeypatch)]
 
     final = chunks[-1].choices[0]
     assert final.provider_specific_fields["thinking_blocks"] == blocks

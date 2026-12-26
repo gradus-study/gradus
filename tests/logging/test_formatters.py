@@ -202,9 +202,9 @@ def test_key_parameters_of_other_sites_are_left_alone(caplog) -> None:
     ],
 )
 def test_provider_credentials_are_redacted(text: str, hidden: str, kept: str) -> None:
-    from deeptutor.logging.redaction import _redact_text
+    from deeptutor.logging.redaction import redact_text
 
-    redacted = _redact_text(text)
+    redacted = redact_text(text)
     assert hidden not in redacted
     assert "[REDACTED]" in redacted
     assert kept in redacted
@@ -233,9 +233,9 @@ def test_provider_credentials_are_redacted(text: str, hidden: str, kept: str) ->
     ],
 )
 def test_ordinary_text_is_not_redacted(text: str) -> None:
-    from deeptutor.logging.redaction import _redact_text
+    from deeptutor.logging.redaction import redact_text
 
-    assert _redact_text(text) == text
+    assert redact_text(text) == text
 
 
 def test_a_bearer_token_passed_as_an_argument_is_redacted(caplog) -> None:
@@ -279,8 +279,8 @@ def test_a_credential_in_a_logged_dictionary_is_redacted(caplog) -> None:
 def test_redacting_a_long_text_stays_fast(text: str) -> None:
     from time import thread_time
 
-    from deeptutor.logging.redaction import _redact_text
+    from deeptutor.logging.redaction import redact_text
 
     started = thread_time()
-    _redact_text(text)
+    redact_text(text)
     assert thread_time() - started < 1  # quadratic matching took about 40 seconds

@@ -6,17 +6,15 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+from collections import Counter
 
 import pytest
 
 from deeptutor.core.response_languages import SUPPORTED_RESPONSE_LANGUAGES
-from deeptutor.services.config.launch_settings import (
-    _normalize_language as _launch_language,
-)
-from deeptutor.services.config.settings_spec import _LANGUAGE_CHOICES
-from deeptutor.services.i18n import _MESSAGES, _parse_language, t
+from deeptutor.services.config.launch_settings import load_launch_settings
+from deeptutor.services.config.settings_spec import get_setting_spec
+from deeptutor.services.i18n import messages, t
 from deeptutor.services.prompt.language import language_directive, language_label
-from deeptutor.services.settings.interface_settings import _normalize_language
 
 WEB = pathlib.Path(__file__).resolve().parents[2] / "web"
 
@@ -38,29 +36,39 @@ def _catalog(locale: str) -> dict[str, str]:
         "ja_JP",
     ],
 )
-def test_normalizer_accepts_japanese_spellings(raw: str) -> None:
-    assert _normalize_language(raw) == "ja"
-    assert _parse_language(raw) == "ja"
+def test_launch_settings_accepts_japanese_spellings(raw: str, tmp_path: pathlib.Path) -> None:
+    settings = tmp_path / "data" / "user" / "settings"
+    settings.mkdir(parents=True)
+    (settings / "interface.json").write_text(json.dumps({"language": raw}), encoding="utf-8")
+    assert load_launch_settings(tmp_path).language == "ja"
+
+
+@pytest.mark.parametrize("raw", ["ja-JP", "japanese"])
+def test_interface_settings_entry_normalizes_japanese(
+    raw: str, tmp_path: pathlib.Path, monkeypatch
+):
+    from deeptutor.services.path_service import PathService
+    from deeptutor.services.settings import interface_settings
+
+    paths = PathService(workspace_root=tmp_path / "data")
+    monkeypatch.setattr(interface_settings, "get_path_service", lambda: paths)
+    interface_settings.set_ui_setting("language", raw)
+    assert interface_settings.get_ui_settings()["language"] == "ja"
 
 
 def test_backend_messages_cover_only_the_supported_locales() -> None:
-    assert set(_MESSAGES) == {"en", "zh", "ja"}
-    assert set(_MESSAGES) < set(SUPPORTED_RESPONSE_LANGUAGES)
-    for messages in _MESSAGES.values():
-        assert messages.keys() == _MESSAGES["en"].keys()
+    counts = Counter(key for key, _text in messages())
+    assert counts
+    assert set(counts.values()) == {3}
+    assert {"en", "zh", "ja"} < set(SUPPORTED_RESPONSE_LANGUAGES)
     assert t("api.persona_not_found", language="ja", name="test") == (
         "ペルソナが見つかりません：test"
     )
-    assert t("api.content_required", language="unknown") == _MESSAGES["en"]["api.content_required"]
-
-
-def test_launch_settings_accept_japanese() -> None:
-    assert _launch_language("ja-JP") == "ja"
-    assert _launch_language("japanese") == "ja"
+    assert t("api.content_required", language="unknown") == "content is required"
 
 
 def test_settings_offers_japanese() -> None:
-    assert "ja" in {code for code, _label, _desc in _LANGUAGE_CHOICES}
+    assert any(choice.value == "ja" for choice in get_setting_spec("interface.language").choices())
 
 
 def test_language_directive_names_japanese() -> None:

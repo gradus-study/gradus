@@ -65,7 +65,7 @@ _JUDGE_SYSTEM_PROMPTS = {
 SUPPORTED_JUDGE_LANGUAGES: frozenset[str] = frozenset(_JUDGE_SYSTEM_PROMPTS)
 
 
-def _build_judge_user_prompt(
+def build_judge_user_prompt(
     *,
     language: str,
     question: str,
@@ -77,6 +77,7 @@ def _build_judge_user_prompt(
     has_image: bool,
     image_count: int = 0,
 ) -> str:
+    """Build the learner-facing grading prompt from submitted quiz content."""
     options_block = ""
     if options:
         try:
@@ -406,7 +407,7 @@ async def websocket_quiz_judge(websocket: WebSocket):
 
     options_value = data.get("options") if isinstance(data.get("options"), dict) else None
     system_prompt = _JUDGE_SYSTEM_PROMPTS.get(requested_language, _JUDGE_SYSTEM_PROMPTS["en"])
-    user_prompt = _build_judge_user_prompt(
+    user_prompt = build_judge_user_prompt(
         language=requested_language,
         question=question_text,
         question_type=data.get("question_type") or "",

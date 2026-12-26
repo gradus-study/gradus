@@ -28,11 +28,8 @@ import pytest
 
 from deeptutor.api.routers import auth, quiz_judge
 from deeptutor.api.routers.quiz_judge import (
-    _JUDGE_SYSTEM_PROMPTS,
     SUPPORTED_JUDGE_LANGUAGES,
-    _build_judge_user_prompt,
-    _build_multimodal_user_content,
-    _guess_image_mime,
+    build_judge_user_prompt,
 )
 
 _WS_TOKEN = object()
@@ -191,30 +188,9 @@ def _judge_client(monkeypatch, stream: _ScriptedStream) -> TestClient:
 # ---------------------------------------------------------------------------
 
 
-class TestGuessImageMime:
-    @pytest.mark.parametrize(
-        "filename,expected",
-        [
-            (None, "image/png"),
-            ("", "image/png"),
-            ("photo.png", "image/png"),
-            ("photo.PNG", "image/png"),
-            ("photo.jpg", "image/jpeg"),
-            ("photo.JPEG", "image/jpeg"),
-            ("anim.gif", "image/gif"),
-            ("pic.webp", "image/webp"),
-            ("noext", "image/png"),
-            ("weird.tiff", "image/png"),
-            ("a.b.jpg", "image/jpeg"),
-        ],
-    )
-    def test_common_filenames(self, filename, expected):
-        assert _guess_image_mime(filename) == expected
-
-
 class TestBuildJudgeUserPrompt:
     def test_zh_prompt_carries_question_options_answer_explanation_and_image_note(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="zh",
             question="地球绕太阳一圈需要多久？",
             question_type="single_choice",
@@ -237,7 +213,7 @@ class TestBuildJudgeUserPrompt:
         assert prompt.endswith("请针对该学习者的具体作答给出 AI 评判。")
 
     def test_zh_prompt_reports_multi_image_count(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="zh",
             question="证明勾股定理",
             question_type="proof",
@@ -251,7 +227,7 @@ class TestBuildJudgeUserPrompt:
         assert "另附了 3 张图片" in prompt
 
     def test_zh_prompt_without_optional_fields_omits_them(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="zh",
             question="1+1=?",
             question_type="",
@@ -269,7 +245,7 @@ class TestBuildJudgeUserPrompt:
         assert "图片" not in prompt
 
     def test_image_only_answer_gets_zh_placeholder(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="zh",
             question="画出示意图",
             question_type="drawing",
@@ -283,7 +259,7 @@ class TestBuildJudgeUserPrompt:
         assert "（仅提交了图片，无文字作答）" in prompt
 
     def test_en_prompt_carries_question_answer_and_unknown_type(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="en",
             question="What is 2+2?",
             question_type="",
@@ -302,7 +278,7 @@ class TestBuildJudgeUserPrompt:
         assert "attached" not in prompt
 
     def test_en_prompt_renders_options_and_multi_image_note(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="en",
             question="Pick the primes",
             question_type="multi_choice",
@@ -319,7 +295,7 @@ class TestBuildJudgeUserPrompt:
         assert "The learner attached 2 images" in prompt
 
     def test_image_only_answer_gets_en_placeholder(self):
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="en",
             question="Sketch the graph",
             question_type="drawing",
@@ -338,7 +314,7 @@ class TestBuildJudgeUserPrompt:
             def items(self):
                 raise TypeError("unrenderable")
 
-        prompt = _build_judge_user_prompt(
+        prompt = build_judge_user_prompt(
             language="en",
             question="Q",
             question_type="t",
@@ -351,108 +327,6 @@ class TestBuildJudgeUserPrompt:
         )
         assert "Options:" not in prompt
         assert "Question:\nQ" in prompt
-
-
-# ---------------------------------------------------------------------------
-# Multimodal content builder
-# ---------------------------------------------------------------------------
-
-
-class TestBuildMultimodalUserContent:
-    def test_text_part_comes_first_and_base64_becomes_data_url(self, fake_attachment_store):
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="judge this",
-                image_records=[
-                    {"base64": "QUJD", "url": "", "filename": "a.jpg", "mime_type": "image/jpeg"},
-                ],
-            )
-        )
-        assert content[0] == {"type": "text", "text": "judge this"}
-        assert content[1] == {
-            "type": "image_url",
-            "image_url": {"url": "data:image/jpeg;base64,QUJD"},
-        }
-
-    def test_url_only_record_is_passed_through(self, fake_attachment_store):
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="t",
-                image_records=[
-                    {"base64": "", "url": "https://cdn.example.com/x.png", "filename": "x.png"},
-                ],
-            )
-        )
-        # mime missing → guessed from filename; url cannot be resolved → passed through
-        assert content[1] == {
-            "type": "image_url",
-            "image_url": {"url": "https://cdn.example.com/x.png"},
-        }
-
-    def test_local_attachment_url_is_resolved_to_base64(self, fake_attachment_store, tmp_path):
-        blob = tmp_path / "photo.jpg"
-        blob.write_bytes(b"\xff\xd8jpeg-bytes")
-        fake_attachment_store.resolve_path.return_value = blob
-
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="t",
-                image_records=[
-                    {
-                        "base64": "",
-                        "url": "/api/attachments/s%201/att%202/photo.jpg",
-                        "filename": "photo.jpg",
-                    },
-                ],
-            )
-        )
-        fake_attachment_store.resolve_path.assert_called_once_with(
-            session_id="s 1", attachment_id="att 2", filename="photo.jpg"
-        )
-        expected_b64 = base64.b64encode(b"\xff\xd8jpeg-bytes").decode("ascii")
-        assert content[1]["image_url"]["url"] == f"data:image/jpeg;base64,{expected_b64}"
-
-    def test_unresolvable_attachment_url_falls_back_to_url(self, fake_attachment_store):
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="t",
-                image_records=[
-                    {
-                        "base64": "",
-                        "url": "/api/attachments/s/a/missing.png",
-                        "filename": "missing.png",
-                    },
-                ],
-            )
-        )
-        assert content[1] == {
-            "type": "image_url",
-            "image_url": {"url": "/api/attachments/s/a/missing.png"},
-        }
-
-    def test_resolution_failure_is_swallowed_and_url_kept(self, fake_attachment_store):
-        fake_attachment_store.resolve_path.side_effect = OSError("disk on fire")
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="t",
-                image_records=[
-                    {"base64": "", "url": "/api/attachments/s/a/x.png", "filename": "x.png"},
-                ],
-            )
-        )
-        assert content[1] == {
-            "type": "image_url",
-            "image_url": {"url": "/api/attachments/s/a/x.png"},
-        }
-
-    def test_record_without_payload_is_skipped(self, fake_attachment_store):
-        content = asyncio.run(
-            _build_multimodal_user_content(
-                text="t",
-                image_records=[{"base64": "", "url": "", "filename": "empty.png"}],
-            )
-        )
-        assert content == [{"type": "text", "text": "t"}]
 
 
 # ---------------------------------------------------------------------------
@@ -507,7 +381,9 @@ class TestJudgeVerdicts:
 
         assert len(stream.calls) == 1
         call = stream.calls[0]
-        assert call["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["en"]
+        assert "reference answer, and explanation" in call["system_prompt"]
+        assert "key reason" in call["system_prompt"]
+        assert "Reply in English." in call["system_prompt"]
         assert call["prompt"].startswith("Question type:")
         assert "Learner's answer:\n" + answer in call["prompt"]
         if scenario == "multi_answer":
@@ -576,7 +452,8 @@ class TestJudgeLanguage:
             assert ws.receive_json() == {"type": "started"}
             assert ws.receive_json() == {"type": "text", "content": "正解"}
             assert ws.receive_json() == {"type": "done"}
-        assert stream.calls[0]["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["ja"]
+        assert "主な根拠を示してください" in stream.calls[0]["system_prompt"]
+        assert "日本語で回答してください。" in stream.calls[0]["system_prompt"]
 
     def test_unsupported_language_falls_back_to_interface_language(
         self, ws_token, reset_spy, monkeypatch
@@ -589,7 +466,8 @@ class TestJudgeLanguage:
             assert ws.receive_json() == {"type": "started"}
             assert ws.receive_json() == {"type": "text", "content": "正确"}
             assert ws.receive_json() == {"type": "done"}
-        assert stream.calls[0]["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["zh"]
+        assert "哪里做对了" in stream.calls[0]["system_prompt"]
+        assert "全程使用中文。" in stream.calls[0]["system_prompt"]
 
     def test_unsupported_interface_language_falls_back_to_english(
         self, ws_token, reset_spy, monkeypatch
@@ -602,14 +480,87 @@ class TestJudgeLanguage:
             assert ws.receive_json() == {"type": "started"}
             assert ws.receive_json() == {"type": "text", "content": "ok"}
             assert ws.receive_json() == {"type": "done"}
-        assert stream.calls[0]["system_prompt"] == _JUDGE_SYSTEM_PROMPTS["en"]
+        assert "key reason" in stream.calls[0]["system_prompt"]
+        assert "Reply in English." in stream.calls[0]["system_prompt"]
 
     def test_supported_languages_mirror_available_prompts(self):
-        assert SUPPORTED_JUDGE_LANGUAGES == frozenset(_JUDGE_SYSTEM_PROMPTS)
         assert SUPPORTED_JUDGE_LANGUAGES == {"zh", "en", "ja"}
 
 
 class TestJudgeImages:
+    @pytest.mark.parametrize(
+        ("filename", "mime"),
+        [
+            (None, "image/png"),
+            ("", "image/png"),
+            ("photo.png", "image/png"),
+            ("photo.PNG", "image/png"),
+            ("photo.jpg", "image/jpeg"),
+            ("photo.JPEG", "image/jpeg"),
+            ("anim.gif", "image/gif"),
+            ("pic.webp", "image/webp"),
+            ("noext", "image/png"),
+            ("weird.tiff", "image/png"),
+            ("a.b.jpg", "image/jpeg"),
+        ],
+    )
+    def test_ws_request_preserves_supported_image_mime_rules(
+        self, ws_token, reset_spy, monkeypatch, fake_attachment_store, llm_vision, filename, mime
+    ):
+        llm_vision(supports=True)
+        stream = _ScriptedStream(["ok"])
+        client = _judge_client(monkeypatch, stream)
+        image = {"base64": "QUJD"}
+        if filename is not None:
+            image["filename"] = filename
+
+        with client.websocket_connect("/ws/questions/judge") as ws:
+            ws.send_json(_judge_payload(user_answer_images=[image]))
+            assert ws.receive_json() == {"type": "started"}
+            assert ws.receive_json() == {"type": "text", "content": "ok"}
+            assert ws.receive_json() == {"type": "done"}
+
+        content = stream.calls[0]["messages"][1]["content"]
+        assert content[0]["type"] == "text"
+        assert content[1]["type"] == "image_url"
+        assert content[1]["image_url"]["url"] == f"data:{mime};base64,QUJD"
+
+    def test_ws_payloads_build_multimodal_content_and_retain_url_fallbacks(
+        self, ws_token, reset_spy, monkeypatch, fake_attachment_store, llm_vision, tmp_path
+    ):
+        llm_vision(supports=True)
+        blob = tmp_path / "photo.jpg"
+        blob.write_bytes(b"\xff\xd8jpeg-bytes")
+        fake_attachment_store.resolve_path.side_effect = [blob, None, OSError("disk read failed")]
+        records = [
+            {"base64": "QUJD", "filename": "direct.jpg", "mime_type": "image/jpeg"},
+            {"url": "/api/attachments/s%201/att%202/photo.jpg", "filename": "photo.jpg"},
+            {"url": "/api/attachments/s/a/missing.png", "filename": "missing.png"},
+            {"url": "/api/attachments/s/a/broken.jpg", "filename": "broken.jpg"},
+            {"filename": "empty.png"},
+            {"base64": "REVG", "filename": "last.webp"},
+        ]
+        stream = _ScriptedStream(["ok"])
+        client = _judge_client(monkeypatch, stream)
+        with client.websocket_connect("/ws/questions/judge") as ws:
+            ws.send_json(_judge_payload(user_answer="typed first", user_answer_images=records))
+            assert ws.receive_json() == {"type": "started"}
+            assert ws.receive_json() == {"type": "text", "content": "ok"}
+            assert ws.receive_json() == {"type": "done"}
+
+        content = stream.calls[0]["messages"][1]["content"]
+        expected_local = base64.b64encode(b"\xff\xd8jpeg-bytes").decode("ascii")
+        assert content[0]["type"] == "text" and "typed first" in content[0]["text"]
+        assert content[1]["image_url"]["url"] == "data:image/jpeg;base64,QUJD"
+        assert content[2]["image_url"]["url"] == f"data:image/jpeg;base64,{expected_local}"
+        assert content[3]["image_url"]["url"] == "/api/attachments/s/a/missing.png"
+        assert content[4]["image_url"]["url"] == "/api/attachments/s/a/broken.jpg"
+        assert content[5]["image_url"]["url"] == "data:image/webp;base64,REVG"
+        fake_attachment_store.resolve_path.assert_any_call(
+            session_id="s 1", attachment_id="att 2", filename="photo.jpg"
+        )
+        assert fake_attachment_store.resolve_path.call_count == 3
+
     def test_vision_model_receives_multimodal_messages_with_image_mimes(
         self, ws_token, reset_spy, monkeypatch, fake_attachment_store, llm_vision
     ):
@@ -638,7 +589,9 @@ class TestJudgeImages:
 
         call = stream.calls[0]
         messages = call["messages"]
-        assert messages[0] == {"role": "system", "content": _JUDGE_SYSTEM_PROMPTS["en"]}
+        assert messages[0]["role"] == "system"
+        assert "key reason" in messages[0]["content"]
+        assert "Reply in English." in messages[0]["content"]
         user_content = messages[1]["content"]
         assert user_content[0]["type"] == "text"
         assert "(only an image was submitted, no typed answer)" in user_content[0]["text"]

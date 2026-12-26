@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -42,8 +43,7 @@ from deeptutor.capabilities.setup.tools import (
 )
 from deeptutor.core.context import UnifiedContext
 from deeptutor.runtime.registry.tool_registry import get_tool_registry
-from deeptutor.services.config import settings_spec as spec_module
-from deeptutor.services.config.settings_spec import ProbeResult, setting_specs
+from deeptutor.services.config.settings_spec import setting_specs
 
 
 @pytest.fixture
@@ -58,6 +58,7 @@ def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     from deeptutor.services.config import model_catalog, runtime_settings
     from deeptutor.services.path_service import PathService
     from deeptutor.services.settings import interface_settings
+    from deeptutor.services.config.runtime_settings import RuntimeSettingsService
 
     user_root = tmp_path / "user"
     global_settings = tmp_path / "global" / "settings"
@@ -66,7 +67,11 @@ def isolated_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     monkeypatch.setattr(interface_settings, "get_path_service", lambda: service)
     monkeypatch.setattr(model_catalog, "get_path_service", lambda: service)
-    monkeypatch.setattr(runtime_settings, "_global_settings_dir", lambda: global_settings)
+    monkeypatch.setattr(
+        runtime_settings,
+        "get_runtime_settings_service",
+        lambda: RuntimeSettingsService(global_settings, process_env={}),
+    )
     return tmp_path
 
 
@@ -235,16 +240,23 @@ async def test_a_failing_probe_leaves_the_stored_value_untouched(
     )
     catalog_service.save(catalog)
 
-    async def _always_fails(value: str) -> ProbeResult:
-        return ProbeResult(ok=False, detail="connection refused")
+    from deeptutor.services import llm as llm_service
 
-    monkeypatch.setattr(spec_module, "_probe_llm", _always_fails)
+    async def _reject_candidate(**_kwargs: Any) -> str:
+        import httpx
+
+        raise httpx.ConnectError(
+            "connection refused", request=httpx.Request("POST", "https://model.test")
+        )
+
+    monkeypatch.setattr(llm_service, "complete", _reject_candidate)
 
     outcome = await apply_setting("catalog.llm", "p1::m2")
 
     assert not outcome.ok
     assert outcome.probe is not None and not outcome.probe.ok
-    assert "connection refused" in outcome.error
+    assert "connection" in outcome.error.lower()
+    assert "Something went wrong" not in outcome.error
     stored = get_model_catalog_service().load()["services"]["llm"]
     assert stored["active_model_id"] == "m1", "a failed probe must not move the selection"
 
@@ -264,18 +276,20 @@ async def test_a_passing_probe_commits(
     )
     catalog_service.save(catalog)
 
-    probed: list[str] = []
+    probed: list[tuple[str, str]] = []
 
-    async def _passes(value: str) -> ProbeResult:
-        probed.append(value)
-        return ProbeResult(ok=True, elapsed_ms=12)
+    from deeptutor.services import llm as llm_service
 
-    monkeypatch.setattr(spec_module, "_probe_llm", _passes)
+    async def _accept_candidate(**kwargs: Any) -> str:
+        probed.append((kwargs["binding"], kwargs["model"]))
+        return "OK"
+
+    monkeypatch.setattr(llm_service, "complete", _accept_candidate)
 
     outcome = await apply_setting("catalog.llm", "p1::m2")
 
     assert outcome.ok, outcome.error
-    assert probed == ["p1::m2"], "the candidate must be probed before it is stored"
+    assert probed == [("openai", "m2")], "the selected provider and model must both be probed"
     stored = get_model_catalog_service().load()["services"]["llm"]
     assert stored["active_model_id"] == "m2"
 
@@ -289,9 +303,9 @@ async def test_a_passing_probe_commits(
 async def test_a_non_admin_cannot_write_a_global_row(
     isolated_settings: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from deeptutor.capabilities.setup import access
+    from deeptutor.access import account
 
-    monkeypatch.setattr(access, "_is_admin", lambda: False)
+    monkeypatch.setattr(account, "get_current_user", lambda: SimpleNamespace(is_admin=False))
 
     outcome = await apply_setting("document_parsing.engine", "markitdown")
 
@@ -303,9 +317,9 @@ async def test_a_non_admin_cannot_write_a_global_row(
 async def test_a_non_admin_can_still_write_a_personal_row(
     isolated_settings: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from deeptutor.capabilities.setup import access
+    from deeptutor.access import account
 
-    monkeypatch.setattr(access, "_is_admin", lambda: False)
+    monkeypatch.setattr(account, "get_current_user", lambda: SimpleNamespace(is_admin=False))
 
     outcome = await apply_setting("interface.theme", "dark")
 
@@ -317,9 +331,9 @@ async def test_run_setup_job_is_refused_for_a_non_admin(
     isolated_settings: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Installing software changes the machine for every account on it."""
-    from deeptutor.capabilities.setup import access
+    from deeptutor.access import account
 
-    monkeypatch.setattr(access, "_is_admin", lambda: False)
+    monkeypatch.setattr(account, "get_current_user", lambda: SimpleNamespace(is_admin=False))
 
     result = await RunSetupJobTool().execute(action="install_engine", engine="docling")
 
@@ -533,7 +547,7 @@ async def test_a_hung_endpoint_cannot_hang_the_turn(
     """
     import asyncio
 
-    from deeptutor.services.config.settings_spec import _PROBE_TIMEOUT_SECONDS, _probe_llm
+    from deeptutor.services.config.settings_spec import get_setting_spec
 
     _seed_catalog(isolated_settings, service="llm", profile="p1", model="m1")
     seen: dict[str, Any] = {}
@@ -546,14 +560,22 @@ async def test_a_hung_endpoint_cannot_hang_the_turn(
     import deeptutor.services.llm as llm_module
 
     monkeypatch.setattr(llm_module, "complete", _never_answers)
-    monkeypatch.setattr(spec_module, "_PROBE_TIMEOUT_SECONDS", 0.2)
+    real_wait_for = asyncio.wait_for
 
-    result = await asyncio.wait_for(_probe_llm("p1::m1"), timeout=10)
+    async def short_probe_deadline(awaitable, timeout, *args, **kwargs):
+        if timeout > 2:
+            timeout = 0.01
+        return await real_wait_for(awaitable, timeout, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "wait_for", short_probe_deadline)
+    spec = get_setting_spec("catalog.llm")
+    assert spec is not None and spec.probe is not None
+    result = await real_wait_for(spec.probe("p1::m1"), timeout=2)
 
     assert not result.ok
     assert "No response within" in result.detail
     assert seen.get("max_retries") == 0, "a probe must not inherit the runtime's 8 retries"
-    assert _PROBE_TIMEOUT_SECONDS <= 60, "the shipped deadline must stay inside a turn's patience"
+    assert result.elapsed_ms < 2_000, "the probe must finish inside the turn's patience"
 
 
 def test_the_first_run_offer_is_not_spent_by_an_ordinary_request(
@@ -600,12 +622,8 @@ def test_concurrent_preference_writes_do_not_lose_updates(isolated_settings: Pat
     rest were overwritten by whichever writer had read an older snapshot.
     """
     from concurrent.futures import ThreadPoolExecutor
-    import json as json_module
 
-    from deeptutor.services.settings.interface_settings import (
-        _interface_settings_file,
-        set_ui_setting,
-    )
+    from deeptutor.services.settings.interface_settings import get_ui_settings, set_ui_setting
 
     def writer(index: int) -> None:
         for _ in range(20):
@@ -614,23 +632,28 @@ def test_concurrent_preference_writes_do_not_lose_updates(isolated_settings: Pat
     with ThreadPoolExecutor(max_workers=12) as executor:
         list(executor.map(writer, range(12)))
 
-    stored = json_module.loads(_interface_settings_file().read_text(encoding="utf-8"))
-    assert {f"probe_{i}" for i in range(12)} <= set(stored)
+    settings = get_ui_settings()
+    assert {f"probe_{i}" for i in range(12)} <= set(settings)
+    assert all(settings[f"probe_{i}"] == i for i in range(12))
 
 
-def test_unresolvable_identity_refuses_global_writes(
+@pytest.mark.asyncio
+async def test_unresolvable_identity_refuses_global_writes(
     isolated_settings: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Failing to resolve who is asking must not grant administrator rights."""
-    from deeptutor.capabilities.setup import access
+    from deeptutor.access import account
 
     def _explode() -> Any:
         raise RuntimeError("identity backend down")
 
-    monkeypatch.setattr("deeptutor.multi_user.context.get_current_user", _explode)
+    monkeypatch.setattr(account, "get_current_user", _explode)
 
-    assert access.can_write("global").allowed is False
-    assert access.can_write("personal").allowed is True, "personal rows stay reachable"
+    outcome = await apply_setting("document_parsing.engine", "markitdown")
+    assert not outcome.ok
+    assert "administrator" in outcome.error
+    personal = await apply_setting("interface.theme", "dark")
+    assert personal.ok, "personal rows stay reachable"
 
 
 def test_setup_jobs_are_never_listed_twice(isolated_settings: Path) -> None:

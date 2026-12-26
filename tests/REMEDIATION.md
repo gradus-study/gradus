@@ -187,24 +187,18 @@
 - `web/tests/latex-inline-tag.spec.ts`（1 处）
 - `web/tests/try-again.spec.ts`（1 处）
 
-### 附录 D：后端重度导入私有符号清单（导入 `>=3` 个 `_private` 符号，共 22 个文件）
+### 附录 D：后端重度导入私有符号清单（导入 `>=3` 个 `_private` 符号，共 16 个文件）
 
 - `tests/services/session/test_turn_runtime.py`（13）
 - `tests/services/workspace/test_data_migration.py`（11）
 - `tests/services/rag/test_attachment_library.py`（6）
 - `tests/services/session/test_persistence_emphasis_insertions.py`（6）
-- `tests/i18n/test_japanese_locale.py`（5）
-- `tests/services/config/test_chat_params_config.py`（5）
 - `tests/utils/test_pdf_backend.py`（5）
-- `tests/api/routers/test_quiz_judge_unit.py`（4）
-- `tests/core/test_agentic_client_provider_kwargs.py`（4）
 - `tests/services/test_ocr_attachment_provider.py`（4）
+- `tests/services/config/test_chat_params_config.py`（5）
 - `tutor/tests/integration/test_tm_service.py`（4）
 - `tests/api/test_sessions_truncation.py`（3）
-- `tests/capabilities/test_setup_capability.py`（3）
 - `tests/learning/test_grader.py`（3）
-- `tests/logging/test_formatters.py`（3）
-- `tests/services/config/test_runtime_settings.py`（3）
 - `tests/services/rag/test_cheap_first_lanes.py`（3）
 - `tests/services/rag/test_cheap_first_language_queries.py`（3）
 - `tests/services/session/test_persistence_protected_spans.py`（3）
