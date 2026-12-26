@@ -34,8 +34,7 @@ watch(() => status.value.id, (id, before) => {
 <template>
   <h1>{{ status.title }}</h1>
   <article v-for="message in messages" :key="message.key" :class="message.from">
-    <Question v-if="message.from === 'student'" :talk="talk" :message="message"
-      :draft="status.unsentEdit?.key === message.key ? status.unsentEdit.text : undefined" />
+    <Question v-if="message.from === 'student'" :talk="talk" :message="message" />
     <template v-for="part in message.parts" v-else :key="part.key">
       <AnswerText v-if="part.kind === 'text'" :text="part.text" :format="part.format" />
       <TutorAsks v-else-if="part.kind === 'question'" :card="part.card"
@@ -62,9 +61,9 @@ watch(() => status.value.id, (id, before) => {
   </p>
   <button v-if="status.canAnswerAgain" @click="talk.answerAgain()">重新回答</button>
   <button v-if="['sending', 'answering', 'waitingForStudent'].includes(status.phase)" @click="talk.stop()">停止</button>
-  <p v-if="status.rewording" class="quiet">
-    这句会替换：{{ messages.find(({ key }) => key === status.rewording)?.text }}
-    <button @click="talk.forgetEdit()">不改了</button>
+  <p v-if="box.rewording" class="quiet" data-rewording>
+    正在改：{{ messages.find(({ key }) => key === box.rewording)?.text ?? "不在这里显示的问题，现在不能发" }}
+    <button @click="composer.stopRewording()">不改了</button>
   </p>
   <p v-for="one in box.items" :key="one.id" class="quiet" data-item>
     {{ one.kind === "quote" ? `“${one.text}”` : one.name }}

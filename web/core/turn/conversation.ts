@@ -58,7 +58,7 @@ export interface Conversation {
   stop(): Promise<void>;
   /** Write the last answer again, or try its question again when it failed. */
   answerAgain(): Promise<void>;
-  /** One of `status.waiting`. */
+  /** One of `status.waiting`: its words, files and quotes are in the composer again. */
   takeBack(waitingId: string): void;
 
   /** False: it was not sent, and the words should stay in the editor. */
@@ -97,6 +97,9 @@ export interface Conversation {
 }
 
 export interface Taken { text: boolean; files: boolean }
+type Edit = ReturnedMessage["edit"];
+/** With the id of a message that waits. */
+type Said = Taken & { waitingId?: string };
 export type Reply = "accepted" | "alreadyAnswered" | "gone" | "unconfirmed";
 const ALL: Taken = { text: true, files: true };
 const NOTHING: Taken = { text: false, files: false };
@@ -121,6 +124,8 @@ export interface OpenedConversation {
   conversation: Conversation;
   /** Show what the state is now. */
   look(): void;
+  /** It is being read from the server. Call the result once all of it is there. */
+  reading(): () => void;
   /** How far reading it is. */
   setLoad(load: OwnState["load"]): void;
   /** The key it has in the state. */
@@ -145,7 +150,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
   let sending = 0;
   let switching: Promise<boolean> | undefined;
   /** Where the next question goes, when it is a new wording that came back. */
-  let rewording: ReturnedMessage["edit"];
+  let rewording: Edit;
   let replying: { given: string; outcome: Promise<Reply> } | undefined;
   /** The question that waits, once something was said to it. `isAnswered`: it turned out to have
    *  another answer, which the page does not know yet. */
@@ -338,7 +343,9 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     return outcome;
   }
 
-  async function say(text: string, files: MessageAttachment[], asksBack: boolean): Promise<Taken> {
+  async function say(
+    text: string, files: MessageAttachment[], asksBack: boolean, edit: Edit,
+  ): Promise<Said> {
     if (asksBack) {
       const outcome = await reply({ text });
       if (outcome !== "gone") return { text: outcome === "accepted", files: false };
@@ -348,7 +355,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     if (!session) return NOTHING;
     // A research or another kind of answer that was asked for once does not go on by itself.
     if (session.activeCapability) flow.change({ activeCapability: null });
-    const edit = rewording;
+    let waitingId: string | undefined;
     const sendQuestion = () => {
       const isShown = watchFor(text, files);
       return onScreen(flow.send(text, files, undefined, undefined, edit && {
@@ -360,33 +367,35 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       // It would lose its place there.
       if (edit) return NOTHING;
       // Words alone can be read by the turn that runs.
-      flow.add({ content: text, send: [text, files], steerable: !files.length });
+      waitingId = flow.add({ content: text, send: [text, files], steerable: !files.length });
     } else if (await sendQuestion()) {
       rewording = undefined;
     } else {
       return NOTHING;
     }
     if (asksBack) options.onNotice({ code: "sentAsMessage" });
-    return ALL;
+    return waitingId ? { ...ALL, waitingId } : ALL;
   }
 
   const waitsForStudent = (session: SessionEntry) => !runsInOtherVersion(session) &&
     session.activeTurnId !== null && session.status !== "completed" &&
     hasPendingAskUserInMessages(session.messages, session.activeTurnId);
-  /** What was not taken stays with the caller. */
-  async function askNow(text: string, files: MessageAttachment[]): Promise<Taken> {
+  /** What was not taken stays with the caller, and so does `edit`, the question that it is a wording
+   *  of. Such a wording is no answer to the tutor. */
+  async function askNow(text: string, files: MessageAttachment[], edit?: Edit): Promise<Said> {
     const session = here();
     if (!session || (!text.trim() && !files.length)) return NOTHING;
+    if (edit && !messagesInView(session).some((row) => isEditOf(edit, row))) return NOTHING;
     const card = pendingAskUserCard(messagesInView(session).at(-1)?.events);
-    const asksBack = Boolean(text.trim() && card) && !runsInOtherVersion(session) &&
+    const asksBack = !edit && Boolean(text.trim() && card) && !runsInOtherVersion(session) &&
       !(posed?.isAnswered && posed.card === card && posed.turnId === session.activeTurnId);
     // The question takes one answer in words, and the one before may still arrive.
     if (asksBack ? working.size : !text.trim() && waitsForStudent(session)) return NOTHING;
-    return busy(() => say(text, files, asksBack));
+    return busy(() => say(text, files, asksBack, edit ?? rewording));
   }
   async function ask({ text, files = [] }: Parameters<Conversation["ask"]>[0]): Promise<Taken> {
     if (!here()) return NOTHING;
-    const taken = await askNow(text, files);
+    const { waitingId: _own, ...taken } = await askNow(text, files);
     if (!taken.text && !here() && find()) {
       flow.giveBack({
         sessionKey: stateKey, content: text, attachments: files, missing: [], edit: rewording,
@@ -483,7 +492,28 @@ export function openConversation(options: ConversationOptions): OpenedConversati
   }
 
   const openComposer = () => options.openComposer({
-    status, isCurrent, subscribe: flow.state.subscribe, say: askNow, tookReturned,
+    status, isCurrent, subscribe: flow.state.subscribe, say: askNow,
+    isWaiting: (id) => find()?.queuedMessages.some((queued) => queued.id === id) ?? null,
+    tookReturned() {
+      const edit = flow.state.get().returned[stateKey]?.edit;
+      flow.acceptReturned();
+      return edit;
+    },
+    question(messageKey) {
+      const { id, failedSubmission, content, attachments = [], parentMessageId = null } =
+        rowOf(messageKey) ?? {};
+      if (!id || id < 0 || failedSubmission || content === undefined) return null;
+      return { edit: { messageId: id, parentMessageId }, text: content, files: attachments };
+    },
+    find(edit) {
+      const session = find();
+      const row = session?.messages.find((item) => isEditOf(edit, item));
+      return {
+        key: questionKey(row ?? { id: edit.messageId }),
+        is: !session ? "notLoaded" : !row ? "missing"
+          : messagesInView(session).includes(row) ? "inView" : "elsewhere",
+      };
+    },
     outcome() {
       const session = find();
       if (session?.sessionId) return { id: session.sessionId };
@@ -505,7 +535,8 @@ export function openConversation(options: ConversationOptions): OpenedConversati
       await busy(() => onScreen(again(), () => false));
     },
     takeBack(id) {
-      if (here()) flow.withdraw(id);
+      const queued = here() && flow.withdraw(id);
+      if (queued) composer.putBack({ text: queued.content, files: queued.send[1] ?? [] });
     },
     async editQuestion(messageKey, text) {
       const id = rowOf(messageKey)?.id;
@@ -574,6 +605,7 @@ export function openConversation(options: ConversationOptions): OpenedConversati
     stateKey: () => find()?.key ?? stateKey,
     noteTurnOver: () => void (endedTurns += 1),
     enter: () => void (composer = openComposer()),
+    reading: () => composer.reading(),
     leave: () => composer.leave(),
   };
 }

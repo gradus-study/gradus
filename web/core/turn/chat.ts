@@ -114,6 +114,7 @@ export function createChat(options: ChatOptions): Chat {
   function load(opened: OpenedConversation, id: string): void {
     const request = new AbortController();
     loading = request;
+    const isRead = opened.reading();
     const isInMemory = flow.reader.showCached(id);
     opened.setLoad("loading");
     let isLate = false;
@@ -127,7 +128,7 @@ export function createChat(options: ChatOptions): Chat {
     // The server may not end a request that was given up.
     request.signal.addEventListener("abort", failed);
     flow.reader.read(id, { signal: request.signal, revalidate: isInMemory })
-      .then((rows) => rows ? undefined : failed(), failed)
+      .then((rows) => rows ? isRead() : failed(), failed)
       .finally(() => clearTimeout(timer));
   }
 
