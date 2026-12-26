@@ -71,6 +71,11 @@ class Handler(BaseHTTPRequestHandler):
         elif dialogue_tool_protocol.is_planner(body):
             self.server.planned.append(self._scenario(body.get("input"))[0])
             self._stream(dialogue_tool_protocol.planning_events(body))
+        elif self.path.endswith("/embeddings"):
+            texts = body["input"] if isinstance(body["input"], list) else [body["input"]]
+            # Enough for a library to be built; no test searches one.
+            vector = [1.0] + [0.0] * 7
+            self._json({"data": [{"index": i, "embedding": vector} for i in range(len(texts))]})
         elif self.path.endswith("/chat/completions"):
             self._answer(body, body.get("messages"), self._chat_event)
         elif self.path.endswith("/responses"):

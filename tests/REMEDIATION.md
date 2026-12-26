@@ -36,7 +36,7 @@
 | `CI-04` | 共享服务 / 运行时 | `tests/runtime/coordination/test_redis_integration.py`（3 用例）、`test_redis_stress.py`（1 用例） | 新增 | 需明确标记并在 CI 验证分布式协调约定 | CI 未启动 Redis 服务，`DEEPTUTOR_TEST_REDIS_URL` 为空导致协调/压测全部跳过 | 在 CI 中为带 `redis_integration` 标记的测试增加 Redis service container job 并稳定跑通 | P1 | 待修 |
 | `CI-05` | 证据 / 共享服务 | `.github/scripts/backend-tests.sh` 中的 `--deselect`（2 用例）与 `--ignore`（1 文件） | 新增 | 每个测试独立准备合成数据与临时状态，不依赖本机配置与数据 | `test_api_lists_and_reads_per_file_status_with_kb_scope` 与 `test_review_api_lists_and_applies_the_three_actions` 因依赖本机设置和数据长期被 `--deselect` | 将该 2 个 OCR 验收用例改造为使用 `tmp_path` 与合成夹具完全离线运行，从 `backend-tests.sh` 移除 `--deselect`；`test_prompt_cache.py` 继续保留付费隔离 | P1 | 待修 |
 | `CI-06` | 共享服务 / 部署 | `deploy/tm-searxng/bridge/tests/test_bridge.py`（5 用例，229 LOC） | 新增 | 纳入版本库的测试应随 CI 运行 | 该测试位于 `pyproject.toml` 的 `testpaths` 之外，`.github/workflows/ci.yml` 中没有任何 job 执行它 | 将其纳入 `ci.yml`（例如相关路径变动或 `backend` 测试步骤），确保 5 个桥接用例在 CI 运行 | P1 | 待修 |
-| `CI-07` | 用户界面 / CI 全局 | `web/tests/**/*.audit.ts`（12 Playwright 文件，49 用例）与 CI `pytest` 跳过汇报 | 混合 | 跳过项必须显式可见；关键用户流需有自动化验证 | 关键流程（登录、提问、流式回答、停止、断线、刷新、切换对话）已在 CI 的 `browser` 任务里运行，各测试任务的 summary 列出跳过项，PR 改动代码有覆盖率检查。[not-in-ci.json](../web/tests/not-in-ci.json) 里还有过时、没有运行的文件 | 把 not-in-ci.json 里过时的文件逐个改写后放进 CI，或说明行为由哪条测试守住后删除 | P0 | 待修 |
+| `CI-07` | 用户界面 / CI 全局 | `web/tests/**/*.audit.ts`（12 Playwright 文件，49 用例）与 CI `pytest` 跳过汇报 | 混合 | 跳过项必须显式可见；关键用户流需有自动化验证 | 关键流程（登录、提问、流式回答、停止、断线、刷新、切换对话）已在 CI 的 `browser` 任务里运行，各测试任务的 summary 列出跳过项，PR 改动代码有覆盖率检查。读书、课程、设置和后端重启也在其中，[not-in-ci.json](../web/tests/not-in-ci.json) 是空的 | 新的 `*.audit.ts` 都要放进 `browser` 任务；暂时不能运行的写进 not-in-ci.json 并说明理由 | P0 | 已完成 |
 
 ---
 
