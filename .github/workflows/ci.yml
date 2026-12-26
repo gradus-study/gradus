@@ -149,6 +149,7 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
       tutor: ${{ steps.filter.outputs.tutor }}
       chat_engine: ${{ steps.filter.outputs.chat_engine }}
+      browser: ${{ steps.filter.outputs.browser }}
     steps:
       # Only .github is checked out (no blobs of the rest); the base commit's trees are fetched by the script.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -168,6 +169,7 @@ jobs:
         #   documentation. Prompts are Markdown but they are what the service runs, and it reads the prompt
         #   inventory at startup, so both count as code here.
         # chat_engine: packages/chat-engine/, minus documentation.
+        # browser: what the running app is made of, minus documentation. Prompts count, as for tutor.
         # A change to a workflow, a shared action or a CI script runs everything.
         run: >
           bash .github/scripts/changed-paths.sh
@@ -176,6 +178,7 @@ jobs:
           'web=^(web/|contracts/)@@(\.md$|^docs/)'
           'tutor=^(tutor/|contracts/|requirements/tutor|deploy/prod/constraints\.txt$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
           'chat_engine=^packages/chat-engine/@@\.md$'
+          'browser=^(web/|contracts/|deeptutor/|tutor/|packages/|requirements/|deploy/local/|deploy/prod/constraints\.txt$|scripts/dev_setup\.py$|tests/e2e/|pyproject\.toml$)@@^(?!tutor/plugin/runtime/prompts/|tutor/docs/prompts/INVENTORY\.md$)(tutor/docs/|.*\.md$)'
 
   lint:
     needs: changes
@@ -255,8 +258,11 @@ jobs:
             cov_args=(-p pytest_cov --cov=deeptutor --cov-report=)
             append_args=(--cov-append)
           fi
-          bash .github/scripts/backend-tests.sh "$SHARD" -n "$PYTEST_WORKERS" "${cov_args[@]}" -m "not wall_clock"
-          bash .github/scripts/backend-tests.sh "$SHARD" "${cov_args[@]}" "${append_args[@]}" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
+          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend.xml" -n "$PYTEST_WORKERS" "${cov_args[@]}" -m "not wall_clock"
+          bash .github/scripts/backend-tests.sh "$SHARD" --junitxml="$RUNNER_TEMP/backend-wall-clock.xml" "${cov_args[@]}" "${append_args[@]}" -m wall_clock || { code=$?; [ "$SHARD" != 1/1 ] && [ "$code" = 5 ]; }
+      - name: Skipped tests
+        if: always()
+        run: python scripts/checks/run_summary.py "Backend tests, part ${{ matrix.shard }}" "$RUNNER_TEMP"/backend*.xml >> "$GITHUB_STEP_SUMMARY"
       - name: Save Python coverage shard
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -302,8 +308,8 @@ jobs:
             cov_args=(-p pytest_cov --cov=plugin --cov=service --cov-report=)
             append_args=(--cov-append)
           fi
-          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider "${cov_args[@]}" -n "$PYTEST_WORKERS" -m "not wall_clock" tests
-          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider "${cov_args[@]}" "${append_args[@]}" -m wall_clock tests
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor.xml" "${cov_args[@]}" -n "$PYTEST_WORKERS" -m "not wall_clock" tests
+          env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-wall-clock.xml" "${cov_args[@]}" "${append_args[@]}" -m wall_clock tests
       - name: Frozen gates (each directory has its own conftest, so each runs in its own pytest)
         env:
           COVERAGE_FILE: ${{ runner.temp }}/.coverage.tutor
@@ -317,9 +323,13 @@ jobs:
           fi
           for gate in gates/*/; do
             echo "::group::$gate"
-            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider "${cov_args[@]}" "${append_args[@]}" "$gate"
+            env -u PYTHON_THREAD_INHERIT_CONTEXT python -m pytest -q -p no:cacheprovider -rs --junitxml="$RUNNER_TEMP/tutor-gate-$(basename "$gate").xml" "${cov_args[@]}" "${append_args[@]}" "$gate"
             echo "::endgroup::"
           done
+      - name: Skipped tests
+        if: always()
+        working-directory: .
+        run: python scripts/checks/run_summary.py "Tutor tests" "$RUNNER_TEMP"/tutor*.xml >> "$GITHUB_STEP_SUMMARY"
       - name: Save tutor coverage
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -365,9 +375,13 @@ jobs:
           npm run contracts:check
           npm run architecture:check
           npm run typecheck
-          npm run test:node
+          npm run test:node -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/node.xml"
           npx eslint . --cache --cache-strategy content --cache-location "$HOME/.cache/eslint/gradus/"
           npm run i18n:check
+      - name: Skipped tests
+        if: always()
+        working-directory: .
+        run: python3 scripts/checks/run_summary.py "Node tests" "$RUNNER_TEMP/node.xml" >> "$GITHUB_STEP_SUMMARY"
 
   web-unit:
     needs: changes
@@ -395,13 +409,18 @@ jobs:
           SHARD: ${{ matrix.shard }}
           WEB_COVERAGE_FILE: ${{ runner.temp }}/web.${{ strategy.job-index }}.lcov
         run: |
+          report=(--reporter=default --reporter=junit --outputFile="$RUNNER_TEMP/vitest.xml")
           if [ "$DIFF_COVERAGE" = true ]; then
             npm run test:unit -- --coverage --coverage.reporter=lcov \
-              --coverage.reportsDirectory="$RUNNER_TEMP/web-coverage" --shard="$SHARD"
+              --coverage.reportsDirectory="$RUNNER_TEMP/web-coverage" --shard="$SHARD" "${report[@]}"
             cp "$RUNNER_TEMP/web-coverage/lcov.info" "$WEB_COVERAGE_FILE"
           else
-            npm run test:unit -- --shard="$SHARD"
+            npm run test:unit -- --shard="$SHARD" "${report[@]}"
           fi
+      - name: Skipped tests
+        if: always()
+        working-directory: .
+        run: python3 scripts/checks/run_summary.py "Unit tests (vitest), part ${{ matrix.shard }}" "$RUNNER_TEMP/vitest.xml" >> "$GITHUB_STEP_SUMMARY"
       - name: Save web coverage shard
         if: success() && env.DIFF_COVERAGE == 'true'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -444,6 +463,59 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 3
+
+  # The app as a student uses it, with a real backend, tutor and sign-in service and a scripted model. No secrets,
+  # so it is the same for a pull request from a fork. What it leaves out is listed in web/tests/not-in-ci.json.
+  browser:
+    needs: changes
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.changes.outputs.browser == 'true'
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/setup-py315t
+        with:
+          pip-cache: browser
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          cache: ${{ !contains(vars.CI_RUNS_ON, 'self-hosted') && 'npm' || '' }}
+          cache-dependency-path: web/package-lock.json
+      - name: Install dependencies
+        run: |
+          for i in 1 2 3; do pip install -r requirements/dev.txt -r requirements/tutor-dev.txt -r requirements/modules/parsing.txt -r requirements/modules/mastery.txt -r requirements/modules/calendar.txt -r requirements/modules/providers.txt -r requirements/modules/research.txt -c deploy/prod/constraints.txt && break; [ "$i" = 3 ] && exit 1; done
+          pip install -e . --no-deps
+          [ "$(npm -v)" = "11.19.0" ] || npm install -g npm@11.19.0
+          npm --prefix web ci
+      - name: Install Chromium and WebKit
+        working-directory: web
+        run: npx playwright install --with-deps --only-shell chromium webkit
+      - name: Restore the tiktoken encoding
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.tool_cache }}/tiktoken
+          key: tiktoken-cl100k_base
+      - name: Cache the tiktoken encoding
+        env:
+          TIKTOKEN_CACHE_DIR: ${{ runner.tool_cache }}/tiktoken
+        run: python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+      - name: Browser tests
+        env:
+          TIKTOKEN_CACHE_DIR: ${{ runner.tool_cache }}/tiktoken
+        run: bash .github/scripts/browser-tests.sh "$RUNNER_TEMP/browser"
+      - name: What did not run, and what needed a retry
+        if: always()
+        run: python scripts/checks/run_summary.py "Browser tests" "$RUNNER_TEMP/browser/results.json" --browser-tests web/tests >> "$GITHUB_STEP_SUMMARY"
+      # Sessions and the password are taken out by tests/e2e/clean_artifacts.py. The program logs stay here.
+      - name: Screenshots and traces of failures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: browser-failures
+          path: ${{ runner.temp }}/browser/failures
+          if-no-files-found: ignore
+          retention-days: 7
 
   diff-coverage:
     needs: [changes, backend, tutor-tests, web-unit, chat-engine]
@@ -501,6 +573,7 @@ jobs:
       - web
       - web-unit
       - chat-engine
+      - browser
       - diff-coverage
     if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
