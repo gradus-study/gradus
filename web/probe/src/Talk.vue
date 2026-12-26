@@ -6,10 +6,11 @@ import Question from "./Question.vue";
 import TutorAsks from "./TutorAsks.vue";
 import { follow } from "./follow";
 import { failures, phases, states } from "./words";
+import type { SentFile } from "../../core/library/library";
 import type { Conversation } from "../../core/turn/conversation";
 
 const { talk } = defineProps<{ talk: Conversation }>();
-const emit = defineEmits<{ saved: [id: string]; again: [id: string] }>();
+const emit = defineEmits<{ saved: [id: string]; again: [id: string]; keep: [file: SentFile] }>();
 const messages = follow(talk.messages);
 const status = follow(talk.status);
 const settings = follow(talk.settings);
@@ -34,7 +35,8 @@ watch(() => status.value.id, (id, before) => {
 <template>
   <h1>{{ status.title }}</h1>
   <article v-for="message in messages" :key="message.key" :class="message.from">
-    <Question v-if="message.from === 'student'" :talk="talk" :message="message" />
+    <Question v-if="message.from === 'student'" :talk="talk" :message="message"
+      @keep="(attachmentId) => status.id && emit('keep', { sessionId: status.id, attachmentId })" />
     <template v-for="part in message.parts" v-else :key="part.key">
       <AnswerText v-if="part.kind === 'text'" :text="part.text" :format="part.format" />
       <TutorAsks v-else-if="part.kind === 'question'" :card="part.card"

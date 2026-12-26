@@ -1,6 +1,13 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 
+import { pageAccount } from "../account/recovery-principal";
 import { browserStorage } from "../storage";
+
+/** Whose choices these are on this page; null without accounts. */
+export function readerUserId(): string | null {
+  const account = pageAccount();
+  return account?.startsWith("user:") ? account.slice("user:".length) : null;
+}
 
 /** Reflowed HTML is the default; the reader may choose the original. */
 export type ReaderViewMode = "reflow" | "original";
