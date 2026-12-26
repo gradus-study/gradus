@@ -4,7 +4,7 @@
 
 ## 需要什么
 
-- 一台 Linux 服务器，装有 Docker 和 Docker Compose。各容器的内存上限合计约 4.25 GB，`compose.yaml` 按 4 核 8 GB 的机器设定。
+- 一台 Linux 服务器，装有 Docker 和 Docker Compose。各容器的内存上限合计约 4.75 GB，`compose.yaml` 按 4 核 8 GB 的机器设定。
 - 两个域名，一个给 Gradus，一个给登录服务 Casdoor；再加一个终止 HTTPS 的反向代理。[Caddyfile.snippet](../deploy/prod/Caddyfile.snippet) 是 Caddy 的写法。
 - 模型供应商的密钥。讲解的模型调用默认经过网关 GoModel。
 

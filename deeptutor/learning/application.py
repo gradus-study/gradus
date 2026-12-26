@@ -3201,6 +3201,30 @@ class _DraftOperations:
             row, current=int(row["version"]) == int(latest["latest"])
         )
 
+    def write_first_outline(
+        self,
+        course_id: str,
+        install: Callable[[LearningTransaction], Any],
+        *,
+        read_version: int,
+        check_only: bool,
+    ) -> None:
+        """Run ``install`` on a course without an outline, then record and confirm the result."""
+        with self._write():
+            course = self.get_course(course_id)
+            if course is None or course.status != "active":
+                raise CourseNotFoundError(f"no active course {course_id!r}")
+            with self.transaction(course.path_id) as tx:
+                if tx.base_revision != read_version:
+                    raise LearningConflictError(course.path_id, read_version, tx.base_revision)
+                if any(module.knowledge_points for module in tx.progress.modules):
+                    raise ModeNotApplicableError("The course already has an outline.")
+                install(tx)
+                if not check_only:
+                    self.draft_record_version_in_tx(tx, "ai")
+            if not check_only:
+                self.confirm_path(course_id)
+
     def restore_version(self, path_id: str, version: Any) -> dict[str, Any]:
         """Restore an old outline, its materials and its name, and append the restore as a new
         version — all in one transaction, so a failure never leaves the outline moved without its

@@ -10,7 +10,7 @@
 | `session_source.py` | 读本对话较早的原文 |
 | `retrieval_grant.py` | 签发和核对每轮的授权 |
 
-凭据见 [架构](../../../docs/architecture.md#学习模式的一轮)。没有配置检索凭据时，这组接口不会挂上。
+凭据见 [架构](../../../docs/architecture.md#4-一次请求怎么走)。没有配置检索凭据时，这组接口不会挂上。
 
 ## 找材料
 

@@ -1,8 +1,0 @@
-<svg class="fig" viewBox="0 0 344 76" role="img" aria-label="讲解说要什么，学务照着给，讲解收到后翻译">
-  <g><rect x="0" y="8" width="96" height="60" rx="8"/><text x="48" y="35" style="font-size:17px">学务</text><text class="sub" x="48" y="55">给的一方</text></g>
-  <g><rect x="248" y="8" width="96" height="60" rx="8"/><text x="296" y="35" style="font-size:17px">讲解</text><text class="sub" x="296" y="55">用的一方</text></g>
-  <text class="lab" x="172" y="20">我需要这几项</text>
-  <path class="w" d="M242.0 28.0L108.0 28.0"/><path class="h" d="M102.0 28.0L110.0 23.5L110.0 32.5z"/>
-  <text class="lab" x="172" y="46">学生的情况</text>
-  <path class="w" d="M102.0 54.0L236.0 54.0"/><path class="h" d="M242.0 54.0L234.0 58.5L234.0 49.5z"/>
-</svg>

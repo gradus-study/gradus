@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import time
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ import pytest
 pytestmark = pytest.mark.usefixtures("explicit_admin")
 
 from deeptutor.api.routers import kb_catalog
+from deeptutor.core.errors import AccessError
 from deeptutor.multi_user.context import reset_current_user, set_current_user
 from deeptutor.multi_user.models import CurrentUser
 from deeptutor.services.kb_catalog.books import DocMetaStore, IndexPageLengths, OcrPageCounts
@@ -370,6 +372,7 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
         "book_id": BookCatalog.book_id("admin:kb:shared-x", "calculus.pdf"),
         "present": True,
         "book": row,
+        "position": None,
     }
 
     queued = await presence(
@@ -393,6 +396,7 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
         "book_id": BookCatalog.book_id("admin:kb:shared-x", "deleted.pdf"),
         "present": False,
         "book": None,
+        "position": None,
     }
 
 
@@ -559,6 +563,7 @@ async def test_a_deleted_book_and_a_hidden_library_answer_alike(catalog) -> None
             "book_id": BookCatalog.book_id(kb, key),
             "present": False,
             "book": None,
+            "position": None,
         }
 
 
@@ -744,6 +749,141 @@ async def test_unknown_and_invisible_library_share_one_404(catalog) -> None:
     visible = await get(catalog, catalog.alice, kb="admin:kb:shared-y")
     assert visible.status_code == 200
     assert titles(visible.json()) == {"Failed Book"}
+
+
+def library(payload: dict, name: str) -> dict:
+    (found,) = [row for row in payload["libraries"] if row["name"] == name]
+    return found
+
+
+def fail_to_open(monkeypatch, name: str, error: Exception) -> None:
+    from deeptutor.access import knowledge
+
+    real = knowledge.resolve_kb
+
+    def resolve(ref, **kwargs):
+        if ref.endswith(f":{name}"):
+            raise error
+        return real(ref, **kwargs)
+
+    monkeypatch.setattr(knowledge, "resolve_kb", resolve)
+
+
+@pytest.mark.parametrize("name", ["shared-x", "alice-private"])
+@pytest.mark.parametrize("error", [OSError("disk"), ValueError("damaged records")])
+@pytest.mark.asyncio
+async def test_a_library_that_cannot_be_opened_is_listed_as_unavailable(
+    catalog, monkeypatch, name, error
+) -> None:
+    before = (await get(catalog, catalog.alice)).json()
+    fail_to_open(monkeypatch, name, error)
+    response = await get(catalog, catalog.alice)
+    assert response.status_code == 200
+    after = response.json()
+    assert [row["kb_id"] for row in after["libraries"]] == [
+        row["kb_id"] for row in before["libraries"]
+    ]
+    broken = library(after, name)
+    assert (broken["available"], broken["book_count"]) == (False, 0)
+    assert broken["source"] == library(before, name)["source"]
+    assert broken["read_only"] == library(before, name)["read_only"]
+    assert library(after, "shared-y") == library(before, "shared-y")
+    # Selecting it is not an unknown library.
+    chosen = await get(catalog, catalog.alice, kb=broken["kb_id"])
+    assert (chosen.status_code, chosen.json()["total"]) == (200, 0)
+
+
+@pytest.mark.asyncio
+async def test_a_library_with_an_unreadable_entry_is_listed_as_unavailable(
+    catalog, monkeypatch
+) -> None:
+    from deeptutor.knowledge.manager import KnowledgeBaseManager
+
+    real = KnowledgeBaseManager.get_kb_entry
+
+    def entry(self, name):
+        if name == "shared-x":
+            raise ValueError("Invalid knowledge entry")
+        return real(self, name)
+
+    monkeypatch.setattr(KnowledgeBaseManager, "get_kb_entry", entry)
+    payload = (await get(catalog, catalog.alice)).json()
+    assert library(payload, "shared-x")["available"] is False
+    assert library(payload, "shared-y")["available"] is True
+
+
+@pytest.mark.parametrize("problem", ["folder gone", "documents unreadable"])
+@pytest.mark.asyncio
+async def test_a_library_whose_files_cannot_be_read_is_not_shown_as_empty(
+    catalog, monkeypatch, problem
+) -> None:
+    from deeptutor.access import knowledge
+
+    if problem == "folder gone":
+        real = knowledge.manager_for_resource
+
+        def manager(resource):
+            found = real(resource)
+            if resource.name == "shared-x":
+                (catalog.root / "shared-x").rename(catalog.tmp / "away")
+            return found
+
+        monkeypatch.setattr(knowledge, "manager_for_resource", manager)
+    else:
+        raw = catalog.root / "shared-x" / "raw"
+        real_scandir = os.scandir
+
+        def scandir(path="."):
+            if Path(path) == raw:
+                raise PermissionError("Synthetic unreadable folder")
+            return real_scandir(path)
+
+        monkeypatch.setattr(os, "scandir", scandir)
+    payload = (await get(catalog, catalog.alice)).json()
+    broken = library(payload, "shared-x")
+    assert (broken["available"], broken["book_count"]) == (False, 0)
+    assert "Calculus" not in titles(payload)
+    assert "Failed Book" in titles(payload)
+
+
+@pytest.mark.asyncio
+async def test_an_empty_library_stays_available(catalog) -> None:
+    (make_kb(catalog.root, "new") / "raw").rmdir()
+    row = library((await get(catalog, catalog.admin)).json(), "new")
+    assert (row["available"], row["book_count"]) == (True, 0)
+
+
+@pytest.mark.parametrize("status", [403, 404])
+@pytest.mark.asyncio
+async def test_a_library_that_is_denied_or_deleted_is_not_listed(
+    catalog, monkeypatch, status
+) -> None:
+    fail_to_open(monkeypatch, "shared-x", AccessError(status, "no"))
+    payload = (await get(catalog, catalog.alice)).json()
+    assert "shared-x" not in {row["name"] for row in payload["libraries"]}
+    assert (await get(catalog, catalog.alice, kb="admin:kb:shared-x")).status_code == 404
+
+
+@pytest.mark.parametrize("asked", ["the list", "one library"])
+@pytest.mark.asyncio
+async def test_the_catalogue_is_retryable_while_access_is_undecided(
+    catalog, monkeypatch, asked
+) -> None:
+    from deeptutor.access import knowledge
+    from deeptutor.api.main import access_error_handler
+
+    catalog.app.add_exception_handler(AccessError, access_error_handler)
+    busy = AccessError(503, "Access check is busy; retry shortly")
+    if asked == "the list":
+
+        def listing():
+            raise busy
+
+        monkeypatch.setattr(knowledge, "list_visible_knowledge_bases", listing)
+    else:
+        fail_to_open(monkeypatch, "shared-x", busy)
+    response = await get(catalog, catalog.alice)
+    assert (response.status_code, response.headers["Retry-After"]) == (503, "1")
 
 
 @pytest.mark.asyncio

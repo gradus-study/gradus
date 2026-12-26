@@ -3137,6 +3137,19 @@ def _parse_modules_with_refs(
     return modules, relation_refs, None
 
 
+def parse_outline(
+    sections: Any, path_id: str
+) -> tuple[list[LearningModule], dict[str, RelationRefs], str | None]:
+    """Read an outline another tool was given: its groups, their relations, and what is wrong."""
+    modules, relations, error = _parse_modules_with_refs(sections, path_id, 0)
+    if error == _BUILD_SHAPE_ERROR:
+        error = (
+            "Every group needs knowledge points, and each knowledge point a name of at least "
+            "two characters."
+        )
+    return modules, relations, error
+
+
 def _parse_modules(
     raw_modules: Any, path_id: str, offset: int, fallback_module_name: str = ""
 ) -> tuple[list[LearningModule], str | None]:
@@ -3175,4 +3188,5 @@ __all__ = [
     "MasterySourcesTool",
     "MasteryStatusTool",
     "MasterySwitchTool",
+    "parse_outline",
 ]

@@ -1040,11 +1040,19 @@ class TurnRequestPreparer:
 
         A card answer sent while the academic side is unavailable fails the turn so
         the answer is not lost. An unbound teaching turn still
-        publishes ``SESSION_META {tm_course: status=none}``.
+        publishes ``SESSION_META {tm_course: status=none}``. An outline turn that names
+        a course is refused instead: it writes, and only to that course.
         """
         from deeptutor.learning.service import course_session_metadata, empty_course_block
         from deeptutor.learning.turn_hooks import CardAnswer
 
+        named = str(payload.get("mastery_path_id") or "")
+        # A conversation without a course remembers the path of its own, under its own id.
+        if context is None and capability == "mastery_path" and named not in {"", session_id}:
+            # Without its course an outline turn would write to a path of its own.
+            from deeptutor.services.i18n import t
+
+            raise RuntimeError(t("turn.course_unavailable", language=payload.get("language")))
         path_id = context.path_id if context is not None else ""
         if context is not None:
             mode = context.mode or None

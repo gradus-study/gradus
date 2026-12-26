@@ -1,6 +1,7 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 """Library policies and material ownership through authenticated HTTP routes."""
 
+import errno
 import json
 from types import SimpleNamespace
 
@@ -9,6 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
 
+from deeptutor.access.casdoor_client import Denied
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
 from deeptutor.services.auth import create_token
@@ -515,3 +517,44 @@ def test_failed_deletion_keeps_the_access_list(library_api, monkeypatch):
     failed = call("owner", "POST", "/delete", json={"name": ref[1:]})
     assert failed.status_code >= 500, failed.text
     assert call("bob", "GET", ref + "/files").status_code == 200
+
+
+@pytest.mark.parametrize(
+    "category,status", [("rpc_error", 503), ("deadline", 503), ("configuration", 500)]
+)
+def test_only_an_unanswered_access_check_asks_to_retry(library_api, monkeypatch, category, status):
+    call, _ = library_api
+
+    def failing(*args, **kwargs):
+        raise Denied(category)
+
+    monkeypatch.setattr("deeptutor.access.library._delete_library_access_locked", failing)
+    form = {"name": "notes", "rag_provider": "cheap_first"}
+    assert call("owner", "POST", "", data=form).status_code == status
+
+
+@pytest.mark.parametrize("user", ["owner", "operator"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_a_library_without_its_folder_is_unregistered(library_api, monkeypatch, user, existing):
+    """Files that lay under the name before, unregistered, are not touched."""
+    from deeptutor.access.account import account_context
+    from deeptutor.access.knowledge import current_kb_base_dir
+
+    call, _ = library_api
+    with account_context(user):
+        folder = current_kb_base_dir() / "notes"
+    if existing:
+        (folder / "raw").mkdir(parents=True)
+        (folder / "raw" / "old.txt").write_text("old")
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device", "/srv/data/x")
+
+    form = {"name": "notes", "rag_provider": "cheap_first"}
+    with monkeypatch.context() as patch:
+        patch.setattr("deeptutor.knowledge.initializer.atomic_write_json", full)
+        assert call(user, "POST", "", data=form).status_code == 500
+    assert "notes" not in [row["name"] for row in call(user, "GET", "").json()]
+    assert (folder / "raw" / "old.txt").exists() is existing
+    assert call(user, "POST", "", data=form).status_code == 200
+    assert "notes" in [row["name"] for row in call(user, "GET", "").json()]

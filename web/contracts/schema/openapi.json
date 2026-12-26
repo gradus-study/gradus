@@ -490,12 +490,17 @@
       },
       "AttachmentSaveResponse": {
         "properties": {
+          "kb_id": {
+            "title": "Kb Id",
+            "type": "string"
+          },
           "material_id": {
             "title": "Material Id",
             "type": "string"
           }
         },
         "required": [
+          "kb_id",
           "material_id"
         ],
         "title": "AttachmentSaveResponse",
@@ -954,7 +959,7 @@
       },
       "BookPresenceModel": {
         "additionalProperties": false,
-        "description": "One exact book's presence and catalogue row, independent of any page.\n\n``book`` is the row ``GET /books`` lists for it. It is null when the book is\nnot present, and for a waiting upload that a newer one of the same file\nreplaced.\n\n``book_id`` is computed from the request as it was written; to open the book\nuse ``book.book_id``, which can differ.",
+        "description": "One exact book's presence and catalogue row, independent of any page.\n\n``book`` is the row ``GET /books`` lists for it. It is null when the book is\nnot present, and for a waiting upload that a newer one of the same file\nreplaced.\n\n``book_id`` is computed from the request as it was written; to open the book\nuse ``book.book_id``, which can differ.\n\n``position`` is where the caller stopped reading, null when nothing is recorded\nor it could not be looked up.",
         "properties": {
           "book": {
             "anyOf": [
@@ -970,6 +975,16 @@
             "title": "Book Id",
             "type": "string"
           },
+          "position": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadingPositionModel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "present": {
             "title": "Present",
             "type": "boolean"
@@ -978,7 +993,8 @@
         "required": [
           "book_id",
           "present",
-          "book"
+          "book",
+          "position"
         ],
         "title": "BookPresenceModel",
         "type": "object"
@@ -7642,6 +7658,65 @@
           "text"
         ],
         "title": "QuotedPassage",
+        "type": "object"
+      },
+      "ReadingPositionModel": {
+        "additionalProperties": false,
+        "description": "The page the caller last had open in a book.\n\n``page`` is the physical page counted from 1. ``read_at`` is when the student\nturned to it, in Unix seconds, not when it was sent.",
+        "properties": {
+          "page": {
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "read_at": {
+            "exclusiveMinimum": 0.0,
+            "title": "Read At",
+            "type": "number"
+          }
+        },
+        "required": [
+          "page",
+          "read_at"
+        ],
+        "title": "ReadingPositionModel",
+        "type": "object"
+      },
+      "RecentBookModel": {
+        "additionalProperties": false,
+        "description": "One book the caller has read, as the catalogue lists it.",
+        "properties": {
+          "book": {
+            "$ref": "#/components/schemas/CatalogBookModel"
+          },
+          "position": {
+            "$ref": "#/components/schemas/ReadingPositionModel"
+          }
+        },
+        "required": [
+          "book",
+          "position"
+        ],
+        "title": "RecentBookModel",
+        "type": "object"
+      },
+      "RecentBooksResponse": {
+        "additionalProperties": false,
+        "description": "The books the caller read last, newest first.",
+        "properties": {
+          "books": {
+            "items": {
+              "$ref": "#/components/schemas/RecentBookModel"
+            },
+            "title": "Books",
+            "type": "array"
+          }
+        },
+        "required": [
+          "books"
+        ],
+        "title": "RecentBooksResponse",
         "type": "object"
       },
       "ReflowPageBlock": {
@@ -18094,7 +18169,7 @@
     },
     "/api/kb-catalog/book": {
       "get": {
-        "description": "Answers for one exact library document, not for a page of the catalogue, with the row the catalogue lists for it. A deleted book and a library the caller cannot see get the same answer. A browser opens a book with it, and clears a deleted failed upload's tombstone, without having to load every page of a large library.",
+        "description": "Answers for one exact library document, not for a page of the catalogue, with the row the catalogue lists for it and where the caller stopped reading. A deleted book and a library the caller cannot see get the same answer. A browser opens a book with it, and clears a deleted failed upload's tombstone, without having to load every page of a large library.",
         "operationId": "book_presence_api_kb_catalog_book_get",
         "parameters": [
           {
@@ -18173,6 +18248,179 @@
           }
         },
         "summary": "Get one catalogue book, or learn that it is gone",
+        "tags": [
+          "knowledge-bases"
+        ]
+      }
+    },
+    "/api/kb-catalog/book/position": {
+      "delete": {
+        "description": "Forgets the page as well. Takes `kb_id` and `document_key` as the list gives them, and succeeds when nothing is recorded.",
+        "operationId": "clear_position_api_kb_catalog_book_position_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kb",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Kb",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Document Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Take a book off the caller's recent reading",
+        "tags": [
+          "knowledge-bases"
+        ]
+      },
+      "put": {
+        "description": "The later `read_at` wins, in whatever order devices send theirs; a time well ahead of the server's counts as now. Answers with the position that holds. 404 for a book the caller cannot open, 422 for a page past its end.",
+        "operationId": "save_position_api_kb_catalog_book_position_put",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "kb",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Kb",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_key",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Document Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReadingPositionModel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadingPositionModel"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record the page the caller has open in a book",
         "tags": [
           "knowledge-bases"
         ]
@@ -18402,6 +18650,84 @@
           }
         },
         "summary": "List catalogue books across every readable library",
+        "tags": [
+          "knowledge-bases"
+        ]
+      }
+    },
+    "/api/kb-catalog/reading": {
+      "get": {
+        "description": "Newest first. A book that is gone or that the caller may no longer read is left out, and listed again when it is back.",
+        "operationId": "recent_books_api_kb_catalog_reading_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          },
+          {
+            "in": "cookie",
+            "name": "dt_token",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dt Token"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecentBooksResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List the books the caller read last",
         "tags": [
           "knowledge-bases"
         ]
@@ -45128,6 +45454,7 @@
     },
     "/files/attachments/{session_id}/{attachment_id}/save": {
       "post": {
+        "description": "Copy the file into a library: the one named, or else the student's own.",
         "operationId": "save_attachment_files_attachments__session_id___attachment_id__save_post",
         "parameters": [
           {

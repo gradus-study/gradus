@@ -1,24 +1,89 @@
-<svg class="fig" viewBox="8 8 344 466" role="img" aria-label="浏览器连到网页，网页连到后端；后端连到讲解服务、模型网关、登录、文字识别和网页搜索；讲解服务连到模型网关">
-  <g class=""><rect class="" x="24" y="10" width="140" height="44" rx="8"/><text class="" x="94" y="38">浏览器</text></g>
-  <rect class="line" x="10" y="88" width="340" height="180" rx="8"/>
-  <text class="lab r" x="340" y="107">主程序</text>
-  <path class="w" d="M84 57V107"/><path class="h" d="M84 113l-4.5 -8h9z"/>
-  <g class=""><rect class="" x="24" y="116" width="140" height="54" rx="8"/><text class="" x="94" y="140">网页</text><text class="sub" x="94" y="160">学生看到的界面</text></g>
-  <path class="w" d="M84 173V193"/><path class="h" d="M84 199l-4.5 -8h9z"/>
-  <g class=""><rect class="" x="24" y="202" width="312" height="54" rx="8"/><text class="" x="180" y="226">后端</text><text class="sub" x="180" y="246">存数据，调度其他程序</text></g>
-  <path class="w" d="M54 259V311"/><path class="h" d="M54 317l-4.5 -8h9z"/>
-  <text class="lab r" x="47" y="294">问题</text>
-  <path class="w" d="M116 317V265"/><path class="h" d="M116 259l-4.5 8h9z"/>
-  <text class="lab l" x="123" y="294">要材料</text>
-  <g class=""><rect class="" x="10" y="320" width="160" height="62" rx="8"/><text class="" x="90" y="348">讲解服务</text><text class="sub" x="90" y="368">单独的一个程序</text></g>
-  <path class="w" d="M90 385V407"/><path class="h" d="M90 413l-4.5 -8h9z"/>
-  <g class=""><rect class="" x="10" y="416" width="160" height="54" rx="8"/><text class="" x="90" y="440">模型网关</text><text class="sub" x="90" y="460">转给各家 AI 模型</text></g>
-  <path class="w" d="M190 259V449"/>
-  <path class="w" d="M190 428H178"/><path class="h" d="M173 428l8 -4.5v9z"/>
-  <path class="w" d="M190 341H214"/><path class="h" d="M220 341l-8 -4.5v9z"/>
-  <path class="w" d="M190 395H214"/><path class="h" d="M220 395l-8 -4.5v9z"/>
-  <path class="w" d="M190 449H214"/><path class="h" d="M220 449l-8 -4.5v9z"/>
-  <g class=""><rect class="" x="223" y="320" width="127" height="42" rx="8"/><text class="" x="286.5" y="347">登录</text></g>
-  <g class=""><rect class="" x="223" y="374" width="127" height="42" rx="8"/><text class="" x="286.5" y="401">文字识别</text></g>
-  <g class=""><rect class="" x="223" y="428" width="127" height="42" rx="8"/><text class="" x="286.5" y="455">网页搜索</text></g>
+<!-- mermaid: 906a109a9c24 -->
+<svg class="wide" viewBox="8 8 664 526" role="img" aria-label="图二：浏览器访问界面和登录页；界面把请求转给后端；后端调用讲解，讲解经 /internal/tm/ 向后端要材料和学生情况；后端连登录、data 目录、文字识别、网页搜索、模型网关和模型供应商；讲解经模型网关规划和写作，网关转给模型供应商。">
+  <rect class="line" x="10" y="92" width="392" height="204" rx="8"/>
+  <text class="lab l" x="22" y="112">app 容器</text>
+  <path class="w" d="M200 53V115"/><path class="h" d="M200 121l-4.5 -8h9z"/>
+  <path class="w" d="M273 28H511"/><path class="h" d="M517 28l-8 -4.5v9z"/>
+  <path class="w" d="M200 185V217"/><path class="h" d="M200 223l-4.5 -8h9z"/>
+  <path class="w" d="M340 223V58H511"/><path class="h" d="M517 58l-8 -4.5v9z"/>
+  <path class="w" d="M393 236H511"/><path class="h" d="M517 236l-8 -4.5v9z"/>
+  <path class="w" d="M517 264H399"/><path class="h" d="M393 264l8 -4.5v9z"/>
+  <path class="w" d="M595 293V343"/><path class="h" d="M595 349l-4.5 -8h9z"/>
+  <path class="w" d="M595 429V479"/><path class="h" d="M595 485l-4.5 -8h9z"/>
+  <path class="w" d="M58 285V343"/><path class="h" d="M58 349l-4.5 -8h9z"/>
+  <path class="w" d="M156 285V343"/><path class="h" d="M156 349l-4.5 -8h9z"/>
+  <path class="w" d="M260 285V343"/><path class="h" d="M260 349l-4.5 -8h9z"/>
+  <path class="w" d="M378 285V389H511"/><path class="h" d="M517 389l-8 -4.5v9z"/>
+  <path class="w" d="M358 285V510H511"/><path class="h" d="M517 510l-8 -4.5v9z"/>
+  <text class="lab l" x="208" y="78">页面、/api /ws /files</text>
+  <text class="lab m" x="395" y="20">登录页</text>
+  <text class="lab m" x="426" y="76">登录，问能不能做</text>
+  <text class="lab l" x="208" y="208">转发 /api、/ws、/files</text>
+  <text class="lab m" x="460" y="212">POST /v1/turns</text>
+  <text class="lab m" x="460" y="227">收 NDJSON 事件</text>
+  <text class="lab m" x="460" y="282">/internal/tm/ 下</text>
+  <text class="lab m" x="460" y="297">要材料、学生情况</text>
+  <text class="lab l" x="603" y="326">规划、写作</text>
+  <text class="lab l" x="603" y="462">转发</text>
+  <text class="lab l" x="65" y="326">读写</text>
+  <text class="lab l" x="163" y="326">识别扫描页</text>
+  <text class="lab l" x="267" y="326">搜索、读网页</text>
+  <text class="lab m" x="450" y="381">向量化、重排</text>
+  <text class="lab m" x="440" y="487">普通模式等，</text>
+  <text class="lab m" x="440" y="502">按自己的模型设置</text>
+  <g><rect x="130" y="10" width="140" height="40" rx="8"/><text x="200" y="36">浏览器</text></g>
+  <g><rect x="520" y="10" width="150" height="66" rx="8"/><text x="595" y="40">登录 Casdoor</text><text class="sub" x="595" y="60">账号、分组，判定权限</text></g>
+  <g><rect x="100" y="124" width="200" height="58" rx="8"/><text x="200" y="150">界面 <tspan class="code">web/</tspan></text><text class="sub" x="200" y="170">Next.js：页面，转发请求</text></g>
+  <g><rect x="22" y="226" width="368" height="56" rx="8"/><text x="206" y="251">后端 <tspan class="code">deeptutor/</tspan></text><text class="sub" x="206" y="271">FastAPI：账号、对话、课程、找材料、普通模式</text></g>
+  <g class="on"><rect x="520" y="212" width="150" height="78" rx="8"/><text x="595" y="239">讲解 <tspan class="code">tutor/</tspan></text><text class="sub" x="595" y="259">FastAPI：学习模式里</text><text class="sub" x="595" y="277">规划并写出回答</text></g>
+  <g><rect x="520" y="352" width="150" height="74" rx="8"/><text x="595" y="377">模型网关</text><text class="sub" x="595" y="397">GoModel：</text><text class="sub" x="595" y="415">转给各家供应商</text></g>
+  <g><rect x="520" y="488" width="150" height="44" rx="8"/><text x="595" y="516">模型供应商</text></g>
+  <g><rect x="10" y="352" width="96" height="76" rx="8"/><text x="58" y="378"><tspan class="code">data/</tspan> 目录</text><text class="sub" x="58" y="398">SQLite</text><text class="sub" x="58" y="416">和文件</text></g>
+  <g><rect x="114" y="352" width="96" height="76" rx="8"/><text x="162" y="378">文字识别</text><text class="sub" x="162" y="398">云端引擎或</text><text class="sub" x="162" y="416">gradus-ocr</text></g>
+  <g><rect x="218" y="352" width="96" height="76" rx="8"/><text x="266" y="387">网页搜索</text><text class="sub" x="266" y="407">外部服务</text></g>
+</svg>
+<svg class="narrow" viewBox="0 8 352 722" role="img" aria-label="图二：浏览器访问界面和登录页；界面把请求转给后端；后端调用讲解，讲解经 /internal/tm/ 向后端要材料和学生情况；后端连登录、data 目录、文字识别、网页搜索、模型网关和模型供应商；讲解经模型网关规划和写作，网关转给模型供应商。">
+  <rect class="line" x="2" y="112" width="348" height="196" rx="8"/>
+  <text class="lab l" x="14" y="131">app 容器</text>
+  <path class="w" d="M84 51V135"/><path class="h" d="M84 141l-4.5 -8h9z"/>
+  <path class="w" d="M153 30H211"/><path class="h" d="M217 30l-8 -4.5v9z"/>
+  <path class="w" d="M84 203V235"/><path class="h" d="M84 241l-4.5 -8h9z"/>
+  <path class="w" d="M312 241V93"/><path class="h" d="M312 87l-4.5 8h9z"/>
+  <text class="lab l" x="91" y="96">页面、/api、/ws、/files</text>
+  <text class="lab m" x="185" y="22">登录页</text>
+  <text class="lab r" x="305" y="168">登录，</text>
+  <text class="lab r" x="305" y="183">问能不能做</text>
+  <text class="lab l" x="91" y="226">转发 /api、/ws、/files</text>
+  <path class="w" d="M22 303V389"/><path class="h" d="M22 395l-4.5 -8h9z"/>
+  <path class="w" d="M152 395V309"/><path class="h" d="M152 303l-4.5 8h9z"/>
+  <text class="lab l" x="30" y="330">POST /v1/turns</text>
+  <text class="lab l" x="30" y="345">收 NDJSON 事件</text>
+  <text class="lab r" x="144" y="364">/internal/tm/ 下</text>
+  <text class="lab r" x="144" y="379">要材料、学生情况</text>
+  <path class="w" d="M46 479V535"/><path class="h" d="M46 541l-4.5 -8h9z"/>
+  <text class="lab l" x="53" y="500">规划、写作</text>
+  <path class="w" d="M46 619V675"/><path class="h" d="M46 681l-4.5 -8h9z"/>
+  <text class="lab l" x="53" y="642">转发</text>
+  <path class="w" d="M190 303V706"/>
+  <path class="w" d="M190 581H179"/><path class="h" d="M173 581l8 -4.5v9z"/>
+  <path class="w" d="M190 706H179"/><path class="h" d="M173 706l8 -4.5v9z"/>
+  <text class="lab r" x="183" y="528">向量化、重排</text>
+  <text class="lab r" x="183" y="658">普通模式等，</text>
+  <text class="lab r" x="183" y="673">按自己的模型设置</text>
+  <path class="w" d="M190 432H209"/><path class="h" d="M215 432l-8 -4.5v9z"/>
+  <path class="w" d="M190 534H209"/><path class="h" d="M215 534l-8 -4.5v9z"/>
+  <path class="w" d="M190 636H209"/><path class="h" d="M215 636l-8 -4.5v9z"/>
+  <text class="lab l" x="218" y="396">读写</text>
+  <text class="lab l" x="218" y="489">识别扫描页</text>
+  <text class="lab l" x="218" y="601">搜索、读网页</text>
+  <g><rect x="10" y="10" width="140" height="38" rx="8"/><text x="80" y="35">浏览器</text></g>
+  <g><rect x="220" y="10" width="130" height="74" rx="8"/><text x="285" y="35" style="font-size:16px">登录 Casdoor</text><text class="sub" x="285" y="55">账号、分组，</text><text class="sub" x="285" y="73">判定权限</text></g>
+  <g><rect x="12" y="144" width="222" height="56" rx="8"/><text x="123" y="169">界面 <tspan class="code">web/</tspan></text><text class="sub" x="123" y="189">Next.js：页面，转发请求</text></g>
+  <g><rect x="12" y="244" width="328" height="56" rx="8"/><text x="176" y="269">后端 <tspan class="code">deeptutor/</tspan></text><text class="sub" x="176" y="289">FastAPI：账号、对话、课程、找材料、普通模式</text></g>
+  <g class="on"><rect x="10" y="398" width="160" height="78" rx="8"/><text x="90" y="425">讲解 <tspan class="code">tutor/</tspan></text><text class="sub" x="90" y="445">FastAPI：学习模式里</text><text class="sub" x="90" y="463">规划并写出回答</text></g>
+  <g><rect x="10" y="544" width="160" height="74" rx="8"/><text x="90" y="569">模型网关</text><text class="sub" x="90" y="589">GoModel：</text><text class="sub" x="90" y="607">转给各家供应商</text></g>
+  <g><rect x="10" y="684" width="160" height="44" rx="8"/><text x="90" y="712">模型供应商</text></g>
+  <g><rect x="218" y="404" width="132" height="56" rx="8"/><text x="284" y="429"><tspan class="code">data/</tspan> 目录</text><text class="sub" x="284" y="449">SQLite 和文件</text></g>
+  <g><rect x="218" y="497" width="132" height="74" rx="8"/><text x="284" y="522">文字识别</text><text class="sub" x="284" y="542">云端引擎或</text><text class="sub" x="284" y="560">gradus-ocr</text></g>
+  <g><rect x="218" y="609" width="132" height="56" rx="8"/><text x="284" y="634">网页搜索</text><text class="sub" x="284" y="654">外部服务</text></g>
 </svg>

@@ -92,6 +92,23 @@ async def test_a_book_is_not_called_gone_when_only_its_library_is_undecided(http
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", FAILURES, ids=["timeout", "refused", "502"])
+async def test_recent_reading_is_not_called_empty_without_a_decision(http, outage, failure):
+    url = "/api/kb-catalog/reading"
+    book = "/api/kb-catalog/book/position?kb=admin:kb:visible&document_key=book.pdf"
+    written = await http.put(book, json={"page": 3, "read_at": 1000})
+    assert written.status_code == 200, written.text
+    before = await http.get(url)
+    assert [row["position"]["page"] for row in before.json()["books"]] == [3]
+    outage["*"] = failure
+    for reply in (await http.get(url), await http.put(book, json={"page": 4, "read_at": 2000})):
+        assert (reply.status_code, reply.json()) == (503, BUSY)
+        assert reply.headers["retry-after"] == "1"
+    outage.clear()
+    assert (await http.get(url)).json() == before.json()
+
+
+@pytest.mark.asyncio
 async def test_the_model_list_returns_with_the_permission_service(http, shared_model, outage):
     outage["batch-enforce"] = httpx.ReadTimeout("slow")
     assert (await http.get(MODELS)).status_code == 503

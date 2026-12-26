@@ -20,7 +20,7 @@
 
 1. 按[本机开发](docs/development.md)装好环境。改代码前，先读那一块旁边的 `AGENTS.md`。
 2. 从 `main` 拉功能分支，一个 PR 只做一件事，只改一块。同时做几件事时，每件用单独的 `git worktree`。
-3. 改代码，也改受影响的规则、词表和领域图。写法见[代码、注释和文档怎么写](docs/rules/code-and-docs.md)。
+3. 改代码，也改受影响的规则、词表和关系表（`docs/domain/map/contexts.yml`）。写法见[代码、注释和文档怎么写](docs/rules/code-and-docs.md)。
 4. 跑[相关的测试](docs/development.md#测试)，再跑下面的检查。
 5. 提交，推送，开 PR。写明做了什么、为什么、用了什么方案、怎么验证的；界面改动附截图。
    - 改了 `contracts/` 时，按[怎么改接口](contracts/CONTRACTS.md#怎么改接口)做。

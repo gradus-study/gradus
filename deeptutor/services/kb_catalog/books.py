@@ -688,10 +688,17 @@ class BookCatalog:
             AccessError: 503 when it is undecided whether the caller may read the library.
         """
         library = self._visible_library(kb_id)
-        key = self._document_key(document_key)
-        if library is None or not library.available or key is None:
+        if library is None:
             return False, None
-        rows = OcrQueue.for_scope(library.queue_key)
+        return self.document(library, document_key, OcrQueue.for_scope(library.queue_key))
+
+    def document(
+        self, library: LibraryRow, document_key: str, rows: Sequence[Any]
+    ) -> tuple[bool, BookItem | None]:
+        """:meth:`find` in a library already known to be visible; ``rows`` are its queue rows."""
+        key = self._document_key(document_key)
+        if not library.available or key is None:
+            return False, None
         if self._raw_document_exists(library, key):
             excluded = [row for row in rows if str(getattr(row, "state", "") or "") == OCR_EXCLUDED]
             if not self.is_admin and self._excluded_document(library, key, excluded):
@@ -790,6 +797,21 @@ class BookCatalog:
                 found.append(parts)
         return [raw.joinpath(*parts) for parts in sorted(found, key=order)]
 
+    def visible_libraries(self, names: set[str]) -> list[LibraryRow]:
+        """The visible libraries with one of these names.
+
+        Raises:
+            AccessError: 503 when it is undecided whether the caller may read one of them.
+        """
+        from deeptutor.access.knowledge import list_visible_knowledge_bases
+
+        libraries = [
+            self._library(row)
+            for row in list_visible_knowledge_bases()
+            if str(row.get("name") or "") in names
+        ]
+        return [library for library in libraries if library is not None]
+
     def _visible_library(self, kb_id: str) -> LibraryRow | None:
         """The one visible library ``kb_id`` names, or ``None`` for hidden/unknown.
 
@@ -804,10 +826,10 @@ class BookCatalog:
         rows = list_visible_knowledge_bases()
         for row in rows:
             if str(row.get("id") or "") in wanted:
-                return self._library(row, undecided_is_error=True)
+                return self._library(row)
         for row in rows:
             if str(row.get("name") or "") in names:
-                library = self._library(row, undecided_is_error=True)
+                library = self._library(row)
                 if library is not None and library.kb_id in wanted:
                     return library
         return None
@@ -872,10 +894,15 @@ class BookCatalog:
             libraries.append(library)
         return libraries
 
-    def _library(
-        self, row: dict[str, Any], *, undecided_is_error: bool = False
-    ) -> LibraryRow | None:
-        """One visible row as a catalogue library, or ``None`` when it is not one."""
+    def _library(self, row: dict[str, Any]) -> LibraryRow | None:
+        """One visible row as a catalogue library, or ``None`` when it is not one.
+
+        A library that is there but cannot be read is returned as unavailable: left out, or
+        shown without books, it would look deleted or empty.
+
+        Raises:
+            AccessError: 503 when it is undecided whether the caller may read the library.
+        """
         from deeptutor.access.knowledge import manager_for_resource, resolve_kb
 
         kb_id = str(row.get("id") or "").strip()
@@ -885,17 +912,21 @@ class BookCatalog:
         try:
             resource = resolve_kb(kb_id)
         except (AccessError, ValueError, OSError) as exc:
-            undecided = isinstance(exc, AccessError) and exc.status_code == 503
-            if self._require_complete_inventory or (undecided_is_error and undecided):
+            status = exc.status_code if isinstance(exc, AccessError) else None
+            if self._require_complete_inventory or status == 503:
                 raise
-            return None
+            if status in {403, 404}:
+                return None
+            logger.warning("kb_catalog: could not open %s: %s", kb_id, type(exc).__name__)
+            return self._unopened(row, kb_id, name)
+        available = row.get("available") is not False
         try:
             entry = manager_for_resource(resource).get_kb_entry(resource.name)
-        except Exception:  # noqa: BLE001 - a broken registry entry is not a book library
+        except Exception:  # noqa: BLE001 - one broken registry must not hide the other libraries
             if self._require_complete_inventory:
                 raise
             logger.warning("kb_catalog: could not read the entry of %s", resource.id)
-            return None
+            entry, available = None, False
         kb_type = str((entry or {}).get("type") or "").strip()
         if kb_type in INTERNAL_LIBRARY_TYPES or is_connected_kb(entry):
             return None
@@ -908,7 +939,7 @@ class BookCatalog:
             # The listing knows whether the caller may write; resolving for reading
             # calls every shared library read-only, even to an administrator.
             read_only=bool(row.get("read_only", resource.read_only)),
-            available=row.get("available") is not False,
+            available=available and self._can_be_listed(base_dir / resource.name),
             base_dir=base_dir,
             queue_key=QueueKeys.for_library(
                 source=resource.source,
@@ -917,6 +948,40 @@ class BookCatalog:
                 user_id=self.user_id,
             ),
         )
+
+    def _unopened(self, row: dict[str, Any], kb_id: str, name: str) -> LibraryRow:
+        """The unavailable library of a row that could not be resolved."""
+        from deeptutor.services.workspace.context import current_workspace_id
+        from deeptutor.services.workspace.knowledge import qualified_kb_id
+
+        if kb_id.startswith("user:kb:"):
+            # The id it has when it can be read, so that a page keeps its selection.
+            own = qualified_kb_id(name, current_workspace_id()).removeprefix("account:")
+            kb_id = f"account:{self.user_id}:{own}"
+        return LibraryRow(
+            kb_id=kb_id,
+            name=name,
+            source="admin" if row.get("assigned") else str(row.get("source") or "user"),
+            read_only=bool(row.get("read_only", True)),
+            available=False,
+            base_dir=Path(),
+        )
+
+    @staticmethod
+    def _can_be_listed(kb_dir: Path) -> bool:
+        """Whether the folder is there and its documents can be listed.
+
+        Walking an unreadable folder yields nothing, as an empty one does.
+        """
+        try:
+            if not kb_dir.is_dir():
+                return False
+            os.scandir(kb_dir / "raw").close()
+        except FileNotFoundError:
+            return True  # Nothing was added yet.
+        except OSError:
+            return False
+        return True
 
     def _selected_ids(self, by_id: dict[str, LibraryRow]) -> set[str]:
         """The library ids a request is scoped to; 404 for unknown and invisible alike."""

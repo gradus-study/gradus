@@ -2,7 +2,7 @@
 
 这里是 Gradus 现在怎么做的规则，按主题一份。先读[产品与分工](product.md)，再读和手头工作有关的那份。
 
-规则、词表和领域图都和代码放在同一个仓库。讨论、研究依据和内部材料不在这里。
+规则和词表都和代码放在同一个仓库。讨论、研究依据和内部材料不在这里。
 
 | 文件 | 管什么 |
 |---|---|
@@ -30,11 +30,11 @@
 | 人设 | [glossary-persona.md](../domain/glossary-persona.md) |
 | 工具 | [glossary-tools.md](../domain/glossary-tools.md) |
 | 讲解 | [tutor/docs/domain/glossary.yml](../../tutor/docs/domain/glossary.yml) |
-| 学务，包括掌握度 | [deeptutor/learning/AGENTS.md](../../deeptutor/learning/AGENTS.md)，“通用语言”一节 |
-| 证据 | [deeptutor/services/rag/AGENTS.md](../../deeptutor/services/rag/AGENTS.md)，“通用语言”一节 |
-| 可视化 | gradus-viz 仓库的 `AGENTS.md`，“可视化入口的通用语言”一节 |
+| 学务，包括掌握度 | [deeptutor/learning/AGENTS.md](../../deeptutor/learning/AGENTS.md)，“词表”一节 |
+| 证据 | [deeptutor/services/rag/AGENTS.md](../../deeptutor/services/rag/AGENTS.md)，“词表”一节 |
+| 可视化 | gradus-viz 仓库的 `AGENTS.md`，6.1 节 |
 
-界面、计费、模型网关和文字识别还没有词表。各块的词和来往都画在[领域图](../domain/map/contexts.yml)里，怎么生成见 `docs/site/README.md`。
+界面、计费、模型网关和文字识别还没有词表。全部词表汇在开发者网站的术语表里，见 `docs/site/README.md`。各块之间给什么、经哪些接口，登记在[关系表](../domain/map/contexts.yml)里，生成网站时拿它核对代码。
 
 ## 怎么改
 

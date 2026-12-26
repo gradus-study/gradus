@@ -3,7 +3,6 @@
 
 from .attachment_execution import parse_attachment_records
 from .attachment_images import UnreadableImage, check_photo, on_picture_thread, photo_jpeg
-from .attachment_library import save_attachment_to_library
 from .attachment_source import (
     attachment_page_texts,
     attachment_parse,
@@ -38,6 +37,7 @@ from .library_copies import (
     is_saved,
     keep_in_library,
     library_copy_state,
+    save_for_student,
     status_with_library,
     student_files_state,
 )
@@ -46,12 +46,12 @@ from .source_text import SourceMaterialNotFound, read_source_text, source_text_i
 
 __all__ = [
     "parse_attachment_records",
-    "save_attachment_to_library",
     "LibraryPorts",
     "install_library_ports",
     "is_saved",
     "keep_in_library",
     "library_copy_state",
+    "save_for_student",
     "status_with_library",
     "student_files_state",
     "attachment_page_texts",

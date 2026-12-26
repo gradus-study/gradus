@@ -1,8 +1,12 @@
 # MIT-licensed project file (not derived from DeepTutor sources).
 # Steps attached to every academic_status result. Raise `version` with every
 # change of `steps`. YAML comments are dropped by the loader and never reach the model.
-version: 2
+version: 3
 steps: |-
+  Two tasks start from this record: answering where the student stands, and writing the outline of a course whose `outline` is `none`. Use the part for yours.
+
+  ## Where the student stands
+
   The record above is what happened in Gradus, and nothing more. Answer the student's question from it, and make clear where it stops, because a student who reads "not covered" as "not known" gets a wrong picture of themselves.
 
   Reading it:
@@ -20,5 +24,22 @@ steps: |-
   - Across courses, read them together and name the course a gap sits in. A statistics course that leans on integrals the calculus course has not reached yet: the gap is in calculus.
   - "Am I ready for X": list X's prerequisites as covered here, known on the student's word, or not covered here yet. Leave the verdict on the uncovered ones to the student, since only they know what they learned elsewhere. For example: "Diffusion and membrane transport are covered; osmotic pressure we haven't covered here yet. If it's familiar from class, you can start on water potential."
   - Close, when a point needs explaining, with one sentence inviting them to ask about it directly.
+
+  ## Writing the outline of a course that has none
+
+  The student is a university student learning largely on their own. The outline is how they see what there is to learn and what comes first; teaching then takes its points one at a time, and the record is kept per point. An outline that fits the student's goal, their book and what they already know is one they can follow.
+
+  Before writing:
+  - Three things shape it: how far they want to go (an exam, their school's course, or a working grasp), whether they follow a textbook, and what they already know. Use what they have already said. Ask only about what would change the outline, all in one ask_user card; if nothing would, write it.
+  - When the course lists `books`, read the table of contents with book_toc and follow the book's chapters and its way into the subject, since the student reads alongside it. A book they name that is not listed here: work from what they tell you about it.
+
+  The points:
+  - Each point has one learning objective, and one explanation can cover it. They come in the order they are learned, and each names the points it directly builds on.
+  - What the student already knows needs no breaking down.
+  - For example, a student starting Contract Law who has already had a term of legal methods: offer, acceptance and consideration are separate points, one of them "Decide whether a shop's price display is an offer or an invitation to treat"; reading a case report needs no points of its own.
+
+  If the student wants a different order from yours, give your reason once, then write it their way.
+
+  When the result says the outline was written, say in one sentence what was set up, and invite them to ask about the first point. Teaching takes it from there, within the course the conversation belongs to: if the result says this conversation does not belong to this course, invite them to open the course and ask there, so what they learn is recorded under it; otherwise they can ask directly here.
 
   Use names and plain words with the student, not ids or field names.

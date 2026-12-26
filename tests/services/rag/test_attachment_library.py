@@ -20,6 +20,8 @@ from deeptutor.services.rag.upload_submission import UploadSubmission
 from deeptutor.services.session import get_session_store
 from deeptutor.services.session.attachments import get_attachment_store, resolve_attachment_original
 
+PERSONAL = "account:kb:personal"
+
 
 @pytest.fixture
 def library():
@@ -63,11 +65,19 @@ async def test_save_copies_and_is_idempotent(library):
     await original()
     submit, calls = submission(manager)
     first = await save_attachment_to_library(
-        "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+        "session",
+        "attachment",
+        PERSONAL,
+        resolve_original=resolve_attachment_original,
+        submission=submit,
     )
     assert (
         await save_attachment_to_library(
-            "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+            "session",
+            "attachment",
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=submit,
         )
         == first
     )
@@ -84,12 +94,20 @@ async def test_failed_indexing_retries_same_copy(library):
     await original()
     submit, calls = submission(manager, fail=True)
     first = await save_attachment_to_library(
-        "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+        "session",
+        "attachment",
+        PERSONAL,
+        resolve_original=resolve_attachment_original,
+        submission=submit,
     )
     assert manager.get_kb_status("personal")["status"] == "error"
     assert (
         await save_attachment_to_library(
-            "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+            "session",
+            "attachment",
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=submit,
         )
         == first
     )
@@ -110,7 +128,11 @@ async def test_rejection_before_dispatch_keeps_library_status(library):
     submit = UploadSubmission(refuse, lambda *_: None, lambda *a: calls.append(a), None)
     with pytest.raises(ValueError, match="binding changed"):
         await save_attachment_to_library(
-            "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+            "session",
+            "attachment",
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=submit,
         )
     assert manager.get_kb_status("personal")["status"] == "processing"
     assert not calls
@@ -122,14 +144,22 @@ async def test_delete_then_save_clears_identity_even_without_index(library):
     await original()
     submit, _ = submission(manager)
     first = await save_attachment_to_library(
-        "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+        "session",
+        "attachment",
+        PERSONAL,
+        resolve_original=resolve_attachment_original,
+        submission=submit,
     )
     remove_raw_document(kb_dir, kb_dir / "raw" / first)
     metadata = json.loads((kb_dir / "metadata.json").read_text())
     assert first not in metadata["adders"]
     assert metadata["attachment_saves"] == {}
     second = await save_attachment_to_library(
-        "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+        "session",
+        "attachment",
+        PERSONAL,
+        resolve_original=resolve_attachment_original,
+        submission=submit,
     )
     assert (kb_dir / "raw" / second).exists()
     metadata = json.loads((kb_dir / "metadata.json").read_text())
@@ -153,7 +183,11 @@ async def test_content_exists_records_identity_without_copy_or_adder_transfer(li
     submit, calls = submission(manager)
     assert (
         await save_attachment_to_library(
-            "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+            "session",
+            "attachment",
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=submit,
         )
         == "existing.txt"
     )
@@ -172,12 +206,20 @@ async def test_foreign_session_rejected_before_identity_lookup(library, make_use
     await original()
     submit, _ = submission(manager)
     await save_attachment_to_library(
-        "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+        "session",
+        "attachment",
+        PERSONAL,
+        resolve_original=resolve_attachment_original,
+        submission=submit,
     )
     other = make_user("other-saver", role="user")
     with account_context(other.id), pytest.raises(PermissionError):
         await save_attachment_to_library(
-            "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+            "session",
+            "attachment",
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=submit,
         )
 
 
@@ -262,6 +304,7 @@ async def test_real_upload_task_failure_and_retry(library, monkeypatch):
     first = await save_attachment_to_library(
         "session",
         "attachment",
+        PERSONAL,
         resolve_original=resolve_attachment_original,
         submission=_upload_submission(tasks),
     )
@@ -272,6 +315,7 @@ async def test_real_upload_task_failure_and_retry(library, monkeypatch):
         await save_attachment_to_library(
             "session",
             "attachment",
+            PERSONAL,
             resolve_original=resolve_attachment_original,
             submission=_upload_submission(tasks),
         )
@@ -314,7 +358,11 @@ async def test_scanned_pdf_queues_budget_failure_persists_and_retries(
     tasks = BackgroundTasks()
     submit = _upload_submission(tasks)
     material = await save_attachment_to_library(
-        "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+        "session",
+        "attachment",
+        PERSONAL,
+        resolve_original=resolve_attachment_original,
+        submission=submit,
     )
     assert not tasks.tasks
     (row,) = queue.list_files()
@@ -325,7 +373,11 @@ async def test_scanned_pdf_queues_budget_failure_persists_and_retries(
     assert queue.status(row.file_id).error == "budget_exhausted"
     assert (
         await save_attachment_to_library(
-            "session", "attachment", resolve_original=resolve_attachment_original, submission=submit
+            "session",
+            "attachment",
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=submit,
         )
         == material
     )
@@ -371,6 +423,7 @@ async def test_waiting_for_the_metadata_does_not_block_the_server(
         await save_attachment_to_library(
             "session",
             "attachment",
+            PERSONAL,
             resolve_original=resolve_attachment_original,
             submission=submit,
         )
@@ -388,6 +441,7 @@ async def test_a_saved_file_keeps_the_name_the_student_gave_it(library):
             await save_attachment_to_library(
                 "session",
                 f"a{index}",
+                PERSONAL,
                 resolve_original=resolve_attachment_original,
                 submission=submit,
             )
@@ -398,7 +452,7 @@ async def test_a_saved_file_keeps_the_name_the_student_gave_it(library):
     (kb_dir / "raw" / names[0]).unlink()
     await original("lab guide.txt", b"third", attachment="a2")
     again = await save_attachment_to_library(
-        "session", "a2", resolve_original=resolve_attachment_original, submission=submit
+        "session", "a2", PERSONAL, resolve_original=resolve_attachment_original, submission=submit
     )
     assert again == names[0]
     assert (saved_material(kb_dir, "a0"), saved_material(kb_dir, "a2")) == (None, again)
@@ -416,7 +470,11 @@ async def test_a_used_name_is_not_given_to_another_file(library, gone):
     async def save(attachment, data):
         await original("guide.txt", data, attachment=attachment)
         return await save_attachment_to_library(
-            "session", attachment, resolve_original=resolve_attachment_original, submission=submit
+            "session",
+            attachment,
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=submit,
         )
 
     first = await save("a", b"first")

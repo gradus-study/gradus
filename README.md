@@ -65,7 +65,7 @@ Gradus 是帮大学生自学的 AI 导师。它最看重的是“说人话”：
 | `tutor/` | 讲解服务，单独运行，和后端只经 `contracts/` 里的接口来往 |
 | `web/` | 界面 |
 | `contracts/` | 程序之间的接口 |
-| `docs/` | 规则、词表、领域图和开发文档；[docs/site/](docs/site/README.md) 从它们生成开发者网站 |
+| `docs/` | 架构、规则、词表和开发文档；[docs/site/](docs/site/README.md) 从它们生成开发者网站 |
 | `deploy/` | 部署配置 |
 
 ## 怎么跑
@@ -77,7 +77,7 @@ Gradus 是帮大学生自学的 AI 导师。它最看重的是“说人话”：
 
 ## 想看代码
 
-- 有哪些程序、数据存在哪：[docs/architecture.md](docs/architecture.md)。
+- 由哪些程序和模块组成、一个问题怎么变成回答、数据存在哪：[docs/architecture.md](docs/architecture.md)。
 - 规则：[docs/rules/](docs/rules/README.md)。先读[产品与分工](docs/rules/product.md)。
 - 参与开发：[CONTRIBUTING.md](CONTRIBUTING.md)。编码 agent 先读 [AGENTS.md](AGENTS.md)。
 

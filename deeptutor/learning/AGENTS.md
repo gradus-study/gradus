@@ -40,10 +40,11 @@
 - **课程不删除，只归档。** 归档的课程不参加自动匹配，学习记录还在。
 - **课程草案的模型排序要花钱，** 只由 `POST …/draft/rerank` 触发。读草案的 GET 只读缓存，不能让它触发。
 - **学务 agent 接手的开关是 `TM_SERVICE_ACCEPT_HANDOFF`，** 默认关。它能用的工具在 `capabilities/academic/tools.py`，每一步的说明在 `prompts/en/guides/`。学生的文件读不到时，要写明原因，不能当成没有文件。
+- **学务 agent 要学生确认的写入，走 `capabilities/academic/confirm.py`：** 工具只出卡片，学生点了确认才由代码写一次。新的写工具要登记到 `reading.py` 的 `READ_FIRST`，要弹卡的还要登记到 `runtime/agentic/tool_dispatch.py` 的 `PAUSE_LAST_TOOLS`。`typescript-native` 引擎用不了 `create_course` 和 `write_outline` 这两个写工具。
 - **课程、路径、主题、模块不是一回事。** `mastery_path`、`tm_mastery` 是代码里的名字，不写进界面和文档。
 - 学习库里的误概念表和它的四种状态是旧做法，新功能不要依赖它。
 
-## 5. 通用语言
+## 5. 词表
 
 只收说明问题要用的词，不收代码里的名字。“归属”写“讲解的词”的，以[讲解词表](../../tutor/docs/domain/glossary.yml)为准，这里只写学务的角度。
 
@@ -87,7 +88,7 @@
 | 作答 | 学生对一道题的回答 | 学务 | 学情的一部分 |
 | 计分作答 | 第一次独立完成、能确定性判分或按固定依据判分的作答 | 学务 | 学生自评、提示后完成都不计分。判分只是掌握度的依据之一 |
 | 提示后完成 | 关键想法先由 AI 给出、学生随后补上；不计分，进错题本 | 学务 | — |
-| 错题本 | 学生做错或提示后完成的题 | 学务 | 易混：上游的 question notebook |
+| 错题本 | 学生做错或提示后完成的题 | 学务 | 易混：DeepTutor 原有的 question notebook |
 
 **练习**（近期不做，恢复时再核对这一组）
 

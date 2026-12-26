@@ -516,7 +516,7 @@ const QuestionBody = memo(function QuestionBody({
       <div
         className={
           (spaced ? "mt-1.5 " : "") +
-          "text-[15px] font-medium leading-snug text-[var(--foreground)]"
+          "whitespace-pre-line text-[15px] font-medium leading-snug text-[var(--foreground)]"
         }
       >
         <InlineMarkdown content={question.prompt} />
@@ -698,7 +698,7 @@ const ResolvedAskUserCard = memo(function ResolvedAskUserCard({
             const value = (byId.get(q.id) ?? "").trim();
             return (
               <div key={q.id} className="space-y-0.5">
-                <div className="text-[12.5px] leading-snug text-[var(--muted-foreground)]">
+                <div className="whitespace-pre-line text-[12.5px] leading-snug text-[var(--muted-foreground)]">
                   <InlineMarkdown content={q.prompt} />
                 </div>
                 <div className="text-[14px] font-medium leading-snug text-[var(--foreground)]">

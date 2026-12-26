@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 import json
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -26,6 +27,8 @@ from deeptutor.utils.filenames import safe_filename
 if TYPE_CHECKING:
     from deeptutor.services.ocr_incremental.queue import QueuedFile
 
+logger = logging.getLogger(__name__)
+
 _ATTACHMENT_SAVES_KEY = "attachment_saves"
 #: A copy that is still being written, outside ``raw/`` so that nothing takes it for a material.
 _UNFINISHED = ".unfinished-copy"
@@ -42,15 +45,6 @@ def _metadata(kb_dir: Path) -> dict:
     except (OSError, ValueError):
         return {}
     return value if isinstance(value, dict) else {}
-
-
-def _default_personal_kb() -> str:
-    from deeptutor.access.knowledge import account_kb_manager
-
-    name = account_kb_manager().get_default()
-    if not name:
-        raise LookupError("No personal knowledge base is configured")
-    return f"account:kb:{name}"
 
 
 def _resolve_target(reference: str):
@@ -79,10 +73,38 @@ async def _attachment_filename(session_id: str, attachment_id: str) -> str | Non
     return None
 
 
+async def attachment_original(
+    session_id: str,
+    attachment_id: str,
+    *,
+    submission: UploadSubmission,
+    resolve_original: Callable[[str, str, str], Path | None],
+) -> tuple[str, Path]:
+    """The name and stored file of an attachment that a library can take.
+
+    Raises:
+        PermissionError: The conversation belongs to another account.
+        FileNotFoundError: There is no such attachment, or its file is gone.
+        ValueError: Libraries do not take files of this format.
+    """
+    if await get_session_store().get_session(session_id) is None:
+        raise PermissionError("Only the conversation owner may save its attachments")
+    filename = await _attachment_filename(session_id, attachment_id)
+    if not filename:
+        raise FileNotFoundError("Attachment not found")
+    allowed = submission.allowed_extensions()
+    if allowed and Path(filename).suffix.lower() not in allowed:
+        raise ValueError(f"Unsupported file extension: {Path(filename).suffix}")
+    original = resolve_original(session_id, attachment_id, filename)
+    if original is None:
+        raise FileNotFoundError("Attachment not found")
+    return filename, original
+
+
 async def save_attachment_to_library(
     session_id: str,
     attachment_id: str,
-    target_kb: str | None = None,
+    reference: str,
     *,
     submission: UploadSubmission,
     resolve_original: Callable[[str, str, str], Path | None],
@@ -96,7 +118,6 @@ async def save_attachment_to_library(
     if await get_session_store().get_session(session_id) is None:
         raise PermissionError("Only the conversation owner may save its attachments")
 
-    reference = (target_kb or "").strip() or await asyncio.to_thread(_default_personal_kb)
     resource, manager = await asyncio.to_thread(_resolve_target, reference)
     kb_dir = manager.get_knowledge_base_path(resource.name)
     metadata_path = kb_dir / "metadata.json"
@@ -111,15 +132,9 @@ async def save_attachment_to_library(
             await submission.submit_saved(manager, reference, resource.name, raw_dir / existing)
         return existing
 
-    filename = await _attachment_filename(session_id, attachment_id)
-    if not filename:
-        raise FileNotFoundError("Attachment not found")
-    allowed = submission.allowed_extensions()
-    if allowed and Path(filename).suffix.lower() not in allowed:
-        raise ValueError(f"Unsupported file extension: {Path(filename).suffix}")
-    original = resolve_original(session_id, attachment_id, filename)
-    if original is None:
-        raise FileNotFoundError("Attachment not found")
+    filename, original = await attachment_original(
+        session_id, attachment_id, submission=submission, resolve_original=resolve_original
+    )
     digest = await asyncio.to_thread(content_hash, original)
 
     def persist() -> tuple[str, bool]:
@@ -128,7 +143,7 @@ async def save_attachment_to_library(
             if existing := saved_material(kb_dir, attachment_id):
                 return existing, False
             # A file whose indexing is still running or failed has no recorded hash yet.
-            material_id = find_same_file(raw_dir, original, digest)
+            material_id = find_same_file(raw_dir, original, digest, skip_unreadable=True)
             created = material_id is None
             if material_id is None:
                 # Old conversations cite a deleted file by its name; only the same file may take it.
@@ -237,8 +252,14 @@ def saved_material(kb_dir: Path, attachment_id: str) -> str | None:
     return saved if isinstance(saved, str) and (kb_dir / "raw" / saved).is_file() else None
 
 
-def find_same_file(raw_dir: Path, original: Path, digest: str) -> str | None:
-    """A file of the library with exactly this content, indexed or not."""
+def find_same_file(
+    raw_dir: Path, original: Path, digest: str, *, skip_unreadable: bool = False
+) -> str | None:
+    """A file of the library with exactly this content, indexed or not.
+
+    With ``skip_unreadable`` a file that cannot be read counts as a different one. Whoever takes
+    the answer None for a deletion must not ask for that.
+    """
     size = original.stat().st_size
     for path in sorted(raw_dir.rglob("*")):
         try:
@@ -246,7 +267,11 @@ def find_same_file(raw_dir: Path, original: Path, digest: str) -> str | None:
                 return path.relative_to(raw_dir).as_posix()
         except FileNotFoundError:  # Deleted meanwhile.
             continue
+        except OSError as exc:
+            if not skip_unreadable:
+                raise
+            logger.warning("Passed over a library file that cannot be read: %s", exc)
     return None
 
 
-__all__ = ["find_same_file", "save_attachment_to_library", "saved_material"]
+__all__ = ["attachment_original", "find_same_file", "save_attachment_to_library", "saved_material"]
