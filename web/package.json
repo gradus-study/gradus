@@ -28,8 +28,7 @@
     "audit": "playwright test --project=ui-audit",
     "audit:ui": "playwright test --ui --project=ui-audit",
     "audit:report": "playwright show-report",
-    "test:e2e:critical": "playwright test --project=critical-turns",
-    "test:e2e:multi-worker": "playwright test --project=multi-worker-turns-desktop --project=multi-worker-turns-mobile",
+    "test:e2e": "playwright test --project=critical-turns --project=signed-in-pages --project=mobile-keyboard-webkit",
     "build:brand-icons": "tsx ./scripts/build-brand-icons.mts"
   },
   "dependencies": {

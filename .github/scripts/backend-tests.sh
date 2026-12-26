@@ -13,7 +13,7 @@ set -euo pipefail
 
 shard="$1"
 shift
-exec python -m pytest -q -p no:cacheprovider -p tests._support.shard --shard "$shard" "$@" \
+exec python -m pytest -q -rs -p no:cacheprovider -p tests._support.shard --shard "$shard" "$@" \
   tests/ deeptutor/learning/tests \
   --ignore tests/integration/test_prompt_cache.py \
   --deselect tests/acceptance/ocr_batch_queue/test_ocr_batch_queue.py::test_api_lists_and_reads_per_file_status_with_kb_scope \
