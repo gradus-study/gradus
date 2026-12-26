@@ -370,6 +370,9 @@ class DocumentAdder:
                 logger.info(f"Recovering staged file: {source_path.name}")
             files_to_process.append(staged_path)
 
+        from deeptutor.services.rag.opening_index import files_added
+
+        files_added(self.raw_dir.parent, files_to_process)
         return files_to_process
 
     async def process_new_documents(

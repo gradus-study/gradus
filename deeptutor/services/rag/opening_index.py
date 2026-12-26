@@ -9,6 +9,7 @@ the reader then opens the file as it is, and they are built again.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterable
 import contextlib
 from dataclasses import dataclass
 import hashlib
@@ -161,8 +162,6 @@ class OpeningIndexes:
     With several server processes two of them may build the same one; the result is the same.
     """
 
-    #: Also the longest that a new file waits. Files enter a library in many ways (uploads, saved
-    #: attachments, recognised scans), and looking covers them all.
     SWEEP_DELAY_SECONDS = 60.0
     #: Between two books of the sweep, so that it never keeps the disk or a processor busy.
     SWEEP_PAUSE_SECONDS = 1.0
@@ -173,6 +172,7 @@ class OpeningIndexes:
         self._stopped: set[Path] = set()
         self._one_at_a_time = asyncio.Semaphore(1)
         self._sweep: asyncio.Task[None] | None = None
+        self._begun: set[asyncio.Task[None]] = set()
 
     @classmethod
     def of(cls, app: object) -> OpeningIndexes:
@@ -181,6 +181,17 @@ class OpeningIndexes:
         if not isinstance(getattr(state, "opening_indexes", None), cls):
             state.opening_indexes = cls()
         return state.opening_indexes
+
+    def listen(self) -> None:
+        """From now on build for the files that :func:`files_added` names."""
+        global _listening
+        _listening = (self, asyncio.get_running_loop())
+
+    def _begin(self, kb_dir: Path, paths: list[Path]) -> None:
+        for path in paths:
+            task = asyncio.create_task(self.prepare(kb_dir, path))
+            self._begun.add(task)
+            task.add_done_callback(self._begun.discard)
 
     async def prepare(self, kb_dir: Path, path: Path, *, wait: float | None = None) -> None:
         """Build the index of ``path`` if it needs one.
@@ -218,9 +229,9 @@ class OpeningIndexes:
             logger.warning("The opening index for %s could not be built: %s", shown, error)
 
     async def start_sweep(self) -> None:
-        """Keep building what is missing in all libraries. For one server process only."""
+        """Soon, build what is missing in all libraries. For one server process only."""
         if self._sweep is None or self._sweep.done():
-            self._sweep = asyncio.create_task(self._keep_sweeping())
+            self._sweep = asyncio.create_task(self._sweep_later())
 
     async def stop_sweep(self) -> None:
         sweep, self._sweep = self._sweep, None
@@ -229,22 +240,25 @@ class OpeningIndexes:
             await asyncio.gather(sweep, return_exceptions=True)
 
     async def stop(self) -> None:
+        global _listening
+        if _listening is not None and _listening[0] is self:
+            _listening = None
         await self.stop_sweep()
-        building = list(self._building.values())
+        building = [*self._begun, *self._building.values()]
         for task in building:
             task.cancel()
         await asyncio.gather(*building, return_exceptions=True)
 
-    async def _keep_sweeping(self) -> None:
+    async def _sweep_later(self) -> None:
         from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
 
-        while True:
-            await asyncio.sleep(self.SWEEP_DELAY_SECONDS)
-            try:
-                libraries = await asyncio.to_thread(BookCatalogPrebuild.library_resources)
-                await self.sweep([library.base_dir / library.name for library in libraries])
-            except Exception:  # noqa: BLE001 - books still get their index when they are opened
-                logger.exception("The opening indexes could not be completed")
+        await asyncio.sleep(self.SWEEP_DELAY_SECONDS)
+        try:
+            libraries = await asyncio.to_thread(BookCatalogPrebuild.library_resources)
+        except Exception:  # noqa: BLE001 - books still get their index when they are opened
+            logger.exception("The libraries could not be listed for the opening indexes")
+            return
+        await self.sweep([library.base_dir / library.name for library in libraries])
 
     async def sweep(self, kb_dirs: list[Path]) -> None:
         for kb_dir in kb_dirs:
@@ -258,4 +272,30 @@ class OpeningIndexes:
                 await asyncio.sleep(self.SWEEP_PAUSE_SECONDS)
 
 
-__all__ = ["OPENING_WAIT_SECONDS", "IndexedPdf", "OpeningIndexes", "find", "forget", "is_unchanged"]
+_listening: tuple[OpeningIndexes, asyncio.AbstractEventLoop] | None = None
+
+
+def files_added(kb_dir: Path, paths: Iterable[Path]) -> None:
+    """Build the indexes of files that just came into ``raw/``, without waiting. From any thread.
+
+    Outside a server (a command, a script) nothing happens; the next start builds them.
+    """
+    if _listening is None:
+        return
+    indexes, loop = _listening
+    with contextlib.suppress(OSError, RuntimeError):  # The server may be stopping.
+        kb_dir = kb_dir.resolve()
+        raw = (kb_dir / "raw").resolve()
+        inside = [path for path in map(Path.resolve, paths) if path.is_relative_to(raw)]
+        loop.call_soon_threadsafe(indexes._begin, kb_dir, inside)
+
+
+__all__ = [
+    "OPENING_WAIT_SECONDS",
+    "IndexedPdf",
+    "OpeningIndexes",
+    "files_added",
+    "find",
+    "forget",
+    "is_unchanged",
+]

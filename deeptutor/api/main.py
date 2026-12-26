@@ -293,6 +293,7 @@ async def _application_lifespan(app: FastAPI):
         from deeptutor.services.rag.opening_index import OpeningIndexes
 
         opening_indexes = OpeningIndexes.of(app)
+        opening_indexes.listen()
 
     from deeptutor.modules.services import module_service_callbacks
     from deeptutor.runtime.background_leader import BackgroundLeaderSupervisor

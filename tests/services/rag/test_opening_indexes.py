@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from deeptutor.knowledge.add_documents import remove_raw_document
+from deeptutor.knowledge.add_documents import DocumentAdder, remove_raw_document
+from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
 from deeptutor.runtime.isolated_worker import IsolatedWorkerCrashed, IsolatedWorkerTimeout
 from deeptutor.services.rag import opening_index
 from deeptutor.services.rag.opening_index import OpeningIndexes, find
@@ -239,11 +240,11 @@ def test_the_sweep_builds_what_is_missing_and_clears_what_is_left(library, build
     assert find(library, library / "raw" / "unit" / "moved.pdf") is not None
 
 
-def test_the_sweep_goes_on_for_files_that_come_later_and_can_be_stopped(library, monkeypatch):
+def test_the_sweep_finds_the_libraries_and_can_be_stopped(library, monkeypatch):
     from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
 
-    monkeypatch.setattr(OpeningIndexes, "SWEEP_DELAY_SECONDS", 0.01)
-    monkeypatch.setattr(OpeningIndexes, "SWEEP_PAUSE_SECONDS", 0)
+    path = add(library)
+    monkeypatch.setattr(OpeningIndexes, "SWEEP_DELAY_SECONDS", 0)
     monkeypatch.setattr(
         BookCatalogPrebuild,
         "library_resources",
@@ -254,10 +255,50 @@ def test_the_sweep_goes_on_for_files_that_come_later_and_can_be_stopped(library,
         indexes = OpeningIndexes()
         await indexes.start_sweep()
         async with asyncio.timeout(30):
-            for name in ("early.pdf", "late.pdf"):
-                path = add(library, name)
-                while find(library, path) is None:
-                    await asyncio.sleep(0.02)
+            while find(library, path) is None:
+                await asyncio.sleep(0.02)
         await indexes.stop()
 
     asyncio.run(run())
+
+
+def test_a_file_that_enters_a_library_gets_its_index_at_once(library, tmp_path):
+    outside = tmp_path / "sent.pdf"
+    outside.write_bytes(LARGE)
+
+    async def run():
+        indexes = OpeningIndexes()
+        indexes.listen()
+        adder = DocumentAdder(
+            kb_name=library.name, base_dir=str(library.parent), rag_provider="tm_fts"
+        )
+        # As the uploads do it: in a thread of its own.
+        [staged] = await asyncio.to_thread(adder.add_documents, [str(outside)])
+        async with asyncio.timeout(30):
+            while find(library, staged.resolve()) is None:
+                await asyncio.sleep(0.02)
+        await indexes.stop()
+        opening_index.files_added(library, [add(library, "after.pdf")])
+        assert not indexes._begun
+
+    asyncio.run(run())
+
+
+def test_a_new_library_builds_for_the_files_it_starts_with(library, monkeypatch):
+    path = add(library)
+    named = []
+    monkeypatch.setattr(opening_index, "files_added", lambda kb, paths: named.append((kb, paths)))
+
+    class Stop(Exception):
+        pass
+
+    def stop(*_args, **_kwargs):
+        raise Stop
+
+    monkeypatch.setattr("deeptutor.knowledge.initializer.RAGService", stop)
+    made = KnowledgeBaseInitializer(library.name, base_dir=str(library.parent), rag_provider="tm_fts")
+    with pytest.raises(Stop):
+        asyncio.run(made.process_documents())
+    assert [(kb.resolve(), [one.resolve() for one in paths]) for kb, paths in named] == [
+        (library, [path])
+    ]
