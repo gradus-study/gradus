@@ -290,7 +290,7 @@ it('switching model preserves an explicit voice without substituting a static vo
 
 it('previews the unsaved model, exposes playback and discards the clip after edits', async () => {
   previewHandler = () =>
-    new Response(new Blob(['audio'], { type: 'audio/wav' }), {
+    new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46]), {
       status: 200,
       headers: { 'Content-Type': 'audio/wav' },
     })
@@ -329,7 +329,7 @@ it('aborts stale previews and does not display late audio after voice changes', 
   fireEvent.click(screen.getByText('Change voice'))
   await waitFor(() => expect(previewSignal.aborted).toBe(true))
   finish(
-    new Response(new Blob(['late'], { type: 'audio/wav' }), {
+    new Response(new Uint8Array([0x52, 0x49, 0x46, 0x46]), {
       status: 200,
       headers: { 'Content-Type': 'audio/wav' },
     })

@@ -1,8 +1,8 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
-import { pathToFileURL } from "node:url";
 
 interface RedirectRule {
   source: string;
@@ -12,15 +12,12 @@ interface RedirectRule {
 }
 
 async function loadRedirects(): Promise<RedirectRule[]> {
-  const config = (await import(
-    pathToFileURL(path.join(process.cwd(), "next.config.js")).href
-  )) as {
-    default?: { redirects?: () => Promise<RedirectRule[]> };
+  const nodeRequire = createRequire(path.join(process.cwd(), "package.json"));
+  const config = nodeRequire("./next.config.js") as {
     redirects?: () => Promise<RedirectRule[]>;
   };
-  const redirects = config.redirects ?? config.default?.redirects;
-  assert.equal(typeof redirects, "function");
-  return redirects!();
+  assert.equal(typeof config.redirects, "function");
+  return config.redirects!();
 }
 
 test("root redirects to /chat and legacy books/mastery paths redirect under /learning", async () => {
