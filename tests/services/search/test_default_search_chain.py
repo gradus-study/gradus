@@ -144,11 +144,13 @@ def test_exa_without_a_hit_is_an_answer(net) -> None:
 
 def test_no_answer_from_either_is_an_error(net) -> None:
     net.exa, net.tavily = reply(402), reply(432)
-    with pytest.raises(Exception, match="exa: HTTP 402; tavily: HTTP 432"):
+    with pytest.raises(Exception, match="web search failed: auto: exa: HTTP 402; tavily: HTTP 432") as caught:
         search()
+    assert type(caught.value) is Exception
     # Both now rest, and that is still an error: nobody looked at the web.
-    with pytest.raises(Exception, match="exa: paused; tavily: paused"):
+    with pytest.raises(Exception, match="web search failed: auto: exa: paused; tavily: paused") as caught:
         search()
+    assert type(caught.value) is Exception
     assert net.names() == ["exa", "tavily"]
 
 
@@ -179,8 +181,9 @@ def test_the_callers_time_limit_covers_the_whole_chain(net) -> None:
 
     net.exa = slow
     started = time.monotonic()
-    with pytest.raises(Exception, match="exa: TimeoutError; tavily: no time left"):
+    with pytest.raises(Exception, match="web search failed: auto: exa: TimeoutError; tavily: no time left") as caught:
         search(time_limit=0.7)
+    assert type(caught.value) is Exception
     assert time.monotonic() - started < 2.5
     # A caller in a hurry says nothing about Exa.
     assert not quota.PAUSES.active("exa")
@@ -192,8 +195,9 @@ def test_a_late_answer_is_still_counted(net) -> None:
         return exa_reply(total=0.007)
 
     net.exa = slow
-    with pytest.raises(Exception, match="TimeoutError"):
+    with pytest.raises(Exception, match="web search failed: auto: exa: TimeoutError; tavily: no time left") as caught:
         search(time_limit=0.6)
+    assert type(caught.value) is Exception
     assert used("exa", after=1) == (1, 0.007)
 
 
@@ -297,8 +301,12 @@ def test_the_monthly_limit_stops_a_provider_until_the_next_month(net, monkeypatc
     used("tavily", after=1)
     assert net.names() == ["exa", "exa", "tavily"]
     monkeypatch.setenv("GRADUS_TAVILY_MONTHLY_CREDITS", "1")
-    with pytest.raises(Exception, match="exa: monthly quota used; tavily: monthly quota used"):
+    with pytest.raises(
+        Exception,
+        match="web search failed: auto: exa: monthly quota used; tavily: monthly quota used",
+    ) as caught:
         search()
+    assert type(caught.value) is Exception
     monkeypatch.setattr(quota, "current_month", lambda: "2027-01")
     assert search()["search_chain"]["used"] == "exa"
 
@@ -368,12 +376,14 @@ def test_query_and_keys_stay_out_of_log_and_errors(net, caplog) -> None:
     echo = {"error": f"{QUERY} {KEYS['EXA_API_KEY']} {KEYS['TAVILY_API_KEY']}"}
     search()
     net.exa, net.tavily = reply(500, **echo), reply(500, **echo)
-    with pytest.raises(Exception) as failed:
+    with pytest.raises(Exception, match="web search failed: auto: exa: HTTP 500; tavily: HTTP 500") as failed:
         search()
+    assert type(failed.value) is Exception
     net.exa = requests.ConnectionError(echo["error"])
     net.tavily = requests.ConnectionError(echo["error"])
-    with pytest.raises(Exception) as lost:
+    with pytest.raises(Exception, match="web search failed: auto: exa: ConnectionError; tavily: ConnectionError") as lost:
         search()
+    assert type(lost.value) is Exception
     shown = caplog.text + str(failed.value) + str(lost.value) + repr(default_search_chain())
     assert "search_step_failed provider=exa cause=HTTP 500" in caplog.text
     for secret in (QUERY, *KEYS.values()):

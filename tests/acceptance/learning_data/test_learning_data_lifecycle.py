@@ -21,6 +21,7 @@ import threading
 import pytest
 
 from deeptutor.access.account import get_current_user
+from deeptutor.services.session.protocol import ActiveTurnConflict
 from deeptutor.services.workspace.context import current_workspace_id
 from tests.acceptance.course_identity.harness import CourseEnv
 from tests.acceptance.learning_data.harness import (
@@ -186,7 +187,7 @@ async def test_two_conversations_of_one_course_run_concurrently(course_env: Cour
             error = exc
         assert error is None, f"a second conversation of the same course must start: {error!r}"
         assert await eventually_true(lambda: env.turns.entered >= 2), "both turns must reach the orchestrator"
-        with pytest.raises(Exception):
+        with pytest.raises(ActiveTurnConflict, match="already has an active turn"):
             await env.turns.start(first.session_id, "同一对话的第二个并发轮次")  # Still refused
     finally:
         env.turns.gate.set()

@@ -4,88 +4,33 @@ import { test, expect } from "@playwright/test";
 
 test.beforeEach(async ({ page }) => {
   await page.route(url => url.pathname === "/api/modules", route => route.fulfill({ json: sourceModuleInventory }));
+  await page.goto("/");
+  // The page itself: the frame drawn while it loads has no links or images to check.
+  await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
 });
 
 // Minimal compliance and UX checks without external deps (axe-core)
-// Focus on semantic landmarks, headings, alt text, link names, and basic error messaging.
-
-const BASE_URL =
-  process.env.WEB_BASE_URL ||
-  process.env.NEXT_PUBLIC_API_BASE ||
-  "http://localhost:3000";
-
-async function expectAnyVisible(
-  locators: import("@playwright/test").Locator[],
-  message: string,
-) {
-  await expect.poll(async () => {
-    for (const loc of locators) {
-      if (await loc.first().isVisible()) return true;
-    }
-    return false;
-  }, { message }).toBe(true);
-}
+// Focus on semantic landmarks, headings, alt text and link names.
 
 test.describe("Compliance :: Accessibility & Semantics", () => {
   test("home page exposes main landmark and H1", async ({ page }) => {
-    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
-    await page.waitForSelector("main", { timeout: 5000 });
-    const main = page.locator("main");
-    await expect(main, "Missing <main> landmark").toBeVisible();
-
-    const h1 = page.locator("h1").first();
-    await expect(h1, "Missing top-level <h1>").toBeVisible();
+    await expect(page.getByRole("main")).toHaveCount(1);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
   });
 
   test("images provide alt text", async ({ page }) => {
-    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
-    const missingAltCount = await page.$$eval(
-      "img",
-      (imgs) =>
-        imgs.filter((img) => {
-          const alt = img.getAttribute("alt");
-          return !alt || alt.trim().length === 0;
-        }).length,
-    );
-    expect(missingAltCount, `Found ${missingAltCount} <img> without alt`).toBe(
-      0,
-    );
+    // An empty alt is right for a picture that says nothing the text beside it does not.
+    await expect(page.locator('img:not([alt]):not([aria-hidden="true"])')).toHaveCount(0);
   });
 
-  test("links have accessible names (text/aria-label/title)", async ({
-    page,
-  }) => {
-    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
-    const namelessLinks = await page.$$eval(
-      "a",
-      (anchors) =>
-        anchors.filter((a) => {
-          const text = (a.textContent || "").trim();
-          const aria = (a.getAttribute("aria-label") || "").trim();
-          const title = (a.getAttribute("title") || "").trim();
-          const imageName = Array.from(a.querySelectorAll("img")).some(
-            (image) => (image.getAttribute("alt") || "").trim().length > 0,
-          );
-          return (
-            text.length === 0 &&
-            aria.length === 0 &&
-            title.length === 0 &&
-            !imageName
-          );
-        }).length,
-    );
-    expect(
-      namelessLinks,
-      `Found ${namelessLinks} <a> without accessible name`,
-    ).toBe(0);
+  test("links have accessible names", async ({ page }) => {
+    const links = await page.getByRole("link").all();
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) await expect(link).toHaveAccessibleName(/\S/);
   });
 
   test("viewport meta present for responsive UX", async ({ page }) => {
-    await page.goto(`${BASE_URL}/`, { waitUntil: "domcontentloaded" });
     const hasViewport = await page.$('meta[name="viewport"]');
     expect(!!hasViewport, "Missing viewport meta tag").toBe(true);
   });
-});
-
-test.describe("Compliance :: Error Handling & UX Signals", () => {
 });

@@ -56,24 +56,29 @@ if (testFiles.length === 0) {
   process.exit(1);
 }
 
-const testArgs = [
-  "-r",
-  "./scripts/register-node-test-aliases.cjs",
-];
+// Options for node's test runner, such as a second reporter.
+const options = process.argv.slice(2);
 if (coverageFile) {
-  const rawCoverageFile = `${coverageFile}.raw`;
   mkdirSync(path.dirname(coverageFile), { recursive: true });
-  testArgs.push(
+  // Naming any reporter turns off the default one.
+  if (!options.some((option) => option.startsWith("--test-reporter="))) {
+    options.push("--test-reporter=spec", "--test-reporter-destination=stdout");
+  }
+  options.push(
     "--experimental-test-coverage",
     "--test-coverage-exclude=**/tests/**",
-    "--test-reporter=spec",
-    "--test-reporter-destination=stdout",
     "--test-reporter=lcov",
-    `--test-reporter-destination=${rawCoverageFile}`,
+    `--test-reporter-destination=${coverageFile}.raw`,
   );
 }
-testArgs.push("--test", ...testFiles);
-run(process.execPath, testArgs);
+
+run(process.execPath, [
+  "-r",
+  "./scripts/register-node-test-aliases.cjs",
+  "--test",
+  ...options,
+  ...testFiles,
+]);
 
 if (coverageFile) {
   run(process.execPath, [

@@ -41,6 +41,8 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
+from deeptutor.services.rag.book_meta_lookup import LookupFailed
+
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
@@ -350,7 +352,7 @@ def test_ol_retries_429_then_succeeds(clock):
 
 def test_ol_gives_up_after_max_retries():
     rec = Recorder(lambda req: httpx.Response(503))
-    with pytest.raises(Exception):
+    with pytest.raises(LookupFailed, match="HTTP 503"):
         _ol(httpx.MockTransport(rec), max_retries=2).lookup_isbn(ISBN_A)
     assert len(rec.requests) == 3  # one attempt plus two retries
 
@@ -435,7 +437,7 @@ def test_cr_retries_5xx_then_succeeds(clock):
 
 def test_cr_gives_up_after_max_retries():
     rec = Recorder(lambda req: httpx.Response(502))
-    with pytest.raises(Exception):
+    with pytest.raises(LookupFailed, match="HTTP 502"):
         _cr(httpx.MockTransport(rec), max_retries=2).lookup_doi(DOI_1)
     assert len(rec.requests) == 3
 

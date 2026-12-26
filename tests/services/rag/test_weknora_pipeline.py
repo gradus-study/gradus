@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Tests for the retrieval-only Tencent WeKnora pipeline."""
 
 from __future__ import annotations
@@ -17,7 +18,10 @@ from deeptutor.services.rag.pipelines.weknora.client import (
     WeKnoraAPIError,
     WeKnoraClient,
 )
-from deeptutor.services.rag.pipelines.weknora.config import config_from_entry
+from deeptutor.services.rag.pipelines.weknora.config import (
+    WeKnoraNotConfiguredError,
+    config_from_entry,
+)
 from deeptutor.services.rag.pipelines.weknora.pipeline import WeKnoraPipeline
 from deeptutor.services.rag.pipelines.weknora.probe import probe_weknora
 
@@ -77,11 +81,11 @@ def test_config_requires_complete_binding() -> None:
     assert config.base_url == "http://localhost:8080"
     assert config.knowledge_base_id == "kb-1"
 
-    with pytest.raises(Exception, match="knowledge base ID"):
+    with pytest.raises(WeKnoraNotConfiguredError, match="knowledge base ID"):
         config_from_entry({"server_url": "http://x", "api_key": "secret"})
-    with pytest.raises(Exception, match="API key"):
+    with pytest.raises(WeKnoraNotConfiguredError, match="API key"):
         config_from_entry({"server_url": "http://x", "knowledge_base_id": "kb-1"})
-    with pytest.raises(Exception, match="server URL"):
+    with pytest.raises(WeKnoraNotConfiguredError, match="server URL"):
         config_from_entry(
             {
                 "server_url": "ftp://example.com",
@@ -89,7 +93,7 @@ def test_config_requires_complete_binding() -> None:
                 "knowledge_base_id": "kb-1",
             }
         )
-    with pytest.raises(Exception, match="server URL"):
+    with pytest.raises(WeKnoraNotConfiguredError, match="server URL"):
         config_from_entry(
             {
                 "server_url": "http://user:password@example.com",
