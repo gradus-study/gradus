@@ -17,6 +17,8 @@ from pathlib import Path
 import sys
 import tempfile
 
+from install_validation import validate_capability_contracts
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--source-core", action="store_true")
 parser.add_argument("--capability", default="chat")
@@ -25,6 +27,8 @@ parser.add_argument("--full", action="store_true", help="Allow the full applicat
 parser.add_argument("--save-replay", type=Path, help="Save a durable turn to verify after upgrade")
 parser.add_argument("--verify-replay", type=Path, help="Replay a turn saved before the upgrade")
 args = parser.parse_args()
+
+
 runtime_home = tempfile.TemporaryDirectory(prefix="deeptutor-core-smoke-")
 os.environ["DEEPTUTOR_HOME"] = str(args.home) if args.home else runtime_home.name
 if args.source_core:
@@ -75,9 +79,7 @@ async def main():
             ] == saved["events"]
             print("Pre-upgrade session and durable turn replay: OK")
         contracts = {row["name"] for row in app.get_capability_contracts()}
-        assert {"chat", args.capability} <= contracts
-        if args.capability == "chat" and not args.full:
-            assert contracts == {"chat"}, contracts
+        validate_capability_contracts(contracts, args.capability, full=args.full)
         session, turn = await app.start_turn(
             {"content": "Hello", "capability": args.capability, "tools": []}
         )
