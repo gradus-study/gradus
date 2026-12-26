@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-import json
 import logging
 import os
 from pathlib import Path
@@ -15,6 +14,7 @@ from deeptutor.access.account import current_principal
 from deeptutor.access.knowledge import assert_writable, manager_for_resource
 from deeptutor.knowledge.kb_types import is_connected_kb
 from deeptutor.knowledge.library_work import is_worked_on
+from deeptutor.knowledge.metadata import read_library_metadata
 from deeptutor.knowledge.staging import DELETED_KEY, content_hash, non_colliding
 from deeptutor.knowledge.textless import TEXTLESS_KEY
 from deeptutor.knowledge.unfinished import UNFINISHED_KEY
@@ -40,11 +40,7 @@ def _material_name(filename: str) -> str:
 
 
 def _metadata(kb_dir: Path) -> dict:
-    try:
-        value = json.loads((kb_dir / "metadata.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
+    return read_library_metadata(kb_dir / "metadata.json")
 
 
 def _resolve_target(reference: str):
@@ -140,6 +136,7 @@ async def save_attachment_to_library(
     def persist() -> tuple[str, bool]:
         raw_dir.mkdir(parents=True, exist_ok=True)
         with shared_path_lock(metadata_path):
+            metadata = _metadata(kb_dir)
             if existing := saved_material(kb_dir, attachment_id):
                 return existing, False
             # A file whose indexing is still running or failed has no recorded hash yet.
@@ -147,7 +144,7 @@ async def save_attachment_to_library(
             created = material_id is None
             if material_id is None:
                 # Old conversations cite a deleted file by its name; only the same file may take it.
-                deleted = _metadata(kb_dir).get(DELETED_KEY, {})
+                deleted = metadata.get(DELETED_KEY, {})
                 refused = {raw_dir / name for name, it in deleted.items() if it["hash"] != digest}
                 destination = non_colliding(raw_dir / _material_name(filename), refused).resolve()
                 if not destination.is_relative_to(raw_dir.resolve()):
@@ -160,7 +157,6 @@ async def save_attachment_to_library(
                 except BaseException:
                     unfinished.unlink(missing_ok=True)
                     raise
-            metadata = _metadata(kb_dir)
             if created:
                 metadata.setdefault("adders", {})[material_id] = current_principal().user_id
                 metadata.setdefault(UNFINISHED_KEY, []).append(material_id)

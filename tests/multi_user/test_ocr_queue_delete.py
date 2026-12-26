@@ -271,6 +271,33 @@ async def test_reindex_refusal_keeps_the_failed_row_and_its_files(env) -> None:
 
 
 @pytest.mark.asyncio
+async def test_unreadable_metadata_keeps_queue_row_and_raw_for_retry(env) -> None:
+    from deeptutor.knowledge.metadata import MetadataReadError
+
+    path = env.kb / "metadata.json"
+    damaged = b'{"adders":'
+    path.write_bytes(damaged)
+    with pytest.raises(MetadataReadError):
+        await request(
+            env, env.admin, "DELETE",
+            "/api/knowledge-bases/shared-x/ocr-queue/row-failed",
+        )
+    assert path.read_bytes() == damaged
+    assert (env.kb / "raw" / "book.pdf").read_bytes() == RAW_BYTES
+    assert env.staged.exists()
+    assert ocr_service.get_queue().status("row-failed").state == "failed_or_manual"
+    path.write_text("{}")
+    response = await request(
+        env, env.admin, "DELETE",
+        "/api/knowledge-bases/shared-x/ocr-queue/row-failed",
+    )
+    assert response.status_code == 200
+    assert not (env.kb / "raw" / "book.pdf").exists()
+    with pytest.raises(KeyError):
+        ocr_service.get_queue().status("row-failed")
+
+
+@pytest.mark.asyncio
 async def test_delete_keeps_a_raw_file_that_holds_other_content(env) -> None:
     # A different upload already owns this raw name; the failed row's staged
     # copy is still its own and goes, but the library file must survive.

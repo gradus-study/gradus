@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime
 import json
@@ -14,6 +15,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, List, Literal, Optional
 
 from deeptutor.knowledge.library_work import LibraryDeletedError
+from deeptutor.knowledge.metadata import MetadataReadError
+from deeptutor.knowledge.metadata import read_library_metadata as _read_metadata
 from deeptutor.knowledge.staging import (
     DELETED_KEY,
     content_hash,
@@ -123,18 +126,6 @@ class RawDocumentRemoval:
     was_indexed: bool
 
 
-def _read_metadata(metadata_file: Path) -> dict:
-    """Load a KB's metadata.json, returning {} when absent or unreadable."""
-    if not metadata_file.exists():
-        return {}
-    try:
-        with open(metadata_file, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except Exception:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
 def _write_metadata(metadata_file: Path, metadata: dict) -> None:
     """Persist a KB's metadata.json atomically (pretty-printed, non-ASCII preserved)."""
     with shared_path_lock(metadata_file):
@@ -189,13 +180,13 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
     with shared_path_lock(metadata_file):
         target = file_path.resolve()
         metadata = _read_metadata(metadata_file)
+        original = deepcopy(metadata)
         if target.exists():
             saves = metadata.get("attachment_saves", {})
             metadata.setdefault(DELETED_KEY, {})[hash_key] = {
                 "hash": content_hash(target),
                 "attachments": [key for key, name in saves.items() if name == hash_key],
             }
-            target.unlink()
         hashes = metadata.get("file_hashes")
         was_indexed = isinstance(hashes, dict) and hash_key in hashes
         if was_indexed:
@@ -210,6 +201,12 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
             if material != hash_key
         }
         atomic_write_json(metadata_file, metadata)
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            # A refused unlink must leave ownership and indexed hashes available for retry.
+            atomic_write_json(metadata_file, original)
+            raise
 
     return RawDocumentRemoval(rel_path=hash_key, was_indexed=was_indexed)
 
@@ -667,6 +664,8 @@ class DocumentAdder:
         for path in processed:
             try:
                 await asyncio.to_thread(self._record_successful_hash, path)
+            except MetadataReadError:
+                raise
             except Exception:
                 logger.warning(
                     "Indexed document hash could not be recorded: %s", path.name, exc_info=True
@@ -753,13 +752,7 @@ class DocumentAdder:
             self._update_metadata(added_count)
 
     def _update_metadata(self, added_count: int) -> None:
-        metadata: dict = {}
-        if self.metadata_file.exists():
-            try:
-                with open(self.metadata_file, "r", encoding="utf-8") as f:
-                    metadata = json.load(f)
-            except Exception:
-                metadata = {}
+        metadata = _read_metadata(self.metadata_file)
 
         metadata["rag_provider"] = self.rag_provider
         metadata["needs_reindex"] = False
@@ -827,18 +820,19 @@ async def _bootstrap_index_from_files(
     provider = rag_service._resolve_provider(kb_name)
     try:
         # Record hashes so future syncs detect unchanged files.
-        metadata = _read_metadata(metadata_file)
-        metadata.setdefault("file_hashes", {}).update(
-            hashes_for_indexed_files(indexed_files, raw_dir)
-        )
-        metadata["rag_provider"] = provider
-        metadata["needs_reindex"] = False
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        metadata["last_updated"] = ts
-        metadata["last_indexed_at"] = ts
-        metadata["last_indexed_count"] = indexed
-        metadata["last_indexed_action"] = "create"
-        _write_metadata(metadata_file, metadata)
+        with shared_path_lock(metadata_file):
+            metadata = _read_metadata(metadata_file)
+            metadata.setdefault("file_hashes", {}).update(
+                hashes_for_indexed_files(indexed_files, raw_dir)
+            )
+            metadata["rag_provider"] = provider
+            metadata["needs_reindex"] = False
+            ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            metadata["last_updated"] = ts
+            metadata["last_indexed_at"] = ts
+            metadata["last_indexed_count"] = indexed
+            metadata["last_indexed_action"] = "create"
+            _write_metadata(metadata_file, metadata)
         for indexed_file in indexed_files:
             try:
                 await asyncio.to_thread(
@@ -868,6 +862,8 @@ async def _bootstrap_index_from_files(
                 "index_action": "create",
             },
         )
+    except MetadataReadError:
+        raise
     except Exception:
         if provider != LIGHTRAG_PROVIDER:
             raise

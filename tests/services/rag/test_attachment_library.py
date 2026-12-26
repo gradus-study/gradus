@@ -14,6 +14,7 @@ import pytest
 from deeptutor.access.knowledge import account_kb_manager
 from deeptutor.core.errors import AccessError
 from deeptutor.knowledge.add_documents import DocumentAdder, remove_raw_document
+from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.knowledge.staging import content_hash
 from deeptutor.services.rag.attachment_library import save_attachment_to_library, saved_material
 from deeptutor.services.rag.upload_submission import UploadSubmission
@@ -21,6 +22,97 @@ from deeptutor.services.session import get_session_store
 from deeptutor.services.session.attachments import get_attachment_store, resolve_attachment_original
 
 PERSONAL = "account:kb:personal"
+
+
+@pytest.mark.asyncio
+async def test_corrupt_metadata_during_save_keeps_library_unchanged(library, monkeypatch):
+    from deeptutor.services.rag import attachment_library
+
+    manager, kb_dir = library
+    await original()
+    submit, calls = submission(manager)
+    real_hash = attachment_library.content_hash
+    damaged = b'{"attachment_saves":'
+
+    def corrupt_after_lookup(path):
+        digest = real_hash(path)
+        (kb_dir / "metadata.json").write_bytes(damaged)
+        return digest
+
+    monkeypatch.setattr(attachment_library, "content_hash", corrupt_after_lookup)
+    with pytest.raises(MetadataReadError):
+        await save_attachment_to_library(
+            "session",
+            "attachment",
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=submit,
+        )
+    assert (kb_dir / "metadata.json").read_bytes() == damaged
+    assert not list((kb_dir / "raw").rglob("*"))
+    assert not (kb_dir / ".unfinished-copy").exists()
+    assert not calls
+
+
+@pytest.mark.asyncio
+async def test_failed_save_cleanup_keeps_record_and_can_be_retried(library):
+    manager, kb_dir = library
+    await original()
+    submit, calls = submission(manager)
+    path = kb_dir / "metadata.json"
+    recorded = None
+
+    async def refuse(*args):
+        nonlocal recorded
+        recorded = path.read_bytes()
+        path.write_bytes(b'{"attachment_saves":')
+        raise ValueError("dispatch refused")
+
+    submit.submit_saved = refuse
+    with pytest.raises(MetadataReadError):
+        await save_attachment_to_library(
+            "session",
+            "attachment",
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=submit,
+        )
+    saved = json.loads(recorded)
+    material = saved["attachment_saves"]["attachment"]
+    assert (kb_dir / "raw" / material).is_file()
+    assert material in saved["unfinished_files"]
+    assert path.read_bytes() == b'{"attachment_saves":'
+    path.write_bytes(recorded)
+    retry, _ = submission(manager)
+    assert (
+        await save_attachment_to_library(
+            "session",
+            "attachment",
+            PERSONAL,
+            resolve_original=resolve_attachment_original,
+            submission=retry,
+        )
+        == material
+    )
+
+
+@pytest.mark.asyncio
+async def test_conversation_delete_leaves_library_with_unreadable_metadata(library):
+    manager, kb_dir = library
+    await original()
+    submit, _ = submission(manager)
+    material = await save_attachment_to_library(
+        "session",
+        "attachment",
+        PERSONAL,
+        resolve_original=resolve_attachment_original,
+        submission=submit,
+    )
+    path = kb_dir / "metadata.json"
+    path.write_bytes(b'{"adders":')
+    assert await asyncio.wait_for(get_session_store().delete_session("session"), timeout=5)
+    assert path.read_bytes() == b'{"adders":'
+    assert (kb_dir / "raw" / material).is_file()
 
 
 @pytest.fixture

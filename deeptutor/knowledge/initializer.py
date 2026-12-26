@@ -7,7 +7,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 from datetime import datetime
-import json
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Optional
@@ -17,11 +16,12 @@ if TYPE_CHECKING:
     from deeptutor.services.rag.pipelines.lightrag.indexing_policy import IndexingPolicySnapshot
 
 from deeptutor.knowledge.library_work import LibraryDeletedError
+from deeptutor.knowledge.metadata import read_library_metadata
 from deeptutor.knowledge.naming import validate_knowledge_base_name
 from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
 from deeptutor.knowledge.staging import stage_source
 from deeptutor.services.config import resolve_llm_runtime_config
-from deeptutor.services.file_io import atomic_write_json
+from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.rag.factory import normalize_provider_name
 from deeptutor.services.rag.linked_kb import files_inside
 from deeptutor.services.rag.service import RAGService
@@ -96,24 +96,17 @@ class KnowledgeBaseInitializer:
 
     def _update_metadata_with_provider(self, provider: str) -> None:
         metadata_file = self.kb_dir / "metadata.json"
-        metadata: dict = {}
-        if metadata_file.exists():
-            try:
-                with open(metadata_file, "r", encoding="utf-8") as f:
-                    metadata = json.load(f)
-            except Exception:
-                metadata = {}
-
-        metadata["rag_provider"] = provider
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        metadata["last_updated"] = timestamp
-        metadata["last_indexed_at"] = timestamp
-        metadata["last_indexed_count"] = len(
-            FileTypeRouter.collect_supported_files(self.raw_dir, recursive=True)
-        )
-        metadata["last_indexed_action"] = "create"
-
-        atomic_write_json(metadata_file, metadata)
+        with shared_path_lock(metadata_file):
+            metadata = read_library_metadata(metadata_file)
+            metadata["rag_provider"] = provider
+            timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            metadata["last_updated"] = timestamp
+            metadata["last_indexed_at"] = timestamp
+            metadata["last_indexed_count"] = len(
+                FileTypeRouter.collect_supported_files(self.raw_dir, recursive=True)
+            )
+            metadata["last_indexed_action"] = "create"
+            atomic_write_json(metadata_file, metadata)
 
         try:
             from deeptutor.services.config import get_kb_config_service

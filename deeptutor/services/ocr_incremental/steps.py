@@ -256,11 +256,14 @@ class KbOps:
             remove_raw_document(self.kb_dir, target)
             return
         path = self.kb_dir / "metadata.json"
-        data = _read_metadata(path)
-        hashes = data.get("file_hashes")
-        if isinstance(hashes, dict) and raw_rel in hashes:
-            del hashes[raw_rel]
-            _write_metadata(path, data)
+        from deeptutor.services.file_io import shared_path_lock
+
+        with shared_path_lock(path):
+            data = _read_metadata(path)
+            hashes = data.get("file_hashes")
+            if isinstance(hashes, dict) and raw_rel in hashes:
+                del hashes[raw_rel]
+                _write_metadata(path, data)
 
 
 class ProductionSteps:
