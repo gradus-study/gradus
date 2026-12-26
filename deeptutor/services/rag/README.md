@@ -8,6 +8,7 @@
 | `hybrid/` | 关键词加语义的召回和精排，见 [README](hybrid/README.md) |
 | `visual_assets.py`、`visual_asset_index.py`、`source_visuals.py`、`source_pages.py` | 课本里的图和原页 |
 | `attachment*.py` | 对话附件 |
+| `opening_index.py` | 让大的 PDF 很快打开的“打开索引”，和检索索引无关 |
 
 ## 课本里的图
 
@@ -40,6 +41,16 @@
 **只有确认不存在，才记成“没有”。** 一次读盘出错不能让整个库一直报 404。
 
 `scripts/measure_figure_index_peak.py` 测读取时的内存峰值。
+
+## PDF 的打开索引
+
+很多 PDF 把所有页挂在同一个节点下，PDF.js 要先读遍每一页的字典才能显示第一页。打开索引是接在原文件后面读的一小段：分好组的页目录，加一张压缩的对象位置表。
+
+- 存在资料库的 `.opening/`，可以随时删掉重建。`.tail` 是索引，`.refused` 写着这份文件为什么不能做。原文件从不改动。
+- 1 MB 以上的 PDF 才做：第一次打开时做，最多等 2.5 秒；其余的在后端启动后慢慢补。原文件变了就重做，删文件时一起删。
+- 阅读器用 `/api/knowledge-bases/<库>/files/<文件>?opening_index=latest` 问有没有，从 `X-Opening-Index` 拿到版本，之后带着版本读。版本固定，读的中途长度不会变。
+- **不带这个参数，拿到的总是原文件。** 下载和外部打开不要带：接起来的文件只给 PDF.js 看，别的阅读器可能认错页面大小。
+- 有密码、有损坏、页数对不上的，一律不做，照旧读原文件。**宁可慢，不能少页或错页。**
 
 ## 建索引和恢复
 

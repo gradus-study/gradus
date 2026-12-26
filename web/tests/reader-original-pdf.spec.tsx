@@ -405,6 +405,22 @@ describe("reader original view for PDF books", () => {
     await settleReaderPages();
   });
 
+  readerTest("reads a PDF that has an opening index in larger parts", async () => {
+    vi.stubGlobal("fetch", async () =>
+      new Response("%", { status: 206, headers: { "x-opening-index": "v1" } }));
+    try {
+      renderReader();
+      const options = await waitForPdfDocument();
+      expect(options.url).toBe(
+        apiUrl("/api/knowledge-bases/books/files/unit/source.pdf?opening_index=v1"),
+      );
+      expect(options.rangeChunkSize).toBe(65536);
+      await settleReaderPages();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   readerTest("opens a raw PDF whose path has spaces and special characters", async () => {
     const documentKey = "unit/第一 章 (draft) & notes.pdf";
     renderReader({

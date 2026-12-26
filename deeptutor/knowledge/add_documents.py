@@ -208,6 +208,12 @@ def remove_raw_document(kb_dir: Path, file_path: Path) -> RawDocumentRemoval:
             atomic_write_json(metadata_file, original)
             raise
 
+    from deeptutor.services.rag.opening_index import forget as forget_opening_index
+
+    try:
+        forget_opening_index(kb_dir, hash_key)
+    except OSError:  # The sweep at the next start finds it.
+        logger.warning("The opening index of a deleted file is still there", exc_info=True)
     return RawDocumentRemoval(rel_path=hash_key, was_indexed=was_indexed)
 
 

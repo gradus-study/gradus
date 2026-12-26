@@ -17291,7 +17291,10 @@ export interface operations {
   };
   readonly serve_kb_raw_file_api_knowledge_bases__kb_name__files__filename__get: {
     readonly parameters: {
-      readonly query?: never;
+      readonly query?: {
+        /** @description For the PDF reader only. `latest` asks which index makes the file quick to open; the header `X-Opening-Index` answers. With that value the file is followed by the index, as one file. Without this, or when the value is out of date, the file is sent as it is. */
+        readonly opening_index?: string | null;
+      };
       readonly header?: {
         readonly Authorization?: string | null;
       };

@@ -393,7 +393,7 @@ def opened(chat, name: str) -> bytes | None:
     """What a citation of this file shows; None if it says that the file was deleted."""
     with account_context("bob"):
         try:
-            response = asyncio.run(knowledge.serve_kb_raw_file(MINE, name))
+            response = asyncio.run(knowledge.serve_kb_raw_file(MINE, name, None))
         except HTTPException as error:
             assert error.status_code == 404
             return None

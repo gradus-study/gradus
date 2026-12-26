@@ -609,6 +609,12 @@ test("the file is read in small parts and not ahead", async () => {
   expect([server.asked, pdf.arrived]).toEqual([["bytes=0-8191", "bytes=8192-16383"], [[8192, 8192]]]);
 });
 
+test("a file that comes with an opening index is read in larger parts", async () => {
+  await show({ hasOpeningIndex: true });
+  expect(server.asked).toEqual(["bytes=0-65535"]);
+  expect(pdf.asked[0]).toMatchObject({ rangeChunkSize: 65536, disableAutoFetch: true });
+});
+
 test("a server without parts sends the whole file, and a file of the browser is left to pdf.js", async () => {
   server.answers.push(200);
   await show();

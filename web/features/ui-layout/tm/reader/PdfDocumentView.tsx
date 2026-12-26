@@ -23,6 +23,7 @@ export interface JumpRequest {
 
 export interface PdfDocumentViewProps {
   url: string;
+  hasOpeningIndex?: boolean;
   jump: JumpRequest | null;
   onVisibleLocatorChange?: (locator: number) => void;
   /** The document's real page count, reported once it has opened. */
@@ -54,7 +55,7 @@ const UNOPENED: PdfState = {
 
 /** The framework-free PDF part of `page-view/`, as the reader of this interface uses it. */
 export function PdfDocumentView({
-  url, jump, onVisibleLocatorChange, onPageCountChange, onLoadError, onJumpHandled,
+  url, hasOpeningIndex, jump, onVisibleLocatorChange, onPageCountChange, onLoadError, onJumpHandled,
   scrollContainerRef, scrollRole, scrollTabIndex, scrollAriaLabel,
   onPagePainted, onPagePaintFailed, className, maxPageWidth, zoom,
 }: PdfDocumentViewProps) {
@@ -76,7 +77,9 @@ export function PdfDocumentView({
   }, [onLoadError]);
 
   useEffect(() => {
-    const opened = showPdf(boxRef.current!, { url, ...startRef.current, hasGestures: false });
+    const opened = showPdf(boxRef.current!, {
+      url, hasOpeningIndex, ...startRef.current, hasGestures: false,
+    });
     const stop = opened.state.subscribe(() => {
       const next = opened.state.get();
       setState(next);
@@ -89,7 +92,7 @@ export function PdfDocumentView({
       stop();
       opened.destroy();
     };
-  }, [url]);
+  }, [url, hasOpeningIndex]);
 
   // Before the reader restores the place that it noted for this zoom.
   useLayoutEffect(() => view?.zoomTo(zoom / 100), [view, zoom]);

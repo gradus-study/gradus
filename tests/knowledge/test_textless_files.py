@@ -561,7 +561,7 @@ def test_a_second_copy_of_a_file_is_searched_and_outlives_the_first(
     assert library.found("Nyquist frequency") <= {"a.md", "b.md"}
     with account_context("bob"):
         asyncio.run(knowledge.delete_kb_file(NAME, gone))
-        opened = asyncio.run(knowledge.serve_kb_raw_file(NAME, left))
+        opened = asyncio.run(knowledge.serve_kb_raw_file(NAME, left, None))
     assert Path(opened.path).read_bytes() == NOTE
     assert library.found("Nyquist frequency") == {left}
 
@@ -591,7 +591,7 @@ def test_two_copies_of_a_file_give_one_result_that_can_be_opened(library):
         keys = [row["document_key"] for row in result["sources"]]
         assert len(keys) == 2 and "c.md" in keys
         (copy,) = set(keys) - {"c.md"}
-        opened = asyncio.run(knowledge.serve_kb_raw_file(NAME, copy))
+        opened = asyncio.run(knowledge.serve_kb_raw_file(NAME, copy, None))
     assert Path(opened.path).read_bytes() == NOTE
 
 

@@ -2626,6 +2626,7 @@ export function ReaderScreen({
               <PdfDocumentView
                 key={bookId}
                 url={book?.originalPdfUrl ?? ""}
+                hasOpeningIndex={book?.hasOpeningIndex}
                 jump={pdfJump}
                 // Until the handoff the PDF is a background loader; its own
                 // page-one position must not pull the reader backwards.

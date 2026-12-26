@@ -8,7 +8,7 @@ import { isNativeSourcePageUrl } from "../turn/source-pages";
 
 import { decodeReaderBookId, readerLibraryName, type ReaderBookRef } from "./book-id";
 import { ReaderBookCatalog } from "./catalog";
-import { originalStatus } from "./original-status";
+import { originalState } from "./original-status";
 import type {
   ReaderBook,
   ReaderCatalogToc,
@@ -52,9 +52,16 @@ export interface ReaderReflowPagesLoader {
 /** A book opens without the answer when the server takes longer than this. */
 const AVAILABILITY_TIMEOUT_MS = 5_000;
 
-/** Why a book has nothing to read; undefined while it is there. */
+/** What is known of the file behind a book. */
+export interface ReaderAvailability {
+  /** Why it has nothing to read; undefined while it is there. */
+  unavailable?: ReaderBook["unavailable"];
+  /** Names the opening index of a PDF that has one. */
+  openingIndex?: string;
+}
+
 export interface ReaderAvailabilityLoader {
-  (ref: ReaderBookRef): Promise<ReaderBook["unavailable"]>;
+  (ref: ReaderBookRef): Promise<ReaderAvailability>;
 }
 
 const CATALOG_PAGE_LIMIT = 200;
@@ -337,15 +344,21 @@ function reflowPagePayload(value: unknown): ReflowPagePayload | null {
  * `document_key` is the POSIX path inside the library's `raw/` directory, and
  * the route accepts that path as `{filename:path}`. Each segment is encoded on
  * its own so the separators survive; the KB name is one segment.
+ *
+ * With `openingIndex` the server sends a PDF and, as its last part, a list of all pages, which
+ * PDF.js otherwise gathers from the whole file. `latest` asks for the name of the index, and the
+ * server may take a few seconds to make it. Only PDF.js may read such a file: to download or open
+ * the original, leave it out.
  */
-export function rawFileUrl(kbName: string, documentKey: string): string {
+export function rawFileUrl(kbName: string, documentKey: string, openingIndex?: string): string {
   const path = documentKey
     .split("/")
     .filter(Boolean)
     .map((segment) => encodeURIComponent(segment))
     .join("/");
+  const query = openingIndex ? `?opening_index=${encodeURIComponent(openingIndex)}` : "";
   return apiUrl(
-    `/api/knowledge-bases/${encodeURIComponent(kbName)}/files/${path}`,
+    `/api/knowledge-bases/${encodeURIComponent(kbName)}/files/${path}${query}`,
   );
 }
 
@@ -359,15 +372,17 @@ export function rawFileUrl(kbName: string, documentKey: string): string {
  */
 async function defaultAvailabilityLoader(
   ref: ReaderBookRef,
-): Promise<ReaderBook["unavailable"]> {
+): Promise<ReaderAvailability> {
   try {
     // Inside the try: Safari before 16 does not have `AbortSignal.timeout`.
     const limit = AbortSignal.timeout(AVAILABILITY_TIMEOUT_MS);
-    const original = rawFileUrl(ref.kbName, ref.documentKey);
-    if ((await originalStatus(original, limit)) !== 404) return undefined;
-    return await libraryFileMissing(ref, limit);
+    const index = isPdfDocumentKey(ref.documentKey) ? "latest" : undefined;
+    const original = rawFileUrl(ref.kbName, ref.documentKey, index);
+    const { status, openingIndex } = await originalState(original, limit);
+    if (status !== 404) return { openingIndex };
+    return { unavailable: await libraryFileMissing(ref, limit) };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -575,7 +590,7 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
     // may name a book that was deleted since.
     const record = this.record(bookId, ref, signal);
     record.catch(() => undefined);
-    const unavailable = await this.loadAvailability(ref);
+    const { unavailable, openingIndex } = await this.loadAvailability(ref);
     // The catalogue is read page by page, and has nothing to add here.
     if (unavailable) return { id: bookId, title: ref.documentKey, unavailable };
     const book = await record;
@@ -590,8 +605,9 @@ export class ExistingApiReaderDataSource implements ReaderDataSource {
       // Only a PDF has an original the PDF.js view can present; every other
       // raw type keeps the page-image view (and its fallbacks).
       originalPdfUrl: isPdfDocumentKey(documentKey)
-        ? rawFileUrl(ref.kbName, documentKey)
+        ? rawFileUrl(ref.kbName, documentKey, openingIndex)
         : null,
+      hasOpeningIndex: Boolean(openingIndex),
     };
   }
 
