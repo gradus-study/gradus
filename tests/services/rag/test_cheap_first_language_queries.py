@@ -3,16 +3,18 @@ from __future__ import annotations
 
 import asyncio
 from collections import Counter
+from functools import cache
 import random
-import time
+from sqlite3 import Connection
 
-from deeptutor.services.rag.hybrid.search import _lanes, _query_languages, _run_queries
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
+import pytest
+
 from deeptutor.services.rag.pipelines.cheap_first.lanes import (
     LaneFeedback,
     LaneProposal,
     LaneQuery,
     LaneQueryWriter,
+    LanguageLane,
 )
 from deeptutor.services.rag.pipelines.cheap_first.language import (
     LaneIsolationGuard,
@@ -27,25 +29,7 @@ from deeptutor.services.rag.pipelines.cheap_first.query_expander import (
     DeterministicQueryExpander,
     deterministic_variants,
 )
-
-
-def _config(**overrides: object) -> CheapFirstConfig:
-    values = {
-        "jev_url": "http://127.0.0.1:1/decisions",
-        "jev_api_key_env": "TEST_JEV_KEY",
-        "top_k": 5,
-        "candidate_pool": 24,
-        "max_queries": 4,
-        "max_rounds": 2,
-        "qgate_threshold": 1.0,
-        "qgate_max_calls": 48,
-        "judge_max_items": 24,
-        "judge_timeout_seconds": 1.0,
-        "query_timeout_seconds": 1.0,
-        "search_timeout_seconds": 10.0,
-    }
-    values.update(overrides)
-    return CheapFirstConfig(**values)  # type: ignore[arg-type]
+from deeptutor.services.rag.pipelines.tm_fts import storage
 
 
 def _assert_lane_isolated(query: str, language: str) -> None:
@@ -57,34 +41,33 @@ def _assert_lane_isolated(query: str, language: str) -> None:
 
 
 class _RecordingExecutor:
-    def __init__(self) -> None:
+    def __init__(self, database: Connection) -> None:
+        self.database = database
         self.queries: list[str] = []
 
     async def execute(self, query: str) -> list[dict]:
         self.queries.append(query)
-        content = f"{query} evidence"
+        return self.search(query)
+
+    @cache
+    def search(self, query: str) -> list[dict]:
+        # The corpus is unchanged; repeated writer output can reuse real FTS results.
+        phrase = '"' + query.replace('"', '""') + '"'
         return [
-            {
-                "_key": ("doc.md", "section", None, "section", query),
-                "file_name": "doc.md",
-                "document_key": "doc.md",
-                "source_digest": "a" * 64,
-                "page": None,
-                "page_index": None,
-                "page_label": None,
-                "section": "section",
-                "locator_kind": "section",
-                "content": content,
-                "snippet": content,
-                "score": 1.0,
-                "bm25_score": 1.0,
-                "query_variant": query,
-                "_query_variants": [query],
-                "_query_languages": [],
-                "_query_language_sources": {},
-                "_first_index": 0,
-            }
+            {"content": row[0]}
+            for row in self.database.execute(
+                "SELECT search_text FROM chunks_fts WHERE chunks_fts MATCH ?", (phrase,)
+            )
         ]
+
+
+@pytest.fixture
+def query_database():
+    connection = storage.create_memory_database()
+    try:
+        yield connection
+    finally:
+        connection.close()
 
 
 class _CrossLanguageWriter(LaneQueryWriter):
@@ -117,9 +100,7 @@ def test_span_splitter_counterexamples_and_symbol_inventory() -> None:
     equation = QueryText("$eigenvalue=2$")
     assert equation.spans == (Span(SpanKind.EN, "eigenvalue=2"),)
     assert equation.symbols == frozenset()
-    assert QueryText("$eigenvalue$").spans == (
-        Span(SpanKind.EN, "eigenvalue"),
-    )
+    assert QueryText("$eigenvalue$").spans == (Span(SpanKind.EN, "eigenvalue"),)
     mixed = QueryText("$特征值 A$ eigenvalue")
     assert mixed.render("zh") == "特征值 A"
     assert mixed.render("en") == "A eigenvalue"
@@ -196,8 +177,8 @@ def test_deterministic_compatibility_wrapper_has_no_mixed_or_duplicate_query() -
     assert expanded.queries == ["共形映射", "eigenvalue"]
 
 
-def test_randomized_lane_writers_never_execute_mixed_language_queries() -> None:
-    random.seed(20261103)
+def test_randomized_lane_writers_never_execute_mixed_language_queries(query_database) -> None:
+    generator = random.Random(20261103)
     fragments = [
         "特征值",
         "共形映射",
@@ -223,28 +204,34 @@ def test_randomized_lane_writers_never_execute_mixed_language_queries() -> None:
         "特征值 $eigenvalue=2$",
         r"\(特征值 alpha\)",
     ]
-    for _ in range(2000):
-        original = " ".join(random.choice(fragments) for _ in range(4))
-        question = QueryText(original)
-        writers = {
-            language: _CrossLanguageWriter(
-                language,
-                candidates,
-            )
-            for language in ("zh", "en")
-        }
-        executor = _RecordingExecutor()
-        config = _config()
-        languages = _query_languages(question, config, [])
-        lanes = _lanes(languages, writers, question, config, intent=None)
-        asyncio.run(_run_queries(lanes, executor, time.monotonic() + 10))
-        assert len(executor.queries) <= 4
-        executed = [
-            (lane.language, entry["query"])
-            for lane in lanes
-            for entry in lane.state.trace
-            if entry["status"] == "executed"
-        ]
-        assert Counter(executor.queries) == Counter(query for _language, query in executed)
-        for language, query in executed:
-            _assert_lane_isolated(query, language)
+    executor = _RecordingExecutor(query_database)
+
+    async def run():
+        for _ in range(2000):
+            executor.queries.clear()
+            original = " ".join(generator.choice(fragments) for _ in range(4))
+            question = QueryText(original)
+            writers = {
+                language: _CrossLanguageWriter(
+                    language,
+                    candidates,
+                )
+                for language in ("zh", "en")
+            }
+            lanes = [
+                LanguageLane(language, writers[language], question, per_round_limit=2)
+                for language in ("zh", "en")
+            ]
+            await asyncio.gather(*(lane.generate_round(1, executor, None) for lane in lanes))
+            assert len(executor.queries) <= 4
+            executed = [
+                (lane.language, entry["query"])
+                for lane in lanes
+                for entry in lane.state.trace
+                if entry["status"] == "executed"
+            ]
+            assert Counter(executor.queries) == Counter(query for _language, query in executed)
+            for language, query in executed:
+                _assert_lane_isolated(query, language)
+
+    asyncio.run(run())
