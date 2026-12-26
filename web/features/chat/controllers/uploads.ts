@@ -16,6 +16,7 @@ import {
 import { filesTakenBy, type MessageAttachment } from "@/features/chat/model/attachments";
 import { apiUrl } from "@/lib/api";
 import { randomUuid } from "@/lib/random-uuid";
+import { noteUploadInDrafts } from "@/lib/workspace-drafts";
 import {
   onPageAccountLeft,
   onRecoveryPrincipalChange,
@@ -69,6 +70,14 @@ export function movedFileCount(): number {
   return moved.size;
 }
 
+/** How the server names a file it has, and whether it is a picture by its content. */
+export function asStored({
+  upload_id: id, expires_at: expiresAt, filename, mime_type: mimeType,
+}: SchemaUploadedFile) {
+  const picture = mimeType.startsWith("image/") && mimeType !== "image/svg+xml";
+  return { type: picture ? "image" : "file", filename, mimeType, stored: { id, expiresAt } };
+}
+
 function setStatus(key: string, status: UploadState): void {
   const upload = uploads.get(key);
   if (!upload) return;
@@ -95,6 +104,7 @@ async function run(key: string): Promise<void> {
   const upload = uploads.get(key)!;
   const { file, abort } = upload;
   if (!file) return;
+  const account = pageAccount();
   running += 1;
   try {
     const stored = await uploadFile(file, {
@@ -109,6 +119,8 @@ async function run(key: string): Promise<void> {
     if (uploads.has(key)) {
       localCopies.set(stored.upload_id, localUrl(key)!);
       setStatus(key, { state: "stored", file: stored });
+      // Without it a reload asks for the file again, as it does when drafts cannot be stored.
+      void noteUploadInDrafts(key, asStored(stored), account).catch(() => {});
     } else {
       deleteUpload(stored.upload_id); // Removed while the answer was on its way.
     }

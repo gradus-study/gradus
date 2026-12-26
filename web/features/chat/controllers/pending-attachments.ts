@@ -2,6 +2,7 @@
 import type { TFunction } from "i18next";
 import { deleteUpload, uploadContentUrl } from "@/features/chat/api/file-uploads";
 import {
+  asStored,
   attachmentSourceUrl,
   currentUrl,
   localUrl,
@@ -86,9 +87,8 @@ export function pendingFile(
 ): Pick<PendingAttachment, "type" | "filename" | "mimeType"> {
   const status = attachment.uploadKey ? uploadState(attachment.uploadKey) : undefined;
   if (status?.state !== "stored") return attachment;
-  const { filename, mime_type: mimeType } = status.file;
-  const picture = mimeType.startsWith("image/") && mimeType !== "image/svg+xml";
-  return { type: picture ? "image" : "file", filename, mimeType };
+  const { type, filename, mimeType } = asStored(status.file);
+  return { type, filename, mimeType };
 }
 
 /** What one composer attachment becomes in the message. */

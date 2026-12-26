@@ -716,6 +716,7 @@ function StandaloneComposerImpl({
     <ResourceReuseContext.Provider value={resourceReuse}>
       {capabilityConfigSection}
       <ChatComposer
+        isBesideConversation
         composerRef={composerRef}
         capMenuRef={capMenuRef}
         capBtnRef={capBtnRef}

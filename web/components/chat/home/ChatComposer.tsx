@@ -14,6 +14,7 @@ import {
   type RefObject,
 } from "react";
 import {
+  conversationDraftLocation,
   currentWorkspaceDraftLocation,
   saveWorkspaceDraft,
   readWorkspaceDraft,
@@ -211,6 +212,32 @@ const SEND_STATE_CLASS: Record<SendState, string> = {
   streaming: "bg-[var(--primary)] text-[var(--primary-foreground)]",
 };
 
+/** What this page knows about the stored draft of the conversation in the box. */
+interface DraftState {
+  /** It is in the box. */
+  restored: boolean;
+  /** It could not be read. */
+  failed: boolean;
+  /** What was stored then, once it could be. */
+  base?: WorkspaceDraft;
+  /** The box was changed before it arrived. */
+  interacted: boolean;
+  /** The box differs from it. */
+  dirty: boolean;
+  /** Messages that went out before it arrived. */
+  sent: string[];
+}
+
+const newDraftState = (): DraftState => ({
+  restored: false, failed: false, interacted: false, dirty: false, sent: [],
+});
+
+/** A stored draft without words that have gone out since; its files have not. */
+const withoutSent = <T extends WorkspaceDraft | undefined>(draft: T, { sent }: DraftState): T =>
+  draft && sent.some((message) => message.includes(draft.text.trim()))
+    ? { ...draft, text: "" }
+    : draft;
+
 const AccountComposer = memo(function AccountComposer({
   taskSessionId,
   draftTaskIds = [],
@@ -306,6 +333,9 @@ const AccountComposer = memo(function AccountComposer({
   docked = false,
   pinned = false,
   draftSessionId,
+  draftConversation,
+  isOpening = false,
+  isBesideConversation = false,
   trayEnd,
   composeTab,
   composeOwner,
@@ -335,6 +365,15 @@ const AccountComposer = memo(function AccountComposer({
    * route/session id; surfaces without a conversation omit it.
    */
   draftSessionId?: string | null;
+  /**
+   * Changes with `draftSessionId`, except when a new conversation gets its id: what was typed
+   * meanwhile goes along.
+   */
+  draftConversation?: number;
+  /** The conversation of this draft is not loaded yet: a message would go to the one before. */
+  isOpening?: boolean;
+  /** A second composer on the page, as in a side chat; its draft is not the conversation's. */
+  isBesideConversation?: boolean;
   spaceMenuOpen: boolean;
   hasMessages: boolean;
   attachments: PendingAttachment[];
@@ -537,15 +576,24 @@ const AccountComposer = memo(function AccountComposer({
   useEffect(() => {
     restoreAttachmentsRef.current = onRestoreAttachments;
   }, [onRestoreAttachments]);
-  const restoredDraftRef = useRef(false);
-  const restoreFailedRef = useRef(false);
+  /** The stored draft of the conversation shown now. */
+  const draftRef = useRef(newDraftState());
+  const draftSessionIdRef = useRef(draftSessionId);
+  // Before the effects in which the input puts another conversation's text into the box.
+  useLayoutEffect(() => {
+    draftSessionIdRef.current = draftSessionId;
+  }, [draftSessionId]);
+  const locateDraft = useCallback(() => {
+    if (draftSessionIdRef.current != null) {
+      return conversationDraftLocation(draftSessionIdRef.current);
+    }
+    const here = currentWorkspaceDraftLocation();
+    return isBesideConversation ? { ...here, pathname: `${here.pathname}#side` } : here;
+  }, [isBesideConversation]);
   const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const draftDirtyRef = useRef(false);
   const draftRevisionRef = useRef(0);
   const draftLocationRef = useRef<WorkspaceDraftLocation | null>(null);
   const draftTextRef = useRef("");
-  const interactedBeforeRestoreRef = useRef(false);
-  const restoreBaseRef = useRef<WorkspaceDraft | undefined | null>(null);
   const suppressDraftSaveRef = useRef(false);
 
   const draftWritesRef = useRef<Promise<void>>(Promise.resolve());
@@ -555,43 +603,42 @@ const AccountComposer = memo(function AccountComposer({
     return pending;
   }, []);
 
-  const collectDraft = useCallback(
-    (): WorkspaceDraft => ({
-      // Keep the last value in a ref: the imperative handle may already be
-      // detached when the unmount cleanup runs.
-      text: draftTextRef.current,
-      attachments: draftAttachmentsRef.current.map(toDraftAttachment),
-    }),
-    [],
-  );
+  /** What is in the box now; an upload that ends before it is stored is noted as well. */
+  const collectDraft = useCallback((): (() => WorkspaceDraft) => {
+    // Keep the last value in a ref: the imperative handle may already be
+    // detached when the unmount cleanup runs.
+    const text = draftTextRef.current;
+    const chosen = draftAttachmentsRef.current;
+    return () => ({ text, attachments: chosen.map(toDraftAttachment) });
+  }, []);
 
   const cancelDraftSave = useCallback(() => {
     if (draftSaveTimerRef.current) {
       clearTimeout(draftSaveTimerRef.current);
       draftSaveTimerRef.current = null;
     }
-    draftDirtyRef.current = false;
+    draftRef.current.dirty = false;
   }, []);
 
   const saveDraftInBackground = useCallback(async () => {
-    if (!draftDirtyRef.current) return;
+    if (!draftRef.current.dirty) return;
     const location = draftLocationRef.current;
     if (!location) return;
-    const draft = collectDraft();
-    draftDirtyRef.current = false;
+    const stored = draftRef.current;
+    const draftNow = collectDraft();
+    draftRef.current.dirty = false;
     try {
       await enqueueDraftWrite(async () => {
-      if (restoreFailedRef.current) {
+      const draft = draftNow();
+      if (stored.failed) {
         // The stored draft never reached the composer; merge instead of
         // overwriting it with only what was typed after the failure.
-        if (restoreBaseRef.current === null) {
-          restoreBaseRef.current = await readWorkspaceDraft(location);
-        }
-        const base = restoreBaseRef.current;
+        stored.base ??= (await readWorkspaceDraft(location)) ?? { text: "", attachments: [] };
+        const base = withoutSent(stored.base, stored);
         await saveWorkspaceDraft(
           {
-            text: mergeDraftText(base?.text, draft.text),
-            attachments: [...(base?.attachments ?? []), ...draft.attachments],
+            text: mergeDraftText(base.text, draft.text),
+            attachments: [...base.attachments, ...draft.attachments],
           },
           location,
         );
@@ -600,14 +647,14 @@ const AccountComposer = memo(function AccountComposer({
       }
       });
     } catch (error) {
-      draftDirtyRef.current = true;
+      stored.dirty = true;
       console.warn("[ChatComposer] workspace draft autosave failed", error);
     }
   }, [collectDraft, enqueueDraftWrite]);
 
   const scheduleDraftSave = useCallback(() => {
-    if (!restoredDraftRef.current && !restoreFailedRef.current) return;
-    draftDirtyRef.current = true;
+    if (!draftRef.current.restored && !draftRef.current.failed) return;
+    draftRef.current.dirty = true;
     if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
     draftSaveTimerRef.current = setTimeout(() => {
       draftSaveTimerRef.current = null;
@@ -616,16 +663,20 @@ const AccountComposer = memo(function AccountComposer({
   }, [saveDraftInBackground]);
   useEffect(() => {
     let alive = true;
-    const location = currentWorkspaceDraftLocation();
+    const stored = draftRef.current;
+    const location = locateDraft();
     draftLocationRef.current = location;
-    const restore = readWorkspaceDraft(location);
-    if (!restoredDraftRef.current) {
+    // What was just written for another conversation may be this one's when the
+    // student goes back and forth.
+    const restore = draftWritesRef.current.catch(() => {}).then(async () =>
+      withoutSent(await readWorkspaceDraft(location), stored));
+    if (!stored.restored) {
       void restore
         .then((draft) => {
-          if (!alive || restoredDraftRef.current) return;
-          restoredDraftRef.current = true;
+          if (!alive || stored.restored) return;
+          stored.restored = true;
           if (!draft) {
-            if (interactedBeforeRestoreRef.current) scheduleDraftSave();
+            if (stored.interacted) scheduleDraftSave();
             return;
           }
           const current = inputHandleRef.current?.getValue() || "";
@@ -638,12 +689,18 @@ const AccountComposer = memo(function AccountComposer({
           queueMicrotask(() => {
             suppressDraftSaveRef.current = false;
           });
-          if (interactedBeforeRestoreRef.current) scheduleDraftSave();
+          const isMoved = draftLocationRef.current?.pathname !== location.pathname;
+          if (stored.interacted || isMoved) scheduleDraftSave();
+          if (isMoved) {
+            // The new conversation has got its id meanwhile.
+            void enqueueDraftWrite(() => saveWorkspaceDraft({ text: "", attachments: [] }, location))
+              .catch(() => {});
+          }
           if (draft.attachments.length) restoreAttachmentsRef.current(draft.attachments);
         })
         .catch((error) => {
           if (!alive) return;
-          restoreFailedRef.current = true;
+          stored.failed = true;
           console.warn(
             "[ChatComposer] workspace draft restore failed; keeping the stored draft untouched",
             error,
@@ -654,22 +711,21 @@ const AccountComposer = memo(function AccountComposer({
     // as-is could clobber it. Skip when nothing new was typed; otherwise merge
     // the new input on top of the stored draft. If even the re-read fails,
     // reject the switch (as on main) instead of losing the new input.
-    const saveAfterFailedRestore = () => {
-      restoreFailedRef.current = true;
-      const draft = collectDraft();
-      if (!draft.text && !draft.attachments.length) return Promise.resolve();
-      const merge = (stored?: WorkspaceDraft) =>
+    const saveAfterFailedRestore = (draft: WorkspaceDraft) => {
+      stored.failed = true;
+      if (!draft.text && !draft.attachments.length && !stored.sent.length) return Promise.resolve();
+      const merge = (base: WorkspaceDraft) =>
         saveWorkspaceDraft({
-          text: mergeDraftText(stored?.text, draft.text),
-          attachments: [...(stored?.attachments ?? []), ...draft.attachments],
+          text: mergeDraftText(withoutSent(base, stored).text, draft.text),
+          attachments: [...base.attachments, ...draft.attachments],
         }, location);
       // Re-read only once per mount so a retried switch merges the original
       // stored draft instead of re-appending the composer to itself. Autosave
       // shares the same cache: it may already have written base + typed text.
-      if (restoreBaseRef.current !== null) return merge(restoreBaseRef.current);
-      return readWorkspaceDraft(location).then((stored) => {
-        restoreBaseRef.current = stored ?? { text: "", attachments: [] };
-        return merge(restoreBaseRef.current);
+      if (stored.base) return merge(stored.base);
+      return readWorkspaceDraft(location).then((base) => {
+        stored.base = base ?? { text: "", attachments: [] };
+        return merge(stored.base);
       });
     };
     const save = (event: Event) => {
@@ -677,17 +733,19 @@ const AccountComposer = memo(function AccountComposer({
         enqueueDraftWrite(async () => {
           // The switch (and any draft transfer before navigation) must wait
           // for older autosaves, including their asynchronous identity reads.
-          await restore.catch(() => { restoreFailedRef.current = true; });
+          await restore.catch(() => { stored.failed = true; });
           const revision = draftRevisionRef.current;
-          if (restoreFailedRef.current) {
-            await saveAfterFailedRestore();
+          if (stored.failed) {
+            await saveAfterFailedRestore(collectDraft()());
           } else {
-            await saveWorkspaceDraft(collectDraft(), location);
+            await saveWorkspaceDraft(collectDraft()(), location);
           }
           // A successful switch already persisted this revision. Do not let
           // unmount restore a source draft that beforeNavigate just moved.
           // If the user typed while the save ran, keep that newer input dirty.
-          if (draftRevisionRef.current === revision) cancelDraftSave();
+          if (draftRevisionRef.current !== revision) return;
+          if (draftRef.current === stored) cancelDraftSave();
+          else stored.dirty = false;
         }),
       );
     };
@@ -699,11 +757,18 @@ const AccountComposer = memo(function AccountComposer({
         clearTimeout(draftSaveTimerRef.current);
         draftSaveTimerRef.current = null;
       }
-      if (!draftDirtyRef.current) return;
-      if (restoredDraftRef.current || restoreFailedRef.current) {
+      // From here on the box fills with the draft of another conversation.
+      const leave = () => {
+        draftRef.current = newDraftState();
+      };
+      if (!stored.dirty) return leave();
+      if (stored.restored || stored.failed) {
         void saveDraftInBackground();
-        return;
+        return leave();
       }
+      const currentNow = collectDraft();
+      const target = draftLocationRef.current ?? location;
+      leave();
       // The composer unmounted before the stored draft arrived. Merge it with
       // whatever was typed so neither side is lost.
       void enqueueDraftWrite(async () => {
@@ -711,41 +776,66 @@ const AccountComposer = memo(function AccountComposer({
         try {
           draft = await restore;
         } catch {
-          if (draftDirtyRef.current) await saveAfterFailedRestore();
+          if (stored.dirty) await saveAfterFailedRestore(currentNow());
           return;
         }
-        if (!draftDirtyRef.current) return;
-        const current = collectDraft();
+        if (!stored.dirty) return;
+        const current = currentNow();
         await saveWorkspaceDraft({
           text: mergeDraftText(draft?.text, current.text),
           attachments: [...(draft?.attachments ?? []), ...current.attachments],
-        }, location);
+        }, target);
+        if (target.pathname !== location.pathname) {
+          await saveWorkspaceDraft({ text: "", attachments: [] }, location);
+        }
       }).catch((error) => {
         console.warn("[ChatComposer] could not preserve draft after unmount", error);
       });
     };
-  }, [cancelDraftSave, collectDraft, enqueueDraftWrite, saveDraftInBackground, scheduleDraftSave]);
+  }, [
+    cancelDraftSave, collectDraft, draftConversation, enqueueDraftWrite, locateDraft,
+    saveDraftInBackground, scheduleDraftSave,
+  ]);
+
+  // A new conversation has got its id: what was typed since goes along.
+  const draftOwnerRef = useRef({ draftConversation, draftSessionId });
+  useEffect(() => {
+    const before = draftOwnerRef.current;
+    draftOwnerRef.current = { draftConversation, draftSessionId };
+    if (before.draftConversation !== draftConversation || before.draftSessionId === draftSessionId) {
+      return;
+    }
+    const from = draftLocationRef.current;
+    draftLocationRef.current = locateDraft();
+    if (!from || (!draftTextRef.current && !draftAttachmentsRef.current.length)) return;
+    draftRef.current.dirty = true;
+    void saveDraftInBackground();
+    void enqueueDraftWrite(() => saveWorkspaceDraft({ text: "", attachments: [] }, from)).catch(
+      () => {},
+    );
+  }, [draftConversation, draftSessionId, enqueueDraftWrite, locateDraft, saveDraftInBackground]);
 
   useUploads();
   // Attachments are part of the same draft. Their signature is a cheap way to
   // react to add/remove/uploaded without re-saving on every parent render.
   const attachmentSignature = JSON.stringify(attachments.map(toDraftAttachment));
-  const attachmentsInitializedRef = useRef(false);
+  const signatureOwnerRef = useRef<number | undefined | null>(null);
   useEffect(() => {
-    if (!attachmentsInitializedRef.current) {
-      attachmentsInitializedRef.current = true;
+    if (signatureOwnerRef.current !== draftConversation) {
+      // Those of another conversation, which nobody has changed.
+      signatureOwnerRef.current = draftConversation;
       return;
     }
     if (suppressDraftSaveRef.current) return;
     draftRevisionRef.current += 1;
-    if (!restoredDraftRef.current && !restoreFailedRef.current) {
-      interactedBeforeRestoreRef.current = true;
-      draftDirtyRef.current = true;
+    if (!draftRef.current.restored && !draftRef.current.failed) {
+      draftRef.current.interacted = true;
+      draftRef.current.dirty = true;
       return;
     }
-    draftLocationRef.current = currentWorkspaceDraftLocation();
+    draftLocationRef.current = locateDraft();
     scheduleDraftSave();
-  }, [attachmentSignature, scheduleDraftSave]);
+  }, [attachmentSignature, draftConversation, locateDraft, scheduleDraftSave]);
   if (lastCapMenuOpen !== capMenuOpen) {
     setLastCapMenuOpen(capMenuOpen);
     if (!capMenuOpen) setMoreCapsOpen(false);
@@ -850,7 +940,7 @@ const AccountComposer = memo(function AccountComposer({
   } = useSendAfterUploads({
     running: uploadsRunning,
     failed: uploadsFailed,
-    conversation: conversationEpoch,
+    conversation: draftConversation ?? conversationEpoch,
     questionOpen: Boolean(awaitingUserReply),
     sendRef: sendWaitingRef,
   });
@@ -858,7 +948,11 @@ const AccountComposer = memo(function AccountComposer({
     waiting: waitingForStop,
     wait: waitForStop,
     cancel: stopWaitingForStop,
-  } = useSendAfterStop({ prepareSend, conversation: conversationEpoch, sendRef: sendWaitingRef });
+  } = useSendAfterStop({
+    prepareSend,
+    conversation: draftConversation ?? conversationEpoch,
+    sendRef: sendWaitingRef,
+  });
   const waitingFor = waitingForUploads ? "uploads" : waitingForStop ? "otherVersion" : null;
   const stopWaiting = useCallback(() => {
     stopWaitingForUploads();
@@ -872,16 +966,17 @@ const AccountComposer = memo(function AccountComposer({
     setHasContent((prev) => (prev === next ? prev : next));
     if (suppressDraftSaveRef.current) return;
     draftRevisionRef.current += 1;
-    if (!restoredDraftRef.current && !restoreFailedRef.current) {
-      interactedBeforeRestoreRef.current = true;
-      draftDirtyRef.current = true;
+    if (!draftRef.current.restored && !draftRef.current.failed) {
+      draftRef.current.interacted = true;
+      draftRef.current.dirty = true;
       return;
     }
-    draftLocationRef.current = currentWorkspaceDraftLocation();
+    draftLocationRef.current = locateDraft();
     scheduleDraftSave();
-  }, [scheduleDraftSave, stopWaiting]);
+  }, [locateDraft, scheduleDraftSave, stopWaiting]);
 
   const latestManualSendStateRef = useRef({
+    isOpening,
     isStreaming,
     awaitingUserReply,
     capabilityNeedsConfig,
@@ -898,6 +993,7 @@ const AccountComposer = memo(function AccountComposer({
       // Keyboard and button submissions share the same admission checks.
       // A refused submission must leave the draft in the input.
       const latest = latestManualSendStateRef.current;
+      if (latest.isOpening) return false;
       const isAnswer = Boolean(latest.awaitingUserReply) && !asMessage;
       if (!content.trim() && !latest.hasReferences) return false;
       if (latest.isStreaming && !latest.awaitingUserReply && !latest.queueWhileStreaming) {
@@ -927,8 +1023,8 @@ const AccountComposer = memo(function AccountComposer({
       sentByHandAtRef.current = performance.now();
       if (asMessage) onSend(content, { asMessage });
       else onSend(content);
-      if (restoredDraftRef.current && !restoreFailedRef.current) {
-        const location = draftLocationRef.current ?? currentWorkspaceDraftLocation();
+      if (draftRef.current.restored && !draftRef.current.failed) {
+        const location = draftLocationRef.current ?? locateDraft();
         void enqueueDraftWrite(() => saveWorkspaceDraft(
           {
             text: "",
@@ -950,13 +1046,20 @@ const AccountComposer = memo(function AccountComposer({
         suppressDraftSaveRef.current = false;
       });
       cancelDraftSave();
+      const stored = draftRef.current;
+      if (!stored.restored || stored.failed) {
+        stored.sent.push(content);
+        stored.interacted = true;
+        stored.dirty = true;
+        scheduleDraftSave();
+      }
       // Sending can move focus to the button or rerender the empty-state
       // composer into the conversation layout. Restore it after that update
       // so the user can keep typing, including after switching back to the tab.
       focusTextarea();
       return true;
     },
-    [cancelDraftSave, enqueueDraftWrite, focusTextarea, onSend, waitForStop, waitForUploads],
+    [cancelDraftSave, enqueueDraftWrite, focusTextarea, locateDraft, onSend, scheduleDraftSave, waitForStop, waitForUploads],
   );
 
   const sendAdmissionRef = useRef<
@@ -1017,6 +1120,7 @@ const AccountComposer = memo(function AccountComposer({
 
   useLayoutEffect(() => {
     latestManualSendStateRef.current = {
+      isOpening,
       isStreaming,
       awaitingUserReply,
       capabilityNeedsConfig,
@@ -1085,6 +1189,7 @@ const AccountComposer = memo(function AccountComposer({
     capabilityConfigConfirmed,
     capabilityNeedsConfig,
     doSend,
+    isOpening,
     hasReferences,
     isStreaming,
     onCancelStreaming,
@@ -1500,6 +1605,7 @@ const AccountComposer = memo(function AccountComposer({
             minHeight={bottomLayout || docked ? 28 : 64}
             lead={leadTokens}
             draftSessionId={draftSessionId}
+            draftConversation={draftConversation}
             composeTab={composeTab}
             composeOwner={composeOwner}
             composeTabHost={composeTabHost}
