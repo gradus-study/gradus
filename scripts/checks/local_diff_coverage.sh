@@ -67,4 +67,5 @@ podman run --rm --pull=never -v "$PWD:/workspace:ro" \
 npx --yes npm@11.19.0 ci
 COVERAGE_DIR=/reports npm run test:coverage'
 
+echo "本机没有运行 CI 的 runtime-integration 和 security-guard 两个任务。只由它们测到的代码（Redis 协调、TypeScript 引擎、安全防护）在这里显示未覆盖，以 CI 为准。"
 python scripts/checks/diff_coverage.py --base "$base" --reports "$reports"

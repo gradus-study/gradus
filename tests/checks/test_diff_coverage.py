@@ -180,8 +180,8 @@ def test_all_supported_exclusion_markers_require_a_reason():
 +const e = 5; /* istanbul ignore file -- vendored surface */
 +const f = 6; /* node:coverage ignore next */
 +/** istanbul ignore next */
-  istanbul ignore next */
-/* node:coverage ignore next 3 -- platform fallback */
++  istanbul ignore next */
++/* node:coverage ignore next 3 -- platform fallback */
 """
 
     _, markers = changed_sources(diff)
