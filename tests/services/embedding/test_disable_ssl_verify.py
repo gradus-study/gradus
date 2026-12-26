@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """DISABLE_SSL_VERIFY coverage for embedding adapters that use raw httpx.
 
 Companion to ``tests/services/llm/test_openai_http_client.py`` (SDK clients) and
@@ -22,6 +23,7 @@ from deeptutor.services.embedding.adapters.openai_compatible import (
     OpenAICompatibleEmbeddingAdapter,
 )
 from deeptutor.services.llm import openai_http_client
+from deeptutor.services.llm.exceptions import LLMConfigError
 
 
 @pytest.fixture(autouse=True)
@@ -160,5 +162,5 @@ async def test_disable_ssl_verify_blocked_in_production(monkeypatch: pytest.Monk
             "request_timeout": 5,
         }
     )
-    with pytest.raises(Exception, match="not allowed in production"):
+    with pytest.raises(LLMConfigError, match="not allowed in production"):
         await adapter.embed(EmbeddingRequest(texts=["hello"], model="jina-embeddings-v3"))

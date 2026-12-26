@@ -15,6 +15,7 @@ from service.tm_service import bridge as http_bridge
 from tm.services.bridge import (
     BridgeRetrievalFlow, TopKPolicy,
 )
+from tm.host.ports import BridgeError
 from tm.services.search_contract import validate_search
 from tm.services.turn_model import RequestCriteria, RetrievalRequest
 
@@ -267,7 +268,7 @@ def test_search_http_response_version_is_required_and_exact(schema_version, erro
 def test_search_schema_validation_error_keeps_http_status():
     payload = example("results")
     payload["sources"][0]["score"] = 2
-    with endpoint(payload), pytest.raises(Exception) as caught:
+    with endpoint(payload), pytest.raises(BridgeError, match="Invalid retrieval search payload") as caught:
         asyncio.run(client().search(query="q", material_kind="reference", intent={"intent_id": "test"}, top_k=10))
     assert caught.value.status == 200
 

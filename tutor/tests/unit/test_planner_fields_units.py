@@ -6,6 +6,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from pydantic import ValidationError
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -96,13 +97,13 @@ class TestRequestFields:
     def test_padded_text_is_rejected_not_stripped(self):
         for field in ("description", "example"):
             for padded in (" x", "x ", "x\n", "\nx"):
-                with pytest.raises(Exception):
+                with pytest.raises(ValidationError, match=field):
                     StyleCard.model_validate({**self.CARD, field: padded})
         assert StyleCard.model_validate({**self.CARD, "description": "第一行\n第二行"}).description == "第一行\n第二行"
 
     def test_address_rejects_every_line_separator(self):
         for sep in ("\n", "\r", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"):
-            with pytest.raises(Exception):
+            with pytest.raises(ValidationError, match="address"):
                 StyleCard.model_validate({**self.CARD, "address": "a" + sep + "b"})
 
     def test_exported_schema_agrees_on_padding_and_separators(self):
