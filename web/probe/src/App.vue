@@ -2,17 +2,21 @@
 <script setup lang="ts">
 import { onScopeDispose, ref, shallowRef } from "vue";
 import Book from "./Book.vue";
+import Shelf from "./Shelf.vue";
 import Talk from "./Talk.vue";
 import { follow } from "./follow";
-import { notices, problems } from "./words";
+import { notices, notKept, problems } from "./words";
 import { listConversations, type ConversationSummary } from "../../core/conversations/list";
+import { createLibrary, type SentFile } from "../../core/library/library";
 import { createChat } from "../../core/turn/chat";
 
 /** `?book=<id>&page=<number>` opens a book beside the conversation. */
 const asked = new URLSearchParams(location.search);
 const book = ref(asked.get("book"));
-const bookPage = Number(asked.get("page")) || undefined;
+const bookPage = ref(Number(asked.get("page")) || undefined);
 const here = () => location.pathname + (book.value ? location.search : "");
+const library = createLibrary();
+onScopeDispose(library.close);
 const saved = ref<ConversationSummary[]>([]);
 const told = ref("");
 const refresh = () => listConversations().then((all) => void (saved.value = all), () => {});
@@ -38,6 +42,17 @@ function show(id: string) {
   talk.value = id ? chat.open(id) : chat.start();
   history.pushState(null, "", here() + (id && `#${id}`));
 }
+function openFromShelf(id: string) {
+  book.value = id;
+  bookPage.value = undefined;
+  history.pushState(null, "", `?book=${id}${location.hash}`);
+}
+async function keep(file: SentFile) {
+  // It is given up when the account changes, and the next one need not hear of it.
+  const kept = await library.keep(file).catch(() => null);
+  if (!kept) return;
+  told.value = "bookId" in kept ? "已经存进书架。" : notKept[kept.problem];
+}
 /** A new conversation has got its id. */
 function saveAddress(id: string) {
   history.replaceState(null, "", `#${id}`);
@@ -58,23 +73,25 @@ void refresh();
     <a v-for="one in saved" :key="one.id" :href="`#${one.id}`" @click.prevent="show(one.id)">
       {{ one.title }}<span v-if="answering.has(one.id)">（正在回答）</span>
     </a>
+    <Shelf :library="library" @open="openFromShelf" />
   </nav>
   <main>
     <p v-if="told" role="alert">{{ told }} <button @click="told = ''">知道了</button></p>
-    <Talk :key="talk.key" :talk="talk" @saved="saveAddress" @again="(id) => chat.open(id)" />
+    <Talk :key="talk.key" :talk="talk" @saved="saveAddress" @keep="keep" @again="(id) => chat.open(id)" />
   </main>
-  <Book v-if="book" :id="book" :at="bookPage" @ask="(passage) => talk.composer.quote(passage)" />
+  <Book v-if="book" :key="book" :id="book" :at="bookPage" @ask="(passage) => talk.composer.quote(passage)" />
 </template>
 
 <style>
 body { margin: 0; font: 16px/1.7 "PingFang SC", "Noto Sans CJK SC", system-ui, sans-serif; }
 #app { display: grid; grid-template-columns: 15rem minmax(0, 1fr); height: 100vh; }
 nav { overflow: auto; padding: 1rem; border-right: 1px solid #ddd; }
-nav a { display: block; overflow: hidden; padding: .3rem 0; white-space: nowrap; text-overflow: ellipsis; }
+nav a, nav [data-book], nav [data-recent] { display: block; max-width: 100%; overflow: hidden; padding: .3rem 0; white-space: nowrap; text-overflow: ellipsis; }
 main { overflow: auto; padding: 1rem 2rem; }
 aside { overflow: auto; padding: 1rem; border-left: 1px solid #ddd; }
 aside img { max-width: 100%; }
 #app:has(> aside) { grid-template-columns: 12rem minmax(0, 1fr) minmax(0, 1fr); }
+nav input { width: 8rem; }
 textarea { box-sizing: border-box; width: 100%; font: inherit; }
 button { font: inherit; font-size: .9em; }
 .student { margin-top: 1.5rem; padding: .5rem 1rem; background: #f3f3f3; }
