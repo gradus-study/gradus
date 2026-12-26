@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 import argparse
+import ast
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
+import difflib
+from functools import cache
+import io
 import json
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
+import tokenize
 
 ROOT = Path(__file__).resolve().parents[2]
 THRESHOLD = 95
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 EXCLUSION_MARKER = re.compile(
-    r"\b(?:pragma:\s*no\s+cover|(?:v8|c8)\s+ignore(?:\s+(?:next|start|stop))?)\b",
+    r"(?:#\s*pragma\s*:?\s*no\s*cover|"
+    r"(?:istanbul|v8|c8|node:coverage)\s+ignore"
+    r"(?:\s+(?:next(?:\s+\d+)?|if|else|file|start|stop))?)\b",
     re.IGNORECASE,
 )
 
@@ -23,6 +31,8 @@ EXCLUSION_MARKER = re.compile(
 class FileCoverage:
     executable: frozenset[int]
     executed: frozenset[int]
+    statement_map: tuple[tuple[int, int, int], ...] = ()
+    statement_hits: tuple[tuple[tuple[int, int, int], int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -42,12 +52,12 @@ def added_lines(diff: str) -> dict[str, dict[int, str]]:
     result: dict[str, dict[int, str]] = defaultdict(dict)
     path: str | None = None
     new_line: int | None = None
-    for line in diff.splitlines():
+    for line in diff.split("\n"):
         if line.startswith("diff --git "):
             path = None
             new_line = None
-        elif line.startswith("+++ "):
-            raw_path = line[4:]
+        elif line.startswith("+++ ") and new_line is None:
+            raw_path = line[4:].removesuffix("\t")
             path = None if raw_path == "/dev/null" else raw_path.removeprefix("b/")
         elif match := HUNK.match(line):
             new_line = int(match.group(1))
@@ -65,12 +75,11 @@ def added_lines(diff: str) -> dict[str, dict[int, str]]:
 def source_block(path: str) -> str | None:
     """Return the product area for a source path, excluding tests and generated code."""
     parts = PurePosixPath(path).parts
-    if any(part in {"tests", "test", "docs", "generated", "__pycache__"} for part in parts):
+    if any(part in {"tests", "docs", "generated", "__pycache__"} for part in parts):
         return None
     name = PurePosixPath(path).name
     if (
-        name.startswith("test_")
-        or re.search(r"\.(?:spec|test)\.[^.]+$", name)
+        re.search(r"\.(?:spec|test)\.[^.]+$", name)
         or re.search(r"\.generated\.[^.]+$", name)
         or name.endswith(".d.ts")
         or ".config." in name
@@ -116,7 +125,10 @@ def marker_problems(markers: list[tuple[str, int, str]]) -> list[str]:
         match = EXCLUSION_MARKER.search(text)
         if match is None:
             continue
-        reason = text[match.end() :].split("*/", maxsplit=1)[0].strip()
+        reason = text[match.end() :]
+        if "*/" in reason:
+            reason = reason.split("*/", maxsplit=1)[0]
+        reason = reason.strip()
         if not re.match(r"^--\s*\S", reason):
             problems.append(f"{path}:{line_number}：覆盖排除标记必须在同一行用 `--` 写明原因。")
     return problems
@@ -167,6 +179,107 @@ def python_report_files(
     return files
 
 
+@cache
+def _python_statement_ranges(source: str) -> tuple[list[tuple[int, int, int]], dict[int, int]]:
+    tree = ast.parse(source)
+    compound = (
+        ast.AsyncFunctionDef,
+        ast.ClassDef,
+        ast.FunctionDef,
+        ast.If,
+        ast.For,
+        ast.AsyncFor,
+        ast.While,
+        ast.With,
+        ast.AsyncWith,
+        ast.Try,
+        ast.ExceptHandler,
+        ast.Match,
+        ast.match_case,
+    )
+    docstrings = set()
+    for scope in ast.walk(tree):
+        body = getattr(scope, "body", None)
+        if isinstance(body, list) and body and isinstance(body[0], ast.Expr):
+            value = body[0].value
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                docstrings.add(id(body[0]))
+    ranges: list[tuple[int, int, int]] = []
+    decorators: dict[int, int] = {}
+    tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+    token_lines = [token.start[0] for token in tokens]
+    case_lines = [
+        token.start[0]
+        for token in tokens
+        if token.string == "case" and not token.line[: token.start[1]].strip()
+    ]
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.stmt, ast.ExceptHandler, ast.match_case)):
+            continue
+        if id(node) in docstrings:
+            continue
+        if isinstance(node, ast.match_case):
+            # The tree has no position for a `case`, and its pattern may start on a later line.
+            start = max(line for line in case_lines if line <= node.pattern.lineno)
+        else:
+            start = node.lineno
+        end = getattr(node, "end_lineno", None) or start
+        if isinstance(node, compound):
+            depth = 0
+            for token in tokens[bisect_left(token_lines, start) :]:
+                if token.type == tokenize.OP:
+                    if token.string in "([{":
+                        depth += 1
+                    elif token.string in ")]}":
+                        depth -= 1
+                    elif token.string == ":" and depth == 0:
+                        end = token.start[0]
+                        break
+        ranges.append((start, end, start))
+        if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef, ast.ClassDef)):
+            for decorator in node.decorator_list:
+                decorators.update(
+                    {
+                        line: node.lineno
+                        for line in range(
+                            decorator.lineno, (decorator.end_lineno or decorator.lineno) + 1
+                        )
+                    }
+                )
+    return ranges, decorators
+
+
+def statement_changed_lines(
+    path: str,
+    changed_lines: set[int],
+    source: str | None,
+    block: str,
+    coverage: FileCoverage | None = None,
+) -> set[int]:
+    """Map changed physical lines to executable statement start lines."""
+    if block in {"backend", "tutor"} and source is not None:
+        ranges, decorators = _python_statement_ranges(source)
+        mapped = set()
+        for line in changed_lines:
+            if line in decorators:
+                mapped.add(decorators[line])
+                continue
+            candidates = [item for item in ranges if item[0] <= line <= item[1]]
+            if candidates:
+                mapped.add(min(candidates, key=lambda item: (item[1] - item[0], item[0]))[2])
+        return mapped
+    if block == "web" and coverage is not None and coverage.statement_map:
+        mapped = set()
+        for line in changed_lines:
+            candidates = [item for item in coverage.statement_map if item[1] <= line <= item[2]]
+            if candidates:
+                mapped.add(min(candidates, key=lambda item: (item[2] - item[1], item[1]))[0])
+            elif line in coverage.executable:
+                mapped.add(line)
+        return mapped
+    return set(changed_lines)
+
+
 def lcov_report_files(paths: list[Path], block: str, root: Path = ROOT) -> dict[str, FileCoverage]:
     """Merge LCOV shards, summing hit counts for each source line."""
     hits: dict[str, dict[int, int]] = defaultdict(lambda: defaultdict(int))
@@ -183,9 +296,76 @@ def lcov_report_files(paths: list[Path], block: str, root: Path = ROOT) -> dict[
         path: FileCoverage(
             executable=frozenset(lines),
             executed=frozenset(line for line, count in lines.items() if count > 0),
+            statement_hits=tuple(((line, line, line), count) for line, count in lines.items()),
         )
         for path, lines in hits.items()
     }
+
+
+def json_report_files(paths: list[Path], block: str, root: Path = ROOT) -> dict[str, FileCoverage]:
+    """Merge Istanbul JSON reports, adding statement counts from every shard."""
+    counts: dict[str, dict[tuple[int, int, int], int]] = defaultdict(lambda: defaultdict(int))
+    for report_path in paths:
+        document = json.loads(report_path.read_text(encoding="utf-8"))
+        for raw_path, data in document.items():
+            path = normalize_path(data.get("path", raw_path), block, root)
+            # A file with only types or re-exports has no statement, but it was measured.
+            counts[path]
+            for key, location in data["statementMap"].items():
+                start = location["start"]["line"]
+                end = location["end"]["line"]
+                counts[path][(start, start, end)] += data["s"][key]
+    return {
+        path: FileCoverage(
+            executable=frozenset(item[0] for item in statements),
+            executed=frozenset(item[0] for item, count in statements.items() if count > 0),
+            statement_map=tuple(statements),
+            statement_hits=tuple(statements.items()),
+        )
+        for path, statements in counts.items()
+    }
+
+
+def merge_web_reports(
+    json_paths: list[Path], lcov_paths: list[Path], root: Path = ROOT
+) -> dict[str, FileCoverage]:
+    """Add the Node tests' hits to the statements Vitest lists for the same file.
+
+    Only Vitest decides what counts: Node's compiled output also has lines for imports and
+    signatures, and for code left out by an exclusion comment.
+    """
+    statements = json_report_files(json_paths, "web", root) if json_paths else {}
+    node_lines = lcov_report_files(lcov_paths, "web", root) if lcov_paths else {}
+    merged = {}
+    for path in statements.keys() | node_lines.keys():
+        statement_coverage = statements.get(path)
+        node_coverage = node_lines.get(path)
+        if statement_coverage is None:
+            merged[path] = node_coverage
+            continue
+        if node_coverage is None:
+            merged[path] = statement_coverage
+            continue
+
+        line_counts = {statement[0]: count for statement, count in node_coverage.statement_hits}
+        executed_statements = set(statement_coverage.executed)
+        statement_hits = dict(statement_coverage.statement_hits)
+        for statement, vitest_hits in statement_coverage.statement_hits:
+            start, range_start, range_end = statement
+            node_hits = sum(
+                count for line, count in line_counts.items() if range_start <= line <= range_end
+            )
+            if node_hits:
+                executed_statements.add(start)
+            statement_hits[statement] = vitest_hits + node_hits
+
+        merged[path] = FileCoverage(
+            executable=statement_coverage.executable,
+            executed=frozenset(executed_statements),
+            statement_map=statement_coverage.statement_map,
+            statement_hits=tuple(statement_hits.items()),
+        )
+    return merged
 
 
 def evaluate_block(changed: dict[str, set[int]], report: dict[str, FileCoverage]) -> BlockResult:
@@ -209,33 +389,107 @@ def evaluate_block(changed: dict[str, set[int]], report: dict[str, FileCoverage]
 
 def _diff(base: str, root: Path = ROOT) -> str:
     merge_base = subprocess.run(
-        ["git", "merge-base", base, "HEAD"],
+        ["git", "-c", "core.quotepath=false", "merge-base", base, "HEAD"],
         cwd=root,
         check=True,
         capture_output=True,
         text=True,
     ).stdout.strip()
     result = subprocess.run(
-        ["git", "diff", "--no-ext-diff", "--no-renames", "--unified=0", merge_base, "--"],
+        [
+            "git",
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--no-ext-diff",
+            "-M",
+            "--unified=0",
+            merge_base,
+            "--",
+        ],
         cwd=root,
         check=True,
         capture_output=True,
         text=True,
     )
     untracked = subprocess.run(
-        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+        [
+            "git",
+            "-c",
+            "core.quotepath=false",
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+        ],
         cwd=root,
         check=True,
         capture_output=True,
     ).stdout
+    deleted = subprocess.run(
+        [
+            "git",
+            "-c",
+            "core.quotepath=false",
+            "diff",
+            "--name-only",
+            "--diff-filter=D",
+            "-z",
+            merge_base,
+            "--",
+        ],
+        cwd=root,
+        check=True,
+        capture_output=True,
+    ).stdout
+    deleted_paths = [path.decode("utf-8") for path in filter(None, deleted.split(b"\0"))]
     additions = []
     for raw_path in filter(None, untracked.split(b"\0")):
         path = raw_path.decode("utf-8")
         if source_block(path) is None:
             continue
+        new_text = (root / path).read_text(encoding="utf-8")
+        rename_source = None
+        rename_ratio = 0.0
+        for old_path in deleted_paths:
+            if source_block(old_path) != source_block(path):
+                continue
+            old_text_result = subprocess.run(
+                ["git", "-c", "core.quotepath=false", "show", f"HEAD:{old_path}"],
+                cwd=root,
+                check=False,
+                capture_output=True,
+            )
+            if old_text_result.returncode != 0:
+                continue
+            old_text = old_text_result.stdout.decode("utf-8")
+            ratio = difflib.SequenceMatcher(None, old_text, new_text).ratio()
+            if ratio > rename_ratio:
+                rename_source, rename_ratio = old_path, ratio
+        if rename_source is not None and rename_ratio >= 0.5:
+            old_text = subprocess.run(
+                ["git", "-c", "core.quotepath=false", "show", f"HEAD:{rename_source}"],
+                cwd=root,
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+            patch = difflib.unified_diff(
+                old_text.splitlines(keepends=True),
+                new_text.splitlines(keepends=True),
+                fromfile=f"a/{rename_source}",
+                tofile=f"b/{path}",
+                n=0,
+            )
+            rows = list(patch)
+            if rows:
+                additions.append(f"diff --git a/{rename_source} b/{path}\n" + "".join(rows))
+            continue
         addition = subprocess.run(
             [
                 "git",
+                "-c",
+                "core.quotepath=false",
                 "diff",
                 "--no-index",
                 "--no-ext-diff",
@@ -280,6 +534,10 @@ def run(base: str, report_dir: Path, summary_path: str | None = None, root: Path
         return 1
 
     changes, markers = changed_sources(diff)
+    original_changes = {
+        block: {path: set(lines) for path, lines in files.items()}
+        for block, files in changes.items()
+    }
     problems = marker_problems(markers)
     python_files: dict[str, FileCoverage] = {}
     if any(changes[name] for name in ("backend", "tutor")):
@@ -298,11 +556,12 @@ def run(base: str, report_dir: Path, summary_path: str | None = None, root: Path
             except Exception as error:
                 problems.append(f"Python 覆盖报告无法合并：{error}")
 
-    reports: dict[str, dict[str, FileCoverage]] = {"backend": python_files, "tutor": python_files}
-    for block, pattern in (
-        ("web", "web.*.lcov"),
-        ("chat-engine", "chat-engine.lcov"),
-    ):
+    reports: dict[str, dict[str, FileCoverage]] = {
+        "backend": python_files,
+        "tutor": python_files,
+        "web": {},
+    }
+    for block, pattern in (("chat-engine", "chat-engine.lcov"),):
         paths = sorted(report_dir.glob(pattern))
         if changes[block] and not paths:
             problems.append(f"{block}：缺少 LCOV 覆盖报告。")
@@ -314,6 +573,54 @@ def run(base: str, report_dir: Path, summary_path: str | None = None, root: Path
                 problems.append(f"{block}：LCOV 覆盖报告无法读取：{error}")
         else:
             reports[block] = {}
+
+    web_json_paths = sorted(report_dir.glob("web.*.json"))
+    web_node_paths = sorted(report_dir.glob("web-node*.lcov"))
+    if changes["web"] and not web_json_paths:
+        problems.append("web：缺少 JSON 覆盖报告。")
+    if changes["web"] and not web_node_paths:
+        problems.append("web：缺少 Node LCOV 覆盖报告。")
+
+    if web_json_paths:
+        try:
+            vitest_report = json_report_files(web_json_paths, "web", root)
+            if not any(file.executed for file in vitest_report.values()):
+                problems.append("web：Vitest JSON 覆盖报告里没有一行被执行过，是测量出了问题。")
+        except (OSError, ValueError, KeyError) as error:
+            vitest_report = {}
+            problems.append(f"web：Vitest JSON 覆盖报告无法读取：{error}")
+    else:
+        vitest_report = {}
+
+    if web_node_paths:
+        try:
+            node_report = lcov_report_files(web_node_paths, "web", root)
+            if not any(file.executed for file in node_report.values()):
+                problems.append("web：Node LCOV 覆盖报告里没有一行被执行过，是测量出了问题。")
+        except (OSError, ValueError) as error:
+            node_report = {}
+            problems.append(f"web：Node LCOV 覆盖报告无法读取：{error}")
+    else:
+        node_report = {}
+
+    if web_json_paths or web_node_paths:
+        try:
+            reports["web"] = merge_web_reports(web_json_paths, web_node_paths, root)
+        except (OSError, ValueError, KeyError) as error:
+            reports["web"] = {}
+            problems.append(f"web：覆盖报告无法合并：{error}")
+
+    for block, files in changes.items():
+        for path, lines in files.items():
+            source_path = root / path
+            source = (
+                source_path.read_text(encoding="utf-8")
+                if block in {"backend", "tutor"} and source_path.is_file()
+                else None
+            )
+            files[path] = statement_changed_lines(
+                path, lines, source, block, reports[block].get(path)
+            )
 
     for block, report in reports.items():
         if changes[block] and report and not any(file.executed for file in report.values()):
@@ -352,7 +659,21 @@ def run(base: str, report_dir: Path, summary_path: str | None = None, root: Path
                 f"- `{block}`：{percentage:.1f}%（{result.covered}/{result.total}），通过。"
             )
         for path, missing_lines in result.missing.items():
-            lines.append(f"  - `{path}` 未覆盖行：{', '.join(map(str, missing_lines))}。")
+            uncovered = set(missing_lines)
+            changed_lines = original_changes[block][path]
+            source_path = root / path
+            source = (
+                source_path.read_text(encoding="utf-8")
+                if block in {"backend", "tutor"} and source_path.is_file()
+                else None
+            )
+            uncovered_changes = [
+                line
+                for line in sorted(changed_lines)
+                if statement_changed_lines(path, {line}, source, block, reports[block].get(path))
+                & uncovered
+            ]
+            lines.append(f"  - `{path}` 未覆盖行：{', '.join(map(str, uncovered_changes))}。")
 
     lines.extend(
         [
