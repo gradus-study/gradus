@@ -13,12 +13,6 @@ const pdf = (title: string) => ({
 const pageNumber = (page: Page) => page.getByRole("textbox", { name: "Page number" });
 const heading = (page: Page, title: string, number: number) => page.getByText(`${title}, page ${number}`, { exact: true });
 
-/** Opens the selected book. Selecting it rewrites the address, here twice, and a click before the last time is lost. */
-async function read(page: Page): Promise<void> {
-  await expect(page).toHaveURL(/[?&]book=.*[?&]dt_workspace=/);
-  await page.getByRole("link", { name: "Read", exact: true }).click();
-}
-
 /** Puts a book in a library of its own, without the upload dialog, and opens it. */
 async function openBook(page: Page, title: string): Promise<void> {
   await page.goto("/knowledge-bases");
@@ -36,7 +30,9 @@ async function openBook(page: Page, title: string): Promise<void> {
   expect(created.ok(), await created.text()).toBe(true);
   await page.reload();
   await page.getByRole("button", { name: `${title}, ${title}` }).click();
-  await read(page);
+  // On a freshly loaded page the address is rewritten twice, and a click on Read before the second time is lost.
+  await expect(page).toHaveURL(/[?&]book=.*[?&]dt_workspace=/);
+  await page.getByRole("link", { name: "Read", exact: true }).click();
   await expect(pageNumber(page)).toHaveValue("1");
 }
 
@@ -60,7 +56,8 @@ test("a PDF uploaded to a new library opens, and its pages turn", async ({ page 
   await upload.getByRole("button", { name: "Upload", exact: true }).click();
 
   await page.getByRole("tabpanel").getByRole("button", { name: title }).click();
-  await read(page);
+  await expect(page).toHaveURL(/[?&]book=/);
+  await page.getByRole("link", { name: "Read", exact: true }).click();
   await showOriginal(page, title);
   await expect(page.getByText(`Page 1 of ${PAGES}`)).toBeVisible();
 
