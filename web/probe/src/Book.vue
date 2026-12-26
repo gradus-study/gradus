@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import { onScopeDispose, ref } from "vue";
 import BookPage from "./BookPage.vue";
+import BookPdf from "./BookPdf.vue";
 import { follow } from "./follow";
 import { closedBook } from "./words";
 import { openBook } from "../../core/reading/open-book";
@@ -13,6 +14,7 @@ onScopeDispose(reading.close);
 const book = follow(reading.state);
 const outline = follow(reading.outline);
 const isImage = ref(false);
+const isPdf = ref(false);
 </script>
 
 <template>
@@ -29,7 +31,8 @@ const isImage = ref(false);
         <button :disabled="book.page === 1" @click="reading.goTo(book.page - 1)">上一页</button>
         <span data-page>{{ book.page }} / {{ book.pageCount ?? "?" }}</span>
         <button :disabled="book.page === book.pageCount" @click="reading.goTo(book.page + 1)">下一页</button>
-        <button v-if="book.views.length > 1" @click="isImage = !isImage">{{ isImage ? "看文字" : "看图片" }}</button>
+        <button v-if="book.file?.kind === 'pdf'" @click="isPdf = !isPdf">{{ isPdf ? "不看原书" : "看原书" }}</button>
+        <button v-if="book.views.length > 1 && !isPdf" @click="isImage = !isImage">{{ isImage ? "看文字" : "看图片" }}</button>
       </p>
       <details>
         <summary>目录</summary>
@@ -39,7 +42,9 @@ const isImage = ref(false);
           <button :disabled="!chapter.page" @click="reading.goTo(chapter.page!)">{{ chapter.title }}</button><br>
         </template>
       </details>
-      <BookPage :key="book.page" :page="reading.page(book.page)" :is-image="isImage || !book.views.includes('text')"
+      <BookPdf v-if="isPdf && book.file" :url="book.file.url" :page="book.page" :reading="reading"
+        @ask="(passage) => emit('ask', passage)" />
+      <BookPage v-else :key="book.page" :page="reading.page(book.page)" :is-image="isImage || !book.views.includes('text')"
         @again="reading.retryPage(book.page)" @ask="(passage) => emit('ask', passage)" />
     </template>
   </aside>

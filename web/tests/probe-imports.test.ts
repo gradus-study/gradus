@@ -1,5 +1,5 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
-// probe/ shows that an interface needs nothing but core/. dependency-cruiser cannot read .vue
+// probe/ shows that an interface needs nothing but core/ and page-view/. dependency-cruiser cannot read .vue
 // files here, as their compiler is not a package of this project.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -9,7 +9,7 @@ import test from "node:test";
 const web = process.cwd();
 const probe = path.join(web, "probe");
 const others = [
-  "app", "components", "context", "contracts", "core", "features", "hooks", "lib", "shared",
+  "app", "components", "context", "contracts", "core", "features", "hooks", "lib", "page-view", "shared",
 ];
 const IMPORT = /\b(?:from|import)\s*\(?\s*["'`]([^"'`\s<>]+)["'`]/g;
 
@@ -30,13 +30,13 @@ const packages = Object.keys({ ...manifest.dependencies, ...manifest.devDependen
 function isAllowed(file: string, name: string): boolean {
   if (name.startsWith(".")) {
     const target = path.relative(web, path.resolve(path.dirname(file), name));
-    return /^(?:probe|core)\//.test(target);
+    return /^(?:probe|core|page-view)\//.test(target);
   }
   return name.startsWith("node:")
     || packages.some((own) => name === own || name.startsWith(`${own}/`));
 }
 
-test("probe/ imports only core/, itself and its own packages", () => {
+test("probe/ imports only core/, page-view/, itself and its own packages", () => {
   const all = files(probe).flatMap((file) => importsOf(fs.readFileSync(file, "utf8"))
     .map((name) => ({ file, name })));
   assert.ok(all.some(({ name }) => name.includes("core/turn/chat")), "found the imports");

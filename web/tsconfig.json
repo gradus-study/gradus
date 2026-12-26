@@ -40,6 +40,7 @@
     "i18n/**/*.ts",
     "i18n/**/*.tsx",
     "lib/**/*.ts",
+    "page-view/**/*.ts",
     "lib/**/*.tsx",
     "shared/**/*.ts",
     "shared/**/*.tsx",

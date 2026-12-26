@@ -70,8 +70,8 @@ test("the build publishes PDF.js decoder assets for standalone deployments", () 
 });
 
 test("the reader gives PDF.js absolute same-origin decoder and CMap URLs", () => {
-  const loader = read("lib", "pdfjs-loader.ts");
-  const reader = read("features", "ui-layout", "tm", "reader", "PdfDocumentView.tsx");
+  const loader = read("page-view", "pdfjs.ts");
+  const reader = read("page-view", "pdf-view.ts");
   assert.match(loader, /new URL\(PDFJS_WASM_PATH, window\.location\.origin\)/);
   assert.match(loader, /new URL\(PDFJS_CMAP_PATH, window\.location\.origin\)/);
   assert.match(reader, /wasmUrl:\s*pdfjsWasmUrl\(\)/);
@@ -80,7 +80,7 @@ test("the reader gives PDF.js absolute same-origin decoder and CMap URLs", () =>
 });
 
 test("the reader loads the legacy PDF.js library and polyfilled worker", () => {
-  const loader = read("lib", "pdfjs-loader.ts");
+  const loader = read("page-view", "pdfjs.ts");
   const worker = read(
     "node_modules",
     "pdfjs-dist",

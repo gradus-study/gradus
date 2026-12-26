@@ -3,11 +3,11 @@
 // Derived from DeepTutor: web/lib/reading-selection.ts.
 
 /**
- * Selection geometry: browser client rects → normalised annotation rects.
+ * Selection geometry: browser client rects → places on a page.
  *
  * Everything here is pure so it can be tested without a DOM: callers pass the
- * rectangles they already measured. The output space is the one the store and
- * the PDF export both speak — 0..1 of the unit box, origin top-left.
+ * rectangles they already measured. The output space is 0..1 of the page, origin
+ * top-left, so a place stays the same through zoom and resizing.
  *
  * Two behaviours are worth stating, because both were failure modes in the
  * hand-rolled version:
@@ -28,14 +28,20 @@ export interface Box {
   height: number;
 }
 
-export type NormalisedRect = [number, number, number, number];
+/** A place on a page: 0..1, origin top-left. */
+export interface Rect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
 
 /** Rects thinner or shorter than this (in px) are selection artefacts. */
 const MIN_RECT_PX = 2;
 /** Vertical overlap ratio above which two rects count as the same line. */
 const SAME_LINE_OVERLAP = 0.5;
 
-function clamp01(value: number): number {
+export function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(0, value));
 }
@@ -82,50 +88,48 @@ export function mergeRectsByLine(rects: Box[]): Box[] {
  * Both inputs are viewport-space rects (what `getBoundingClientRect` returns),
  * so scroll position cancels out and no scroll offset is needed.
  */
-export function normaliseRects(rects: Box[], container: Box): NormalisedRect[] {
+export function normaliseRects(rects: Box[], container: Box): Rect[] {
   if (container.width <= 0 || container.height <= 0) return [];
   return mergeRectsByLine(rects)
-    .map((rect): NormalisedRect => {
-      const x0 = clamp01((rect.left - container.left) / container.width);
-      const y0 = clamp01((rect.top - container.top) / container.height);
-      const x1 = clamp01(
-        (rect.left + rect.width - container.left) / container.width,
-      );
-      const y1 = clamp01(
-        (rect.top + rect.height - container.top) / container.height,
-      );
-      return [
-        Math.min(x0, x1),
-        Math.min(y0, y1),
-        Math.max(x0, x1),
-        Math.max(y0, y1),
-      ];
-    })
-    .filter(([x0, y0, x1, y1]) => x1 - x0 > 0.001 && y1 - y0 > 0.001);
+    .map((rect): Rect => ({
+      x0: clamp01((rect.left - container.left) / container.width),
+      y0: clamp01((rect.top - container.top) / container.height),
+      x1: clamp01((rect.left + rect.width - container.left) / container.width),
+      y1: clamp01((rect.top + rect.height - container.top) / container.height),
+    }))
+    .filter(({ x0, y0, x1, y1 }) => x1 - x0 > 0.001 && y1 - y0 > 0.001);
 }
 
-/** Union of normalised rects, for positioning a popover over a selection. */
-export function unionRect(rects: NormalisedRect[]): NormalisedRect | null {
-  if (!rects.length) return null;
-  return [
-    Math.min(...rects.map((r) => r[0])),
-    Math.min(...rects.map((r) => r[1])),
-    Math.max(...rects.map((r) => r[2])),
-    Math.max(...rects.map((r) => r[3])),
-  ];
+/** Where the places of a page are on the screen, all together. */
+export function onScreen(rects: Rect[], page: Box): DOMRect {
+  const x0 = Math.min(...rects.map((rect) => rect.x0));
+  const y0 = Math.min(...rects.map((rect) => rect.y0));
+  const x1 = Math.max(...rects.map((rect) => rect.x1));
+  const y1 = Math.max(...rects.map((rect) => rect.y1));
+  return new DOMRect(
+    page.left + x0 * page.width,
+    page.top + y0 * page.height,
+    (x1 - x0) * page.width,
+    (y1 - y0) * page.height,
+  );
+}
+
+/** Lay an element over a place of its page. */
+export function placeAt(element: HTMLElement, { x0, y0, x1, y1 }: Rect): void {
+  const percent = (share: number) => `${Number((share * 100).toFixed(4))}%`;
+  Object.assign(element.style, {
+    left: percent(x0), top: percent(y0), width: percent(x1 - x0), height: percent(y1 - y0),
+  });
 }
 
 /**
- * Tidy a selected string for storage as a quote.
+ * Tidy a selected string for use as a quote.
  *
  * pdf.js text layers introduce line breaks wherever the PDF did, so the raw
- * selection is full of hard wraps. Collapsing them is what makes the quote
- * match the stored unit text server-side — the verification step that gates
- * `reader_goto` depends on it.
+ * selection is full of hard wraps.
  */
-export function cleanQuote(raw: string, limit = 2000): string {
-  const flat = (raw || "").replace(/\s+/g, " ").trim();
-  return flat.length <= limit ? flat : flat.slice(0, limit);
+export function cleanQuote(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim();
 }
 
 const MARGIN_NUMBER = /^\d{1,4}$/;
@@ -141,9 +145,6 @@ const MARGIN_NUMBER = /^\d{1,4}$/;
  * that is nothing but a short number and sits wholly outside the column the
  * selected words are set in is furniture, not text; a number inside that
  * column ("Figure 3", "1 Introduction") is kept.
- *
- * Only for what a question carries. A mark keeps the raw selection: that is
- * the string that matches the text layer when it is re-anchored.
  */
 export function selectionTextWithoutLineNumbers(range: Range): string | null {
   const container = range.commonAncestorContainer;
@@ -205,19 +206,4 @@ export function selectionTextWithoutLineNumbers(range: Range): string | null {
   // the dropped number left: "DeepTu-tor" reads, "DeepTu- tor" does not.
   const joined = parts.join("").replace(/(\p{L})-\s+(?=\p{L})/gu, "$1-");
   return cleanQuote(joined) || null;
-}
-
-/**
- * Which locator a selection belongs to, given the elements it spans.
- *
- * A selection dragged across a page boundary is attributed to where it
- * *started*, matching how the user thinks about it, instead of being rejected.
- */
-export function locatorOfSelection(
-  locators: Array<number | null>,
-): number | null {
-  for (const locator of locators) {
-    if (typeof locator === "number" && locator >= 1) return locator;
-  }
-  return null;
 }

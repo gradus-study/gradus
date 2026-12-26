@@ -1,3 +1,6 @@
+// Modified by the Gradus project, 2026.
+// SPDX-License-Identifier: Apache-2.0
+// Derived from DeepTutor: web/lib/pdfjs-loader.ts.
 /**
  * Single place pdf.js is loaded and configured.
  *
@@ -27,8 +30,8 @@ import type * as PdfjsModule from "pdfjs-dist";
 
 export type Pdfjs = typeof PdfjsModule;
 export type PdfDocument = Awaited<ReturnType<Pdfjs["getDocument"]>["promise"]>;
-export type PdfPageProxy = Awaited<ReturnType<PdfDocument["getPage"]>>;
 
+/** The interface has to serve these two; `scripts/copy-pdfjs-assets.mjs` copies them. */
 const PDFJS_WASM_PATH = "/pdfjs/wasm/";
 const PDFJS_CMAP_PATH = "/pdfjs/cmaps/";
 

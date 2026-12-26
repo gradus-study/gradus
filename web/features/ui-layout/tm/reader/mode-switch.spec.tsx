@@ -14,7 +14,7 @@ import type {
 
 import { ReaderScreen } from './ReaderScreen'
 
-vi.mock('@/lib/pdfjs-loader', () => ({
+vi.mock('@/page-view/pdfjs', () => ({
   outputScale: () => 1,
   pdfjsWasmUrl: () => '/wasm/',
   pdfjsCMapUrl: () => '/cmaps/',

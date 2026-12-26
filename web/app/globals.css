@@ -1,5 +1,6 @@
 /* Modified by the Gradus project, 2026. */
 @import "tailwindcss" source(none);
+@import "../page-view/page-view.css";
 @config "../tailwind.config.js";
 
 @theme {
@@ -1177,87 +1178,6 @@ body[data-picker-open] .dt-breathing-text {
   }
   .chat-preview-shell[data-watching-open="true"] {
     padding-left: 64%;
-  }
-}
-
-/* pdf.js text layer. Flattened from pdfjs-dist's own stylesheet (which uses
-   nested CSS this build's PostCSS pipeline does not compile) and scoped to the
-   class pdf.js itself sets. The spans are transparent and sit exactly over the
-   rendered glyphs — that alignment is what makes text selection in the reader
-   land on the words the user is pointing at. */
-.textLayer {
-  position: absolute;
-  inset: 0;
-  overflow: clip;
-  opacity: 1;
-  line-height: 1;
-  text-align: initial;
-  letter-spacing: normal;
-  word-spacing: normal;
-  text-size-adjust: none;
-  forced-color-adjust: none;
-  transform-origin: 0 0;
-  caret-color: CanvasText;
-  z-index: 0;
-  --min-font-size: 1;
-  --text-scale-factor: calc(
-    var(--total-scale-factor, 1) * var(--min-font-size)
-  );
-  --min-font-size-inv: calc(1 / var(--min-font-size));
-}
-.textLayer span,
-.textLayer br {
-  color: transparent;
-  position: absolute;
-  white-space: pre;
-  cursor: text;
-  transform-origin: 0% 0%;
-  user-select: text;
-}
-.textLayer > :not(.markedContent),
-.textLayer .markedContent span:not(.markedContent) {
-  z-index: 1;
-  --font-height: 0;
-  --scale-x: 1;
-  --rotate: 0deg;
-  font-size: calc(var(--text-scale-factor) * var(--font-height));
-  transform: rotate(var(--rotate)) scaleX(var(--scale-x))
-    scale(var(--min-font-size-inv));
-}
-.textLayer .markedContent {
-  display: contents;
-}
-.textLayer ::selection {
-  /* The glyphs are transparent, so the selection tint IS the affordance. */
-  background: rgb(59 130 246 / 0.32);
-}
-
-/* Highlight painted by `reader_goto`: pulses to catch the eye, then SETTLES at
-   a still-visible tint rather than fading away.
-   It persists until the next jump replaces it, because the question it answers
-   — "which words is the assistant citing?" — is one the reader asks while
-   reading the answer, not in the two seconds after the page moved. A highlight
-   that vanished on a timer was simply missed. */
-.dt-reader-flash {
-  background: rgb(96 165 250 / 0.3);
-  animation: dt-reader-flash 1.5s ease-out forwards;
-  mix-blend-mode: multiply;
-}
-@keyframes dt-reader-flash {
-  0%,
-  22% {
-    background: rgb(96 165 250 / 0.62);
-    box-shadow: 0 0 0 3px rgb(96 165 250 / 0.55);
-  }
-  100% {
-    background: rgb(96 165 250 / 0.3);
-    box-shadow: 0 0 0 1px rgb(96 165 250 / 0.28);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .dt-reader-flash {
-    animation: none;
-    box-shadow: 0 0 0 1px rgb(96 165 250 / 0.28);
   }
 }
 

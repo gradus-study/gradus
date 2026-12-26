@@ -50,7 +50,7 @@ vi.mock("@/hooks/useAuthStatus", () => ({
   useAuthStatus: () => ({ userId: "learner-1", loading: false }),
 }));
 
-vi.mock("@/lib/pdfjs-loader", () => ({
+vi.mock("@/page-view/pdfjs", () => ({
   outputScale: () => 1,
   pdfjsWasmUrl: () => "/pdfjs/wasm/",
   pdfjsCMapUrl: () => "/pdfjs/cmaps/",
