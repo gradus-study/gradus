@@ -255,18 +255,30 @@ class WriteOutlineTool(BaseTool):
             "turn_id": str(kwargs.get("_turn_id") or ""),
         }
 
+        def belongs_here() -> bool:
+            return CourseRecords().current_course_id(turn["session_id"], "") == course_id
+
         def save(*, check_only: bool) -> None:
             from deeptutor.learning.service import LearningService
 
             LearningService().write_first_outline(course_id, modules, check_only=check_only, **turn)
 
         async def write() -> ToolResult:
+            # Looked up first: a failure after the save would cast doubt on what was written.
+            facts = {
+                "course_id": course_id,
+                "name": course.canonical_name,
+                "this_conversation_belongs_to_it": await asyncio.to_thread(belongs_here),
+            }
             try:
                 await asyncio.to_thread(save, check_only=False)
             except (CourseError, ObjectiveRelationError) as exc:
                 return _refused(str(exc))
             return ToolResult(
-                content=f"Written: the outline of {course.canonical_name} was saved as confirmed."
+                content=(
+                    "Written: the outline was saved as confirmed. "
+                    f"{json.dumps(facts, ensure_ascii=False)}"
+                )
             )
 
         try:

@@ -99,7 +99,9 @@ class AcademicToolRegistry(ToolRegistry):
         return self._with_guide(resolved, result)
 
     async def _write(self, name: str, tool: str, reading: str, kwargs: dict[str, Any]) -> Any:
-        read = (reading, str(kwargs.get("course_id") or "").strip())
+        # Creating takes no course; one that the model adds must not hide that it read the list.
+        course = ANY_COURSE if reading == "list_courses" else str(kwargs.get("course_id") or "")
+        read = (reading, course.strip())
         # A reading in the same round does not count: the arguments were written without it.
         version = self._seen.get(read)
         if version is None:

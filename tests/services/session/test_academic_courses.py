@@ -318,6 +318,40 @@ async def test_a_conversation_of_another_course_stays_there(desk: Desk, env: Any
     assert (await env.binding(sid))["course_id"] == old["course_id"]
 
 
+@pytest.mark.parametrize("here", [True, False])
+async def test_the_outline_result_says_whether_the_conversation_is_of_that_course(
+    desk: Desk,
+    env: Any,  # noqa: F811
+    here: bool,
+) -> None:
+    old = await env.create_course("概率论", "math")
+    course = await env.create_course("线性代数", "math")
+    await desk.talk.lesson.ask("你好")
+    CourseStore().resolve(desk.talk.lesson.sid, (course if here else old)["course_id"])
+    client = await desk.ask(*outline(course["course_id"]), _say("大纲好了。"))
+    [card] = await desk.cards()
+    await desk.answer(card, USE)
+    await desk.end()
+    said = client.result("write")
+    facts, _ = json.JSONDecoder().raw_decode(said[said.index("{") :])
+    assert facts == {
+        "course_id": course["course_id"],
+        "name": "线性代数",
+        "this_conversation_belongs_to_it": here,
+    }
+
+
+async def test_a_course_id_that_creating_does_not_take_is_ignored(desk: Desk) -> None:
+    listing, _ = create()
+    call = _call("create_course", "create", name="线性代数", discipline="math", course_id="made-up")
+    client = await desk.ask(listing, call, _say("建好了。"))
+    [card] = await desk.cards()
+    await desk.answer(card, YES)
+    await desk.end()
+    assert "Written" in client.result("create")
+    assert len(desk.courses()) == 1
+
+
 async def test_creating_needs_a_look_at_the_courses_in_an_earlier_round(desk: Desk) -> None:
     call = _call("create_course", "early", name="线性代数", discipline="math")
     client = await desk.ask(call, _say("好。"))
