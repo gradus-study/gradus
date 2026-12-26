@@ -19,7 +19,7 @@
 |---|---|
 | `app/` | 页面和网址；`app/api/` 只转发，不写业务 |
 | `features/ui-layout/types.ts` 的 `UiLayoutSlots` | 布局能换哪些部分；`tm/index.ts` 的 `tmSlots` 是现在用的一套 |
-| `core/` | 和后端通信、浏览器存储、账号标识、对话连接、一轮对话的状态、加附件和上传（`core/composer/`）、把回答变成能显示的结构。普通的 TypeScript，新旧界面共用 |
+| `core/` | 和后端通信、浏览器存储、账号标识、对话连接、一轮对话的状态、加附件、上传和草稿（`core/composer/`）、把回答变成能显示的结构。普通的 TypeScript，新旧界面共用 |
 | `probe/` | 只用 `core/` 的最小 Vue 对话页，用来在真实服务器上检查 `core/`，不进镜像，见 [README](probe/README.md) |
 | `contracts/generated/api.ts` | 后端 HTTP 接口的类型 |
 | `contracts/generated/turn-protocol.ts`、`contracts/parse/` | 对话 WebSocket 的类型和解析，协议见 [browser-turn-protocol.md](../contracts/browser-turn-protocol.md) |
