@@ -80,6 +80,27 @@ describe("KnowledgeCatalog", () => {
     ]);
   });
 
+  it("keeps an unavailable library as a selectable tab without a book count", () => {
+    const catalog = KnowledgeCatalog.fromResponse(
+      rawCatalog({
+        libraries: [
+          rawLibrary({
+            kb_id: "admin:kb:unavailable",
+            name: "Temporarily closed",
+            available: false,
+            book_count: 0,
+          }),
+        ],
+      }),
+      { isAdmin: false },
+    );
+
+    expect(catalog.tabs().map((tab) => [tab.name, tab.count, tab.unavailable])).toEqual([
+      [null, 0, false],
+      ["Temporarily closed", 0, true],
+    ]);
+  });
+
   it("builds rows from the title, known authors and subject, without an edition", () => {
     const catalog = KnowledgeCatalog.fromResponse(
       rawCatalog({

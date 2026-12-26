@@ -740,12 +740,13 @@ export class KnowledgeCatalog {
 
   /** "All libraries", then the caller's own libraries, then the shared ones. */
   tabs(): LibraryTab[] {
-    const visible = this.libraries.filter(
-      (library) => this.isAdmin || library.available,
+    const own = this.libraries.filter((library) => library.source === "user");
+    const shared = this.libraries.filter((library) => library.source === "admin");
+    const allTab = KnowledgeCatalog.tabFor(
+      null,
+      null,
+      this.bookTotal(this.libraries.filter((library) => library.available)),
     );
-    const own = visible.filter((library) => library.source === "user");
-    const shared = visible.filter((library) => library.source === "admin");
-    const allTab = KnowledgeCatalog.tabFor(null, null, this.bookTotal(visible));
     return [allTab, ...[...own, ...shared].map((library) => KnowledgeCatalog.tabFor(library, library.kbId, library.bookCount))];
   }
 

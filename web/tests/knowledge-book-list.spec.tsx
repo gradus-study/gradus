@@ -255,4 +255,49 @@ describe("KnowledgeBookList", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
+
+  it("shows the unavailable message without an empty-library action", () => {
+    const unavailable = KnowledgeCatalog.fromResponse(
+      rawCatalog({
+        total: 0,
+        libraries: [
+          rawLibrary({
+            available: false,
+            book_count: 0,
+          }),
+        ],
+      }),
+      { isAdmin: false },
+    );
+
+    render(
+      list({
+        catalog: unavailable,
+        rows: [],
+        activeTab: unavailable.tabs()[1],
+        unavailableLibrary: true,
+        canUploadHere: true,
+      }),
+    );
+
+    expect(
+      screen.getByText("This knowledge base is temporarily unavailable. Try again later."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No books in this library yet")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
+  });
+
+  it("does not call the shelf empty while a library cannot be opened", () => {
+    const catalog = KnowledgeCatalog.fromResponse(
+      rawCatalog({ total: 0, libraries: [rawLibrary({ available: false, book_count: 0 })] }),
+      { isAdmin: false },
+    );
+    const { container } = render(list({ catalog, rows: [], activeTab: catalog.tabs()[0] }));
+
+    expect(
+      screen.getByText("Some knowledge bases are temporarily unavailable. Try again later."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No books in this library yet")).not.toBeInTheDocument();
+    expect(container.querySelector("[aria-live]")).toHaveTextContent("");
+  });
 });

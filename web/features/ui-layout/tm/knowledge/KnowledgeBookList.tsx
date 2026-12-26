@@ -70,6 +70,10 @@ export function KnowledgeBookList({
   const total = Math.max(0, catalog?.total ?? 0);
   const remaining = Math.max(0, total - rows.length);
   const visibleRows = [...pendingRows, ...rows];
+  // The books may all be in a library that cannot be opened, so this is not an empty shelf.
+  const mayHaveMore =
+    total === 0 && !hasFilter && !activeTab?.id &&
+    Boolean(catalog?.libraries.some((library) => !library.available));
 
   return (
     <div
@@ -79,7 +83,9 @@ export function KnowledgeBookList({
       className="kn-panel"
     >
       <p className="sr-only" aria-live="polite">
-        {status === "ready" ? t("{{count}} books", { count: total }) : ""}
+        {status === "ready" && !unavailableLibrary && !mayHaveMore
+          ? t("{{count}} books", { count: total })
+          : ""}
       </p>
 
       {status === "loading" || status === "idle" ? (
@@ -108,7 +114,11 @@ export function KnowledgeBookList({
         </div>
       ) : unavailableLibrary ? (
         <p className="tm-empty-tip" role="status">
-          {t("This knowledge base isn't available on the server.")}
+          {t("This knowledge base is temporarily unavailable. Try again later.")}
+        </p>
+      ) : mayHaveMore && pendingRows.length === 0 ? (
+        <p className="tm-empty-tip" role="status">
+          {t("Some knowledge bases are temporarily unavailable. Try again later.")}
         </p>
       ) : total === 0 && pendingRows.length === 0 ? (
         <div className="kn-empty">
