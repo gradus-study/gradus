@@ -277,17 +277,6 @@
       "order": 772
     },
     {
-      "reference": "deeptutor.api.routers.agent_config:router",
-      "options": {
-        "prefix": "/api/agent-config",
-        "tags": [
-          "agent-config"
-        ]
-      },
-      "auth": "learning",
-      "order": 790
-    },
-    {
       "reference": "deeptutor.api.routers.uploads:router",
       "options": {
         "prefix": "/files/uploads",
