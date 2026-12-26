@@ -36,7 +36,6 @@ else:  # pragma: no cover - optional dependency in lightweight envs
 
 from tests.api.knowledge_router.support import (
     _build_app,
-    _FakeInitializer,
     _invalid_upload_payload,
     _store_entry,
     _upload_payload,
@@ -46,7 +45,6 @@ from tests.api.knowledge_router.support import (
 
 def test_create_kb_does_not_require_llm_precheck(monkeypatch, tmp_path: Path) -> None:
     manager = knowledge_router_module.current_kb_manager()
-    monkeypatch.setattr(knowledge_router_module, "KnowledgeBaseInitializer", _FakeInitializer)
     # Patch the source module, not the router's namespace: the router does not
     # import this symbol at all, so a `raising=False` patch on it would create
     # an attribute nobody reads and the guard would pass no matter what.
@@ -54,11 +52,6 @@ def test_create_kb_does_not_require_llm_precheck(monkeypatch, tmp_path: Path) ->
         "deeptutor.services.llm.config.get_llm_config",
         lambda: (_ for _ in ()).throw(RuntimeError("should not be called")),
     )
-
-    async def _noop_init_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_initialization_task", _noop_init_task)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -73,16 +66,13 @@ def test_create_kb_does_not_require_llm_precheck(monkeypatch, tmp_path: Path) ->
     assert isinstance(body.get("task_id"), str) and body["task_id"]
     assert manager.config["knowledge_bases"]["kb-new"]["rag_provider"] == "cheap_first"
     assert manager.config["knowledge_bases"]["kb-new"]["needs_reindex"] is False
+    assert manager.config["knowledge_bases"]["kb-new"]["status"] == "ready"
+    assert (manager.base_dir / "kb-new" / "version-1").is_dir()
 
 
 def test_create_coerces_legacy_provider_to_cheap_first(monkeypatch, tmp_path: Path) -> None:
     """Unknown/removed provider strings silently normalize to cheap_first."""
     manager = knowledge_router_module.current_kb_manager()
-
-    async def _noop_init_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_initialization_task", _noop_init_task)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -93,19 +83,13 @@ def test_create_coerces_legacy_provider_to_cheap_first(monkeypatch, tmp_path: Pa
 
     assert response.status_code == 200
     assert manager.config["knowledge_bases"]["kb-legacy"]["rag_provider"] == "cheap_first"
+    assert manager.config["knowledge_bases"]["kb-legacy"]["status"] == "ready"
 
 
 @pytest.mark.parametrize("form", [{}, {"rag_provider": ""}])
 def test_create_defaults_new_kb_to_cheap_first(monkeypatch, tmp_path: Path, form) -> None:
     """A new KB with no provider named gets cheap_first, not the legacy default."""
     manager = knowledge_router_module.current_kb_manager()
-    monkeypatch.setattr(knowledge_router_module, "KnowledgeBaseInitializer", _FakeInitializer)
-
-    async def _noop_init_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_initialization_task", _noop_init_task)
-
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases",
@@ -115,6 +99,7 @@ def test_create_defaults_new_kb_to_cheap_first(monkeypatch, tmp_path: Path, form
 
     assert response.status_code == 200
     assert manager.config["knowledge_bases"]["kb-default"]["rag_provider"] == "cheap_first"
+    assert manager.config["knowledge_bases"]["kb-default"]["status"] == "ready"
 
 
 def test_create_rejects_invalid_files_before_registering_kb(monkeypatch, tmp_path: Path) -> None:
@@ -149,13 +134,6 @@ def test_create_rejects_invalid_kb_name_before_registering_kb(monkeypatch, tmp_p
 
 def test_create_normalizes_uploaded_extension_to_lowercase(monkeypatch, tmp_path: Path) -> None:
     manager = knowledge_router_module.current_kb_manager()
-    monkeypatch.setattr(knowledge_router_module, "KnowledgeBaseInitializer", _FakeInitializer)
-
-    async def _noop_init_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_initialization_task", _noop_init_task)
-
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases",
@@ -256,8 +234,7 @@ def test_upload_ready_kb_returns_task_id(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_upload_flips_ready_kb_to_processing_before_dispatch(monkeypatch, tmp_path: Path) -> None:
-    """An existing ready KB must not keep reporting ``ready`` between the
-    accepted upload response and the background task's first progress write."""
+    """The route persists queued state before the background task starts."""
     manager = knowledge_router_module.current_kb_manager()
     _store_entry(
         manager,
@@ -281,6 +258,5 @@ def test_upload_flips_ready_kb_to_processing_before_dispatch(monkeypatch, tmp_pa
     assert response.status_code == 200
     entry = manager.config["knowledge_bases"]["ready-kb"]
     assert entry["status"] == "processing"
-    # Stage must be a member of the frontend's LIVE_PROGRESS_STAGES set.
     assert entry["progress"]["stage"] == "starting"
     assert entry["progress"]["task_id"] == response.json()["task_id"]

@@ -301,13 +301,8 @@ async def test_remote_kb_rejects_ranged_file_read_without_creating_storage(
     assert not (manager.base_dir / "remote").exists()
 
 
-def test_upload_preserves_folder_structure(monkeypatch, tmp_path: Path) -> None:
+def test_upload_preserves_folder_structure(tmp_path: Path) -> None:
     manager = _ready_kb_manager(tmp_path)
-
-    async def _noop_upload_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_upload_processing_task", _noop_upload_task)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -320,13 +315,8 @@ def test_upload_preserves_folder_structure(monkeypatch, tmp_path: Path) -> None:
     assert (manager.base_dir / "kb" / "raw" / "MyFolder" / "sub" / "note.txt").is_file()
 
 
-def test_upload_allows_same_filename_in_different_folders(monkeypatch, tmp_path: Path) -> None:
+def test_upload_allows_same_filename_in_different_folders(tmp_path: Path) -> None:
     manager = _ready_kb_manager(tmp_path)
-
-    async def _noop_upload_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_upload_processing_task", _noop_upload_task)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -343,16 +333,11 @@ def test_upload_allows_same_filename_in_different_folders(monkeypatch, tmp_path:
     assert (manager.base_dir / "kb" / "raw" / "ModuleB" / "note.txt").is_file()
 
 
-def test_upload_places_a_batch_under_dest_subdir(monkeypatch, tmp_path: Path) -> None:
+def test_upload_places_a_batch_under_dest_subdir(tmp_path: Path) -> None:
     """A folder pick reports paths relative to the chosen directory, so its
     ancestors never reach the server. dest_subdir re-attaches the batch where
     it belongs instead of stacking every batch at the KB root (#866)."""
     manager = _ready_kb_manager(tmp_path)
-
-    async def _noop_upload_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_upload_processing_task", _noop_upload_task)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -370,15 +355,10 @@ def test_upload_places_a_batch_under_dest_subdir(monkeypatch, tmp_path: Path) ->
     assert not (raw / "DingTalkCLI").exists()
 
 
-def test_upload_dest_subdir_refuses_traversal(monkeypatch, tmp_path: Path) -> None:
+def test_upload_dest_subdir_refuses_traversal(tmp_path: Path) -> None:
     """dest_subdir is caller-supplied, so it goes through the same guard as a
     directory upload's own relative path — it can never escape raw/."""
     manager = _ready_kb_manager(tmp_path)
-
-    async def _noop_upload_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_upload_processing_task", _noop_upload_task)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -391,14 +371,9 @@ def test_upload_dest_subdir_refuses_traversal(monkeypatch, tmp_path: Path) -> No
     assert not (manager.base_dir.parent / "escaped").exists()
 
 
-def test_upload_without_dest_subdir_is_unchanged(monkeypatch, tmp_path: Path) -> None:
+def test_upload_without_dest_subdir_is_unchanged(tmp_path: Path) -> None:
     """The parameter is optional; omitting it keeps the previous placement."""
     manager = _ready_kb_manager(tmp_path)
-
-    async def _noop_upload_task(*_args, **_kwargs):
-        return None
-
-    monkeypatch.setattr(knowledge_router_module, "run_upload_processing_task", _noop_upload_task)
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(

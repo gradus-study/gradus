@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
+import sqlite3
 
 import pytest
 
@@ -11,7 +13,6 @@ from deeptutor.access.account import (
     get_current_user,
 )
 from tests._knowledge_router_import import import_knowledge_router
-from tests.rag_fixtures import seed_ready_fts
 
 try:
     from fastapi import FastAPI
@@ -92,7 +93,7 @@ def test_upload_task_marks_provider_failures_as_error(monkeypatch, tmp_path: Pat
     assert entry["progress"]["indexed_count"] == 0
 
 
-def test_upload_task_bootstraps_empty_cheap_first_kb(monkeypatch, tmp_path: Path) -> None:
+def test_upload_task_bootstraps_empty_cheap_first_kb(tmp_path: Path) -> None:
     """An empty CheapFirst KB (no version-N) must accept its first upload (#1481)."""
     base_dir = knowledge_router_module.current_kb_base_dir()
     kb_dir = base_dir / "kb"
@@ -119,18 +120,6 @@ def test_upload_task_bootstraps_empty_cheap_first_kb(monkeypatch, tmp_path: Path
     source = tmp_path / "README.md"
     source.write_text("hello", encoding="utf-8")
 
-    class _SuccessfulRagService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, *_args, **_kwargs) -> bool:
-            return True
-
-    monkeypatch.setattr(
-        "deeptutor.knowledge.add_documents.RAGService",
-        _SuccessfulRagService,
-    )
-
     asyncio.run(
         knowledge_router_module.run_upload_processing_task(
             owner=get_current_user(),
@@ -149,12 +138,16 @@ def test_upload_task_bootstraps_empty_cheap_first_kb(monkeypatch, tmp_path: Path
     assert entry.get("last_indexed_count") == 1
     assert entry.get("last_indexed_action") == "upload"
     metadata = json.loads((kb_dir / "metadata.json").read_text(encoding="utf-8"))
-    assert metadata.get("file_hashes")
+    assert metadata["file_hashes"] == {"README.md": hashlib.sha256(b"hello").hexdigest()}
+    from deeptutor.services.rag.pipelines.tm_fts import storage
+
+    database = storage.database_path(kb_dir / "version-1")
+    with sqlite3.connect(database) as connection:
+        contents = [row[0] for row in connection.execute("SELECT content FROM chunks")]
+    assert "hello" in "\n".join(contents)
 
 
-def test_upload_task_with_folder_root_preserves_subfolder_structure(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_upload_task_with_folder_root_preserves_subfolder_structure(tmp_path: Path) -> None:
     """A linked-folder sync (folder_root set) stages a nested file under the
     same relative subpath in raw/, instead of flattening it to its basename
     and colliding with a same-named file from another subfolder (#866)."""
@@ -183,18 +176,6 @@ def test_upload_task_with_folder_root_preserves_subfolder_structure(
     doc = linked_folder / "sub" / "note.md"
     doc.write_text("hello", encoding="utf-8")
 
-    class _SucceedingRagService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, *_args, **_kwargs) -> bool:
-            return True
-
-    monkeypatch.setattr(
-        "deeptutor.knowledge.add_documents.RAGService",
-        _SucceedingRagService,
-    )
-
     asyncio.run(
         knowledge_router_module.run_upload_processing_task(
             owner=get_current_user(),
@@ -218,17 +199,6 @@ def test_upload_progress_counts_completed_files_and_reports_reliable_stages(
     source = tmp_path / "ok.txt"
     source.write_text("ok", encoding="utf-8")
 
-    class _SuccessfulRagService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def add_documents(self, *_args, **_kwargs) -> bool:
-            return True
-
-    monkeypatch.setattr(
-        "deeptutor.knowledge.add_documents.RAGService",
-        _SuccessfulRagService,
-    )
     updates: list[tuple[str, int, int]] = []
     original_update = knowledge_router_module.ProgressTracker.update
 
@@ -289,26 +259,20 @@ def test_create_empty_cheap_first_kb_then_upload_and_retry(
     base.mkdir(exist_ok=True)
     monkeypatch.setattr(knowledge_router_module, "_assert_provider_ready", lambda *_a, **_k: None)
     calls = []
+    if first_upload_fails:
+        # Inject failure at the parser boundary: cheap_first's real indexing,
+        # publication, metadata, and retry paths remain under test.
+        import deeptutor.knowledge.add_documents as add_documents_module
 
-    class Rag:
-        def __init__(self, *_a, **_k):
-            pass
+        original_process = add_documents_module.DocumentAdder.process_new_documents
 
-        async def add_documents(self, kb_name, files, **_kwargs):
-            calls.append(list(files))
-            if first_upload_fails and len(calls) == 1:
+        async def fail_first(self, paths):
+            calls.append(list(paths))
+            if len(calls) == 1:
                 raise RuntimeError("temporary indexing failure")
-            version = base / kb_name / "version-1"
-            version.mkdir(exist_ok=True)
-            for name in ("docstore.json", "index_store.json"):
-                (version / name).write_text("{}")
-            (version / "meta.json").write_text(
-                json.dumps({"provider": "cheap_first", "version": "version-1"})
-            )
-            seed_ready_fts(version)
-            return True
+            return await original_process(self, paths)
 
-    monkeypatch.setattr("deeptutor.knowledge.add_documents.RAGService", Rag)
+        monkeypatch.setattr(add_documents_module.DocumentAdder, "process_new_documents", fail_first)
 
     async def workflow():
         await knowledge_router_module.create_knowledge_base(
@@ -348,6 +312,6 @@ def test_create_empty_cheap_first_kb_then_upload_and_retry(
         assert ProgressTracker("Medicine", base).get_progress()["stage"] == "completed"
         metadata = json.loads((kb_dir / "metadata.json").read_text())
         assert set(metadata["file_hashes"]) == {"first.txt", "second.txt"}
-        assert len(calls) == (3 if first_upload_fails else 2)
+        assert len(calls) == (3 if first_upload_fails else 0)
 
     asyncio.run(workflow())
