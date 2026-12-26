@@ -8290,7 +8290,8 @@ export interface components {
      *     ``book_id`` is computed from the request as it was written; to open the book
      *     use ``book.book_id``, which can differ.
      *
-     *     ``position`` is where the caller stopped reading, null when nothing is recorded.
+     *     ``position`` is where the caller stopped reading, null when nothing is recorded
+     *     or it could not be looked up.
      */
     readonly BookPresenceModel: {
       readonly book: components["schemas"]["CatalogBookModel"] | null;

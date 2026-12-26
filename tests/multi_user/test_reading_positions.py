@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+import sqlite3
 import time
 
 from fastapi import FastAPI
@@ -19,6 +20,7 @@ from tests.api.test_main_catalog_prebuild_lifespan import (
     _patch_lifespan_dependencies,
 )
 from tests.multi_user.test_kb_catalog_api import catalog as catalog
+from tests.multi_user.test_kb_catalog_api import make_kb, write_json
 
 pytestmark = pytest.mark.usefixtures("explicit_admin")
 
@@ -40,6 +42,12 @@ async def call(catalog, user, method, path, book=None, **kwargs):
 async def save(catalog, user, book, page, read_at):
     body = {"page": page, "read_at": read_at}
     return await call(catalog, user, "PUT", "/book/position", book, json=body)
+
+
+def item_of(user_id, book):
+    from deeptutor.services.kb_catalog.books import BookCatalog, CatalogRequest
+
+    return BookCatalog(is_admin=False, user_id=user_id, request=CatalogRequest()).find(*book)[1]
 
 
 async def position(catalog, user, book):
@@ -94,6 +102,8 @@ async def test_the_later_reading_wins_whichever_arrives_last(catalog) -> None:
     # The device that lost learns the position that holds.
     assert (late.status_code, late.json()) == (200, {"page": 30, "read_at": NOW - 10})
     assert (await position(catalog, catalog.alice, CALCULUS))["page"] == 30
+    # Of two readings at one time, the first to arrive stays.
+    assert (await save(catalog, catalog.alice, CALCULUS, 31, NOW - 10)).json()["page"] == 30
     # Going back to an earlier page later on is a later reading.
     await save(catalog, catalog.alice, CALCULUS, 7, NOW - 5)
     assert (await position(catalog, catalog.alice, CALCULUS))["page"] == 7
@@ -118,8 +128,20 @@ async def test_a_page_outside_the_book_is_refused(catalog) -> None:
     assert (await save(catalog, catalog.alice, CALCULUS, 400, NOW)).status_code == 200
     # Nothing says how long this one is.
     assert (await save(catalog, catalog.alice, FAILED, 4000, NOW)).status_code == 200
-    for read_at in (0, -5, "nan", "inf", None):
+    for read_at in (0, -5, "nan", None):
         assert (await save(catalog, catalog.alice, ALGEBRA, 1, read_at)).status_code == 422
+    # A number too large for a float is a time far ahead like any other.
+    huge = await call(
+        catalog,
+        catalog.alice,
+        "PUT",
+        "/book/position",
+        ALGEBRA,
+        content='{"page": 1, "read_at": 1e400}',
+        headers={"Content-Type": "application/json"},
+    )
+    assert huge.status_code == 200
+    assert huge.json()["read_at"] <= time.time()
 
 
 @pytest.mark.asyncio
@@ -152,6 +174,78 @@ async def test_a_deleted_book_is_unlisted_and_back_when_it_returns(catalog) -> N
     assert await position(catalog, catalog.alice, ALGEBRA) is None
     file.write_bytes(kept)
     assert await recent(catalog, catalog.alice) == [("algebra.pdf", 3), ("calculus.pdf", 12)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("known", ["size", "digest"])
+async def test_another_file_of_the_same_name_has_no_position(catalog, known) -> None:
+    await save(catalog, catalog.alice, CALCULUS, 300, NOW)
+    kb = catalog.root / "shared-x"
+    file = kb / "raw" / "calculus.pdf"
+    kept, hashes = file.read_bytes(), (kb / "metadata.json").read_text()
+    if known == "size":  # just uploaded: the recorded digest is still the old one, or none
+        file.write_bytes(b"%PDF-1.4 another and longer book")
+    else:
+        write_json(kb / "metadata.json", {"file_hashes": {"calculus.pdf": "9" * 64}})
+    assert await position(catalog, catalog.alice, CALCULUS) is None
+    assert await recent(catalog, catalog.alice) == []
+
+    file.write_bytes(kept)
+    (kb / "metadata.json").write_text(hashes)
+    assert await recent(catalog, catalog.alice) == [("calculus.pdf", 300)]
+
+
+@pytest.mark.asyncio
+async def test_an_old_position_does_not_block_the_file_that_replaced_it(catalog) -> None:
+    await save(catalog, catalog.alice, CALCULUS, 300, NOW)
+    file = catalog.root / "shared-x" / "raw" / "calculus.pdf"
+    file.write_bytes(b"%PDF-1.4 another and longer book")
+    assert (await save(catalog, catalog.alice, CALCULUS, 2, NOW - 5)).json()["page"] == 2
+    assert await recent(catalog, catalog.alice) == [("calculus.pdf", 2)]
+
+
+@pytest.mark.asyncio
+async def test_a_position_outlives_the_first_processing_of_its_file(catalog) -> None:
+    kb = catalog.root / "shared-x"
+    hashes = (kb / "metadata.json").read_text()
+    write_json(kb / "metadata.json", {"file_hashes": {}})
+    await save(catalog, catalog.alice, ALGEBRA, 9, NOW)
+    (kb / "metadata.json").write_text(hashes)
+    assert (await position(catalog, catalog.alice, ALGEBRA))["page"] == 9
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trouble", ["damaged", "locked", "no directory"])
+async def test_a_book_opens_when_positions_cannot_be_read(catalog, trouble) -> None:
+    from deeptutor.multi_user import paths
+
+    await save(catalog, catalog.alice, CALCULUS, 12, NOW)
+    file = paths.SYSTEM_ROOT / "reading" / "positions.sqlite3"
+    holder = None
+    if trouble == "damaged":
+        file.write_bytes(b"not a database" * 100)
+    elif trouble == "locked":
+        holder = sqlite3.connect(file)
+        holder.execute("BEGIN EXCLUSIVE")
+    else:
+        file.unlink()
+        file.parent.rmdir()
+        file.parent.write_text("in the way")
+    try:
+        started = time.monotonic()
+        reply = await call(catalog, catalog.alice, "GET", "/book", CALCULUS)
+        assert time.monotonic() - started < 5
+        assert reply.status_code == 200
+        assert reply.json()["book"]["title"] == "Calculus"
+        assert reply.json()["position"] is None
+        with pytest.raises((sqlite3.Error, OSError)):
+            await call(catalog, catalog.alice, "GET", "/reading")
+        if trouble != "locked":  # a write waits longer for its turn
+            with pytest.raises((sqlite3.Error, OSError)):
+                await save(catalog, catalog.alice, CALCULUS, 13, NOW + 1)
+    finally:
+        if holder is not None:
+            holder.close()
 
 
 @pytest.mark.asyncio
@@ -197,15 +291,18 @@ def test_writes_at_the_same_moment_leave_the_latest(catalog) -> None:
 
     positions = ReadingPositions(user_id=catalog.alice.id, is_admin=False)
 
+    with account_context(catalog.alice.id):
+        item = item_of(catalog.alice.id, CALCULUS)
+
     def write(page: int) -> None:
         with account_context(catalog.alice.id):
-            positions.save(*CALCULUS, page=page, read_at=NOW - 1000 + page)
+            positions.save(item, page=page, read_at=NOW - 1000 + page)
 
     pages = [*range(1, 60, 2), *range(60, 0, -2)]
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(write, pages))
     with account_context(catalog.alice.id):
-        assert positions.of(*CALCULUS).page == 60
+        assert positions.of(item).page == 60
 
 
 def test_a_moved_library_keeps_its_positions(catalog) -> None:
@@ -216,9 +313,8 @@ def test_a_moved_library_keeps_its_positions(catalog) -> None:
 
     positions = ReadingPositions(user_id=catalog.alice.id, is_admin=False)
     with account_context(catalog.alice.id), workspace_context():
-        # What the catalogue calls the library before and after.
-        old = f"account:{catalog.alice.id}:kb:alice-private"
-        positions.save(old, "mine.pdf", page=3, read_at=NOW - 10)
+        old = item_of(catalog.alice.id, ("user:kb:alice-private", "mine.pdf"))
+        positions.save(old, page=3, read_at=NOW - 10)
         target = ContentWorkspaceService().create_workspace("Research")["workspace_id"]
         move_kb("account:kb:alice-private", target)
         assert [(r.item.document_key, r.position.page) for r in positions.recent(5)] == [
@@ -228,23 +324,32 @@ def test_a_moved_library_keeps_its_positions(catalog) -> None:
             inside = positions.recent(5)
             assert [r.position.page for r in inside] == [3]
             item = inside[0].item
-            positions.save(item.kb_id, "mine.pdf", page=4, read_at=NOW)
+            assert item.kb_id != old.kb_id
+            positions.save(item, page=4, read_at=NOW)
         assert [r.position.page for r in positions.recent(5)] == [4]
         positions.clear(item.kb_id, "mine.pdf")
         assert positions.recent(5) == []
 
 
 def test_libraries_of_one_name_in_two_workspaces_stay_apart(catalog) -> None:
+    from deeptutor.access.knowledge import current_kb_base_dir
     from deeptutor.services.kb_catalog.reading import ReadingPositions
     from deeptutor.services.workspace import ContentWorkspaceService
     from deeptutor.services.workspace.context import workspace_context
 
     positions = ReadingPositions(user_id=catalog.alice.id, is_admin=False)
     with account_context(catalog.alice.id), workspace_context():
-        positions.save("user:kb:alice-private", "mine.pdf", page=3, read_at=NOW)
+        mine = ("user:kb:alice-private", "mine.pdf")
+        item = item_of(catalog.alice.id, mine)
+        positions.save(item, page=3, read_at=NOW)
         other = ContentWorkspaceService().create_workspace("Research")["workspace_id"]
         with workspace_context(other):
-            assert positions.of("user:kb:alice-private", "mine.pdf") is None
+            twin = make_kb(current_kb_base_dir(), "alice-private") / "raw" / "mine.pdf"
+            twin.write_bytes(b"%PDF-1.4 mine")
+            same = item_of(catalog.alice.id, mine)
+            assert same.size == item.size
+            assert positions.of(same) is None
+            assert positions.recent(5) == []
 
 
 def test_deleting_an_account_deletes_its_positions(catalog, monkeypatch) -> None:
@@ -257,17 +362,20 @@ def test_deleting_an_account_deletes_its_positions(catalog, monkeypatch) -> None
         for user in (catalog.alice, catalog.bob)
     }
 
+    with account_context(catalog.alice.id):
+        item = item_of(catalog.alice.id, CALCULUS)
+
     def stored() -> list[int]:
         found = []
         with account_context(catalog.admin.id):
             for positions in owners.values():
-                position = positions.of(*CALCULUS)
+                position = positions.of(item)
                 found.append(position.page if position else 0)
         return found
 
     with account_context(catalog.admin.id):
         for page, positions in enumerate(owners.values(), start=1):
-            positions.save(*CALCULUS, page=page, read_at=NOW)
+            positions.save(item, page=page, read_at=NOW)
     assert stored() == [1, 2]
     monkeypatch.setattr(account, "_handlers", defaultdict(list))
     _patch_lifespan_dependencies(monkeypatch)

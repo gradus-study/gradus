@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import sqlite3
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
@@ -19,6 +21,8 @@ from deeptutor.services.kb_catalog.books import (
     UnknownLibrary,
 )
 from deeptutor.services.kb_catalog.reading import ReadingPosition, ReadingPositions
+
+logger = logging.getLogger(__name__)
 
 DisciplineValue = Literal[
     "math",
@@ -215,7 +219,7 @@ class ReadingPositionModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     page: int = Field(ge=1, le=1_000_000)
-    read_at: float = Field(gt=0, allow_inf_nan=False)
+    read_at: float = Field(gt=0)
 
     @classmethod
     def of(cls, position: ReadingPosition) -> ReadingPositionModel:
@@ -249,7 +253,8 @@ class BookPresenceModel(BaseModel):
     ``book_id`` is computed from the request as it was written; to open the book
     use ``book.book_id``, which can differ.
 
-    ``position`` is where the caller stopped reading, null when nothing is recorded.
+    ``position`` is where the caller stopped reading, null when nothing is recorded
+    or it could not be looked up.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -412,9 +417,7 @@ class CatalogEndpoint:
             raise HTTPException(status_code=404, detail="Book not found")
         if item.page_count and position.page > item.page_count:
             raise HTTPException(status_code=422, detail="The book has no such page")
-        saved = reader.save(
-            item.kb_id, item.document_key, page=position.page, read_at=position.read_at
-        )
+        saved = reader.save(item, page=position.page, read_at=position.read_at)
         return ReadingPositionModel.of(saved)
 
     @staticmethod
@@ -451,7 +454,11 @@ class CatalogEndpoint:
         position = None
         if item is not None and item.document_key:
             reader = ReadingPositions(user_id=user_id, is_admin=is_admin)
-            position = reader.of(item.kb_id, item.document_key)
+            try:
+                position = reader.of(item)
+            except (sqlite3.Error, OSError):
+                # The book can be read without its position.
+                logger.exception("Could not look up a reading position")
         return BookPresenceModel(
             book_id=BookCatalog.book_id(kb_id, document_key),
             present=present,

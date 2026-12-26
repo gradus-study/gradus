@@ -19,6 +19,9 @@ from deeptutor.services.kb_catalog.books import BookCatalog, BookItem, CatalogRe
 # the wrong order can only be told apart if such times are kept as they are.
 _CLOCK_SKEW_SECONDS = 60
 
+# Opening a book waits for its position, and works without one.
+_READ_TIMEOUT_SECONDS = 1
+
 
 @dataclass(frozen=True, slots=True)
 class ReadingPosition:
@@ -53,9 +56,9 @@ class ReadingPositions:
         Raises:
             AccessError: 503 when it is undecided what the account may read.
         """
-        with _database() as db:
+        with _database(timeout=_READ_TIMEOUT_SECONDS) as db:
             rows = db.execute(
-                """SELECT kb_id, document_key, page, read_at FROM reading_positions
+                """SELECT kb_id, document_key, page, read_at, size, sha256 FROM reading_positions
                    WHERE user_id = ? ORDER BY read_at DESC""",
                 (self.user_id,),
             ).fetchall()
@@ -72,46 +75,52 @@ class ReadingPositions:
         queue = OcrQueue.snapshot_all()
         books: list[RecentBook] = []
         seen: set[tuple[str, str]] = set()
-        for kb_id, key, page, read_at in rows:
+        for kb_id, key, page, read_at, *file in rows:
             if len(books) == limit:
                 break
             book = (lasting[kb_id], key)
             library = libraries.get(book[0])
             if library is None or book in seen:
                 continue
-            seen.add(book)
             _, item = catalog.document(library, key, queue.get(library.queue_key, []))
-            if item is not None and item.document_key:
+            if item is not None and item.document_key and _is_file_of(item, *file):
+                seen.add(book)
                 books.append(RecentBook(item, ReadingPosition(page, read_at)))
         return books
 
-    def of(self, kb_id: str, document_key: str) -> ReadingPosition | None:
+    def of(self, item: BookItem) -> ReadingPosition | None:
         """The position in one book, or ``None`` when there is no record."""
-        with _database() as db:
+        with _database(timeout=_READ_TIMEOUT_SECONDS) as db:
             rows = db.execute(
-                """SELECT kb_id, page, read_at FROM reading_positions
+                """SELECT kb_id, page, read_at, size, sha256 FROM reading_positions
                    WHERE user_id = ? AND document_key = ? ORDER BY read_at DESC""",
-                (self.user_id, document_key),
+                (self.user_id, item.document_key),
             ).fetchall()
-        wanted = self._lasting_id(kb_id)
-        for stored, page, read_at in rows:
-            if self._lasting_id(stored) == wanted:
+        wanted = self._lasting_id(item.kb_id)
+        for kb_id, page, read_at, *file in rows:
+            if self._lasting_id(kb_id) == wanted and _is_file_of(item, *file):
                 return ReadingPosition(page, read_at)
         return None
 
-    def save(self, kb_id: str, document_key: str, *, page: int, read_at: float) -> ReadingPosition:
+    def save(self, item: BookItem, *, page: int, read_at: float) -> ReadingPosition:
         """Record a page unless a later reading is known; returns the position that holds."""
         now = time.time()
         if read_at > now + _CLOCK_SKEW_SECONDS:
             read_at = now
+        book = (self.user_id, self._lasting_id(item.kb_id), item.document_key)
         with _database() as db:
-            db.execute(
-                """INSERT INTO reading_positions VALUES (?, ?, ?, ?, ?)
-                   ON CONFLICT DO UPDATE SET page = excluded.page, read_at = excluded.read_at
-                   WHERE excluded.read_at > read_at""",
-                (self.user_id, self._lasting_id(kb_id), document_key, page, read_at),
-            )
-        return self.of(kb_id, document_key) or ReadingPosition(page, read_at)
+            db.execute("BEGIN IMMEDIATE")
+            known = db.execute(
+                """SELECT read_at, size, sha256 FROM reading_positions
+                   WHERE user_id = ? AND kb_id = ? AND document_key = ?""",
+                book,
+            ).fetchone()
+            if known is None or read_at > known[0] or not _is_file_of(item, *known[1:]):
+                db.execute(
+                    "INSERT OR REPLACE INTO reading_positions VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (*book, page, read_at, item.size, item.sha256),
+                )
+        return self.of(item) or ReadingPosition(page, read_at)
 
     def clear(self, kb_id: str, document_key: str) -> None:
         """Forget one book, whether or not the account can still open it."""
@@ -153,6 +162,14 @@ class ReadingPositions:
         return canonical_kb_id(kb_id)
 
 
+def _is_file_of(item: BookItem, size: int, sha256: str) -> bool:
+    """Whether a record was made in the file the book has now, not in another of its name.
+
+    A file has no digest until it is processed, so the size decides as well.
+    """
+    return size == item.size and (not sha256 or not item.sha256 or sha256 == item.sha256)
+
+
 def forget_account(user_id: str, _occurred_at: str) -> None:
     """Delete a deleted account's positions."""
     with _database() as db:
@@ -160,7 +177,7 @@ def forget_account(user_id: str, _occurred_at: str) -> None:
 
 
 @contextmanager
-def _database() -> Iterator[sqlite3.Connection]:
+def _database(*, timeout: float = 15) -> Iterator[sqlite3.Connection]:
     """One transaction on the store of all accounts.
 
     Administrators share one storage directory, so the records are told apart by
@@ -171,7 +188,7 @@ def _database() -> Iterator[sqlite3.Connection]:
 
     path = paths.SYSTEM_ROOT / "reading" / "positions.sqlite3"
     ensure_private_directory(path.parent)
-    with closing(sqlite3.connect(path, timeout=15)) as db, db:
+    with closing(sqlite3.connect(path, timeout=timeout)) as db, db:
         ensure_private_file(path)
         db.execute(
             """CREATE TABLE IF NOT EXISTS reading_positions (
@@ -180,6 +197,8 @@ def _database() -> Iterator[sqlite3.Connection]:
                    document_key TEXT NOT NULL,
                    page INTEGER NOT NULL,
                    read_at REAL NOT NULL,
+                   size INTEGER NOT NULL,
+                   sha256 TEXT NOT NULL,
                    PRIMARY KEY (user_id, kb_id, document_key)
                )"""
         )

@@ -954,7 +954,7 @@
       },
       "BookPresenceModel": {
         "additionalProperties": false,
-        "description": "One exact book's presence and catalogue row, independent of any page.\n\n``book`` is the row ``GET /books`` lists for it. It is null when the book is\nnot present, and for a waiting upload that a newer one of the same file\nreplaced.\n\n``book_id`` is computed from the request as it was written; to open the book\nuse ``book.book_id``, which can differ.\n\n``position`` is where the caller stopped reading, null when nothing is recorded.",
+        "description": "One exact book's presence and catalogue row, independent of any page.\n\n``book`` is the row ``GET /books`` lists for it. It is null when the book is\nnot present, and for a waiting upload that a newer one of the same file\nreplaced.\n\n``book_id`` is computed from the request as it was written; to open the book\nuse ``book.book_id``, which can differ.\n\n``position`` is where the caller stopped reading, null when nothing is recorded\nor it could not be looked up.",
         "properties": {
           "book": {
             "anyOf": [
