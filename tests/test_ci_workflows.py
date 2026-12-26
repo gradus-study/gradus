@@ -44,7 +44,12 @@ def test_workflows_read_only_by_default_and_never_run_untrusted_code_with_secret
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda path: path.name)
 def test_machines_come_from_the_repository_variable(path: Path) -> None:
     allowed = {"ubuntu-latest", """${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}"""}
-    assert {job["runs-on"] for job in load(path)["jobs"].values()} <= allowed
+    jobs = load(path)["jobs"]
+    # Playwright has no browsers for ubuntu-latest yet, so only this job names an older system.
+    browser = jobs.pop("browser", None)
+    assert {job["runs-on"] for job in jobs.values()} <= allowed
+    if browser:
+        assert browser["runs-on"] == """${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}"""
 
 
 def run_ci_result(results: dict[str, str]) -> int:
