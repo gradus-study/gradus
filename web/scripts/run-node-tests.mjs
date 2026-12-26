@@ -1,3 +1,4 @@
+// Modified by the Gradus project, 2026.
 import { readdirSync, rmSync, statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
@@ -56,5 +57,7 @@ run(process.execPath, [
   "-r",
   "./scripts/register-node-test-aliases.cjs",
   "--test",
+  // Options for node's test runner, such as a second reporter.
+  ...process.argv.slice(2),
   ...testFiles,
 ]);

@@ -1,7 +1,5 @@
 {"unindexed": "deeptutor.api.routers.ocr_admin"}
 {"unindexed": "deeptutor.api.routers.render_storage"}
-{"router": "deeptutor.api.routers.agent_config:router", "path": "/agents", "name": "get_agent_config", "kind": "http", "methods": ["GET"]}
-{"router": "deeptutor.api.routers.agent_config:router", "path": "/agents/{agent_type}", "name": "get_single_agent_config", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.attachments:router", "path": "/{session_id}/{attachment_id}/parse", "name": "get_attachment_parse", "kind": "http", "methods": ["GET"]}
 {"router": "deeptutor.api.routers.attachments:router", "path": "/{session_id}/{attachment_id}/parse/retry", "name": "retry_attachment_parse", "kind": "http", "methods": ["POST"]}
 {"router": "deeptutor.api.routers.attachments:router", "path": "/{session_id}/{attachment_id}/save", "name": "save_attachment", "kind": "http", "methods": ["POST"]}
