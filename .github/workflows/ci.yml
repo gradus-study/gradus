@@ -512,12 +512,10 @@ jobs:
       - name: Build chat-engine
         working-directory: packages/chat-engine
         run: npm ci && npm run build
+      # No proxy settings here: behind a proxy the app leaves the TypeScript engine for the Python one.
       - name: Engine tests
         env:
           COVERAGE_FILE: ${{ runner.temp }}/.coverage.backend.runtime
-          HTTP_PROXY: http://127.0.0.1:9
-          HTTPS_PROXY: http://127.0.0.1:9
-          NO_PROXY: localhost,127.0.0.1,testserver
         run: >-
           python -m pytest -q -rs -p no:cacheprovider -n "$PYTEST_WORKERS"
           -p pytest_cov --cov=deeptutor --cov-report= --junitxml="$RUNNER_TEMP/runtime-engine.xml"
