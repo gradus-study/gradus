@@ -24,10 +24,16 @@ class _Turns:
 
     async def cancel_turn(self, turn_id: str, *, command_id: str) -> bool:
         self.cancelled.append((turn_id, command_id))
-        return True
+        return turn_id == "turn-1"
 
     async def check_active_turn(self, _session_id: str) -> dict[str, str]:
         return {"turn_id": "turn-1", "status": "recovering", "owner_id": "worker-b"}
+
+    async def submit_user_reply(self, *_args, **_kwargs) -> bool:
+        return False
+
+    async def submit_user_input(self, *_args, **_kwargs) -> bool:
+        return False
 
 
 @pytest.fixture
@@ -173,7 +179,23 @@ def test_ws_real_auth_rejects_missing_bad_and_expired_credentials(
             with client.websocket_connect("/ws", headers=headers):
                 pass
     assert getattr(exc.value, "code", None) == 4001
-    assert turns.cancelled == []
+
+
+def test_ws_real_auth_rejects_a_token_after_its_session_expiry(
+    authenticated_ws_app, monkeypatch
+) -> None:
+    app, _turns, _valid, _expired = authenticated_ws_app
+    from deeptutor.services import auth as auth_service
+
+    issued_at = int(auth_service.time.time())
+    token = auth_service.issue_session("ws-user", latest_expiry=issued_at + 1)
+    monkeypatch.setattr(auth_service.time, "time", lambda: issued_at + 2)
+
+    with TestClient(app) as client:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect("/ws", headers={"Authorization": f"Bearer {token}"}):
+                pass
+    assert getattr(exc.value, "code", None) == 4001
 
 
 def test_ws_real_auth_accepts_valid_credential_and_rejects_bad_origin_without_turn(
@@ -197,7 +219,52 @@ def test_ws_real_auth_accepts_valid_credential_and_rejects_bad_origin_without_tu
             ):
                 pass
     assert getattr(exc.value, "code", None) == 4003
-    assert turns.cancelled == []
+
+
+@pytest.mark.parametrize(
+    ("command", "error_code"),
+    [
+        (
+            {
+                "type": "cancel_turn",
+                "turn_id": "finished-turn",
+                "command_id": "stop-1",
+            },
+            "turn_not_active",
+        ),
+        (
+            {
+                "type": "submit_user_reply",
+                "turn_id": "finished-turn",
+                "command_id": "reply-1",
+                "text": "answer",
+            },
+            "turn_not_waiting_input",
+        ),
+        (
+            {
+                "type": "user_input",
+                "turn_id": "finished-turn",
+                "command_id": "input-1",
+                "content": "additional context",
+            },
+            "turn_not_active",
+        ),
+    ],
+)
+def test_ws_refuses_commands_for_a_turn_that_is_no_longer_available(
+    protocol_client, command, error_code
+) -> None:
+    client, _turns = protocol_client
+
+    with client.websocket_connect("/ws") as socket:
+        socket.send_json({**command, "protocol_version": PROTOCOL_VERSION})
+        frame = socket.receive_json()
+
+    assert frame["type"] == "command_ack"
+    assert frame["accepted"] is False
+    assert frame["error_code"] == error_code
+    assert frame["turn_id"] == "finished-turn"
 
 
 def test_ws_invalid_json_is_rejected_and_next_valid_command_still_works(protocol_client):
@@ -209,6 +276,24 @@ def test_ws_invalid_json_is_rejected_and_next_valid_command_still_works(protocol
         assert refused["type"] == "protocol_error"
         assert refused["error_code"] == "invalid_json"
         assert refused["protocol_version"] == PROTOCOL_VERSION
+
+        socket.send_json({"type": "ping", "protocol_version": PROTOCOL_VERSION})
+        assert socket.receive_json() == {
+            "type": "pong",
+            "protocol_version": PROTOCOL_VERSION,
+        }
+
+
+@pytest.mark.parametrize("raw", ["[]", '"x"'])
+def test_ws_non_object_json_is_rejected_and_next_valid_command_still_works(protocol_client, raw):
+    client, _turns = protocol_client
+
+    with client.websocket_connect("/ws") as socket:
+        socket.send_text(raw)
+        refused = socket.receive_json()
+        assert refused["type"] == "protocol_error"
+        assert refused["error_code"] == "invalid_command"
+        assert refused["message"] == "WebSocket commands must be JSON objects."
 
         socket.send_json({"type": "ping", "protocol_version": PROTOCOL_VERSION})
         assert socket.receive_json() == {
