@@ -3,24 +3,79 @@
 
 from random import Random
 import re
+import unicodedata
 
 import pytest
 
-from deeptutor.services.session._turn_runtime_shared import (
-    _is_emphasis_normal_character,
-    _is_emphasis_punctuation_or_symbol,
-    _paired_emphasis_delimiters,
-    _protected_spans,
-    _repair_chinese_emphasis_for_persistence,
-    _repair_chinese_emphasis_line,
+from deeptutor.services.session.turn_runtime import (
+    repair_chinese_emphasis_for_persistence,
+    repair_chinese_emphasis_line,
 )
 from tests._support.timing import assert_scales_linearly
 
 
-# Preserve the pre-change insertion algorithm as a differential oracle.
+def _is_emphasis_normal_character(value: str | None) -> bool:
+    return bool(value and (value.isalpha() or value.isnumeric()))
+
+
+def _is_emphasis_punctuation_or_symbol(value: str | None) -> bool:
+    return bool(value and unicodedata.category(value)[0] in {"P", "S"})
+
+
+def _reference_pairs(line: str) -> list[tuple[str, int, int]]:
+    """Tokenize with a regex so the insertion oracle has no production parser."""
+    pending: dict[str, list[int]] = {"*": [], "**": []}
+    pairs = []
+    for token in re.finditer(r"\\.|[*]+", line):
+        marker = token[0]
+        if marker not in pending:
+            continue
+        before = line[token.start() - 1] if token.start() else None
+        after = line[token.end()] if token.end() < len(line) else None
+
+        def flanks(inside: str | None, outside: str | None) -> bool:
+            return bool(
+                inside
+                and not inside.isspace()
+                and (
+                    not _is_emphasis_punctuation_or_symbol(inside)
+                    or outside is None
+                    or outside.isspace()
+                    or _is_emphasis_punctuation_or_symbol(outside)
+                    or _is_emphasis_normal_character(outside)
+                )
+            )
+
+        if flanks(before, after) and pending[marker]:
+            pairs.append((marker, pending[marker].pop(), token.start()))
+        elif flanks(after, before):
+            pending[marker].append(token.start())
+    return pairs
+
+
+_REFERENCE_SPAN_RE = re.compile(
+    r"```[\s\S]*?```|`[^`\n]*`|"
+    r"\\\[[\s\S]*?\\\]|\\\([\s\S]*?\\\)|"
+    r"\$\$[\s\S]*?\$\$|\$(?!\s)(?:\\.|[^$\n])*?(?<!\s)\$"
+)
+
+
+def _reference_spans(content: str):
+    cursor = 0
+    while (match := _REFERENCE_SPAN_RE.search(content, cursor)) is not None:
+        prefix = content[: match.start()]
+        if match[0].startswith("$") and (len(prefix) - len(prefix.rstrip("\\"))) % 2:
+            cursor = match.start() + 1
+            continue
+        yield match.span()
+        cursor = match.end()
+
+
+# Keep slice-based insertion as an oracle for the linear builder, with its
+# own delimiter tokenizer and protected-span regex.
 def _old_repair_chinese_emphasis_line(line: str) -> str:
     insertions: set[int] = set()
-    for marker, left_opener, right_closer in _paired_emphasis_delimiters(line):
+    for marker, left_opener, right_closer in _reference_pairs(line):
         left_before = line[left_opener - 1] if left_opener else None
         left_inside = (
             line[left_opener + len(marker)] if left_opener + len(marker) < len(line) else None
@@ -65,7 +120,7 @@ def _old_repair_chinese_emphasis_for_persistence(content: str, language: str) ->
 
     pieces: list[str] = []
     cursor = 0
-    for start, end in _protected_spans(content):
+    for start, end in _reference_spans(content):
         pieces.append(content[cursor:start])
         protected.append(content[start:end])
         pieces.append(f"\x00CJK_PROTECTED_{len(protected) - 1}\x00")
@@ -121,11 +176,11 @@ def test_generated_answers_match_old_insertions_byte_for_byte(language: str | No
         contents.append("".join(random.choices(alphabet, k=random.randrange(200))))
 
     for content in contents:
-        actual = _repair_chinese_emphasis_for_persistence(content, language)
+        actual = repair_chinese_emphasis_for_persistence(content, language)
         expected = _old_repair_chinese_emphasis_for_persistence(content, language)
         assert actual.encode("utf-8") == expected.encode("utf-8"), repr(content)
         for line in content.split("\n"):
-            assert _repair_chinese_emphasis_line(line).encode("utf-8") == (
+            assert repair_chinese_emphasis_line(line).encode("utf-8") == (
                 _old_repair_chinese_emphasis_line(line).encode("utf-8")
             ), repr(line)
 
@@ -136,10 +191,10 @@ def test_many_insertions_scale_linearly() -> None:
     expected = "中文 *，重* 内容" * 25_000
     assert len(content) == 200_000
 
-    actual = _repair_chinese_emphasis_for_persistence(content, "zh")
+    actual = repair_chinese_emphasis_for_persistence(content, "zh")
     assert actual.encode("utf-8") == expected.encode("utf-8")
     assert_scales_linearly(
-        lambda text: _repair_chinese_emphasis_for_persistence(text, "zh"),
+        lambda text: repair_chinese_emphasis_for_persistence(text, "zh"),
         lambda n: "中文*，重*内容" * n,
         25_000,
     )
