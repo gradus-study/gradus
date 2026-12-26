@@ -20,6 +20,7 @@ from deeptutor.services.ocr import provider as ocr_provider
 from deeptutor.services.ocr.billing import LedgerAccounting, ServerBudget
 from deeptutor.services.ocr.interface import OcrDocument, OcrError, OcrFailure, OcrRequest
 from deeptutor.services.ocr.provider import SqliteOcrService
+from deeptutor.services.ocr.retention import discard_billing_contexts, stored_tasks
 from deeptutor.services.path_service import PathService
 from deeptutor.services.rag import (
     attachment_parse_status,
@@ -1392,6 +1393,36 @@ async def test_one_student_leaves_ocr_threads_for_others(tmp_path):
     for service, key in [*keys, (other, "other")]:
         assert (await finish(service, key)).state == "parsed"
     assert len(transport.calls) == 6
+
+    # Finished jobs gave their places back: the same student has two at once again.
+    transport.gate.clear()
+    again = [(mine[0], "again-0"), (mine[1], "again-1")]
+    try:
+        for service, key in again:
+            await service.submit(request(pdf(1), key))
+        async with asyncio.timeout(60):
+            while len(transport.calls) < 8:
+                await asyncio.sleep(0.02)
+    finally:
+        transport.gate.set()
+    for service, key in again:
+        assert (await finish(service, key)).state == "parsed"
+
+
+@pytest.mark.asyncio
+async def test_a_removed_file_can_be_recognised_again(tmp_path):
+    transport = FakeGradusOcr()
+    service = provider(tmp_path, transport)
+    await service.submit(request(pdf(1)))
+    assert (await finish(service)).state == "parsed"
+    discard_billing_contexts(service.root, ["opaque-scope"])
+    async with asyncio.timeout(10):
+        while stored_tasks(service.root):
+            await asyncio.sleep(0.01)
+
+    await service.submit(request(pdf(1)))
+    assert (await finish(service)).state == "parsed"
+    assert len(transport.calls) == 2
 
 
 @pytest.mark.asyncio

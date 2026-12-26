@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 import os
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -309,9 +309,21 @@ def test_startup_ensure_creates_missing_runtime_jsons_with_defaults(
     assert set(_read_json(settings_dir / "model_catalog.json")["services"]) == set(SERVICE_NAMES)
 
 
+RETIRED_ENGINES = [
+    "mineru",
+    "ovisocr",
+    "paddlevl",
+    "docling",
+    "liteparse",
+    "markitdown",
+    "tika",
+    "pymupdf4llm",
+]
+
+
 @pytest.mark.parametrize(
     "engine",
-    ["mineru", "ovisocr", "paddlevl", "docling", "liteparse", "markitdown", "tika", "pymupdf4llm"],
+    RETIRED_ENGINES,
 )
 def test_retired_document_parsing_engine_maps_to_default_with_warning(
     tmp_path: Path, engine: str
@@ -343,40 +355,47 @@ def test_retired_document_parsing_engine_maps_to_default_with_warning(
     assert loaded["engines"] == {"text_only": {}}
 
 
-def test_retired_engine_warning_is_emitted_once_in_a_fresh_process(tmp_path: Path) -> None:
-    settings_dir = tmp_path / "settings"
-    settings_dir.mkdir()
-    (settings_dir / "document_parsing.json").write_text(
-        json.dumps({"version": 2, "engine": "mineru", "engines": {}}), encoding="utf-8"
-    )
+def test_each_retired_engine_warns_once_per_process(tmp_path: Path) -> None:
     code = """
-import logging, sys
+import json, logging, sys
 from pathlib import Path
 from deeptutor.services.config.runtime_settings import RuntimeSettingsService
+
+warnings = []
+
+
 class Capture(logging.Handler):
-    def __init__(self):
-        super().__init__()
-        self.records = []
     def emit(self, record):
         if record.levelno >= logging.WARNING:
-            self.records.append(record.getMessage())
-handler = Capture()
-logging.getLogger("deeptutor.services.config.runtime_settings").addHandler(handler)
+            warnings.append(record.getMessage())
+
+
+logging.getLogger("deeptutor.services.config.runtime_settings").addHandler(Capture())
 service = RuntimeSettingsService(Path(sys.argv[1]), process_env={})
-service.load_document_parsing(include_process_overrides=False)
-service.load_document_parsing(include_process_overrides=False)
-print(len(handler.records), handler.records[0] if handler.records else "")
+path = service.path_for("document_parsing")
+path.parent.mkdir(parents=True, exist_ok=True)
+seen = {}
+for engine in json.loads(sys.argv[2]):
+    warnings.clear()
+    for _ in range(2):
+        # Loading may write the replacement back, so the old choice is stored again.
+        path.write_text(json.dumps({"version": 2, "engine": engine, "engines": {}}))
+        service.load_document_parsing(include_process_overrides=False)
+    seen[engine] = list(warnings)
+print(json.dumps(seen))
 """
     result = subprocess.run(
-        [sys.executable, "-c", code, str(settings_dir)],
+        [sys.executable, "-c", code, str(tmp_path / "settings"), json.dumps(RETIRED_ENGINES)],
         check=False,
         capture_output=True,
         text=True,
-        cwd=Path.cwd(),
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines()[0].startswith("1 ")
-    assert "is unavailable" in result.stdout
+    seen = json.loads(result.stdout.splitlines()[-1])
+    assert list(seen) == RETIRED_ENGINES
+    for engine, warnings in seen.items():
+        assert len(warnings) == 1, engine
+        assert "is unavailable" in warnings[0]
 
 
 def test_document_parsing_legacy_filename_rename(tmp_path: Path) -> None:

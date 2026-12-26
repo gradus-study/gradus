@@ -561,9 +561,11 @@ async def test_a_hung_endpoint_cannot_hang_the_turn(
 
     monkeypatch.setattr(llm_module, "complete", _never_answers)
     real_wait_for = asyncio.wait_for
+    deadlines: list[float] = []
 
     async def short_probe_deadline(awaitable, timeout, *args, **kwargs):
         if timeout > 2:
+            deadlines.append(timeout)
             timeout = 0.01
         return await real_wait_for(awaitable, timeout, *args, **kwargs)
 
@@ -575,7 +577,8 @@ async def test_a_hung_endpoint_cannot_hang_the_turn(
     assert not result.ok
     assert "No response within" in result.detail
     assert seen.get("max_retries") == 0, "a probe must not inherit the runtime's 8 retries"
-    assert result.elapsed_ms < 2_000, "the probe must finish inside the turn's patience"
+    assert len(deadlines) == 1
+    assert deadlines[0] <= 60, "the probe must finish inside the turn's patience"
 
 
 def test_the_first_run_offer_is_not_spent_by_an_ordinary_request(

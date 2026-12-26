@@ -23,19 +23,10 @@ def _catalog(locale: str) -> dict[str, str]:
     return json.loads((WEB / f"locales/{locale}/app.json").read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        "ja",
-        "JA",
-        " ja ",
-        "jp",
-        "japanese",
-        "Japanese",
-        "ja-JP",
-        "ja_JP",
-    ],
-)
+SPELLINGS = ["ja", "JA", " ja ", "jp", "japanese", "Japanese", "ja-JP", "ja_JP"]
+
+
+@pytest.mark.parametrize("raw", SPELLINGS)
 def test_launch_settings_accepts_japanese_spellings(raw: str, tmp_path: pathlib.Path) -> None:
     settings = tmp_path / "data" / "user" / "settings"
     settings.mkdir(parents=True)
@@ -43,7 +34,14 @@ def test_launch_settings_accepts_japanese_spellings(raw: str, tmp_path: pathlib.
     assert load_launch_settings(tmp_path).language == "ja"
 
 
-@pytest.mark.parametrize("raw", ["ja-JP", "japanese"])
+@pytest.mark.parametrize("raw", SPELLINGS)
+def test_backend_messages_accept_japanese_spellings(raw: str) -> None:
+    assert t("api.persona_not_found", language=raw, name="test") == (
+        "ペルソナが見つかりません：test"
+    )
+
+
+@pytest.mark.parametrize("raw", SPELLINGS)
 def test_interface_settings_entry_normalizes_japanese(
     raw: str, tmp_path: pathlib.Path, monkeypatch
 ):

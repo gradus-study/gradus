@@ -167,11 +167,12 @@ async def _stream_for(provider: object, monkeypatch, **request_kwargs):
             base_url="https://provider.example/v1",
         )
     )
+    if "max_completion_tokens" not in request_kwargs:
+        request_kwargs.setdefault("max_tokens", 32)
     return await client.chat.completions.create(
         model=request_kwargs.pop("model", "m"),
         messages=request_kwargs.pop("messages", []),
         stream=True,
-        max_tokens=request_kwargs.pop("max_tokens", 32),
         **request_kwargs,
     )
 
@@ -254,10 +255,11 @@ async def test_closing_native_stream_awaits_provider_cancellation(monkeypatch) -
     stream = await _stream_for(Provider(), monkeypatch)
     consuming = asyncio.create_task(stream.__anext__())
     await started.wait()
-    await stream.close()
-    with pytest.raises(StopAsyncIteration):
-        await consuming
+    await asyncio.wait_for(stream.close(), timeout=10)
+    # Before anything else is awaited: closing has to wait until the provider has stopped.
     assert stopped.is_set()
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(consuming, timeout=10)
 
 
 def test_agentic_sdk_does_not_multiply_the_loop_retry_budget():
@@ -798,7 +800,7 @@ async def test_anthropic_adapter_streams_openai_style_chunks(monkeypatch) -> Non
         monkeypatch,
         model="claude-test",
         messages=[{"role": "user", "content": "hello"}],
-        max_tokens=12,
+        max_completion_tokens=12,
         temperature=0.2,
     )
 
@@ -889,7 +891,7 @@ async def test_agentic_client_pool_reuses_and_bounds_clients(monkeypatch) -> Non
     await asyncio.sleep(0)
     # The product's bounded client pool retains two clients; the third build evicts the first.
     assert agentic_client.agentic_client_pool_size() == 2
-    assert clients[0].is_closed
+    assert [client.is_closed() for client in clients] == [True, True, False, False]
     await agentic_client.close_agentic_client_pool()
 
 
