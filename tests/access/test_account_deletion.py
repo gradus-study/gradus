@@ -10,6 +10,7 @@ from __future__ import annotations
 from copy import deepcopy
 import hashlib
 import json
+import sqlite3
 import threading
 
 import httpx
@@ -38,6 +39,7 @@ class Provider:
         ]
         self.writes: list[str] = []
         self.before_write = lambda operation: None
+        self.ignores_groups = False
 
     def add_user(self, user_id: str, name: str) -> None:
         self.users[user_id] = {
@@ -81,7 +83,8 @@ class Provider:
         elif operation == "update-user":
             user = next(u for u in self.users.values() if "gradus/" + u["name"] == params["id"])
             column = {"is_forbidden": "isForbidden", "groups": "groups"}[params["columns"]]
-            user[column] = body[column]
+            if not (column == "groups" and self.ignores_groups):
+                user[column] = body[column]
         return httpx.Response(
             200, json={"status": "ok", "data": deepcopy(data), "data2": total}, request=request
         )
@@ -259,6 +262,78 @@ def test_a_deletion_cut_short_never_leaves_more_allowed_than_before(provider, pe
     with pytest.raises(ProvisioningError, match="keeps its permissions"):
         delete(people)
     assert provider.naming("gradus/alice") == ["denied"]
+
+
+def test_a_denial_stays_while_the_default_groups_do(provider, people):
+    provider.permissions = [
+        permission("default", "tool:*", groups=["gradus/default-standard"]),
+        permission("denied", "tool:web_search", users=["gradus/alice"], effect="Deny"),
+    ]
+
+    def fail_second(operation):
+        # The first one shuts the account out.
+        if operation == "update-user" and operation in provider.writes:
+            raise httpx.ConnectError("synthetic outage")
+
+    provider.before_write = fail_second
+    with pytest.raises(ProvisioningError, match="keeps its permissions"):
+        delete(people)
+    groups = provider.users[people["alice"]]["groups"]
+    assert groups == ["gradus/all-users", "gradus/default-standard"]
+    assert provider.naming("gradus/alice") == ["denied"]
+
+    provider.before_write = lambda operation: None
+    assert delete(people)
+    assert provider.users[people["alice"]]["groups"] == []
+    assert provider.naming("gradus/alice") == []
+
+
+def test_groups_that_casdoor_did_not_clear_keep_the_account(provider, people):
+    provider.ignores_groups = True
+    with pytest.raises(ProvisioningError, match="keeps its permissions"):
+        delete(people)
+    assert identity.get_user("alice")["disabled"] is True
+
+
+@pytest.mark.parametrize("lock", ["system:default-editor", "user:alice"])
+def test_a_deletion_that_waits_too_long_for_an_edit_can_be_repeated(
+    provider, people, monkeypatch, lock
+):
+    """The next account of a batch is still deleted."""
+    from deeptutor.api.routers.auth import _delete_admin_user
+
+    scope, name = lock.split(":")
+    connect = sqlite3.connect
+    monkeypatch.setattr(
+        casdoor_grants.sqlite3, "connect", lambda path, timeout: connect(path, timeout=0.05)
+    )
+    provider.permissions = [permission("one", "tool:one", users=["gradus/alice"])]
+    with casdoor_grants._save_lock(people.get(name, name), scope=scope):
+        with account_context(people["boss"]):
+            assert _delete_admin_user("alice", None) == (
+                503,
+                "The account is disabled but keeps its permissions; delete it again",
+            )
+    assert identity.get_user("alice")["disabled"] is True
+    assert provider.naming("gradus/alice") == ["one"]
+    with account_context(people["boss"]):
+        assert _delete_admin_user("alice", None) == (200, "")
+    assert provider.permissions == []
+
+
+def test_an_account_renamed_in_casdoor_is_not_reported_as_cleared(provider, people):
+    provider.permissions = [permission("one", "tool:one", users=["gradus/renamed"])]
+    provider.users[people["alice"]]["name"] = "renamed"
+    with pytest.raises(ProvisioningError, match="another name") as caught:
+        delete(people)
+    assert caught.value.category == "retry_required"
+    assert identity.get_user("alice")["disabled"] is True
+    assert provider.naming("gradus/renamed") == ["one"]
+
+    provider.users[people["alice"]]["name"] = "alice"
+    provider.permissions[0]["users"] = ["gradus/alice"]
+    assert delete(people)
+    assert (identity.get_user("alice"), provider.permissions) == (None, [])
 
 
 def test_an_account_casdoor_no_longer_has_is_cleared(provider, people):

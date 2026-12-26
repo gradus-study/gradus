@@ -51,6 +51,7 @@ def install(monkeypatch):
     _grants.clear()
     runtime_rows = {}
     deleted_rows = set()
+    user_groups = {}
 
     class InMemoryCasdoorBackend(CasdoorBackend):
         """Drive mock policy calls inline, including synchronous feature callers.
@@ -151,15 +152,22 @@ def install(monkeypatch):
             data = None if row is None else {
                 "id": uid, "owner": "gradus", "name": casdoor_name(uid, row["username"]),
                 "isForbidden": row.get("disabled", False), "isDeleted": False,
-                "groups": [
+                "groups": user_groups.get(uid, [
                     group.removeprefix("group:")
                     for subject, group in remote.policies["memberships"]
                     if subject == "gradus/" + casdoor_name(uid, row["username"])
-                ],
+                ]),
             }
         elif operation == "get-roles":
             data = []
         elif operation == "update-user":
+            assert request.url.params["columns"] == "groups"
+            uid = next(
+                row["id"]
+                for row in accounts
+                if "gradus/" + casdoor_name(row["id"], row["username"]) == request.url.params["id"]
+            )
+            user_groups[uid] = json.loads(request.content)["groups"]
             data = "Affected"
         elif operation == "get-permissions":
             # Casdoor filters with a substring match on the stored field.

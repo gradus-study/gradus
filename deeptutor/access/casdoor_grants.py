@@ -568,9 +568,14 @@ def clearing_account(user_id, *, actor):
     Nothing can be granted to the account until the caller is done. After a failure it can be
     called again and goes on with what is left.
     """
-    with _save_lock("default-editor", scope="system"), _save_lock(user_id):
+    with ExitStack() as locks:
         try:
+            locks.enter_context(_save_lock("default-editor", scope="system"))
+            locks.enter_context(_save_lock(user_id))
             _clear_account(user_id, actor=actor)
+        except _RenamedAccount as exc:
+            logger.error("Casdoor names a deleted account differently user_id=%s", user_id)
+            raise ProvisioningError(str(exc), category="retry_required") from None
         except Exception as exc:
             logger.error(
                 "Casdoor permissions of a deleted account remain user_id=%s reason=%s",
@@ -584,6 +589,10 @@ def clearing_account(user_id, *, actor):
         yield
 
 
+class _RenamedAccount(ProvisioningError):
+    """Casdoor holds the permissions under a name this app does not know."""
+
+
 def _clear_account(user_id, *, actor):
     from deeptutor.multi_user.identity import get_user_by_id
 
@@ -594,6 +603,22 @@ def _clear_account(user_id, *, actor):
     writer = _writer()
     try:
         subject = writer.config.organization + "/" + name
+
+        def account():
+            """The account in Casdoor; None if it is gone there."""
+            user = writer.read(
+                "user", {"owner": writer.config.organization, "id": user_id}, by_id=True
+            )
+            if user is None:
+                return None
+            if user.get("id") != user_id or user.get("owner") != writer.config.organization:
+                raise ProvisioningError("account identity mismatch")
+            if user.get("name") != name:
+                raise _RenamedAccount(
+                    "The account is disabled, but Casdoor has it under another name, so its"
+                    " permissions were left alone; whoever runs the server has to settle the name first"
+                )
+            return user
 
         def naming(rows):
             return [row for row in rows if subject in (row.get("users") or [])]
@@ -608,22 +633,27 @@ def _clear_account(user_id, *, actor):
         def others(row):
             return [user for user in row["users"] if user != subject]
 
+        def remove(rows):
+            for row in rows:
+                if others(row) or row.get("groups") or row.get("roles"):
+                    writer.set_members("permission", row, others(row), actor=actor)
+                else:
+                    writer.delete_permission(row, actor=actor)
+
+        user = account()
         for role in naming(writer.role_rows()):
             writer.set_members("role", role, others(role), actor=actor)
-        # Denials last: a stop halfway must not leave more allowed than before.
-        for row in sorted(
-            permissions(), key=lambda row: str(row.get("effect") or "").lower() == "deny"
-        ):
-            if others(row) or row.get("groups") or row.get("roles"):
-                writer.set_members("permission", row, others(row), actor=actor)
-            else:
-                writer.delete_permission(row, actor=actor)
-        user = writer.read("user", {"owner": writer.config.organization, "id": user_id}, by_id=True)
+        # Denials go last, after the groups they narrow: the administrator may enable the
+        # account again after a stop halfway, and it must not be allowed more than before.
+        rows = permissions()
+        denials = [row for row in rows if str(row.get("effect") or "").lower() == "deny"]
+        remove(row for row in rows if row not in denials)
         if user is not None and user.get("groups"):
-            if user.get("id") != user_id or user.get("owner") != writer.config.organization:
-                raise ProvisioningError("account identity mismatch")
             writer.set_user_groups(user, [], actor=actor)
-        if permissions() or naming(writer.role_rows()):
+            if (account() or {}).get("groups"):
+                raise ProvisioningError("Group removal could not be verified")
+        remove(denials)
+        if permissions() or naming(writer.role_rows()) or (account() or {}).get("groups"):
             raise ProvisioningError("Permission removal could not be verified")
     finally:
         writer.close()
