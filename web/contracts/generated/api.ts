@@ -1399,8 +1399,8 @@ export interface paths {
       readonly cookie?: never;
     };
     /**
-     * Check whether one catalogue book still exists
-     * @description Answers for one exact library document, not for a page of the catalogue. A browser uses it to clear a deleted failed upload's tombstone without having to load every page of a large library.
+     * Get one catalogue book, or learn that it is gone
+     * @description Answers for one exact library document, not for a page of the catalogue, with the row the catalogue lists for it. A deleted book and a library the caller cannot see get the same answer. A browser opens a book with it, and clears a deleted failed upload's tombstone, without having to load every page of a large library.
      */
     readonly get: operations["book_presence_api_kb_catalog_book_get"];
     readonly put?: never;
@@ -8237,9 +8237,17 @@ export interface components {
     };
     /**
      * BookPresenceModel
-     * @description One exact book's presence, independent of any catalogue page.
+     * @description One exact book's presence and catalogue row, independent of any page.
+     *
+     *     ``book`` is the row ``GET /books`` lists for it. It is null when the book is
+     *     not present, and for a waiting upload that a newer one of the same file
+     *     replaced.
+     *
+     *     ``book_id`` is computed from the request as it was written; to open the book
+     *     use ``book.book_id``, which can differ.
      */
     readonly BookPresenceModel: {
+      readonly book: components["schemas"]["CatalogBookModel"] | null;
       /** Book Id */
       readonly book_id: string;
       /** Present */

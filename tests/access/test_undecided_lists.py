@@ -24,6 +24,7 @@ LISTS = [
     "/api/knowledge-bases/list?resource_library=true",
     "/api/dashboard/source-library/knowledge",
     "/api/kb-catalog/books",
+    "/api/kb-catalog/book?kb=admin:kb:visible&document_key=book.pdf",
     "/api/settings/workspace/resources",
 ]
 FAILURES = [httpx.ReadTimeout("slow"), httpx.ConnectError("down"), 502]
@@ -69,6 +70,25 @@ async def test_a_list_without_a_decision_asks_to_come_back(
     outage.clear()
     after = await http.get(url)
     assert (after.status_code, after.json()) == (before.status_code, before.json())
+
+
+@pytest.mark.asyncio
+async def test_a_book_is_not_called_gone_when_only_its_library_is_undecided(http, monkeypatch):
+    from deeptutor.access import knowledge
+    from deeptutor.core.errors import AccessError
+
+    url = "/api/kb-catalog/book?kb=admin:kb:visible&document_key=book.pdf"
+    before = await http.get(url)
+    assert before.json()["book"]["file_name"] == "book.pdf"
+
+    def undecided(_ref, **_kwargs):
+        raise AccessError(503, BUSY["detail"])
+
+    with monkeypatch.context() as patched:
+        patched.setattr(knowledge, "resolve_kb", undecided)
+        reply = await http.get(url)
+    assert (reply.status_code, reply.json()) == (503, BUSY)
+    assert (await http.get(url)).json() == before.json()
 
 
 @pytest.mark.asyncio

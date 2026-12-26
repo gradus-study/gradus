@@ -673,51 +673,144 @@ class BookCatalog:
                     matches[key].append(library.kb_id)
         return matches
 
-    def contains(self, kb_id: str, document_key: str) -> bool:
-        """Whether one exact document still exists in a visible library.
+    def find(self, kb_id: str, document_key: str) -> tuple[bool, BookItem | None]:
+        """Whether one exact document exists in a visible library, and its row.
 
         Unlike :meth:`build`, this answers for the whole library rather than a
         page: the OCR delete route needs a definitive "gone" signal that does
         not depend on how much of a large library a browser has loaded. Only
-        the named library is resolved, and the answer comes from that one
-        document's raw path or queue row instead of assembling every item.
+        the named library is resolved, and its documents are never walked.
+
+        The row is the one :meth:`build` lists, and ``None`` when it lists none
+        for a document that exists (an upload superseded by a newer one).
+
+        Raises:
+            AccessError: 503 when it is undecided whether the caller may read the library.
         """
         library = self._visible_library(kb_id)
-        if library is None or not library.available:
-            return False
         key = self._document_key(document_key)
-        if key is None:
-            return False
-        if self._raw_document_exists(library, key):
-            if self.is_admin:
-                return True
-            rows = OcrQueue.for_scope(library.queue_key)
-            excluded = [
-                row
-                for row in rows
-                if str(getattr(row, "state", "") or "") == OCR_EXCLUDED
-            ]
-            return not self._excluded_document(library, key, excluded)
+        if library is None or not library.available or key is None:
+            return False, None
         rows = OcrQueue.for_scope(library.queue_key)
-        return any(
-            str(getattr(row, "state", "") or "") not in {"ingested", OCR_EXCLUDED}
-            and self._document_key(str(getattr(row, "name", "") or "")) == key
+        if self._raw_document_exists(library, key):
+            excluded = [row for row in rows if str(getattr(row, "state", "") or "") == OCR_EXCLUDED]
+            if not self.is_admin and self._excluded_document(library, key, excluded):
+                return False, None
+            return True, self._one_item(library, key, rows, uploads=set())
+        uploads = {
+            self.book_id(library.kb_id, f"upload:{row.file_id}")
             for row in rows
+            if str(getattr(row, "state", "") or "") not in {"ingested", OCR_EXCLUDED}
+            and self._document_key(str(getattr(row, "name", "") or "")) == key
+        }
+        if not uploads:
+            return False, None
+        return True, self._one_item(library, key, rows, uploads=uploads)
+
+    def _one_item(
+        self, library: LibraryRow, key: str, rows: Sequence[Any], *, uploads: set[str]
+    ) -> BookItem | None:
+        """The listed row of document ``key``, or of the newest of ``uploads``."""
+        kb_dir = library.base_dir / library.name
+        hashes = RecordedHashes.of(kb_dir)
+        keys, rows = self._related(key, hashes, rows)
+        items, used = self._raw_items(
+            library,
+            kb_dir,
+            DocMetaStore.entries(kb_dir),
+            hashes,
+            rows,
+            documents=self._named_documents(kb_dir / "raw", keys),
         )
+        if uploads:
+            items = [
+                item for item in self._upload_items(library, rows, used) if item.book_id in uploads
+            ]
+        else:
+            items = [item for item in items if item.document_key == key]
+        return next(iter(self._with_lengths(items[:1], {library.kb_id: library})), None)
+
+    @classmethod
+    def _related(
+        cls, key: str, hashes: Mapping[str, str], rows: Sequence[Any]
+    ) -> tuple[set[str], list[Any]]:
+        """The documents and queue rows that decide which row ``key`` gets.
+
+        A queue row belongs to one document only, the first that matches it by
+        content or name, so the others it could belong to count as well.
+        For files of one name in several folders with no recorded content, that
+        is a guess, and here it can fall on another file than in the listing.
+        """
+
+        def named(value: str) -> set[str]:
+            return {value, value.rsplit("/", 1)[-1]}
+
+        candidates = [(row, str(row.sha256 or ""), cls._row_names(row)) for row in rows]
+        names, shas = named(key), {hashes.get(key, "")} - {""}
+        keys: set[str] = set()
+        related: set[str] = set()
+        while True:
+            found = [
+                entry
+                for entry in candidates
+                if str(entry[0].file_id) not in related
+                and (entry[1] in shas or not names.isdisjoint(entry[2]))
+            ]
+            if not found:
+                break
+            for row, sha, row_names in found:
+                related.add(str(row.file_id))
+                names |= row_names
+                shas |= {sha} - {""}
+            keys = {
+                name
+                for name, sha in hashes.items()
+                if sha in shas or not names.isdisjoint(named(name))
+            }
+            for name in keys:
+                names |= named(name)
+                shas.add(hashes[name])
+        return keys | names, [row for row in rows if str(row.file_id) in related]
+
+    @staticmethod
+    def _named_documents(raw: Path, keys: Iterable[str]) -> list[Path]:
+        """Those of ``keys`` that :func:`iter_kb_documents` would yield, in its order."""
+
+        def order(parts: tuple[str, ...]) -> list[tuple[int, str]]:
+            return [*((1, folder) for folder in parts[:-1]), (0, parts[-1])]
+
+        found: list[tuple[str, ...]] = []
+        for key in keys:
+            parts = tuple(key.split("/"))
+            if any(not part or part.startswith(".") for part in parts):
+                continue
+            path = raw.joinpath(*parts)
+            folders = [raw.joinpath(*parts[:depth]) for depth in range(1, len(parts))]
+            if path.is_file() and not any(folder.is_symlink() for folder in folders):
+                found.append(parts)
+        return [raw.joinpath(*parts) for parts in sorted(found, key=order)]
 
     def _visible_library(self, kb_id: str) -> LibraryRow | None:
-        """The one visible library ``kb_id`` names, or ``None`` for hidden/unknown."""
-        from deeptutor.access.knowledge import list_visible_knowledge_bases
+        """The one visible library ``kb_id`` names, or ``None`` for hidden/unknown.
 
-        row = next(
-            (
-                item
-                for item in list_visible_knowledge_bases()
-                if str(item.get("id") or "") == kb_id
-            ),
-            None,
-        )
-        return self._library(row) if row is not None else None
+        Takes the id of a catalogue row as well as the one the library list
+        uses: for the caller's own library they differ.
+        """
+        from deeptutor.access.knowledge import list_visible_knowledge_bases
+        from deeptutor.services.workspace.knowledge import canonical_kb_id
+
+        wanted = {kb_id, canonical_kb_id(kb_id)}
+        names = {value.rsplit(":kb:", 1)[-1] for value in wanted}
+        rows = list_visible_knowledge_bases()
+        for row in rows:
+            if str(row.get("id") or "") in wanted:
+                return self._library(row, undecided_is_error=True)
+        for row in rows:
+            if str(row.get("name") or "") in names:
+                library = self._library(row, undecided_is_error=True)
+                if library is not None and library.kb_id in wanted:
+                    return library
+        return None
 
     @classmethod
     def _document_key(cls, value: str) -> str | None:
@@ -779,7 +872,9 @@ class BookCatalog:
             libraries.append(library)
         return libraries
 
-    def _library(self, row: dict[str, Any]) -> LibraryRow | None:
+    def _library(
+        self, row: dict[str, Any], *, undecided_is_error: bool = False
+    ) -> LibraryRow | None:
         """One visible row as a catalogue library, or ``None`` when it is not one."""
         from deeptutor.access.knowledge import manager_for_resource, resolve_kb
 
@@ -789,8 +884,9 @@ class BookCatalog:
             return None
         try:
             resource = resolve_kb(kb_id)
-        except (AccessError, ValueError, OSError):
-            if self._require_complete_inventory:
+        except (AccessError, ValueError, OSError) as exc:
+            undecided = isinstance(exc, AccessError) and exc.status_code == 503
+            if self._require_complete_inventory or (undecided_is_error and undecided):
                 raise
             return None
         try:
@@ -951,7 +1047,10 @@ class BookCatalog:
         entries: dict[str, dict[str, Any]],
         hashes: dict[str, str],
         rows: Sequence[Any],
+        *,
+        documents: Iterable[Path] | None = None,
     ) -> tuple[list[BookItem], set[str]]:
+        """The rows of ``documents`` (default: all of them) and the queue rows they took."""
         raw = kb_dir / "raw"
         if not raw.is_dir() or not raw_dir_allowed(library.base_dir, kb_dir):
             return [], set()
@@ -961,7 +1060,7 @@ class BookCatalog:
         known = set(hashes.values())
         items: list[BookItem] = []
         used: set[str] = set()
-        for path in iter_kb_documents(raw):
+        for path in iter_kb_documents(raw) if documents is None else documents:
             try:
                 info = path.stat()
             except OSError:
@@ -1044,6 +1143,14 @@ class BookCatalog:
         return items
 
     @staticmethod
+    def _row_names(row: Any) -> set[str]:
+        """The file names a queue row answers to: its own, and those it stands in for."""
+        name = str(row.name or "")
+        others = (getattr(row, attr, None) for attr in ("duplicate_of", "replaces"))
+        values = (name, name.rsplit("/", 1)[-1], *others)
+        return {str(value) for value in values if value}
+
+    @staticmethod
     def _rows_by_sha(rows: Sequence[Any]) -> dict[str, Any]:
         """Newest non-excluded row per sha; an excluded row is its own book."""
         out: dict[str, Any] = {}
@@ -1065,15 +1172,8 @@ class BookCatalog:
         for row in sorted(rows, key=lambda item: float(item.updated_at)):
             if str(row.state or "") == OCR_EXCLUDED:
                 continue
-            names = [str(row.name or "")]
-            names.append(Path(names[0]).name)
-            for attr in ("duplicate_of", "replaces"):
-                value = getattr(row, attr, None)
-                if value:
-                    names.append(str(value))
-            for name in names:
-                if name:
-                    out[name] = row
+            for name in BookCatalog._row_names(row):
+                out[name] = row
         return out
 
     @staticmethod
@@ -1092,15 +1192,8 @@ class BookCatalog:
             sha = str(row.sha256 or "")
             if sha:
                 by_sha[sha] = row
-            names = [str(row.name or "")]
-            names.append(Path(names[0]).name)
-            for attr in ("duplicate_of", "replaces"):
-                value = getattr(row, attr, None)
-                if value:
-                    names.append(str(value))
-            for name in names:
-                if name:
-                    by_name[name] = row
+            for name in BookCatalog._row_names(row):
+                by_name[name] = row
         return by_sha, by_name
 
     # ------------------------------------------------------------------ one book
