@@ -20,7 +20,7 @@
     "version": 1
   },
   "dialogue/planner/core": {
-    "sha256": "9cdd42a71fc2f59047e5c4760286895e6ca1242f9a470c9e468e9cace1a4851d",
+    "sha256": "5ce53b0172c9c86b5608dde49c2974386c851939646552cce9d20690f7fe5cdc",
     "version": 61
   },
   "dialogue/planner/runtime/course_points": {
@@ -44,7 +44,7 @@
     "version": 6
   },
   "dialogue/planner/wiki/A3-why-or-what-for": {
-    "sha256": "a35ad2ae160980cf423ceacc531039cc39165c6462b64d9b8abe3d2202bb43b1",
+    "sha256": "13a6e71b9b22950e972505d13106bfaebf599a34c6c5cadbba883fb15923b242",
     "version": 7
   },
   "dialogue/planner/wiki/A4-overview-first": {
