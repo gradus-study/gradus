@@ -1,18 +1,18 @@
 <svg class="fig" viewBox="8 8 344 440" role="img" aria-label="有想法后可以直接做，也可以先放 demo 开讨论，最后都是开 PR，审过合入">
-  <g class=""><rect class="" x="110" y="10" width="140" height="44" rx="8"/><text class="" x="180" y="38">有个想法</text></g>
+  <g><rect x="110" y="10" width="140" height="44" rx="8"/><text x="180" y="38">有个想法</text></g>
   <path class="w" d="M150 57V84H85V104"/>
   <path class="h" d="M85 110l-4.5 -8h9z"/>
   <path class="w" d="M210 57V84H275V104"/>
   <path class="h" d="M275 110l-4.5 -8h9z"/>
-  <g class=""><rect class="" x="10" y="113" width="150" height="58" rx="8"/><text class="" x="85" y="139">直接做</text><text class="sub" x="85" y="159">只影响一块的</text></g>
-  <g class=""><rect class="" x="200" y="113" width="150" height="58" rx="8"/><text class="" x="275" y="139">放 demo</text><text class="sub" x="275" y="159">界面类、拿不准的</text></g>
+  <g><rect x="10" y="113" width="150" height="58" rx="8"/><text x="85" y="139">直接做</text><text class="sub" x="85" y="159">只影响一块的</text></g>
+  <g><rect x="200" y="113" width="150" height="58" rx="8"/><text x="275" y="139">放 demo</text><text class="sub" x="275" y="159">界面类、拿不准的</text></g>
   <path class="w" d="M275 174V196"/><path class="h" d="M275 202l-4.5 -8h9z"/>
-  <g class=""><rect class="" x="200" y="205" width="150" height="58" rx="8"/><text class="" x="275" y="231">开讨论</text><text class="sub" x="275" y="251">影响几块的，先谈</text></g>
+  <g><rect x="200" y="205" width="150" height="58" rx="8"/><text x="275" y="231">开讨论</text><text class="sub" x="275" y="251">影响几块的，先谈</text></g>
   <path class="w" d="M85 174V290H144V300"/>
   <path class="h" d="M144 306l-4.5 -8h9z"/>
   <path class="w" d="M275 266V290H216V300"/>
   <path class="h" d="M216 306l-4.5 -8h9z"/>
-  <g class="on"><rect class="" x="110" y="309" width="140" height="58" rx="8"/><text class="" x="180" y="335">开 PR</text><text class="sub" x="180" y="355">写清四件事</text></g>
+  <g class="on"><rect x="110" y="309" width="140" height="58" rx="8"/><text x="180" y="335">开 PR</text><text class="sub" x="180" y="355">写清四件事</text></g>
   <path class="w" d="M180 370V392"/><path class="h" d="M180 398l-4.5 -8h9z"/>
-  <g class=""><rect class="" x="110" y="401" width="140" height="44" rx="8"/><text class="" x="180" y="429">审过，合入</text></g>
+  <g><rect x="110" y="401" width="140" height="44" rx="8"/><text x="180" y="429">审过，合入</text></g>
 </svg>

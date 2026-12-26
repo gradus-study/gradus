@@ -1,27 +1,33 @@
-# 领域图的数据，手写。网站从这里画图，见 docs/site/README.md。
-# 词不抄在这里：glossary 指向各块自己的词表。
+# 关系表，手写：有哪几块，谁给谁什么，经哪些接口，代码和词表在哪。
+# 文件本身不发布，但网站的模块页和总图从它生成，里面的话读者看得到。
+# 生成时也拿它核对代码，对不上就生成失败，见 docs/site/README.md。
+# 词不抄在这里：glossary 指向各块自己的词表，网站的术语表从那里读。
 #
 # contexts   有哪几块
 #   子域          核心 / 支撑 / 通用
 #   边界依据      依据的规则文件（docs/rules/ 下），分号后面可以写现状
-#   通用语言      已定 / 未定 / 不建
+#   通用语言      已定 / 未定 / 不建（不建的不列进术语表的“还没有词表”）
 #   pack          这一块的代码说明：“places 里的名字 路径”
 #   owned_as      仓库根目录的 contexts.yml 里，这一块叫别的名字时才写
+#   职责          讲解、用户界面、学务、证据的最后一句写不管什么，总图旁边分开显示
+#   一句话        模块总图上用：四块写在框里，通用的几块写在图旁边
+#   at            “看全部”里的中心坐标；连线不能穿过别的块，穿过了网站生成失败
+#   架构里叫      docs/architecture.md 第 3 节的模块表里，归这一块、但名字不同的模块
 #   glossary      词表：place（places 里的名字）、path、format（glossary-yml，或 md-table：某节下的表格）
-#   at            “看全部”里的中心坐标；选这些位置是为了让连线不穿过别的块
 # relations  谁给谁什么；from 是上游，to 是下游
 #   up、down      两边怎么接：OHS/PL 是公开的接口和格式，ACL 是接收方自己加的一层转换
-#   gives         线旁的几个字；tells 是另外发的通知
+#   gives         几个字说给什么；tells 是另外发的通知
 #   giver         东西由下游交给上游时，写交出的一方，如网关把花费报给计费
 #   undone        规则的“还没做到”里写着还没接上，画虚线
 #   contracts     接口文件，和代码里的对不上，网站就生成失败
 #   rules         依据的规则文件
 # contracts_elsewhere  不属于哪一条关系的接口文件，写明是什么
 # deviations  还没分清的地方；规则的“还没做到”里也要写
-# flows       “看一件事”的步骤；undone 写还没做到的是什么
+# flows       “看一件事”的步骤，每一步的两块之间要有关系；undone 写还没做到的是什么。
+#             两块之间的关系都还没接上时，那一步自动画成虚线
 # still       [places 里的名字/路径, 一段文字]：代码里还有这段文字，说明写的现状没过时；没有了，网站生成失败，提醒来改
 
-# 代码搬动只改这里，领域图、词表和网站上的路径都跟着变。
+# 代码搬动只改这里，词表和网站上的路径都跟着变。
 #   shown  网页上写成什么
 #   read   从哪里读：“.” 是本仓的工作树；其余是 repos/ 下的仓库，读 origin/main。后面都可以带目录
 places:
@@ -40,75 +46,83 @@ contexts:
   - id: explanation
     名称: 讲解
     子域: 核心
+    at: [666, 254]
     职责: 判断这个学生现在能听懂什么，选讲法、例子和节奏，写出学生看得懂的回复。不改学生的记录，也不自己翻书、抓网页
     边界依据: explanation.md、explanation-methods.md
     通用语言: 已定
     pack: tutor AGENTS.md
+    一句话: 按学生的水平，把一个内容讲懂
     glossary: {place: tutor, path: docs/domain/glossary.yml, format: glossary-yml}
-    at: [666, 254]
 
   - id: academic
     名称: 学务
     子域: 支撑
-    职责: 管课程、学到哪了、答题和掌握度这些学生记录，记录只由它写；也选题、判分，帮学生起草“关于我”。不归讲解的请求由它做完。给讲解的只有事实，不说该怎么讲
-    边界依据: academic.md、academic-mastery.md；和证据、对话记录之间的接口还没做好
+    at: [817, 116]
+    职责: 管课程、学到哪了、答题和掌握度这些学生记录，记录只由它写。它也选题、判分，帮学生起草“关于我”，并答完讲解转来的请求。它给讲解的只有事实，不决定怎么讲
+    边界依据: academic.md、academic-mastery.md；和证据、对话记录之间还有直接用对方代码的地方；讲解转来请求的开关默认关，学务还不能起草“关于我”
     通用语言: 已定
     pack: app deeptutor/learning/AGENTS.md
+    一句话: 课程、学到哪了、学习记录
     glossary:
       place: app
       path: deeptutor/learning/AGENTS.md
       format: md-table
-      section: "## 5. 通用语言"
+      section: "## 5. 词表"
       columns: {term: 词, definition: 定义, owner: 归属}
       owner_elsewhere: {match: 讲解的词, context: explanation}
-    at: [817, 116]
 
   - id: evidence
     名称: 证据
     子域: 支撑
-    职责: 管课本、学生的资料和题库。讲解或学务说要什么，它找出来，注明出处。不看学生学得怎么样，也不判断材料够不够用
+    at: [515, 116]
+    职责: 管课本、学生的资料和题库，记住每个账号读到哪一页。讲解或学务说要什么，它找出来，注明出处。不看学生学得怎么样，也不判断材料够不够用
     边界依据: evidence.md
     通用语言: 已定
     pack: app deeptutor/services/rag/AGENTS.md
+    一句话: 课本、资料和题库，找材料注明出处
     glossary:
       place: app
       path: deeptutor/services/rag/AGENTS.md
       format: md-table
-      section: "## 5. 通用语言"
+      section: "## 5. 词表"
       columns: {term: 词, definition: 定义, owner: 归属}
       owner_elsewhere: {match: 讲解的词, context: explanation}
-    at: [515, 116]
 
   - id: ui
     名称: 用户界面
     子域: 支撑
-    职责: 学生看到和点的都归它：对话、课程、设置、阅读器、语音，还有选用哪种模式。只负责显示和操作，不做教学判断；回复按讲解定的格式显示，图按可视化交回的说明显示
-    边界依据: ui.md
+    at: [666, 484]
+    职责: 学生看到和点的都归它：对话、课程、设置、阅读器、语音，还有选哪种模式。回复按讲解定的格式显示，图按可视化交回的说明显示。它只管显示和操作，不做教学判断
+    边界依据: ui.md；可视化还没接上，还不能显示它的图
     通用语言: 未定
     pack: app web/AGENTS.md
-    at: [666, 484]
+    一句话: 学生看到和点的：对话、课程、阅读器、设置
 
   - id: discussion
     名称: 讨论
     子域: 支撑
+    at: [817, 438]
     职责: 计划中：用户选讨论模式，和 agent 讨论想法，可以选几个人设轮流发言。用现成的 agent 程序。等讲解、学务、证据的边界理顺以后再做
     边界依据: shared-services.md；计划中，未开工
     通用语言: 未定
-    at: [817, 438]
 
   - id: agent
     名称: 普通 agent 任务
     子域: 通用
-    职责: 在普通模式里做表格、PPT、PDF 这类日常事。用现成的 agent 程序（让模型反复调用工具直到做完），可以换掉。不读写学生记录
-    边界依据: shared-services.md；还没用接口和上游代码隔开
-    通用语言: 未定
     at: [515, 484]
+    一句话: 普通模式：做表格、PPT、PDF 这类日常事
+    职责: 在普通模式里做表格、读文件这类日常事。用现成的 agent 程序（让模型反复调用工具直到做完），可以换掉。不读写学生记录
+    边界依据: shared-services.md；和工具还是同一块代码，也没有用接口和后端其他代码隔开
+    通用语言: 未定
+    架构里叫: [普通模式与工具]
 
   - id: persona
     名称: 人设
     子域: 通用
+    at: [968, 346]
+    一句话: AI 说话的语气
     职责: 管人设，也就是 AI 说话的语气：名称、描述、示例、谁建的，还有增删改和共享。共享给别人，就是给对方使用权限。怎么用到回复里，由用它的那一块决定
-    边界依据: shared-services.md
+    边界依据: shared-services.md；学习模式还用不上人设，也还不能共享给指定的人
     通用语言: 已定
     pack: docs docs/domain/glossary-persona.md
     glossary:
@@ -117,13 +131,14 @@ contexts:
       format: md-table
       section: "## 人设"
       columns: {term: 词, definition: 含义, note: 不要混淆}
-    at: [968, 346]
 
   - id: tools
     名称: 工具
     子域: 通用
-    职责: 管模型可以自己调用的通用能力，比如运行代码、读写文件：怎么登记、怎么调用、在哪里安全地运行。各块内部的工具不归它，各块程序之间的来往也不经过它
-    边界依据: shared-services.md
+    at: [817, 346]
+    一句话: 模型自己能调用的通用能力，如运行代码、读写文件
+    职责: 管模型自己能调用的通用能力，如运行代码、读写文件：怎么登记、怎么调用、在哪里安全地运行。各块内部的工具不归它，各块程序之间的来往也不经过它
+    边界依据: shared-services.md；还没有独立成一块，代码和普通模式在一起
     通用语言: 已定
     pack: docs docs/domain/glossary-tools.md
     glossary:
@@ -132,15 +147,17 @@ contexts:
       format: md-table
       section: "## 工具"
       columns: {term: 词, definition: 含义, note: 不要混淆}
-    at: [817, 346]
 
   - id: accounts
     名称: 账号
     子域: 通用
-    职责: 管“你是谁”：账号、登录凭证和“关于我”（怎么称呼，和一段自由文字）。对话记录和每个对话的工作区也放在这里，不单独成一块。账号有变化、对话被删除时，它发通知
-    边界依据: conversation-account.md
+    at: [515, 208]
+    一句话: 你是谁，说过什么：账号、“关于我”和对话记录
+    职责: 管“你是谁”：账号、登录凭证和“关于我”（怎么称呼，和一段自由文字）。对话记录和工作区也归它，不单独成一块；工作区应该每个对话一份。账号有变化、对话被删除时，它发通知
+    边界依据: conversation-account.md；学生还没有填“关于我”的页面，工作区还没有按对话分开
     通用语言: 已定
     owned_as: 账号与会话
+    架构里叫: [对话记录, 账号与权限]
     pack: docs docs/domain/glossary-accounts-authorization.md
     glossary:
       place: docs
@@ -148,13 +165,14 @@ contexts:
       format: md-table
       section: "## 账号"
       columns: {term: 词, definition: 含义, note: 不要混淆}
-    at: [515, 208]
 
   - id: authz
     名称: 授权
     子域: 通用
-    职责: 管“你能做什么”：角色、分组，谁能对什么东西做什么。它和计费共用一个入口，别的块只问这一个入口
-    边界依据: conversation-account.md
+    at: [968, 208]
+    一句话: 你能做什么：角色、分组和权限，由 Casdoor 判定
+    职责: 管“你能做什么”：角色、分组，谁能对什么做什么。判定交给 Casdoor，权限规则不应在应用里另存一份。它和计费共用一个入口，别的块只问这个入口
+    边界依据: conversation-account.md；角色在应用自己的账号文件里还存着一份
     通用语言: 已定
     pack: docs docs/domain/glossary-accounts-authorization.md
     glossary:
@@ -163,48 +181,56 @@ contexts:
       format: md-table
       section: "## 授权"
       columns: {term: 词, definition: 含义, note: 不要混淆}
-    at: [968, 208]
 
   - id: billing
     名称: 计费
     子域: 通用
-    职责: 管花了多少钱：用量、价格表、费用、额度和账本。所有花钱的外部调用都记到这里，费用写明币种
-    边界依据: conversation-account.md
-    通用语言: 未定
     at: [364, 116]
+    一句话: 花了多少钱：用量、价格和额度。统一账本还没做
+    职责: 管花了多少钱：用量、价格表、费用、额度和账本。所有花钱的外部调用都应记到这里，费用写明币种
+    边界依据: conversation-account.md；统一账本还没有，模型、搜索和文字识别各记各的，也没有额度
+    通用语言: 未定
 
   - id: gateway
     名称: 模型网关
     子域: 通用
-    职责: 所有模型调用都经过它，包括向量化（把文字变成可以比较的数字）和重排（给查到的结果排序）。用通用的 OpenAI 接口格式，可以换掉
-    边界依据: shared-services.md
-    通用语言: 未定
     at: [364, 254]
+    一句话: 把模型调用转给各家供应商
+    职责: 把模型调用转给各家供应商，包括向量化（把文字变成可以比较的数字）和重排（给查到的结果排序）。线上的模型调用都应该经过它。它用 OpenAI 的接口格式，现在用的是 GoModel，可以换掉
+    边界依据: shared-services.md；现在只有讲解的调用和后端的向量化、重排走它。后端其他的模型调用按自己的设置连接，判断材料是否对口的模型直接经 OpenRouter 调用，可视化自己配模型
+    通用语言: 未定
+    架构里叫: [模型调用]
 
   - id: ocr
     名称: OCR
     子域: 通用
-    职责: 把书页图片和文件转成文字。只做转换，不知道书、资料库和学生
-    边界依据: shared-services.md
+    at: [364, 24]
+    一句话: 把书页图片和文件转成文字
+    职责: 把书页图片和文件转成文字，报告每页识别得好不好。只做转换，不知道书、资料库和学生
+    边界依据: shared-services.md；整本书入库时，管理员还在设置里排识别引擎的顺序，花费也另记一本账
     通用语言: 未定
     pack: ocr ocr_serving
-    at: [364, 24]
+    架构里叫: [文字识别客户端]
 
   - id: web
     名称: 网页服务（搜索与抓取）
     子域: 通用
-    职责: 只做两样：搜索，给出网址、标题和摘要；抓取，把一个网址变成正文。论文、预印本和 Zotero 也从这里查。不判断网页可不可信
-    边界依据: shared-services.md
-    通用语言: 不建
     at: [515, 24]
+    一句话: 搜网页，取一个网址的正文
+    职责: 只做两样：搜索，给出网址、标题和摘要；抓取，取一个网址的正文。论文、预印本和 Zotero 也从这里查。不判断网页可不可信、对不对题
+    边界依据: shared-services.md；证据联网时还直接调用搜索的代码
+    通用语言: 不建
+    架构里叫: [网页搜索]
 
-  # 可视化：通用域的一个子域，下设四个上下文。viz-core 不是上下文，不画：
+  # 可视化：通用域的一个子域，下设四个上下文。viz-core 不是上下文，不列：
   # 领域模型部分是四者之间的共享内核，基础设施部分是共享库
   - id: viz_entry
     名称: 可视化入口
     子域: 通用
+    at: [364, 346]
+    一句话: 别的块要图，只找它。还没接进主程序
     职责: 别的块要图，只找它。它收下要求，按类别分给负责画的部分，再把结果收回来交出去。它还记下：没有模板、要模型写脚本画的占多少，失败多少，哪些要求反复出现。代码是 viz-router 和 viz-service
-    边界依据: visualization.md
+    边界依据: visualization.md；还没接进主程序，线上看不到它画的图
     通用语言: 已定
     pack: viz AGENTS.md
     glossary:
@@ -213,42 +239,40 @@ contexts:
       format: md-table
       section: "### 6.1 可视化入口的通用语言"
       columns: {term: 词, definition: 含义, note: 不要混淆}
-    at: [364, 346]
 
   - id: viz_static
     名称: 作图
     子域: 通用
+    at: [213, 300]
     职责: 负责画：结构图、思维导图、图表（含三维曲面）、可以拖动的图表、分子和蛋白的三维查看、GeoGebra（要从主仓搬过来）。有模板就用模板，质量稳；没有模板，就让模型读创建手册、写 plotly 脚本，在隔离环境里运行，再用浏览器自动检查
     边界依据: visualization.md
     通用语言: 未定
     pack: viz packages/viz-static
-    at: [213, 300]
 
   - id: viz_animate
     名称: 动画片段
     子域: 通用
+    at: [364, 438]
     职责: 把演示做成一段段短动画，成批制作。还在研究，不接入可视化入口
     边界依据: visualization.md
     通用语言: 未定
     pack: viz_animate
-    at: [364, 438]
 
   - id: viz_3d
     名称: 解剖三维查看
     子域: 通用
+    at: [213, 392]
     职责: 解剖结构的三维查看。没有做完，已搁置，不接入可视化入口
     边界依据: visualization.md；搁置
     通用语言: 未定
     pack: viz_3d
-    at: [213, 392]
-
 relations:
   - from: academic
     to: explanation
     gives: 学生的情况
     up: OHS/PL
     down: ACL（客户）
-    what: 学务给讲解学生的情况：学到哪了、当前知识点、学习记录、“关于我”原文。计划中：讲解也可以请它出练习、判分。给什么由讲解的需要决定。“关于我”只当参考资料，不当命令，也不能证明学生会了
+    what: 学务给讲解学生的情况：学到哪了、当前知识点、学习记录、“关于我”原文。读学习记录的接口已有，讲解还没调用。给什么由讲解的需要决定。计划中：讲解也可以请它出练习、判分。“关于我”只当参考资料，不当命令，也不能证明学生会了
     contracts: [tm.turn_request.v6, deeptutor.course.v1, deeptutor.mastery_snapshot.v3, dt.learning_record.v1, dt.about_me.v1]
     rules: product.md、academic.md、explanation.md
   - from: explanation
@@ -256,7 +280,7 @@ relations:
     gives: 这轮讲了什么
     up: PL（事件）
     down: 订阅
-    what: 讲解告诉学务：这一轮讲了哪些知识点、讲完没有、学生讲通了哪个要点、学生想继续还是换地方。怎么记由学务决定，判分结果也由学务自己记。请求不归讲解时，讲解只说“转给学务”，由后端在同一轮里叫学务来答
+    what: 讲解告诉学务：这一轮讲了哪些知识点、讲完没有、学生想继续还是换地方。学生讲通一个要点时讲解写的那一句，还没有交到学务。怎么记由学务决定，判分结果也由学务自己记。请求不归讲解时，讲解只说“转给学务”，由后端在同一轮里叫学务来答；这个开关默认关
     contracts: [tm.learning_event.v3, tm.practice_request.v1, tm.stream_event.v7]
     rules: product.md、academic.md
   - from: evidence
@@ -264,7 +288,7 @@ relations:
     gives: 材料和出处
     up: OHS/PL
     down: ACL
-    what: 证据给讲解材料和出处，并说明是找到了、找到的不太好，还是查询出错。出错时不自动联网。证据不看学生的情况，够不够用由讲解判断
+    what: 证据给讲解材料和出处，并说明是找到了、找到的不太好，还是查询出错。出错时不自动联网。证据不看学生的情况，够不够用由讲解判断。找配图的接口已有，讲解还没调用
     contracts: [dt.retrieval_search.v5, dt.source_text.v2, dt.retrieval_figures.v4]
     rules: evidence.md
   - from: evidence
@@ -272,30 +296,30 @@ relations:
     gives: 书目和题
     up: OHS/PL
     down: 客户
-    what: 证据给学务书目、题库里的题和查到的材料。判分用的参考解答走只对学务开放的接口。学务不直接读证据的文件和数据库
+    what: 证据给学务书目、题库里的题和查到的材料。判分用的参考解答只在后端读，不发给浏览器，现在只有学务读。学务不直接读证据的文件和数据库
     rules: evidence.md
   - from: explanation
     to: ui
     gives: 回复
     up: 发布格式
     down: 遵奉者
-    what: 讲解定回复怎么排版（公式、引用、配图、表格、代码、可视化放在哪），界面照着显示，只自动修好小错。学习模式的每一轮，界面都先交给讲解
+    what: 讲解定回复怎么排版（公式、引用、配图、表格、代码、可视化放在哪），界面照着显示，只自动修小错。学习模式的每一轮都先到讲解
     contracts: [tm.stream_event.v7]
     rules: ui.md
   - from: agent
     to: ui
     gives: 回复
     mid: 普通模式
-    what: 学生在输入框选了普通模式，对话就交给普通 agent。界面不按内容猜，也不改道
+    what: 学生在输入框选了普通模式，对话就交给普通 agent。系统不按内容猜，也不改道
     rules: shared-services.md
   - from: academic
     to: ui
-    gives: 文件
+    gives: 回复
     undone: true
     still: [app/deeptutor/adapters/tm_service/config.py, "accept_handoff: bool = False"]
     up: OHS/PL
     down: 遵奉者
-    what: 学务的答复由界面照着显示：做好的文件作为附件，没把握时的几个选项，“关于我”草稿的确认卡片，课程和书的列表。学务答复学生这一步已经写好，默认还没打开；课程页面已经照学务给的数据显示
+    what: 学务的回复由界面照着显示：做好的文件作为附件，没把握时的几个选项，“关于我”草稿的确认卡片，课程和书的列表。课程页面已经照学务给的数据显示；学务直接回复学生这一步已经写好，默认没打开
     rules: academic.md、ui.md
   - from: accounts
     to: ui
@@ -303,23 +327,23 @@ relations:
     giver: ui
     up: OHS/PL
     down: 遵奉者
-    what: 学生说的话和发的文件，界面都交给账号里的对话记录。对话记录存下来，开始这一轮。接口归对话记录，界面照着用
+    what: 学生说的话和发的文件，界面都交给对话记录。对话记录存下来，开始这一轮。接口由对话记录定，界面照着用
     rules: ui.md、conversation-account.md
   - from: accounts
     to: explanation
     gives: 对话记录
     up: OHS/PL
     down: ACL
-    what: 账号给讲解用户的编号，不给角色。讲解按对话编号读对话记录，从中看出讲到哪了。每轮讲解的要点也由对话记录保管，只交回给讲解
+    what: 账号给讲解用户编号，不给角色。讲解按对话编号读对话记录，从中看出讲到哪了。每轮讲解的要点也由对话记录保存，只交回给讲解
     contracts: [dt.session_source.v1]
     rules: conversation-account.md、explanation.md
   - from: accounts
     to: academic
     gives: 关于我
-    tells: 改了、删了
+    tells: 对话删了
     up: OHS/PL
     down: ACL
-    what: 学务读“关于我”原文，转给讲解；“关于我”改了，账号通知学务。学务可以帮忙起草，学生确认后由账号保存。对话记录开讲前先问学务这一轮属于哪门课；删掉或重来一轮时通知学务，学务据此更新记录
+    what: 学务读“关于我”原文，转给讲解；“关于我”改了，账号会发通知，学务还没有接。学务可以帮忙起草，学生确认后由账号保存。对话记录开讲前先问学务这一轮属于哪门课；删掉或重来一轮时通知学务，学务据此更新记录
     rules: conversation-account.md、academic.md
   - from: accounts
     to: evidence
@@ -327,7 +351,7 @@ relations:
     tells: 对话删了
     up: OHS/PL
     down: ACL
-    what: 对话记录把学生发的文件交给证据，证据读出文字。对话被删除时通知证据，由证据清掉读出的文字
+    what: 对话记录把学生发的文件交给证据，由证据读出文字。对话被删除时通知证据，证据清掉读出的文字
     rules: conversation-account.md、evidence.md
   - from: accounts
     to: viz_entry
@@ -351,7 +375,7 @@ relations:
     gives: 账号变化
     up: OHS/PL
     down: 订阅账号事件
-    what: 授权依赖账号，账号不依赖授权。新账号自动得到一组默认权限；删除账号时，它的权限一起清除
+    what: 授权依赖账号，账号不依赖授权。新账号自动得到一组默认权限；删除账号时，它的权限一起清除。还没做到：删除账号现在只在 Casdoor 里禁用它，权限记录还留着；账号会发事件，授权还没有订阅
     rules: conversation-account.md
   - from: accounts
     to: billing
@@ -369,16 +393,16 @@ relations:
     rules: shared-services.md
   - from: gateway
     to: evidence
-    gives: 比较和排序
+    gives: 向量化和重排
     up: OHS/PL
     down: ACL
-    what: 证据经模型网关做向量化、重排，也用模型给材料的匹配程度打分
+    what: 证据经模型网关做向量化、重排。判断材料是否对口的模型，还直接经 OpenRouter 调用，没走网关
     rules: shared-services.md
   - from: ocr
     to: evidence
     gives: 文字
     down: ACL
-    what: OCR 把整本书、学生给的 PDF 和 PPT 转成文字，交给证据。入库由证据做
+    what: OCR 把整本书、学生给的 PDF 和 PPT 转成文字，交给证据。要不要重新识别、怎么入库，由证据决定
     contracts: [ocr_jobs.v1, ocr_pages.v2]
     rules: shared-services.md、evidence.md
   - from: web
@@ -386,14 +410,14 @@ relations:
     gives: 网页
     up: OHS/PL
     down: ACL
-    what: 课本里找不到好材料时，证据用它联网补充；也用它读学生给的链接
+    what: 课本里找不到好材料时，证据用它联网补充，也用它读学生给的链接
     rules: shared-services.md、evidence.md
   - from: web
     to: academic
     gives: 网页
     up: OHS/PL
     down: ACL
-    what: 学务用它读学生给的链接，也用它搜索和抓取网页
+    what: 学务用它读学生给的链接，也用它回答和学习无关的问题
     rules: shared-services.md
   - from: persona
     to: explanation
@@ -431,7 +455,7 @@ relations:
     gives: 谁能用
     up: 访问入口
     down: 资源
-    what: 谁能用哪个人设，由授权决定。共享一个人设，就是给对方使用权限
+    what: 谁能用哪个人设，由授权决定。共享一个人设，就是给对方使用权限。现在还不能共享给指定的人，管理员写的人设所有人都能看到
     rules: shared-services.md、conversation-account.md
   - from: tools
     to: discussion
@@ -453,7 +477,7 @@ relations:
     gives: 能调用的工具
     up: OHS/PL（MCP）
     down: ACL
-    what: 普通 agent 从这里查看有哪些工具、调用工具，网页搜索等能力也登记成工具给它用。每次调用都查权限、记费用
+    what: 普通 agent 从这里查有哪些工具、调用工具，网页搜索等能力也登记成工具给它用。每次调用都查权限；记费用要等统一账本
     rules: shared-services.md
   - from: tools
     to: explanation
@@ -468,7 +492,7 @@ relations:
     gives: 能调用的工具
     up: OHS/PL（MCP）
     down: ACL
-    what: 学务用这里的通用工具读写文件、运行代码，在对话的工作区里生成文件，作为附件交给学生。学务自己内部的工具不登记到这里
+    what: 学务用这里的通用工具读写文件、运行代码，在工作区里生成文件，作为附件交给学生。学务自己内部的工具不登记到这里
     rules: shared-services.md、academic.md
   - from: billing
     to: gateway
@@ -589,7 +613,6 @@ flows:
   - id: ask
     title: 学生问一个概念
     says: 在一门课的对话里问：“采样定理是什么？”
-    columns: [ui, accounts, academic, explanation, evidence, gateway, viz_entry]
     steps:
       - from: ui
         to: accounts
@@ -635,7 +658,6 @@ flows:
   - id: word
     title: 把笔记文件转成 Word
     says: 学生发来一份笔记，说：“转成 Word。”
-    columns: [ui, accounts, evidence, academic, explanation]
     steps:
       - from: ui
         to: accounts
@@ -658,19 +680,30 @@ flows:
       - from: evidence
         to: academic
         gives: 笔记的文字
-        what: 学务要读这份笔记，向证据要读好的文字，不自己打开文件
+        what: 学务要看笔记写了什么，向证据要读好的文字
+        undone: 已经写好，默认还没打开
+        still: [app/deeptutor/adapters/tm_service/config.py, "accept_handoff: bool = False"]
+      - from: accounts
+        to: academic
+        gives: 原文件
+        what: 转 Word 要照原样，学务从对话记录取学生发的原文件。只收 .md 和 .txt，别的格式先写成 Markdown 再转
+        undone: 已经写好，默认还没打开
+        still: [app/deeptutor/adapters/tm_service/config.py, "accept_handoff: bool = False"]
       - from: academic
         to: academic
         gives: 做成 Word
         what: 学务在这个对话的工作区里生成 Word 文件，公式也转成 Word 里的公式
+        undone: 已经写好，默认还没打开；工作区还没有按对话分开，同一个工作区里的对话共用一个文件夹
+        still: [app/deeptutor/adapters/tm_service/config.py, "accept_handoff: bool = False"]
       - from: academic
         to: ui
         gives: 做好的文件
         what: 文件作为附件交给学生，说话的仍是同一个助手
+        undone: 学务直接回复学生这一步已经写好，默认还没打开
+        still: [app/deeptutor/adapters/tm_service/config.py, "accept_handoff: bool = False"]
   - id: delete
     title: 删掉一段对话
     says: 学生在对话列表里点了删除。
-    columns: [ui, accounts, academic, evidence, viz_entry]
     steps:
       - from: ui
         to: accounts
@@ -687,7 +720,7 @@ flows:
       - from: accounts
         to: evidence
         gives: 对话删了
-        what: 证据清掉从对话附件里读出的文字。学生存进“我的资料”的不动
+        what: 证据清掉从附件里读出的文字。学生存进“我的资料”的不动
       - from: accounts
         to: accounts
         gives: 没收到就再发

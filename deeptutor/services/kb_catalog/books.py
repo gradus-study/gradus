@@ -688,10 +688,17 @@ class BookCatalog:
             AccessError: 503 when it is undecided whether the caller may read the library.
         """
         library = self._visible_library(kb_id)
-        key = self._document_key(document_key)
-        if library is None or not library.available or key is None:
+        if library is None:
             return False, None
-        rows = OcrQueue.for_scope(library.queue_key)
+        return self.document(library, document_key, OcrQueue.for_scope(library.queue_key))
+
+    def document(
+        self, library: LibraryRow, document_key: str, rows: Sequence[Any]
+    ) -> tuple[bool, BookItem | None]:
+        """:meth:`find` in a library already known to be visible; ``rows`` are its queue rows."""
+        key = self._document_key(document_key)
+        if not library.available or key is None:
+            return False, None
         if self._raw_document_exists(library, key):
             excluded = [row for row in rows if str(getattr(row, "state", "") or "") == OCR_EXCLUDED]
             if not self.is_admin and self._excluded_document(library, key, excluded):
@@ -789,6 +796,21 @@ class BookCatalog:
             if path.is_file() and not any(folder.is_symlink() for folder in folders):
                 found.append(parts)
         return [raw.joinpath(*parts) for parts in sorted(found, key=order)]
+
+    def visible_libraries(self, names: set[str]) -> list[LibraryRow]:
+        """The visible libraries with one of these names.
+
+        Raises:
+            AccessError: 503 when it is undecided whether the caller may read one of them.
+        """
+        from deeptutor.access.knowledge import list_visible_knowledge_bases
+
+        libraries = [
+            self._library(row, undecided_is_error=True)
+            for row in list_visible_knowledge_bases()
+            if str(row.get("name") or "") in names
+        ]
+        return [library for library in libraries if library is not None]
 
     def _visible_library(self, kb_id: str) -> LibraryRow | None:
         """The one visible library ``kb_id`` names, or ``None`` for hidden/unknown.

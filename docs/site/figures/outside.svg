@@ -1,0 +1,23 @@
+<!-- mermaid: a3ffb3145894 -->
+<svg class="fig" viewBox="8 8 344 448" role="img" aria-label="图一：学生和管理员使用 Gradus；Gradus 调用模型供应商、网页搜索和文字识别。">
+  <path class="w" d="M84 85V131"/><path class="h" d="M84 137l-4.5 -8h9z"/>
+  <path class="w" d="M260 85V131"/><path class="h" d="M260 137l-4.5 -8h9z"/>
+  <text class="lab l" x="91" y="115">提问、发文件</text>
+  <text class="lab l" x="267" y="107">上传课本、</text>
+  <text class="lab l" x="267" y="122">分配权限</text>
+  <path class="w" d="M26 207V417"/>
+  <path class="w" d="M26 257H127"/><path class="h" d="M133 257l-8 -4.5v9z"/>
+  <path class="w" d="M26 332H127"/><path class="h" d="M133 332l-8 -4.5v9z"/>
+  <path class="w" d="M26 417H127"/><path class="h" d="M133 417l-8 -4.5v9z"/>
+  <text class="lab l" x="34" y="249">调用模型</text>
+  <text class="lab l" x="34" y="309">课本不够时</text>
+  <text class="lab l" x="34" y="324">搜网页、读网页</text>
+  <text class="lab l" x="34" y="394">把扫描页</text>
+  <text class="lab l" x="34" y="409">转成文字</text>
+  <g><rect x="10" y="10" width="165" height="72" rx="8"/><text x="92.5" y="34">学生</text><text class="sub" x="92.5" y="54">在浏览器里提问、</text><text class="sub" x="92.5" y="72">看书、管课程</text></g>
+  <g><rect x="185" y="10" width="165" height="72" rx="8"/><text x="267.5" y="34">管理员</text><text class="sub" x="267.5" y="54">放课本，</text><text class="sub" x="267.5" y="72">管账号和模型</text></g>
+  <g class="on"><rect x="10" y="140" width="340" height="64" rx="8"/><text x="180" y="169">Gradus</text><text class="sub" x="180" y="189">按学生的水平讲解，讲的内容有出处</text></g>
+  <g><rect x="136" y="228" width="214" height="58" rx="8"/><text x="243" y="254">模型供应商</text><text class="sub" x="243" y="274">想怎么讲、写回答、给材料排序</text></g>
+  <g><rect x="136" y="296" width="214" height="74" rx="8"/><text x="243" y="321">网页搜索</text><text class="sub" x="243" y="341">Exa、Tavily、</text><text class="sub" x="243" y="359">Jina Reader、arXiv 等</text></g>
+  <g><rect x="136" y="380" width="214" height="74" rx="8"/><text x="243" y="405">文字识别</text><text class="sub" x="243" y="425">MinerU、PaddleOCR，</text><text class="sub" x="243" y="443">或自有的 gradus-ocr</text></g>
+</svg>

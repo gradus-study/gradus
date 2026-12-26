@@ -2,7 +2,7 @@
 
 以 Google 的 [Python](https://google.github.io/styleguide/pyguide.html) 和 [TypeScript](https://google.github.io/styleguide/tsguide.html) 风格指南为准，这里只写不同的和额外的。
 
-**只管新写和修改的代码，不做全仓改写。** 改上游 DeepTutor 的文件时，跟周围的写法保持一致。
+**只管新写和修改的代码，不做全仓改写。** 改 DeepTutor 原有的文件时，跟周围的写法保持一致。
 
 - 没选：全盘照搬 Google（包括每行 80 列、只引用模块）。改动面太大，收益小。
 
@@ -55,7 +55,7 @@
 
 ## 注释
 
-**一律用英文。** 领域里的词写中文原词，后面附英文，如 `说人话 (speak plainly)`。
+**一律用英文。** 各块的专用词（多数在词表里）写中文原词，后面附英文，如 `说人话 (speak plainly)`。
 
 **接口的注释写清：** 输入、输出、前提、可能怎么失败。Python 用 Google 的 docstring 格式，公开的、较长的或不好懂的函数必须写；TypeScript 用 JSDoc。
 

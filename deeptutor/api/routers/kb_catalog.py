@@ -1,12 +1,14 @@
-"""Read-only book catalogue API (``GET /api/kb-catalog/books``)."""
+"""Book catalogue API (``/api/kb-catalog``), and where the caller stopped reading each book."""
 # MIT-licensed project file (not derived from DeepTutor sources).
 
 from __future__ import annotations
 
 import asyncio
+import logging
+import sqlite3
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from deeptutor.services.kb_catalog.books import (
@@ -18,6 +20,9 @@ from deeptutor.services.kb_catalog.books import (
     CatalogResult,
     UnknownLibrary,
 )
+from deeptutor.services.kb_catalog.reading import ReadingPosition, ReadingPositions
+
+logger = logging.getLogger(__name__)
 
 DisciplineValue = Literal[
     "math",
@@ -204,6 +209,40 @@ class CatalogResponse(BaseModel):
         )
 
 
+class ReadingPositionModel(BaseModel):
+    """The page the caller last had open in a book.
+
+    ``page`` is the physical page counted from 1. ``read_at`` is when the student
+    turned to it, in Unix seconds, not when it was sent.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    page: int = Field(ge=1, le=1_000_000)
+    read_at: float = Field(gt=0)
+
+    @classmethod
+    def of(cls, position: ReadingPosition) -> ReadingPositionModel:
+        return cls(page=position.page, read_at=position.read_at)
+
+
+class RecentBookModel(BaseModel):
+    """One book the caller has read, as the catalogue lists it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    book: CatalogBookModel
+    position: ReadingPositionModel
+
+
+class RecentBooksResponse(BaseModel):
+    """The books the caller read last, newest first."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    books: list[RecentBookModel]
+
+
 class BookPresenceModel(BaseModel):
     """One exact book's presence and catalogue row, independent of any page.
 
@@ -213,6 +252,9 @@ class BookPresenceModel(BaseModel):
 
     ``book_id`` is computed from the request as it was written; to open the book
     use ``book.book_id``, which can differ.
+
+    ``position`` is where the caller stopped reading, null when nothing is recorded
+    or it could not be looked up.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -220,10 +262,11 @@ class BookPresenceModel(BaseModel):
     book_id: str
     present: bool
     book: CatalogBookModel | None
+    position: ReadingPositionModel | None
 
 
 class CatalogEndpoint:
-    """``GET /api/kb-catalog/books`` — one route, one response model."""
+    """The routes under ``/api/kb-catalog``."""
 
     def __init__(self) -> None:
         self.router = APIRouter()
@@ -248,10 +291,46 @@ class CatalogEndpoint:
             summary="Get one catalogue book, or learn that it is gone",
             description=(
                 "Answers for one exact library document, not for a page of the catalogue, "
-                "with the row the catalogue lists for it. A deleted book and a library the "
+                "with the row the catalogue lists for it and where the caller stopped reading. "
+                "A deleted book and a library the "
                 "caller cannot see get the same answer. A browser opens a book with it, and "
                 "clears a deleted failed upload's tombstone, without having to load every "
                 "page of a large library."
+            ),
+        )
+        self.router.add_api_route(
+            "/reading",
+            self.recent_books,
+            methods=["GET"],
+            response_model=RecentBooksResponse,
+            summary="List the books the caller read last",
+            description=(
+                "Newest first. A book that is gone or that the caller may no longer read is "
+                "left out, and listed again when it is back."
+            ),
+        )
+        self.router.add_api_route(
+            "/book/position",
+            self.save_position,
+            methods=["PUT"],
+            response_model=ReadingPositionModel,
+            summary="Record the page the caller has open in a book",
+            description=(
+                "The later `read_at` wins, in whatever order devices send theirs; a time well "
+                "ahead of the server's counts as now. Answers with the position that holds. "
+                "404 for a book the caller cannot open, 422 for a page past its end."
+            ),
+        )
+        self.router.add_api_route(
+            "/book/position",
+            self.clear_position,
+            methods=["DELETE"],
+            status_code=204,
+            response_class=Response,
+            summary="Take a book off the caller's recent reading",
+            description=(
+                "Forgets the page as well. Takes `kb_id` and `document_key` as the list gives "
+                "them, and succeeds when nothing is recorded."
             ),
         )
 
@@ -285,6 +364,66 @@ class CatalogEndpoint:
     ) -> BookPresenceModel:
         return await asyncio.to_thread(self._presence, kb, document_key)
 
+    async def recent_books(
+        self, limit: Annotated[int, Query(ge=1, le=50)] = 10
+    ) -> RecentBooksResponse:
+        return await asyncio.to_thread(self._recent, limit)
+
+    async def save_position(
+        self,
+        kb: Annotated[str, Query(min_length=1)],
+        document_key: Annotated[str, Query(min_length=1)],
+        position: ReadingPositionModel,
+    ) -> ReadingPositionModel:
+        return await asyncio.to_thread(self._save_position, kb, document_key, position)
+
+    async def clear_position(
+        self,
+        kb: Annotated[str, Query(min_length=1)],
+        document_key: Annotated[str, Query(min_length=1)],
+    ) -> None:
+        await asyncio.to_thread(self._clear_position, kb, document_key)
+
+    @staticmethod
+    def _reader() -> ReadingPositions:
+        from deeptutor.access.account import get_current_user
+
+        user = get_current_user()
+        return ReadingPositions(user_id=str(user.id), is_admin=bool(user.is_admin))
+
+    @staticmethod
+    def _recent(limit: int) -> RecentBooksResponse:
+        reader = CatalogEndpoint._reader()
+        return RecentBooksResponse(
+            books=[
+                RecentBookModel(
+                    book=CatalogBookModel.from_item(row.item, is_admin=reader.is_admin),
+                    position=ReadingPositionModel.of(row.position),
+                )
+                for row in reader.recent(limit)
+            ]
+        )
+
+    @staticmethod
+    def _save_position(
+        kb_id: str, document_key: str, position: ReadingPositionModel
+    ) -> ReadingPositionModel:
+        reader = CatalogEndpoint._reader()
+        catalog = BookCatalog(
+            is_admin=reader.is_admin, user_id=reader.user_id, request=CatalogRequest()
+        )
+        _, item = catalog.find(kb_id, document_key)
+        if item is None or not item.document_key:
+            raise HTTPException(status_code=404, detail="Book not found")
+        if item.page_count and position.page > item.page_count:
+            raise HTTPException(status_code=422, detail="The book has no such page")
+        saved = reader.save(item, page=position.page, read_at=position.read_at)
+        return ReadingPositionModel.of(saved)
+
+    @staticmethod
+    def _clear_position(kb_id: str, document_key: str) -> None:
+        CatalogEndpoint._reader().clear(kb_id, document_key)
+
     @staticmethod
     def _caller() -> tuple[str, bool] | None:
         from deeptutor.access.account import get_current_user, get_current_user_or_none
@@ -303,6 +442,7 @@ class CatalogEndpoint:
                 book_id=BookCatalog.book_id(kb_id, document_key),
                 present=False,
                 book=None,
+                position=None,
             )
         user_id, is_admin = caller
         catalog = BookCatalog(
@@ -311,10 +451,19 @@ class CatalogEndpoint:
             request=CatalogRequest(),
         )
         present, item = catalog.find(kb_id, document_key)
+        position = None
+        if item is not None and item.document_key:
+            reader = ReadingPositions(user_id=user_id, is_admin=is_admin)
+            try:
+                position = reader.of(item)
+            except (sqlite3.Error, OSError):
+                # The book can be read without its position.
+                logger.exception("Could not look up a reading position")
         return BookPresenceModel(
             book_id=BookCatalog.book_id(kb_id, document_key),
             present=present,
             book=CatalogBookModel.from_item(item, is_admin=is_admin) if item else None,
+            position=ReadingPositionModel.of(position) if position else None,
         )
 
     @staticmethod

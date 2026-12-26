@@ -372,6 +372,7 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
         "book_id": BookCatalog.book_id("admin:kb:shared-x", "calculus.pdf"),
         "present": True,
         "book": row,
+        "position": None,
     }
 
     queued = await presence(
@@ -395,6 +396,7 @@ async def test_book_presence_answers_for_a_listed_and_an_absent_document(catalog
         "book_id": BookCatalog.book_id("admin:kb:shared-x", "deleted.pdf"),
         "present": False,
         "book": None,
+        "position": None,
     }
 
 
@@ -561,6 +563,7 @@ async def test_a_deleted_book_and_a_hidden_library_answer_alike(catalog) -> None
             "book_id": BookCatalog.book_id(kb, key),
             "present": False,
             "book": None,
+            "position": None,
         }
 
 

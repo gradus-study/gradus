@@ -81,7 +81,7 @@ jobs:
       - run: python scripts/checks/plain_comments.py
       - run: python scripts/checks/plain_comments.py --all
 
-  # Not filtered by path: a change to code alone can make the domain map or a page of the site wrong.
+  # Not filtered by path: a change to code alone can make contexts.yml or a page of the site wrong.
   docs-site:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
