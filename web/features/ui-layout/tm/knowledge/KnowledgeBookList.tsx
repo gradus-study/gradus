@@ -79,7 +79,9 @@ export function KnowledgeBookList({
       className="kn-panel"
     >
       <p className="sr-only" aria-live="polite">
-        {status === "ready" ? t("{{count}} books", { count: total }) : ""}
+        {status === "ready" && !unavailableLibrary
+          ? t("{{count}} books", { count: total })
+          : ""}
       </p>
 
       {status === "loading" || status === "idle" ? (
@@ -108,7 +110,7 @@ export function KnowledgeBookList({
         </div>
       ) : unavailableLibrary ? (
         <p className="tm-empty-tip" role="status">
-          {t("This knowledge base isn't available on the server.")}
+          {t("This knowledge base is temporarily unavailable. Try again later.")}
         </p>
       ) : total === 0 && pendingRows.length === 0 ? (
         <div className="kn-empty">

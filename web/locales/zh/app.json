@@ -5272,6 +5272,7 @@
   "Uploaded {{count}} files. Recognition is running.": "已上传 {{count}} 个文件，正在识别。",
   "Couldn't load the knowledge base. Try again.": "知识库加载失败，请重试。",
   "This knowledge base isn't available on the server.": "这个知识库当前不可用。",
+  "This knowledge base is temporarily unavailable. Try again later.": "这个知识库暂时打不开，请稍后再试。",
   "Actions for {{name}}": "{{name}}的维护操作",
   "My materials": "我的资料",
   "et al.": "等",

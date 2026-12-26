@@ -5272,6 +5272,7 @@
   "Uploaded {{count}} files. Recognition is running.": "Uploaded {{count}} files. Recognition is running.",
   "Couldn't load the knowledge base. Try again.": "Couldn't load the knowledge base. Try again.",
   "This knowledge base isn't available on the server.": "This knowledge base isn't available on the server.",
+  "This knowledge base is temporarily unavailable. Try again later.": "This knowledge base is temporarily unavailable. Try again later.",
   "Actions for {{name}}": "Actions for {{name}}",
   "My materials": "My materials",
   "et al.": "et al.",

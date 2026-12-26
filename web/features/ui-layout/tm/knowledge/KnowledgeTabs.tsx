@@ -74,11 +74,9 @@ export function KnowledgeTabs({
         {tabs.map((tab) => {
           const name = tab.name ?? t("All libraries");
           const status = statusText(tab, t);
-          const label = [
-            name,
-            t("{{count}} books", { count: tab.count }),
-            status,
-          ]
+          const label = [name]
+            .concat(tab.unavailable ? [] : t("{{count}} books", { count: tab.count }))
+            .concat(status)
             .filter(Boolean)
             .join(", ");
           return (
@@ -98,7 +96,9 @@ export function KnowledgeTabs({
               onClick={() => onSelect(tab.id)}
             >
               <span className="kn-tab-name">{name}</span>
-              <span className="kn-tab-count">{tab.count}</span>
+              {!tab.unavailable ? (
+                <span className="kn-tab-count">{tab.count}</span>
+              ) : null}
               {tab.unavailable ? (
                 <span className="kn-tab-state">{t("Unavailable")}</span>
               ) : tab.status !== "none" ? (

@@ -67,6 +67,23 @@ describe("useCatalogPolling", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps retrying a selected library while it is unavailable", () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn();
+    renderHook(() =>
+      useCatalogPolling({
+        libraries: libraries({}),
+        refresh,
+        selectedUnavailable: true,
+      }),
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("pauses while the tab is hidden and refreshes once when it returns", () => {
     vi.useFakeTimers();
     const refresh = vi.fn();

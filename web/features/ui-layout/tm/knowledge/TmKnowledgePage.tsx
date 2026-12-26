@@ -449,6 +449,7 @@ export function TmKnowledgePage() {
     libraries: catalog?.libraries ?? [],
     refresh: refreshSilently,
     refreshQueue: ocrQueue.poll,
+    selectedUnavailable: Boolean(activeLibrary && !activeLibrary.available),
     queuePending:
       ocrQueue.polling ||
       ocrUnsettledKbIds.length > 0 ||
