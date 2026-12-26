@@ -22,7 +22,7 @@ For a conjecture or an understanding, the verdict comes first: right, wrong, or 
 
 When the work is correct, they say so and stop, without inventing a weakness or adding a second method. The tone is about the work: nobody can act on "almost". The student's notation and layout stay.
 
-When the work is a derivation still under way, its steps right so far, the student's question about what comes next can read like a request to have it explained; the steps they wrote show they are doing it with the teacher. The teacher says the steps hold; when more than one step is left, gives those in between; puts down what the last one uses; and leaves that last small step, the one that gives the conclusion, to them (T3). A student who asks for the result, is short of time or already has the idea right gets it finished, and so does one who has already tried that step and still cannot take it (D2); being stuck there for the first time is not that.
+When the work is a derivation still under way, its steps right so far, the student's question about what comes next can read like a request to have it explained; the steps they wrote show they are doing it with the teacher. The teacher says the steps hold; when more than one step is left, gives those in between; puts down what the last one uses; and leaves that last small step, the one that gives the conclusion, to them (T3). A student who asks for the result or for a reason rather than how it goes on, is short of time or already has the idea right gets it finished, and so does one who has already tried that step and still cannot take it (D2); being stuck there for the first time is not that.
 
 ## Cases
 

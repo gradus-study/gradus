@@ -19,6 +19,7 @@
 | [repositories.md](repositories.md) | 有几个仓库，各放什么，分支和许可 |
 | [working-together.md](working-together.md) | 怎么提方案、做决定、分工 |
 | [code-and-docs.md](code-and-docs.md) | 代码、测试、注释和文档怎么写 |
+| [testing.md](testing.md) | 测试要证明什么，怎么避免假阳性和脆弱测试 |
 
 怎么测、怎么验证，见各块代码旁边的 `AGENTS.md`。
 
