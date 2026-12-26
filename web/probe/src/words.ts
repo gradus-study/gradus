@@ -48,6 +48,6 @@ export const notLoaded: Record<NonNullable<Shelf["problem"]>, string> = {
   offline: "连不上服务器。", failed: "没有取到。",
 };
 export const notKept: Record<Extract<Kept, { problem: string }>["problem"], string> = {
-  gone: "这个文件已经不在了。", notAllowed: "这个文件不能存进书架。", noLibrary: "你还没有自己的资料库。",
+  gone: "这个文件已经不在了。", notAllowed: "这个文件不能存进书架。",
   offline: "连接断了，不确定有没有存上。可以再试一次，不会存两份。", failed: "没有存进去。",
 };

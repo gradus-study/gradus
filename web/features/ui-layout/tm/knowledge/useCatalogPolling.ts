@@ -18,6 +18,7 @@ export function useCatalogPolling({
   refresh,
   refreshQueue,
   queuePending = false,
+  selectedUnavailable = false,
   intervalMs = CATALOG_POLL_MS,
 }: {
   libraries: readonly CatalogLibrary[];
@@ -30,10 +31,13 @@ export function useCatalogPolling({
    * while the catalogue still disagrees. Either keeps the timer alive.
    */
   queuePending?: boolean;
+  /** Keep the selected library's catalogue retrying while it is unavailable. */
+  selectedUnavailable?: boolean;
   intervalMs?: number;
 }) {
   const active =
     queuePending ||
+    selectedUnavailable ||
     libraries.some(
       (library) => library.ocr.queued > 0 || library.ocr.running > 0,
     );
