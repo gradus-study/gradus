@@ -343,7 +343,10 @@ async def test_unstarted_runner_finishes_academic_turn(
         if bound:
             assert plan.shift_task is not None
             await asyncio.wait_for(shift_entered.wait(), 2)
-        await asyncio.gather(execution.task, return_exceptions=True)
+        async with asyncio.timeout(2):
+            # gather() returns at once for a task that has ended, before its callback starts the cleanup.
+            while execution.cleanup_task is None:
+                await asyncio.sleep(0)
         await execution.cleanup_task
         expected = "failed" if cancel_kind == "shutdown" else "cancelled"
         assert finish_calls == [(turn["id"], expected)]
