@@ -128,7 +128,7 @@ test('recent books are account-local, newest-first, deduplicated, and capped', (
   assert.equal(recentBooks().length, 20)
   forgetRead('b21')
   assert.equal(recentBooks()[0].id, 'b20')
-  assert.ok(events >= 25)
+  assert.equal(events, 26)
   stop()
 
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: 'reader-b' })
@@ -162,6 +162,46 @@ test('page cache shares loads per source and book, retains snapshots, and forget
   assert.equal((await cache.load('1')).blocks[0].html, '<p>version two</p>')
   assert.equal(calls, 2)
   assert.equal(new ReaderPageCache(source, 'book').get('1'), undefined)
+})
+
+test('a late original page cannot replace its settled reflow page', async () => {
+  let resolveOriginal: ((value: ReaderPage) => void) | undefined
+  const source: ReaderDataSource = {
+    getBook: async id => ({ id, title: id }),
+    getToc: async bookId => ({ bookId, pages: [] }),
+    getPage: () => new Promise(resolve => {
+      resolveOriginal = resolve
+    }),
+    getReflowPages: async (_bookId, pageIds) =>
+      new Map(pageIds.map(id => [id, { ...page(id), reflowPending: false }])),
+  }
+  const cache = new ReaderPageCache(source, 'book')
+  const original = cache.load('1')
+  await Promise.resolve()
+
+  const settled = await cache.loadReflow('1', new AbortController().signal)
+  resolveOriginal?.({ ...page('1'), imageUrl: '/late-original.png' })
+  assert.equal((await original).reflowPending, false)
+  assert.equal(cache.get('1'), settled)
+  assert.equal(cache.get('1')?.imageUrl, '/page/1.png')
+})
+
+test('a failed page load can be retried when the student opens that page again', async () => {
+  let calls = 0
+  const source: ReaderDataSource = {
+    getBook: async id => ({ id, title: id }),
+    getToc: async bookId => ({ bookId, pages: [] }),
+    getPage: async () => {
+      calls += 1
+      if (calls === 1) throw new Error('offline')
+      return page('1', '<p>loaded after retry</p>')
+    },
+  }
+  const cache = new ReaderPageCache(source, 'book')
+
+  await assert.rejects(cache.load('1'), { message: 'offline' })
+  assert.equal((await cache.load('1')).blocks[0].html, '<p>loaded after retry</p>')
+  assert.equal(calls, 2)
 })
 
 test('reflow queue cancels a batch after its last waiting page leaves', async () => {
