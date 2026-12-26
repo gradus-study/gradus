@@ -446,7 +446,7 @@ async def test_a_side_conversation_works_in_the_workspace_of_its_parent(
     [
         ("itself", "cannot parent itself"),
         ("its own side conversation", "parent cycle"),
-        ("missing", ""),
+        ("missing", "^gone$"),
     ],
 )
 async def test_a_side_conversation_needs_a_parent_above_it(
