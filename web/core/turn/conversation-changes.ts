@@ -65,11 +65,18 @@ export function createConversationChanges(
     return key && session ? { key, session } : undefined;
   }
 
-  const ensureDraft = (key: string) => dispatch({
-    type: "ENSURE_DRAFT_SESSION",
-    key,
-    failedRecords: readFailedSubmissions(draftFailedSubmissionKey()),
-  });
+  const ensureDraft = (key: string) => {
+    // One that is still on its way in another new conversation can arrive yet.
+    const onTheirWay = new Set(Object.values(conversations.get().sessions).flatMap(
+      ({ isStreaming, sessionId, messages }) => isStreaming && !sessionId
+        ? messages.flatMap(({ failedSubmissionId }) => failedSubmissionId ?? []) : []));
+    dispatch({
+      type: "ENSURE_DRAFT_SESSION",
+      key,
+      failedRecords: readFailedSubmissions(draftFailedSubmissionKey())
+        .filter(({ submissionId }) => !submissionId || !onTheirWay.has(submissionId)),
+    });
+  };
 
   async function deleteQuestion(messageId: number): Promise<DeletedQuestion> {
     const nothing: DeletedQuestion = { detachedThreadIds: [], deletedMessageIds: [] };

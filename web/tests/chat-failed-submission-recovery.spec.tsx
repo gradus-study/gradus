@@ -156,12 +156,13 @@ function seedUnsentSubmission(content = "Hello offline") {
 function Harness() {
   const [discardResult, setDiscardResult] = useState<boolean | null>(null);
   const { state, sendMessage, resendLastMessage, loadSession, cancelStreamingTurn,
-    configureSession, setPersonaSelection, setLLMSelection,
+    configureSession, newSession, setPersonaSelection, setLLMSelection,
     discardFailedSubmission, switchBranch, editMessage, retryFailedSubmission } =
     useChatStateAdapter();
   return (
     <>
       <button onClick={() => void loadSession("s1")}>Load</button>
+      <button onClick={() => newSession()}>New</button>
       <button onClick={() => void loadSession("new-session")}>Load new</button>
       <button onClick={() => void loadSession("s1", { revalidate: true })}>Revalidate</button>
       <button onClick={() => {
@@ -971,6 +972,24 @@ it("restores the failed draft when /chat remounts under the same provider", () =
     role: "user", content: "First message offline", failed: true,
   });
   expect(screen.getByTestId("capability").textContent).toBe("deep_research");
+});
+
+it("shows a first question that is refused while a second new conversation is open", async () => {
+  fixture.connected = true;
+  render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
+  fireEvent.click(screen.getByText("Send"));
+  await act(async () => {});
+  const emit = fixture.emit;
+  fireEvent.click(screen.getByText("New"));
+  expect(readMessages()).toEqual([]);
+  await act(async () => {
+    emit?.({
+      type: "error", source: "transport", stage: "", content: "Turn rejected",
+      timestamp: Date.now() / 1000,
+      metadata: { reason: "start_turn_rejected", turn_terminal: true, status: "failed" },
+    });
+  });
+  expect(readMessages()).toEqual([{ role: "user", content: "Hello offline", failed: true }]);
 });
 
 it("keeps a start_turn_rejected submission as an unsent user row across reload", async () => {

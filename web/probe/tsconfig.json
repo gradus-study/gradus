@@ -10,7 +10,7 @@
     "types": ["vite/client", "node"],
     "paths": {
       "@/*": ["../*"],
-      "katex": ["./node_modules/katex"],
+      "katex": ["./node_modules/katex/types/katex.d.ts"],
       "remark-*": ["./node_modules/remark-*"],
       "unified": ["./node_modules/unified"]
     }

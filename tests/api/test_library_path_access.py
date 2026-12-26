@@ -609,7 +609,7 @@ def test_a_raw_folder_that_leaves_its_library_serves_nothing(lab, monkeypatch, r
     with account_context("mallory"):
         catalog = BookCatalog(user_id="mallory", is_admin=False, request=CatalogRequest())
         library = next(row for row in catalog._libraries() if row.name == "mine")
-        assert not catalog.contains(library.kb_id, "book.pdf")
+        assert catalog.find(library.kb_id, "book.pdf") == (False, None)
         assert catalog.document_locations({"book.pdf"}) == {"book.pdf": []}
         assert not catalog._raw_document_exists(library, "book.pdf")
         assert catalog._raw_items(library, library.base_dir / "mine", {}, {}, [])[0] == []

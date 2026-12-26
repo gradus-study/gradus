@@ -20,10 +20,10 @@ export interface TurnQueueOptions {
 export interface TurnQueue {
   /** While `work` gets a message or a retry ready, nothing else is sent in this conversation. */
   holdDuring<R>(work: () => Promise<R>): Promise<R>;
-  /** Keep a message until the turn that runs in the open conversation reads it or is over. */
-  add(message: Pick<QueuedMessage, "content" | "send" | "steerable">): void;
+  /** Keep a message until the turn that runs in the open conversation reads it or is over. Returns its id. */
+  add(message: Pick<QueuedMessage, "content" | "send" | "steerable">): string | undefined;
   /** Take a waiting message back, from the running turn too if it has not read it yet. */
-  withdraw(id: string): void;
+  withdraw(id: string): QueuedMessage | undefined;
   /** Hand over what the state of the selected conversation allows now. */
   advance(): void;
   /** The account has changed. */
@@ -103,22 +103,24 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
     add(message) {
       const { selectedKey: key, sessions } = conversations.get();
       const session = key ? sessions[key] : undefined;
-      if (!key || !session) return;
+      if (!key || !session) return undefined;
+      const id = newCommandId();
       conversations.dispatch({
         type: "QUEUE_MESSAGE",
         key,
         message: {
-          id: newCommandId(), ...message, offeredTo: null, question: questionInView(session),
+          id, ...message, offeredTo: null, question: questionInView(session),
         },
       });
+      return id;
     },
     withdraw(id) {
       const { selectedKey: key, sessions } = conversations.get();
       const session = key ? sessions[key] : undefined;
       const queued = session?.queuedMessages?.find((item) => item.id === id);
-      if (!key || !session || !queued) return;
+      if (!key || !session || !queued) return undefined;
       conversations.dispatch({ type: "DROP_QUEUED", key, ids: [id] });
-      if (!queued.offeredTo || queued.offeredTo !== session.activeTurnId) return;
+      if (!queued.offeredTo || queued.offeredTo !== session.activeTurnId) return queued;
       // Before the turn's next step reads it.
       void connections.send(key, {
         type: "user_input",
@@ -128,6 +130,7 @@ export function createTurnQueue(options: TurnQueueOptions): TurnQueue {
         command_id: newCommandId(),
         protocol_version: PROTOCOL_VERSION,
       });
+      return queued;
     },
     advance() {
       const { selectedKey: key, sessions } = conversations.get();

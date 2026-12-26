@@ -1,6 +1,8 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 /** The one entry that an interface needs to hold conversations with the tutor.
  */
+import { createComposers } from "../composer/composer";
+import { createDrafts } from "../composer/drafts";
 import { createStore, type Readable } from "../store";
 import {
   conversationServer, turnSettingsServer, type ConversationServer,
@@ -40,7 +42,7 @@ export interface Chat {
   start(options?: NewConversation): Conversation;
   /** The ids of the conversations with an answer on its way. */
   answering: Readable<ReadonlySet<string>>;
-  /** Begin to work, before anything is opened. Returns what ends it. */
+  /** Begin to work, after `checkAccount()` and before anything is opened. Returns what ends it. */
   begin(): () => void;
 }
 
@@ -55,6 +57,8 @@ export function createChat(options: ChatOptions): Chat {
   const answering = createStore<ReadonlySet<string>>(new Set());
   let current: OpenedConversation | null = null;
   let loading: AbortController | undefined;
+  const drafts = createDrafts();
+  const openComposer = createComposers(drafts, options.onProblem);
 
   const flow = createTurnFlow({
     ...options,
@@ -66,7 +70,9 @@ export function createChat(options: ChatOptions): Chat {
         // What it still shows is not for this account.
         loading?.abort();
         current?.setLoad("accountChanged");
+        const before = current;
         current = null;
+        before?.leave();
       }
       options.onNotice(notice);
     },
@@ -90,8 +96,9 @@ export function createChat(options: ChatOptions): Chat {
   function show(key: string, id: string | null): OpenedConversation {
     // Reading it takes in what came last; from here on the one before no longer changes.
     current?.conversation.status.get();
+    const before = current;
     const opened: OpenedConversation = openConversation({
-      key, id, flow, language, isCurrent: () => current === opened,
+      key, id, flow, language, isCurrent: () => current === opened, openComposer,
       server: {
         getSession: server.getSession, changeLearningMode: turnSettings.changeLearningMode,
       },
@@ -99,12 +106,15 @@ export function createChat(options: ChatOptions): Chat {
       liveProposals: () => courseProposals?.get() ?? null,
     });
     current = opened;
+    before?.leave();
+    opened.enter();
     return opened;
   }
 
   function load(opened: OpenedConversation, id: string): void {
     const request = new AbortController();
     loading = request;
+    const isRead = opened.reading();
     const isInMemory = flow.reader.showCached(id);
     opened.setLoad("loading");
     let isLate = false;
@@ -118,7 +128,7 @@ export function createChat(options: ChatOptions): Chat {
     // The server may not end a request that was given up.
     request.signal.addEventListener("abort", failed);
     flow.reader.read(id, { signal: request.signal, revalidate: isInMemory })
-      .then((rows) => rows ? undefined : failed(), failed)
+      .then((rows) => rows ? isRead() : failed(), failed)
       .finally(() => clearTimeout(timer));
   }
 
@@ -151,7 +161,7 @@ export function createChat(options: ChatOptions): Chat {
       return opened.conversation;
     },
     begin() {
-      const stops = [flow.start(), flow.followAccount(), courseProposals?.subscribe(look)];
+      const stops = [drafts.begin(), flow.start(), flow.followAccount(), courseProposals?.subscribe(look)];
       look();
       return () => stops.reverse().forEach((stop) => stop?.());
     },
