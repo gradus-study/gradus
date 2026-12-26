@@ -24,7 +24,7 @@ test("a text command alone does not trigger formula wrapping", () => {
   assert.equal(isMathTriggerCommand("text"), false);
 });
 
-test("repeated Chinese headings keep a stable anchor slug", () => {
+test("the Chinese references heading has the anchor that citations link to", () => {
   assert.equal(MarkdownHeadingAnchor.forHeading("参考文献"), "references");
 });
 

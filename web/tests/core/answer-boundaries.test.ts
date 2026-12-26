@@ -120,7 +120,8 @@ test("character-by-character Chinese emphasis streaming settles to the final ans
     complete += character;
     shown = extendAnswerText(shown, character, complete, source);
   }
-  assert.equal(finishAnswerText(complete, source), "中文 **，重点** 继续。\n公式 $x^2$。");
+  assert.equal(shown, "中文 **，重点** 继续。\n公式 $x^2$。");
+  assert.equal(finishAnswerText(complete, source), shown);
 });
 
 test("a completed streamed Chinese line is repaired as soon as its newline arrives", () => {

@@ -42,11 +42,11 @@ test("escaped Unicode prose becomes readable while code remains literal", () => 
   );
 });
 
-test("Chinese emphasis repair puts punctuation outside the bold text", () => {
+test("Chinese emphasis repair spaces bold text that starts with punctuation", () => {
   assert.equal(repairChineseEmphasis("中文**，重点**继续", "zh"), "中文 **，重点** 继续");
 });
 
-test("character-by-character emphasis repair finishes identically to whole-answer repair", () => {
+test("while an answer streams, only its finished lines are repaired", () => {
   const raw = "中文**，重点**继续。\n下一句**！结论**。";
   let complete = "";
   let shown = "";

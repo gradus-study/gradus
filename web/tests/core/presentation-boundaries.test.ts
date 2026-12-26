@@ -41,7 +41,7 @@ test("formula punctuation inside a code fence remains literal", () => {
 });
 
 test("an unfinished citation directive stays opaque while streaming", () => {
-  const input = '答案:cite[1]{loc="p. 3';
+  const input = '答案:cite[1]{loc="p. 3，**重点，**后';
   assert.equal(preparePresentation(input, "zh", true), input);
 });
 
@@ -67,6 +67,23 @@ test("each streamed character settles to the same prepared answer as one-shot pr
     actual = preparer.prepare(prefix, "zh", true);
   }
   assert.equal(actual, preparePresentation(source, "zh", true));
+  assert.equal(actual, [
+    "中文**重点，结论**。",
+    "",
+    "公式 $x^2$ 与 ",
+    "",
+    "$$",
+    "a+b",
+    "$$",
+    "",
+    "。",
+    "",
+    "```text",
+    "price = $5",
+    "```",
+    "",
+    "来源:cite[1]{loc=\"p. 3\"}",
+  ].join("\n"));
 });
 
 test("presentation equations and citations remain distinct parsed nodes", () => {
@@ -91,6 +108,15 @@ test("a figure without required attributes is not accepted by the registry", () 
 
 test("directive labels expose emphasis as plain text when copied", () => {
   assert.equal(labelPlainText("**重点** $x^2$ `code`"), "重点 $x^2$ code");
+});
+
+test("a full-width comma inside a label's formula becomes a mathematical comma", () => {
+  assert.equal(labelPlainText("点 $(x，y)$，重点"), "点 $(x,y)$，重点");
+});
+
+test("a citation numbered zero is not a citation", () => {
+  assert.equal(directiveRegistry.cite.valid({}, "0"), false);
+  assert.equal(directiveRegistry.cite.valid({}, "1, 2"), true);
 });
 
 test("directive labels keep a formula as a math token", () => {
