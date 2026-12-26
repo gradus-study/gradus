@@ -51,6 +51,12 @@ export function citedLibraryName(reference: string): string {
   return reference.replace(OWN_LIBRARY, "");
 }
 
+/** The library that has a saved file, by its catalogue id, as `readerLibraryName` names it: the same
+ *  book must not get a second id. It is the caller's own, or a public one that had the file already. */
+export function savedLibraryName(kbId: string): string {
+  return kbId.replace(/^.*?:kb:/, "");
+}
+
 export function encodeReaderBookId(kbName: string, documentKey: string): string {
   const kb = kbName.trim();
   const document = documentKey.trim();

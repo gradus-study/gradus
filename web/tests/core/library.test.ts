@@ -55,7 +55,7 @@ beforeEach(() => {
   list = listed;
   mine = [{ id: "user:kb:Mine", name: "Mine", source: "user", is_default: true }];
   own = () => json(mine);
-  save = () => json({ material_id: "notes.pdf" });
+  save = () => json({ kb_id: "user:kb:Mine", material_id: "notes.pdf" });
   asked = [];
   globalThis.fetch = (async (input: string, init: RequestInit = {}) => {
     const url = new URL(input, "http://localhost");
@@ -421,9 +421,12 @@ test("a file that was sent is kept in the student's own library, and can be open
   const library = await open();
   asked = [];
   rows.push(book("notes", { document_key: "notes.pdf" }));
-  assert.deepEqual(await library.keep(FILE), { bookId: encodeReaderBookId("Mine", "notes.pdf") });
+  assert.deepEqual(
+    await library.keep(FILE),
+    { bookId: encodeReaderBookId("Mine", "notes.pdf") },
+  );
   await settle();
-  assert.deepEqual(asked, ['POST /files/attachments/s%201/a1/save {"target_kb":"user:kb:Mine"}', "0"]);
+  assert.deepEqual(asked, ['POST /files/attachments/s%201/a1/save undefined', "0"]);
   assert.ok(seen(library).books.includes("notes"));
 });
 
@@ -441,39 +444,40 @@ test("a file that cannot be kept says why", async () => {
   // A library shared with the student may be the default of its owner.
   mine = [{ id: "admin:kb:Public", name: "Public", source: "admin", is_default: true, read_only: true },
     { id: "account:u2:kb:X", name: "X", source: "user", is_default: true, assigned: true }];
-  assert.deepEqual(await library.keep(FILE), { problem: "noLibrary" });
-  mine.push({ id: "user:kb:Mine", name: "Mine", is_default: false, available: false });
-  assert.deepEqual(await library.keep(FILE), { problem: "failed" });
-  assert.equal(asked.length, attempts);
+  save = () => json({ kb_id: "account:bo:kb:Created", material_id: "notes.pdf" });
+  assert.deepEqual(
+    await library.keep(FILE),
+    { bookId: encodeReaderBookId("Created", "notes.pdf") },
+  );
+  assert.equal(asked.length, attempts + 2);
 });
 
 test("a file is not kept for another account, nor after closing", async () => {
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "ada" });
   const library = await open();
   asked = [];
-  // The libraries come although nobody waits for them any more.
+  // The save request comes although nobody waits for it any more.
   const late = held();
-  own = () => late.answer(new URL("http://localhost/"), new AbortController().signal);
+  save = () => late.answer(new URL("http://localhost/"), new AbortController().signal);
   const early = assert.rejects(library.keep(FILE), { name: "AbortError" });
   await settle();
   updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id: "bo" });
-  late.release(json(mine));
+  late.release(json({ kb_id: "user:kb:Mine", material_id: "notes.pdf" }));
   await early;
   await settle();
-  assert.deepEqual(asked, ["0"]);
+  assert.equal(asked.length, 2);
 
-  own = () => json(mine);
   const saving = held();
   save = () => saving.answer(new URL("http://localhost/"), new AbortController().signal);
   const second = assert.rejects(library.keep(FILE), { name: "AbortError" });
   await settle();
   library.close();
-  saving.release(json({ material_id: "notes.pdf" }));
+  saving.release(json({ kb_id: "user:kb:Mine", material_id: "notes.pdf" }));
   await second;
   await settle();
-  assert.equal(asked.length, 2);
+  assert.equal(asked.length, 3);
   await assert.rejects(library.keep(FILE), { name: "AbortError" });
-  assert.equal(asked.length, 2);
+  assert.equal(asked.length, 3);
 });
 
 test("what was read last comes first, and a book that is gone leaves", async () => {

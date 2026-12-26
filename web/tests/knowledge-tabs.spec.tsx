@@ -140,6 +140,36 @@ describe("KnowledgeTabs", () => {
       screen.queryByText(/Queued for recognition/),
     ).not.toBeInTheDocument();
   });
+
+  it("does not show a book count for an unavailable library", () => {
+    const unavailable = KnowledgeCatalog.fromResponse(
+      rawCatalog({
+        libraries: [
+          rawLibrary({
+            kb_id: "admin:kb:unavailable",
+            name: "Temporarily closed",
+            available: false,
+            book_count: 0,
+          }),
+        ],
+      }),
+      { isAdmin: false },
+    );
+
+    render(
+      <KnowledgeTabs
+        tabs={unavailable.tabs()}
+        activeId={null}
+        onSelect={() => {}}
+        idPrefix="kb"
+      />,
+    );
+
+    const tab = screen.getByRole("tab", { name: /Temporarily closed/ });
+    expect(tab).toHaveTextContent("Unavailable");
+    expect(tab).not.toHaveTextContent("0 books");
+    expect(tab).toHaveAttribute("aria-label", "Temporarily closed, Unavailable");
+  });
 });
 
 describe("KnowledgeTabs overflow", () => {

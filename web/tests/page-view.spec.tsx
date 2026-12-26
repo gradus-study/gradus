@@ -111,19 +111,28 @@ const inMemory = () => pagesOf().filter((one) => (one.querySelector("canvas")?.w
 
 /** The server: a book of ten parts and a bit. `answers` come first, one for each request. */
 const LENGTH = 10 * 8192 + 100;
-const server = { asked: [] as string[], answers: [] as (number | "offline" | "short")[], signals: [] as AbortSignal[] };
+const server = {
+  asked: [] as string[], answers: [] as (number | "offline" | "short")[],
+  signals: [] as AbortSignal[], totalOverride: null as number | null, hold: null as Promise<void> | null,
+  retryAfter: null as number | null,
+};
 async function serve(_url: string, init: RequestInit): Promise<Response> {
   const range = new Headers(init.headers).get("range")!;
   server.asked.push(range);
   server.signals.push(init.signal!);
+  if (server.hold) await server.hold;
   const answer = server.answers.shift() ?? 206;
   if (answer === "offline") throw new TypeError("Failed to fetch");
-  if (typeof answer === "number" && answer >= 400) return new Response("no", { status: answer });
+  if (typeof answer === "number" && answer >= 400) return new Response("no", {
+    status: answer,
+    headers: server.retryAfter === null ? undefined : { "retry-after": String(server.retryAfter) },
+  });
   const [begin, last] = range.slice("bytes=".length).split("-").map(Number);
-  const size = Math.min(last + 1, LENGTH) - begin - (answer === "short" ? 1 : 0);
-  if (answer === 200) return new Response(new Uint8Array(LENGTH), { status: 200 });
+  const total = server.totalOverride ?? LENGTH;
+  const size = Math.min(last + 1, total) - begin - (answer === "short" ? 1 : 0);
+  if (answer === 200) return new Response(new Uint8Array(total), { status: 200 });
   return new Response(new Uint8Array(size), {
-    status: 206, headers: { "content-range": `bytes ${begin}-${begin + size - 1}/${LENGTH}` },
+    status: 206, headers: { "content-range": `bytes ${begin}-${begin + size - 1}/${total}` },
   });
 }
 /** pdf.js needs a part. */
@@ -137,6 +146,7 @@ beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(serve));
   for (const list of [server.asked, server.answers, server.signals, pdf.arrived]) list.length = 0;
   Object.assign(pdf, { pages: 40, fails: false, opening: null, cancelled: 0, destroyed: 0 });
+  Object.assign(server, { totalOverride: null, hold: null, retryAfter: null });
   for (const list of [pdf.asked, pdf.drawn, pdf.cleaned]) list.length = 0;
   for (const set of [pdf.held, pdf.broken, pdf.scans, pdf.tall, pdf.unit]) set.clear();
   box = document.createElement("div");
@@ -603,6 +613,7 @@ test("the file is read in small parts and not ahead", async () => {
   expect(pdf.asked[0]).toMatchObject({ rangeChunkSize: 8192, disableAutoFetch: true, disableStream: true });
   // The first part tells the length, and pdf.js gets it: it is not fetched twice.
   expect(server.asked).toEqual(["bytes=0-8191"]);
+  expect(vi.mocked(fetch).mock.calls[0][1]).toMatchObject({ cache: "no-store" });
   expect(pdf.asked[0].range).toMatchObject({ length: LENGTH, initialData: { byteLength: 8192 } });
   need(8192);
   await settle();
@@ -613,6 +624,91 @@ test("a file that comes with an opening index is read in larger parts", async ()
   await show({ hasOpeningIndex: true });
   expect(server.asked).toEqual(["bytes=0-65535"]);
   expect(pdf.asked[0]).toMatchObject({ rangeChunkSize: 65536, disableAutoFetch: true });
+});
+
+test("at most six parts are in flight, and queued parts are cancelled with the file", async () => {
+  await show();
+  const held = gate();
+  server.hold = held.promise;
+  for (let begin = 8192; begin < 8192 * 9; begin += 8192) need(begin);
+  await Promise.resolve();
+  expect(server.asked).toHaveLength(7);
+  const view = views.at(-1)!;
+  view.destroy();
+  expect(server.signals.slice(1).every((signal) => signal.aborted)).toBe(true);
+  held.open();
+  await settle();
+});
+
+test("a Retry-After response is waited out, and a little more", async () => {
+  await show();
+  server.retryAfter = 5;
+  server.answers.push(503);
+  need(8192);
+  await settle(5_000);
+  expect(server.asked).toHaveLength(2);
+  await settle(2_000);
+  expect(server.asked).toHaveLength(3);
+});
+
+test("a changed total length discards the old file and opens the new version", async () => {
+  const view = await show();
+  view.selectArea(true);
+  drag([60, 120], [300, 600], page(1));
+  expect(view.selection.get()).not.toBeNull();
+  server.totalOverride = LENGTH + 100;
+  need(8192);
+  await settle();
+  expect(view.state.get()).toMatchObject({ is: "ready", pageCount: 40 });
+  // Asked about now, it would mean another place.
+  expect(view.selection.get()).toBeNull();
+  expect(pdf.destroyed).toBe(1);
+  expect(server.asked).toEqual(["bytes=0-8191", "bytes=8192-16383", "bytes=0-8191"]);
+});
+
+test("a file that is another one each time is given up", async () => {
+  const view = await show();
+  for (let time = 1; time <= 4; time += 1) {
+    expect(view.state.get().is).toBe("ready");
+    server.totalOverride = LENGTH + time;
+    need(8192);
+    await settle();
+  }
+  expect(view.state.get().is).toBe("failed");
+});
+
+test("a file that could not be opened offline is opened when the connection is back", async () => {
+  const onLine = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  server.answers.push("offline", "offline", "offline", "offline");
+  const view = await show();
+  await settle(ALL_ATTEMPTS);
+  expect(view.state.get().is).toBe("failed");
+  onLine.mockRestore();
+  window.dispatchEvent(new Event("online"));
+  await settle();
+  expect(view.state.get().is).toBe("ready");
+});
+
+test.each(["never answers", "stops in the middle"])("a server that %s is asked again after a while", async (how) => {
+  await show();
+  vi.mocked(fetch).mockImplementationOnce((_url, init) => {
+    server.asked.push("silent");
+    const { signal } = init!;
+    if (how === "never answers") return new Promise((_, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new Uint8Array(100));
+        signal!.addEventListener("abort", () => controller.error(signal!.reason));
+      },
+    });
+    return Promise.resolve(new Response(body, { status: 206, headers: { "content-range": `bytes 8192-16383/${LENGTH}` } }));
+  });
+  need(8192);
+  await settle(19_000);
+  expect(server.asked).toEqual(["bytes=0-8191", "silent"]);
+  await settle(3_000);
+  expect(server.asked).toEqual(["bytes=0-8191", "silent", "bytes=8192-16383"]);
+  expect(pdf.arrived).toEqual([[8192, 8192]]);
 });
 
 test("a server without parts sends the whole file, and a file of the browser is left to pdf.js", async () => {

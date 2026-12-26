@@ -92,6 +92,8 @@ const PART_SIZE = 8 * 1024;
  */
 const PART_SIZE_WITH_INDEX = 64 * 1024;
 
+const MAX_REPLACED = 3;
+
 /** `box` is the element that scrolls. What is in it, and its padding, belong to this until
  *  `destroy`; its size, role and label belong to the interface. This also adds and removes classes
  *  of `box`: an interface that sets `class` anew while it is shown would wipe them. */
@@ -116,6 +118,8 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
   let { zoom } = state.get();
   let isDestroyed = false;
   const partSize = options.hasOpeningIndex ? PART_SIZE_WITH_INDEX : PART_SIZE;
+  let failedOffline = false;
+  let replaced = 0;
   let isPinching = false;
   let zoomAtStart = 1;
   const drawn = new Set<PdfPage>();
@@ -309,10 +313,25 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
   let closeFile = () => {};
   function giveUpFile(error: unknown): void {
     closeFile();
+    failedOffline = !navigator.onLine;
     // An interface may go on with the images of the pages; only this says why.
     console.warn("[pdf] The document could not be opened", error);
     if (doc) for (const page of drawn) page.stuck();
     change({ is: "failed" });
+  }
+  function replaceFile(error: Error): void {
+    if (isDestroyed) return;
+    // While somebody is still writing the file, it would be another one each time.
+    if ((replaced += 1) > MAX_REPLACED) return giveUpFile(error);
+    // It lies on the old file.
+    clearSelection();
+    closeFile();
+    doc = null;
+    file = null;
+    stand(state.get().page);
+    console.warn("[pdf] The document changed while it was opening", error);
+    change({ is: "loading", pageCount: null });
+    void open();
   }
   async function open(): Promise<void> {
     const closing = new AbortController();
@@ -329,6 +348,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
           else for (const page of drawn) page.stuck();
         },
         onRefused: giveUpFile,
+        onChanged: replaceFile,
       });
       if (signal.aborted) return;
       const task = pdfjs.getDocument({
@@ -354,7 +374,8 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
       goTo(state.get().page, wantedRects);
       wantedRects = [];
     } catch (error) {
-      if (!signal.aborted) giveUpFile(error);
+      if (signal.aborted) return;
+      giveUpFile(error);
     }
   }
   function retry(): void {
@@ -362,6 +383,7 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
     if (is === "failed") {
       // It lies on a page that will be replaced.
       clearSelection();
+      replaced = 0;
       change({ is: "loading" });
       void open();
     }
@@ -370,7 +392,8 @@ export function showPdf(box: HTMLElement, options: PdfOptions): PdfView {
     for (const page of drawn) if (page.drawing === "failed") draw(page);
   }
   const onOnline = () => {
-    if (file?.isMissing()) retry();
+    // An interface that left for the images of the pages has closed this part by now.
+    if (file?.isMissing() || (failedOffline && state.get().is === "failed")) retry();
   };
 
   // -- what the student does -------------------------------------------------

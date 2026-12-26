@@ -242,7 +242,7 @@ describe("the knowledge page route", () => {
     render(<TmKnowledgePage />);
 
     expect(
-      await screen.findByText("This knowledge base isn't available on the server."),
+      await screen.findByText("This knowledge base could not be found. It may have been deleted, or you may not have access."),
     ).toBeInTheDocument();
     expect(nav.replace).toHaveBeenCalledWith("/knowledge-bases", {
       scroll: false,

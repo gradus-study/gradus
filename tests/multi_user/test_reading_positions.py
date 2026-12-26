@@ -20,7 +20,7 @@ from tests.api.test_main_catalog_prebuild_lifespan import (
     _patch_lifespan_dependencies,
 )
 from tests.multi_user.test_kb_catalog_api import catalog as catalog
-from tests.multi_user.test_kb_catalog_api import make_kb, write_json
+from tests.multi_user.test_kb_catalog_api import fail_to_open, make_kb, write_json
 
 pytestmark = pytest.mark.usefixtures("explicit_admin")
 
@@ -259,6 +259,35 @@ async def test_a_library_taken_away_is_unlisted_and_back_when_given_again(catalo
     assert (await save(catalog, catalog.alice, CALCULUS, 13, NOW + 1)).status_code == 404
     config.set_kb_config("shared-x", {"visible_to_students": True})
     assert await recent(catalog, catalog.alice) == [("calculus.pdf", 12)]
+
+
+@pytest.mark.asyncio
+async def test_recent_reading_skips_a_temporarily_unavailable_library(catalog, monkeypatch) -> None:
+    from deeptutor.core.errors import AccessError
+    from deeptutor.api.main import access_error_handler
+
+    catalog.app.add_exception_handler(AccessError, access_error_handler)
+
+    await save(catalog, catalog.alice, CALCULUS, 12, NOW - 20)
+    await save(catalog, catalog.alice, FAILED, 7, NOW - 10)
+
+    with monkeypatch.context() as patch:
+        fail_to_open(patch, "shared-x", OSError("disk"))
+        assert await recent(catalog, catalog.alice) == [("failed.pdf", 7)]
+
+    with monkeypatch.context() as patch:
+        fail_to_open(
+            patch,
+            "shared-x",
+            AccessError(503, "Access check is busy; retry shortly"),
+        )
+        denied = await call(catalog, catalog.alice, "GET", "/reading")
+        assert denied.status_code == 503
+
+    assert await recent(catalog, catalog.alice) == [
+        ("failed.pdf", 7),
+        ("calculus.pdf", 12),
+    ]
 
 
 @pytest.mark.asyncio

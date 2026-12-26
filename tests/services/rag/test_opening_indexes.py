@@ -239,11 +239,11 @@ def test_the_sweep_builds_what_is_missing_and_clears_what_is_left(library, build
     assert find(library, library / "raw" / "unit" / "moved.pdf") is not None
 
 
-def test_the_sweep_finds_the_libraries_and_can_be_stopped(library, monkeypatch):
+def test_the_sweep_goes_on_for_files_that_come_later_and_can_be_stopped(library, monkeypatch):
     from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
 
-    path = add(library)
-    monkeypatch.setattr(OpeningIndexes, "SWEEP_DELAY_SECONDS", 0)
+    monkeypatch.setattr(OpeningIndexes, "SWEEP_DELAY_SECONDS", 0.01)
+    monkeypatch.setattr(OpeningIndexes, "SWEEP_PAUSE_SECONDS", 0)
     monkeypatch.setattr(
         BookCatalogPrebuild,
         "library_resources",
@@ -254,8 +254,10 @@ def test_the_sweep_finds_the_libraries_and_can_be_stopped(library, monkeypatch):
         indexes = OpeningIndexes()
         await indexes.start_sweep()
         async with asyncio.timeout(30):
-            while find(library, path) is None:
-                await asyncio.sleep(0.02)
+            for name in ("early.pdf", "late.pdf"):
+                path = add(library, name)
+                while find(library, path) is None:
+                    await asyncio.sleep(0.02)
         await indexes.stop()
 
     asyncio.run(run())

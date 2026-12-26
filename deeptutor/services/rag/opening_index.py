@@ -161,6 +161,8 @@ class OpeningIndexes:
     With several server processes two of them may build the same one; the result is the same.
     """
 
+    #: Also the longest that a new file waits. Files enter a library in many ways (uploads, saved
+    #: attachments, recognised scans), and looking covers them all.
     SWEEP_DELAY_SECONDS = 60.0
     #: Between two books of the sweep, so that it never keeps the disk or a processor busy.
     SWEEP_PAUSE_SECONDS = 1.0
@@ -216,9 +218,9 @@ class OpeningIndexes:
             logger.warning("The opening index for %s could not be built: %s", shown, error)
 
     async def start_sweep(self) -> None:
-        """Soon, build what is missing in all libraries. For one server process only."""
+        """Keep building what is missing in all libraries. For one server process only."""
         if self._sweep is None or self._sweep.done():
-            self._sweep = asyncio.create_task(self._sweep_later())
+            self._sweep = asyncio.create_task(self._keep_sweeping())
 
     async def stop_sweep(self) -> None:
         sweep, self._sweep = self._sweep, None
@@ -233,16 +235,16 @@ class OpeningIndexes:
             task.cancel()
         await asyncio.gather(*building, return_exceptions=True)
 
-    async def _sweep_later(self) -> None:
+    async def _keep_sweeping(self) -> None:
         from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
 
-        await asyncio.sleep(self.SWEEP_DELAY_SECONDS)
-        try:
-            libraries = await asyncio.to_thread(BookCatalogPrebuild.library_resources)
-        except Exception:  # noqa: BLE001 - books still get their index when they are opened
-            logger.exception("The libraries could not be listed for the opening indexes")
-            return
-        await self.sweep([library.base_dir / library.name for library in libraries])
+        while True:
+            await asyncio.sleep(self.SWEEP_DELAY_SECONDS)
+            try:
+                libraries = await asyncio.to_thread(BookCatalogPrebuild.library_resources)
+                await self.sweep([library.base_dir / library.name for library in libraries])
+            except Exception:  # noqa: BLE001 - books still get their index when they are opened
+                logger.exception("The opening indexes could not be completed")
 
     async def sweep(self, kb_dirs: list[Path]) -> None:
         for kb_dir in kb_dirs:
