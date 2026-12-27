@@ -1,10 +1,11 @@
+# Modified by the Gradus project, 2026.
 """Probe whether the runtime data volume is writable by the app user.
 
 The container image bakes a ``deeptutor`` user at UID/GID 1000 and drops
 supervisord children to that user. Bind mounts on Unraid / NAS hosts are often
 owned by a different host UID (``PUID``/``PGID``). A silent ``chown || true``
-then leaves the volume unwritable, and later KB indexing is reported as
-"Knowledge base not initialized" instead of a permission error.
+then leaves the volume unwritable, and later KB indexing fails with a
+misleading error instead of a permission error.
 
 This helper is the fail-fast seam used by the container entrypoint,
 :class:`~deeptutor.knowledge.initializer.KnowledgeBaseInitializer`, and

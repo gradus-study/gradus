@@ -44,8 +44,6 @@ class TestPipelineFactory:
         assert isinstance(pipelines, list)
         assert {p["id"] for p in pipelines} == {
             DEFAULT_PROVIDER,
-            "graphrag",
-            "lightrag",
             "lightrag-server",
             "ima",
             "weknora",
@@ -73,8 +71,8 @@ class TestPipelineFactory:
 
     def test_get_pipeline_dispatches_known_provider(self) -> None:
         """A real provider name builds its own pipeline (not the default)."""
-        pipe = get_pipeline("lightrag", kb_base_dir="/tmp/kb-test")
-        assert type(pipe).__name__ == "LightRagPipeline"
+        pipe = get_pipeline("lightrag-server", kb_base_dir="/tmp/kb-test")
+        assert type(pipe).__name__ == "LightRagServerPipeline"
 
 
 class TestRAGServiceClassHelpers:
@@ -82,8 +80,6 @@ class TestRAGServiceClassHelpers:
         providers = RAGService.list_providers()
         assert {p["id"] for p in providers} == {
             DEFAULT_PROVIDER,
-            "graphrag",
-            "lightrag",
             "lightrag-server",
             "ima",
             "weknora",

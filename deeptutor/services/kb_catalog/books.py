@@ -68,7 +68,7 @@ OCR_STATES: tuple[str, ...] = (
 )
 
 #: Library kinds that are never a shared book library. Everything else connected
-#: (Obsidian, linked, LightRAG/IMA/WeKnora, Kiwix, MarginNote) is a pointer too;
+#: (Obsidian, linked, LightRAG Server/IMA/WeKnora, Kiwix, MarginNote) is a pointer too;
 #: ``is_connected_kb`` covers the whole family.
 INTERNAL_LIBRARY_TYPES = frozenset({SUBAGENT_KB_TYPE})
 
@@ -259,9 +259,9 @@ class DocMetaStore:
     file is parsed once. Bounded like the course-draft index cache.
     """
 
-    _CACHE: ClassVar[
-        OrderedDict[str, tuple[tuple[int, int] | None, dict[str, dict[str, Any]]]]
-    ] = OrderedDict()
+    _CACHE: ClassVar[OrderedDict[str, tuple[tuple[int, int] | None, dict[str, dict[str, Any]]]]] = (
+        OrderedDict()
+    )
     _LOCK: ClassVar[threading.Lock] = threading.Lock()
 
     @classmethod
@@ -862,9 +862,7 @@ class BookCatalog:
             return False
 
     @classmethod
-    def _excluded_document(
-        cls, library: LibraryRow, key: str, rows: Sequence[Any]
-    ) -> bool:
+    def _excluded_document(cls, library: LibraryRow, key: str, rows: Sequence[Any]) -> bool:
         """Whether an operator-excluded queue row hides this raw document."""
         if not rows:
             return False
@@ -875,9 +873,7 @@ class BookCatalog:
                 if value and (value in names or value.rsplit("/", 1)[-1] in names):
                     return True
         sha = RecordedHashes.of(library.base_dir / library.name).get(key)
-        return bool(sha) and any(
-            str(getattr(row, "sha256", "") or "") == sha for row in rows
-        )
+        return bool(sha) and any(str(getattr(row, "sha256", "") or "") == sha for row in rows)
 
     def _libraries(self) -> list[LibraryRow]:
         from deeptutor.access.knowledge import list_visible_knowledge_bases
@@ -1024,7 +1020,9 @@ class BookCatalog:
     @staticmethod
     def _with_counts(library: LibraryRow, items: Iterable[BookItem]) -> LibraryRow:
         """Library tab counts. ``excluded`` files are operator-rejected, not books."""
-        counts = {state: 0 for state in (OCR_QUEUED, OCR_RUNNING, OCR_FAILED, OCR_PARTIAL, OCR_DONE)}
+        counts = {
+            state: 0 for state in (OCR_QUEUED, OCR_RUNNING, OCR_FAILED, OCR_PARTIAL, OCR_DONE)
+        }
         books = 0
         for item in items:
             if item.ocr_state == OCR_EXCLUDED:
@@ -1318,9 +1316,7 @@ class BookCatalog:
             modified=modified,
             page_count=OcrPageCounts.for_book(sha, bib),
             has_text_layer=(
-                bib.get("has_text_layer")
-                if isinstance(bib.get("has_text_layer"), bool)
-                else None
+                bib.get("has_text_layer") if isinstance(bib.get("has_text_layer"), bool) else None
             ),
             ocr_state=state,
             gap_pages=tuple(gaps),
@@ -1338,7 +1334,9 @@ class BookCatalog:
             isbn_key=CatalogText.isbn_key(isbn),
         )
 
-    def _title(self, bib: dict[str, Any], file_name: str) -> tuple[str, str | None, str | None, str | None]:
+    def _title(
+        self, bib: dict[str, Any], file_name: str
+    ) -> tuple[str, str | None, str | None, str | None]:
         """Title, label, subtitle and edition; an edition-only subtitle moves into ``edition``."""
         display_label = self._text(bib.get("display_label"))
         raw_subtitle = self._text(bib.get("subtitle"))

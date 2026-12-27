@@ -72,19 +72,14 @@ def test_rag_providers_lists_available_engines(monkeypatch) -> None:
     by_id = {p["id"]: p for p in payload["providers"]}
     assert set(by_id) == {
         "cheap_first",
-        "graphrag",
-        "lightrag",
         "lightrag-server",
         "ima",
         "weknora",
         "tm_fts",
         "cheap_first",
     }
-    # CheapFirst works out of the box; GraphRAG and
-    # LightRAG are optional local engines (no API key, configured = installed).
+    # CheapFirst works out of the box.
     assert by_id["cheap_first"]["requires_api_key"] is False
-    assert by_id["graphrag"]["requires_api_key"] is False
-    assert by_id["lightrag"]["requires_api_key"] is False
     # LightRAG Server is a thin HTTP client: always available, no API key gate
     # (the per-KB endpoint is configured at connect time).
     assert by_id["lightrag-server"]["requires_api_key"] is False
@@ -98,7 +93,6 @@ def test_rag_providers_lists_available_engines(monkeypatch) -> None:
     assert by_id["ima"]["requires_api_key"] is True
     assert by_id["ima"]["configured"] is True
     # Mode-aware engines advertise their retrieval modes; vector engines don't.
-    assert "hybrid" in by_id["lightrag"]["modes"]
     assert "mix" in by_id["lightrag-server"]["modes"]
     assert not by_id["cheap_first"].get("modes")
     # IMA exposes a single retrieval call, so it advertises no modes.
@@ -107,18 +101,20 @@ def test_rag_providers_lists_available_engines(monkeypatch) -> None:
 
 def test_set_rag_provider_mode_persists_validates_and_reflects() -> None:
     with TestClient(_build_app(), headers=auth_headers()) as client:
-        ok = client.put("/api/knowledge-bases/rag-providers/lightrag/mode", json={"mode": "MIX"})
+        ok = client.put(
+            "/api/knowledge-bases/rag-providers/lightrag-server/mode", json={"mode": "MIX"}
+        )
         assert ok.status_code == 200
         assert ok.json()["mode"] == "mix"  # normalized
 
         providers = client.get("/api/knowledge-bases/rag-providers").json()["providers"]
         by_id = {p["id"]: p for p in providers}
-        assert by_id["lightrag"]["default_mode"] == "mix"
+        assert by_id["lightrag-server"]["default_mode"] == "mix"
 
         # Invalid mode for the engine → 400; mode-less engine → 404.
         assert (
             client.put(
-                "/api/knowledge-bases/rag-providers/lightrag/mode", json={"mode": "bogus"}
+                "/api/knowledge-bases/rag-providers/lightrag-server/mode", json={"mode": "bogus"}
             ).status_code
             == 400
         )
@@ -177,75 +173,6 @@ def test_supported_file_types_can_delegate_all_extensions(monkeypatch) -> None:
     assert payload["allow_any_extension"] is True
     assert payload["extensions"] == []
     assert payload["accept"] == ""
-
-
-def test_graphrag_model_compatibility_probes_candidate_without_switching(
-    monkeypatch,
-) -> None:
-    captured: dict[str, str] = {}
-
-    async def _probe(profile_id: str, model_id: str) -> dict:
-        captured.update({"profile_id": profile_id, "model_id": model_id})
-        return {
-            "status": "compatible",
-            "compatible": True,
-            "code": "graphrag_model_compatible",
-            "message": "The model returned valid GraphRAG structured output.",
-            "model": "gpt-4o-mini",
-            "binding": "openai",
-            "retryable": False,
-        }
-
-    monkeypatch.setattr(
-        knowledge_router_module,
-        "_probe_graphrag_model_compatibility",
-        _probe,
-        raising=False,
-    )
-
-    with TestClient(_build_app(), headers=auth_headers()) as client:
-        response = client.post(
-            "/api/knowledge-bases/rag-pipelines/graphrag/model-compatibility",
-            json={"profile_id": "profile-a", "model_id": "model-b"},
-        )
-
-    assert response.status_code == 200
-    assert captured == {"profile_id": "profile-a", "model_id": "model-b"}
-    assert response.json() == {
-        "status": "compatible",
-        "compatible": True,
-        "code": "graphrag_model_compatible",
-        "message": "The model returned valid GraphRAG structured output.",
-        "model": "gpt-4o-mini",
-        "binding": "openai",
-        "retryable": False,
-    }
-
-
-def test_graphrag_model_compatibility_hides_unexpected_provider_details(
-    monkeypatch,
-) -> None:
-    async def _probe(_profile_id: str, _model_id: str) -> dict:
-        raise RuntimeError("provider leaked sk-secret-must-not-reach-client")
-
-    monkeypatch.setattr(
-        knowledge_router_module,
-        "_probe_graphrag_model_compatibility",
-        _probe,
-        raising=False,
-    )
-
-    with TestClient(_build_app(), headers=auth_headers()) as client:
-        response = client.post(
-            "/api/knowledge-bases/rag-pipelines/graphrag/model-compatibility",
-            json={"profile_id": "profile-a", "model_id": "model-b"},
-        )
-
-    assert response.status_code == 500
-    assert response.json()["detail"] == (
-        "GraphRAG compatibility could not be tested because of an internal error."
-    )
-    assert "sk-secret" not in response.text
 
 
 @pytest.mark.asyncio

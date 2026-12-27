@@ -42,8 +42,6 @@ def assert_raw_move_safe(kb_dir: Path, source: str) -> None:
                 or child.name
                 in {
                     "index_versions",
-                    "lightrag_storage",
-                    "graphrag_storage",
                     ".indexing-run.json",
                     "tm_fts.sqlite3",
                     "source_pages.json",

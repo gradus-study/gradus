@@ -660,3 +660,30 @@ def test_a_report_without_a_single_hit_is_a_broken_measurement(tmp_path, capsys)
 
     lcov.write_text("SF:src/a.ts\nDA:1,1\nend_of_record\n", encoding="utf-8")
     assert run("HEAD", reports, root=root) == 0
+
+
+def test_a_change_that_deletes_a_file_with_non_utf8_bytes_is_still_measured(tmp_path):
+    # Git prints the removed lines of a binary file it takes for text, such as a PDF whose
+    # first 8 KB hold no NUL byte. Those bytes must not stop the check from reading the diff.
+    root = tmp_path / "repo"
+    root.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "config", "user.name", "Coverage Test"], cwd=root, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "coverage-test@example.invalid"], cwd=root, check=True
+    )
+    package = root / "deeptutor"
+    package.mkdir()
+    (package / "existing.py").write_text("value = 1\n", encoding="utf-8")
+    (root / "old.pdf").write_bytes(b"%PDF-1.4\n\xa1\xb2\xff text-like bytes\n")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    subprocess.run(["git", "commit", "-qm", "base"], cwd=root, check=True)
+    subprocess.run(["git", "branch", "-M", "main"], cwd=root, check=True)
+    subprocess.run(["git", "checkout", "-qb", "feature"], cwd=root, check=True)
+    (root / "old.pdf").unlink()
+    (package / "existing.py").write_text("value = 1\nother = 2\n", encoding="utf-8")
+    subprocess.run(["git", "commit", "-qam", "drop the pdf"], cwd=root, check=True)
+
+    changes, _ = changed_sources(_diff("main", root))
+
+    assert changes["backend"] == {"deeptutor/existing.py": {2}}

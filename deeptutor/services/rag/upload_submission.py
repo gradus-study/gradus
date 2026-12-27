@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
-from contextlib import nullcontext
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -112,25 +111,19 @@ async def commit_pdf_uploads(
 class UploadSubmission:
     """Keep HTTP/task adapters outside the service while sharing acceptance policy."""
 
-    assert_provider_ready: Callable
-    freeze_indexing: Callable
     dispatch: Callable
     queue_scope: Callable
 
-    def prepare(self, manager, name, provider, image_analysis=None):
-        from deeptutor.services.embedding.config import embedding_config_scope
+    def prepare(self, manager, name) -> None:
         from deeptutor.services.rag.embedding_binding import binding_status
 
         entry = manager.config["knowledge_bases"][name]
-        state, config = binding_status(entry)
+        state, _config = binding_status(entry)
         if state in {"missing", "changed", "unconfigured"}:
             raise ValueError(
                 "The bound embedding model is unavailable or changed. Check the model settings "
                 "or select a model to re-index this knowledge base."
             )
-        with embedding_config_scope(config) if config else nullcontext():
-            self.assert_provider_ready(provider)
-            return self.freeze_indexing(name, manager.base_dir, provider, image_analysis)
 
     @staticmethod
     def allowed_extensions() -> set[str]:
@@ -140,8 +133,8 @@ class UploadSubmission:
             else FileTypeRouter.get_supported_extensions()
         )
 
-    def submit(self, manager, name, paths, provider, snapshot) -> str:
-        return self.dispatch(manager, name, paths, provider, snapshot)
+    def submit(self, manager, name, paths, provider) -> str:
+        return self.dispatch(manager, name, paths, provider)
 
     async def submit_saved(self, manager, reference: str, name: str, path: Path) -> Any:
         from deeptutor.services.rag.factory import DEFAULT_PROVIDER, normalize_provider_name
@@ -151,7 +144,7 @@ class UploadSubmission:
         allowed = self.allowed_extensions()
         if allowed and path.suffix.lower() not in allowed:
             raise ValueError(f"Unsupported file extension: {path.suffix}")
-        snapshot = await asyncio.to_thread(self.prepare, manager, name, provider)
+        await asyncio.to_thread(self.prepare, manager, name)
         if path.suffix.lower() == ".pdf" and entry.get("ocr_mode") == "modal_batch":
             from deeptutor.services.rag.opening_index import files_added
 
@@ -161,4 +154,4 @@ class UploadSubmission:
             files_added(kb_dir, [path])  # It is there to read while the queue works.
             # enqueue_many requeues failed rows and retains their attempt history.
             return await commit_pdf_uploads(scope, [(path, material_id, None)], in_library=True)
-        return self.submit(manager, name, [str(path)], provider, snapshot)
+        return self.submit(manager, name, [str(path)], provider)

@@ -10,12 +10,11 @@ from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 import pytest
 
-from deeptutor.services.path_service import PathService
-
 from deeptutor.api.routers import capabilities_settings, marginnote4, subagents, system
 from deeptutor.api.routers.auth import require_auth
 from deeptutor.core.errors import AccessError
 from deeptutor.services.auth import create_token
+from deeptutor.services.path_service import PathService
 from deeptutor.services.subagent.types import ConsultResult, DetectResult
 from tests._knowledge_router_import import import_knowledge_router
 
@@ -94,10 +93,6 @@ def site(make_user, monkeypatch, mu_isolated_root):
             ok=True, base_url=args[0], error="", name="Site library", to_dict=lambda: {"ok": True}
         )
 
-    async def compat(*args):
-        calls.append(("paid-model", *args))
-        return {"compatible": True}
-
     async def complete(**kwargs):
         calls.append(("paid-llm", kwargs["model"]))
         return "OK"
@@ -123,7 +118,6 @@ def site(make_user, monkeypatch, mu_isolated_root):
             return {"knowledge_bases": [], "next_cursor": "", "is_end": True}
 
     monkeypatch.setattr(knowledge, "ImaClient", Ima)
-    monkeypatch.setattr(knowledge, "_probe_graphrag_model_compatibility", compat)
     monkeypatch.setattr(system, "llm_complete", complete)
     monkeypatch.setattr(
         system,
@@ -164,7 +158,7 @@ def site(make_user, monkeypatch, mu_isolated_root):
     def state():
         return (
             runtime.load_ima(include_process_overrides=False),
-            runtime.load_graphrag(),
+            runtime.load_lightrag_server(),
             catalog.load()["services"]["llm"]["active_model_id"],
             agents_yaml.read_text() if agents_yaml.exists() else "",
         )
@@ -175,7 +169,11 @@ def site(make_user, monkeypatch, mu_isolated_root):
 
 SETTINGS = {
     "ima": ("PUT", f"{KB}/rag-pipelines/ima/config", {"client_id": "x", "api_key": "y"}),
-    "graphrag": ("PUT", f"{KB}/rag-pipelines/graphrag/config", {"community_level": 4}),
+    "lightrag-server": (
+        "PUT",
+        f"{KB}/rag-pipelines/lightrag-server/config",
+        {"server_url": "http://localhost:9621"},
+    ),
     "active-model": (
         "PUT",
         f"{KB}/rag-pipelines/active-model",
@@ -184,11 +182,6 @@ SETTINGS = {
     "capabilities": ("PUT", "/api/capabilities/settings", {"chat": {"max_rounds": 1}}),
 }
 SITE_CALLS = {
-    "graphrag-model": (
-        "POST",
-        f"{KB}/rag-pipelines/graphrag/model-compatibility",
-        {"profile_id": "p1", "model_id": "m1"},
-    ),
     "test-llm": ("POST", "/api/system/test/llm", None),
     "test-embeddings": ("POST", "/api/system/test/embeddings", None),
     "test-search": ("POST", "/api/system/test/search", None),

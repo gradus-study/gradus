@@ -39,7 +39,9 @@ def _make_kb(name: str, marker: bytes) -> None:
     manager._save_config()
 
 
-def test_move_one_kb_into_nonempty_workspace_preserves_bytes_and_references(as_user, explicit_admin):
+def test_move_one_kb_into_nonempty_workspace_preserves_bytes_and_references(
+    as_user, explicit_admin
+):
     with as_user("alice"):
         _make_kb("atlas", b"source-pixels")
         source_manager = current_kb_manager()
@@ -111,7 +113,9 @@ def test_move_reports_name_conflict_without_touching_either_catalog(as_user):
             ).read_bytes() == b"destination"
 
 
-def test_failed_publish_restores_source_destination_and_assignment(as_user, monkeypatch, explicit_admin):
+def test_failed_publish_restores_source_destination_and_assignment(
+    as_user, monkeypatch, explicit_admin
+):
     from deeptutor.services.workspace import kb_move
 
     with as_user("alice"):
@@ -262,88 +266,6 @@ def test_marginnote_move_is_blocked_before_synced_database_is_lost(as_user):
 
 
 @pytest.mark.asyncio
-async def test_moved_lightrag_search_opens_published_native_workspace(as_user, monkeypatch):
-    from deeptutor.services.rag.pipelines.lightrag import engine, pipeline, storage
-
-    with as_user("alice"):
-        _make_kb("atlas", b"source")
-        source_root = current_kb_manager().base_dir / "atlas"
-        source_version = source_root / "version-1"
-        source_workspace = engine.workspace_for(source_version)
-        native_store = source_version / source_workspace
-        native_store.mkdir()
-        (native_store / "kv_store_doc_status.json").write_text(
-            json.dumps({"doc": {"status": "processed", "chunks_list": ["chunk"]}})
-        )
-        (native_store / "kv_store_text_chunks.json").write_text(
-            json.dumps({"chunk": {"content": "grounded passage"}})
-        )
-        (source_version / "meta.json").write_text(
-            json.dumps(
-                {
-                    "version": "version-1",
-                    "signature": "lightrag",
-                    "provider": "lightrag",
-                    "state": "published",
-                    "lightrag_adapter_schema": 2,
-                    "parser_bridge_schema": 1,
-                    "workspace": source_workspace,
-                }
-            )
-        )
-        manager = current_kb_manager()
-        manager.config = manager._load_config()
-        manager.config["knowledge_bases"]["atlas"]["rag_provider"] = "lightrag"
-        manager._save_config()
-        destination = ContentWorkspaceService().create_workspace("Research")["workspace_id"]
-        move_kb(qualified_kb_id("atlas"), destination)
-
-        with workspace_context(destination):
-            target_root = current_kb_manager().base_dir / "atlas"
-            target_version = target_root / "version-1"
-            assert not source_root.exists()
-            assert engine.workspace_for(target_version) == source_workspace
-            assert storage.latest_published_root(target_root) == target_version
-
-            async def in_worker(job):
-                return await job(None)
-
-            async def no_op(*_args, **_kwargs):
-                return None
-
-            async def fake_query(rag, *_args):
-                payload = json.loads(
-                    (rag.working_dir / rag.workspace / "kv_store_text_chunks.json").read_text()
-                )
-                return payload["chunk"]["content"], [{"file_path": "source.pdf"}]
-
-            def fake_build_rag(working_dir, **_kwargs):
-                return SimpleNamespace(
-                    working_dir=Path(working_dir),
-                    workspace=engine.workspace_for(working_dir),
-                )
-
-            monkeypatch.setattr(pipeline, "run_in_worker_loop", in_worker)
-            monkeypatch.setattr(engine, "build_rag", fake_build_rag)
-            monkeypatch.setattr(engine, "initialize", no_op)
-            monkeypatch.setattr(engine, "finalize", no_op)
-            monkeypatch.setattr(engine, "query_with_sources", fake_query)
-            monkeypatch.setattr(storage, "require_compatible_embedding", lambda *_args: None)
-            monkeypatch.setattr(
-                "deeptutor.services.rag.pipelines.lightrag.roles.resolve_query_roles",
-                lambda: {},
-            )
-            monkeypatch.setattr(
-                "deeptutor.services.embedding.get_embedding_config", lambda: object()
-            )
-            rag_pipeline = pipeline.LightRagPipeline(kb_base_dir=str(target_root.parent))
-            monkeypatch.setattr(rag_pipeline, "_ensure_available", lambda: None)
-            result = await rag_pipeline.search("alpha", "atlas")
-            assert result["content"] == "grounded passage"
-            assert result["sources"] == [{"file_path": "source.pdf"}]
-
-
-@pytest.mark.asyncio
 async def test_create_destination_overrides_library_scope(as_user, monkeypatch):
     from deeptutor.services import config
 
@@ -367,9 +289,7 @@ async def test_create_destination_overrides_library_scope(as_user, monkeypatch):
                 name="new",
                 files=[],
                 rag_provider="cheap_first",
-                search_mode="",
                 rel_paths=[],
-                indexing_llm="",
                 embedding_model="",
                 storage_workspace_id=destination,
             )
@@ -400,7 +320,6 @@ async def test_uploaded_create_background_task_keeps_destination_scope(as_user, 
             get_kb_config_service().set_kb_config(self.kb_name, {"indexed_in_scope": True})
 
         monkeypatch.setattr(KnowledgeBaseInitializer, "process_documents", fake_process)
-        monkeypatch.setattr(knowledge, "_assert_provider_ready", lambda *_args: None)
         background = BackgroundTasks()
         token = library_request.set(True)
         try:
@@ -409,9 +328,7 @@ async def test_uploaded_create_background_task_keeps_destination_scope(as_user, 
                 name="atlas",
                 files=[UploadFile(file=BytesIO(b"grounded text"), filename="source.txt")],
                 rag_provider="cheap_first",
-                search_mode="",
                 rel_paths=[],
-                indexing_llm="",
                 embedding_model="",
                 storage_workspace_id=destination,
             )
@@ -475,8 +392,6 @@ async def test_upload_to_moved_kb_background_task_uses_its_storage_scope(as_user
                 get_kb_config_service().set_kb_config("atlas", {"uploaded_in_scope": True})
 
         monkeypatch.setattr(knowledge, "DocumentAdder", FakeAdder)
-        monkeypatch.setattr(knowledge, "_assert_provider_ready", lambda *_args: None)
-        monkeypatch.setattr(knowledge, "_freeze_append_indexing", lambda *_args: None)
         background = BackgroundTasks()
         token = library_request.set(True)
         try:
@@ -487,7 +402,6 @@ async def test_upload_to_moved_kb_background_task_uses_its_storage_scope(as_user
                 rag_provider=None,
                 rel_paths=[],
                 dest_subdir=None,
-                image_analysis=None,
             )
         finally:
             library_request.reset(token)

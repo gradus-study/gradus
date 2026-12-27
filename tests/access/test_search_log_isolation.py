@@ -27,7 +27,7 @@ class _LoggingPipeline:
 
     async def search(self, query: str, kb_name: str, **_kwargs: Any) -> dict[str, Any]:
         await self.barrier.wait()
-        for name in (PROVIDER_LOG, "lightrag", "graphrag"):
+        for name in (PROVIDER_LOG, "httpx", "docling"):
             logging.getLogger(name).warning(
                 "POST http://10.20.30.40:8080/v1 for %s: %s", self.owner, query
             )
@@ -73,8 +73,8 @@ async def _search(owner: str, base_dir: str) -> list[dict[str, Any]]:
 @pytest.mark.parametrize("propagate", [True, False])
 async def test_concurrent_accounts_never_see_log_lines(as_user, monkeypatch, tmp_path, propagate):
     barrier = asyncio.Barrier(2)
-    for name in ("lightrag", "graphrag"):
-        # Both libraries switch propagation off when they configure themselves.
+    for name in ("httpx", "docling"):
+        # A library may switch propagation off when it configures itself.
         monkeypatch.setattr(logging.getLogger(name), "propagate", propagate)
     monkeypatch.setattr(
         RAGService,

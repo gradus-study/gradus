@@ -253,7 +253,7 @@ async def test_brainstorm_tool_passes_llm_arguments(monkeypatch: pytest.MonkeyPa
 
 @pytest.mark.asyncio
 async def test_rag_tool_forwards_query_and_extra_kwargs(servers: OutsideServers) -> None:
-    servers.lightrag("demo-kb", "grounded answer", "book.pdf", search_mode="naive")
+    servers.lightrag_server("demo-kb", "grounded answer", "book.pdf", search_mode="naive")
 
     result = await RAGTool().execute(
         query="what is a tensor",
@@ -264,7 +264,7 @@ async def test_rag_tool_forwards_query_and_extra_kwargs(servers: OutsideServers)
 
     assert result.content == "grounded answer"
     assert result.metadata["provider"] == "lightrag-server"
-    assert servers.lightrag_requests == [
+    assert servers.lightrag_server_requests == [
         {"query": "what is a tensor", "mode": "hybrid", "only_need_context": True}
     ]
 
@@ -297,7 +297,7 @@ async def test_rag_tool_cites_retrieved_sources(servers: OutsideServers) -> None
 @pytest.mark.asyncio
 async def test_rag_tool_falls_back_to_query_echo(servers: OutsideServers) -> None:
     """An engine that surfaces no provenance still names the KB it consulted."""
-    servers.lightrag("demo-kb", "grounded answer")
+    servers.lightrag_server("demo-kb", "grounded answer")
 
     result = await RAGTool().execute(query="what is a tensor", kb_name="demo-kb")
 
@@ -308,11 +308,11 @@ async def test_rag_tool_falls_back_to_query_echo(servers: OutsideServers) -> Non
 @pytest.mark.asyncio
 async def test_rag_tool_reports_successful_empty_retrieval(servers: OutsideServers) -> None:
     """A no-hit search must remain visible instead of becoming empty tool output."""
-    servers.lightrag("demo-kb", "")
+    servers.lightrag_server("demo-kb", "")
 
     result = await RAGTool().execute(query="what is a tensor", kb_name="demo-kb")
 
-    assert len(servers.lightrag_requests) == 1
+    assert len(servers.lightrag_server_requests) == 1
     assert result.content == (
         "No matching content was found in knowledge base 'demo-kb'. "
         "The search completed successfully."
@@ -324,7 +324,7 @@ async def test_rag_tool_reports_successful_empty_retrieval(servers: OutsideServe
 
 @pytest.mark.asyncio
 async def test_rag_tool_does_not_disguise_errors_as_empty_results(servers: OutsideServers) -> None:
-    servers.lightrag("demo-kb", "")
+    servers.lightrag_server("demo-kb", "")
     # httpx gives a time-out no text, so the engine has none to pass on.
     servers.failure = httpx.ReadTimeout("")
 
@@ -385,12 +385,12 @@ async def test_rag_tool_says_itself_that_a_library_needs_reindexing(
 
 @pytest.mark.asyncio
 async def test_rag_tool_rejects_empty_query(servers: OutsideServers) -> None:
-    servers.lightrag("demo-kb", "should not run")
+    servers.lightrag_server("demo-kb", "should not run")
 
     with pytest.raises(ValueError, match="RAG query must be a non-empty string"):
         await RAGTool().execute(query="  ", kb_name="demo-kb")
 
-    assert servers.lightrag_requests == []
+    assert servers.lightrag_server_requests == []
 
 
 @pytest.mark.real_llm_resolver

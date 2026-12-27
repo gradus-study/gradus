@@ -29,9 +29,6 @@ beforeEach(() => {
     if (req.pathname === "/api/knowledge-bases/rag-pipelines/model-options") {
       return jsonResponse({ embedding: { active: null, options: [] } });
     }
-    if (req.pathname === "/api/knowledge-bases/rag-pipelines/lightrag/model-options") {
-      return jsonResponse({ active: null, options: [] });
-    }
     return jsonResponse({});
   });
 });

@@ -24,7 +24,6 @@ def library_api(make_user, monkeypatch):
         name: make_user(name, role="admin" if name == "operator" else "user")
         for name in ("owner", "bob", "carol", "outsider", "operator")
     }
-    monkeypatch.setattr(knowledge, "_assert_provider_ready", lambda *_: None)
 
     async def noop(*args, **kwargs):
         pass

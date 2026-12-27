@@ -2,10 +2,7 @@
 // Modified by the Gradus project, 2026.
 
 import Tooltip from "@/shared/ui/Tooltip";
-import { useEffect, useState } from "react";
-import { useEmbeddingModels } from "@/hooks/useEmbeddingModels";
-import type { EmbeddingModelSelection } from "@/features/knowledge/model/types";
-import EmbeddingModelSelector from "./EmbeddingModelSelector";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertTriangle,
@@ -17,35 +14,21 @@ import {
   Star,
 } from "lucide-react";
 import {
-  currentLightRagBuildCandidate,
   formatKnowledgeTimestamp,
   kbCanReindex,
-  kbHasLiveProgress,
   kbNeedsReindex,
-  lightRagVersionDisplayState,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
   type IndexVersion,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
 import type { TaskState } from "@/hooks/useKnowledgeProgress";
-import Modal from "@/components/common/Modal";
-import {
-  getReindexConfig,
-  type LightRagRebuildConfig,
-} from "@/features/knowledge/api/catalog";
 import KbIndexFailureBanner from "./KbIndexFailureBanner";
-import LightRagIndexingProvenance from "./LightRagIndexingProvenance";
-import { knowledgeBaseRef } from "@/lib/knowledge-helpers";
-import LightRagEmbeddingWarning from "./LightRagEmbeddingWarning";
 
 interface KbIndexVersionsSectionProps {
   kb: KnowledgeBase;
   task?: TaskState;
-  onReindex: (
-    configFingerprint?: string,
-    embeddingModel?: EmbeddingModelSelection,
-  ) => Promise<void>;
+  onReindex: () => Promise<void>;
 }
 
 export default function KbIndexVersionsSection({
@@ -55,26 +38,10 @@ export default function KbIndexVersionsSection({
 }: KbIndexVersionsSectionProps) {
   const { t } = useTranslation();
   const [submitting, setSubmitting] = useState(false);
-  const [modelDialogOpen, setModelDialogOpen] = useState(false);
-  const [rebuildConfig, setRebuildConfig] =
-    useState<LightRagRebuildConfig | null>(null);
-  const [dialogError, setDialogError] = useState<string | null>(null);
-  const [configLoading, setConfigLoading] = useState(false);
   const provider = kb.statistics?.rag_provider || "cheap_first";
-  const isLightRag = provider === "lightrag";
-  const needsEmbedding = ["lightrag", "graphrag"].includes(provider);
-  const embeddingCatalog = useEmbeddingModels(
-    kb.metadata?.embedding_selection,
-    modelDialogOpen && needsEmbedding,
-  );
   const modelIndependentProvider = !providerUsesEmbeddingMetadata(provider);
-  const modelInsensitiveProvider = modelIndependentProvider || isLightRag;
   const versions = kb.statistics?.index_versions ?? [];
-  const isEmptyEmbeddingKb =
-    needsEmbedding &&
-    kb.statistics?.raw_documents === 0 &&
-    !versions.some((version) => version.ready);
-  const activeSig = modelInsensitiveProvider
+  const activeSig = modelIndependentProvider
     ? null
     : (kb.statistics?.active_signature ?? null);
   const needsReindex = kbNeedsReindex(kb);
@@ -85,72 +52,7 @@ export default function KbIndexVersionsSection({
   const lastIndexed = formatKnowledgeTimestamp(kb.metadata?.last_indexed_at);
   const lastIndexedCount = kb.metadata?.last_indexed_count;
 
-  const publishedLightRagVersion = isLightRag
-    ? versions.find(
-        (version) =>
-          version.provider === "lightrag" &&
-          version.ready &&
-          (!kb.metadata?.embedding_selection ||
-            version.version === kb.metadata.indexed_version),
-      )
-    : undefined;
-  const buildingLightRagVersion = isLightRag
-    ? currentLightRagBuildCandidate(versions, Boolean(isReindexingHere))
-    : undefined;
-  const loadRebuildConfig = async () => {
-    setRebuildConfig(null);
-    setConfigLoading(true);
-    try {
-      setRebuildConfig(
-        await getReindexConfig(
-          knowledgeBaseRef(kb),
-          embeddingCatalog.selection || undefined,
-        ),
-      );
-    } catch (error) {
-      setDialogError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setConfigLoading(false);
-    }
-  };
-
-  const selectedProfile = embeddingCatalog.selection?.profile_id;
-  const selectedModel = embeddingCatalog.selection?.model_id;
-  const kbRef = knowledgeBaseRef(kb);
-  useEffect(() => {
-    if (!modelDialogOpen || !isLightRag || !selectedProfile || !selectedModel)
-      return;
-    let cancelled = false;
-    setRebuildConfig(null);
-    setConfigLoading(true);
-    setDialogError(null);
-    void getReindexConfig(kbRef, {
-      profile_id: selectedProfile,
-      model_id: selectedModel,
-    })
-      .then((config) => {
-        if (!cancelled) setRebuildConfig(config);
-      })
-      .catch((error) => {
-        if (!cancelled)
-          setDialogError(
-            error instanceof Error ? error.message : String(error),
-          );
-      })
-      .finally(() => {
-        if (!cancelled) setConfigLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [modelDialogOpen, isLightRag, selectedProfile, selectedModel, kbRef]);
-
   const handleReindex = async () => {
-    if (isLightRag || needsEmbedding) {
-      setDialogError(null);
-      setModelDialogOpen(true);
-      return;
-    }
     setSubmitting(true);
     try {
       await onReindex();
@@ -159,31 +61,7 @@ export default function KbIndexVersionsSection({
     }
   };
 
-  const handleModelSubmit = async () => {
-    if (isLightRag && !rebuildConfig) return;
-    setSubmitting(true);
-    setDialogError(null);
-    try {
-      await onReindex(
-        rebuildConfig?.fingerprint,
-        embeddingCatalog.selection || undefined,
-      );
-      setModelDialogOpen(false);
-    } catch (error) {
-      setDialogError(error instanceof Error ? error.message : String(error));
-      if (isLightRag) await loadRebuildConfig();
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const showReindexCta =
-    kbCanReindex(kb) ||
-    (needsEmbedding &&
-      !kb.read_only &&
-      !kbHasLiveProgress(kb) &&
-      kb.statistics?.raw_documents === 0 &&
-      !versions.some((version) => version.ready));
+  const showReindexCta = kbCanReindex(kb);
 
   return (
     <div className="space-y-4">
@@ -201,9 +79,7 @@ export default function KbIndexVersionsSection({
               {t(
                 modelIndependentProvider
                   ? "Index versions preserve rebuild history."
-                  : isLightRag
-                    ? "Each full rebuild publishes a separate LightRAG index version."
-                    : "Each embedding configuration gets its own stored vector index.",
+                  : "Each embedding configuration gets its own stored vector index.",
               )}
             </p>
           </div>
@@ -216,11 +92,9 @@ export default function KbIndexVersionsSection({
                     "Retry indexing from the documents already stored in this knowledge base.",
                   )
                 : t(
-                    isLightRag
-                      ? "Rebuild with current defaults. The previous index version is preserved until the rebuild succeeds."
-                      : modelIndependentProvider
-                        ? "Rebuild this knowledge base. Existing index versions are preserved."
-                        : "Choose an embedding model to rebuild this knowledge base. Existing index versions are preserved.",
+                    modelIndependentProvider
+                      ? "Rebuild this knowledge base. Existing index versions are preserved."
+                      : "Choose an embedding model to rebuild this knowledge base. Existing index versions are preserved.",
                   )
             } side="top">
             <button
@@ -244,16 +118,13 @@ export default function KbIndexVersionsSection({
                   : t("Re-indexing…")
                 : isError
                   ? t("Retry indexing")
-                  : isEmptyEmbeddingKb
-                    ? t("Change model")
-                    : t("Re-index")}
+                  : t("Re-index")}
             </button>
           </Tooltip>
         )}
       </div>
 
       {isError && <KbIndexFailureBanner kb={kb} />}
-      <LightRagEmbeddingWarning kb={kb} />
       {kb.metadata?.embedding_status === "missing" && (
         <p
           role="alert"
@@ -275,26 +146,7 @@ export default function KbIndexVersionsSection({
         </p>
       )}
 
-      {isLightRag && kb.metadata?.indexing_model_unavailable && (
-        <p
-          role="alert"
-          className="rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-[12px] text-warning-foreground"
-        >
-          {t(
-            "The pinned EXTRACT or VLM configuration is unavailable. Restore model access in Settings, or update defaults and rebuild to replace the model. Existing text retrieval does not require these indexing models.",
-          )}
-        </p>
-      )}
-
-      {isLightRag && publishedLightRagVersion && (
-        <LightRagIndexingProvenance
-          policy={kb.metadata?.indexing_policy}
-          version={publishedLightRagVersion}
-        />
-      )}
-
       {!modelIndependentProvider &&
-        !isLightRag &&
         !isError &&
         (needsReindex || mismatch) && (
           <div className="rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-[12px] text-warning-foreground">
@@ -338,15 +190,6 @@ export default function KbIndexVersionsSection({
               }
               version={version}
               activeSignature={activeSig}
-              isPublishedLightRag={version === publishedLightRagVersion}
-              isLightRagVersion={isLightRag}
-              isLegacyLightRag={
-                isLightRag &&
-                kb.metadata?.indexing_policy?.policy === "legacy_unpinned" &&
-                version.ready === true
-              }
-              isRebuildActive={version === buildingLightRagVersion}
-              kbError={isError}
             />
           ))}
         </ul>
@@ -356,78 +199,6 @@ export default function KbIndexVersionsSection({
         </div>
       )}
 
-      <Modal
-        isOpen={modelDialogOpen}
-        onClose={() => !submitting && setModelDialogOpen(false)}
-        title={t("Rebuild index with current defaults")}
-        width="sm"
-        footer={
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setModelDialogOpen(false)}
-              disabled={submitting}
-              className="rounded-md border border-[var(--border)] px-3 py-1.5 text-[12px] text-[var(--foreground)] disabled:opacity-50"
-            >
-              {t("Cancel")}
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleModelSubmit()}
-              disabled={
-                submitting ||
-                (isLightRag && (configLoading || !rebuildConfig)) ||
-                (needsEmbedding &&
-                  (!embeddingCatalog.selection ||
-                    embeddingCatalog.loading ||
-                    !!embeddingCatalog.error))
-              }
-              className="inline-flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--primary-foreground)] disabled:opacity-50"
-            >
-              {submitting && <Loader2 className="h-3 w-3 animate-spin" />}
-              {t(
-                isEmptyEmbeddingKb
-                  ? "Save model"
-                  : isLightRag
-                    ? "Confirm rebuild"
-                    : "Start full re-index",
-              )}
-            </button>
-          </div>
-        }
-      >
-        <div className="space-y-3 p-4">
-          {needsEmbedding && (
-            <EmbeddingModelSelector
-              catalog={embeddingCatalog}
-              disabled={submitting}
-            />
-          )}
-          <p className="text-[12px] text-[var(--muted-foreground)]">
-            {t(
-              "This rebuild uses the selected embedding and the role defaults shown below. Change role models in Settings. The configuration is fixed when you confirm; the previous version is preserved if rebuilding fails.",
-            )}
-          </p>
-          {configLoading && (
-            <Loader2
-              aria-label={t("Loading")}
-              className="h-4 w-4 animate-spin"
-            />
-          )}
-          {rebuildConfig && (
-            <LightRagIndexingProvenance
-              policy={rebuildConfig.indexing_policy}
-              embedding={rebuildConfig.embedding}
-              title={t("Rebuild configuration")}
-            />
-          )}
-          {dialogError && (
-            <div className="rounded-lg border border-destructive/30 bg-destructive-surface px-3 py-2 text-[12px] text-destructive-surface-foreground">
-              {t(dialogError)}
-            </div>
-          )}
-        </div>
-      </Modal>
     </div>
   );
 }
@@ -435,38 +206,16 @@ export default function KbIndexVersionsSection({
 function IndexVersionRow({
   version,
   activeSignature,
-  isPublishedLightRag,
-  isLightRagVersion,
-  isLegacyLightRag,
-  isRebuildActive,
-  kbError,
 }: {
   version: IndexVersion;
   activeSignature: string | null;
-  isPublishedLightRag: boolean;
-  isLightRagVersion: boolean;
-  isLegacyLightRag: boolean;
-  isRebuildActive: boolean;
-  kbError: boolean;
 }) {
   const { t } = useTranslation();
   const matchesActive =
     !!version.signature && version.signature === activeSignature;
-  const lightRagState = isLightRagVersion
-    ? lightRagVersionDisplayState(version, {
-        published: isPublishedLightRag,
-        rebuildActive: isRebuildActive,
-        kbError,
-        legacy: isLegacyLightRag,
-      })
-    : null;
-  const isActive =
-    lightRagState === "published" ||
-    (!isLightRagVersion && matchesActive && version.ready === true);
+  const isActive = matchesActive && version.ready === true;
   const isPhantom = matchesActive && version.ready !== true;
-  const isLegacy = lightRagState === "legacy" || !!version.legacy;
-  const isFailedLightRagCandidate = lightRagState === "failed";
-  const isBuildingLightRagCandidate = lightRagState === "building";
+  const isLegacy = !!version.legacy;
 
   const title =
     version.version || (isLegacy ? t("Legacy index") : t("Unknown"));
@@ -497,8 +246,6 @@ function IndexVersionRow({
         >
           {isActive ? (
             <Star className="h-3.5 w-3.5" fill="currentColor" />
-          ) : isBuildingLightRagCandidate ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : isPhantom ? (
             <AlertTriangle className="h-3.5 w-3.5" />
           ) : isLegacy ? (
@@ -535,16 +282,6 @@ function IndexVersionRow({
               {t("Legacy")}
             </span>
           )}
-          {isFailedLightRagCandidate && (
-            <span className="rounded-full bg-destructive-surface px-1.5 py-0.5 text-[10px] font-medium text-destructive-surface-foreground">
-              {t("Not published")}
-            </span>
-          )}
-          {isBuildingLightRagCandidate && (
-            <span className="rounded-full bg-info-surface px-1.5 py-0.5 text-[10px] font-medium text-info-foreground">
-              {t("Building")}
-            </span>
-          )}
         </div>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-[var(--muted-foreground)]">
           {typeof version.dimension === "number" && (
@@ -564,19 +301,6 @@ function IndexVersionRow({
             </span>
           )}
         </div>
-        {isLightRagVersion &&
-          !isPublishedLightRag &&
-          version.indexing_policy && (
-            <details className="mt-2 text-[11px]">
-              <summary className="cursor-pointer text-[var(--muted-foreground)]">
-                {t("Index configuration")}
-              </summary>
-              <LightRagIndexingProvenance
-                policy={version.indexing_policy}
-                version={version}
-              />
-            </details>
-          )}
       </div>
     </li>
   );

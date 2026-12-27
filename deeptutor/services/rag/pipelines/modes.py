@@ -1,4 +1,5 @@
-"""Shared retrieval-mode resolution for mode-aware pipelines (LightRAG, GraphRAG).
+# Modified by the Gradus project, 2026.
+"""Retrieval-mode resolution for mode-aware pipelines (LightRAG Server).
 
 Resolution order, first valid wins:
 

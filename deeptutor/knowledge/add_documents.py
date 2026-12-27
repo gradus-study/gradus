@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, List, Literal, Optional
 
 from deeptutor.knowledge.library_work import LibraryDeletedError
-from deeptutor.knowledge.metadata import MetadataReadError
 from deeptutor.knowledge.metadata import read_library_metadata as _read_metadata
 from deeptutor.knowledge.staging import (
     DELETED_KEY,
@@ -30,13 +29,8 @@ from deeptutor.services.config import resolve_llm_runtime_config
 from deeptutor.services.file_io import atomic_write_json, shared_path_lock
 from deeptutor.services.rag.doc_meta_page_count import DocMetaPageCount
 from deeptutor.services.rag.factory import (
-    CHEAP_FIRST_PROVIDER,
-    DEFAULT_PROVIDER,
-    LIGHTRAG_PROVIDER,
-    TM_FTS_PROVIDER,
     normalize_provider_name,
 )
-from deeptutor.services.rag.index_versioning import list_kb_versions
 from deeptutor.services.rag.provider_binding import resolve_bound_provider
 from deeptutor.services.rag.service import RAGService
 from deeptutor.services.setup.data_volume import (
@@ -51,7 +45,6 @@ logger = logging.getLogger(__name__)
 DEFAULT_BASE_DIR = "./data/knowledge_bases"
 
 if TYPE_CHECKING:
-    from deeptutor.knowledge.manager import KnowledgeBaseManager
     from deeptutor.multi_user.models import CurrentUser
 
 
@@ -228,7 +221,6 @@ class DocumentAdder:
         base_url: str | None = None,
         progress_tracker=None,
         rag_provider: str | None = None,
-        accepted_indexing_snapshot=None,
         owner: CurrentUser | None = None,
     ):
         from deeptutor.access.account import get_current_user, resolve_user
@@ -246,8 +238,8 @@ class DocumentAdder:
         self.raw_dir = self.kb_dir / "raw"
         self.metadata_file = self.kb_dir / "metadata.json"
 
-        # Fail on UID-mismatched / unwritable volumes before the "not initialized"
-        # check, which otherwise hides Unraid bind-mount permission errors.
+        # Fail on UID-mismatched / unwritable volumes first: a later indexing
+        # error would otherwise hide Unraid bind-mount permission errors.
         ensure_data_volume_writable(self.kb_dir)
 
         # Incremental adds must use the engine DeepTutor has bound to this KB. An
@@ -257,31 +249,6 @@ class DocumentAdder:
             self.rag_provider = normalize_provider_name(rag_provider)
         else:
             self.rag_provider = self._provider_from_binding()
-
-        # These pipelines create their first index on add. Whether an existing index can take more
-        # is checked once the library is free: another task may be building it now.
-        creates_index = {
-            DEFAULT_PROVIDER,
-            LIGHTRAG_PROVIDER,
-            TM_FTS_PROVIDER,
-            CHEAP_FIRST_PROVIDER,
-        }
-        if self.rag_provider not in creates_index and not list_kb_versions(self.kb_dir):
-            raise ValueError(f"Knowledge base not initialized ({self.rag_provider}): {kb_name}")
-
-        self.accepted_indexing_snapshot = accepted_indexing_snapshot
-        if self.rag_provider == LIGHTRAG_PROVIDER and self.accepted_indexing_snapshot is None:
-            from deeptutor.services.rag.pipelines.lightrag.indexing_policy import (
-                bind_target,
-                resolve_write_snapshot,
-            )
-
-            self.accepted_indexing_snapshot = bind_target(
-                resolve_write_snapshot(
-                    self.kb_dir, base_dir=str(self.base_dir), kb_name=self.kb_name
-                ),
-                self.kb_dir,
-            )
 
         self.api_key = api_key
         self.base_url = base_url
@@ -339,8 +306,7 @@ class DocumentAdder:
             # The text indexes take in a second copy as well: the first may be deleted.
             known = (
                 [ingested_hashes.get(_raw_hash_key(source_path, self.raw_dir))]
-                if self.rag_provider in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}
-                and resolved_source.is_relative_to(self.raw_dir.resolve())
+                if resolved_source.is_relative_to(self.raw_dir.resolve())
                 else ingested_hashes.values()
             )
             if current_hash in known and not allow_duplicates:
@@ -424,18 +390,13 @@ class DocumentAdder:
         if not new_files:
             return DocumentIndexResult(processed_files=[], failures=[])
 
-        if self.rag_provider == LIGHTRAG_PROVIDER:
-            return await self._process_lightrag_batch(new_files)
         # cheap_first audits raw/ coverage after every add_documents call.
         # Sending the whole staged list in one call keeps folder sync at one
         # version (#2173) and lets multi-file cheap_first/tm_fts batches satisfy
         # coverage in a single transaction. A single file stays on the per-file
         # path, and a batch that throws falls back there so one bad file does
         # not discard the others.
-        if (
-            self.rag_provider in {DEFAULT_PROVIDER, TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}
-            and len(new_files) > 1
-        ):
+        if len(new_files) > 1:
             return await self._process_provider_batch(new_files)
         return await self._process_provider_files_one_by_one(new_files)
 
@@ -541,8 +502,8 @@ class DocumentAdder:
     ) -> DocumentIndexResult:
         """Index each staged file with its own provider call.
 
-        GraphRAG stays on this path. FTS providers use it for a
-        single file, and as the fallback when a multi-file publish throws.
+        FTS providers use it for a single file, and as the fallback when a
+        multi-file publish throws.
         """
         rag_service = RAGService(kb_base_dir=str(self.base_dir), provider=self.rag_provider)
         processed_files: list[Path] = []
@@ -569,17 +530,7 @@ class DocumentAdder:
                     # this runs inside a FastAPI BackgroundTasks entry, which is
                     # awaited on the loop and would otherwise stall unrelated
                     # requests once per indexed file (#777).
-                    try:
-                        await asyncio.to_thread(self._record_successful_hash, doc_file)
-                    except Exception:
-                        if self.rag_provider != LIGHTRAG_PROVIDER:
-                            raise
-                        logger.warning(
-                            "LightRAG published '%s' before its duplicate-detection hash "
-                            "was recorded",
-                            doc_file.name,
-                            exc_info=True,
-                        )
+                    await asyncio.to_thread(self._record_successful_hash, doc_file)
                     await asyncio.to_thread(self._record_page_count, doc_file)
                     logger.info(f"Processed: {doc_file.name}")
                     if self.progress_tracker is not None:
@@ -628,63 +579,6 @@ class DocumentAdder:
         except Exception:  # noqa: BLE001 - a pre-build never fails indexing
             logger.debug("could not schedule reader catalog prebuilds", exc_info=True)
 
-    async def _process_lightrag_batch(self, files: List[Path]) -> DocumentIndexResult:
-        """Hold native write ownership across the entire accepted batch."""
-        from deeptutor.services.rag.pipelines.lightrag.pipeline import LightRagBatchError
-
-        def prepare_publication(root: Path) -> None:
-            from deeptutor.knowledge.progress_tracker import ProgressStage, ProgressTracker
-
-            tracker = self.progress_tracker or ProgressTracker(self.kb_name, self.base_dir)
-            tracker.update(
-                ProgressStage.COMPLETED,
-                message="Document indexing complete",
-                current=len(files),
-                total=len(files),
-                indexed_count=len(files),
-                index_changed=True,
-                index_action="upload",
-                publication_version=root.name,
-            )
-            tracker.verify_terminal(
-                current=len(files),
-                total=len(files),
-                indexed_count=len(files),
-                index_action="upload",
-                publication_version=root.name,
-            )
-
-        service = RAGService(kb_base_dir=str(self.base_dir), provider=LIGHTRAG_PROVIDER)
-        try:
-            success = await service.add_documents(
-                self.kb_name,
-                [str(path) for path in files],
-                accepted_indexing_snapshot=self.accepted_indexing_snapshot,
-                before_publish=prepare_publication,
-            )
-            if not success:
-                raise RuntimeError("LightRAG returned failure without details.")
-            processed = files
-            failures = []
-        except LightRagBatchError as exc:
-            processed = [path for path in files if path.name in exc.outcome.processed]
-            failures = [
-                DocumentIndexFailure(path, str(exc)) for path in files if path not in processed
-            ]
-        except Exception as exc:
-            return DocumentIndexResult([], [DocumentIndexFailure(path, str(exc)) for path in files])
-        for path in processed:
-            try:
-                await asyncio.to_thread(self._record_successful_hash, path)
-            except MetadataReadError:
-                raise
-            except Exception:
-                logger.warning(
-                    "Indexed document hash could not be recorded: %s", path.name, exc_info=True
-                )
-            await asyncio.to_thread(self._record_page_count, path)
-        return DocumentIndexResult(processed, failures)
-
     def _record_successful_hash(self, file_path: Path) -> None:
         file_hash = self._get_file_hash(file_path)
         with shared_path_lock(self.metadata_file):
@@ -697,10 +591,10 @@ class DocumentAdder:
         """Publish the PDF's length and text-layer flag beside its doc_meta entry at ingest time.
 
         The catalogue reads ``bib.page_count`` when no OCR work entry exists.
-       A document that has no doc_meta entry yet gets one that
-        holds only these measured fields; the stock pipeline never creates
-        entries for any other reason, so no other field is touched. Failures
-        are logged and do not fail the indexing result.
+        A document that has no doc_meta entry yet gets one that holds only these
+        measured fields; the stock pipeline never creates entries for any other
+        reason, so no other field is touched. Failures are logged and do not
+        fail the indexing result.
         """
         if self._hidden_raw_path(file_path):
             return
@@ -789,114 +683,6 @@ class DocumentAdder:
         _write_metadata(self.metadata_file, metadata)
 
 
-async def _bootstrap_index_from_files(
-    kb_name: str,
-    source_files: list[str],
-    base_dir: str,
-    manager: "KnowledgeBaseManager",
-) -> int:
-    """Create a fresh index for an empty KB from the given source files.
-
-    Called when :class:`DocumentAdder` rejects an add because the KB has no
-    existing index (it was created empty, e.g. via the no-files fast path or
-    a web/GitHub source sync before any documents were indexed). Uses
-    :meth:`RAGService.initialize` to build the index in one batch, then
-    records file hashes so subsequent incremental adds can detect duplicates.
-    """
-    rag_service = RAGService(kb_base_dir=base_dir)
-    kb_dir = Path(base_dir) / kb_name
-    raw_dir = kb_dir / "raw"
-    metadata_file = kb_dir / "metadata.json"
-
-    requested = {str(Path(path).resolve()): str(Path(path)) for path in source_files}
-    confirmed: set[str] = set()
-    # Unreadable records stop here, before the index is built.
-    with shared_path_lock(metadata_file):
-        recorded_before = _read_metadata(metadata_file).get("file_hashes") or {}
-
-    def on_indexed_file(paths: list[str]) -> None:
-        for path in paths:
-            canonical = str(Path(path).resolve())
-            if canonical in requested:
-                confirmed.add(canonical)
-
-    success = await rag_service.initialize(
-        kb_name=kb_name,
-        file_paths=source_files,
-        indexed_file_callback=on_indexed_file,
-    )
-    if not success:
-        raise RuntimeError(
-            f"Failed to initialize index for KB '{kb_name}' from {len(source_files)} file(s)"
-        )
-
-    indexed_files = [requested[path] for path in sorted(confirmed)]
-    indexed = len(indexed_files)
-    provider = rag_service._resolve_provider(kb_name)
-    indexed_hashes = await asyncio.to_thread(
-        hashes_for_indexed_files, indexed_files, raw_dir
-    )
-    try:
-        # Record hashes so future syncs detect unchanged files.
-        with shared_path_lock(metadata_file):
-            metadata = _read_metadata(metadata_file)
-            file_hashes = metadata.setdefault("file_hashes", {})
-            for name, digest in indexed_hashes.items():
-                # A record written meanwhile is of a newer file; a file may also be gone.
-                unchanged = file_hashes.get(name) == recorded_before.get(name)
-                if unchanged and (raw_dir / name).is_file():
-                    file_hashes[name] = digest
-            metadata["rag_provider"] = provider
-            metadata["needs_reindex"] = False
-            ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            metadata["last_updated"] = ts
-            metadata["last_indexed_at"] = ts
-            metadata["last_indexed_count"] = indexed
-            metadata["last_indexed_action"] = "create"
-            _write_metadata(metadata_file, metadata)
-        for indexed_file in indexed_files:
-            try:
-                await asyncio.to_thread(
-                    DocumentAdder._record_page_facts, kb_dir, raw_dir, Path(indexed_file)
-                )
-            except Exception:  # noqa: BLE001 - metadata must not fail an indexed file
-                logger.warning(
-                    "Could not record the page count of %s",
-                    Path(indexed_file).name,
-                    exc_info=True,
-                )
-
-        manager.update_kb_status(
-            name=kb_name,
-            status="ready",
-            progress={
-                "stage": "completed",
-                "message": f"Initialized index with {indexed} file(s).",
-                "percent": 100,
-                "current": indexed,
-                "total": max(indexed, 1),
-                "file_name": "",
-                "error": None,
-                "timestamp": datetime.now().isoformat(),
-                "indexed_count": indexed,
-                "index_changed": True,
-                "index_action": "create",
-            },
-        )
-    except MetadataReadError:
-        raise
-    except Exception:
-        if provider != LIGHTRAG_PROVIDER:
-            raise
-        logger.warning(
-            "LightRAG bootstrap for '%s' published before bookkeeping failed",
-            kb_name,
-            exc_info=True,
-        )
-    logger.info("Bootstrapped index for empty KB '%s' with %d file(s)", kb_name, indexed)
-    return indexed
-
-
 async def add_documents(
     kb_name: str,
     source_files: list[str],
@@ -904,13 +690,11 @@ async def add_documents(
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     allow_duplicates: bool = False,
-    accepted_indexing_snapshot=None,
 ) -> int:
     """Convenience function used by CLI wrappers."""
     from deeptutor.knowledge.manager import KnowledgeBaseManager
 
     manager = KnowledgeBaseManager(base_dir=base_dir)
-    published_count = 0
     try:
         manager.update_kb_status(
             name=kb_name,
@@ -927,25 +711,12 @@ async def add_documents(
             },
         )
 
-        try:
-            adder = DocumentAdder(
-                kb_name=kb_name,
-                base_dir=base_dir,
-                api_key=api_key,
-                base_url=base_url,
-                accepted_indexing_snapshot=accepted_indexing_snapshot,
-            )
-        except ValueError as exc:
-            if "not initialized" not in str(exc).lower() or not source_files:
-                raise
-            # Empty KB (created without initial documents): bootstrap the
-            # index from these files instead of erroring.
-            return await _bootstrap_index_from_files(
-                kb_name=kb_name,
-                source_files=source_files,
-                base_dir=base_dir,
-                manager=manager,
-            )
+        adder = DocumentAdder(
+            kb_name=kb_name,
+            base_dir=base_dir,
+            api_key=api_key,
+            base_url=base_url,
+        )
 
         new_files = adder.add_documents(source_files, allow_duplicates=allow_duplicates)
         if not new_files:
@@ -970,8 +741,6 @@ async def add_documents(
                 f"Failed to index {result.failed_count}/{len(new_files)} file(s): "
                 f"{result.failure_summary()}"
             )
-        if adder.rag_provider == LIGHTRAG_PROVIDER:
-            published_count = result.processed_count
         adder.update_metadata(result.processed_count)
 
         manager.update_kb_status(
@@ -993,13 +762,6 @@ async def add_documents(
         )
         return result.processed_count
     except Exception as exc:
-        if published_count:
-            logger.warning(
-                "LightRAG append for '%s' published before bookkeeping failed",
-                kb_name,
-                exc_info=True,
-            )
-            return published_count
         manager.update_kb_status(
             name=kb_name,
             status="error",

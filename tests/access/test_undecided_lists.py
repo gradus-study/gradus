@@ -16,7 +16,6 @@ BUSY = {"detail": "Access check is busy; retry shortly"}
 MODELS = "/api/settings/llm-options"
 LISTS = [
     MODELS,
-    "/api/knowledge-bases/rag-pipelines/lightrag/model-options",
     "/api/tools",
     "/api/skills/list",
     "/api/skills/unknown-skill",

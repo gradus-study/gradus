@@ -29,9 +29,9 @@ class TestProviderApi:
         assert fresh_service.get_rag_provider("any-kb") == "cheap_first"
 
     def test_set_rag_provider_preserves_known_engine(self, fresh_service) -> None:
-        fresh_service.set_rag_provider("kb-1", "lightrag")
+        fresh_service.set_rag_provider("kb-1", "tm_fts")
         cfg = fresh_service.get_kb_config("kb-1")
-        assert cfg["rag_provider"] == "lightrag"
+        assert cfg["rag_provider"] == "tm_fts"
 
     def test_set_rag_provider_coerces_unknown_to_cheap_first(self, fresh_service) -> None:
         fresh_service.set_rag_provider("kb-2", "totally-unknown")
@@ -63,13 +63,13 @@ class TestProviderApi:
         assert cfg["rag_provider"] == "cheap_first"
 
     def test_provider_mode_roundtrip(self, fresh_service) -> None:
-        assert fresh_service.get_provider_mode("lightrag") == ""
-        fresh_service.set_provider_mode("lightrag", "mix")
-        assert fresh_service.get_provider_mode("lightrag") == "mix"
+        assert fresh_service.get_provider_mode("lightrag-server") == ""
+        fresh_service.set_provider_mode("lightrag-server", "mix")
+        assert fresh_service.get_provider_mode("lightrag-server") == "mix"
         # Per-engine: setting one doesn't touch another.
-        fresh_service.set_provider_mode("graphrag", "drift")
-        assert fresh_service.get_provider_mode("lightrag") == "mix"
-        assert fresh_service.get_provider_mode("graphrag") == "drift"
+        fresh_service.set_provider_mode("weknora", "hybrid")
+        assert fresh_service.get_provider_mode("lightrag-server") == "mix"
+        assert fresh_service.get_provider_mode("weknora") == "hybrid"
 
 
 class TestPayloadNormalizationOnLoad:
@@ -117,14 +117,14 @@ class TestPayloadNormalizationOnLoad:
             {
                 "defaults": {"rag_provider": "cheap_first"},
                 "knowledge_bases": {
-                    "graph-kb": {"path": "graph-kb", "rag_provider": "graphrag"},
+                    "fts-kb": {"path": "fts-kb", "rag_provider": "tm_fts"},
                 },
             },
         )
 
         service = KnowledgeBaseConfigService(config_path=config_path)
-        kb = service.get_all_configs()["knowledge_bases"]["graph-kb"]
-        assert kb["rag_provider"] == "graphrag"
+        kb = service.get_all_configs()["knowledge_bases"]["fts-kb"]
+        assert kb["rag_provider"] == "tm_fts"
         assert kb.get("needs_reindex", False) is False
 
     def test_modern_storage_dir_does_not_trigger_reindex(self, tmp_path: Path) -> None:
