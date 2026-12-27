@@ -279,8 +279,7 @@ def map_error(exc: Exception, provider: str | None = None) -> LLMError:
     An exception that is already an ``LLMError`` is returned *itself*, not a
     replacement: re-running the rules would re-classify a precise error into a
     vaguer one (an ``LLMTimeoutError`` fell out as a bare ``LLMAPIError``), and
-    callers such as the LightRAG adapter re-raise the terminal error and
-    compare identity. Filling in ``provider`` when the raiser did not know it is
+    a caller may re-raise the terminal error and compare identity. Filling in ``provider`` when the raiser did not know it is
     therefore an in-place write on the caller's exception — deliberate, and the
     only field this function mutates.
     """

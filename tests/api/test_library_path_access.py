@@ -30,7 +30,6 @@ def lab(make_user, monkeypatch, tmp_path):
         for name in ("victim", "mallory", "operator")
     }
     monkeypatch.delenv(ROOTS, raising=False)
-    monkeypatch.setattr(knowledge, "_assert_provider_ready", lambda *_: None)
     tasks = []
 
     async def record(**kwargs):

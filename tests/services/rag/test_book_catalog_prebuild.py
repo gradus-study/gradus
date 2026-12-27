@@ -188,10 +188,10 @@ def test_the_sweep_schedules_only_libraries_whose_provider_builds_catalogs(libra
     providers = {
         "cheap": "cheap_first",
         "tm": "tm_fts",
-        "graph": "graphrag",
+        "server": "lightrag-server",
         # A library rebound to another provider can still own a stale
         # legacy cheap_first version directory. The config wins.
-        "legacy-cheap": "graphrag",
+        "legacy-cheap": "lightrag-server",
     }
     made = {name: libraries.site(name, {"book.md": _guide(name)}) for name in providers}
     for name, library in made.items():

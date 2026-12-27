@@ -5,12 +5,10 @@ import { Database } from "lucide-react";
  * Brand marks for knowledge engines and live knowledge sources.
  *
  * Assets are vendored under /public so the Knowledge Center keeps working in
- * offline/self-hosted deployments. LightRAG deliberately uses the HKUDS
- * organization avatar for both its embedded and server variants.
+ * offline/self-hosted deployments. LightRAG Server uses the HKUDS organization
+ * avatar.
  */
 const KNOWLEDGE_ICONS: Record<string, string> = {
-  graphrag: "/knowledge-engine-icons/graphrag.png",
-  lightrag: "/knowledge-engine-icons/lightrag.jpg",
   "lightrag-server": "/knowledge-engine-icons/lightrag.jpg",
   ima: "/knowledge-engine-icons/tencent-ima.svg",
   obsidian: "/knowledge-engine-icons/obsidian.svg",

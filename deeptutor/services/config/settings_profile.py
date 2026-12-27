@@ -16,8 +16,6 @@ from typing import Any
 from .model_catalog import get_model_catalog_service
 from .runtime_settings import (
     DEFAULT_DOCUMENT_PARSING_SETTINGS,
-    DEFAULT_GRAPHRAG_SETTINGS,
-    DEFAULT_LIGHTRAG_SETTINGS,
     RuntimeSettingsService,
     get_runtime_settings_service,
 )
@@ -229,8 +227,6 @@ def _effective_profile(
             "document_parsing": _document_parsing_profile(
                 service.load_document_parsing(include_process_overrides=True)
             ),
-            "graphrag": _selected_fields(service.load_graphrag(), tuple(DEFAULT_GRAPHRAG_SETTINGS)),
-            "lightrag": _selected_fields(service.load_lightrag(), tuple(DEFAULT_LIGHTRAG_SETTINGS)),
             "catalog": _catalog_profile_settings(catalog),
         }
     }

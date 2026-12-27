@@ -1,8 +1,8 @@
+# Modified by the Gradus project, 2026.
 """Reasoning choices accepted by the existing catalog-selection call path.
 
 Managed catalog declarations take precedence over family defaults. Keep the
-family defaults aligned with web/lib/reasoning-effort.ts; LightRAG consumes the
-returned choices for both validation and its selectors.
+family defaults aligned with web/lib/reasoning-effort.ts.
 """
 
 from __future__ import annotations

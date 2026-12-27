@@ -59,13 +59,8 @@ beforeEach(() => {
     if (req.pathname === "/api/knowledge-bases/rag-pipelines/model-options") {
       return jsonResponse({});
     }
-    if (req.pathname === "/api/knowledge-bases/rag-pipelines/graphrag/config") {
-      return jsonResponse({
-        version: 1,
-        response_type: "Multiple Paragraphs",
-        community_level: 2,
-        dynamic_community_selection: false,
-      });
+    if (req.pathname === "/api/knowledge-bases/rag-pipelines/lightrag-server/config") {
+      return jsonResponse({ server_url: "", api_key_set: false, configured: false });
     }
     if (req.pathname === "/api/knowledge-bases/rag-pipelines/ima/config") {
       return jsonResponse({
@@ -126,8 +121,8 @@ it.each([true, false])("agent tab input follows the role (admin: %s)", async (ad
 });
 
 it.each([
-  ["graphrag", "Retrieval parameters", true],
-  ["graphrag", "Retrieval parameters", false],
+  ["lightrag-server", "Connection defaults", true],
+  ["lightrag-server", "Connection defaults", false],
   ["ima", "Credentials", true],
   ["ima", "Credentials", false],
 ])("%s settings follow the role (%s, admin: %s)", async (id, section, admin) => {
@@ -138,7 +133,7 @@ it.each([
         id,
         name: id,
         description: "",
-        modes: id === "graphrag" ? ["local"] : [],
+        modes: id === "lightrag-server" ? ["local"] : [],
         default_mode: "local",
       }}
       kbs={[]}
@@ -161,13 +156,7 @@ it.each([
     expect(screen.queryByText(section)).toBeNull();
     expect(screen.queryByText("Requirements & environment")).toBeNull();
   }
-  if (id === "graphrag") {
+  if (id === "lightrag-server") {
     expect(screen.getByText("Retrieval mode")).toBeTruthy();
-    expect(screen.queryByText("Models") !== null).toBe(admin);
-    expect(
-      calls.some(
-        (c) => c.pathname === "/api/knowledge-bases/rag-pipelines/model-options",
-      ),
-    ).toBe(admin);
   }
 });

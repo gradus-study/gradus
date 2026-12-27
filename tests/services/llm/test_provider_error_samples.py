@@ -269,7 +269,7 @@ def test_callers_get_the_matching_exception(name: str, expected: type[Exception]
 
 @pytest.mark.parametrize("name", [name for name, (kind, _) in _SAMPLES.items() if kind == "quota"])
 def test_a_used_up_account_is_not_reported_as_worth_retrying(name: str) -> None:
-    """LightRAG retries by status code, and waiting does not refill an account."""
+    """A caller may retry by status code, and waiting does not refill an account."""
     error = _SAMPLES[name][1]
     assert map_error(error).status_code == 402
     assert map_error(RuntimeError(_as_text(error))).status_code == 402

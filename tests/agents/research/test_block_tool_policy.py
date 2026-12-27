@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Research-specific tool execution policy propagation."""
 
 from __future__ import annotations
@@ -85,8 +86,8 @@ def test_tool_policy_defaults_bound_a_stall_without_multiplying_a_slow_tool(
 ) -> None:
     """The shipped pair is deliberate, so pin it.
 
-    A research tool is slow by nature — one ``rag`` call against a LightRAG or
-    GraphRAG index makes its own LLM calls first, and search-then-fetch waits
+    A research tool is slow by nature — one ``rag`` call may rewrite its query
+    with a model first, and search-then-fetch waits
     on someone else's site — so the ceiling has to be one only a stalled
     provider reaches, and a retry must not re-pay it for a tool that was going
     to succeed. Neither number is pinned anywhere else: the policy tests above

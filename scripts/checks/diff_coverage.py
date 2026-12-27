@@ -394,6 +394,8 @@ def _diff(base: str, root: Path = ROOT) -> str:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     ).stdout.strip()
     result = subprocess.run(
         [
@@ -411,6 +413,8 @@ def _diff(base: str, root: Path = ROOT) -> str:
         check=True,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     untracked = subprocess.run(
         [
@@ -473,6 +477,8 @@ def _diff(base: str, root: Path = ROOT) -> str:
                 check=True,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
             ).stdout
             patch = difflib.unified_diff(
                 old_text.splitlines(keepends=True),
@@ -502,6 +508,8 @@ def _diff(base: str, root: Path = ROOT) -> str:
             check=False,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         if addition.returncode not in (0, 1):
             raise subprocess.CalledProcessError(

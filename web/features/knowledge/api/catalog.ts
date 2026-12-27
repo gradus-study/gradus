@@ -20,8 +20,6 @@ export {
   probeWeKnora,
   readErrorDetail,
   reindexKnowledgeBase,
-  getReindexConfig,
-  type LightRagRebuildConfig,
   retryKnowledgeBase,
   searchKiwixArticles,
   listKiwixArchives,
@@ -29,8 +27,6 @@ export {
 } from "./client";
 
 export type {
-  IndexingLLMSelection,
-  LightRagIndexingSelection,
   ImaKnowledgeBasePage,
   ImaProbe,
   KnowledgeBaseSummary,

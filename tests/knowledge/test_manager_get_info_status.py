@@ -212,52 +212,6 @@ def test_ready_status_unaffected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert info["status"] == "ready"
 
 
-def test_ready_lightrag_with_failed_doc_status_reports_error(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _patch_active_embedding(monkeypatch)
-    kb_dir = tmp_path / "kb-lightrag"
-    version_dir = kb_dir / "version-1"
-    version_dir.mkdir(parents=True)
-    (version_dir / "meta.json").write_text(
-        json.dumps(
-            {
-                "provider": "lightrag",
-                "signature": "lightrag",
-                "version": "version-1",
-            }
-        ),
-        encoding="utf-8",
-    )
-    (version_dir / "kv_store_doc_status.json").write_text(
-        json.dumps(
-            {
-                "doc-1": {
-                    "status": "failed",
-                    "file_path": "bad.docx",
-                    "error_msg": "'list' object has no attribute 'size'",
-                    "chunks_list": [],
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    manager.config.setdefault("knowledge_bases", {})["kb-lightrag"] = {
-        "path": "kb-lightrag",
-        "rag_provider": "lightrag",
-        "status": "ready",
-    }
-    manager._save_config()
-
-    info = KnowledgeBaseManager(base_dir=str(tmp_path)).get_info("kb-lightrag")
-    assert info["status"] == "error"
-    assert info["progress"]["stage"] == "error"
-    assert "bad.docx" in info["progress"]["error"]
-    assert info["statistics"]["rag_initialized"] is False
-    assert info["statistics"]["index_versions"][0]["ready"] is False
-
-
 def test_needs_reindex_takes_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An explicit reindex hint prevents promotion of completed processing."""
     _patch_active_embedding(monkeypatch)

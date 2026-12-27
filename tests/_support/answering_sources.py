@@ -18,7 +18,7 @@ from deeptutor.multi_user import paths
 
 KIWIX = "http://kiwix.test"
 WEKNORA = "http://127.0.0.1:8980"
-LIGHTRAG = "http://127.0.0.1:9621"
+LIGHTRAG_SERVER = "http://127.0.0.1:9621"
 #: IMA downloads the document of a shorter passage.
 IMA_FILLER = " It is explained at length in the text that follows." * 5
 
@@ -33,9 +33,9 @@ class OutsideServers:
         self._rows: dict[str, list[tuple[str, str]]] = {}
         #: Raised in place of every answer, as when the network is down.
         self.failure: Exception | None = None
-        self.lightrag_answer: dict[str, Any] = {}
+        self.lightrag_server_answer: dict[str, Any] = {}
         #: The body of each request to the LightRAG server.
-        self.lightrag_requests: list[dict[str, Any]] = []
+        self.lightrag_server_requests: list[dict[str, Any]] = []
         self.arxiv_feed = ""
         self.web_results: list[dict[str, str]] = []
         #: What each server was asked: ``(server, query)``.
@@ -58,16 +58,16 @@ class OutsideServers:
         self._rows[name] = list(chunks)
         self._manager().register_weknora_kb(name, WEKNORA, "secret", name)
 
-    def lightrag(self, name: str, answer: str, *files: str, search_mode: str = "") -> None:
+    def lightrag_server(self, name: str, answer: str, *files: str, search_mode: str = "") -> None:
         """A LightRAG server, whose answer names the files that it comes from."""
-        self.lightrag_answer = {
+        self.lightrag_server_answer = {
             "response": answer,
             "references": [
                 {"reference_id": str(number), "file_path": file}
                 for number, file in enumerate(files, 1)
             ],
         }
-        self._manager().register_lightrag_server_kb(name, LIGHTRAG, search_mode=search_mode)
+        self._manager().register_lightrag_server_kb(name, LIGHTRAG_SERVER, search_mode=search_mode)
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
         if self.failure is not None:
@@ -120,8 +120,8 @@ class OutsideServers:
 
     def _local(self, path: str, request: httpx.Request) -> httpx.Response | None:
         if request.url.port == 9621 and path == "/query":
-            self.lightrag_requests.append(json.loads(request.content))
-            return httpx.Response(200, json=self.lightrag_answer)
+            self.lightrag_server_requests.append(json.loads(request.content))
+            return httpx.Response(200, json=self.lightrag_server_answer)
         if not path.endswith("/knowledge-search"):
             return None
         body = json.loads(request.content)

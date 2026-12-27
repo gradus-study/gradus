@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
     from deeptutor.multi_user.models import CurrentUser
-    from deeptutor.services.rag.pipelines.lightrag.indexing_policy import IndexingPolicySnapshot
 
 from deeptutor.knowledge.library_work import LibraryDeletedError
 from deeptutor.knowledge.metadata import read_library_metadata
@@ -46,7 +45,6 @@ class KnowledgeBaseInitializer:
         base_url: str | None = None,
         progress_tracker: ProgressTracker | None = None,
         rag_provider: str | None = None,
-        indexing_snapshot: IndexingPolicySnapshot | None = None,
         owner: CurrentUser | None = None,
     ):
         self.kb_name = validate_knowledge_base_name(kb_name)
@@ -59,11 +57,9 @@ class KnowledgeBaseInitializer:
         self.base_url = base_url
         self.progress_tracker = progress_tracker or ProgressTracker(self.kb_name, self.base_dir)
         self.rag_provider = normalize_provider_name(rag_provider)
-        self.indexing_snapshot = indexing_snapshot
         from deeptutor.access.account import get_current_user, resolve_user
 
         self.owner = resolve_user(owner.id) if owner is not None else get_current_user()
-        self.index_published = False
 
     def _register_to_config(self) -> None:
         """Register KB in kb_config.json with initializing state."""
@@ -233,26 +229,6 @@ class KnowledgeBaseInitializer:
                 total=total,
             )
 
-        def _prepare_publication(candidate_root: Path) -> None:
-            self._update_metadata_with_provider(provider)
-            self.progress_tracker.update(
-                ProgressStage.COMPLETED,
-                message_key="Knowledge base initialization complete!",
-                current=1,
-                total=1,
-                indexed_count=len(doc_files),
-                index_changed=True,
-                index_action="create",
-                publication_version=candidate_root.name,
-            )
-            self.progress_tracker.verify_terminal(
-                current=1,
-                total=1,
-                indexed_count=len(doc_files),
-                index_action="create",
-                publication_version=candidate_root.name,
-            )
-
         try:
             success = await rag_service.initialize(
                 kb_name=self.kb_name,
@@ -261,8 +237,6 @@ class KnowledgeBaseInitializer:
                 task_id=self.progress_tracker.task_id,
                 progress_callback=_on_progress,
                 image_progress_callback=_on_image_progress,
-                indexing_snapshot=self.indexing_snapshot,
-                before_publish=_prepare_publication if provider == "lightrag" else None,
             )
             if not success:
                 self.progress_tracker.update(
@@ -272,24 +246,13 @@ class KnowledgeBaseInitializer:
                 )
                 raise RuntimeError("RAG pipeline returned failure")
 
-            self.index_published = provider == "lightrag"
-            try:
-                if provider != "lightrag":
-                    self._update_metadata_with_provider(provider)
-                    self.progress_tracker.update(
-                        ProgressStage.PROCESSING_DOCUMENTS,
-                        message_key="Documents processed successfully",
-                        current=len(doc_files),
-                        total=len(doc_files),
-                    )
-            except Exception:
-                if not self.index_published:
-                    raise
-                logger.warning(
-                    "LightRAG index for %s was published before metadata bookkeeping failed",
-                    self.kb_name,
-                    exc_info=True,
-                )
+            self._update_metadata_with_provider(provider)
+            self.progress_tracker.update(
+                ProgressStage.PROCESSING_DOCUMENTS,
+                message_key="Documents processed successfully",
+                current=len(doc_files),
+                total=len(doc_files),
+            )
         except PermissionError as e:
             error_msg = format_data_volume_permission_error(self.kb_dir, cause=e)
             logger.error("Error processing documents: %s", error_msg)
@@ -311,17 +274,8 @@ class KnowledgeBaseInitializer:
             )
             raise
 
-        try:
-            await self.fix_structure()
-            await self.display_statistics_generic()
-        except Exception:
-            if not self.index_published:
-                raise
-            logger.warning(
-                "LightRAG index for %s was published before statistics bookkeeping failed",
-                self.kb_name,
-                exc_info=True,
-            )
+        await self.fix_structure()
+        await self.display_statistics_generic()
         return True
 
     async def fix_structure(self) -> None:

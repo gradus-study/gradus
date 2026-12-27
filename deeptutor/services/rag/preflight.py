@@ -15,9 +15,7 @@ from typing import Any
 
 from .factory import (
     DEFAULT_PROVIDER,
-    GRAPHRAG_PROVIDER,
     IMA_PROVIDER,
-    LIGHTRAG_PROVIDER,
     LIGHTRAG_SERVER_PROVIDER,
     normalize_provider_name,
 )
@@ -25,124 +23,6 @@ from .factory import (
 
 def _check(key: str, label: str, ok: bool, detail: str = "", *, optional: bool = False) -> dict:
     return {"key": key, "label": label, "ok": bool(ok), "detail": detail, "optional": optional}
-
-
-def _active_chat_model() -> tuple[str | None, str]:
-    """Return ``(model, binding)`` for the active chat LLM, or ``(None, "")``."""
-    try:
-        from deeptutor.services.config import resolve_llm_runtime_config
-
-        cfg = resolve_llm_runtime_config()
-        return getattr(cfg, "model", None), str(getattr(cfg, "binding", "") or "")
-    except Exception:
-        return None, ""
-
-
-def _active_embedding() -> tuple[str | None, int]:
-    """Return ``(model, dim)`` for the active embedding model, or ``(None, 0)``."""
-    try:
-        from deeptutor.services.embedding import get_embedding_config
-
-        cfg = get_embedding_config()
-        return getattr(cfg, "model", None), int(getattr(cfg, "dim", 0) or 0)
-    except Exception:
-        return None, 0
-
-
-
-
-
-
-def _graphrag_preflight() -> dict:
-    try:
-        from .pipelines.graphrag.config import is_graphrag_available
-
-        installed = is_graphrag_available()
-    except Exception:
-        installed = False
-    emb_model, emb_dim = _active_embedding()
-    chat_model, _ = _active_chat_model()
-    return _finalize(
-        [
-            _check(
-                "package",
-                "GraphRAG package installed",
-                installed,
-                "Installed." if installed else "pip install 'deeptutor[graphrag]'",
-            ),
-            _check(
-                "chat",
-                "Active chat model",
-                bool(chat_model),
-                chat_model or "Configure one in the model catalog.",
-            ),
-            _check(
-                "embedding",
-                "Active embedding model",
-                bool(emb_model) and emb_dim > 0,
-                f"{emb_model} · {emb_dim}d" if emb_model else "Configure one in the model catalog.",
-            ),
-        ]
-    )
-
-
-def _lightrag_preflight() -> dict:
-    package_detail = "pip install 'deeptutor[rag-lightrag]'"
-    try:
-        from .pipelines.lightrag.config import is_lightrag_available
-        from .pipelines.lightrag.engine import LIGHTRAG_VERSION, installed_version
-
-        current_version = installed_version() if is_lightrag_available() else ""
-        installed = current_version == LIGHTRAG_VERSION
-        if current_version:
-            package_detail = (
-                f"Installed {current_version}."
-                if installed
-                else f"Found {current_version}; required {LIGHTRAG_VERSION}."
-            )
-    except Exception:
-        installed = False
-    emb_model, emb_dim = _active_embedding()
-    chat_model, binding = _active_chat_model()
-    vision_ok = False
-    if chat_model:
-        try:
-            from deeptutor.services.llm.capabilities import supports_vision
-
-            vision_ok = supports_vision(binding, chat_model)
-        except Exception:
-            vision_ok = False
-    return _finalize(
-        [
-            _check(
-                "package",
-                "LightRAG package installed",
-                installed,
-                package_detail,
-            ),
-            _check(
-                "chat",
-                "Active chat model",
-                bool(chat_model),
-                chat_model or "Configure one in the model catalog.",
-            ),
-            _check(
-                "embedding",
-                "Active embedding model",
-                bool(emb_model) and emb_dim > 0,
-                f"{emb_model} · {emb_dim}d" if emb_model else "Configure one in the model catalog.",
-            ),
-            _check(
-                "vision",
-                "Vision model for multimodal",
-                vision_ok,
-                "Active chat model supports vision."
-                if vision_ok
-                else "Active chat model has no vision — image analysis is disabled.",
-                optional=True,
-            ),
-        ]
-    )
 
 
 def _lightrag_server_preflight() -> dict:
@@ -196,8 +76,6 @@ def _finalize(checks: list[dict]) -> dict:
 
 _PREFLIGHTS = {
     DEFAULT_PROVIDER: lambda: _finalize([_check("fts", "Local FTS retrieval", True)]),
-    GRAPHRAG_PROVIDER: _graphrag_preflight,
-    LIGHTRAG_PROVIDER: _lightrag_preflight,
     LIGHTRAG_SERVER_PROVIDER: _lightrag_server_preflight,
     IMA_PROVIDER: _ima_preflight,
 }

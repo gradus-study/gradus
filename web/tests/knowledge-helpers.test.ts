@@ -28,7 +28,6 @@ test("embedding metadata requires a provider", () => {
   assert.equal(providerUsesEmbeddingMetadata(), false);
   assert.equal(providerUsesEmbeddingMetadata(""), false);
   assert.equal(providerUsesEmbeddingMetadata("cheap_first"), true);
-  assert.equal(providerUsesEmbeddingMetadata("graphrag"), true);
 });
 
 test("supported providers preserve the parser upload policy", () => {
@@ -38,8 +37,6 @@ test("supported providers preserve the parser upload policy", () => {
     max_file_size_bytes: 100,
   };
   assert.equal(uploadPolicyForProvider(base, "cheap_first"), base);
-  assert.equal(uploadPolicyForProvider(base, "graphrag"), base);
-  assert.equal(uploadPolicyForProvider(base, "lightrag"), base);
 });
 
 test("unbounded parser policy delegates unknown extensions", () => {
@@ -102,99 +99,40 @@ test("kbCanReindex supports recovery and changing a healthy KB's model", () => {
     true,
   );
   assert.equal(
-    kbCanReindex(
-      kb({
-        statistics: {
-          rag_provider: "graphrag",
-          raw_documents: 1,
-          active_match: true,
-        },
-      }),
-    ),
-    true,
-  );
-  assert.equal(
     kbCanReindex(kb({ statistics: { raw_documents: 1, active_match: true } })),
     false,
   );
   assert.equal(kbProvider(kb({})), "cheap_first");
 });
 
-test("resolveKnowledgeIndexFailure preserves actionable backend metadata", () => {
+test("resolveKnowledgeIndexFailure keeps the backend code, message and retry flag", () => {
   assert.deepEqual(
     resolveKnowledgeIndexFailure(
       kb({
         status: "error",
         progress: {
           stage: "error",
-          error: "Choose a chat model that supports structured output.",
-          error_code: "graphrag_model_incompatible",
-          retryable: false,
+          error: "Indexing was interrupted.",
+          error_code: "knowledge_task_interrupted",
+          retryable: true,
         },
       }),
     ),
     {
-      code: "graphrag_model_incompatible",
-      message: "Choose a chat model that supports structured output.",
-      retryable: false,
-      requiresModelChange: true,
-      settingsHref: "/settings#models",
+      code: "knowledge_task_interrupted",
+      message: "Indexing was interrupted.",
+      retryable: true,
     },
   );
-});
-
-test("resolveKnowledgeIndexFailure distinguishes configuration from transient failures", () => {
-  const authentication = resolveKnowledgeIndexFailure(
-    kb({
-      status: "error",
-      progress: {
-        stage: "error",
-        error_code: "graphrag_model_authentication_failed",
-        retryable: false,
-      },
-    }),
-  );
-  const rateLimit = resolveKnowledgeIndexFailure(
-    kb({
-      status: "error",
-      progress: {
-        stage: "error",
-        error_code: "graphrag_model_rate_limited",
-        retryable: true,
-      },
-    }),
-  );
-
-  assert.equal(authentication?.requiresModelChange, true);
-  assert.equal(authentication?.settingsHref, "/settings#models");
-  assert.equal(rateLimit?.requiresModelChange, false);
-  assert.equal(rateLimit?.settingsHref, undefined);
-  assert.equal(rateLimit?.retryable, true);
-});
-
-test("resolveKnowledgeIndexFailure routes embedding configuration failures to embedding settings", () => {
-  const endpointFailure = resolveKnowledgeIndexFailure(
-    kb({
-      status: "error",
-      progress: {
-        stage: "error",
-        error_code: "graphrag_embedding_endpoint_failed",
-        retryable: false,
-      },
-    }),
-  );
-
-  assert.equal(endpointFailure?.requiresModelChange, true);
-  assert.equal(endpointFailure?.settingsHref, "/settings#embedding");
 });
 
 test("taskFailureMessage keeps trace details out of the primary error", () => {
   assert.equal(
     taskFailureMessage({
-      detail: "GraphRAG preflight failed.",
+      detail: "Indexing failed.",
       details: "Traceback: sensitive internal diagnostics",
     }),
-    "GraphRAG preflight failed.",
+    "Indexing failed.",
   );
 });
 
@@ -229,7 +167,7 @@ test("engine status follows the credential and install state", () => {
     "needs_key",
   );
   assert.equal(
-    providerConnectionStatus({ id: "graphrag", configured: false }),
+    providerConnectionStatus({ id: "future-local", configured: false }),
     "unavailable",
   );
   assert.equal(

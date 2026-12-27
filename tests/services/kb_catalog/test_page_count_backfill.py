@@ -53,16 +53,14 @@ def make_image_pdf(path: Path, pages: int = 1) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     width, height = 300, 400
     rng = random.Random(7)
-    image = Image.frombytes("RGB", (width, height), bytes(
-        rng.randrange(256) for _ in range(width * height * 3)
-    ))
+    image = Image.frombytes(
+        "RGB", (width, height), bytes(rng.randrange(256) for _ in range(width * height * 3))
+    )
     png = BytesIO()
     image.save(png, format="PNG")
     doc = PDFBuilder()
     for _ in range(pages):
-        doc.add_page(width=width, height=height).image(
-            (0, 0, width, height), stream=png.getvalue()
-        )
+        doc.add_page(width=width, height=height).image((0, 0, width, height), stream=png.getvalue())
     doc.write(path)
     return path
 
@@ -81,9 +79,9 @@ def make_sparse_text_pdf(path: Path, *, pages: int = 10, sampled_figure: float =
     path.parent.mkdir(parents=True, exist_ok=True)
     width, height = 300, 400
     rng = random.Random(11)
-    image = Image.frombytes("RGB", (width, height), bytes(
-        rng.randrange(256) for _ in range(width * height * 3)
-    ))
+    image = Image.frombytes(
+        "RGB", (width, height), bytes(rng.randrange(256) for _ in range(width * height * 3))
+    )
     png_buffer = BytesIO()
     image.save(png_buffer, format="PNG")
     png = png_buffer.getvalue()
@@ -1203,125 +1201,6 @@ def test_backfill_replaces_both_facts_when_the_recorded_digest_changed(tmp_path,
     assert "sha256" not in bib
     assert entry["sha256"] == current
     assert report.already == 0 and report.written == 1
-
-
-def test_bootstrap_page_count_failure_does_not_fail_the_bootstrap(monkeypatch, tmp_path):
-    import asyncio
-
-    from deeptutor.knowledge import add_documents as add_module
-
-    raw_dir = tmp_path / "kb" / "raw"
-    raw_dir.mkdir(parents=True)
-    indexed = raw_dir / "book.pdf"
-    indexed.write_bytes(b"%PDF-1.4 synthetic")
-
-    class PartialIndexService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def initialize(self, *_args, **kwargs) -> bool:
-            kwargs["indexed_file_callback"]([str(indexed)])
-            return True
-
-        def _resolve_provider(self, _name: str) -> str:
-            return "cheap_first"
-
-    def fail(*_args, **_kwargs):
-        raise OSError("doc_meta is read-only")
-
-    monkeypatch.setattr(add_module, "RAGService", PartialIndexService)
-    monkeypatch.setattr(
-        add_module.DocMetaPageCount,
-        "pdf_facts",
-        classmethod(lambda cls, path: PdfFacts(page_count=3, has_text_layer=True)),
-    )
-    monkeypatch.setattr(add_module.DocMetaPageCount, "record", classmethod(fail))
-
-    statuses: list[dict] = []
-    manager = type(
-        "Manager", (), {"update_kb_status": lambda _self, **kwargs: statuses.append(kwargs)}
-    )()
-
-    count = asyncio.run(
-        add_module._bootstrap_index_from_files("kb", [str(indexed)], str(tmp_path), manager)
-    )
-
-    assert count == 1
-    assert statuses[-1]["progress"]["indexed_count"] == 1
-    assert not (tmp_path / "kb" / "doc_meta.json").exists()
-
-
-def test_bootstrap_measures_page_facts_off_the_event_loop(monkeypatch, tmp_path):
-    import asyncio
-    import threading
-    import time
-
-    from deeptutor.knowledge import add_documents as add_module
-
-    raw_dir = tmp_path / "kb" / "raw"
-    raw_dir.mkdir(parents=True)
-    indexed = raw_dir / "book.pdf"
-    indexed.write_bytes(b"%PDF-1.4 synthetic")
-
-    class PartialIndexService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def initialize(self, *_args, **kwargs) -> bool:
-            kwargs["indexed_file_callback"]([str(indexed)])
-            return True
-
-        def _resolve_provider(self, _name: str) -> str:
-            return "cheap_first"
-
-    progress = {"ticks": 0}
-    seen: dict[str, object] = {}
-
-    def slow_pdf_facts(_path):
-        # A reader on another thread must keep the loop ticking meanwhile.
-        seen["thread"] = threading.get_ident()
-        before = progress["ticks"]
-        deadline = time.monotonic() + 2
-        while progress["ticks"] < before + 3 and time.monotonic() < deadline:
-            time.sleep(0.005)
-        seen["ticks_while_measuring"] = progress["ticks"] - before
-        return PdfFacts(page_count=1, has_text_layer=True)
-
-    monkeypatch.setattr(add_module, "RAGService", PartialIndexService)
-    monkeypatch.setattr(
-        add_module.DocMetaPageCount,
-        "pdf_facts",
-        classmethod(lambda cls, path: slow_pdf_facts(path)),
-    )
-    statuses: list[dict] = []
-    manager = type(
-        "Manager", (), {"update_kb_status": lambda _self, **kwargs: statuses.append(kwargs)}
-    )()
-
-    async def main() -> None:
-        stop = asyncio.Event()
-
-        async def ticker() -> None:
-            while not stop.is_set():
-                progress["ticks"] += 1
-                await asyncio.sleep(0.005)
-
-        task = asyncio.create_task(ticker())
-        await asyncio.sleep(0)  # let the ticker arm its first timer
-        try:
-            await add_module._bootstrap_index_from_files(
-                "kb", [str(indexed)], str(tmp_path), manager
-            )
-        finally:
-            stop.set()
-            await task
-
-    runner = threading.get_ident()
-    asyncio.run(main())
-
-    assert seen["thread"] != runner
-    assert seen["ticks_while_measuring"] >= 3
-    assert statuses[-1]["progress"]["indexed_count"] == 1
 
 
 def test_incremental_ingest_writes_page_count(tmp_path):

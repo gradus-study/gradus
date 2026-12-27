@@ -272,12 +272,6 @@ _CASES = {
     "search": _search("没能检索这份资料，请重试。", error_type="retrieval_error"),
     "search odd kind": _search("没能检索这份资料，请重试。", error_type=_RAW),
     "search unset": _search("资料库 讲义 拒绝了访问", error_type="not_configured"),
-    "search without graphrag": _search(
-        "没能检索这份资料，请重试。", error_type="not_configured", provider="graphrag"
-    ),
-    "search without lightrag": _search(
-        "没能检索这份资料，请重试。", error_type="not_configured", provider="lightrag"
-    ),
     "search refused": _search("资料库 讲义 拒绝了访问", error_type="authentication_error"),
     "search limited": _search("资料库 讲义 正在限制请求频率", error_type="rate_limited"),
     "search index": _search("请到知识库里重建索引", needs_reindex=True),

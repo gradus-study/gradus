@@ -11,7 +11,6 @@ import {
 import {
   kbCanUploadDocuments,
   kbNeedsReindex,
-  kbRequiresLightRagRebuildBeforeAppend,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
   uploadPolicyForProvider,
@@ -23,7 +22,6 @@ import type { HistoryEntry } from "@/hooks/useKnowledgeHistory";
 import FileDropZone from "./FileDropZone";
 import KbIndexFailureBanner from "./KbIndexFailureBanner";
 import KbUpdateHistory from "./KbUpdateHistory";
-import LightRagIndexingProvenance from "./LightRagIndexingProvenance";
 
 interface KbDocumentsSectionProps {
   kb: KnowledgeBase;
@@ -81,23 +79,11 @@ export default function KbDocumentsSection({
   }, [kb.name]);
 
   const needsReindex = kbNeedsReindex(kb);
-  const requiresLightRagRebuild = kbRequiresLightRagRebuildBeforeAppend(kb);
   const status = resolveKbStatus(kb);
   const isError = status === "error";
   const provider =
     kb.statistics?.rag_provider || kb.metadata?.rag_provider || "cheap_first";
   const policyForProvider = uploadPolicyForProvider(uploadPolicy, provider);
-  const publishedLightRagVersion =
-    provider === "lightrag"
-      ? kb.statistics?.index_versions?.find(
-          (version) =>
-            version.provider === "lightrag" &&
-            version.ready &&
-            (!kb.metadata?.embedding_selection ||
-              version.version === kb.metadata.indexed_version),
-        )
-      : undefined;
-
   const isUploadingHere =
     (task?.kind === "upload" || task?.kind === "sync") && task.executing;
   const isIndexingHere =
@@ -112,30 +98,18 @@ export default function KbDocumentsSection({
 
   const blockedReason = canUpload
     ? null
-    : kb.metadata?.indexing_model_unavailable
+    : needsReindex
       ? t(
-          "Restore access to the pinned indexing models in Settings before adding documents.",
+          "This knowledge base is in legacy index format and needs reindex before upload.",
         )
-      : requiresLightRagRebuild
-        ? kb.metadata?.embedding_mismatch
-          ? t(
-              "The current embedding configuration does not match this index. Restore the original configuration or rebuild with the current embedding before querying or adding documents.",
-            )
-          : t(
-              "This legacy LightRAG index remains queryable, but it must be fully rebuilt before incremental uploads.",
-            )
-        : needsReindex
-          ? t(
-              "This knowledge base is in legacy index format and needs reindex before upload.",
-            )
-          : status !== "ready"
-            ? t(
-                "This knowledge base is currently {{status}} and cannot accept uploads yet.",
-                {
-                  status: status.replaceAll("_", " "),
-                },
-              )
-            : null;
+      : status !== "ready"
+        ? t(
+            "This knowledge base is currently {{status}} and cannot accept uploads yet.",
+            {
+              status: status.replaceAll("_", " "),
+            },
+          )
+        : null;
 
   const selection = validateFiles(files, policyForProvider, t);
   const canRetry = Boolean(onRetry) && isError && !isIndexingHere;
@@ -188,14 +162,6 @@ export default function KbDocumentsSection({
         </p>
       </div>
 
-      {provider === "lightrag" && publishedLightRagVersion && (
-        <LightRagIndexingProvenance
-          policy={kb.metadata?.indexing_policy}
-          version={publishedLightRagVersion}
-          compact
-        />
-      )}
-
       {blockedReason && (
         <div className="rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-[12px] text-warning-foreground">
           {blockedReason}
@@ -220,11 +186,7 @@ export default function KbDocumentsSection({
                 )}
                 {retrySubmitting || isRetryingHere
                   ? t("Retrying…")
-                  : t(
-                      provider === "lightrag"
-                        ? "Review rebuild"
-                        : "Retry indexing",
-                    )}
+                  : t("Retry indexing")}
               </button>
             ) : undefined
           }

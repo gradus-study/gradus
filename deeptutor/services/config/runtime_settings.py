@@ -164,41 +164,6 @@ DEFAULT_IMA_SETTINGS: dict[str, Any] = {
     "api_key": "",
 }
 
-# GraphRAG retrieval knobs (microsoft/graphrag). Only query-time params that the
-# engine passes explicitly (engine.py) are exposed; indexing knobs are left to
-# GraphRAG's auto-config on purpose (the settings.yaml bridge is deliberately
-# minimal). ``response_type`` is a free-form GraphRAG answer style; the UI offers
-# presets but any string is accepted. ``community_level`` controls graph
-# traversal granularity (local/drift). ``dynamic_community_selection`` only
-# affects global search.
-DEFAULT_GRAPHRAG_SETTINGS: dict[str, Any] = {
-    "version": 1,
-    "response_type": "Multiple Paragraphs",
-    "community_level": 2,
-    "dynamic_community_selection": False,
-}
-
-# LightRAG retrieval + indexing knobs (HKUDS/LightRAG native SDK). ``top_k``
-# is the number of entities/relations the query pulls; ``response_type`` mirrors
-# GraphRAG's. These ride into ``QueryParam`` and the pinned SDK constructor.
-# ``max_concurrent_files`` sizes the native parser worker pool after DeepTutor
-# has frozen each ParseService result; pre-parsing itself remains serial.
-# Stable catalog references let LightRAG use a dedicated LLM while the global
-# active chat model remains unchanged for ordinary chat.
-DEFAULT_LIGHTRAG_SETTINGS: dict[str, Any] = {
-    "version": 2,
-    "top_k": 60,
-    "response_type": "Multiple Paragraphs",
-    "max_concurrent_files": 1,
-    "llm_model_max_async": 4,
-    "entity_extract_max_gleaning": 1,
-    # Maps to LightRAG's ``default_llm_timeout`` (seconds). LightRAG derives its
-    # worker execution cap as 2x this value, so 240 -> a 480s per-call ceiling.
-    "llm_timeout": 240,
-    "llm_profile_id": "",
-    "llm_model_id": "",
-}
-
 # LightRAG Server connection defaults. Individual knowledge bases remain free
 # to override the URL/key when they are connected; this account-level slice is
 # the reusable starting point shown on the engine page and in the create flow.
@@ -407,8 +372,6 @@ class RuntimeSettingsService:
         _atomic_write_json(self.path_for(DOCUMENT_PARSING_SETTINGS_NAME), payload)
         return payload
 
-
-
     def load_query_rewrite(self, *, include_process_overrides: bool = True) -> dict[str, Any]:
         payload = self._load_or_create(
             "query_rewrite",
@@ -435,36 +398,6 @@ class RuntimeSettingsService:
         _atomic_write_json(self.path_for("ima"), payload)
         return payload
 
-    def load_graphrag(self) -> dict[str, Any]:
-        return self._load_or_create("graphrag", DEFAULT_GRAPHRAG_SETTINGS, self._normalize_graphrag)
-
-    def save_graphrag(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = self._normalize_graphrag({**DEFAULT_GRAPHRAG_SETTINGS, **settings})
-        _atomic_write_json(self.path_for("graphrag"), payload)
-        return payload
-
-    def load_lightrag(self) -> dict[str, Any]:
-        path = self.path_for("lightrag")
-        if path.exists():
-            # Invalid role settings must never become legacy chat-model fallback.
-            with path.open(encoding="utf-8") as handle:
-                loaded = json.load(handle)
-            if not isinstance(loaded, dict):
-                raise ValueError("LightRAG settings must be an object.")
-            # Existing files without a version predate independent roles.
-            normalized = self._normalize_lightrag(
-                {**DEFAULT_LIGHTRAG_SETTINGS, "version": 1, **loaded}
-            )
-            if normalized != loaded:
-                _atomic_write_json(path, normalized)
-            return normalized
-        return self._load_or_create("lightrag", DEFAULT_LIGHTRAG_SETTINGS, self._normalize_lightrag)
-
-    def save_lightrag(self, settings: dict[str, Any]) -> dict[str, Any]:
-        payload = self._normalize_lightrag({**DEFAULT_LIGHTRAG_SETTINGS, **settings})
-        _atomic_write_json(self.path_for("lightrag"), payload)
-        return payload
-
     def load_lightrag_server(self) -> dict[str, Any]:
         return self._load_or_create(
             "lightrag_server",
@@ -484,8 +417,6 @@ class RuntimeSettingsService:
         self.load_document_parsing(include_process_overrides=False)
         self.load_ima(include_process_overrides=False)
         self.load_query_rewrite(include_process_overrides=False)
-        self.load_graphrag()
-        self.load_lightrag()
         self.load_lightrag_server()
 
     def render_environment(self) -> dict[str, str]:
@@ -682,8 +613,6 @@ class RuntimeSettingsService:
         payload["turn_coordination"] = coordination
         return self._normalize_integrations(payload)
 
-
-
     def _apply_query_rewrite_process_overrides(self, settings: dict[str, Any]) -> dict[str, Any]:
         payload = dict(settings)
         if value := self._process_env_value("DEEPTUTOR_QUERY_REWRITE_ENABLED"):
@@ -735,58 +664,6 @@ class RuntimeSettingsService:
             "client_id": _string(settings.get("client_id")),
             "api_key": _string(settings.get("api_key")),
         }
-
-    def _normalize_response_type(self, value: Any) -> str:
-        # GraphRAG/LightRAG accept any answer-style string; just trim + cap so a
-        # pathological value can't blow up a prompt.
-        text = _string(value) or "Multiple Paragraphs"
-        return text[:80]
-
-    def _normalize_graphrag(self, settings: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "version": 1,
-            "response_type": self._normalize_response_type(settings.get("response_type")),
-            "community_level": _coerce_clamped_int(settings.get("community_level"), 2, 0, 5),
-            "dynamic_community_selection": _coerce_bool(
-                settings.get("dynamic_community_selection"), False
-            ),
-        }
-
-    def _normalize_lightrag(self, settings: dict[str, Any]) -> dict[str, Any]:
-        from .lightrag_roles import LightRagRoleModels
-
-        version = settings.get("version", 1)
-        if type(version) is not int or version not in {1, 2}:
-            raise ValueError("Unsupported LightRAG settings version.")
-
-        # Missing means a released, legacy setting. Never turn malformed new
-        # configuration back into a legacy model fallback.
-        role_models = settings.get("role_models")
-        roles = (
-            LightRagRoleModels.model_validate(role_models).model_dump()
-            if "role_models" in settings
-            else None
-        )
-        result = {
-            "version": 2 if roles is not None or settings.get("version") == 2 else 1,
-            "top_k": _coerce_clamped_int(settings.get("top_k"), 60, 1, 200),
-            "response_type": self._normalize_response_type(settings.get("response_type")),
-            "max_concurrent_files": _coerce_clamped_int(
-                settings.get("max_concurrent_files"), 1, 1, 16
-            ),
-            "llm_model_max_async": _coerce_clamped_int(
-                settings.get("llm_model_max_async"), 4, 1, 32
-            ),
-            "entity_extract_max_gleaning": _coerce_clamped_int(
-                settings.get("entity_extract_max_gleaning"), 1, 0, 5
-            ),
-            "llm_timeout": _coerce_clamped_int(settings.get("llm_timeout"), 240, 60, 3600),
-            "llm_profile_id": _string(settings.get("llm_profile_id"))[:128],
-            "llm_model_id": _string(settings.get("llm_model_id"))[:128],
-        }
-        if roles is not None:
-            result["role_models"] = roles
-        return result
 
     def _normalize_lightrag_server(self, settings: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -1066,16 +943,8 @@ def load_integrations_settings() -> dict[str, Any]:
     return get_runtime_settings_service().load_integrations()
 
 
-def load_graphrag_settings() -> dict[str, Any]:
-    return get_runtime_settings_service().load_graphrag()
-
-
 def load_query_rewrite_settings() -> dict[str, Any]:
     return get_runtime_settings_service().load_query_rewrite()
-
-
-def load_lightrag_settings() -> dict[str, Any]:
-    return get_runtime_settings_service().load_lightrag()
 
 
 def load_lightrag_server_settings() -> dict[str, Any]:
@@ -1096,10 +965,8 @@ __all__ = [
     "CHAT_ATTACHMENT_MAX_TOTAL_MB_RANGE",
     "DEFAULT_AUTH_SETTINGS",
     "DEFAULT_DOCUMENT_PARSING_SETTINGS",
-    "DEFAULT_GRAPHRAG_SETTINGS",
     "DEFAULT_IMA_SETTINGS",
     "DEFAULT_INTEGRATIONS_SETTINGS",
-    "DEFAULT_LIGHTRAG_SETTINGS",
     "DEFAULT_LIGHTRAG_SERVER_SETTINGS",
     "DEFAULT_QUERY_REWRITE_SETTINGS",
     "DEFAULT_SYSTEM_SETTINGS",
@@ -1115,9 +982,7 @@ __all__ = [
     "get_runtime_settings_service",
     "load_auth_settings",
     "load_document_parsing_settings",
-    "load_graphrag_settings",
     "load_integrations_settings",
-    "load_lightrag_settings",
     "load_lightrag_server_settings",
     "load_query_rewrite_settings",
     "load_system_settings",

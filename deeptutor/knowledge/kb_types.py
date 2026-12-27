@@ -11,7 +11,7 @@ flavours exist today:
   owns. No index at all; the Obsidian capability navigates the live files and
   the chat loop routes the KB to that capability instead of ``rag``.
 * ``linked`` — a pointer (``external_path``) to a folder that already holds an
-  engine index the user built elsewhere (cheap_first / GraphRAG / LightRAG).
+  engine index the user built elsewhere (cheap_first).
   Retrieval reads that index in place — the indexing step is skipped, and the
   KB is queried by its bound ``rag_provider`` exactly like an ordinary KB.
 * ``subagent`` — a pointer to a connected agent the capability drives live

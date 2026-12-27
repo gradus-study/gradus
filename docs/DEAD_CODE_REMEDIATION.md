@@ -64,7 +64,7 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 来源 | 判定依据 | 现状与引用情况 | 清理验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|---|---|
-| `SHIM-01` | 用户界面 | 24 个零生产引用的前端纯转发垫片（47L，完整清单见附录 B.2，覆盖 `web/features/chat/`、`web/features/knowledge/components/engines/`、`web/i18n/index.ts`、`web/lib/`、`web/shared/storage/`） | 上游 / 新增 | 生产 0 引用，仅残留给旧测试或完全无引用 | `web/core/` 抽离后遗留的旧路径转发文件，生产代码已全量切至新路径 | 将仍引用这些 shim 的测试改为直接导入 `web/core/...` 目标路径，随后删除全部 24 个垫片，`npm run check:fast` 通过 | P1 | 待清理 |
+| `SHIM-01` | 用户界面 | 22 个零生产引用的前端纯转发垫片（45L，完整清单见附录 B.2，覆盖 `web/features/chat/`、`web/features/knowledge/components/engines/`、`web/i18n/index.ts`、`web/lib/`、`web/shared/storage/`） | 上游 / 新增 | 生产 0 引用，仅残留给旧测试或完全无引用 | `web/core/` 抽离后遗留的旧路径转发文件，生产代码已全量切至新路径 | 将仍引用这些 shim 的测试改为直接导入 `web/core/...` 目标路径，随后删除全部 24 个垫片，`npm run check:fast` 通过 | P1 | 待清理 |
 | `SHIM-02` | 用户界面 | 59 个仍在使用的非路由前端转发垫片（177L，完整清单见附录 C.1，如 `web/lib/api.ts`、`web/features/chat/model/protocol.ts`、`web/lib/presentation/*.ts`、`web/lib/reader/*.ts` 等） | 上游 / 新增 | 仅做 1–18 行 `export ... from` 转发，增加模块数与跳转噪音 | 生产代码与测试仍经旧路径导入目标模块（与 `web/app/(workspace)/calendar/page.tsx`、`kanban/page.tsx` 两个 Next.js 路由入口区分） | 按子目录分批将调用方与测试改写为直连目标模块并删除垫片（若旧 React 界面计划随 Vue 重写整体下线，可优先清理高频核心路径） | P2 | 待清理 |
 | `SHIM-03` | 跨上下文（后端） | 10 个后端纯转发垫片（131L，完整清单见附录 C.2，重点：`deeptutor/tools/mastery_tool.py` 40L、`deeptutor/api/routers/notes.py` 3L、`deeptutor/app/{contracts,engine}.py`、`deeptutor/learning/{course_schema,learning_data_schema}.py`、`deeptutor/response_languages.py`、`deeptutor/services/rag/file_routing.py`、`deeptutor/services/rag/pipelines/cheap_first/{jev_client,tree_fallback}.py`） | 上游 / 新增 | 仅做转发无业务逻辑 | 重构后保留的薄转发层，多数仅剩 1–4 处生产导入；`mastery_tool.py` 仅剩模块清单与 4 个测试引用 | 逐个评估：非对外稳定公开入口的转发文件改写调用方后删除，同步更新 `deeptutor/modules/manifests/` 与 `router_index.jsonl` | P2 | 待清理 |
 
@@ -175,7 +175,7 @@
   - `web/lib/visualizers-api.ts`（78L，上游，prod=0，test=0）
   - `web/shared/api/runtime.ts`（13L，上游，prod=0，test=0）
 
-#### B.2 零生产引用的前端纯转发垫片（`SHIM-01`，24 文件 / 47 LOC）
+#### B.2 零生产引用的前端纯转发垫片（`SHIM-01`，22 文件 / 45 LOC）
 
 - `web/features/chat/components/turn/index.ts`（2L，上游，test=1）
 - `web/features/chat/controllers/buildStartTurnInput.ts`（2L，上游，test=3）
@@ -183,9 +183,7 @@
 - `web/features/chat/transport/TurnRuntimeClient.ts`（2L，上游，test=2）
 - `web/features/chat/transport/reconnect-policy.ts`（2L，上游，test=1）
 - `web/features/chat/transport/socket.ts`（2L，上游，test=2）
-- `web/features/knowledge/components/engines/GraphRagForm.tsx`（1L，上游，test=0）
 - `web/features/knowledge/components/engines/ImaForm.tsx`（1L，上游，test=0）
-- `web/features/knowledge/components/engines/LightRagForm.tsx`（1L，上游，test=0）
 - `web/i18n/index.ts`（4L，上游，test=0）
 - `web/lib/book-references.ts`（2L，上游，test=0）
 - `web/lib/chat-idle-recovery.ts`（2L，上游，test=1）
