@@ -622,55 +622,387 @@ async def test_retry_api_uses_new_attempt_and_streams_browser_events(tmp_path, m
         assert denied.status_code == 409
 
 
-@pytest.mark.asyncio
-async def test_late_products_cannot_replace_current_attempt(tmp_path, monkeypatch):
-    from dataclasses import replace
+class SequencedAttachmentOcr:
+    def __init__(self, *, whole_document=False):
+        self.calls = []
+        self.started = [threading.Event(), threading.Event()]
+        self.release = [threading.Event(), threading.Event()]
+        self.whole_document = whole_document
+        self.lock = threading.Lock()
 
-    from deeptutor.services.rag.attachments import _product_prefix, _record_task, _scope
+    def run_job(self, pdfs, **_kwargs):
+        with self.lock:
+            index = len(self.calls)
+            self.calls.append(pdfs[0][1])
+        self.started[index].set()
+        assert self.release[index].wait(10)
+        with pikepdf.Pdf.open(io.BytesIO(pdfs[0][1])) as document:
+            pages = len(document.pages)
+        partial = index == 0 and not self.whole_document and pages == 2
+        digest = pdfs[0][0]
+        return SimpleNamespace(
+            actual_usd=0.03,
+            status="partial" if partial else "ok",
+            job_id=f"synthetic-job-{index}",
+            needs_reconcile=False,
+            books={
+                digest: {
+                    "ocr_pages": {
+                        "pages": [
+                            {
+                                "page_index": 0,
+                                "elements": [
+                                    {
+                                        "category": "text",
+                                        "content": (
+                                            "FIRST_ATTEMPT_PAGE_1"
+                                            if index == 0
+                                            else "SECOND_ATTEMPT_PAGE_2"
+                                        ),
+                                    }
+                                ],
+                            }
+                        ]
+                    },
+                    "status": {"failed_page_indexes": [1] if partial else []},
+                }
+            },
+        )
+
+
+def attachment_retry_app(tmp_path, monkeypatch, transport):
+    from fastapi import FastAPI
+    from unittest.mock import AsyncMock
+
+    from deeptutor.api.routers import attachments as router
 
     paths = PathService(workspace_root=tmp_path / "data")
+    store = LocalDiskAttachmentStore(tmp_path / "attachments")
+    service = provider(tmp_path / "ocr", transport)
     monkeypatch.setattr("deeptutor.services.rag.attachments.get_path_service", lambda: paths)
-    service = provider(tmp_path / "ocr", FakeGradusOcr())
-    initial = await submit_attachment_parse(
+    monkeypatch.setattr("deeptutor.services.ocr.get_ocr_service", lambda: service)
+    monkeypatch.setattr(
+        "deeptutor.services.session.attachments.get_attachment_store", lambda: store
+    )
+    monkeypatch.setattr("deeptutor.services.storage.get_attachment_store", lambda: store)
+    monkeypatch.setattr(router, "attachments_open", lambda owner: owner == "session-a")
+    monkeypatch.setattr(
+        "deeptutor.services.session.ports.session_reader",
+        lambda: SimpleNamespace(get_turn=AsyncMock(return_value={"session_id": "session-a"})),
+    )
+    app = FastAPI()
+    app.include_router(router.router, prefix="/files/attachments")
+    return service, store, app
+
+
+async def upload_for_recognition(service):
+    from tests.attachments import accept_attachment
+
+    content = pdf(1 if getattr(service.transport, "whole_document", False) else 2)
+    await accept_attachment(
+        session_id="session-a",
+        attachment_id="doc",
+        filename="notes.pdf",
+        data=content,
+        mime_type="application/pdf",
+    )
+    status = attachment_parse_status("session-a", "doc")
+    assert status is not None
+    return status
+
+
+async def refresh_until_terminal(service, store):
+    async with asyncio.timeout(10):
+        while True:
+            status = await refresh_attachment_parse(
+                "session-a", "doc", ocr=service, attachment_store=store
+            )
+            if status and status["state"] in {"parsed", "failed"}:
+                return status
+            await asyncio.sleep(0)
+
+
+async def post_attachment_retry(client, transport, request_id):
+    response = asyncio.create_task(
+        client.post(
+            "/files/attachments/session-a/doc/parse/retry",
+            json={"request_id": "retry-1", "retry_of": request_id, "turn_id": "turn-a"},
+        )
+    )
+    assert await asyncio.to_thread(transport.started[1].wait, 10)
+    transport.release[1].set()
+    return await response
+
+
+async def tutor_attachment_text(store):
+    from deeptutor.services.rag import parse_attachment_records
+
+    records, contexts = await parse_attachment_records(
+        [{"id": "doc", "filename": "notes.pdf"}],
+        session_id="session-a",
+        attachment_store=store,
+        document_texts=[],
+        attachment_is_image=attachment_is_image,
+        resolve_attachment_original=resolve_attachment_original,
+    )
+    return records[0], contexts[0]
+
+
+def attachment_product_texts(tmp_path):
+    return [path.read_text(encoding="utf-8") for path in (tmp_path / "attachments").rglob("*.md")]
+
+
+def hold_late_old_result(service, store, request_id):
+    from types import SimpleNamespace
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    original_get = service.get
+    first = True
+
+    async def delayed_answer(key, *, billing_context):
+        nonlocal first
+        if key == request_id and first:
+            first = False
+            return SimpleNamespace(
+                request_id=key,
+                state="parsed",
+                failure=None,
+                result=SimpleNamespace(
+                    page_count=2,
+                    pages=[
+                        SimpleNamespace(page_index=0, markdown="LATE_OLD_RESULT", elements=()),
+                        SimpleNamespace(page_index=1, markdown="LATE_OLD_PAGE_2", elements=()),
+                    ],
+                ),
+            )
+        return await original_get(key, billing_context=billing_context)
+
+    original_put = store.put
+
+    async def paused_put(**kwargs):
+        if b"LATE_OLD_RESULT" in kwargs["data"]:
+            entered.set()
+            await release.wait()
+        return await original_put(**kwargs)
+
+    service.get = delayed_answer
+    store.put = paused_put
+    return entered, release
+
+
+async def pause_session_deletion(session_id, monkeypatch):
+    from deeptutor.services.rag import session_deletion_consumer
+    from deeptutor.services.session.events import SessionDeleted, SessionScope
+
+    deletion_paused, finish_deletion = threading.Event(), threading.Event()
+    calls = 0
+
+    def hold_deletion_cleanup(_scopes):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            deletion_paused.set()
+            assert finish_deletion.wait(10)
+
+    monkeypatch.setattr("deeptutor.services.ocr.discard_ocr_scopes", hold_deletion_cleanup)
+    deletion = asyncio.create_task(
+        asyncio.to_thread(
+            session_deletion_consumer(SessionScope(user_id="u", workspace_id="w")),
+            SessionDeleted(
+                event_id="delete-late-parse",
+                session_id=session_id,
+                user_id="u",
+                workspace_id="w",
+                occurred_at="2026-12-20T00:00:00Z",
+            ),
+        )
+    )
+    assert await asyncio.to_thread(deletion_paused.wait, 10)
+    return finish_deletion, deletion
+
+
+class MismatchedAttemptOcr:
+    def __init__(self, reported_request_id):
+        self.reported_request_id = reported_request_id
+        self.retry_of = None
+
+    async def submit(self, request, *, retry_of=None):
+        self.retry_of = retry_of
+        return SimpleNamespace(
+            request_id=self.reported_request_id,
+            state="parsing",
+            failure=None,
+            result=None,
+        )
+
+
+@pytest.mark.asyncio
+async def test_an_ocr_response_for_another_request_cannot_replace_the_uploaded_attempt(
+    tmp_path, monkeypatch
+):
+    paths = PathService(workspace_root=tmp_path / "data")
+    monkeypatch.setattr("deeptutor.services.rag.attachments.get_path_service", lambda: paths)
+    store = LocalDiskAttachmentStore(tmp_path / "attachments")
+    content = pdf(1)
+    await store.put(
+        session_id="session-a",
+        attachment_id="doc",
+        filename="notes.pdf",
+        data=content,
+        mime_type="application/pdf",
+    )
+    request_attachment_parse("session-a", "doc")
+    ocr = MismatchedAttemptOcr("another-request")
+    status = await submit_attachment_parse(
         "session-a",
         "doc",
         filename="notes.pdf",
-        content=pdf(40),
+        content=content,
         media_type="application/pdf",
-        ocr=service,
+        request_id="requested-attempt",
+        ocr=ocr,
     )
-    task = await finish(service, initial["request_id"], _scope("session-a", "doc"))
-    newer = replace(task, request_id="newer-attempt", state="pending", result=None)
+    assert (status["request_id"], status["state"]) == ("requested-attempt", "pending")
 
-    class InterleavingStore(LocalDiskAttachmentStore):
-        switched = False
 
-        async def put(self, **kwargs):
-            if not self.switched:
-                self.switched = True
-                assert _record_task(
-                    "session-a", "doc", "notes.pdf", newer, retry_of=task.request_id
-                )
-                await super().put(
-                    session_id="session-a",
-                    attachment_id="doc",
-                    filename=f"{_product_prefix(newer.request_id)}-p0.md",
-                    data=b"newer content",
-                )
-            return await super().put(**kwargs)
+@pytest.mark.asyncio
+async def test_an_ocr_response_cannot_record_a_retry_under_its_previous_request_id(
+    tmp_path, monkeypatch
+):
+    transport = SequencedAttachmentOcr()
+    transport.release[0].set()
+    service, store, _app = attachment_retry_app(tmp_path, monkeypatch, transport)
+    initial = await upload_for_recognition(service)
+    assert await asyncio.to_thread(transport.started[0].wait, 10)
+    previous = await refresh_until_terminal(service, store)
+    assert previous["state"] == "parsed" and previous["unread_pages"] == [1]
 
-    store = InterleavingStore(tmp_path / "attachments")
-    status = await refresh_attachment_parse("session-a", "doc", ocr=service, attachment_store=store)
-    assert status["request_id"] == newer.request_id and status["state"] == "pending"
-    assert search_attachment_chunks("session-a", "resonance") == []
+    wrong_ocr = MismatchedAttemptOcr(initial["request_id"])
+    status = await submit_attachment_parse(
+        "session-a",
+        "doc",
+        filename="notes.pdf",
+        content=store.resolve_path(
+            session_id="session-a", attachment_id="doc", filename="notes.pdf"
+        ),
+        media_type="application/pdf",
+        request_id="retry-1",
+        retry_of=initial["request_id"],
+        ocr=wrong_ocr,
+    )
+    durable = attachment_parse_status("session-a", "doc")
+    assert wrong_ocr.retry_of == initial["request_id"]
+    assert status["request_id"] == initial["request_id"]
+    assert durable["retry"]["request_id"] == "retry-1"
+    assert durable["retry"]["state"] == "pending"
+
+
+@pytest.mark.asyncio
+async def test_a_retry_replaces_partial_recognition_in_the_attachment_api_and_tutor_text(
+    tmp_path, monkeypatch
+):
+    from httpx import ASGITransport, AsyncClient
+
+    transport = SequencedAttachmentOcr()
+    transport.release[0].set()
+    service, store, app = attachment_retry_app(tmp_path, monkeypatch, transport)
+    initial = await upload_for_recognition(service)
+    assert await asyncio.to_thread(transport.started[0].wait, 10)
+    status = await refresh_until_terminal(service, store)
+    assert status["failure"]["retryable"] and status["unread_pages"] == [1]
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://offline") as client:
+        response = await post_attachment_retry(client, transport, initial["request_id"])
+        assert response.status_code == 200
+        page = (await client.get("/files/attachments/session-a/doc/parse")).json()
+
+    record, text = await tutor_attachment_text(store)
+    assert (page["request_id"], page["state"]) == ("retry-1", "parsed")
+    assert record["parse_request_id"] == "retry-1"
+    assert "FIRST_ATTEMPT_PAGE_1" in text and "SECOND_ATTEMPT_PAGE_2" in text
+    products = "\n".join(attachment_product_texts(tmp_path))
+    assert "FIRST_ATTEMPT_PAGE_1" in products and "SECOND_ATTEMPT_PAGE_2" in products
+
+
+@pytest.mark.asyncio
+async def test_a_late_first_attempt_cannot_replace_the_completed_retry(tmp_path, monkeypatch):
+    from httpx import ASGITransport, AsyncClient
+
+    transport = SequencedAttachmentOcr()
+    transport.release[0].set()
+    service, store, app = attachment_retry_app(tmp_path, monkeypatch, transport)
+    initial = await upload_for_recognition(service)
+    assert await asyncio.to_thread(transport.started[0].wait, 10)
+    entered, release = hold_late_old_result(service, store, initial["request_id"])
+    old_refresh = asyncio.create_task(
+        refresh_attachment_parse("session-a", "doc", ocr=service, attachment_store=store)
+    )
+    await entered.wait()
+    status = await refresh_until_terminal(service, store)
+    assert status["unread_pages"] == [1]
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://offline") as client:
+        assert (
+            await post_attachment_retry(client, transport, initial["request_id"])
+        ).status_code == 200
+        release.set()
+        await old_refresh
+        page = (await client.get("/files/attachments/session-a/doc/parse")).json()
+
+    record, text = await tutor_attachment_text(store)
+    assert (page["request_id"], page["state"]) == ("retry-1", "parsed")
+    assert record["parse_request_id"] == "retry-1"
+    assert "FIRST_ATTEMPT_PAGE_1" in text and "SECOND_ATTEMPT_PAGE_2" in text
+    assert "LATE_OLD_RESULT" not in text
+    products = "\n".join(attachment_product_texts(tmp_path))
+    assert "FIRST_ATTEMPT_PAGE_1" in products and "SECOND_ATTEMPT_PAGE_2" in products
+    assert "LATE_OLD_RESULT" not in products
+
+
+@pytest.mark.asyncio
+async def test_a_late_parse_result_does_not_restore_a_deleted_conversation(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    transport = SequencedAttachmentOcr(whole_document=True)
+    transport.release[0].set()
+    service, store, _app = attachment_retry_app(tmp_path, monkeypatch, transport)
+    await upload_for_recognition(service)
+    assert await asyncio.to_thread(transport.started[0].wait, 10)
+
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def delayed_answer(request_id, *, billing_context):
+        entered.set()
+        await release.wait()
+        return SimpleNamespace(
+            request_id=request_id,
+            state="parsed",
+            failure=None,
+            result=SimpleNamespace(
+                page_count=1,
+                pages=[SimpleNamespace(page_index=0, markdown="LATE_AFTER_DELETE", elements=())],
+            ),
+        )
+
+    monkeypatch.setattr(service, "get", delayed_answer)
+    late_refresh = asyncio.create_task(
+        refresh_attachment_parse("session-a", "doc", ocr=service, attachment_store=store)
+    )
+    await entered.wait()
+
+    finish_deletion, deletion = await pause_session_deletion("session-a", monkeypatch)
+    await store.delete_session("session-a")
+    release.set()
+    await late_refresh
+    assert attachment_product_texts(tmp_path) == []
+    finish_deletion.set()
+    await deletion
+    assert attachment_parse_status("session-a", "doc") is None
     assert (
-        store.resolve_path(
-            session_id="session-a",
-            attachment_id="doc",
-            filename=f"{_product_prefix(newer.request_id)}-p0.md",
-        ).read_text()
-        == "newer content"
+        store.resolve_path(session_id="session-a", attachment_id="doc", filename="notes.pdf")
+        is None
     )
+    assert search_attachment_chunks("session-a", "LATE_AFTER_DELETE") == []
 
 
 @pytest.mark.asyncio
