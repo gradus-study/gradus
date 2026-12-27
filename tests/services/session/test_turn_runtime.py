@@ -18,7 +18,7 @@ from deeptutor.services.session.turn_runtime import (
     repair_chinese_emphasis_for_persistence,
     resolve_selection_tutor_context,
 )
-from deeptutor.access import entry, tools as access_tools
+from tests.casdoor_fake import lose_connection
 from tests.services.session.runtime_test_helpers import new_store, read_turn, scripted_runtime
 
 pytestmark = pytest.mark.usefixtures("turns_offline")
@@ -111,21 +111,16 @@ async def test_only_answer_text_is_stored_as_the_answer(
 async def test_a_turn_answers_and_notifies_when_tool_permissions_are_busy(
     tmp_path, monkeypatch: pytest.MonkeyPatch, language: str, notice: str
 ) -> None:
-    async def busy():
-        raise entry.Busy("synthetic permission outage")
-
-    monkeypatch.setattr(
-        access_tools,
-        "aallowed_optional_tools",
-        busy,
-    )
+    lose_connection(monkeypatch)
     monkeypatch.setattr(
         "deeptutor.services.settings.interface_settings.get_turn_response_language",
         lambda: language,
     )
     store = new_store(tmp_path / f"busy-tools-{language}.db")
+    seen_metadata = []
 
     async def answer(_context, stream) -> None:
+        seen_metadata.append(_context.metadata)
         await stream.content("Answer.", source="chat")
 
     runtime = scripted_runtime(store, answer)
@@ -133,8 +128,18 @@ async def test_a_turn_answers_and_notifies_when_tool_permissions_are_busy(
         {"content": "Question?", "capability": "chat", "tools": ["web_search"]}
     )
     events = await read_turn(runtime, turn["id"])
-    content = [event["content"] for event in events if event["type"] == "content"]
-    assert content == [notice, "Answer."]
+    warnings = [
+        event
+        for event in events
+        if event["type"] == "progress" and event["metadata"].get("trace_kind") == "warning"
+    ]
+    assert [
+        (event["type"], event["metadata"]["trace_kind"], event["content"]) for event in warnings
+    ] == [("progress", "warning", notice)]
+    assert [event["content"] for event in events if event["type"] == "content"] == ["Answer."]
+    assert "_tool_permission_notice" not in seen_metadata[0]
+    user_message = (await store.get_messages(_session["id"]))[0]
+    assert "_tool_permission_notice" not in user_message["metadata"]
     assert (await store.get_turn(turn["id"]))["status"] == "completed"
 
 
@@ -142,14 +147,6 @@ async def test_a_turn_answers_and_notifies_when_tool_permissions_are_busy(
 async def test_a_turn_does_not_notify_when_tool_permissions_are_available(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def available():
-        return None
-
-    monkeypatch.setattr(
-        access_tools,
-        "aallowed_optional_tools",
-        available,
-    )
     store = new_store(tmp_path / "available-tools.db")
 
     async def answer(_context, stream) -> None:
