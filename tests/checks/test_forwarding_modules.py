@@ -50,6 +50,8 @@ def test_python_files_that_do_something_do_not_forward(source):
         '"use client";\n// moved\nexport * from "./new";\nexport type { T } from "./types"\n',
         "/* moved */\nexport * as reader from '../reader';\n",
         'export * from "./new"; // moved\n',
+        'export * from "./new"; // callers use "new" now, don\'t import this\n',
+        'export * from "./new";// moved\n',
         'import { a } from "./new";\nexport { a };\n',
         'import Thing, { type T } from "./new";\nexport default Thing;\nexport type { T };\n',
     ],
@@ -66,6 +68,7 @@ def test_typescript_files_with_only_re_exports_forward(source):
         'import "./side-effect";\nexport { a } from "./new";\n',
         'import { a } from "./new";\n',
         "// nothing here\n",
+        'export { a } from "./new";\nexport const url = "https://example.invalid";\n',
     ],
 )
 def test_typescript_files_that_do_something_do_not_forward(source):
