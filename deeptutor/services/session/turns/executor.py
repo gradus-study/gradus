@@ -32,21 +32,21 @@ from .._turn_runtime_shared import (
     _build_question_bank_context,
     _clip_text,
     _count_branch_user_turns,
-    _extract_followup_question_context,
     _extract_side_chat_context,
-    _format_followup_question_context,
     _format_side_chat_context,
     _mastery_loop_managed,
     _mastery_path_id,
-    _repair_chinese_emphasis_for_persistence,
     _request_snapshot_metadata,
     _resolve_side_chat_context,
-    _resolve_turn_failure_metadata,
-    _resolve_turn_outcome,
     _should_capture_assistant_content,
     _stamp_content_offset,
     _TurnExecution,
     _workspace_mode,
+    extract_followup_question_context,
+    format_followup_question_context,
+    repair_chinese_emphasis_for_persistence,
+    resolve_turn_failure_metadata,
+    resolve_turn_outcome,
 )
 from ..quote_attachments import is_quote, quote_block, read_quotes, with_quotes
 from .inbox import TurnInbox
@@ -382,7 +382,7 @@ class TurnExecutor:
             from deeptutor.services.workspace import get_content_workspace_service
 
             request_config = dict(payload.get("config", {}) or {})
-            followup_question_context = _extract_followup_question_context(
+            followup_question_context = extract_followup_question_context(
                 {"followup_question_context": payload.get("followup_question_context")}
             )
             side_chat_context = _extract_side_chat_context(
@@ -646,7 +646,7 @@ class TurnExecutor:
                     history_leaf_id = await self.store.add_message(
                         session_id=session_id,
                         role="system",
-                        content=_format_followup_question_context(
+                        content=format_followup_question_context(
                             followup_question_context,
                             language=str(payload.get("language", "en") or "en"),
                         ),
@@ -1234,7 +1234,7 @@ class TurnExecutor:
             # Persist every published content segment. Apply the CJK Markdown
             # repair only after every streamed segment has
             # arrived, so no incomplete response is ever rewritten.
-            assistant_content = _repair_chinese_emphasis_for_persistence(
+            assistant_content = repair_chinese_emphasis_for_persistence(
                 _persisted_answer(),
                 str(payload.get("language", "en") or "en"),
             )
@@ -1279,11 +1279,11 @@ class TurnExecutor:
                 self._check_turn_ownership(execution)
                 await self.store.link_turn_message(turn_id, assistant_message_id)
                 course_message_id = assistant_message_id
-                turn_status, turn_error = _resolve_turn_outcome(
+                turn_status, turn_error = resolve_turn_outcome(
                     assistant_events,
                     pending_done_event,
                 )
-                failure_code, retryable = _resolve_turn_failure_metadata(assistant_events)
+                failure_code, retryable = resolve_turn_failure_metadata(assistant_events)
                 if pending_done_event is None:
                     pending_done_event = StreamEvent(
                         type=StreamEventType.DONE,

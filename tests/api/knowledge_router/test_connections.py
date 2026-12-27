@@ -32,30 +32,36 @@ else:  # pragma: no cover - optional dependency in lightweight envs
     router = None
 
 
+import httpx
+
 from tests.api.knowledge_router.support import (
     _build_app,
-    _capture_probe,
-    _ImaListStub,
-    _patch_server_probe,
-    _patch_weknora_probe,
+    _install_http_transport,
 )
 
 
 def test_list_ima_returns_normalized_page(monkeypatch) -> None:
-    captured: dict = {}
-    stub = _ImaListStub(
-        result={
-            "knowledge_bases": [{"id": "kb-1", "name": "My Library", "description": "notes"}],
-            "next_cursor": "cursor-2",
-            "is_end": False,
-        }
-    )
+    requests = []
 
-    def build_client(config):
-        captured["config"] = config
-        return stub
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.url.path.endswith("search_knowledge_base"):
+            return httpx.Response(
+                200,
+                json={
+                    "retcode": 0,
+                    "data": {
+                        "info_list": [{"id": "kb-1", "name": "My Library"}],
+                        "next_cursor": "cursor-2",
+                        "is_end": False,
+                    },
+                },
+            )
+        return httpx.Response(
+            200, json={"retcode": 0, "data": {"infos": {"kb-1": {"description": "notes"}}}}
+        )
 
-    monkeypatch.setattr(knowledge_router_module, "ImaClient", build_client, raising=False)
+    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases/list-ima",
@@ -68,18 +74,30 @@ def test_list_ima_returns_normalized_page(monkeypatch) -> None:
         )
 
     assert response.status_code == 200
-    assert stub.call == ("", "cursor-1", 20)
-    assert captured["config"].client_id == "private-client"
-    assert captured["config"].api_key == "private-key"
-    assert captured["config"].knowledge_base_id == ""
-    assert response.json() == stub.result
+    assert len(requests) == 2
+    assert requests[0].url.path.endswith("search_knowledge_base")
+    assert requests[0].headers["ima-openapi-clientid"] == "private-client"
+    assert requests[0].headers["ima-openapi-apikey"] == "private-key"
+    assert requests[0].read() == b'{"query":"","cursor":"cursor-1","limit":20}'
+    assert response.json() == {
+        "knowledge_bases": [{"id": "kb-1", "name": "My Library", "description": "notes"}],
+        "next_cursor": "cursor-2",
+        "is_end": False,
+    }
     assert "private-client" not in response.text
     assert "private-key" not in response.text
 
 
 def test_list_ima_returns_an_empty_final_page(monkeypatch) -> None:
-    stub = _ImaListStub()
-    monkeypatch.setattr(knowledge_router_module, "ImaClient", lambda _config: stub, raising=False)
+    _install_http_transport(
+        monkeypatch,
+        httpx.MockTransport(
+            lambda _request: httpx.Response(
+                200,
+                json={"retcode": 0, "data": {"info_list": [], "next_cursor": "", "is_end": True}},
+            )
+        ),
+    )
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -138,8 +156,16 @@ def test_list_ima_maps_upstream_errors_without_leaking_credentials(
     expected_status: int,
     expected_detail: str,
 ) -> None:
-    stub = _ImaListStub(error=error)
-    monkeypatch.setattr(knowledge_router_module, "ImaClient", lambda _config: stub, raising=False)
+    def respond(_request: httpx.Request) -> httpx.Response:
+        if isinstance(error, ImaAuthError):
+            return httpx.Response(200, json={"retcode": 20004, "errmsg": str(error)})
+        if isinstance(error, ImaRateLimitError):
+            return httpx.Response(200, json={"retcode": 20002, "errmsg": str(error)})
+        if isinstance(error, ImaAPIError):
+            return httpx.Response(200, json={"retcode": 100003, "errmsg": str(error)})
+        raise httpx.ConnectError("private-key transport failure")
+
+    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -155,20 +181,19 @@ def test_list_ima_maps_upstream_errors_without_leaking_credentials(
 
 def test_list_ima_falls_back_to_the_account_credentials(monkeypatch, ima_account) -> None:
     ima_account.save_ima({"client_id": "account-client", "api_key": "account-key"})
-    captured: dict = {}
-    stub = _ImaListStub()
 
-    def build_client(config):
-        captured["config"] = config
-        return stub
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.headers["ima-openapi-clientid"] == "account-client"
+        assert request.headers["ima-openapi-apikey"] == "account-key"
+        if request.url.path.endswith("search_knowledge_base"):
+            return httpx.Response(200, json={"retcode": 0, "data": {"info_list": []}})
+        raise AssertionError("details request is unnecessary for an empty page")
 
-    monkeypatch.setattr(knowledge_router_module, "ImaClient", build_client, raising=False)
+    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post("/api/knowledge-bases/list-ima", json={})
 
     assert response.status_code == 200
-    assert captured["config"].client_id == "account-client"
-    assert captured["config"].api_key == "account-key"
 
 
 def test_list_ima_does_not_complete_half_a_supplied_pair(monkeypatch, ima_account) -> None:
@@ -237,11 +262,43 @@ def test_ima_config_clears_the_key_on_an_empty_string(ima_account) -> None:
     }
 
 
+def test_ordinary_account_cannot_change_ima_configuration(make_user) -> None:
+    from deeptutor.api.routers.auth import require_auth
+
+    app = _build_app()
+    user = make_user("ordinary-ima-config", role="user")
+
+    async def authenticated():
+        return user
+
+    app.dependency_overrides[require_auth] = authenticated
+    with TestClient(app) as client:
+        response = client.put(
+            "/api/knowledge-bases/rag-pipelines/ima/config",
+            json={"client_id": "forbidden", "api_key": "forbidden"},
+        )
+
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Admin access required"
+
+
 def test_connect_ima_uses_the_account_pair_without_copying_it(
     monkeypatch, tmp_path: Path, ima_account
 ) -> None:
     ima_account.save_ima({"client_id": "account-client", "api_key": "account-key"})
-    calls = _capture_probe(monkeypatch)
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "retcode": 0,
+                "data": {"infos": {"kb-1": {"name": "Research", "description": "synthetic"}}},
+            },
+        )
+
+    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
     manager = knowledge_router_module.current_kb_manager()
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
@@ -252,7 +309,10 @@ def test_connect_ima_uses_the_account_pair_without_copying_it(
 
     assert response.status_code == 200
     # Probed with the account credentials …
-    assert calls == [("account-client", "account-key", "kb-1")]
+    assert len(requests) == 1
+    assert requests[0].headers["ima-openapi-clientid"] == "account-client"
+    assert requests[0].headers["ima-openapi-apikey"] == "account-key"
+    assert requests[0].read() == b'{"ids":["kb-1"]}'
     # … but the KB keeps only the pointer, so rotating the key keeps it working.
     entry = manager.config["knowledge_bases"]["IMA"]
     assert entry["knowledge_base_id"] == "kb-1"
@@ -263,7 +323,19 @@ def test_connect_ima_pins_supplied_credentials_to_the_kb(
     monkeypatch, tmp_path: Path, ima_account
 ) -> None:
     ima_account.save_ima({"client_id": "account-client", "api_key": "account-key"})
-    calls = _capture_probe(monkeypatch)
+    requests = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "retcode": 0,
+                "data": {"infos": {"kb-2": {"name": "Research", "description": "synthetic"}}},
+            },
+        )
+
+    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
     manager = knowledge_router_module.current_kb_manager()
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
@@ -278,14 +350,20 @@ def test_connect_ima_pins_supplied_credentials_to_the_kb(
         )
 
     assert response.status_code == 200
-    assert calls == [("other-client", "other-key", "kb-2")]
+    assert requests[0].headers["ima-openapi-clientid"] == "other-client"
+    assert requests[0].headers["ima-openapi-apikey"] == "other-key"
+    assert requests[0].read() == b'{"ids":["kb-2"]}'
     entry = manager.config["knowledge_bases"]["Other"]
     assert entry["client_id"] == "other-client"
     assert entry["api_key"] == "other-key"
 
 
 def test_probe_lightrag_server_endpoint_reports_verdict(monkeypatch) -> None:
-    _patch_server_probe(monkeypatch, ok=True)
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/auth-status"
+        return httpx.Response(200, json={"auth_configured": False, "core_version": "1.0"})
+
+    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases/probe-lightrag-server",
@@ -299,7 +377,15 @@ def test_probe_lightrag_server_endpoint_reports_verdict(monkeypatch) -> None:
 
 def test_connect_lightrag_server_registers_pointer(monkeypatch, tmp_path: Path) -> None:
     manager = knowledge_router_module.current_kb_manager()
-    _patch_server_probe(monkeypatch, ok=True)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth-status":
+            return httpx.Response(200, json={"auth_configured": True, "core_version": "1.0"})
+        assert request.url.path == "/documents/pipeline_status"
+        assert request.headers["X-API-Key"] == "secret"
+        return httpx.Response(200, json={"status": "ok"})
+
+    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -323,7 +409,11 @@ def test_connect_lightrag_server_registers_pointer(monkeypatch, tmp_path: Path) 
 
 def test_connect_lightrag_server_rejects_unreachable(monkeypatch, tmp_path: Path) -> None:
     manager = knowledge_router_module.current_kb_manager()
-    _patch_server_probe(monkeypatch, ok=False, error="Could not reach a LightRAG server")
+
+    def unreachable(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("synthetic offline endpoint")
+
+    _install_http_transport(monkeypatch, httpx.MockTransport(unreachable))
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -338,7 +428,13 @@ def test_connect_lightrag_server_rejects_unreachable(monkeypatch, tmp_path: Path
 
 def test_weknora_probe_and_connect_endpoints(monkeypatch, tmp_path: Path) -> None:
     manager = knowledge_router_module.current_kb_manager()
-    _patch_weknora_probe(monkeypatch, ok=True)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/knowledge-bases"
+        assert request.headers["X-API-Key"] == "secret"
+        return httpx.Response(200, json={"data": [{"id": "kb-1", "name": "Research"}]})
+
+    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         probe = client.post(
@@ -388,7 +484,11 @@ def test_weknora_connection_routes_are_admin_gated() -> None:
 
 def test_connect_weknora_rejects_failed_probe(monkeypatch, tmp_path: Path) -> None:
     manager = knowledge_router_module.current_kb_manager()
-    _patch_weknora_probe(monkeypatch, ok=False, error="Knowledge base missing")
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"data": [{"id": "different", "name": "Other"}]})
+
+    _install_http_transport(monkeypatch, httpx.MockTransport(respond))
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(

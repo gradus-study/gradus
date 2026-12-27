@@ -55,21 +55,6 @@ def _store_entry(manager, name: str, entry: dict) -> None:
     manager._save_config()
 
 
-class _FakeInitializer:
-    def __init__(self, kb_name: str, base_dir: str, **_kwargs) -> None:
-        self.kb_name = kb_name
-        self.base_dir = base_dir
-        self.kb_dir = Path(base_dir) / kb_name
-        self.raw_dir = self.kb_dir / "raw"
-        self.progress_tracker = _kwargs.get("progress_tracker")
-
-    def create_directory_structure(self) -> None:
-        self.raw_dir.mkdir(parents=True, exist_ok=True)
-
-    def _register_to_config(self) -> None:
-        pass
-
-
 def _upload_payload() -> list[tuple[str, tuple[str, bytes, str]]]:
     return [("files", ("demo.txt", b"hello", "text/plain"))]
 
@@ -94,47 +79,15 @@ def _write_ready_cheap_first_version(kb_dir: Path) -> None:
     seed_ready_fts(version_dir)
 
 
-class _ImaListStub:
-    def __init__(self, *, result: dict | None = None, error: Exception | None = None) -> None:
-        self.result = result or {
-            "knowledge_bases": [],
-            "next_cursor": "",
-            "is_end": True,
-        }
-        self.error = error
-        self.call: tuple[str, str, int] | None = None
+def _install_http_transport(monkeypatch, transport: httpx.AsyncBaseTransport) -> None:
+    """Attach a deterministic transport at the HTTP client boundary."""
+    original_client = httpx.AsyncClient
 
-    async def search_knowledge_bases(
-        self, query: str = "", *, cursor: str = "", limit: int = 20
-    ) -> dict:
-        self.call = (query, cursor, limit)
-        if self.error is not None:
-            raise self.error
-        return self.result
+    def build_client(*args, **kwargs):
+        kwargs["transport"] = transport
+        return original_client(*args, **kwargs)
 
-
-class _ProbeResult:
-    def __init__(self) -> None:
-        self.ok = True
-        self.error = None
-        self.description = "notes"
-
-    def to_dict(self) -> dict:
-        return {"ok": True, "error": None, "description": self.description}
-
-
-def _capture_probe(monkeypatch) -> list[tuple[str, str, str]]:
-    """Record the credentials the router probes with, without any network."""
-    import deeptutor.services.rag.pipelines.ima.probe as probe_module
-
-    calls: list[tuple[str, str, str]] = []
-
-    async def fake_probe(client_id: str, api_key: str, knowledge_base_id: str, **_kwargs):
-        calls.append((client_id, api_key, knowledge_base_id))
-        return _ProbeResult()
-
-    monkeypatch.setattr(probe_module, "probe_knowledge_base", fake_probe)
-    return calls
+    monkeypatch.setattr(httpx, "AsyncClient", build_client)
 
 
 def _ready_kb_manager(tmp_path: Path, name: str = "kb"):
@@ -175,41 +128,6 @@ def _config_library(monkeypatch, tmp_path: Path) -> Path:
     )
     (root / "demo").mkdir()
     return catalog
-
-
-def _patch_server_probe(monkeypatch, *, ok: bool, error: str | None = None) -> None:
-    """Stub the LightRAG server probe so router tests need no live server."""
-    from deeptutor.services.rag.pipelines.lightrag_server import probe as probe_module
-
-    async def _fake_probe(server_url: str, api_key: str = "", **_kwargs):
-        result = probe_module.ServerProbe(base_url=server_url.rstrip("/"))
-        result.ok = ok
-        result.reachable = ok
-        result.auth_required = bool(api_key)
-        result.auth_ok = ok
-        result.error = error
-        return result
-
-    monkeypatch.setattr(probe_module, "probe_server", _fake_probe)
-
-
-def _patch_weknora_probe(monkeypatch, *, ok: bool, error: str | None = None) -> None:
-    from deeptutor.services.rag.pipelines.weknora import probe as probe_module
-
-    async def _fake_probe(server_url: str, api_key: str, knowledge_base_id: str, **_kwargs):
-        result = probe_module.WeKnoraProbe(
-            base_url=server_url.rstrip("/"),
-            knowledge_base_id=knowledge_base_id,
-        )
-        result.ok = ok
-        result.reachable = ok
-        result.credentials_ok = ok
-        result.knowledge_base_found = ok
-        result.knowledge_base_name = "Research" if ok else None
-        result.error = error
-        return result
-
-    monkeypatch.setattr(probe_module, "probe_weknora", _fake_probe)
 
 
 def _write_upload_task_kb(tmp_path: Path) -> Path:
