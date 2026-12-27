@@ -556,7 +556,13 @@ function RichMarkdownRenderer({
       }
 
       if (lang && enableCode) {
-        return <LazyCodeBlock raw={raw} lang={lang} className={gap} />;
+        // Marked as a figure like the multi-line block, so whoever waits for
+        // the render (the PDF export) also waits for this lazily loaded one.
+        return (
+          <div data-md-figure="code">
+            <LazyCodeBlock raw={raw} lang={lang} className={gap} />
+          </div>
+        );
       }
 
       if (isMultiline) {

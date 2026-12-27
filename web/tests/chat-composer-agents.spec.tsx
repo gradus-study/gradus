@@ -1,17 +1,19 @@
 import { createRef, type ComponentProps } from 'react'
 import { fireEvent, render, screen } from '@testing-library/react'
-import { expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { MessageSquare } from 'lucide-react'
 import ChatComposer from '@/components/chat/home/ChatComposer'
+import { installDraftStore, leaveDraftStore } from './helpers/draft-store'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
-vi.mock('@/lib/workspace-drafts', () => ({
-  currentWorkspaceDraftLocation: () => ({ workspaceId: '', pathname: '/chat' }),
-  readWorkspaceDraft: async () => null,
-  saveWorkspaceDraft: async () => undefined,
-}))
+// Drafts go to the real store, over a stand-in browser database.
+beforeEach(() => void installDraftStore())
+afterEach(async () => {
+  await leaveDraftStore()
+  vi.unstubAllGlobals()
+})
 
 it('only offers Agents when connected agents can be selected', () => {
   const noop = () => undefined

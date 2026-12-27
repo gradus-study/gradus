@@ -13,7 +13,7 @@
  *   mode of the chat page and have no route of their own, so this happens in place — the chat state's
  *   setMasteryPathId(path_id) — and nothing navigates.
  */
-import "../../fixtures/mock-academic-metadata";
+import "../../fixtures/academic-metadata-loaded";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ComponentType } from "react";

@@ -5,7 +5,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 
 import { initI18n } from "@/i18n/init";
 import { readFailedSubmissions } from "@/core/turn/failed-submissions";
-import * as notifications from "@/lib/notifications";
+import { recordToasts } from "@/tests/helpers/toasts";
 import { updateRecoveryPrincipal } from "@/core/account/recovery-principal";
 import {
   CHANGED,
@@ -49,7 +49,7 @@ beforeEach(() => {
 });
 
 it("names the answer it regenerates, and shows the newer turns when refused", async () => {
-  const notify = vi.spyOn(notifications, "notify");
+  const toasts = recordToasts();
   await open();
   await click("Pick");
   fixture.rows.push(...SENT_ELSEWHERE);
@@ -58,23 +58,21 @@ it("names the answer it regenerates, and shows the newer turns when refused", as
 
   await refuse("conversation_changed", "This conversation was changed on another page.");
   await waitFor(() => expect(path()).toEqual(["Q1", "A1", "Q2", "A2"]));
-  expect(notify).toHaveBeenCalledWith(
+  expect(toasts.messages()).toContain(
     "This conversation was changed on another page.",
-    expect.anything(),
   );
   expect(settings()).toEqual(PICKED);
 });
 
 it("says why it could not regenerate while an answer is being written", async () => {
-  const notify = vi.spyOn(notifications, "notify");
+  const toasts = recordToasts();
   await open();
   await click("Regenerate");
   await refuse("regenerate_busy", "This conversation is still generating an answer.");
 
   expect(path()).toEqual(["Q1", "A1"]);
-  expect(notify).toHaveBeenCalledWith(
+  expect(toasts.messages()).toContain(
     "This conversation is still generating an answer.",
-    expect.anything(),
   );
 });
 
@@ -112,18 +110,18 @@ it("looks up what was saved before regenerating a turn it stopped", async () => 
 });
 
 it("asks for a refresh only once", async () => {
-  const notify = vi.spyOn(notifications, "notify");
+  const toasts = recordToasts();
   await open();
   for (let sent = 0; sent < 2; sent += 1) {
     await click("Send");
     await refuse("unsupported_protocol_version", "whatever the server said");
   }
 
-  expect(notify).toHaveBeenCalledTimes(1);
+  expect(toasts.messages()).toHaveLength(1);
 });
 
 it("keeps the text of a refused edit, and resends it once the newer turns are on screen", async () => {
-  const notify = vi.spyOn(notifications, "notify");
+  const toasts = recordToasts();
   await open();
   await click("Pick");
   fixture.rows.push(...SENT_ELSEWHERE);
@@ -132,7 +130,7 @@ it("keeps the text of a refused edit, and resends it once the newer turns are on
   await refuse("conversation_changed", CHANGED);
 
   await waitFor(() => expect(path()).toEqual(["Q1", "A1", "Q2", "A2", "Q1 reworded"]));
-  expect(notify.mock.calls.map(([text]) => text)).toEqual([CHANGED]);
+  expect(toasts.messages()).toEqual([CHANGED]);
   expect(readFailedSubmissions("s1").map((record) => record.content)).toEqual(["Q1 reworded"]);
   expect(settings()).toEqual(PICKED);
 
@@ -238,11 +236,11 @@ it.each([
 });
 
 it("explains a refused rewording, keeps its text, and resends that as its own message", async () => {
-  const notify = vi.spyOn(notifications, "notify");
+  const toasts = recordToasts();
   await open();
   await click("Edit first");
   await refuse("start_turn_rejected", "busy");
-  notify.mockClear();
+  toasts.clear();
   fixture.rows.push(...SENT_ELSEWHERE);
   fixture.refuseReplacement = CHANGED;
   await click("Reword unsent");
@@ -250,7 +248,7 @@ it("explains a refused rewording, keeps its text, and resends that as its own me
   await waitFor(() => expect(path()).toEqual(["Q1", "A1", "Q2", "A2", "Q1 reworded again"]));
   const reworded = fixture.replacements[0];
   expect(reworded).toMatchObject({ edited_message_id: 1, newest_seen_message_id: 2 });
-  expect(notify.mock.calls.map(([text]) => text)).toEqual([CHANGED]);
+  expect(toasts.messages()).toEqual([CHANGED]);
   expect(readFailedSubmissions("s1").map((record) => record.content)).toEqual(["Q1 reworded again"]);
 
   await click("Resend unsent");

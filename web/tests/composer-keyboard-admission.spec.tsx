@@ -1,7 +1,7 @@
 // Modified by the Gradus project, 2026.
 import { createRef, type ComponentProps } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { MessageSquare } from "lucide-react";
 
 import { ComposerDraftStore } from "@/lib/editor/composerDraft";
@@ -13,16 +13,22 @@ import {
   replaceComposerText,
   waitForComposerEditor,
 } from "./helpers/composer-editor";
+import { draftsSettled, installDraftStore, leaveDraftStore } from "./helpers/draft-store";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock("@/lib/workspace-drafts", () => ({
-  currentWorkspaceDraftLocation: () => ({ workspaceId: "", pathname: "/chat" }),
-  conversationDraftLocation: () => ({ workspaceId: "", pathname: "/chat" }),
-  readWorkspaceDraft: async () => null,
-  saveWorkspaceDraft: async () => undefined,
-}));
+// Drafts go to the real store, over a stand-in browser database.
+/** Who the server says is signed in. */
+let account = "u1";
+beforeEach(() => {
+  account = "u1";
+  installDraftStore({ user: () => account });
+});
+afterEach(async () => {
+  await leaveDraftStore();
+  vi.unstubAllGlobals();
+});
 
 const originalRangeRects = Object.getOwnPropertyDescriptor(
   Range.prototype,
@@ -80,6 +86,8 @@ async function composer(overrides: Partial<ComponentProps<typeof ChatComposer>> 
   };
   const view = render(<ChatComposer {...props} />);
   const input = await waitForComposerEditor();
+  // The box starts from the stored draft; type once it has been read.
+  await draftsSettled();
   replaceComposerText(input, "Explain limits");
   return {
     input,
@@ -319,8 +327,10 @@ it("can still take a waiting message back a moment later", async () => {
 });
 
 it("shows the next account nothing of what the previous one had in the box", async () => {
-  const signIn = (user_id: string) =>
+  const signIn = (user_id: string) => {
+    account = user_id;
     updateRecoveryPrincipal({ enabled: true, authenticated: true, user_id });
+  };
   const store = new ComposerDraftStore();
   signIn("y");
   store.write("", { text: "draft of Y", selection: null });

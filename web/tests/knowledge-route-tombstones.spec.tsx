@@ -3,7 +3,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import { KnowledgeCatalogClient } from "@/features/ui-layout/tm/knowledge/catalog-api";
 import type { CatalogBookPresence } from "@/features/ui-layout/tm/knowledge/catalog-api";
 import { TmKnowledgePage } from "@/features/ui-layout/tm/knowledge/TmKnowledgePage";
@@ -14,7 +14,6 @@ import {
 } from "./helpers/knowledge-route";
 
 vi.mock("next/navigation", async () => (await import("./helpers/knowledge-route")).navigationModule());
-vi.mock("@/hooks/useAuthStatus", async () => (await import("./helpers/knowledge-route")).authModule());
 vi.mock("@/hooks/useDevice", async () => (await import("./helpers/knowledge-route")).deviceModule());
 vi.mock("@/features/knowledge/api/ocrQueue", async () => (await import("./helpers/knowledge-route")).queueModule());
 

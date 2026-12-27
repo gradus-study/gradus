@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 
 import { KnowledgeCatalog } from "@/features/ui-layout/tm/knowledge/catalog-model";
 import { KnowledgeBookList } from "@/features/ui-layout/tm/knowledge/KnowledgeBookList";

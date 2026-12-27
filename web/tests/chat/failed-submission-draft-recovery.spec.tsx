@@ -5,7 +5,7 @@ import { fixture, recoverySessionApiMock, recoveryTurnClientMock, recoveryUpload
 
 import { ChatStateAdapterProvider } from "@/features/chat/ChatStateAdapter";
 import { readFailedSubmission, readFailedSubmissions, storeFailedSubmission } from "@/core/turn/failed-submissions";
-import * as notifications from "@/lib/notifications";
+import { recordToasts } from "@/tests/helpers/toasts";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import { BootstrapDraft, GIVE_UP_MS, Harness, PersistentProviderRoutes, cleanupRecovery, completedServerSession, readMessages, seedUnsentSubmission, setupRecovery } from "./helpers/failed-submission-recovery";
@@ -101,7 +101,7 @@ it("shows a first question that is refused while a second new conversation is op
 });
 
 it("keeps a start_turn_rejected submission as an unsent user row across reload", async () => {
-  const notify = vi.spyOn(notifications, "notify");
+  const toasts = recordToasts();
   fixture.connected = true;
   fixture.session = completedServerSession();
   const firstView = render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
@@ -118,7 +118,7 @@ it("keeps a start_turn_rejected submission as an unsent user row across reload",
     role: "user", content: "Hello offline", failed: true,
   });
   expect(readFailedSubmissions("s1")).toHaveLength(1);
-  expect(notify).toHaveBeenCalledWith("Turn rejected", expect.objectContaining({ tone: "error" }));
+  expect(toasts.shown()).toContainEqual(["Turn rejected", expect.objectContaining({ tone: "error" })]);
   firstView.unmount();
   render(<ChatStateAdapterProvider><Harness /></ChatStateAdapterProvider>);
   await act(async () => { fireEvent.click(screen.getByText("Load")); });

@@ -2,12 +2,11 @@
 /** Reader links preserve the catalogue book name and document key. */
 
 import { describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import { decodeReaderBookId, encodeReaderBookId } from "@/core/reading/book-id";
 import { knowledgeBookRoute } from "@/lib/resource-routes";
 
 vi.mock("next/navigation", async () => (await import("./helpers/knowledge-route")).navigationModule());
-vi.mock("@/hooks/useAuthStatus", async () => (await import("./helpers/knowledge-route")).authModule());
 vi.mock("@/hooks/useDevice", async () => (await import("./helpers/knowledge-route")).deviceModule());
 vi.mock("@/features/knowledge/api/ocrQueue", async () => (await import("./helpers/knowledge-route")).queueModule());
 

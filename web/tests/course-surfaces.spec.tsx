@@ -6,7 +6,7 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 
 import { CourseHeaderEntry } from "@/components/chat/home/CourseHeaderEntry";
 import { ChatMessageList } from "@/features/chat/messages";

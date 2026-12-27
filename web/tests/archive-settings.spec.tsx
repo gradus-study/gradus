@@ -1,7 +1,7 @@
 // Modified by the Gradus project, 2026.
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 
 import { initI18n } from "@/i18n/init";
 import { invalidateClientCache } from "@/core/client-cache";

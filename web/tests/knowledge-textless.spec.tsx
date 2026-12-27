@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { act, render, renderHook, screen } from "@testing-library/react";
-import { beforeEach, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import "./fixtures/academic-metadata-loaded";
 
 import KbDocumentList from "@/components/knowledge/KbDocumentList";
 import { listKnowledgeBaseFiles } from "@/features/knowledge/api/client";
@@ -12,6 +12,7 @@ import { TmKnowledgePage } from "@/features/ui-layout/tm/knowledge/TmKnowledgePa
 import { useTextlessFiles } from "@/features/ui-layout/tm/knowledge/useTextlessFiles";
 import { initI18n } from "@/i18n/init";
 
+import { signedIn, stubFetchWithAuth } from "./helpers/auth-status";
 import { rawBook, rawCatalog, rawLibrary, rawQueueFile } from "./knowledge-fixtures";
 
 const nav = vi.hoisted(() => ({ search: "" }));
@@ -20,9 +21,6 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/knowledge-bases",
   useSearchParams: () => new URLSearchParams(nav.search),
   useParams: () => ({}),
-}));
-vi.mock("@/hooks/useAuthStatus", () => ({
-  useAuthStatus: () => ({ enabled: true, authenticated: true, isAdmin: false, userId: "u1", statusAvailable: true, loading: false }),
 }));
 vi.mock("@/features/knowledge/api/client", async (original) => ({
   ...(await original<typeof import("@/features/knowledge/api/client")>()),
@@ -64,8 +62,11 @@ function serve(books: ReturnType<typeof rawBook>[], queued: ReturnType<typeof ra
   }));
 }
 
+afterEach(() => vi.unstubAllGlobals());
+
 beforeEach(() => {
   vi.restoreAllMocks();
+  stubFetchWithAuth(() => signedIn());
   nav.search = "";
   vi.mocked(listKnowledgeBaseFiles).mockReset().mockResolvedValue([
     { name: "scan.pdf", type: "file", textless: true },

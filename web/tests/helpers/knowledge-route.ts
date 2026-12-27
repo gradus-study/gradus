@@ -1,6 +1,8 @@
 import { vi } from "vitest";
 import { KnowledgeCatalogClient } from "@/features/ui-layout/tm/knowledge/catalog-api";
 import { initI18n } from "@/i18n/init";
+import type { FetchHandler } from "./boundary";
+import { signedIn, stubFetchWithAuth } from "./auth-status";
 import {
   type RawBookOverrides, type RawLibraryOverrides, rawBook, rawCatalog, rawLibrary, rawQueueFile,
 } from "../knowledge-fixtures";
@@ -13,7 +15,7 @@ export const nav = {
   replace: vi.fn(),
   push: vi.fn(),
 };
-export const auth = { isAdmin: false, loading: false };
+export const auth = { isAdmin: false };
 export const queue = { list: vi.fn(), remove: vi.fn() };
 
 /**
@@ -150,7 +152,7 @@ export function resetRouteState() {
   nav.pathname = "/knowledge-bases";
   nav.replace.mockReset();
   auth.isAdmin = false;
-  auth.loading = false;
+  serveRoute(() => undefined);
   queue.list.mockReset();
   queue.list.mockResolvedValue({ files: [] });
   queue.remove.mockReset();
@@ -172,17 +174,15 @@ export function navigationModule() {
   };
 }
 
-export function authModule() {
-  return {
-    useAuthStatus: () => ({
-      enabled: true,
-      authenticated: true,
-      isAdmin: auth.isAdmin,
-      userId: "u1",
-      statusAvailable: true,
-      loading: auth.loading,
-    }),
-  };
+/**
+ * The page reads the account from `/api/auth/status`; `auth.isAdmin` decides
+ * its role. Every other request goes to `rest`, which answers `{}` by default.
+ */
+export function serveRoute(rest: FetchHandler) {
+  return stubFetchWithAuth(
+    () => signedIn({ role: auth.isAdmin ? "admin" : "user" }),
+    rest,
+  );
 }
 
 export function deviceModule() {

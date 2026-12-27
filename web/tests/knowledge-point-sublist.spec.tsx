@@ -9,7 +9,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import { ACADEMIC_METADATA } from "./fixtures/academic-metadata";
 
 import { CourseDraftPanel } from "@/components/space/learning/CourseDraftPanel";
