@@ -11,8 +11,8 @@ document title, filename or other field value is printed.
 from __future__ import annotations
 
 import argparse
-import json
 from dataclasses import dataclass
+import json
 from pathlib import Path
 
 

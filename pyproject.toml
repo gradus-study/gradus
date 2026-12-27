@@ -132,6 +132,9 @@ extend-exclude = '''
 # Target Python version
 target-version = "py311"
 line-length = 100
+# The tutor service runs with tutor/ and tutor/plugin/ on its import path, so `service`, `plugin` and `tm`
+# sort as first-party imports.
+src = [".", "tutor", "tutor/plugin"]
 
 [tool.ruff.lint]
 # Enable only foundational lint rules (intentionally relaxed)
@@ -170,7 +173,6 @@ ignore = [
     "DTZ005", # datetime.now() called without tz argument
     "RET504", # Unnecessary assignment before return
     "PLW2901", # for loop variable overwritten by assignment target
-    "F841",  # Local variable assigned but never used
     "ERA001", # Found commented-out code (kept relaxed)
 ]
 
@@ -238,6 +240,9 @@ split-on-trailing-comma = true
 # F401: Allow unused imports for availability checks in tests
 "**/test_*.py" = ["E501", "PLR2004", "F401"]
 "**/__init__.py" = ["F401"]  # Allow unused imports in __init__.py
+# A test that takes a pytest fixture as an argument redefines the imported fixture.
+"tests/**" = ["F811"]
+"tutor/tests/**" = ["F811"]
 
 # ============================================
 # Ruff mccabe complexity

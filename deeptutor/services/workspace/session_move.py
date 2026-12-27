@@ -55,7 +55,6 @@ def migrate_legacy_bindings() -> int:
         if marker.exists():
             return 0
         paths = get_path_service()
-        original = []
         backup = marker.with_name("default-adoption-backup.json")
 
         def save_original(rows):
