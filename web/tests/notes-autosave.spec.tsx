@@ -39,7 +39,7 @@ async function noteEditor(): Promise<HTMLElement> {
       editor = screen.getByRole('textbox', { name: 'Note content' })
       expect(composerText(editor)).not.toBe('')
     },
-    { timeout: 5000 },
+    { timeout: 5000 }
   )
   return editor!
 }
@@ -181,7 +181,7 @@ it('restores a same-revision draft and flushes it before a workspace switch', as
       title: page.title,
       content: 'Recovered **Markdown**',
       revision: 1,
-    }),
+    })
   )
   const { calls } = installFetch({
     saveNote: () => jsonResponse({ ...page, content: 'Recovered **Markdown**', revision: 2 }),

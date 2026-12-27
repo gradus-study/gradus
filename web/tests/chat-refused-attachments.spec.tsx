@@ -41,9 +41,8 @@ vi.mock('@/lib/session-api', () => ({
   getSession: async () => structuredClone(fixture.session),
 }))
 
-const { ChatStateAdapterProvider, useChatStateAdapter } = await import(
-  '@/features/chat/ChatStateAdapter'
-)
+const { ChatStateAdapterProvider, useChatStateAdapter } =
+  await import('@/features/chat/ChatStateAdapter')
 
 let page: { current: ReturnType<typeof useChatStateAdapter> }
 
@@ -137,16 +136,28 @@ it('names a file as sent once its message was admitted, and shows it from there'
   await act(async () => page.current.sendMessage('look', [upload('u1')]))
   await act(async () =>
     fixture.emit({
-      type: 'session', source: '', stage: '', content: '', session_id: 's1', turn_id: 't1',
-      metadata: { session_id: 's1', turn_id: 't1' }, timestamp: 1,
+      type: 'session',
+      source: '',
+      stage: '',
+      content: '',
+      session_id: 's1',
+      turn_id: 't1',
+      metadata: { session_id: 's1', turn_id: 't1' },
+      timestamp: 1,
     })
   )
   const url = '/files/attachments/s1/u1/u1.pdf'
   expect(page.current.state.messages.at(-2)?.attachments).toMatchObject([{ id: 'u1', url }])
   await act(async () =>
     fixture.emit({
-      type: 'done', source: '', stage: '', content: '', session_id: 's1', turn_id: 't1',
-      metadata: { status: 'completed', user_message_id: 3, assistant_message_id: 4 }, timestamp: 2,
+      type: 'done',
+      source: '',
+      stage: '',
+      content: '',
+      session_id: 's1',
+      turn_id: 't1',
+      metadata: { status: 'completed', user_message_id: 3, assistant_message_id: 4 },
+      timestamp: 2,
     })
   )
   await act(async () => page.current.sendMessage('again', [upload('u1')]))
@@ -223,6 +234,8 @@ it('keeps a refused replacement unsent in its conversation when another one is o
 
   await open()
   expect(page.current.state.messages.map(item => item.content)).toEqual([
-    'user', 'assistant', 'reworded',
+    'user',
+    'assistant',
+    'reworded',
   ])
 })

@@ -96,5 +96,8 @@ it('gives a refused message back without the file that is gone', async () => {
       },
     })
   )
-  expect(page.current.thread).toMatchObject({ messages: [], returned: { content: 'why?', attachments: [] } })
+  expect(page.current.thread).toMatchObject({
+    messages: [],
+    returned: { content: 'why?', attachments: [] },
+  })
 })
