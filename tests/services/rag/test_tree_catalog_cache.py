@@ -15,13 +15,13 @@ from typing import Any
 import pytest
 
 from deeptutor.access.account import account_context
-from deeptutor.services.rag.pipelines.cheap_first import book_catalog
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+from deeptutor.services.rag.pipelines.library_search import book_catalog
+from deeptutor.services.rag.pipelines.library_search.book_catalog import (
     TreeCatalogBuilder,
     TreeDocument,
     TreeSection,
 )
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 from tests._support.parsed_pages import DIGEST
 from tests._support.parsed_pages import block as _block
 from tests._support.parsed_pages import document as _document

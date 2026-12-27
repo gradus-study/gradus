@@ -34,7 +34,7 @@ else:  # pragma: no cover - optional dependency in lightweight envs
 
 
 from tests.api.knowledge_router.support import (
-    _write_ready_cheap_first_version,
+    _write_ready_library_search_version,
     _write_upload_task_kb,
 )
 
@@ -44,14 +44,14 @@ def test_upload_task_marks_provider_failures_as_error(monkeypatch, tmp_path: Pat
     kb_dir = base_dir / "kb"
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True)
-    _write_ready_cheap_first_version(kb_dir)
+    _write_ready_library_search_version(kb_dir)
     (base_dir / "kb_config.json").write_text(
         json.dumps(
             {
                 "knowledge_bases": {
                     "kb": {
                         "path": "kb",
-                        "rag_provider": "cheap_first",
+                        "rag_provider": "library_search",
                         "status": "ready",
                     }
                 }
@@ -69,7 +69,7 @@ def test_upload_task_marks_provider_failures_as_error(monkeypatch, tmp_path: Pat
             base_dir=str(base_dir),
             uploaded_file_paths=[str(source)],
             task_id="upload-failure-test",
-            rag_provider="cheap_first",
+            rag_provider="library_search",
         )
     )
 
@@ -81,14 +81,14 @@ def test_upload_task_marks_provider_failures_as_error(monkeypatch, tmp_path: Pat
     assert entry["progress"]["indexed_count"] == 0
 
 
-def test_upload_task_bootstraps_empty_cheap_first_kb(tmp_path: Path) -> None:
-    """An empty CheapFirst KB (no version-N) must accept its first upload (#1481)."""
+def test_upload_task_bootstraps_empty_library_search_kb(tmp_path: Path) -> None:
+    """An empty LibrarySearch KB (no version-N) must accept its first upload (#1481)."""
     base_dir = knowledge_router_module.current_kb_base_dir()
     kb_dir = base_dir / "kb"
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True)
     (kb_dir / "metadata.json").write_text(
-        json.dumps({"rag_provider": "cheap_first", "needs_reindex": False}),
+        json.dumps({"rag_provider": "library_search", "needs_reindex": False}),
         encoding="utf-8",
     )
     (base_dir / "kb_config.json").write_text(
@@ -97,7 +97,7 @@ def test_upload_task_bootstraps_empty_cheap_first_kb(tmp_path: Path) -> None:
                 "knowledge_bases": {
                     "kb": {
                         "path": "kb",
-                        "rag_provider": "cheap_first",
+                        "rag_provider": "library_search",
                         "status": "ready",
                     }
                 }
@@ -115,7 +115,7 @@ def test_upload_task_bootstraps_empty_cheap_first_kb(tmp_path: Path) -> None:
             base_dir=str(base_dir),
             uploaded_file_paths=[str(source)],
             task_id="upload-empty-kb-bootstrap",
-            rag_provider="cheap_first",
+            rag_provider="library_search",
         )
     )
 
@@ -127,7 +127,7 @@ def test_upload_task_bootstraps_empty_cheap_first_kb(tmp_path: Path) -> None:
     assert entry.get("last_indexed_action") == "upload"
     metadata = json.loads((kb_dir / "metadata.json").read_text(encoding="utf-8"))
     assert metadata["file_hashes"] == {"README.md": hashlib.sha256(b"hello").hexdigest()}
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     database = storage.database_path(kb_dir / "version-1")
     with sqlite3.connect(database) as connection:
@@ -143,14 +143,14 @@ def test_upload_task_with_folder_root_preserves_subfolder_structure(tmp_path: Pa
     kb_dir = base_dir / "kb"
     raw_dir = kb_dir / "raw"
     raw_dir.mkdir(parents=True)
-    _write_ready_cheap_first_version(kb_dir)
+    _write_ready_library_search_version(kb_dir)
     (base_dir / "kb_config.json").write_text(
         json.dumps(
             {
                 "knowledge_bases": {
                     "kb": {
                         "path": "kb",
-                        "rag_provider": "cheap_first",
+                        "rag_provider": "library_search",
                         "status": "ready",
                     }
                 }
@@ -171,7 +171,7 @@ def test_upload_task_with_folder_root_preserves_subfolder_structure(tmp_path: Pa
             base_dir=str(base_dir),
             uploaded_file_paths=[str(doc)],
             task_id="folder-sync-test",
-            rag_provider="cheap_first",
+            rag_provider="library_search",
             folder_root=str(linked_folder),
         )
     )
@@ -219,7 +219,7 @@ def test_upload_progress_counts_completed_files_and_reports_reliable_stages(
             base_dir=str(base_dir),
             uploaded_file_paths=[str(source)],
             task_id="upload-progress-test",
-            rag_provider="cheap_first",
+            rag_provider="library_search",
         )
     )
 
@@ -233,7 +233,7 @@ def test_upload_progress_counts_completed_files_and_reports_reliable_stages(
     ]
 
 
-def _exercise_empty_cheap_first_kb_upload_workflow(monkeypatch, tmp_path, first_upload_fails):
+def _exercise_empty_library_search_kb_upload_workflow(monkeypatch, tmp_path, first_upload_fails):
     """The Web's empty-KB workflow can index, retry, and add another file (#1458)."""
     from fastapi import BackgroundTasks
 
@@ -244,7 +244,7 @@ def _exercise_empty_cheap_first_kb_upload_workflow(monkeypatch, tmp_path, first_
     base.mkdir(exist_ok=True)
     calls = []
     if first_upload_fails:
-        # Inject failure at the parser boundary: cheap_first's real indexing,
+        # Inject failure at the parser boundary: library_search's real indexing,
         # publication, metadata, and retry paths remain under test.
         import deeptutor.knowledge.add_documents as add_documents_module
 
@@ -263,7 +263,7 @@ def _exercise_empty_cheap_first_kb_upload_workflow(monkeypatch, tmp_path, first_
             BackgroundTasks(),
             name="Medicine",
             files=[],
-            rag_provider="cheap_first",
+            rag_provider="library_search",
             rel_paths=None,
         )
         kb_dir = base / "Medicine"
@@ -277,7 +277,7 @@ def _exercise_empty_cheap_first_kb_upload_workflow(monkeypatch, tmp_path, first_
                 str(base),
                 [str(file)],
                 task,
-                rag_provider="cheap_first",
+                rag_provider="library_search",
                 owner=get_current_user(),
             )
 
@@ -300,7 +300,7 @@ def _exercise_empty_cheap_first_kb_upload_workflow(monkeypatch, tmp_path, first_
 
 
 @pytest.mark.parametrize("first_upload_fails", [False, True])
-def test_create_empty_cheap_first_kb_then_upload_and_retry(
+def test_create_empty_library_search_kb_then_upload_and_retry(
     monkeypatch, tmp_path, first_upload_fails
 ):
-    _exercise_empty_cheap_first_kb_upload_workflow(monkeypatch, tmp_path, first_upload_fails)
+    _exercise_empty_library_search_kb_upload_workflow(monkeypatch, tmp_path, first_upload_fails)

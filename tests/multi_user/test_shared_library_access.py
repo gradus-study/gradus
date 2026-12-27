@@ -17,15 +17,15 @@ from deeptutor.multi_user.knowledge_access import (
     resolve_kb,
 )
 from tests.casdoor_fake import save_grant
-from tests.rag_fixtures import seed_ready_cheap_first_version
+from tests.rag_fixtures import seed_ready_library_search_version
 
 
 def make_kb(root: Path, name: str) -> Path:
-    """A locally indexed KB with a current published CheapFirst index."""
+    """A locally indexed KB with a current published LibrarySearch index."""
     kb = root / name
     (kb / "raw").mkdir(parents=True, exist_ok=True)
     (kb / "raw" / "book.pdf").write_bytes(b"%PDF-1.4\n")
-    seed_ready_cheap_first_version(kb)
+    seed_ready_library_search_version(kb)
     from deeptutor.knowledge import KnowledgeBaseManager
 
     manager = KnowledgeBaseManager(base_dir=root)

@@ -589,6 +589,71 @@ def clearing_account(user_id, *, actor):
         yield
 
 
+def remove_library_permissions(user_id, *, actor):
+    """Remove every permission that names a library of a deleted account, denials last.
+
+    Returns how many went. Raises unless Casdoor, asked again, names none of them any more; it can
+    then be called again and goes on with what is left. A permission that cannot be read stops it
+    if the account's id occurs there; any other is none of its business and only logged.
+    """
+    from .casdoor_resources import library_owner
+
+    writer = _writer()
+    unreadable = set()
+
+    def unrelated(row):
+        """Pass over a permission that cannot be read, unless it may be about this account."""
+        text = str(row.get("resources"))
+        if user_id in text or user_id in unquote(text):
+            raise ProvisioningError("An unreadable permission may be about this account")
+        if row.get("name") not in unreadable:
+            unreadable.add(row.get("name"))
+            logger.warning("Casdoor permission cannot be read and stays name=%s", row.get("name"))
+
+    def naming():
+        rows = [
+            row for row in writer.permission_rows() if row.get("model") == writer.config.model_id
+        ]
+        if not any(isinstance(row.get("resources"), list) for row in rows):
+            # The default permissions are always there, so this is not what is in use.
+            raise ProvisioningError("Casdoor named no permission at all")
+        found = []
+        for row in rows:
+            resources = row.get("resources")
+            try:
+                if not isinstance(resources, list):
+                    raise ValueError("Unreadable permission resources")
+                ours = [library_owner(resource) == user_id for resource in resources]
+            except ValueError:
+                unrelated(row)
+                continue
+            if any(ours):
+                if not all(ours):
+                    raise ProvisioningError("A permission also names something of others")
+                found.append(row)
+        return found
+
+    def allowing(rows):
+        return [row for row in rows if str(row.get("effect") or "").lower() != "deny"]
+
+    try:
+        with _save_lock("default-editor", scope="system"):
+            rows = naming()
+            allowed = allowing(rows)
+            for row in allowed:
+                writer.delete_permission(row, actor=actor)
+            if allowed and allowing(naming()):
+                raise ProvisioningError("Library permission removal could not be verified")
+            denials = [row for row in rows if row not in allowed]
+            for row in denials:
+                writer.delete_permission(row, actor=actor)
+            if denials and naming():
+                raise ProvisioningError("Library permission removal could not be verified")
+            return len(rows)
+    finally:
+        writer.close()
+
+
 class _RenamedAccount(ProvisioningError):
     """Casdoor holds the permissions under a name this app does not know."""
 

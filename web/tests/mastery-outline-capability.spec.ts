@@ -4,10 +4,15 @@
  * (`mastery_path`, which owns mastery_build, mastery_sources and the course draft); study and review
  * keep running on tm_mastery.
  */
-import { renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ChatState, SessionConfiguration } from "@/features/chat/ChatStateAdapter";
+import {
+  ChatStateAdapterProvider,
+  useChatStateAdapter,
+  type SessionConfiguration,
+} from "@/features/chat/ChatStateAdapter";
+import { stubFetch } from "@/tests/helpers/boundary";
 import {
   learningDraftConfiguration,
   useLearningMode,
@@ -24,39 +29,28 @@ import {
 
 initI18n("en");
 
-const mockSetCapability = vi.fn();
-const mockChatState: { current: Partial<ChatState> } = { current: {} };
-
-vi.mock("@/features/chat/ChatStateAdapter", () => ({
-  useChatStateAdapter: () => ({
-    state: mockChatState.current,
-    configureSession: vi.fn(),
-    setCapability: mockSetCapability,
-    setMasteryPathId: vi.fn(),
-    setMasterySessionMode: vi.fn(),
-    loadSession: vi.fn(),
-  }),
-}));
-
-vi.mock("@/hooks/useMasteryPathActivity", () => ({
-  useMasteryPathActivity: () => ({
-    events: [],
-    revision: 0,
-    signal: 0,
-    connection: "offline",
-    error: null,
-    refresh: vi.fn(),
-  }),
-}));
-
-vi.mock("@/lib/learning-api", () => ({
+vi.mock("@/lib/learning-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/learning-api")>()),
   fetchMasteryTopic: vi.fn(() => new Promise(() => {})),
+  fetchProgressEvents: vi.fn(() => new Promise(() => {})),
   setMasterySessionMode: vi.fn(),
 }));
 
+/** The path's live activity feed never connects; the capability must not wait for it. */
+class SilentSocket extends EventTarget {
+  readyState = 0;
+  send() {}
+  close() {}
+}
+
 describe("mastery capability by mode", () => {
   beforeEach(() => {
-    mockSetCapability.mockReset();
+    vi.stubGlobal("WebSocket", SilentSocket);
+    stubFetch(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("routes the outline mode to the mastery_path agent", () => {
@@ -77,28 +71,31 @@ describe("mastery capability by mode", () => {
     { pathId: null, mode: "review", initial: "mastery_path", expected: "tm_mastery" },
   ])(
     "syncs the active tutor loop for $mode (pathId=$pathId)",
-    ({ pathId, mode, initial, expected }) => {
-      mockChatState.current = {
-        workspaceMode: MASTERY_WORKSPACE_MODE,
-        masteryPathId: pathId,
-        masterySessionMode: mode,
-        activeCapability: initial,
-        sessionId: null,
-        sessionKey: "draft-1",
-        messages: [],
-        isStreaming: false,
-        tmCourse: null,
-      };
-
-      const { unmount } = renderHook(() =>
-        useLearningMode({
-          routeSessionId: null,
-          sessionLoading: false,
-          submit: () => true,
+    async ({ pathId, mode, initial, expected }) => {
+      const { result, unmount } = renderHook(
+        () => ({
+          chat: useChatStateAdapter(),
+          learning: useLearningMode({
+            routeSessionId: null,
+            sessionLoading: false,
+            submit: () => true,
+          }),
         }),
+        { wrapper: ChatStateAdapterProvider },
       );
+      // A new learning conversation whose stored loop is the other one.
+      await act(async () => {
+        result.current.chat.newSession({
+          workspaceMode: MASTERY_WORKSPACE_MODE,
+          capability: initial,
+          masteryPathId: pathId,
+          masterySessionMode: mode,
+          knowledgeBases: [],
+        });
+      });
+      await act(async () => {});
 
-      expect(mockSetCapability).toHaveBeenCalledWith(expected);
+      expect(result.current.chat.state.activeCapability).toBe(expected);
       unmount();
     },
   );

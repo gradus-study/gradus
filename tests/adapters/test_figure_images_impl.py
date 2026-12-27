@@ -12,13 +12,13 @@ from PIL import Image
 import pytest
 
 from deeptutor.adapters.tm_service import retrieval_service as rs
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-from deeptutor.services.rag.pipelines.cheap_first.figure_vision import (
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+from deeptutor.services.rag.pipelines.library_search.figure_vision import (
     FigureImageNormalizer,
     FigureVisionLimits,
 )
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
-from deeptutor.services.rag.pipelines.cheap_first.query_expander import ConceptPlan
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
+from deeptutor.services.rag.pipelines.library_search.query_expander import ConceptPlan
 from tests.acceptance.figure_images.helpers import (
     FIG_ROUTE,
     auth_headers,
@@ -59,7 +59,7 @@ def test_max_side_clamps_longest_side_and_lowers_the_minimum() -> None:
 
 
 def test_active_statuses_match_the_pipeline() -> None:
-    assert rs.CONCEPT_ACTIVE_STATUSES == CheapFirstPipeline.CONCEPT_ACTIVE_STATUSES
+    assert rs.CONCEPT_ACTIVE_STATUSES == LibrarySearchPipeline.CONCEPT_ACTIVE_STATUSES
 
 
 def test_source_errors_count_as_fallbacks_and_third_figure_is_not_attempted() -> None:
@@ -111,8 +111,8 @@ def test_visual_asset_source_returns_none_when_the_kb_does_not_resolve(monkeypat
 
 def _coverage(status, candidates, selected, gate=None):
     plan = ConceptPlan(status=status, concepts=("甲", "乙"))
-    return CheapFirstPipeline._public_concept_coverage(
-        plan, {("k3",): "乙"}, candidates, selected, gate, CheapFirstConfig()
+    return LibrarySearchPipeline._public_concept_coverage(
+        plan, {("k3",): "乙"}, candidates, selected, gate, LibrarySearchConfig()
     )
 
 
@@ -158,8 +158,8 @@ def test_multi_mode_qualified_uses_returned_rerank_scores() -> None:
         {"_key": ("bridge",), "_concepts": ("甲", "乙"), "score": 0.5},
         {"_key": ("c",), "score": 0.2},
     ]
-    result = CheapFirstPipeline._public_concept_coverage(
-        plan, {("c",): "乙"}, rows, [rows[0], rows[2], rows[3]], None, CheapFirstConfig(), coverage
+    result = LibrarySearchPipeline._public_concept_coverage(
+        plan, {("c",): "乙"}, rows, [rows[0], rows[2], rows[3]], None, LibrarySearchConfig(), coverage
     )
     assert result == [
         {"concept": "甲", "qualified": 2, "returned": 2, "covered": True},
@@ -219,7 +219,7 @@ def test_concept_coverage_is_dropped_for_web_fallback() -> None:
         classify_kb_search,
         finalize_search_response,
     )
-    from deeptutor.services.rag.pipelines.cheap_first.web_fallback import WebResult
+    from deeptutor.services.rag.pipelines.library_search.web_fallback import WebResult
 
     result = {
         "retrieval": {
@@ -256,7 +256,7 @@ def test_empty_kb_search_reports_no_sources_without_internal_coverage() -> None:
     )
 
     result = {
-        "provider": "cheap_first",
+        "provider": "library_search",
         "sources": [],
         "retrieval": {
             "degraded": False,

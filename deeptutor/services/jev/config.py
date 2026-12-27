@@ -26,9 +26,9 @@ def _validate_jev_url(raw: str) -> str:
         return ""
     parsed = urlsplit(value)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise ValueError("DEEPTUTOR_CHEAP_FIRST_JEV_URL must be an absolute http(s) URL")
+        raise ValueError("DEEPTUTOR_JEV_URL must be an absolute http(s) URL")
     if parsed.username is not None or parsed.password is not None:
-        raise ValueError("DEEPTUTOR_CHEAP_FIRST_JEV_URL must not include userinfo")
+        raise ValueError("DEEPTUTOR_JEV_URL must not include userinfo")
     return value
 
 
@@ -47,7 +47,7 @@ class JevConfig:
         try:
             timeout = float(
                 source.get(
-                    "DEEPTUTOR_CHEAP_FIRST_JUDGE_TIMEOUT_SECONDS", DEFAULT_JUDGE_TIMEOUT_SECONDS
+                    "DEEPTUTOR_JEV_TIMEOUT_SECONDS", DEFAULT_JUDGE_TIMEOUT_SECONDS
                 )
             )
         except (TypeError, ValueError):
@@ -55,12 +55,12 @@ class JevConfig:
         if not math.isfinite(timeout) or timeout <= 0:
             timeout = DEFAULT_JUDGE_TIMEOUT_SECONDS
         return cls(
-            jev_url=_validate_jev_url(str(source.get("DEEPTUTOR_CHEAP_FIRST_JEV_URL") or "")),
+            jev_url=_validate_jev_url(str(source.get("DEEPTUTOR_JEV_URL") or "")),
             jev_model=str(
-                source.get("DEEPTUTOR_CHEAP_FIRST_JEV_MODEL") or DEFAULT_JEV_MODEL
+                source.get("DEEPTUTOR_JEV_MODEL") or DEFAULT_JEV_MODEL
             ).strip(),
             jev_api_key_env=str(
-                source.get("DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV") or DEFAULT_JEV_API_KEY_ENV
+                source.get("DEEPTUTOR_JEV_API_KEY_ENV") or DEFAULT_JEV_API_KEY_ENV
             ).strip(),
             judge_timeout_seconds=timeout,
         )

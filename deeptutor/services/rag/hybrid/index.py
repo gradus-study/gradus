@@ -16,7 +16,7 @@ import uuid
 import numpy as np
 
 from deeptutor.services.file_io import atomic_write_json
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
 from .client import HybridUnavailable, normalized
 from .config import HybridConfig

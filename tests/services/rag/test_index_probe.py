@@ -33,10 +33,10 @@ def _write_meta(version_dir: Path, *, provider: str, signature: str | None = Non
 def test_empty_kb_has_no_failure_summary(tmp_path: Path) -> None:
     (tmp_path / "raw").mkdir()
 
-    assert inspect_kb_versions(tmp_path, "cheap_first") == []
-    assert has_ready_provider_index(tmp_path, "cheap_first") is False
-    assert provider_failure_summary(tmp_path, "cheap_first") == ""
-    assert provider_failure_summary(tmp_path, "cheap_first", versions=[]) == ""
+    assert inspect_kb_versions(tmp_path, "library_search") == []
+    assert has_ready_provider_index(tmp_path, "library_search") is False
+    assert provider_failure_summary(tmp_path, "library_search") == ""
+    assert provider_failure_summary(tmp_path, "library_search", versions=[]) == ""
 
 
 
@@ -51,7 +51,7 @@ def test_provider_mismatch_is_not_ready(tmp_path: Path) -> None:
         "storage_path": str(version_dir),
     }
 
-    probe = inspect_provider_version(entry, "cheap_first")
+    probe = inspect_provider_version(entry, "library_search")
 
     assert probe.ready is False
     assert probe.diagnostics["provider_mismatch"] is True
@@ -64,11 +64,11 @@ def test_provider_failure_summary_reuses_precomputed_versions(tmp_path: Path) ->
         {
             "storage_path": str(tmp_path / "version-2"),
             "ready": False,
-            "failure_summary": "Missing tm_fts index.",
+            "failure_summary": "Missing full-text index.",
         },
     ]
     # Nothing exists on disk under tmp_path; the precomputed list is the only
     # source of failure text and must be honored without a rescan.
-    assert provider_failure_summary(tmp_path, "cheap_first", versions=versions) == (
-        "Missing tm_fts index."
+    assert provider_failure_summary(tmp_path, "library_search", versions=versions) == (
+        "Missing full-text index."
     )

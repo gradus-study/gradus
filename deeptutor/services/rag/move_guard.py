@@ -43,7 +43,7 @@ def assert_raw_move_safe(kb_dir: Path, source: str) -> None:
                 in {
                     "index_versions",
                     ".indexing-run.json",
-                    "tm_fts.sqlite3",
+                    "fulltext_index.sqlite3",
                     "source_pages.json",
                     "parse_signatures.json",
                 }

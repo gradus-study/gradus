@@ -481,7 +481,7 @@ async def test_unknown_route_is_feedback_only_not_exact():
 
 @pytest.mark.asyncio
 async def test_jev_model_name_is_used_for_the_default_prompt_model(monkeypatch):
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_MODEL", "provider/jev-test")
+    monkeypatch.setenv("DEEPTUTOR_JEV_MODEL", "provider/jev-test")
     client = ScriptedJev({"answers": {"fb1": {"score": 2, "confidence": 0.95}}})
     await Grader(jev_client=client).grade(question(route="numeric", expected="x + y"), "y + x")
     assert client.calls[0]["model"] == "provider/jev-test"

@@ -11,7 +11,10 @@ import pytest
 from deeptutor.services.parsing import cache
 from deeptutor.services.parsing.engines.factory import get_parser
 from deeptutor.services.parsing.types import ParserError
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsCacheMiss, TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+    FulltextIndex,
+    FulltextIndexCacheMiss,
+)
 from scripts import import_ocr_cache as importer
 from tests._support.pdf_fixtures import PDFBuilder
 
@@ -177,9 +180,9 @@ def test_pipeline_cache_miss_then_hit(tmp_path):
         def active_engine(self):
             return ""
 
-    pipeline = TmFtsPipeline(str(kb), cache_root=root, parse_service=Stub())
+    pipeline = FulltextIndex(str(kb), cache_root=root, parse_service=Stub())
     for engine in ("ovisocr", "paddlevl"):
-        with pytest.raises(TmFtsCacheMiss, match="import_ocr_cache"):
+        with pytest.raises(FulltextIndexCacheMiss, match="import_ocr_cache"):
             pipeline._load_mineru_pages(pdf, kb, engine)
     assert importer.import_ocr_cache(pdf, _write(tmp_path / "o.json", _payload()), root)["status"] == "imported"
     pages = pipeline._load_mineru_pages(pdf, kb, "ovisocr")
@@ -192,7 +195,7 @@ def test_pipeline_cache_miss_then_hit(tmp_path):
 def test_initialize_records_signature_sidecar_and_add_merges(tmp_path):
     import asyncio
 
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     base = tmp_path / "knowledge_bases"
     kb = base / "books"
@@ -207,7 +210,7 @@ def test_initialize_records_signature_sidecar_and_add_merges(tmp_path):
         def active_engine(self):
             return ""
 
-    pipeline = TmFtsPipeline(str(base), cache_root=root, parse_service=Stub())
+    pipeline = FulltextIndex(str(base), cache_root=root, parse_service=Stub())
     assert asyncio.run(pipeline.initialize("books", [str(first)]))
     storage_dir = kb / "version-1"
     records = storage.read_parse_signatures(storage_dir)
@@ -247,7 +250,7 @@ def _setup_kb(tmp_path):
         def active_engine(self):
             return ""
 
-    return kb, pdf, tmp_path / "cache", TmFtsPipeline(str(kb), cache_root=tmp_path / "cache", parse_service=Stub())
+    return kb, pdf, tmp_path / "cache", FulltextIndex(str(kb), cache_root=tmp_path / "cache", parse_service=Stub())
 
 
 def test_force_reimport_without_visuals_reaches_the_index(tmp_path):
@@ -277,7 +280,7 @@ def test_stale_tm_blocks_stamp_forces_reconvert(tmp_path):
     assert any("SYNTH NEW TEXT" in p.text for p in pipeline._load_mineru_pages(pdf, kb, "ovisocr"))
     # file and manifest disagree -> miss
     (entry / "ocr_pages.json").write_text(json.dumps(_text_payload("SYNTH X")), encoding="utf-8")
-    with pytest.raises(TmFtsCacheMiss):
+    with pytest.raises(FulltextIndexCacheMiss):
         pipeline._load_mineru_pages(pdf, kb, "ovisocr")
 
 
@@ -292,7 +295,7 @@ def test_broken_imported_entry_is_a_cache_miss_with_warning(tmp_path, caplog):
     manifest["ocr_pages_sha256"] = ocr_pages_digest(broken)
     (entry / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with caplog.at_level("WARNING"):
-        with pytest.raises(TmFtsCacheMiss, match="cannot be converted"):
+        with pytest.raises(FulltextIndexCacheMiss, match="cannot be converted"):
             pipeline._load_mineru_pages(pdf, kb, "ovisocr")
     assert "cannot be converted" in caplog.text
 
@@ -330,7 +333,7 @@ def test_idempotency_is_canonical_json(tmp_path):
 def test_failed_documents_get_no_signature_record_and_remove_drops_it(tmp_path):
     import asyncio
 
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     base = tmp_path / "knowledge_bases"
     kb = base / "books"
@@ -349,7 +352,7 @@ def test_failed_documents_get_no_signature_record_and_remove_drops_it(tmp_path):
             from deeptutor.services.parsing.types import ParserError
             raise ParserError("boom")
 
-    pipeline = TmFtsPipeline(str(base), cache_root=root, parse_service=Stub())
+    pipeline = FulltextIndex(str(base), cache_root=root, parse_service=Stub())
     with pytest.raises(ParserError, match="boom"):
         asyncio.run(pipeline.initialize("books", [str(blank)]))
     assert asyncio.run(pipeline.initialize("books", [str(good)]))
@@ -360,8 +363,8 @@ def test_failed_documents_get_no_signature_record_and_remove_drops_it(tmp_path):
 
 
 def test_tree_catalog_cache_identity_includes_parser_signature(tmp_path, monkeypatch):
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
 
     calls = []
     monkeypatch.setattr(TreeCatalogBuilder, "_paths", classmethod(lambda cls, r: (tmp_path, tmp_path, tmp_path)))

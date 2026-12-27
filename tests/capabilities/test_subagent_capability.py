@@ -167,7 +167,7 @@ def test_registry_flags_subagent_turn_as_exclusive(monkeypatch) -> None:
 
 def test_owned_kbs_reports_only_agent_ref(monkeypatch) -> None:
     # Issue #650: the agent ref is owned (consulted, not rag'd); a co-selected
-    # CheapFirst KB is not owned, so it keeps its rag surface.
+    # LibrarySearch KB is not owned, so it keeps its rag surface.
     _bind(monkeypatch)  # only "myagent" resolves as a subagent
     cap = SubagentCapability()
     ctx = UnifiedContext(user_message="hi", knowledge_bases=["myagent", "kb-plain"])

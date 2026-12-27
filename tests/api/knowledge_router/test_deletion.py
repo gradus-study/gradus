@@ -33,14 +33,14 @@ else:  # pragma: no cover - optional dependency in lightweight envs
 from tests.api.knowledge_router.support import (
     _build_app,
     _store_entry,
-    _write_ready_cheap_first_version,
+    _write_ready_library_search_version,
 )
 
 
-def _cheap_first_pipeline(kb_base: Path, fts):
-    from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-    from deeptutor.services.rag.pipelines.cheap_first.judge import JudgeResult
-    from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
+def _library_search_pipeline(kb_base: Path, fts):
+    from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+    from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
+    from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 
     class Expander:
         async def expand(self, original: str, *, max_queries: int):
@@ -56,9 +56,9 @@ def _cheap_first_pipeline(kb_base: Path, fts):
             del max_requests
             return JudgeResult([2.0] * len(candidates), requests_used=1)
 
-    return CheapFirstPipeline(
+    return LibrarySearchPipeline(
         str(kb_base),
-        config=CheapFirstConfig(
+        config=LibrarySearchConfig(
             jev_url="http://127.0.0.1:9/decisions",
             jev_api_key_env="SYNTHETIC_TEST_KEY",
             qgate_max_calls=48,
@@ -204,7 +204,7 @@ def test_delete_kb_file_success_and_traversal(monkeypatch, tmp_path: Path) -> No
     test_file = raw_dir / "notes.txt"
     test_file.write_text("chemical reaction formulas")
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
@@ -221,11 +221,11 @@ def test_delete_kb_file_success_and_traversal(monkeypatch, tmp_path: Path) -> No
         assert not test_file.exists()
 
 
-def test_delete_cheap_first_file_removes_the_persisted_reader_catalog(
+def test_delete_library_search_file_removes_the_persisted_reader_catalog(
     monkeypatch, tmp_path: Path
 ) -> None:
     """A deleted book must not keep answering from its persisted TOC file."""
-    from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+    from deeptutor.services.rag.pipelines.library_search.book_catalog import (
         TreeCatalogBuilder,
     )
 
@@ -236,11 +236,11 @@ def test_delete_cheap_first_file_removes_the_persisted_reader_catalog(
     target = raw_dir / "notes.md"
     target.write_text("# Notes\n\nsynthetic", encoding="utf-8")
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
-    _write_ready_cheap_first_version(kb_dir)
+    _write_ready_library_search_version(kb_dir)
     _kb_root, storage_dir, _cache_root = TreeCatalogBuilder._paths(
         SimpleNamespace(base_dir=manager.base_dir, name="chem")
     )
@@ -274,7 +274,7 @@ def test_delete_kb_file_checks_metadata_before_removing_index(monkeypatch, tmp_p
     target.write_text("# Notes\n\nsynthetic", encoding="utf-8")
     (kb_dir / "metadata.json").write_bytes(b"{")
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
@@ -302,7 +302,9 @@ def test_delete_old_schema_file_returns_409_and_preserves_everything(
 ) -> None:
     import sqlite3
 
-    from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+        FulltextIndex,
+    )
 
     manager = knowledge_router_module.current_kb_manager()
     kb_base = Path(manager.base_dir)
@@ -311,10 +313,10 @@ def test_delete_old_schema_file_returns_409_and_preserves_everything(
     raw.mkdir(parents=True)
     target = raw / "notes.md"
     target.write_text("# Notes\n\nreaction evidence", encoding="utf-8")
-    fts = TmFtsPipeline(str(kb_base))
+    fts = FulltextIndex(str(kb_base))
     assert asyncio.run(fts.initialize("chem", [str(target)]))
     storage_dir = kb_dir / "version-1"
-    db_path = storage_dir / "tm_fts.sqlite3"
+    db_path = storage_dir / "fulltext_index.sqlite3"
     with sqlite3.connect(db_path) as connection:
         connection.execute("PRAGMA user_version=3")
         connection.commit()
@@ -325,7 +327,7 @@ def test_delete_old_schema_file_returns_409_and_preserves_everything(
     before = {path: path.read_bytes() for path in protected}
     original_raw = target.read_bytes()
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()
@@ -344,11 +346,13 @@ def test_delete_old_schema_file_returns_409_and_preserves_everything(
         assert path.read_bytes() == content
 
 
-def test_delete_cheap_first_file_uses_relative_key_and_search_drops_it(
+def test_delete_library_search_file_uses_relative_key_and_search_drops_it(
     monkeypatch, tmp_path: Path
 ) -> None:
     from deeptutor.services.rag import factory as rag_factory
-    from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import (
+        FulltextIndex,
+    )
 
     manager = knowledge_router_module.current_kb_manager()
     kb_base = Path(manager.base_dir)
@@ -376,13 +380,13 @@ def test_delete_cheap_first_file_uses_relative_key_and_search_drops_it(
             )
         ]
 
-    fts = TmFtsPipeline(str(kb_base), document_loader=loader)
+    fts = FulltextIndex(str(kb_base), document_loader=loader)
     assert asyncio.run(fts.initialize("chem", [str(first), str(second)]))
 
-    pipeline = _cheap_first_pipeline(kb_base, fts)
+    pipeline = _library_search_pipeline(kb_base, fts)
     monkeypatch.setattr(rag_factory, "get_pipeline", lambda *_args, **_kwargs: pipeline)
     manager.config.setdefault("knowledge_bases", {})["chem"] = {
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
         "status": "ready",
     }
     manager._save_config()

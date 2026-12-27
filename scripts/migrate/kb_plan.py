@@ -222,7 +222,7 @@ def build_plan(
             continue
         ext = str(row.get("ext") or "").lower()
         if file_id not in staging and ext and ext not in ALLOWED_SUFFIXES:
-            record(excluded, row, f"unsupported source type {ext} (cheap_first accepts .pdf, .md, .txt)")
+            record(excluded, row, f"unsupported source type {ext} (library_search accepts .pdf, .md, .txt)")
             continue
         source, reason = _source_for_row(row, staging, source_root)
         if source is None:

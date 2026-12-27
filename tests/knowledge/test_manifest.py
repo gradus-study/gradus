@@ -23,7 +23,7 @@ from deeptutor.knowledge.manifest import (
     render_manifest_report,
 )
 
-_READY = {"rag_provider": "cheap_first", "status": "ready"}
+_READY = {"rag_provider": "library_search", "status": "ready"}
 
 
 def _kb(tmp_path: Path, *files: str, name: str = "Course") -> Path:
@@ -128,7 +128,7 @@ class TestConnectedKbs:
         (external / "sub").mkdir(parents=True)
         (external / "paper.pdf").write_text("x")
         (external / "sub" / "notes.md").write_text("x")
-        entry = {"type": "linked", "external_path": str(external), "rag_provider": "cheap_first"}
+        entry = {"type": "linked", "external_path": str(external), "rag_provider": "library_search"}
 
         manifest = build_manifest(name="Linked", kb_dir=tmp_path / "Linked", entry=entry)
 
@@ -183,7 +183,7 @@ class TestManifestNote:
 
     def test_note_warns_when_the_index_is_not_ready(self, tmp_path: Path) -> None:
         kb_dir = _kb(tmp_path, "a.pdf")
-        entry = {"rag_provider": "cheap_first", "status": "needs_reindex"}
+        entry = {"rag_provider": "library_search", "status": "needs_reindex"}
 
         note = render_manifest_note(
             [build_manifest(name="Course", kb_dir=kb_dir, entry=entry)], language="en"

@@ -39,17 +39,17 @@ from deeptutor.core.errors import AccessError
 from deeptutor.learning.qbank.material_roles import MaterialRoles
 from deeptutor.services.rag.book_meta_index import BookMetaIndex
 from deeptutor.services.rag.book_meta_publish import wire_bib
-from deeptutor.services.rag.factory import CHEAP_FIRST_PROVIDER
+from deeptutor.services.rag.factory import LIBRARY_SEARCH_PROVIDER
 from deeptutor.services.rag.kb_paths import resolve_kb_dir
-from deeptutor.services.rag.pipelines.cheap_first.config import (
+from deeptutor.services.rag.pipelines.library_search.config import (
     DEFAULT_RETRIEVAL_SCORE_TRACE_FILENAME,
     RETRIEVAL_SCORE_TRACE_ENV,
-    CheapFirstConfig,
+    LibrarySearchConfig,
     trace_enabled_from_env,
 )
-from deeptutor.services.rag.pipelines.cheap_first.discipline_filter import load_discipline_index
-from deeptutor.services.rag.pipelines.cheap_first.figure_vision import FigureImageNormalizer
-from deeptutor.services.rag.pipelines.cheap_first.figures import (
+from deeptutor.services.rag.pipelines.library_search.discipline_filter import load_discipline_index
+from deeptutor.services.rag.pipelines.library_search.figure_vision import FigureImageNormalizer
+from deeptutor.services.rag.pipelines.library_search.figures import (
     CANDIDATE_CAP,
     CANDIDATES_MODE,
     DISCIPLINE_FIGURE_ROUTES,
@@ -58,11 +58,11 @@ from deeptutor.services.rag.pipelines.cheap_first.figures import (
     FigureChoice,
     resolve_discipline_route,
 )
-from deeptutor.services.rag.pipelines.cheap_first.intent import (
+from deeptutor.services.rag.pipelines.library_search.intent import (
     IntentError,
     RetrievalIntent,
 )
-from deeptutor.services.rag.pipelines.cheap_first.row_scope import PageBounds, RowScope
+from deeptutor.services.rag.pipelines.library_search.row_scope import PageBounds, RowScope
 from deeptutor.services.rag.service import RAGService
 from deeptutor.services.rag.visual_assets import VisualAssetStore
 
@@ -243,11 +243,11 @@ class KbAccessDenied(Exception):
 
 
 class KbProviderUnsupported(Exception):
-    """The requested knowledge base is not backed by ``cheap_first``."""
+    """The requested knowledge base is not backed by ``library_search``."""
 
 
-class CheapFirstKbSearcher(KbSearchPort):
-    """Resolve access and invoke a KB's real ``cheap_first`` provider."""
+class LibrarySearchKbSearcher(KbSearchPort):
+    """Resolve access and invoke a KB's real ``library_search`` provider."""
 
     async def search(
         self,
@@ -268,7 +268,7 @@ class CheapFirstKbSearcher(KbSearchPort):
             raise KbAccessDenied
 
         rag_service = RAGService(kb_base_dir=str(resource.base_dir))
-        if rag_service._resolve_provider(resource.name) != CHEAP_FIRST_PROVIDER:
+        if rag_service._resolve_provider(resource.name) != LIBRARY_SEARCH_PROVIDER:
             raise KbProviderUnsupported
         return await rag_service.search(
             query,
@@ -305,7 +305,7 @@ class CheapFirstKbSearcher(KbSearchPort):
         timeout: float | None = None,
     ) -> dict[str, Any]:
         base = str(next(iter(libraries.values())).parent)
-        pipeline = RAGService(kb_base_dir=base)._get_pipeline(CHEAP_FIRST_PROVIDER)
+        pipeline = RAGService(kb_base_dir=base)._get_pipeline(LIBRARY_SEARCH_PROVIDER)
         return await pipeline.search_own_libraries(
             query,
             libraries,
@@ -333,8 +333,8 @@ class FigureSearchPort(ABC):
         raise NotImplementedError
 
 
-class CheapFirstFigureSearcher(FigureSearchPort):
-    """Resolve access and run a KB's ``cheap_first`` step figure selection."""
+class LibrarySearchFigureSearcher(FigureSearchPort):
+    """Resolve access and run a KB's ``library_search`` step figure selection."""
 
     async def select(
         self,
@@ -354,9 +354,9 @@ class CheapFirstFigureSearcher(FigureSearchPort):
         if resource is None:
             raise KbAccessDenied
         rag_service = RAGService(kb_base_dir=str(resource.base_dir))
-        if rag_service._resolve_provider(resource.name) != CHEAP_FIRST_PROVIDER:
+        if rag_service._resolve_provider(resource.name) != LIBRARY_SEARCH_PROVIDER:
             raise KbProviderUnsupported
-        pipeline = rag_service._get_pipeline(CHEAP_FIRST_PROVIDER)
+        pipeline = rag_service._get_pipeline(LIBRARY_SEARCH_PROVIDER)
         return await pipeline.select_step_figures(
             kb_name=resource.name,
             query=query,
@@ -701,7 +701,7 @@ class FigureRetrievalRequest(BaseModel):
         return cleaned
 
 
-# Same set as ``CheapFirstPipeline.CONCEPT_ACTIVE_STATUSES`` (kept equal by a test).
+# Same set as ``LibrarySearchPipeline.CONCEPT_ACTIVE_STATUSES`` (kept equal by a test).
 CONCEPT_ACTIVE_STATUSES = frozenset({"used", "fallback_split"})
 FIGURE_PAGE_CONTEXT_CHARS = 300
 NON_EXPLICIT_OCCURRENCE = 1 << 30
@@ -889,7 +889,7 @@ class RetrievalScoreTrace:
 
     def __init__(
         self,
-        config: CheapFirstConfig | None = None,
+        config: LibrarySearchConfig | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._config = config
@@ -900,7 +900,7 @@ class RetrievalScoreTrace:
         if self._config is not None:
             return bool(self._config.retrieval_score_trace)
         try:
-            # Default off: avoid parsing the whole cheap-first config per request.
+            # Default off: avoid parsing the whole library-search config per request.
             return os.environ.get(RETRIEVAL_SCORE_TRACE_ENV) == "1"
         except Exception as exc:  # noqa: BLE001 - diagnostics never break retrieval
             self._log_failure("config", exc)
@@ -957,12 +957,12 @@ class RetrievalScoreTrace:
                 key = "write"
             self._log_failure(key, exc)
 
-    def _settings(self) -> CheapFirstConfig:
+    def _settings(self) -> LibrarySearchConfig:
         if self._config is not None:
             return self._config
-        return CheapFirstConfig.from_env()
+        return LibrarySearchConfig.from_env()
 
-    def _path(self, settings: CheapFirstConfig) -> Path:
+    def _path(self, settings: LibrarySearchConfig) -> Path:
         raw = str(settings.retrieval_score_trace_path or "").strip()
         if raw:
             return Path(raw).expanduser()
@@ -974,7 +974,7 @@ class RetrievalScoreTrace:
             base = Path("data/user/logs")
         return Path(base) / self.DEFAULT_FILENAME
 
-    def _append(self, settings: CheapFirstConfig, payload: Mapping[str, Any]) -> None:
+    def _append(self, settings: LibrarySearchConfig, payload: Mapping[str, Any]) -> None:
         path = self._path(settings)
         line = json.dumps(
             payload,
@@ -1196,7 +1196,7 @@ class TmRetrievalService:
         self._clock = clock
         self._score_trace = score_trace or RetrievalScoreTrace()
         self._error_mapper = RetrievalErrorMapper()
-        self._figure_searcher = figure_searcher or CheapFirstFigureSearcher()
+        self._figure_searcher = figure_searcher or LibrarySearchFigureSearcher()
 
     def _trace_doc_disciplines(
         self,
@@ -1353,7 +1353,7 @@ class TmRetrievalService:
             raise RetrievalHttpError(
                 409,
                 "kb_provider_unsupported",
-                "Knowledge base provider is not cheap_first",
+                "Knowledge base provider is not library_search",
             ) from None
         if result.get("error_type") == "unknown_chunk_id":
             raise RetrievalHttpError(400, "unknown_chunk_id", "Unknown chunk id")
@@ -1647,7 +1647,7 @@ class TmRetrievalService:
             raise RetrievalHttpError(
                 409,
                 "kb_provider_unsupported",
-                "Knowledge base provider is not cheap_first",
+                "Knowledge base provider is not library_search",
             ) from None
 
     @staticmethod
@@ -1674,8 +1674,8 @@ class TmRetrievalService:
 
 
 __all__ = [
-    "CheapFirstFigureSearcher",
-    "CheapFirstKbSearcher",
+    "LibrarySearchFigureSearcher",
+    "LibrarySearchKbSearcher",
     "CourseBookLookup",
     "CourseBookOrdering",
     "CourseStoreBookLookup",

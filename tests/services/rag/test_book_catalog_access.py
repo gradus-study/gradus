@@ -88,7 +88,7 @@ def test_a_knowledge_base_without_an_index_is_the_generic_422(
     assert response.json()["detail"] == KbRecordView.GENERIC_CATALOG_ERROR
     # Only a timeout is worth asking again; a broken build is permanent.
     assert "retry-after" not in response.headers
-    assert "tm_fts" not in response.text
+    assert "fulltext_index" not in response.text
 
 
 def test_the_503_contract_declares_the_detail_body(route) -> None:

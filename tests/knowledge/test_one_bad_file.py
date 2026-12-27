@@ -24,7 +24,7 @@ from deeptutor.knowledge.library_work import working_on
 from deeptutor.knowledge.staging import content_hash
 from deeptutor.services.ocr_incremental import service
 from deeptutor.services.rag.factory import get_pipeline
-from deeptutor.services.rag.pipelines.tm_fts import pipeline, storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import pipeline, storage
 from deeptutor.services.rag.service import RAGService
 from deeptutor.tools.builtin import RAGTool
 from tests.adapters.test_tm_source_attachment import scan
@@ -95,7 +95,7 @@ def chat_finds(library, query: str) -> set[str]:
 def tutor_finds(library, query: str) -> set[str]:
     with account_context("bob"):
         own = asyncio.run(
-            get_pipeline("cheap_first", kb_base_dir=str(library.base)).search_own_libraries(
+            get_pipeline("library_search", kb_base_dir=str(library.base)).search_own_libraries(
                 query, {f"account:kb:{NAME}": library.folder}, intent=None
             )
         )
@@ -144,7 +144,7 @@ def test_a_broken_missing_or_foreign_index_still_asks_for_a_rebuild(library):
     def refusal() -> str:
         with account_context("bob"):
             result = asyncio.run(
-                get_pipeline("cheap_first", kb_base_dir=str(library.base)).search("Nyquist", NAME)
+                get_pipeline("library_search", kb_base_dir=str(library.base)).search("Nyquist", NAME)
             )
         assert result["needs_reindex"]
         return result["error_type"]
@@ -175,7 +175,7 @@ def test_a_rebuild_keeps_the_text_of_a_file_it_cannot_read_any_more(library, mon
         raise RuntimeError("Failed to load page.")
 
     with monkeypatch.context() as patch:
-        patch.setattr(pipeline.TmFtsPipeline, "_load_pdf_pages", unreadable)
+        patch.setattr(pipeline.FulltextIndex, "_load_pdf_pages", unreadable)
         library.rebuild()
     assert library.entry()["status"] == "ready"
     assert library.found("Hann window") == {"text.pdf"}
@@ -260,7 +260,7 @@ def rebuild_while_waiting(library, change) -> None:
         async with IndexingRun(library.folder, [], task_id="other", action="upload") as other:
             task = asyncio.create_task(
                 knowledge.run_reindex_task(
-                    NAME, str(library.base), "rebuild", "cheap_first", owner=get_current_user()
+                    NAME, str(library.base), "rebuild", "library_search", owner=get_current_user()
                 ),
                 context=outside,
             )
@@ -325,7 +325,7 @@ def test_a_library_deleted_while_a_task_waits_stays_deleted(library, task):
                 )
             else:
                 job = knowledge.run_reindex_task(
-                    NAME, str(library.base), "task", "cheap_first", owner=get_current_user()
+                    NAME, str(library.base), "task", "library_search", owner=get_current_user()
                 )
             waiting = asyncio.create_task(job, context=outside)
             await asyncio.sleep(0.7)

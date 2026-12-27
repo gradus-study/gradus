@@ -21,7 +21,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from deeptutor.services.rag.book_meta_publish import doc_meta_lock
-from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import (
+from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     MAIN_DISCIPLINES,
     BookLabels,
 )

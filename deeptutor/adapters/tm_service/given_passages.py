@@ -60,7 +60,7 @@ async def _sent_passage_hashes(
 ) -> tuple[frozenset[str], bool]:
     from deeptutor.services.rag import attachment_passage_texts, is_attachment_passage
     from deeptutor.services.rag.hybrid.search import HELD_TEXT_SECONDS
-    from deeptutor.services.rag.pipelines.cheap_first.final_sources import content_hash
+    from deeptutor.services.rag.pipelines.library_search.final_sources import content_hash
     from deeptutor.services.session.ports import session_reader
 
     wanted = [value for value in chunk_ids if is_attachment_passage(value)]

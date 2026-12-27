@@ -67,7 +67,7 @@ it("completes empty creation without opening a progress socket or task stream", 
   await act(async () => {
     await result.current.createKb({
       name: "empty",
-      provider: "cheap_first",
+      provider: "library_search",
       files: [],
     });
   });
@@ -86,7 +86,7 @@ it("tracks creation when the server accepts an indexing task", async () => {
   await act(async () => {
     await result.current.createKb({
       name: "papers",
-      provider: "cheap_first",
+      provider: "library_search",
       files: [new File(["hello"], "text.txt")],
     });
   });

@@ -287,7 +287,7 @@ async def test_delete_kb_file_in_workspace(as_user):
             kb_dir = mgr.base_dir / kb_name
             kb_dir.mkdir(parents=True, exist_ok=True)
             mgr.config.setdefault("knowledge_bases", {})[kb_name] = {
-                "rag_provider": "cheap_first",
+                "rag_provider": "library_search",
                 "status": "ready",
             }
             mgr._save_config()

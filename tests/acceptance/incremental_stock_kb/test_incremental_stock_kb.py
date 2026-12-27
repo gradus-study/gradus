@@ -504,7 +504,7 @@ def test_kb_ops_hashes_reads_the_stock_sources(tmp_path):
         ocr_pages_path=tmp_path / "ocr_pages.json", tags=[], discipline="", source_kind="upload",
         upload_refs=[],
     )
-    assert steps.KbOps(job, "tm_fts").hashes().get("a.pdf") == sha_of(a)
+    assert steps.KbOps(job, "library_search").hashes().get("a.pdf") == sha_of(a)
 
 
 # ---------------------------------------------------------------- comparison and translation on stock KBs

@@ -16,13 +16,13 @@ import {
 test("IMA belongs only to link-existing provider choices", () => {
   const providers = [
     { id: "ima", name: "IMA", description: "remote" },
-    { id: "cheap_first", name: "cheap_first", description: "local" },
+    { id: "library_search", name: "library_search", description: "local" },
     { id: "weknora", name: "WeKnora", description: "server" },
   ] as RagProviderSummary[];
 
   assert.deepEqual(
     createProviders(providers).map((provider) => provider.id),
-    ["cheap_first", "weknora"],
+    ["library_search", "weknora"],
   );
   assert.equal(linkSourceEnabled(providers[0]), true);
   assert.equal(linkSourceEnabled({ ...providers[2], linkable: false }), false);
@@ -135,29 +135,29 @@ test("manual IMA connection accepts only the current verified credential tuple",
   );
 });
 
-test("create dialog preselects cheap_first, before other engines", () => {
+test("create dialog preselects library_search, before other engines", () => {
   const some = (...ids: string[]) =>
     ids.map((id) => ({ id, name: id, description: "" })) as RagProviderSummary[];
 
   assert.equal(
-    defaultCreateProvider(some("weknora", "cheap_first", "lightrag-server")),
-    "cheap_first",
+    defaultCreateProvider(some("weknora", "library_search", "lightrag-server")),
+    "library_search",
   );
   assert.equal(
     defaultCreateProvider(some("lightrag-server", "weknora")),
     "lightrag-server",
   );
   assert.equal(
-    defaultCreateProvider(some("weknora", "cheap_first"), "future-provider"),
-    "cheap_first",
+    defaultCreateProvider(some("weknora", "library_search"), "future-provider"),
+    "library_search",
   );
   assert.equal(
-    defaultCreateProvider(some("weknora", "cheap_first", "ima"), "ima"),
-    "cheap_first",
+    defaultCreateProvider(some("weknora", "library_search", "ima"), "ima"),
+    "library_search",
   );
   assert.equal(
     defaultCreateProvider(some("weknora", "lightrag-server"), "lightrag-server"),
     "lightrag-server",
   );
-  assert.equal(defaultCreateProvider([]), "cheap_first");
+  assert.equal(defaultCreateProvider([]), "library_search");
 });

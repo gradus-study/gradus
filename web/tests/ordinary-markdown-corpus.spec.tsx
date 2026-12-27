@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from 'vitest'
 import AssistantResponse from '@/components/common/AssistantResponse'
 import { TutorPresentationProvider } from '@/components/common/presentation/PresentationContext'
 import { initI18n } from '@/i18n/init'
+import { AppShellTestProvider } from '@/tests/helpers/boundary'
 import type { StreamEvent } from '@/features/chat/model/protocol'
 import {
   COLON_MATH_CASES,
@@ -14,15 +15,6 @@ import {
   INLINE_CODE_DIRECTIVE_CASE,
   TABLE_PIPE_CASES,
 } from './presentation-review-cases'
-
-// The syntax highlighter requires the app shell; Markdown preprocessing stays real.
-vi.mock('@/components/common/RichCodeBlock', () => ({
-  default: ({ raw }: { raw: string }) => (
-    <pre>
-      <code>{raw}</code>
-    </pre>
-  ),
-}))
 
 // The renderer's math and HTML plugins load after it mounts. A snapshot taken before they are in
 // differs from the next one, so record what was asked for and what has run.
@@ -127,7 +119,8 @@ describe.each(['zh', 'en'])('ordinary-message corpus in %s', language => {
       </TutorPresentationProvider>
     )
     html.asked = html.ran = false
-    const { container, rerender, unmount } = render(response())
+    // Replies render inside the app shell, whose code-block theme the highlighter reads.
+    const { container, rerender, unmount } = render(response(), { wrapper: AppShellTestProvider })
     // Reuse the mounted subtree so useId-based anchors have identical scopes.
     await waitFor(() => {
       if (input.trim() && !/^(?:<think>|\[Generated artifacts:)/.test(input))
@@ -154,7 +147,8 @@ describe.each(['zh', 'en'])('ordinary-message corpus in %s', language => {
           language="zh"
           events={events}
         />
-      </TutorPresentationProvider>
+      </TutorPresentationProvider>,
+      { wrapper: AppShellTestProvider }
     )
     expect([...container.querySelectorAll('strong')].map(node => node.textContent)).toEqual([
       '，重点',

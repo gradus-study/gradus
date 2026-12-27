@@ -6,8 +6,8 @@ from pathlib import Path
 
 from deeptutor.multi_user.models import KnowledgeResource
 
-from .pipelines.cheap_first.book_catalog import TreeCatalogBuilder
-from .pipelines.tm_fts.storage import read_parse_signatures
+from .pipelines.library_search.book_catalog import TreeCatalogBuilder
+from .pipelines.library_search.fulltext_index.storage import read_parse_signatures
 from .tm_blocks.models import TmBlocksDocument
 from .tm_blocks.ocr_adapters import OcrAdapterRegistry
 from .tm_blocks.page_text import PageText, PageTextBuilder

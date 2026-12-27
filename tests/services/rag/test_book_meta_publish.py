@@ -187,7 +187,7 @@ def test_response_adds_book_title_and_bib_to_kb_sources_only(tmp_path):
         classify_kb_search,
         finalize_search_response,
     )
-    from deeptutor.services.rag.pipelines.cheap_first.web_fallback import WebResult
+    from deeptutor.services.rag.pipelines.library_search.web_fallback import WebResult
 
     web = finalize_search_response(
         kb_response=classify_kb_search(result={}, sources=[], threshold=0.5),

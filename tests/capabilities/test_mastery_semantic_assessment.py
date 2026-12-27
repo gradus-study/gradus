@@ -55,7 +55,7 @@ def prepare_sources(service, progress):
     from deeptutor.access.knowledge import resolve_for_rag
     from deeptutor.learning import lesson_evidence
     from deeptutor.learning.models import TopicMetadata, TopicSource, TopicSourceKind
-    from deeptutor.services.rag.pipelines.tm_fts import storage
+    from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
     from deeptutor.services.rag.source_pages import SourceRef, source_digest
     from tests._support.pdf_fixtures import PDFBuilder
 
@@ -68,9 +68,9 @@ def prepare_sources(service, progress):
     pdf.add_page().text((20, 30), "Synthetic alpha and beta evidence.")
     pdf.write(pdf_path)
     version = directory / "version-1"
-    storage.create_database(version / "tm_fts.sqlite3").close()
+    storage.create_database(version / "fulltext_index.sqlite3").close()
     storage.LocatorSchema.write_metadata(version)
-    (directory / "metadata.json").write_text(json.dumps({"rag_provider": "tm_fts"}))
+    (directory / "metadata.json").write_text(json.dumps({"rag_provider": "library_search"}))
     ref = SourceRef(
         kb_ref="test-kb",
         document_key="lesson.pdf",

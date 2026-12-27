@@ -659,7 +659,9 @@ class ReflowPageReader:
         cache_root: Path,
         source_file_path: Path,
     ) -> dict[str, Any]:
-        from deeptutor.services.rag.pipelines.tm_fts.storage import read_parse_signatures
+        from deeptutor.services.rag.pipelines.library_search.fulltext_index.storage import (
+            read_parse_signatures,
+        )
         from deeptutor.services.rag.source_visuals import _SOURCE_DIGESTS
         from deeptutor.services.workspace.context import current_workspace_id
         from deeptutor.utils import pdf_backend

@@ -207,7 +207,7 @@ class _PreviewSourceRows:
         chunk read again keeps that id while its ``score`` and ``content``
         change, so neither field may take part in identity.
 
-        ``tm_fts`` drops the chunk id but emits one row per chunk, each
+        ``fulltext_index`` drops the chunk id but emits one row per chunk, each
         carrying the page's ``block_ids``. Several chunks can share a page, so
         the page alone cannot name them; the sorted block ids distinguish
         them. Rows from pipelines without block ids fall back to the page plus
@@ -245,7 +245,7 @@ class _PreviewSourceRows:
             )
             if block_ids:
                 return f"blocks:{scope}:{page}:{chr(0).join(block_ids)}"
-            # ``tm_fts`` rows carry ``snippet`` rather than ``content``;
+            # ``fulltext_index`` rows carry ``snippet`` rather than ``content``;
             # either is the passage whose opening separates chunks that share
             # a page.
             passage = (

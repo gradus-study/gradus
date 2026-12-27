@@ -56,7 +56,7 @@ def test_create_kb_does_not_require_llm_precheck(monkeypatch, tmp_path: Path) ->
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases",
-            data={"name": "kb-new", "rag_provider": "cheap_first"},
+            data={"name": "kb-new", "rag_provider": "library_search"},
             files=_upload_payload(),
         )
 
@@ -64,14 +64,14 @@ def test_create_kb_does_not_require_llm_precheck(monkeypatch, tmp_path: Path) ->
     body = response.json()
     assert body["name"] == "kb-new"
     assert isinstance(body.get("task_id"), str) and body["task_id"]
-    assert manager.config["knowledge_bases"]["kb-new"]["rag_provider"] == "cheap_first"
+    assert manager.config["knowledge_bases"]["kb-new"]["rag_provider"] == "library_search"
     assert manager.config["knowledge_bases"]["kb-new"]["needs_reindex"] is False
     assert manager.config["knowledge_bases"]["kb-new"]["status"] == "ready"
     assert (manager.base_dir / "kb-new" / "version-1").is_dir()
 
 
-def test_create_coerces_legacy_provider_to_cheap_first(monkeypatch, tmp_path: Path) -> None:
-    """Unknown/removed provider strings silently normalize to cheap_first."""
+def test_create_coerces_legacy_provider_to_library_search(monkeypatch, tmp_path: Path) -> None:
+    """Unknown/removed provider strings silently normalize to library_search."""
     manager = knowledge_router_module.current_kb_manager()
 
     with TestClient(_build_app(), headers=auth_headers()) as client:
@@ -82,13 +82,13 @@ def test_create_coerces_legacy_provider_to_cheap_first(monkeypatch, tmp_path: Pa
         )
 
     assert response.status_code == 200
-    assert manager.config["knowledge_bases"]["kb-legacy"]["rag_provider"] == "cheap_first"
+    assert manager.config["knowledge_bases"]["kb-legacy"]["rag_provider"] == "library_search"
     assert manager.config["knowledge_bases"]["kb-legacy"]["status"] == "ready"
 
 
 @pytest.mark.parametrize("form", [{}, {"rag_provider": ""}])
-def test_create_defaults_new_kb_to_cheap_first(monkeypatch, tmp_path: Path, form) -> None:
-    """A new KB with no provider named gets cheap_first, not the legacy default."""
+def test_create_defaults_new_kb_to_library_search(monkeypatch, tmp_path: Path, form) -> None:
+    """A new KB with no provider named gets library_search, not the legacy default."""
     manager = knowledge_router_module.current_kb_manager()
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
@@ -98,7 +98,7 @@ def test_create_defaults_new_kb_to_cheap_first(monkeypatch, tmp_path: Path, form
         )
 
     assert response.status_code == 200
-    assert manager.config["knowledge_bases"]["kb-default"]["rag_provider"] == "cheap_first"
+    assert manager.config["knowledge_bases"]["kb-default"]["rag_provider"] == "library_search"
     assert manager.config["knowledge_bases"]["kb-default"]["status"] == "ready"
 
 
@@ -108,7 +108,7 @@ def test_create_rejects_invalid_files_before_registering_kb(monkeypatch, tmp_pat
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases",
-            data={"name": "kb-invalid", "rag_provider": "cheap_first"},
+            data={"name": "kb-invalid", "rag_provider": "library_search"},
             files=_invalid_upload_payload(),
         )
 
@@ -123,7 +123,7 @@ def test_create_rejects_invalid_kb_name_before_registering_kb(monkeypatch, tmp_p
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases",
-            data={"name": "bad/name", "rag_provider": "cheap_first"},
+            data={"name": "bad/name", "rag_provider": "library_search"},
             files=_upload_payload(),
         )
 
@@ -137,7 +137,7 @@ def test_create_normalizes_uploaded_extension_to_lowercase(monkeypatch, tmp_path
     with TestClient(_build_app(), headers=auth_headers()) as client:
         response = client.post(
             "/api/knowledge-bases",
-            data={"name": "kb-uppercase", "rag_provider": "cheap_first"},
+            data={"name": "kb-uppercase", "rag_provider": "library_search"},
             files=_uppercase_upload_payload(),
         )
 
@@ -167,7 +167,7 @@ def test_initialization_task_installs_owner_scope_and_restores_caller(
     from deeptutor.knowledge.initializer import KnowledgeBaseInitializer
 
     initializer = KnowledgeBaseInitializer(
-        "kb", base_dir=str(manager.base_dir), owner=owner, rag_provider="cheap_first"
+        "kb", base_dir=str(manager.base_dir), owner=owner, rag_provider="library_search"
     )
     initializer.process_documents = process_documents
     token = set_current_user(ambient)
@@ -189,7 +189,7 @@ def test_upload_returns_409_when_kb_needs_reindex(monkeypatch, tmp_path: Path) -
         "legacy-kb",
         {
             "path": "legacy-kb",
-            "rag_provider": "cheap_first",
+            "rag_provider": "library_search",
             "needs_reindex": True,
             "status": "needs_reindex",
         },
@@ -210,7 +210,7 @@ def test_upload_ready_kb_returns_task_id(monkeypatch, tmp_path: Path) -> None:
         "ready-kb",
         {
             "path": "ready-kb",
-            "rag_provider": "cheap_first",
+            "rag_provider": "library_search",
             "needs_reindex": False,
             "status": "ready",
         },
@@ -235,7 +235,7 @@ def test_upload_queues_real_processing_task_and_persists_start_state(
         "ready-kb",
         {
             "path": "ready-kb",
-            "rag_provider": "cheap_first",
+            "rag_provider": "library_search",
             "needs_reindex": False,
             "status": "ready",
         },

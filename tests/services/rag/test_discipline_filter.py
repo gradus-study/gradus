@@ -14,13 +14,13 @@ import time
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.config import (
+from deeptutor.services.rag.pipelines.library_search.config import (
     DEFAULT_SECONDARY_LABEL_WEIGHT,
     DISCIPLINE_FILTER_ENV,
     SECONDARY_LABEL_WEIGHT_ENV,
-    CheapFirstConfig,
+    LibrarySearchConfig,
 )
-from deeptutor.services.rag.pipelines.cheap_first.discipline_filter import (
+from deeptutor.services.rag.pipelines.library_search.discipline_filter import (
     GLOSSES,
     DisciplineFtsExecutor,
     build_classifier_prompt,
@@ -30,25 +30,25 @@ from deeptutor.services.rag.pipelines.cheap_first.discipline_filter import (
     normalize_disciplines,
     parse_classifier_reply,
 )
-from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import (
+from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
     BookLabels,
     LaneScope,
     ScopeCatalog,
 )
-from deeptutor.services.rag.pipelines.cheap_first.final_sources import (
+from deeptutor.services.rag.pipelines.library_search.final_sources import (
     order_with_windows,
     select_layered,
 )
-from deeptutor.services.rag.pipelines.cheap_first.gate import (
+from deeptutor.services.rag.pipelines.library_search.gate import (
     rank_scored_candidates,
 )
-from deeptutor.services.rag.pipelines.cheap_first.lanes import LaneProposal, LaneQueryWriter
-from deeptutor.services.rag.pipelines.cheap_first.pipeline import CheapFirstPipeline
-from deeptutor.services.rag.pipelines.cheap_first.type_index import select_type_fit_pool
-from deeptutor.services.rag.pipelines.cheap_first.unified_pool import (
+from deeptutor.services.rag.pipelines.library_search.lanes import LaneProposal, LaneQueryWriter
+from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
+from deeptutor.services.rag.pipelines.library_search.type_index import select_type_fit_pool
+from deeptutor.services.rag.pipelines.library_search.unified_pool import (
     phase_normalized,
 )
-from tests.services.rag.test_cheap_first_pipeline import FakeJudge, _build, _config
+from tests.services.rag.test_library_search_pipeline import FakeJudge, _build, _config
 
 # New-style labels: ``discipline`` is the main discipline, ``fine_discipline`` the free-text label.
 META = {
@@ -187,7 +187,7 @@ def test_index_includes_additional_pairs_once_and_preserves_legacy_primary(tmp_p
 
 
 def test_pipeline_scope_and_legacy_classifier_receive_additional_membership(tmp_path):
-    from deeptutor.services.rag.pipelines.cheap_first.discipline_scope import (
+    from deeptutor.services.rag.pipelines.library_search.discipline_scope import (
         GivenDiscipline,
         ScopeBoard,
     )
@@ -214,7 +214,7 @@ def test_pipeline_scope_and_legacy_classifier_receive_additional_membership(tmp_
         seen.append(index)
         return ["概率论", "math"]
 
-    pipeline = CheapFirstPipeline(str(tmp_path), discipline_classifier=classify)
+    pipeline = LibrarySearchPipeline(str(tmp_path), discipline_classifier=classify)
     config = _config(discipline_filter="on")
     given = GivenDiscipline(main="math", source="course")
     catalog, status = pipeline._scope_setup(config, "books", None, given)
@@ -267,25 +267,25 @@ def test_classifier_failure_means_no_labels():
 
 def test_config_modes_and_three_default_rounds(monkeypatch):
     monkeypatch.delenv(DISCIPLINE_FILTER_ENV, raising=False)
-    assert CheapFirstConfig.from_env().discipline_filter == "auto"
-    assert CheapFirstConfig.from_env().max_rounds == 3
+    assert LibrarySearchConfig.from_env().discipline_filter == "auto"
+    assert LibrarySearchConfig.from_env().max_rounds == 3
     monkeypatch.setenv(DISCIPLINE_FILTER_ENV, "0")
-    assert CheapFirstConfig.from_env().discipline_filter == "off"
+    assert LibrarySearchConfig.from_env().discipline_filter == "off"
     monkeypatch.setenv(DISCIPLINE_FILTER_ENV, "1")
-    assert CheapFirstConfig.from_env().discipline_filter == "on"
+    assert LibrarySearchConfig.from_env().discipline_filter == "on"
     with pytest.raises(ValueError):
-        CheapFirstConfig(discipline_filter="maybe")
+        LibrarySearchConfig(discipline_filter="maybe")
 
 
 def test_secondary_label_weight_config(monkeypatch):
-    assert CheapFirstConfig.from_env({}).secondary_label_weight == DEFAULT_SECONDARY_LABEL_WEIGHT
+    assert LibrarySearchConfig.from_env({}).secondary_label_weight == DEFAULT_SECONDARY_LABEL_WEIGHT
     assert (
-        CheapFirstConfig.from_env({SECONDARY_LABEL_WEIGHT_ENV: "0.35"}).secondary_label_weight
+        LibrarySearchConfig.from_env({SECONDARY_LABEL_WEIGHT_ENV: "0.35"}).secondary_label_weight
         == 0.35
     )
     for raw in ("-0.1", "1.1", "nan"):
         assert (
-            CheapFirstConfig.from_env({SECONDARY_LABEL_WEIGHT_ENV: raw}).secondary_label_weight
+            LibrarySearchConfig.from_env({SECONDARY_LABEL_WEIGHT_ENV: raw}).secondary_label_weight
             == DEFAULT_SECONDARY_LABEL_WEIGHT
         )
 
@@ -488,7 +488,7 @@ def test_content_for_the_answer_writer_marks_backfill_sources():
         {"title": "A", "locator_kind": "page", "page": 1, "text": "in"},
         {"title": "B", "locator_kind": "page", "page": 2, "text": "out", "backfill": True},
     ]
-    content = CheapFirstPipeline._content_from_sources(sources)
+    content = LibrarySearchPipeline._content_from_sources(sources)
     assert content.count("[补位:非本学科]") == 1 and "[补位:非本学科] [B · page 2]" in content
 
 
@@ -503,7 +503,7 @@ def test_content_for_the_answer_writer_marks_a_discipline_fallback_source():
             "discipline_fallback": True,
         },
     ]
-    content = CheapFirstPipeline._content_from_sources(sources)
+    content = LibrarySearchPipeline._content_from_sources(sources)
     assert "[补位:学科不适配] [C · page 3]" in content
 
 
@@ -747,7 +747,7 @@ class _Client:
 
 
 def test_the_real_writer_prompt_reply_and_parse_failure(tmp_path):
-    from deeptutor.services.rag.pipelines.cheap_first.lanes import LLMLaneQueryWriter
+    from deeptutor.services.rag.pipelines.library_search.lanes import LLMLaneQueryWriter
 
     config = _config()
     good = _Client(
@@ -778,7 +778,7 @@ def test_the_real_writer_prompt_reply_and_parse_failure(tmp_path):
     asyncio.run(
         plain.propose(
             __import__(
-                "deeptutor.services.rag.pipelines.cheap_first.language", fromlist=["QueryText"]
+                "deeptutor.services.rag.pipelines.library_search.language", fromlist=["QueryText"]
             ).QueryText("q"),
             round_no=1,
             used=(),
@@ -792,7 +792,7 @@ def test_the_real_writer_prompt_reply_and_parse_failure(tmp_path):
 
 
 def test_non_json_writer_reply_gives_an_empty_failed_scope(tmp_path):
-    from deeptutor.services.rag.pipelines.cheap_first.lanes import LLMLaneQueryWriter
+    from deeptutor.services.rag.pipelines.library_search.lanes import LLMLaneQueryWriter
 
     config = _config()
     labels = BookLabels.load(tmp_path)
@@ -803,9 +803,9 @@ def test_non_json_writer_reply_gives_an_empty_failed_scope(tmp_path):
     junk = _Client("not json at all")
     writer = LLMLaneQueryWriter("en", config, junk)
     board = __import__(
-        "deeptutor.services.rag.pipelines.cheap_first.discipline_scope", fromlist=["ScopeBoard"]
+        "deeptutor.services.rag.pipelines.library_search.discipline_scope", fromlist=["ScopeBoard"]
     ).ScopeBoard(ScopeCatalog(load_labels(META)))
-    from deeptutor.services.rag.pipelines.cheap_first.language import QueryText
+    from deeptutor.services.rag.pipelines.library_search.language import QueryText
 
     proposal = asyncio.run(
         writer.propose(

@@ -58,7 +58,7 @@ def library_api(make_user, monkeypatch):
 
 def test_library_access_and_material_adders(library_api):
     call, users = library_api
-    created = call("owner", "POST", "", data={"name": "shared", "rag_provider": "cheap_first"})
+    created = call("owner", "POST", "", data={"name": "shared", "rag_provider": "library_search"})
     assert created.status_code == 200, created.text
     ref = "/account:owner:kb:shared"
     path = users["owner"].scope.root / "knowledge_bases" / "shared"
@@ -137,9 +137,9 @@ def test_library_create_permission_can_be_revoked(library_api):
         )
     finally:
         writer.close()
-    denied = call("owner", "POST", "", data={"name": "blocked", "rag_provider": "cheap_first"})
+    denied = call("owner", "POST", "", data={"name": "blocked", "rag_provider": "library_search"})
     assert denied.status_code == 403, denied.text
-    admin = call("operator", "POST", "", data={"name": "admin", "rag_provider": "cheap_first"})
+    admin = call("operator", "POST", "", data={"name": "admin", "rag_provider": "library_search"})
     assert admin.status_code == 200, admin.text
 
 
@@ -152,7 +152,7 @@ def test_library_group_grant_and_revoke(library_api):
             "",
             data={
                 "name": "group-shared",
-                "rag_provider": "cheap_first",
+                "rag_provider": "library_search",
             },
         ).status_code
         == 200
@@ -200,7 +200,7 @@ def test_library_delete_requires_owner_or_admin(library_api, route, deleter):
             "",
             data={
                 "name": "shared",
-                "rag_provider": "cheap_first",
+                "rag_provider": "library_search",
             },
         ).status_code
         == 200
@@ -242,7 +242,7 @@ def test_library_recreation_drops_access_list(library_api):
                 "",
                 data={
                     "name": "shared",
-                    "rag_provider": "cheap_first",
+                    "rag_provider": "library_search",
                 },
             ).status_code
             == 200
@@ -286,7 +286,7 @@ def test_library_move_requires_adder_and_preserves_metadata(library_api, folder)
             "",
             data={
                 "name": "shared",
-                "rag_provider": "cheap_first",
+                "rag_provider": "library_search",
             },
         ).status_code
         == 200
@@ -356,7 +356,7 @@ def test_library_access_list_preserves_publication(library_api, access):
             "",
             data={
                 "name": "textbooks",
-                "rag_provider": "cheap_first",
+                "rag_provider": "library_search",
             },
         ).status_code
         == 200
@@ -410,7 +410,7 @@ def test_grant_racing_a_deletion_leaves_nothing_for_a_recreated_library(library_
     ref = "/account:owner:kb:shared"
     assert (
         call(
-            "owner", "POST", "", data={"name": "shared", "rag_provider": "cheap_first"}
+            "owner", "POST", "", data={"name": "shared", "rag_provider": "library_search"}
         ).status_code
         == 200
     )
@@ -452,7 +452,7 @@ def test_grant_racing_a_deletion_leaves_nothing_for_a_recreated_library(library_
 
     assert (
         call(
-            "owner", "POST", "", data={"name": "shared", "rag_provider": "cheap_first"}
+            "owner", "POST", "", data={"name": "shared", "rag_provider": "library_search"}
         ).status_code
         == 200
     )
@@ -482,7 +482,7 @@ def test_creating_a_library_clears_stale_access_rows_for_its_name(library_api):
     assert _access_rows("account:owner:kb:ghost")
 
     assert (
-        call("owner", "POST", "", data={"name": "ghost", "rag_provider": "cheap_first"}).status_code
+        call("owner", "POST", "", data={"name": "ghost", "rag_provider": "library_search"}).status_code
         == 200
     )
     assert _access_rows("account:owner:kb:ghost") == []
@@ -499,7 +499,7 @@ def test_failed_deletion_keeps_the_access_list(library_api, monkeypatch):
     call, _ = library_api
     ref = "/account:owner:kb:kept"
     assert (
-        call("owner", "POST", "", data={"name": "kept", "rag_provider": "cheap_first"}).status_code
+        call("owner", "POST", "", data={"name": "kept", "rag_provider": "library_search"}).status_code
         == 200
     )
     granted = call(
@@ -528,7 +528,7 @@ def test_only_an_unanswered_access_check_asks_to_retry(library_api, monkeypatch,
         raise Denied(category)
 
     monkeypatch.setattr("deeptutor.access.library._delete_library_access_locked", failing)
-    form = {"name": "notes", "rag_provider": "cheap_first"}
+    form = {"name": "notes", "rag_provider": "library_search"}
     assert call("owner", "POST", "", data=form).status_code == status
 
 
@@ -549,7 +549,7 @@ def test_a_library_without_its_folder_is_unregistered(library_api, monkeypatch, 
     def full(*args, **kwargs):
         raise OSError(errno.ENOSPC, "No space left on device", "/srv/data/x")
 
-    form = {"name": "notes", "rag_provider": "cheap_first"}
+    form = {"name": "notes", "rag_provider": "library_search"}
     with monkeypatch.context() as patch:
         patch.setattr("deeptutor.knowledge.initializer.atomic_write_json", full)
         assert call(user, "POST", "", data=form).status_code == 500

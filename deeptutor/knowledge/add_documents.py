@@ -390,9 +390,9 @@ class DocumentAdder:
         if not new_files:
             return DocumentIndexResult(processed_files=[], failures=[])
 
-        # cheap_first audits raw/ coverage after every add_documents call.
+        # library_search audits raw/ coverage after every add_documents call.
         # Sending the whole staged list in one call keeps folder sync at one
-        # version (#2173) and lets multi-file cheap_first/tm_fts batches satisfy
+        # version (#2173) and lets multi-file library_search batches satisfy
         # coverage in a single transaction. A single file stays on the per-file
         # path, and a batch that throws falls back there so one bad file does
         # not discard the others.

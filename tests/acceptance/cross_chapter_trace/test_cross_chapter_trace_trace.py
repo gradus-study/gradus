@@ -8,18 +8,18 @@ Binding names: trace blocks `fragment_merge` {candidates, merged, reverted_budge
 `section_header` (tested in test_cross_chapter_trace_section.py). The exact trace placement is not fixed,
 so the blocks are searched recursively in the pipeline result (any dict level under result["retrieval"]).
 
-Config knob: the reservation depth field of CheapFirstConfig. The binding name is
+Config knob: the reservation depth field of LibrarySearchConfig. The binding name is
 `concept_reserved_rows` (the existing field) or a renamed field. Resolution order (documented fallback):
 the first of KNOB_NAMES present as a dataclass field; otherwise the single field whose name contains
 "concept", "reserv" or "seat", and ends with "rows" or "depth". The DEFAULT is read from the dataclass
 default, never hardcoded.
 
 Interface assumptions (the implementation must match these):
-  T1  CheapFirstPipeline(...).search(query, kb, intent=...) returns result["sources"] (list of dicts with
+  T1  LibrarySearchPipeline(...).search(query, kb, intent=...) returns result["sources"] (list of dicts with
       chunk_id, document_key, page_index, text, merged_neighbour when merged) and result["retrieval"] with
       a trace that carries the blocks above somewhere (recursive search).
   T2  cap CONCEPT_RESERVED_MAX == 48 in config.py.
-  T3  CheapFirstConfig.from_env(environ) and the env name CONCEPT_RESERVED_ROWS_ENV in config.py (optional
+  T3  LibrarySearchConfig.from_env(environ) and the env name CONCEPT_RESERVED_ROWS_ENV in config.py (optional
       check: skipped only when the constant does not exist; a missing constant is not a failure).
 """
 # MIT-licensed project file (not derived from DeepTutor sources).
@@ -40,8 +40,8 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from deeptutor.services.rag.pipelines.cheap_first import config as cfg_module  # noqa: E402
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search import config as cfg_module  # noqa: E402
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig  # noqa: E402
 
 # Helpers are shared with the section gates and the hidden holdout (loaded by path).
 _CROSSCH1 = (
@@ -87,8 +87,8 @@ def _fail(what: str) -> None:
 
 
 def knob_name() -> str:
-    """The reservation depth field of CheapFirstConfig (documented fallback, see module docstring)."""
-    fields = {field.name: field for field in dataclasses.fields(CheapFirstConfig)}
+    """The reservation depth field of LibrarySearchConfig (documented fallback, see module docstring)."""
+    fields = {field.name: field for field in dataclasses.fields(LibrarySearchConfig)}
     for name in KNOB_NAMES:
         if name in fields:
             return name
@@ -101,13 +101,13 @@ def knob_name() -> str:
     ]
     if len(matches) == 1:
         return matches[0]
-    _fail(f"a concept reservation depth field in CheapFirstConfig (found {matches})")
+    _fail(f"a concept reservation depth field in LibrarySearchConfig (found {matches})")
     return ""
 
 
 def knob_default() -> int:
     """The configured default, read from the dataclass, not hardcoded."""
-    field = {f.name: f for f in dataclasses.fields(CheapFirstConfig)}[knob_name()]
+    field = {f.name: f for f in dataclasses.fields(LibrarySearchConfig)}[knob_name()]
     if field.default is dataclasses.MISSING:
         _fail("a default value for the concept reservation depth field")
     return field.default
@@ -194,7 +194,7 @@ def test_env_variable_sets_the_depth_when_the_constant_exists() -> None:
     env_name = getattr(cfg_module, "CONCEPT_RESERVED_ROWS_ENV", None)
     if env_name is None:
         pytest.skip("no env-name constant for the depth knob (renamed knob)")
-    config = CheapFirstConfig.from_env({env_name: "3"})
+    config = LibrarySearchConfig.from_env({env_name: "3"})
     assert getattr(config, knob_name()) == 3
 
 

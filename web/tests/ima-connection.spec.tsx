@@ -46,7 +46,7 @@ function renderModal(onClose = vi.fn()) {
       initialSource="ima"
       providers={[
         { id: "ima", name: "IMA", description: "Remote", linkable: true },
-        { id: "cheap_first", name: "Cheap First", description: "Local" },
+        { id: "library_search", name: "Library search", description: "Local" },
       ]}
       uploadPolicy={DEFAULT_UPLOAD_POLICY}
       onCreate={vi.fn(async () => {})}

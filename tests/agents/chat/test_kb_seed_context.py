@@ -225,7 +225,7 @@ async def test_run_seeds_coexisting_kb_but_not_owned_vault(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Issue #650: an Obsidian vault owning the turn must NOT suppress seeding of
-    # a co-selected CheapFirst KB. The vault itself is read via its own tools,
+    # a co-selected LibrarySearch KB. The vault itself is read via its own tools,
     # so it is excluded from rag seeding.
     def _fake_meta(ref: str):
         if ref == "myvault":
@@ -247,7 +247,7 @@ async def test_run_seeds_coexisting_kb_but_not_owned_vault(
     await _run(pipeline, context)
 
     seeded = {e["kwargs"]["kb_name"] for e in registry.executed if e["name"] == "rag"}
-    assert seeded == {"kb-plain"}  # vault excluded, CheapFirst KB seeded
+    assert seeded == {"kb-plain"}  # vault excluded, LibrarySearch KB seeded
     turn_context = client.calls[0]["messages"][-1]["content"]
     assert "## kb-plain" in turn_context
     assert "## myvault" not in turn_context

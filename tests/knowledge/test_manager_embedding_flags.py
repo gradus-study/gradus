@@ -51,7 +51,7 @@ def test_in_progress_empty_version_dir_does_not_mark_new_kb_reindex(
         },
     )
 
-    # The CheapFirst writer allocates version-N before it has persisted docstore.json.
+    # The LibrarySearch writer allocates version-N before it has persisted docstore.json.
     (tmp_path / "new-kb" / "version-1").mkdir(parents=True)
 
     reloaded = KnowledgeBaseManager(base_dir=str(tmp_path))
@@ -84,7 +84,7 @@ def test_ready_fts_version_ignores_active_embedding_signature(
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
     manager.config.setdefault("knowledge_bases", {})["old-kb"] = {
         "path": "old-kb",
-        "rag_provider": "cheap_first",
+        "rag_provider": "library_search",
     }
     manager._save_config()
 
@@ -107,8 +107,8 @@ def test_ready_non_embedding_provider_version_does_not_mark_reindex(
     (version_dir / "meta.json").write_text(
         json.dumps(
             {
-                "provider": "tm_fts",
-                "signature": "tm_fts",
+                "provider": "library_search",
+                "signature": "library_search",
                 "version": "version-1",
             }
         ),
@@ -120,7 +120,7 @@ def test_ready_non_embedding_provider_version_does_not_mark_reindex(
                 "knowledge_bases": {
                     "fts-kb": {
                         "path": "fts-kb",
-                        "rag_provider": "tm_fts",
+                        "rag_provider": "library_search",
                         "needs_reindex": True,
                         "embedding_mismatch": True,
                     }
@@ -132,10 +132,10 @@ def test_ready_non_embedding_provider_version_does_not_mark_reindex(
 
     manager = KnowledgeBaseManager(base_dir=str(tmp_path))
     entry = manager.config["knowledge_bases"]["fts-kb"]
-    assert entry["rag_provider"] == "tm_fts"
+    assert entry["rag_provider"] == "library_search"
     assert entry.get("needs_reindex", False) is False
     assert entry.get("embedding_mismatch", False) is False
-    assert entry["index_versions"][0]["signature"] == "tm_fts"
+    assert entry["index_versions"][0]["signature"] == "library_search"
 
 
 def test_ready_status_records_last_indexed_only_when_index_changes(

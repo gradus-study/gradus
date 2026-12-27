@@ -18,8 +18,8 @@ from deeptutor.learning.grader import Grader
 from deeptutor.learning.models import PendingQuestion
 from deeptutor.services.jev.config import DEFAULT_JEV_MODEL
 from deeptutor.services.jev_thresholds import JevThresholds
-from deeptutor.services.rag.pipelines.cheap_first.jev_client import JevClient
-from deeptutor.services.rag.pipelines.cheap_first.prompt_pack import CheapFirstPrompts
+from deeptutor.services.rag.pipelines.library_search.jev_client import JevClient
+from deeptutor.services.rag.pipelines.library_search.prompt_pack import LibrarySearchPrompts
 from tests.learning.exercise_fakes import single_exercise_picker
 
 JEV_URL = "https://openrouter.ai/api/alpha/decisions"
@@ -27,9 +27,9 @@ JEV_KEY = "synthetic-jev-key"
 
 
 def _configure_jev_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_URL", JEV_URL)
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_MODEL", DEFAULT_JEV_MODEL)
-    monkeypatch.setenv("DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV", "OPENROUTER_API_KEY")
+    monkeypatch.setenv("DEEPTUTOR_JEV_URL", JEV_URL)
+    monkeypatch.setenv("DEEPTUTOR_JEV_MODEL", DEFAULT_JEV_MODEL)
+    monkeypatch.setenv("DEEPTUTOR_JEV_API_KEY_ENV", "OPENROUTER_API_KEY")
     monkeypatch.setenv("OPENROUTER_API_KEY", JEV_KEY)
 
 
@@ -61,7 +61,7 @@ def wire_bodies(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
 
 
 def _assert_notice_leads(body: dict) -> None:
-    notice = CheapFirstPrompts.state_notice()
+    notice = LibrarySearchPrompts.state_notice()
     state = body["state"]
     assert state.startswith(f"{notice}\n")
     assert len(state) > len(notice) + 1
@@ -86,7 +86,7 @@ def test_post_prepends_the_prompt_pack_notice_once_and_does_not_mutate_the_body(
     capture = _Capture()
     body = {"model": "jev", "state": "题目：x", "questions": {}}
     asyncio.run(_client(capture).post(body))
-    notice = CheapFirstPrompts.state_notice()
+    notice = LibrarySearchPrompts.state_notice()
     sent = json.loads(capture.content)
     assert sent["state"] == f"{notice}\n题目：x"
     assert body["state"] == "题目：x"
@@ -136,11 +136,11 @@ def test_thresholds_match_the_literals_dev_shipped_before_this_pr() -> None:
 
     Literals by file:
 
-    * ``cheap_first/config.py``: Q-GATE 2.0, type 0.3, figure 0.3,
+    * ``library_search/config.py``: Q-GATE 2.0, type 0.3, figure 0.3,
       degraded-before-web 1.4, final floor 0.0, window seed 1.0,
       concept soft min 1.2, concept cover min 1.6.
-    * ``cheap_first/judge.py``: fit 0.5; parse default 0.5.
-    * ``cheap_first/web_fallback.py``: confidence 0.5.
+    * ``library_search/judge.py``: fit 0.5; parse default 0.5.
+    * ``library_search/web_fallback.py``: confidence 0.5.
     * ``learning/course_config.py``: 0.85 auto-attach min, 0.25 margin,
       0.40 candidate min, 0.85 shift-other min, 0.30 shift-current max.
     * ``learning/course_draft.py``: draft relevance 0.5.
@@ -154,12 +154,12 @@ def test_thresholds_match_the_literals_dev_shipped_before_this_pr() -> None:
     """
     from deeptutor.learning.course_draft import JEV_THRESHOLD
     from deeptutor.learning.grader import GraderConfig
-    from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-    from deeptutor.services.rag.pipelines.cheap_first.web_fallback import (
+    from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+    from deeptutor.services.rag.pipelines.library_search.web_fallback import (
         _CONFIDENCE_THRESHOLD,
     )
 
-    config = CheapFirstConfig()
+    config = LibrarySearchConfig()
     assert config.qgate_threshold == 2.0
     assert config.type_threshold == 0.3
     assert config.figure_threshold == 0.3
@@ -521,7 +521,7 @@ def test_exercise_index_full_difficulty_batch_fits_the_state_budget() -> None:
     ]
     difficulty = ChapterDifficulty(None, model="jev-fixture")
     body = difficulty._difficulty_body(problems, title="第 1 章 数与式")
-    notice = CheapFirstPrompts.state_notice()
+    notice = LibrarySearchPrompts.state_notice()
     assert len(notice) + 1 + len(body["state"]) <= fill_blank_jev.STATE_CHARS
     assert len(body["questions"]) == 60
     assert "第 60 项" in body["state"]

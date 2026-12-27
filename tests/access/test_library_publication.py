@@ -219,7 +219,7 @@ def test_knowledge_toggle_and_delete_routes_use_publication(publication, request
     assert manager.get_kb_entry("book") is None
 
 
-NEW_LIBRARY = {"name": "created", "rag_provider": "cheap_first"}
+NEW_LIBRARY = {"name": "created", "rag_provider": "library_search"}
 
 
 def test_admin_create_route_publishes_before_it_makes_the_library(publication, request_as):

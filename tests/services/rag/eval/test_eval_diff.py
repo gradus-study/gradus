@@ -39,7 +39,7 @@ def _report(
     return {
         "dataset": "set",
         "kb": "kb1",
-        "provider": "cheap_first",
+        "provider": "library_search",
         "k": k,
         "mode": "",
         "duration_seconds": 0.1,

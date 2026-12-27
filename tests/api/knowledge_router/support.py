@@ -67,13 +67,13 @@ def _uppercase_upload_payload() -> list[tuple[str, tuple[str, bytes, str]]]:
     return [("files", ("报告.PDF", b"%PDF-1.4\n", "application/pdf"))]
 
 
-def _write_ready_cheap_first_version(kb_dir: Path) -> None:
+def _write_ready_library_search_version(kb_dir: Path) -> None:
     version_dir = kb_dir / "version-1"
     version_dir.mkdir(parents=True, exist_ok=True)
     (version_dir / "docstore.json").write_text("{}", encoding="utf-8")
     (version_dir / "index_store.json").write_text("{}", encoding="utf-8")
     (version_dir / "meta.json").write_text(
-        json.dumps({"provider": "cheap_first", "signature": "sig", "version": "version-1"}),
+        json.dumps({"provider": "library_search", "signature": "sig", "version": "version-1"}),
         encoding="utf-8",
     )
     seed_ready_fts(version_dir)
@@ -97,7 +97,7 @@ def _ready_kb_manager(tmp_path: Path, name: str = "kb"):
         name,
         {
             "path": name,
-            "rag_provider": "cheap_first",
+            "rag_provider": "library_search",
             "needs_reindex": False,
             "status": "ready",
         },
@@ -123,7 +123,7 @@ def _config_library(monkeypatch, tmp_path: Path) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     catalog = root / "kb_config.json"
     catalog.write_text(
-        json.dumps({"knowledge_bases": {"demo": {"path": "demo", "rag_provider": "cheap_first"}}}),
+        json.dumps({"knowledge_bases": {"demo": {"path": "demo", "rag_provider": "library_search"}}}),
         encoding="utf-8",
     )
     (root / "demo").mkdir()
@@ -134,14 +134,14 @@ def _write_upload_task_kb(tmp_path: Path) -> Path:
     base_dir = knowledge_router_module.current_kb_base_dir()
     kb_dir = base_dir / "kb"
     (kb_dir / "raw").mkdir(parents=True)
-    _write_ready_cheap_first_version(kb_dir)
+    _write_ready_library_search_version(kb_dir)
     (base_dir / "kb_config.json").write_text(
         json.dumps(
             {
                 "knowledge_bases": {
                     "kb": {
                         "path": "kb",
-                        "rag_provider": "cheap_first",
+                        "rag_provider": "library_search",
                         "status": "ready",
                     }
                 }

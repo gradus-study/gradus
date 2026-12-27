@@ -58,7 +58,7 @@ from .attachments import (
 )
 from .doc_weights import kb_config_entry
 from .index_probe import latest_ready_provider_version
-from .pipelines.cheap_first.coverage import indexed_and_unread_documents
+from .pipelines.library_search.coverage import indexed_and_unread_documents
 from .upload_submission import UploadSubmission
 
 logger = logging.getLogger(__name__)
@@ -462,7 +462,7 @@ def _library_reading(session_id: str, attachment_id: str, filename: str) -> _Rea
 
 
 def _searchable(kb_dir: Path) -> Collection[str]:
-    version = latest_ready_provider_version(kb_dir, "cheap_first")
+    version = latest_ready_provider_version(kb_dir, "library_search")
     directory = Path(str(version["storage_path"])) if version else None
     return indexed_and_unread_documents(kb_dir, directory)[0]
 

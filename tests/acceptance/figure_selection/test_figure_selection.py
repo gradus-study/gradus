@@ -7,11 +7,11 @@ Imports of new names are lazy, so each test reports its own missing interface.
 
 Required interface (fixed names):
 
-1. deeptutor/services/rag/pipelines/cheap_first/config.py
-   CheapFirstConfig.figure_threshold: float = 0.3
-   env DEEPTUTOR_CHEAP_FIRST_FIGURE_THRESHOLD, read in from_env via _bounded_float to [0, 1].
+1. deeptutor/services/rag/pipelines/library_search/config.py
+   LibrarySearchConfig.figure_threshold: float = 0.3
+   env DEEPTUTOR_LIBRARY_SEARCH_FIGURE_THRESHOLD, read in from_env via _bounded_float to [0, 1].
 
-2. deeptutor/services/rag/pipelines/cheap_first/figures.py
+2. deeptutor/services/rag/pipelines/library_search/figures.py
    ICON_MIN_LONGEST_SIDE_PT = 25.0
    WEAK_MIN_LONGEST_SIDE_PT = 50.0
    WEAK_JUDGE_MIN_NON_WEAK = 4
@@ -65,14 +65,14 @@ import pytest
 from deeptutor.adapters.tm_service.retrieval_endpoint import TmRetrievalEndpoint
 from deeptutor.adapters.tm_service.retrieval_service import RetrievalHttpError
 from deeptutor.adapters.tm_service.retrieval_settings import TmRetrievalSettings
-from deeptutor.services.rag.pipelines.cheap_first.config import CheapFirstConfig
-from deeptutor.services.rag.pipelines.cheap_first.figures import FigureCandidate
+from deeptutor.services.rag.pipelines.library_search.config import LibrarySearchConfig
+from deeptutor.services.rag.pipelines.library_search.figures import FigureCandidate
 from deeptutor.services.rag.tm_blocks.models import TmBlock, TmPage
 
-FIG_MODULE = "deeptutor.services.rag.pipelines.cheap_first.figures"
+FIG_MODULE = "deeptutor.services.rag.pipelines.library_search.figures"
 SVC_MODULE = "deeptutor.adapters.tm_service.retrieval_service"
 CB_MODULE = "deeptutor.services.rag.tm_blocks.caption_binding"
-ENV = "DEEPTUTOR_CHEAP_FIRST_FIGURE_THRESHOLD"
+ENV = "DEEPTUTOR_LIBRARY_SEARCH_FIGURE_THRESHOLD"
 ROUTE = "/internal/tm/retrieval/figures"
 SECRET = "synthetic-secret"
 TOKEN = "synthetic-token"
@@ -202,12 +202,12 @@ def _request_model():
 
 
 def test_default_threshold_is_0_3() -> None:
-    assert CheapFirstConfig().figure_threshold == pytest.approx(0.3)
-    assert CheapFirstConfig.from_env({}).figure_threshold == pytest.approx(0.3)
+    assert LibrarySearchConfig().figure_threshold == pytest.approx(0.3)
+    assert LibrarySearchConfig.from_env({}).figure_threshold == pytest.approx(0.3)
 
 
 def test_threshold_read_from_env() -> None:
-    cfg = CheapFirstConfig.from_env({ENV: "0.45"})
+    cfg = LibrarySearchConfig.from_env({ENV: "0.45"})
     assert cfg.figure_threshold == pytest.approx(0.45)
 
 
@@ -216,7 +216,7 @@ def test_threshold_read_from_env() -> None:
     [("-1", 0.0), ("2", 1.0), ("0", 0.0), ("1", 1.0), ("abc", 0.3), ("", 0.3)],
 )
 def test_threshold_is_bounded_and_invalid_falls_back(raw: str, expected: float) -> None:
-    cfg = CheapFirstConfig.from_env({ENV: raw})
+    cfg = LibrarySearchConfig.from_env({ENV: raw})
     assert cfg.figure_threshold == pytest.approx(expected)
 
 
@@ -233,8 +233,8 @@ def test_threshold_is_the_cut_point_with_inclusive_bound() -> None:
 def test_threshold_from_config_drives_selection() -> None:
     cand = _cand("a04", label="5-2")
     judge = _Judge({"a04": 0.4})
-    cfg_default = CheapFirstConfig.from_env({})
-    cfg_strict = CheapFirstConfig.from_env({ENV: "0.5"})
+    cfg_default = LibrarySearchConfig.from_env({})
+    cfg_strict = LibrarySearchConfig.from_env({ENV: "0.5"})
     kept = _choose(anchor_candidates=[cand], judge=judge, threshold=cfg_default.figure_threshold)
     dropped = _choose(anchor_candidates=[cand], judge=judge, threshold=cfg_strict.figure_threshold)
     assert [c.asset_id for c in kept.chosen] == ["a04"]

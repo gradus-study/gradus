@@ -13,7 +13,7 @@ from deeptutor.services.ocr_incremental.ingest import IngestJob
 from deeptutor.services.ocr_incremental.steps import KbOps, ProductionSteps
 from deeptutor.services.rag.book_catalog_builds import BookCatalogBuilds
 from deeptutor.services.rag.book_catalog_prebuild import BookCatalogPrebuild
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
 from tests._support.parsed_pages import block, page
 from tests._support.recognized_books import (
     add_book,
@@ -32,7 +32,7 @@ PAGES = [page(0, [block("heading", "第一章 合成主题"), block("text", "合
 @pytest.fixture
 def library(libraries):
     """A library that takes recognized books, with one that nobody opened."""
-    library = libraries.site("kb1", rag_provider="tm_fts", parse_policy="cache_only")
+    library = libraries.site("kb1", rag_provider="library_search", parse_policy="cache_only")
     add_book(library, "earlier.pdf", PAGES)
     library.index()
     return library
@@ -155,7 +155,7 @@ def test_the_ingest_enqueue_path_skips_a_library_without_a_catalog_provider(libr
         name: libraries.site(name, {"a.md": "# 第一章\n\n合成正文。\n"})
         for name in ("server", "cheap")
     }
-    for name, provider in (("server", "lightrag-server"), ("cheap", "cheap_first")):
+    for name, provider in (("server", "lightrag-server"), ("cheap", "library_search")):
         made[name].index()
         made[name].configure(rag_provider=provider)
 
@@ -181,7 +181,7 @@ def test_unindex_forgets_the_persisted_reader_catalog(library, tmp_path) -> None
         library.open_book(key)
     assert sorted(kept_catalogs(library)) == ["a.pdf", "earlier.pdf"]
 
-    KbOps(job, "tm_fts").unindex("a.pdf")
+    KbOps(job, "library_search").unindex("a.pdf")
 
     # The file is gone, not only out of use, and the other book keeps its own.
     assert list(kept_catalogs(library)) == ["earlier.pdf"]

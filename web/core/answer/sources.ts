@@ -173,8 +173,8 @@ function orderedSources(
  * `RetrievalSourceItem`). A chunk read again keeps that id while its `score`
  * and `content` change, so neither field may take part in identity.
  *
- * `tm_fts` drops the chunk id but emits one row per chunk, each carrying the
- * page's `block_ids` (`deeptutor/services/rag/pipelines/tm_fts/pipeline.py`).
+ * `fulltext_index` drops the chunk id but emits one row per chunk, each carrying the
+ * page's `block_ids` (`deeptutor/services/rag/pipelines/library_search/fulltext_index/pipeline.py`).
  * Several chunks can share a page, so the page alone cannot name them; the
  * sorted block ids distinguish them. Rows from pipelines without block ids
  * fall back to the page plus the start of the passage, and web rows to their
@@ -205,7 +205,7 @@ function identityOf(row: unknown): string | null {
     if (blockIds.length > 0) {
       return `blocks:${scope}:${page}:${blockIds.join("\u0000")}`;
     }
-    // `tm_fts` rows carry `snippet` rather than `content`; either is the
+    // `fulltext_index` rows carry `snippet` rather than `content`; either is the
     // passage whose opening separates chunks that share a page.
     const passage =
       text(source.content) ||

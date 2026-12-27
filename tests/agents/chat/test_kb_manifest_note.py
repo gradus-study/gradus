@@ -33,7 +33,7 @@ def _manifest(name: str, *documents: str, total: int | None = None) -> KbManifes
     docs = tuple(KbDocument(name=doc, size=1024) for doc in documents)
     return KbManifest(
         name=name,
-        provider="cheap_first",
+        provider="library_search",
         status="ready",
         total=total if total is not None else len(docs),
         matched=total if total is not None else len(docs),

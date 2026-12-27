@@ -1,19 +1,16 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // Adding models: they show at once, and can be made the default or removed.
 
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { AdminModelsWorkspace } from "@/components/settings/admin/AdminModelsWorkspace";
 import {
-  adminTest, providerCatalog, showSettings, saveThroughStore, resetAdminTest,
+  adminTest, renderAdmin, saveThroughStore, resetAdminTest,
 } from "@/tests/helpers/admin-model-settings";
 
-vi.mock("@/features/settings/store/SettingsStore", () => ({
-  useSettings: () => adminTest.mocks.settings,
-}));
-vi.mock("@/lib/api", () => ({
-  apiFetch: vi.fn(),
-  apiUrl: (url: string) => url,
+vi.mock("next/navigation", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/navigation")>()),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({
@@ -30,8 +27,7 @@ vi.mock("@/features/knowledge/api/engines", async (importOriginal) => ({
 beforeEach(resetAdminTest);
 
 it("adds a model by provider, listed ID and display name", async () => {
-  showSettings();
-  render(<AdminModelsWorkspace initialTab="llm" />);
+  await renderAdmin(<AdminModelsWorkspace initialTab="llm" />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add model" }));
   const dialog = screen.getByRole("dialog");
@@ -49,8 +45,8 @@ it("adds a model by provider, listed ID and display name", async () => {
   });
   fireEvent.click(within(dialog).getByRole("button", { name: "Finish" }));
 
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(1));
-  const edit = adminTest.mocks.save.mock.calls[0][0];
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(1));
+  const edit = adminTest.registry.mock.calls[0][0];
   expect(edit.kind).toBe("model");
   expect(edit.service).toBe("llm");
   expect(edit.profile_id).toMatch(/^llm-profile-/);
@@ -64,8 +60,7 @@ it("adds a model by provider, listed ID and display name", async () => {
 
 it("lists a newly added model without a page reload", async () => {
   saveThroughStore();
-  showSettings();
-  render(<AdminModelsWorkspace initialTab="llm" />);
+  await renderAdmin(<AdminModelsWorkspace initialTab="llm" />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add model" }));
   const dialog = screen.getByRole("dialog");
@@ -84,8 +79,7 @@ it("lists a newly added model without a page reload", async () => {
 
 it("reflects set-default and delete for a newly added model immediately", async () => {
   saveThroughStore();
-  showSettings();
-  render(<AdminModelsWorkspace initialTab="llm" />);
+  await renderAdmin(<AdminModelsWorkspace initialTab="llm" />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add model" }));
   const dialog = screen.getByRole("dialog");
@@ -105,7 +99,7 @@ it("reflects set-default and delete for a newly added model immediately", async 
       name: "Set as default",
     }),
   );
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(2));
   await waitFor(() =>
     expect(
       within(addedRow()).getByRole("button", {
@@ -121,14 +115,13 @@ it("reflects set-default and delete for a newly added model immediately", async 
   );
   const menu = screen.getByRole("menu", { name: "More · DeepSeek Flash" });
   fireEvent.click(within(menu).getByRole("menuitem", { name: "Delete" }));
-  await waitFor(() => expect(adminTest.mocks.save).toHaveBeenCalledTimes(3));
+  await waitFor(() => expect(adminTest.registry).toHaveBeenCalledTimes(3));
   await waitFor(() => expect(screen.queryByText("DeepSeek Flash")).toBeNull());
 });
 
 it("lists a newly added embedding model without a page reload", async () => {
   saveThroughStore();
-  showSettings();
-  render(<AdminModelsWorkspace initialTab="embedding" />);
+  await renderAdmin(<AdminModelsWorkspace initialTab="embedding" />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add model" }));
   const dialog = screen.getByRole("dialog");
@@ -146,20 +139,15 @@ it("lists a newly added embedding model without a page reload", async () => {
 
 it("lists a newly added voice model without a page reload", async () => {
   saveThroughStore();
-  showSettings({
-    providers: {
-      ...providerCatalog,
-      tts: [
-        {
-          value: "deepseek",
-          label: "DeepSeek",
-          base_url: "https://api.deepseek.com",
-          default_model: "tts-1",
-        },
-      ],
+  adminTest.providers.tts = [
+    {
+      value: "deepseek",
+      label: "DeepSeek",
+      base_url: "https://api.deepseek.com",
+      default_model: "tts-1",
     },
-  });
-  render(<AdminModelsWorkspace initialTab="voice" />);
+  ];
+  await renderAdmin(<AdminModelsWorkspace initialTab="voice" />);
 
   fireEvent.click(screen.getByRole("button", { name: "Add model" }));
   const dialog = screen.getByRole("dialog");

@@ -4,7 +4,7 @@ Offline only. The JEV stub, the concept client and the lane writer client come f
 test_cross_chapter_concepts_concept.py (loaded by path). No network, no LLM, no book text.
 
 Binding rules used here:
-  * coverage threshold T is read from CheapFirstConfig (field found by config_knob_cover()); the gates never use
+  * coverage threshold T is read from LibrarySearchConfig (field found by config_knob_cover()); the gates never use
     the literal 2.0 as the threshold. Two explicit overrides (1.0 and 1.6) prove that T is read from config.
   * the sub-question of a concept contains the concept name (JEV stub, C.ScriptedJudge.score_of).
   * the post-first-JEV LLM prompts are the round-2 prompts (the stub logs the order of calls).

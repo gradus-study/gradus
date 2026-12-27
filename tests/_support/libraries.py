@@ -16,8 +16,8 @@ from deeptutor.knowledge.manager import KnowledgeBaseManager
 from deeptutor.multi_user import paths
 from deeptutor.services.config.knowledge_base_config import KnowledgeBaseConfigService
 from deeptutor.services.parsing.types import ParsedDocument
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import TreeCatalogBuilder
-from deeptutor.services.rag.pipelines.tm_fts.pipeline import TmFtsPipeline
+from deeptutor.services.rag.pipelines.library_search.book_catalog import TreeCatalogBuilder
+from deeptutor.services.rag.pipelines.library_search.fulltext_index.pipeline import FulltextIndex
 from deeptutor.services.rag.visual_assets import VisualAssetStore, collect_visual_assets
 from tests.casdoor_fake import load_grant, save_grant
 
@@ -60,7 +60,7 @@ class Library:
     def index(self) -> None:
         """Index every document, without a model."""
         files = [str(path) for path in sorted(self.raw.rglob("*")) if path.is_file()]
-        assert asyncio.run(TmFtsPipeline(str(self.base)).initialize(self.name, files))
+        assert asyncio.run(FulltextIndex(str(self.base)).initialize(self.name, files))
 
     def open_book(self, key: str) -> None:
         """Have the reader open a book, which keeps its table of contents."""
@@ -120,7 +120,7 @@ class Libraries:
         folder.mkdir(parents=True, exist_ok=True)
         base = paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases"
         KnowledgeBaseManager(base_dir=str(base)).register_linked_kb(
-            name, str(folder), "cheap_first"
+            name, str(folder), "library_search"
         )
         return Library(base, name, f"admin:kb:{name}", folder)
 

@@ -1056,7 +1056,7 @@ MAX_SEARCHED_PASSAGES = 3000
 
 def _search_text(question: str) -> str:
     """The question without function words, or the question itself if nothing else is left."""
-    from .pipelines.tm_fts.tokenizer import tokenize
+    from .pipelines.library_search.fulltext_index.tokenizer import tokenize
 
     words = [word for word in _FUNCTION_WORDS.findall(question) if word.isascii()]
     # CAN, AM or NOT in capitals is a name, unless the whole English sentence is in capitals.
@@ -1172,7 +1172,7 @@ def _not_held(
 
     ``held_hashes``: the texts of the passages it holds from elsewhere.
     """
-    from .pipelines.cheap_first.final_sources import content_hash
+    from .pipelines.library_search.final_sources import content_hash
 
     if not held_ids and not held_hashes:
         return rows
@@ -1204,7 +1204,7 @@ def search_attachment_chunks(
     ``MAX_SEARCHED_PASSAGES`` is searched in its newest attachments only.
     """
     from .hybrid.ranking import reciprocal_rank_fusion
-    from .pipelines.tm_fts import storage
+    from .pipelines.library_search.fulltext_index import storage
 
     queries = [query] if isinstance(query, str) else list(query)
     queries = [_search_text(text) for text in queries]

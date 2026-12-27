@@ -8,31 +8,31 @@ import sqlite3
 
 import pytest
 
-from deeptutor.services.rag.pipelines.cheap_first.config import (
+from deeptutor.services.rag.pipelines.library_search.config import (
     DEFAULT_FINAL_JEV_FLOOR,
     FINAL_JEV_FLOOR_ENV,
-    CheapFirstConfig,
+    LibrarySearchConfig,
 )
-from deeptutor.services.rag.pipelines.cheap_first.figure_locator import merge_reserved
-from deeptutor.services.rag.pipelines.cheap_first.final_sources import (
+from deeptutor.services.rag.pipelines.library_search.figure_locator import merge_reserved
+from deeptutor.services.rag.pipelines.library_search.final_sources import (
     apply_final_floor,
     content_hash,
     dedup_by_content,
 )
-from deeptutor.services.rag.pipelines.cheap_first.unified_pool import phase_normalized
-from deeptutor.services.rag.pipelines.tm_fts import storage
+from deeptutor.services.rag.pipelines.library_search.fulltext_index import storage
+from deeptutor.services.rag.pipelines.library_search.unified_pool import phase_normalized
 
 # ----------------------------------------------------------------- JEV floor
 
 
 def test_floor_default_is_off_env_enables_and_range(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(FINAL_JEV_FLOOR_ENV, raising=False)
-    assert DEFAULT_FINAL_JEV_FLOOR == 0.0 and CheapFirstConfig.from_env().final_jev_floor == 0.0
-    assert CheapFirstConfig().final_jev_floor == 0.0
+    assert DEFAULT_FINAL_JEV_FLOOR == 0.0 and LibrarySearchConfig.from_env().final_jev_floor == 0.0
+    assert LibrarySearchConfig().final_jev_floor == 0.0
     monkeypatch.setenv(FINAL_JEV_FLOOR_ENV, "1.3")
-    assert CheapFirstConfig.from_env().final_jev_floor == 1.3
+    assert LibrarySearchConfig.from_env().final_jev_floor == 1.3
     with pytest.raises(ValueError):
-        CheapFirstConfig(final_jev_floor=9.0)
+        LibrarySearchConfig(final_jev_floor=9.0)
 
 
 def test_apply_final_floor_drops_without_padding_and_unjudged_never_displace_judged() -> None:

@@ -320,7 +320,7 @@ export const kbProvider = (kb: KnowledgeBase): string => {
   return (
     (kb.statistics?.rag_provider as string | undefined) ||
     (kb.metadata?.rag_provider as string | undefined) ||
-    "cheap_first"
+    "library_search"
   );
 };
 

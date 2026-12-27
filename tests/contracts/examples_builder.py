@@ -30,7 +30,7 @@ from deeptutor.adapters.tm_service.retrieval_grant import (
 from deeptutor.adapters.tm_service.retrieval_service import KbSearchPort, TmRetrievalService
 from deeptutor.learning.course_models import CourseWireBlock
 from deeptutor.multi_user.models import KnowledgeResource
-from deeptutor.services.rag.pipelines.cheap_first.row_scope import RowScope
+from deeptutor.services.rag.pipelines.library_search.row_scope import RowScope
 from tests.adapters.test_tm_figures_endpoint import StubFigureSearcher
 from tests.adapters.test_tm_retrieval_endpoint import StubSearcher
 
@@ -41,7 +41,7 @@ SEARCH_ROUTE = "/internal/tm/retrieval/search"
 FIGURES_ROUTE = "/internal/tm/retrieval/figures"
 
 SEARCH_RESULT = {
-    "provider": "cheap_first",
+    "provider": "library_search",
     "sources": [
         {
             "chunk_id": "chunk-0001",
@@ -114,7 +114,7 @@ def _zero_timings(value: Any) -> Any:
 def _client(monkeypatch: pytest.MonkeyPatch, kb_dir: Path, *, searcher: Any = None) -> TestClient:
     (kb_dir / "kb_config.json").write_text(
         json.dumps(
-            {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "cheap_first"}}}
+            {"knowledge_bases": {"kb-a": {"purpose": "textbook", "rag_provider": "library_search"}}}
         ),
         encoding="utf-8",
     )
@@ -380,9 +380,9 @@ def _build_examples() -> dict[str, Any]:
         for key in (
             "EXA_API_KEY",
             "TAVILY_API_KEY",
-            "DEEPTUTOR_CHEAP_FIRST_JEV_URL",
-            "DEEPTUTOR_CHEAP_FIRST_JEV_API_KEY_ENV",
-            "DEEPTUTOR_CHEAP_FIRST_QUERY_PROVIDER",
+            "DEEPTUTOR_JEV_URL",
+            "DEEPTUTOR_JEV_API_KEY_ENV",
+            "DEEPTUTOR_LIBRARY_SEARCH_QUERY_PROVIDER",
             "OPENROUTER_API_KEY",
             "DEEPSEEK_API_KEY",
         ):

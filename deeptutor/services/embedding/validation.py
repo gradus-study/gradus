@@ -48,7 +48,7 @@ def validate_embedding_batch(
     """Return normalized float vectors or raise a clear provider error.
 
     Provider smoke tests and RAG indexing both ultimately need a list of dense
-    numeric vectors. A single ``None`` coordinate otherwise reaches cheap_first's
+    numeric vectors. A single ``None`` coordinate otherwise reaches library_search's
     similarity code and fails later as ``NoneType * float``.
     """
 

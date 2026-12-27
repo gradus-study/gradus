@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from deeptutor.services.rag.pipelines.cheap_first.book_catalog import (
+from deeptutor.services.rag.pipelines.library_search.book_catalog import (
     TreeCatalogBuilder,
 )
 

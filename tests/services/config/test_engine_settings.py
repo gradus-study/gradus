@@ -33,7 +33,7 @@ def test_lightrag_server_defaults_round_trip_without_exposing_shape_drift(
 
 
 def test_preflight_shape_for_all_engines() -> None:
-    for provider in ("cheap_first", "lightrag-server", "ima"):
+    for provider in ("library_search", "lightrag-server", "ima"):
         report = engine_preflight(provider)
         assert set(report) == {"ok", "checks"}
         assert isinstance(report["ok"], bool)
@@ -46,6 +46,6 @@ def test_preflight_shape_for_all_engines() -> None:
 
 
 def test_preflight_unknown_provider_falls_back_to_default() -> None:
-    # Unknown providers normalize to the default (cheap_first) engine.
+    # Unknown providers normalize to the default (library_search) engine.
     report = engine_preflight("does-not-exist")
-    assert report == engine_preflight("cheap_first")
+    assert report == engine_preflight("library_search")

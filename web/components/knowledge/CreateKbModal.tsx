@@ -757,7 +757,7 @@ function NewModeFields({
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-[var(--foreground)]">
                       <KnowledgeEngineIcon engine={p.id} size={24} />
-                      <span className="truncate">{p.name}</span>
+                      <span className="truncate">{t(p.name)}</span>
                     </span>
                     {needsKey ? (
                       <span className="inline-flex items-center gap-1 rounded-full bg-warning-surface px-1.5 py-0.5 text-[10px] font-medium text-warning-foreground">
@@ -772,7 +772,7 @@ function NewModeFields({
                     ) : null}
                   </div>
                   <span className="text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-                    {p.description}
+                    {t(p.description)}
                   </span>
                 </button>
               </div>
@@ -1220,7 +1220,7 @@ function LinkModeFields({
                   type="button"
                   disabled={disabled}
                   onClick={() => setLinkSource(p.id)}
-                  aria-label={p.name}
+                  aria-label={t(p.name)}
                   className={`group flex h-full w-full flex-col gap-1 rounded-2xl border p-3 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                     selected
                       ? "border-[var(--primary)] bg-[var(--primary)]/5"
@@ -1230,7 +1230,7 @@ function LinkModeFields({
                   <div className="flex items-center justify-between gap-2">
                     <span className="flex min-w-0 items-center gap-2 text-[13px] font-medium text-[var(--foreground)]">
                       <KnowledgeEngineIcon engine={p.id} size={24} />
-                      <span className="truncate">{p.name}</span>
+                      <span className="truncate">{t(p.name)}</span>
                     </span>
                     {selected ? (
                       <Check className="h-3.5 w-3.5 text-[var(--primary)]" />
@@ -1245,7 +1245,7 @@ function LinkModeFields({
                     ) : null}
                   </div>
                   <span className="text-[11.5px] leading-snug text-[var(--muted-foreground)]">
-                    {p.description}
+                    {t(p.description)}
                   </span>
                 </button>
               </Tooltip>
