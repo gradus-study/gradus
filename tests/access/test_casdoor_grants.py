@@ -115,6 +115,8 @@ class GrantServer:
         self.injected = False
         self.snapshots = []
         self.runtime_only = False
+        self.ignored_removal = None
+        self.roles = []
 
     def read(self, operation, **params):
         return self.transport.handle_request(
@@ -151,6 +153,12 @@ class GrantServer:
             if self.fail_reads == "timeout":
                 raise httpx.ReadTimeout("synthetic timeout", request=request)
             return httpx.Response(503, json={"status": "error"})
+        if operation == "get-roles":
+            return httpx.Response(200, json={"status": "ok", "data": deepcopy(self.roles)})
+        if operation == self.ignored_removal:
+            row = json.loads(request.content)
+            if operation != "delete-permission" or row["name"] == "allow":
+                return httpx.Response(200, json={"status": "ok", "data": "Affected"})
         if operation == "get-permissions":
             params = request.url.params
             rows = self.read(
@@ -178,6 +186,37 @@ class GrantServer:
         if operation in {"add-permission", "delete-permission"}:
             self.snapshots.append((self.injected, deepcopy(self.permissions)))
         return response
+
+
+@pytest.mark.parametrize("operation", ["delete-permission", "update-permission", "update-role"])
+def test_account_deletion_keeps_denials_if_casdoor_lies_about_removal(server, caplog, operation):
+    allowed = permission(
+        "allow",
+        "tool:web_search",
+        users=[SUBJECT, "gradus/bob"] if operation == "update-permission" else [SUBJECT],
+    )
+    denied = permission("deny", "tool:web_search", users=[SUBJECT], effect="Deny")
+    server.seed([denied] if operation == "update-role" else [allowed, denied])
+    if operation == "update-role":
+        server.roles = [{"owner": "gradus", "name": "admin", "users": [SUBJECT, "gradus/operator"]}]
+    before = deepcopy(server.permissions)
+    roles_before = deepcopy(server.roles)
+    server.ignored_removal = operation
+
+    with pytest.raises(ProvisioningError, match="removal could not be verified") as caught:
+        casdoor_grants._clear_account("alice-id", actor="operator-id")
+
+    assert server.permissions == before
+    assert server.roles == roles_before
+    assert str(caught.value) == "Allow or role removal could not be verified"
+    assert "allow permissions or roles of a deleted account remain" in caplog.text
+    # A denial must really be deletable, or its survival would not prove the ordering.
+    current = writer(server)
+    try:
+        current.delete_permission(denied, actor="operator-id")
+    finally:
+        current.close()
+    assert all(row["name"] != "deny" for row in server.permissions)
 
 
 def writer(server):

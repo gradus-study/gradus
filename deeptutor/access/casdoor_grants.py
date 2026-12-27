@@ -561,6 +561,112 @@ def _save_lock(user_id, *, scope="user"):
         connection.close()
 
 
+@contextmanager
+def clearing_account(user_id, *, actor):
+    """Remove all that Casdoor holds for a shut-out account while the caller deletes it.
+
+    Nothing can be granted to the account until the caller is done. After a failure it can be
+    called again and goes on with what is left.
+    """
+    with ExitStack() as locks:
+        try:
+            locks.enter_context(_save_lock("default-editor", scope="system"))
+            locks.enter_context(_save_lock(user_id))
+            _clear_account(user_id, actor=actor)
+        except _RenamedAccount as exc:
+            logger.error("Casdoor names a deleted account differently user_id=%s", user_id)
+            raise ProvisioningError(str(exc), category="retry_required") from None
+        except Exception as exc:
+            logger.error(
+                "Casdoor permissions of a deleted account remain user_id=%s reason=%s",
+                user_id,
+                exc if isinstance(exc, ProvisioningError) else type(exc).__name__,
+            )
+            raise ProvisioningError(
+                "The account is disabled but keeps its permissions; delete it again",
+                category="retry_required",
+            ) from None
+        yield
+
+
+class _RenamedAccount(ProvisioningError):
+    """Casdoor holds the permissions under a name this app does not know."""
+
+
+def _clear_account(user_id, *, actor):
+    from deeptutor.multi_user.identity import get_user_by_id
+
+    found = get_user_by_id(user_id)
+    if found is None:
+        return  # Another request has deleted it.
+    name = casdoor_name(user_id, found[0])
+    writer = _writer()
+    try:
+        subject = writer.config.organization + "/" + name
+
+        def account():
+            """The account in Casdoor; None if it is gone there."""
+            user = writer.read(
+                "user", {"owner": writer.config.organization, "id": user_id}, by_id=True
+            )
+            if user is None:
+                return None
+            if user.get("id") != user_id or user.get("owner") != writer.config.organization:
+                raise ProvisioningError("account identity mismatch")
+            if user.get("name") != name:
+                raise _RenamedAccount(
+                    "The account is disabled, but Casdoor has it under another name, so its"
+                    " permissions were left alone; whoever runs the server has to settle the name first"
+                )
+            return user
+
+        def naming(rows):
+            return [row for row in rows if subject in (row.get("users") or [])]
+
+        def permissions():
+            return [
+                row
+                for row in writer.permission_rows(subject=subject)
+                if row.get("model") == writer.config.model_id
+            ]
+
+        def others(row):
+            return [user for user in row["users"] if user != subject]
+
+        def remove(rows):
+            for row in rows:
+                if others(row) or row.get("groups") or row.get("roles"):
+                    writer.set_members("permission", row, others(row), actor=actor)
+                else:
+                    writer.delete_permission(row, actor=actor)
+
+        user = account()
+        for role in naming(writer.role_rows()):
+            writer.set_members("role", role, others(role), actor=actor)
+        # Denials go last, after the groups they narrow: the administrator may enable the
+        # account again after a stop halfway, and it must not be allowed more than before.
+        rows = permissions()
+        denials = [row for row in rows if str(row.get("effect") or "").lower() == "deny"]
+        remove(row for row in rows if row not in denials)
+        if user is not None and user.get("groups"):
+            writer.set_user_groups(user, [], actor=actor)
+            if (account() or {}).get("groups"):
+                raise ProvisioningError("Group removal could not be verified")
+        if naming(writer.role_rows()) or any(
+            str(row.get("effect") or "").lower() == "allow" for row in permissions()
+        ):
+            logger.error(
+                "Casdoor allow permissions or roles of a deleted account remain user_id=%s",
+                user_id,
+            )
+            raise ProvisioningError("Allow or role removal could not be verified")
+        remove(denials)
+        if permissions() or naming(writer.role_rows()) or (account() or {}).get("groups"):
+            raise ProvisioningError("Permission removal could not be verified")
+    finally:
+        writer.close()
+
+
 def save_grant(user_id, grant, *, actor):
     with _save_lock("default-editor", scope="system"), _save_lock(user_id):
         return _save_grant(user_id, grant, actor=actor)

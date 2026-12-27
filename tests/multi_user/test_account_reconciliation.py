@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+from contextlib import nullcontext
 from contextvars import ContextVar
 import json
 from types import SimpleNamespace
@@ -10,7 +11,7 @@ import httpx
 import pytest
 
 from deeptutor.access import account_reconciliation as poll
-from deeptutor.access import provisioning, streams
+from deeptutor.access import casdoor_grants, provisioning, streams
 from deeptutor.access.account import account_context, get_current_user_or_none
 from deeptutor.access.casdoor_client import Denied
 from deeptutor.multi_user import application_sessions as sessions
@@ -148,6 +149,7 @@ def accounts(make_user, monkeypatch):
 
     # This sandbox cannot wake asyncio from executor threads.
     monkeypatch.setattr(asyncio, "to_thread", inline_thread)
+    monkeypatch.setattr(casdoor_grants, "clearing_account", lambda *a, **kw: nullcontext())
     admin = make_user("operator", role="admin")
     user = make_user("target", username="alice")
     return admin, user

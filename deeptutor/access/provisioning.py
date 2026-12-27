@@ -428,6 +428,42 @@ class MigrationWriter:
             raise
         event["outcome"] = "verified"
 
+    def role_rows(self):
+        """Every role with its members; Casdoor keeps them on the role, not on the user."""
+        rows = self._request("GET", "get-roles", params={"owner": self.config.organization})
+        if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get("name"), str) for row in rows
+        ):
+            raise ProvisioningError("malformed role response")
+        return rows
+
+    def set_members(self, kind, value, users, *, actor):
+        """Replace the accounts a ``permission`` or ``role`` names; all else in it stays."""
+        target = self._permission_target(value)
+        identity = target["owner"] + "/" + target["name"]
+        event = {
+            "actor": actor,
+            "time": datetime.now(timezone.utc).isoformat(),
+            "operation": "update-" + kind,
+            "target": identity,
+            "outcome": "attempted",
+        }
+        self._audit_write(event)
+        try:
+            result = self._request(
+                "POST",
+                "update-" + kind,
+                params={"id": identity},
+                # Casdoor writes the whole object, so a missing field would be emptied.
+                json=value | {"users": users},
+            )
+            if result != "Affected" and result is not True:
+                raise ProvisioningError("unconfirmed membership write", category="uncertain_write")
+        except ProvisioningError as exc:
+            event["outcome"] = exc.category
+            raise
+        event["outcome"] = "verified"
+
     def read(self, kind, value, *, by_id=False):
         if kind == "user" and by_id:
             params = {"owner": value["owner"], "userId": value["id"]}

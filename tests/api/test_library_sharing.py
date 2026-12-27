@@ -213,6 +213,22 @@ def test_a_library_of_a_deleted_account_is_not_listed_or_opened(shared):
     assert shared("bob", "DELETE", f"/{SHARED}/files/notes.txt").status_code in {403, 404}
 
 
+def test_the_next_account_of_a_deleted_name_gets_none_of_its_shares(shared, make_user):
+    from deeptutor.services.auth import delete_user
+
+    shared.grant("bob", "write")
+    shared.grant("carol")
+    shared.legacy("notes.txt")
+    assert delete_user("bob")
+    shared.users["bob"] = make_user("bob-2", username="bob")
+
+    assert shared.listed("bob") == {}
+    assert shared("bob", "GET", f"/{SHARED}/files").status_code in {403, 404}
+    assert shared.upload("bob", "new.txt").status_code in {403, 404}
+    assert set(shared.listed("carol")) == {SHARED}
+    assert (shared.root / "raw" / "notes.txt").read_text() == "legacy"
+
+
 def test_a_failed_grant_lookup_hides_only_granted_libraries(shared, monkeypatch):
     from deeptutor.access import entry
     from deeptutor.access.account import account_context, current_principal
