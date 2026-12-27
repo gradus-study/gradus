@@ -7,6 +7,8 @@ authority is its stored key and scoring points.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from deeptutor.learning import fill_blank_jev as jev
@@ -269,6 +271,94 @@ async def test_routed_practice_only_incorrect_repair_writes_no_error_record(judg
 
 
 @pytest.mark.asyncio
+async def test_a_reversed_grade_opens_and_closes_the_error_record(judge):
+    service = learning_service()
+    pending = question(route="numeric", expected="5 km", qid="q-errors")
+    await first_grade(service, pending, "5 km")
+    assert service.store.load("path").error_records == []
+
+    progress, receipt = await service.repair_question_semantic(
+        "path", "q-errors", action="correct", expected_answer="7 km", reason="Wrong key."
+    )
+
+    assert receipt["result"] == "incorrect"
+    (record,) = progress.error_records
+    assert (record.question_id, record.knowledge_point_id) == ("q-errors", "kp1")
+    assert record.status == "active"
+
+    progress, receipt = await service.repair_question_semantic(
+        "path", "q-errors", action="correct", expected_answer="5 km", reason="It was right."
+    )
+
+    assert receipt["result"] == "correct"
+    assert [(r.id, r.status) for r in progress.error_records] == [(record.id, "graduated")]
+    assert service.store.load("path").error_records == progress.error_records
+    assert judge.requests == []
+
+
+@pytest.mark.asyncio
+async def test_repair_refuses_a_question_with_several_different_answers(judge):
+    service = learning_service()
+    pending = question(route="numeric", expected="5 km", qid="q-several")
+    await first_grade(service, pending, "5 km")
+
+    def _add_older_attempt(tx):
+        # Older versions kept one attempt for every answer to the same question.
+        first = tx.progress.quiz_attempts[0]
+        older = first.model_copy(update={"user_answer": "3 km", "is_correct": False})
+        tx.progress.quiz_attempts.insert(0, older)
+        tx.touch()
+
+    service.store.mutate("path", _add_older_attempt)
+    before = service.store.load("path")
+
+    with pytest.raises(MasteryInteractionError, match="multiple distinct attempts"):
+        await service.repair_question_semantic(
+            "path", "q-several", action="correct", expected_answer="3 km", reason="Wrong key."
+        )
+
+    assert service.store.load("path") == before
+    stored = service.store.get_interaction("path", "q-several")
+    assert stored.question.expected_answer == "5 km"
+
+
+@pytest.mark.asyncio
+async def test_repair_gives_way_to_another_correction_made_while_jev_was_grading(
+    monkeypatch, judge
+):
+    service = learning_service()
+    pending = question(route="essay", expected="1. A。2. B。", qid="q-race")
+    await first_grade(service, pending, "A, B", jev=ScriptedJev(essay_response(1.0, 1.0)))
+    calls: list[dict] = []
+
+    async def client(body: dict) -> dict:
+        calls.append(body)
+        if len(calls) > 1:
+            return essay_response(1.0, 0.0)
+        # Another page corrects the same question before this call returns.
+        await service.repair_question_semantic(
+            "path", "q-race", action="correct", expected_answer="1. A。2. C。", reason="Second."
+        )
+        return essay_response(0.0, 0.0)
+
+    # JEV's client, the model that grades again.
+    monkeypatch.setattr(jev, "default_client", lambda: client)
+
+    with pytest.raises(MasteryInteractionError, match="changed during correction"):
+        await service.repair_question_semantic(
+            "path", "q-race", action="correct", expected_answer="1. D。2. E。", reason="First."
+        )
+
+    assert len(calls) == 2
+    (attempt,) = service.store.load("path").quiz_attempts
+    assert (attempt.result, attempt.score_fraction) == ("partial", 0.5)
+    stored = service.store.get_interaction("path", "q-race")
+    assert stored.question.expected_answer == "1. A。2. C。"
+    assert stored.result["result"] == "partial"
+    assert judge.requests == []
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("source_type", ["book_exercise", "textbook"])
 async def test_routed_repair_with_a_new_key_keeps_the_route(judge, source_type):
     service = learning_service()
@@ -493,6 +583,28 @@ async def test_unusable_judge_reply_keeps_the_stored_grade(judge, reply):
     judge.answers.append(reply)
 
     with pytest.raises(MasteryInteractionError, match="No grade was saved"):
+        await service.repair_question_semantic(
+            "path", "plain", action="correct", expected_answer="beta", reason="Wrong key."
+        )
+
+    assert len(judge.requests) == 2
+    assert service.store.load("path") == before
+    stored = service.store.get_interaction("path", "plain")
+    assert stored.question.expected_answer == "alpha"
+    assert stored.result["result"] == "correct"
+
+
+@pytest.mark.asyncio
+async def test_an_unsure_judge_does_not_change_the_stored_grade(judge):
+    service = learning_service()
+    service.register_question("path", plain_question("plain", "Name this.", "alpha"))
+    judge.will_say("plain", "correct", "First.")
+    await service.grade_interaction_semantic("path", answer="alpha", question_id="plain")
+    before = service.store.load("path")
+    verdict = {"question_id": "plain", "result": "incorrect", "confidence": 0.2, "feedback": "?"}
+    judge.answers.append(json.dumps({"verdicts": [verdict]}))
+
+    with pytest.raises(MasteryInteractionError, match="remains uncertain"):
         await service.repair_question_semantic(
             "path", "plain", action="correct", expected_answer="beta", reason="Wrong key."
         )
