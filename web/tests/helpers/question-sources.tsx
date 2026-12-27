@@ -9,7 +9,6 @@ import * as auth from "@/lib/auth";
 import type {
   LibraryBook,
   PreviewItem,
-  PreviewSolution,
   QuestionSource,
   SourceStats,
 } from "@/lib/question-sources-api";
@@ -94,9 +93,6 @@ export const item: PreviewItem = {
   page: 3,
   gradable: true,
 };
-
-export type ItemDetail = { item: PreviewItem; solutions: PreviewSolution[] };
-export type ItemPage = { items: PreviewItem[]; total: number; limit: number; offset: number };
 
 export const handlers = {
   books: [] as LibraryBook[],
@@ -206,38 +202,4 @@ export function resetQuestionSources() {
 export function cleanupQuestionSources() {
   vi.unstubAllGlobals();
   auth.invalidateAuthStatusCache();
-}
-
-export const detailFor = (n: number): ItemDetail => ({
-  item: { ...item, item_id: `item-${n}`, number_label: `1.${n}`, stem: `SYNTH stem 1.${n}` },
-  solutions: [
-    {
-      origin: "official",
-      solution_ref: "",
-      text: `SYNTH solution ${n}`,
-      final_answer: `SYNTH-FINAL-${n}`,
-      accepted_answers: [],
-      verification_status: "verified",
-      method: "",
-      report: "",
-    },
-  ],
-});
-
-export async function openItemPreview(page: ComponentType) {
-  handlers.listSources.mockImplementation(() => jsonResponse({ sources: [source()] }));
-  handlers.listItems.mockImplementation(() =>
-    jsonResponse({
-      items: [
-        { ...item, item_id: "item-1", number_label: "1.1", stem: "SYNTH stem 1.1" },
-        { ...item, item_id: "item-2", number_label: "1.2", stem: "SYNTH stem 1.2" },
-      ],
-      total: 2,
-      limit: 10,
-      offset: 0,
-    }),
-  );
-  nav.go("/admin/question-sources?source=synth-a");
-  renderQuestionSourcesPage(page);
-  await screen.findByText("SYNTH stem 1.2");
 }

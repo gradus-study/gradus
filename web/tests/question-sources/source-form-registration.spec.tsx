@@ -3,7 +3,7 @@
 
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { source, cleanupQuestionSources, resetQuestionSources } from "@/tests/helpers/question-sources";
+import { cleanupQuestionSources, resetQuestionSources } from "@/tests/helpers/question-sources";
 import { renderSourceDialog as renderDialog, openBookPicker as openPicker, pickSourceBook as pickBook, chooseAnswerMode as choose, typeSourceName as type } from "@/tests/helpers/question-sources-dialog";
 
 vi.mock("next/navigation", async () => {

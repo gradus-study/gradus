@@ -5,7 +5,7 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { nav } from "@/tests/helpers/question-sources-navigation";
 import QuestionSourcesPage from "@/app/(admin)/admin/question-sources/page";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { jsonResponse, source, stats, item, handlers, renderQuestionSourcesPage, fillNewSource, cleanupQuestionSources, resetQuestionSources } from "@/tests/helpers/question-sources";
+import { jsonResponse, source, stats, handlers, renderQuestionSourcesPage, fillNewSource, cleanupQuestionSources, resetQuestionSources } from "@/tests/helpers/question-sources";
 
 vi.mock("next/navigation", async () => {
   const { nav } = await import("@/tests/helpers/question-sources-navigation");

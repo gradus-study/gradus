@@ -4,7 +4,9 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import QuestionSourcesPage from "@/app/(admin)/admin/question-sources/page";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { jsonResponse, stats, item, handlers, detailFor, openItemPreview, type ItemPage, cleanupQuestionSources, resetQuestionSources } from "@/tests/helpers/question-sources";
+import type { PreviewItem, PreviewSolution } from "@/lib/question-sources-api";
+import { nav } from "@/tests/helpers/question-sources-navigation";
+import { jsonResponse, source, stats, item, handlers, renderQuestionSourcesPage, cleanupQuestionSources, resetQuestionSources } from "@/tests/helpers/question-sources";
 
 type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void };
 function deferred<T>(): Deferred<T> {
@@ -30,7 +32,34 @@ vi.mock("next/navigation", async () => {
 beforeEach(resetQuestionSources);
 afterEach(cleanupQuestionSources);
 
-const openPreview = () => openItemPreview(QuestionSourcesPage);
+const renderPage = () => renderQuestionSourcesPage(QuestionSourcesPage);
+
+type ItemDetail = { item: PreviewItem; solutions: PreviewSolution[] };
+type ItemPage = { items: PreviewItem[]; total: number; limit: number; offset: number };
+const detailFor = (n: number): ItemDetail => ({
+  item: { ...item, item_id: `item-${n}`, number_label: `1.${n}`, stem: `SYNTH stem 1.${n}` },
+  solutions: [
+    { origin: "official", solution_ref: "", text: `SYNTH solution ${n}`, final_answer: `SYNTH-FINAL-${n}`, accepted_answers: [], verification_status: "verified" as const, method: "", report: "" },
+  ],
+});
+
+async function openPreview() {
+  handlers.listSources.mockImplementation(() => jsonResponse({ sources: [source()] }));
+  handlers.listItems.mockImplementation(() =>
+    jsonResponse({
+      items: [
+        { ...item, item_id: "item-1", number_label: "1.1", stem: "SYNTH stem 1.1" },
+        { ...item, item_id: "item-2", number_label: "1.2", stem: "SYNTH stem 1.2" },
+      ],
+      total: 2,
+      limit: 10,
+      offset: 0,
+    }),
+  );
+  nav.go("/admin/question-sources?source=synth-a");
+  renderPage();
+  await screen.findByText("SYNTH stem 1.2");
+}
 
 describe("item preview robustness", () => {
   it("ignores a slow answer for an item that is no longer open", async () => {
