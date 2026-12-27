@@ -22,7 +22,6 @@ web/features/chat/model/answered-by.ts
 web/features/chat/model/attachments.ts
 web/features/chat/model/protocol.ts
 web/features/chat/model/start-turn.ts
-web/features/chat/trace/answerer.ts
 web/features/chat/trace/memory.ts
 web/features/chat/transport/reconnect-policy.ts
 web/features/chat/transport/socket.ts
