@@ -36,9 +36,7 @@ def _fake_persona_service() -> SimpleNamespace:
     return SimpleNamespace(load_for_context=lambda _name: "")
 
 
-def _configure_runtime(
-    monkeypatch: pytest.MonkeyPatch, captured: dict, tmp_path: Path
-) -> None:
+def _configure_runtime(monkeypatch: pytest.MonkeyPatch, captured: dict, tmp_path: Path) -> None:
     class FakeContextBuilder:
         def __init__(self, *_args, **_kwargs) -> None:
             pass
@@ -193,3 +191,15 @@ class LiveReader:
 async def read_turn(runtime: TurnRuntimeManager, turn_id: str) -> list[dict[str, Any]]:
     """Everything a page subscribed to the turn receives until the turn ends."""
     return await LiveReader(runtime, turn_id).finished()
+
+
+async def say_ok(_context: UnifiedContext, stream: Any) -> None:
+    """The script of a tutor that answers "ok" to everything."""
+    await stream.content("ok", source="chat")
+
+
+async def first_turn(runtime: TurnRuntimeManager) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The conversation and the finished turn of a first message."""
+    session, turn = await runtime.start_turn({"content": "hello", "capability": "chat"})
+    await read_turn(runtime, turn["id"])
+    return session, turn

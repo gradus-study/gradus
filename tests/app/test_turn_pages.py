@@ -4,66 +4,19 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-import json
-from types import SimpleNamespace
 from typing import Any
 
-from fastapi import FastAPI
 import pytest
 import pytest_asyncio
 
-from deeptutor.api.contracts.turn_protocol import PROTOCOL_VERSION
-from deeptutor.api.routers import auth, unified_ws
-from deeptutor.app.service import TurnApplicationService
+from deeptutor.api.routers import auth
 from deeptutor.runtime.coordination.memory import MemoryCoordinator
 from deeptutor.services.session.sqlite_store import SQLiteSessionStore
+from tests._support.turn_pages import Frame, Page, PageServer
 from tests.services.session.conftest import turns_offline as turns_offline
 from tests.services.session.runtime_test_helpers import HeldTutor, new_store, scripted_runtime
 
 pytestmark = pytest.mark.usefixtures("turns_offline")
-
-Frame = dict[str, Any]
-
-
-class Page:
-    """One browser page connected to /ws. Unlike Starlette's client, its waits time out."""
-
-    def __init__(self, app: FastAPI) -> None:
-        self.frames: list[Frame] = []
-        self._changed = asyncio.Event()
-        self._inbox: asyncio.Queue[Frame] = asyncio.Queue()
-        self._inbox.put_nowait({"type": "websocket.connect"})
-        scope = {"type": "websocket", "path": "/ws", "headers": [], "query_string": b""}
-        self._connection = asyncio.create_task(app(scope, self._inbox.get, self._receive))
-
-    async def _receive(self, message: Frame) -> None:
-        if message["type"] == "websocket.send":
-            self.frames.append(json.loads(message["text"]))
-            self._changed.set()
-
-    def send(self, command: str, **fields: Any) -> None:
-        text = json.dumps({"type": command, "protocol_version": PROTOCOL_VERSION, **fields})
-        self._inbox.put_nowait({"type": "websocket.receive", "text": text})
-
-    async def until(self, wanted: Callable[[Frame], bool]) -> Frame:
-        async with asyncio.timeout(10):
-            while True:
-                if found := next(filter(wanted, self.frames), None):
-                    return found
-                self._changed.clear()
-                await self._changed.wait()
-
-    async def until_type(self, frame_type: str) -> Frame:
-        return await self.until(lambda frame: frame["type"] == frame_type)
-
-    async def until_said(self, line: str) -> Frame:
-        return await self.until(lambda frame: frame.get("content") == line)
-
-    async def leave(self) -> None:
-        """The connection drops; returns once the server is through with it."""
-        self._inbox.put_nowait({"type": "websocket.disconnect", "code": 1001})
-        await asyncio.wait_for(self._connection, timeout=10)
 
 
 class _HeldDoneStore(SQLiteSessionStore):
@@ -80,30 +33,16 @@ class _HeldDoneStore(SQLiteSessionStore):
         return await super().append_events(turn_id, events, **kwargs)
 
 
-class Site:
+class Site(PageServer):
     """The server, with a tutor that speaks when told to, and the pages opened on it."""
 
     def __init__(self, path) -> None:
         self.path = path
-        self.store = new_store(path, _HeldDoneStore)
         self.tutor = HeldTutor()
-        self.coordinator = MemoryCoordinator()
-        self.runtime = scripted_runtime(
-            self.store, self.tutor, coordinator=self.coordinator, owner_id="worker"
-        )
-        turns = TurnApplicationService(
-            SimpleNamespace(get=lambda: self.store),
-            SimpleNamespace(get=lambda _store: self.runtime),
-            self.coordinator,
-        )
-        self.app = FastAPI()
-        self.app.state.application_container = SimpleNamespace(turns=turns)
-        self.app.include_router(unified_ws.router)
-        self.pages: list[Page] = []
-
-    def open_page(self) -> Page:
-        self.pages.append(Page(self.app))
-        return self.pages[-1]
+        store = new_store(path, _HeldDoneStore)
+        coordinator = MemoryCoordinator()
+        runtime = scripted_runtime(store, self.tutor, coordinator=coordinator, owner_id="worker")
+        super().__init__(store, runtime, coordinator)
 
     async def ask(self) -> tuple[Page, str]:
         """A page that asked a question and has read the first line of the answer."""
@@ -122,9 +61,7 @@ async def site(tmp_path, monkeypatch):
     site = Site(tmp_path / "chat.db")
     yield site
     site.store.may_save_done.set()
-    for page in site.pages:
-        await page.leave()
-    await site.runtime.close()
+    await site.close()
 
 
 def _lines(frames: list[Frame]) -> list[str]:
