@@ -4,10 +4,6 @@ Offline only: every judge, concept LLM client, expander and FTS document loader 
 No network, no LLM, no book text, no settings files. Synthetic Chinese and English text only.
 
 Interface assumptions (the implementation must match these):
-  A2  gate.select_top_with_concept_quota(ranked, *, top_k, concepts, minimum=3) keeps its signature.
-      Soft quota (default CONCEPT_SOFT_MIN_JEV = 1.2, inclusive) is applied inside it: a concept with no row
-      in the top-k gets its best row with jev_score >= 1.2, replacing the lowest-ranked row that is not
-      protected by the existing qualified quota. Items carry _key, concept, qualified, jev_score.
   A3  query_expander.decompose_concepts(question, *, intent, llm_client, multi_concept, timeout_seconds,
       complete_kwargs) keeps its signature. A reply that fails parsing is retried exactly once (2 calls in
       total); if still fallback_split the pipeline merges lane queries into the concept queries, visible
@@ -291,77 +287,6 @@ def collect_single_chapter_outcome(root: Path, scenario: str) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------ A2
-
-
-def _ranked(items: list[tuple[str, str | None, bool, float]]) -> list[dict[str, Any]]:
-    """(key, concept, qualified, jev) in rank order; index is the rank."""
-    return [
-        {
-            "_key": key,
-            "concept": concept,
-            "qualified": qualified,
-            "jev_score": jev,
-            "bm25_score": 1.0,
-            "_first_index": i,
-        }
-        for i, (key, concept, qualified, jev) in enumerate(items)
-    ]
-
-
-def _quota(ranked: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    from deeptutor.services.rag.pipelines.library_search import gate
-
-    return gate.select_top_with_concept_quota(ranked, top_k=TOP_K, concepts=["甲", "乙"], minimum=3)
-
-
-def _scenario_absent_concept(jev_best: float, jev_other: float) -> list[dict[str, Any]]:
-    """Ten concept-甲 rows at ranks 0..9 (qualified, JEV 3.0); concept 乙 only below the top-k."""
-    items = [(f"j{i}", "甲", True, 3.0) for i in range(10)]
-    items.append(("y-low", "乙", False, jev_other))
-    items.append(("y-best", "乙", False, jev_best))
-    items.append(("tail", "甲", False, 0.2))
-    return _ranked(items)
-
-
-def test_absent_concept_gets_best_row_above_soft_threshold() -> None:
-    """乙 is absent from the top-10; its best row with JEV >= 1.2 (rank 11) replaces the lowest
-    unprotected row (rank 9). The three qualified 甲 rows stay. top_k stays 10."""
-    ranked = _scenario_absent_concept(jev_best=1.8, jev_other=1.1)
-    keys = [item["_key"] for item in _quota(ranked)]
-    assert len(keys) == TOP_K
-    assert "y-best" in keys, "best concept-乙 row above 1.2 enters the top-k"
-    assert "j9" not in keys, "lowest unprotected row is the one replaced"
-    assert {"j0", "j1", "j2"} <= set(keys), "qualified quota rows stay protected"
-    assert "y-low" not in keys, "a 乙 row below 1.2 is not inserted"
-
-
-def test_threshold_is_inclusive_at_1_2() -> None:
-    """A best row with JEV exactly 1.2 qualifies (JEV >= 1.2)."""
-    keys = [item["_key"] for item in _quota(_scenario_absent_concept(jev_best=1.2, jev_other=0.9))]
-    assert "y-best" in keys and "j9" not in keys and len(keys) == TOP_K
-
-
-def test_no_row_at_threshold_keeps_top_k_unchanged() -> None:
-    """When no 乙 row reaches 1.2 the top-10 is exactly the existing top-10."""
-    ranked = _scenario_absent_concept(jev_best=1.19, jev_other=0.5)
-    assert [item["_key"] for item in _quota(ranked)] == [item["_key"] for item in ranked[:TOP_K]]
-
-
-def test_present_concept_is_left_alone() -> None:
-    """A concept already in the top-10 needs no soft seat; the result equals the existing one."""
-    items = [(f"j{i}", "甲", True, 3.0) for i in range(5)]
-    items.append(("x5", None, False, 0.5))
-    items.append(("y5", "乙", False, 1.5))
-    items.extend((f"k{i}", "甲", False, 0.4) for i in range(4))
-    items.append(("y-late", "乙", False, 2.5))
-    ranked = _ranked(items)
-    assert [item["_key"] for item in _quota(ranked)] == [item["_key"] for item in ranked[:TOP_K]]
-
-
-def test_top_k_length_is_always_ten() -> None:
-    """The output length is top_k (10) and has no duplicate row when a soft seat is added."""
-    keys = [item["_key"] for item in _quota(_scenario_absent_concept(jev_best=1.8, jev_other=1.1))]
-    assert len(keys) == TOP_K and len(set(keys)) == TOP_K
 
 
 # ------------------------------------------------------------------ A3

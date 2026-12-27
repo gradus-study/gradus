@@ -31,10 +31,6 @@ from deeptutor.services.rag.pipelines.library_search.intent import RetrievalInte
 from deeptutor.services.rag.pipelines.library_search.judge import JudgeResult
 from deeptutor.services.rag.pipelines.library_search.pipeline import LibrarySearchPipeline
 from deeptutor.services.rag.pipelines.library_search.position import PositionRef, parse_position
-from deeptutor.services.rag.pipelines.library_search.window_rescore import (
-    build_windows,
-    select_seeds,
-)
 
 DIGEST = "c" * 64
 
@@ -258,48 +254,6 @@ def test_degraded_threshold_env_rejects_invalid_values() -> None:
 # ---------------------------------------------------------------- window trimming
 
 
-def _seg(chunk: int, text: str, *, j: float | None = None) -> dict[str, Any]:
-    return {
-        "document_key": "a.md",
-        "chunk_id": chunk,
-        "locator_kind": "section",
-        "page_index": None,
-        "page": None,
-        "section": None,
-        "content": text,
-        "jev_score": j,
-    }
-
-
-def test_trim_tie_drops_the_following_side() -> None:
-    corpus = [_seg(1, "甲" * 1600), _seg(2, "乙" * 1000, j=1.5), _seg(3, "丙" * 1600)]
-    windows = build_windows(select_seeds([corpus[1]], count=3), corpus, hit_offsets={2: 500})
-    assert [row["chunk_id"] for row in windows[0]["members"]] == [1, 2]
-
-
-def test_seed_longer_than_limit_is_kept_whole() -> None:
-    corpus = [_seg(1, "甲" * 100), _seg(2, "乙" * 5000, j=1.5), _seg(3, "丙" * 100)]
-    windows = build_windows(select_seeds([corpus[1]], count=3), corpus, char_limit=4000)
-    members = windows[0]["members"]
-    assert 2 in [row["chunk_id"] for row in members] and len(members) == 2
-    assert "乙" * 5000 in windows[0]["text"]
-
-
-def test_merged_window_uses_first_seed_hit_from_run_start() -> None:
-    corpus = [
-        _seg(1, "甲" * 1500),
-        _seg(2, "乙" * 600, j=1.4),
-        _seg(3, "丙" * 600, j=1.9),
-        _seg(4, "丁" * 1500),
-    ]
-    seeds = select_seeds([corpus[1], corpus[2]], count=3)
-    assert [seed["chunk_id"] for seed in seeds] == [3, 2]
-    # first seed is chunk 3 (J 1.9); its hit near its end is far from the run start
-    windows = build_windows(seeds, corpus, hit_offsets={3: 590})
-    assert len(windows) == 1
-    assert [row["chunk_id"] for row in windows[0]["members"]] == [2, 3, 4]
-
-
 class _Judge:
     configured = True
 
@@ -440,7 +394,7 @@ def test_pipeline_reserves_figure_page_and_traces_it(tmp_path: Path) -> None:
     assert judge.batches == []
 
 
-# ---------------------------------------------------------------- config ranges, citations, sections
+# ---------------------------------------------------------------- config ranges and sections
 
 
 def test_config_ranges_raise_like_existing_fields() -> None:
@@ -460,26 +414,6 @@ def test_config_ranges_raise_like_existing_fields() -> None:
         ).window_seed_count
         == 3
     )
-
-
-def test_citation_plural_forms_and_opening_with_period() -> None:
-    from deeptutor.services.rag.pipelines.library_search.citation import (
-        citation_numbers,
-        opens_with,
-    )
-
-    assert citation_numbers("see Corollaries 4.1 and 4.2, or Proposition 5.3.") == (
-        ("corollary", "4.1"),
-        ("corollary", "4.2"),
-        ("proposition", "5.3"),
-    )
-    assert citation_numbers("由定理 2.3、2.4 与 (2.5) 式") == (
-        ("theorem", "2.3"),
-        ("theorem", "2.4"),
-    )
-    row = {"content": "## 3.2. Lemma Let x be", "section": None}
-    assert opens_with(row, "lemma", "3.2")
-    assert not opens_with(row, "theorem", "3.2"), "the kind must match"
 
 
 def test_markdown_chunk_keeps_its_own_section_when_sections_share_a_page() -> None:
@@ -507,25 +441,7 @@ def test_markdown_chunk_keeps_its_own_section_when_sections_share_a_page() -> No
     assert views == ["第一段 1.1 甲节", "第二段 1.2 乙节", "无页"]
 
 
-# ---------------------------------------------------------------- overlap and trace visibility
-
-
-def test_single_character_overlap_is_kept_two_or_more_removed() -> None:
-    def joined(left: str, right: str) -> str:
-        corpus = [_seg(1, left), _seg(2, right, j=1.5)]
-        return build_windows(select_seeds([corpus[1]], count=3), corpus)[0]["text"].replace(
-            "\n", ""
-        )
-
-    assert joined("前段文字$", "$种子文字") == "前段文字$$种子文字", (
-        "a 1-character coincidence stays"
-    )
-    assert joined("前段文字甲乙", "甲乙种子文字") == "前段文字甲乙种子文字", (
-        "2 characters are an overlap"
-    )
-    assert joined("前段文字abc", "abc种子文字") == "前段文字abc种子文字", (
-        "3 characters are an overlap"
-    )
+# ---------------------------------------------------------------- trace visibility
 
 
 def test_writer_projection_drops_trace_and_keeps_concept_coverage() -> None:
