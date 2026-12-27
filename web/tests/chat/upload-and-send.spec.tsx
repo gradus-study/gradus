@@ -306,10 +306,17 @@ it("puts a waiting message back without naming a size when its old-style file ca
 });
 
 it.each([
-  ["their size", "attachment_size_exceeded", [], /the files of one message can be at most/],
-  ["a file that is gone", "attachment_unavailable", [{ upload_id: "u1" }], /no longer available.*photo\.png/],
+  [
+    "their size", "attachment_size_exceeded", "The new files of one message can be 200 MB together.",
+    [], /the files of one message can be at most/,
+  ],
+  [
+    "a file that is gone", "attachment_unavailable",
+    "These files can no longer be used. Please add them again.",
+    [{ type: "upload", upload_id: "u1" }], /no longer available.*photo\.png/,
+  ],
 ])("puts a message back in the box and names why when the server refuses %s", async (
-  _why, reason, refused, notice,
+  _why, reason, said, refused, notice,
 ) => {
   const { input, choose, write } = await openPage();
   await choose();
@@ -319,7 +326,7 @@ it.each([
   // The server refuses the start as its protocol says, naming the files it could not take.
   await receive({
     protocol_version: "8.0", type: "protocol_error", error_code: reason,
-    message: "Files refused", retryable: false, session_id: "", turn_id: "",
+    message: said, retryable: true, session_id: "", turn_id: "",
     metadata: { attachments: refused },
   });
   await waitFor(() => expect(composerText(input)).toBe("Look"));
