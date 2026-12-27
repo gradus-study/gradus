@@ -14,7 +14,7 @@
 - **每项都要弄坏确认：** 在临时分支上撤掉这一行的关键改动，确认新测试失败、报错看得出原因；撤掉后恢复。PR 里写明撤了什么、哪个测试失败。
 - **测试按[测试怎么写](../rules/testing.md)。** 走真实入口，只替换模型、网络、时钟和外部服务；改动行覆盖率 95%。界面改动要真的打开页面操作。
 - **会删掉或改坏学生已有数据的行**（`PI-08`），按[难以撤回的事](../rules/working-together.md#做决定)，合入前先问项目负责人。
-- **和别的任务单重叠时，以那张单为准。** `PI-13`、`PI-16`、`PI-17`、`PI-18` 碰的文件会被[资料库检索服务清单](library-search-service.md)搬走或改写：哪张单先合入，另一张在新位置上验收同一个行为，不重复做。
+- **和别的任务单重叠时，以那张单为准。** `PI-13`、`PI-16`、`PI-17`、`PI-18`、`PI-40` 碰的文件会被[资料库检索服务清单](library-search-service.md)搬走或改写：哪张单先合入，另一张在新位置上验收同一个行为，不重复做。
 - **要改本清单先问项目负责人**，包括加项、删项、改验收标准。
 - **全部完成后**，由没参与的人或 agent 在能跑全部测试的完整环境里逐项核对，通过后删除本文件。
 
@@ -64,6 +64,7 @@
 | `PI-15` | 证据 / 资料库 | `knowledge.py` 上传时解析裸名 `default` 的地方；`knowledge_catalog()` | 修“默认”这类词的后续（#103）：上传到裸名 `default` 时，若管理员共享了一个同名的库，仍存进自己的默认库；别名路径上调 `knowledge_catalog()` 偏慢（22 个工作区约 0.7 秒），只需要库名 | 先写测试确认第一条的实际去向，再按 #103 的原则改：一个名字只指一个库，有同名库时不落进默认库。第二条改成只读库名，PR 写明前后用时。弄坏确认：恢复原写法，测试失败 | P2 | 待做 |
 | `PI-16` | 证据 / 书目 | `book_info` 和读书的地方 | ① 换了文件但没重建索引时，`book_info` 仍给旧目录和旧页码（重建后正常）；② 资料库里指向库外的软链接，文件名仍可查到，内容读不出来；③ 空白 PDF 的正文返回 “--- Page 1 ---”，没当成没有文字 | ① 先查是否有意，写进 PR；不是有意的，标出“需要重建”。② 库外的软链接不出现在书目里。③ 没有文字的页按没有文字处理。各一条测试。弄坏确认：每条撤掉修复，对应测试失败 | P2 | 待做 |
 | `PI-17` | 证据 / 学生资料检索 | 读共享目录 `kb_config.json` 的地方；教材一侧的提示 | 授权之后共享目录的 `kb_config.json` 写坏，连学生自己的资料也列不出（说自己的资料搜不了），教材一侧只说没有选中资料库，不说读取失败。只在假权限服务下见到 | 坏的共享配置只影响共享的库，自己的资料照常；提示说读取失败。测试用真实的读取入口和一个写坏的文件。弄坏确认：恢复原样，测试失败 | P2 | 待做 |
+| `PI-40` | 证据 / 检索；共享服务 / 普通模式 | 资料库检索返回结果的地方（`deeptutor/services/rag/pipelines/library_search/`）；`deeptutor/tools/builtin/__init__.py` 的 `_rag_visual_model_message`（约 530 行）和 `resolve_for_rag`（约 540 行） | 普通检索不会把书里的图交给模型：没有检索引擎返回 `visual_asset_id`，把图交给模型的那段走不到，只有点名图号或页码时才发。检索途中被撤权，`resolve_for_rag` 抛错，已找到的文字也丢了（也在这条走不到的路径上）。项目负责人已定：一轮检索本来就应该返回检索到的图 | 分两个 PR，各改一个上下文：证据一侧，检索命中的段落带着它的图时，结果里带 `visual_asset_id`；普通模式一侧，把这些图交给模型。撤权分支保留：检索途中被撤权，已找到的文字照常给模型，只是不带被撤的图。测试用合成的书和图走真实的检索和工具入口：带图的段落命中后，模型收到这张图；不带图的不发；撤权时文字还在、图不在。验收只到功能接通、有测试；图对回答好不好的效果另做评测，不在本行。若[资料库检索服务清单](library-search-service.md)的检索先搬进服务，在服务的接口上验收同一个行为。弄坏确认：证据一侧不返回 `visual_asset_id`，或普通模式不发图，测试失败 | P1 | 待做 |
 
 ## 表 3：学务
 
@@ -94,7 +95,7 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 现状与具体问题 | 验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| `PI-28` | 共享服务 / 设置 | `deeptutor/api/routers/settings.py` 的公开读取 `GET /api/settings/ui` | 没登录时回 401：读主题要先有账号，登录页拿不到语言，只能显示英文。每个学生第一眼看到的就是登录页 | 访客回 200，语言按浏览器；主题按现有测试的约定取管理员存的（项目负责人若改为浏览器默认，改这一条验收）；不返回其他部署信息。去掉 `tests/api/settings_router/test_public_read_and_permissions.py::test_sign_in_page_reads_its_language_before_anyone_signed_in` 的 xfail；浏览器里退出登录，中文浏览器看到中文登录页。弄坏确认：恢复要求账号，测试失败 | P0 | 待做 |
+| `PI-28` | 共享服务 / 设置 | `deeptutor/api/routers/settings.py` 的公开读取 `GET /api/settings/ui` | 没登录时回 401：读主题要先有账号，登录页拿不到语言，只能显示英文。每个学生第一眼看到的就是登录页 | 访客回 200，语言按浏览器；主题用默认的 Clearity，明暗跟随用户系统（`prefers-color-scheme`，接口给 `system`），不读部署方存的任何设置。去掉 `tests/api/settings_router/test_public_read_and_permissions.py::test_sign_in_page_reads_its_language_before_anyone_signed_in` 的 xfail；改掉同文件 `test_visitor_gets_the_browser_language_and_nothing_about_the_deployment` 里期望管理员主题（`dark`）的断言，改为期望 `system`，并且管理员存了别的主题时访客也拿不到。浏览器里退出登录：中文浏览器看到中文登录页，系统切成深色时登录页跟着变深。弄坏确认：恢复要求账号，或改回读管理员的主题，测试失败 | P0 | 待做 |
 | `PI-29` | 共享服务 / 普通模式 | `deeptutor/agents/loop/citation_numbers.py`（约 258 行，`_emitted_row_markers`） | 引用编号对到别的书：资料正文里以下一个编号开头的行（如参考文献页的 `[2] …`）被当成下一条来源，学生点开 `[4]` 是另一本书。只在一个引擎上实测过，其他引擎共用这段 | 只认来源行本身的编号，正文里的不算。去掉 `tests/agents/chat/test_citation_numbers_of_real_sources.py::test_a_page_of_references_does_not_take_the_number_of_the_next_row` 的 xfail。弄坏确认：恢复原判断，测试失败 | P0 | 待做 |
 | `PI-30` | 共享服务 / 普通模式 | `deeptutor/agents/loop/loop_host.py` 的 `check_finish`、`redirect_finish`；`loop_state.py` 的 `_join_answer_parts` | 学习模式里“关于我”没存上时，会让模型补写一次，前后两段回答直接接在一起，中间没有空格或换行。拼接本来是给“输出到上限后接着写”用的 | 补写的一段和前一段之间分段；输出到上限的续写仍然直接接上。测试两种情况各一条，模型用替身。弄坏确认：恢复直接拼接，第一条测试失败 | P1 | 待做 |
 | `PI-31` | 共享服务 / 设置 | `deeptutor/services/llm/cloud_provider.py` 的 `fetch_models`、`local_provider.py` | 管理员拉取模型列表时，供应商回 401、500 或连不上，页面得到 200 和空列表，看不出是密钥错了 | 供应商失败时回错误，说明是哪种失败（密钥不对、供应商出错、连不上）。去掉 `tests/api/settings_router/test_fetching_model_lists.py::test_provider_that_refuses_is_reported_as_a_provider_failure` 两个用例的 xfail，补连不上的一例。弄坏确认：恢复吞掉失败，测试失败 | P1 | 待做 |
@@ -104,6 +105,8 @@
 | `PI-35` | 共享服务 / 技能 | `deeptutor/services/skill/service.py` 的 `_validate_tag_list` | 保存技能时带不合规的标签（如 `bad/tag`），接口返回成功，标签被悄悄丢掉 | 不合规的标签回 400，说明哪个标签、规则是什么；读旧文件时照旧跳过坏标签。测试走保存接口。弄坏确认：恢复悄悄丢掉，测试失败 | P2 | 待做 |
 | `PI-36` | 共享服务 / 工具 | `deeptutor/services/mcp/user_config.py` 的 `load_user_mcp_config` | 学生自己的 MCP 设置文件不是 UTF-8 时直接抛错（`UnicodeDecodeError` 不在捕获的类型里）；别的坏文件都当作空设置。现有测试规定账号侧的 ValueError 要抛出来 | 先看学生现在会看到什么，写进 PR；按坏文件处理，学生看到设置文件读不出的提示，不让整页出错。测试用一个非 UTF-8 文件。弄坏确认：恢复原样，测试失败 | P2 | 待做 |
 | `PI-37` | 共享服务 / 事件总线 | `deeptutor/events/event_bus.py`；`deeptutor/api/main.py`、`deeptutor/runtime/orchestrator.py` 的调用 | 事件总线换了事件循环后，`queue.get()` 出错立即重试、不让出，会卡住整个进程。正式服务只有一个循环，目前碰不到；产品里没有人订阅这条总线，`EventBus.reset()` 也没有调用者 | 先确认没有订阅者，按[死代码规范](../rules/dead-code.md)整个删掉，连同发布方和只测它的测试；确有用处的，改成 `start()` 新建队列、`publish()` 先启动再放事件，测试“两个事件循环先后启停都收到事件”。弄坏确认：删除的，死代码检查和全部测试通过；修复的，撤掉修复后测试卡住超时失败 | P2 | 待做 |
+| `PI-38` | 共享服务 / 安全防护 | `deeptutor/api/security_guard.py`；`deeptutor/api/main.py` 里挂它的地方；`deeptutor/services/config/runtime_settings.py` 的开关；`requirements/guard.txt` 和生成它的源头；`pyproject.toml` 里相关的项；`.github/workflows/ci.yml` 的 `security-guard` 任务和路径过滤；`.github/workflows/dead-code-report.yml`；`deeptutor/api/README.md`；`tests/api/test_security_guard.py`，以及 `tests/test_ci_workflows.py`、`tests/test_packaging_metadata.py`、`tests/checks/test_dead_code_report.py` 里提到它的地方 | 安全防护中间件（fastapi-guard，限流、封禁）默认关闭；生产的 Python 3.15 自由线程版装不了它，README 写的在容器里开启的方法不成立。项目负责人已定：删掉，限流以后在 Cloudflare 上做，不在应用里做 | 按[死代码规范](../rules/dead-code.md)整个删掉，不留开关和转发；CORS 等仍在用的中间件不动。`git grep -i "security_guard\|fastapi-guard\|fastapi_guard\|guard.txt"` 在代码、配置、CI 和文档里找不到（git 历史除外）；`tests/REMEDIATION.md` 的 `CI-02` 已完成，不改。死代码检查、规则写法检查和全部测试通过；本机起一次后端，接口照常应答 | P1 | 待做 |
+| `PI-39` | 共享服务 / 打包 | `scripts/build_modules.py`、`check_minimal_install.py`、`check_module_install.py`、`install_validation.py`；`MANIFEST.in` 里列它们的行；`ci.yml` 里构建功能包 wheel 的步骤；`tests/modules/test_source_distribution.py`、`tests/checks/test_gate_scripts.py` 等只测它们的测试；`docs/development.md`、`deeptutor/modules/README.md` 里讲分模块打包的地方 | 分模块打包现在打不了包：只装核心包跑不起来（普通对话会加载资料库模块），`build_modules.py` 生成的依赖是空的、测试发现不了。Gradus 只发完整镜像。项目负责人已定删掉。死代码清单的 `FN-09` 是同一件事，随本行删 | 先列出每个脚本的调用方，写进 PR。只给分模块打包用的脚本、CI 步骤、测试和文档删掉；镜像和本机安装还在用的保留，不在本行删：模块清单（`deeptutor/modules/`）、`requirements/modules/`、`scripts/install_extras.py`、`scripts/sync_module_requirements.py`。镜像能照常构建，CI 全过；`FN-09` 在同一个 PR 里标为已完成 | P2 | 待做 |
 
 ## 表 7：只缺测试（产品行为对，没有测试守着）
 
@@ -143,11 +146,7 @@
 
 **待项目负责人定：**
 
-- 安全防护中间件（fastapi-guard）：生产的 Python 3.15 自由线程版装不了，默认关闭，README 写的容器里开启方法不成立。删掉，还是留给低版本 Python 自己部署的人。
-- 分模块打包：只装核心包跑不起来（普通对话会加载资料库模块），`build_modules.py` 生成的依赖是空的、测试发现不了。Gradus 只发完整镜像；`build_modules`、`check_*_install` 和打包脚本还要不要。
-- 未登录时的主题：`PI-28` 先按现有测试取管理员存的主题，项目负责人若定为浏览器默认，改那一行。
 - 授权收回后，课程草稿和书单里已附上的书仍标“可用”：保留，还是标出不可用。
-- 普通检索不会把书里的图发给模型：没有检索引擎返回图的编号，只有点名图号或页码时才发；检索途中被撤权会丢掉已找到的文字，也只在这条走不到的路径上。要不要让普通检索也发图。
 
 **不列的：**
 
