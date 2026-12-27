@@ -1,7 +1,7 @@
 """KB retrieval orchestration; only figure selection asks JEV."""
 
 import asyncio
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping
 from functools import partial
 import logging
 from pathlib import Path
@@ -200,6 +200,34 @@ async def rank_passages(
     return sorted(ranked, key=order), failures
 
 
+async def recall_dense(
+    query: str,
+    directory: Path,
+    keep: Any,
+    *,
+    document_keys: list[str] | None = None,
+    row_scope: Any = None,
+    client: Any = None,
+) -> tuple[list[dict[str, Any]], Any]:
+    """The passages nearest to the question in meaning, and the client that embedded it.
+
+    It needs only the question and the filters, not the full-text hits. Loading the index can take
+    many seconds when it is not in memory, because its check reads every passage.
+    """
+    index = await asyncio.to_thread(load_index, directory)
+    if client is None:
+        client = shared_client()
+        client.check_available()
+    embedding = await client.embed([query])
+    search_kwargs = {"keep": keep, "top_k": 100}
+    if document_keys is not None:
+        search_kwargs["document_keys"] = document_keys
+    if row_scope is not None:
+        search_kwargs["row_scope"] = row_scope
+    rows = await asyncio.to_thread(index.search, embedding, **search_kwargs)
+    return rows, client
+
+
 async def rank_candidates(
     query: str,
     directory: Path,
@@ -213,25 +241,29 @@ async def rank_candidates(
     row_scope: Any = None,
     client: Any = None,
     timeout: float | None = None,
+    dense: Awaitable[tuple[list[dict[str, Any]], Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], str | None]:
-    """Any dense/rerank failure restores the original FTS ranking, not partial RRF."""
+    """Any dense/rerank failure restores the original FTS ranking, not partial RRF.
+
+    ``dense`` is a ``recall_dense`` already started with the same filters; without it the dense
+    recall runs here.
+    """
     try:
         async with asyncio.timeout(timeout):
-            index = await asyncio.to_thread(load_index, directory)
-            if client is None:
-                client = shared_client()
-                client.check_available()
-            embedding = await client.embed([query])
-            search_kwargs = {"keep": keep, "top_k": 100}
-            if document_keys is not None:
-                search_kwargs["document_keys"] = document_keys
-            if row_scope is not None:
-                search_kwargs["row_scope"] = row_scope
-            dense = await asyncio.to_thread(index.search, embedding, **search_kwargs)
-            for row in dense:
+            if dense is None:
+                dense = recall_dense(
+                    query,
+                    directory,
+                    keep,
+                    document_keys=document_keys,
+                    row_scope=row_scope,
+                    client=client,
+                )
+            nearest, client = await dense
+            for row in nearest:
                 if in_scope is not None and row.get("document_key") not in in_scope:
                     row["backfill"] = True
-            fused = reciprocal_rank_fusion([fts, dense], limit=200)
+            fused = reciprocal_rank_fusion([fts, nearest], limit=200)
             # A back-fill hit never displaces an in-discipline hit at the rerank cut.
             fused.sort(key=lambda row: bool(row.get("backfill")))
             ranked = await client.rerank(query, dedup_by_content(fused)[:RERANK_POOL])
@@ -518,21 +550,33 @@ async def search_kb(
     lanes = _lanes(languages, writers, question, config, intent=intent, scope_board=board)
     if board is not None:
         board.begin_round(1, languages)
-    await _run_queries(lanes, executor, deadline)
-    fts_lists = [rows for lane in lanes for _, rows in lane.state.fts_hits]
-    need_more = intent is not None and intent.intent_id in NEED_MORE_INTENTS
-    if planned.concepts or need_more:
-        planned = planned.with_lane_queries(executor.executed_queries)
-        fts_lists.extend(await plan_hits(planned, executor))
-    scope_keys = executor.scope_keys if isinstance(executor, DisciplineFtsExecutor) else None
-    located, figure_locator, position_trace = await locator_hits(
-        pipeline, directory, query, scope_keys or searched_keys
+    # The dense recall waits for no full-text hit: it runs while the queries are written and run.
+    dense = asyncio.create_task(
+        recall_dense(query, directory, keep, document_keys=searched_keys, row_scope=row_scope)
     )
-    fts_lists.append([row for row in located if keep(row)])
-    fts = reciprocal_rank_fusion(fts_lists, limit=100)
-    if isinstance(executor, DisciplineFtsExecutor):
-        backfill = await executor.backfill(executor.executed_queries, len(fts), deadline)
-        fts += reciprocal_rank_fusion([rows for _, rows in backfill], limit=max(0, 100 - len(fts)))
+    # Its failure is read by the ranking; a search that ends before that leaves it unread.
+    dense.add_done_callback(lambda task: task.cancelled() or task.exception())
+    try:
+        await _run_queries(lanes, executor, deadline)
+        fts_lists = [rows for lane in lanes for _, rows in lane.state.fts_hits]
+        need_more = intent is not None and intent.intent_id in NEED_MORE_INTENTS
+        if planned.concepts or need_more:
+            planned = planned.with_lane_queries(executor.executed_queries)
+            fts_lists.extend(await plan_hits(planned, executor))
+        scope_keys = executor.scope_keys if isinstance(executor, DisciplineFtsExecutor) else None
+        located, figure_locator, position_trace = await locator_hits(
+            pipeline, directory, query, scope_keys or searched_keys
+        )
+        fts_lists.append([row for row in located if keep(row)])
+        fts = reciprocal_rank_fusion(fts_lists, limit=100)
+        if isinstance(executor, DisciplineFtsExecutor):
+            backfill = await executor.backfill(executor.executed_queries, len(fts), deadline)
+            fts += reciprocal_rank_fusion(
+                [rows for _, rows in backfill], limit=max(0, 100 - len(fts))
+            )
+    except BaseException:
+        dense.cancel()
+        raise
     # Preserve time for response assembly instead of losing FTS to retry waits.
     rank_seconds = max(0, deadline - time.monotonic() - min(1, config.search_timeout_seconds * 0.1))
     textbook_ranking = asyncio.create_task(
@@ -553,6 +597,7 @@ async def search_kb(
             document_keys=searched_keys,
             row_scope=row_scope,
             timeout=rank_seconds,
+            dense=dense,
         )
     )
     try:
@@ -568,6 +613,7 @@ async def search_kb(
         ranked, failure = await textbook_ranking
     finally:
         textbook_ranking.cancel()
+        dense.cancel()
     selected = dedup_by_content(ranked)[:top_k]
     for row in selected:
         row["_concepts"] = matched_concepts(coverage_plan, row)
