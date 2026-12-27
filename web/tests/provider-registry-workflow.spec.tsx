@@ -657,18 +657,21 @@ it("restores a typed add model across a remount", async () => {
   expect(new URLSearchParams(window.location.search).has("provider")).toBe(false);
   view.unmount();
   await mountHarness("llm");
+  await screen.findByRole("region", { name: "Add model" });
   expect((screen.getByLabelText("Configured provider") as HTMLSelectElement).value).toBe("");
 });
 
 it("restores a model draft before a provider has been selected", async () => {
   window.history.replaceState(null, "", "/settings/llm?add=1&service=llm");
   const view = await mountHarness("llm");
+  await screen.findByRole("region", { name: "Add model" });
   fireEvent.change(screen.getByLabelText("Model ID"), {
     target: { value: "custom-unsaved" },
   });
   expect(new URLSearchParams(window.location.search).get("model")).toBe("custom-unsaved");
   view.unmount();
   await mountHarness("llm");
+  await screen.findByRole("region", { name: "Add model" });
   expect((screen.getByLabelText("Configured provider") as HTMLSelectElement).value).toBe("");
   expect((screen.getByLabelText("Model ID") as HTMLInputElement).value).toBe("custom-unsaved");
 });
