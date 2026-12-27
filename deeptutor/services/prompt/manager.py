@@ -258,39 +258,6 @@ class PromptManager:
 
         return cls._PLACEHOLDER.sub(replace, template)
 
-    def get_prompt(
-        self,
-        prompts: dict[str, Any],
-        section: str,
-        field: str | None = None,
-        fallback: str = "",
-    ) -> str:
-        """
-        Safely get prompt from loaded configuration.
-
-        Args:
-            prompts: Loaded prompt dictionary
-            section: Top-level section name
-            field: Optional nested field name
-            fallback: Default value if not found
-
-        Returns:
-            Prompt string or fallback
-        """
-        if section not in prompts:
-            return fallback
-
-        value = prompts[section]
-
-        if field is None:
-            return value if isinstance(value, str) else fallback
-
-        if isinstance(value, dict) and field in value:
-            result = value[field]
-            return result if isinstance(result, str) else fallback
-
-        return fallback
-
     def clear_cache(self, module_name: str | None = None) -> None:
         """
         Clear cached prompts.
