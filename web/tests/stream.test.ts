@@ -1,7 +1,8 @@
+// Modified by the Gradus project, 2026.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { recomputeAnswerContent } from '../lib/stream'
-import type { StreamEvent } from '../features/chat/model/protocol'
+import { recomputeAnswerContent } from '@/core/turn/stream'
+import type { StreamEvent } from '@/core/turn/protocol'
 
 function event(
   type: StreamEvent['type'],

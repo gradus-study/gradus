@@ -4,7 +4,7 @@ import type { Course, CourseSessionView } from "@/lib/course-api";
 import type { CourseMap } from "@/lib/course-map-api";
 import type { MapModule, MasteryTopic } from "@/lib/learning-api";
 import type { SessionSummary } from "@/lib/session-api";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import { subscribeNotifications, type Notification } from "@/lib/notifications";
 import { initI18n } from "@/i18n/init";
 import { jsonResponse, stubFetch, type RecordedFetch } from "@/tests/helpers/boundary";

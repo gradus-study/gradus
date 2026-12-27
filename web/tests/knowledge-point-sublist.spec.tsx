@@ -9,7 +9,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import { ACADEMIC_METADATA } from "./fixtures/academic-metadata";
 
 import { CourseDraftPanel } from "@/components/space/learning/CourseDraftPanel";
@@ -24,7 +24,7 @@ import type { CourseMap } from "@/lib/course-map-api";
 import { canDoText, demoCanDoOverlay } from "@/lib/kp-can-do";
 import type { MapKnowledgePoint, MapModule, MasteryTopic } from "@/lib/learning-api";
 import type { SessionSummary } from "@/lib/session-api";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import { knowledgePointLevel } from "@/features/ui-layout/tm/learning/my-learning";
 import { initI18n } from "@/i18n/init";
 import { jsonResponse, stubFetch } from "@/tests/helpers/boundary";

@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 import type { LearningOrigin } from "@/lib/learning-library";
-import { apiUrl, apiFetch } from "./api";
+import { apiUrl, apiFetch } from "@/core/http/client";
 
 export interface ModuleInit {
   id: string;

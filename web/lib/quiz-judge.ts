@@ -1,6 +1,6 @@
 // Modified by the Gradus project, 2026.
 import { TRY_AGAIN_LATER } from "@/core/turn/socket";
-import { wsUrl } from "@/lib/api";
+import { wsUrl } from "@/core/http/client";
 
 export interface QuizJudgeImage {
   /** Base64 of the freshly-picked image (no ``data:`` prefix). */

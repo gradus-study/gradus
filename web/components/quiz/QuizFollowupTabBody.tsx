@@ -45,8 +45,8 @@ import {
   useFollowupThread,
   useQuizFollowupController,
 } from "@/context/QuizFollowupContext";
-import { apiUrl } from "@/lib/api";
-import { isQuoteAttachment, quoteText } from "@/lib/quote-attachments";
+import { apiUrl } from "@/core/http/client";
+import { isQuoteAttachment, quoteText } from "@/core/turn/quote-attachments";
 import { getSession } from "@/lib/session-api";
 
 /** Resolve a possibly-relative AttachmentStore URL to an absolute one. */
@@ -372,7 +372,7 @@ function AssistantThreadMessage({
   message: {
     role: "user" | "assistant" | "system";
     content: string;
-    events?: import("@/features/chat/model/protocol").StreamEvent[];
+    events?: import("@/core/turn/protocol").StreamEvent[];
   };
   isStreaming: boolean;
   onSubmitUserReply: (reply: {

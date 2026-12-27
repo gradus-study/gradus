@@ -7,7 +7,7 @@ import {
   useNumberValidator,
 } from "./InlineSettingField";
 import { SettingRow, SettingSection, inputClass } from "./shared";
-import { apiFetch, apiUrl } from "@/lib/api";
+import { apiFetch, apiUrl } from "@/core/http/client";
 import {
   DEFAULT_CHAT_RESPONSE_TIMEOUT_SECONDS,
   MAX_CHAT_RESPONSE_TIMEOUT_SECONDS,

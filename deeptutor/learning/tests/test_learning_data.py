@@ -13,6 +13,7 @@ import pytest
 
 from deeptutor.access.account import get_current_user
 from deeptutor.learning.course_store import BindingDraft, CourseStore
+from deeptutor.learning.db import LearningDataSchema
 from deeptutor.learning.learning_data import (
     AbandonedBranch,
     AttemptRecord,
@@ -21,7 +22,6 @@ from deeptutor.learning.learning_data import (
     LearningDataReader,
     LearningDataStore,
 )
-from deeptutor.learning.learning_data_schema import LearningDataSchema
 from deeptutor.learning.learning_ingest import (
     IngestRequest,
     LearningEventValidator,

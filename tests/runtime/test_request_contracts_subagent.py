@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from deeptutor.app.contracts import TurnRequest
+from deeptutor.core.turn_request import TurnRequest
 from deeptutor.runtime.request_contracts import (
     validate_capability_config,
     validate_chat_request_config,

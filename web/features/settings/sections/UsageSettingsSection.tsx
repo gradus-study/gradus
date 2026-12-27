@@ -1,4 +1,5 @@
 'use client'
+// Modified by the Gradus project, 2026.
 
 import { useEffect, useState } from 'react'
 import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
@@ -7,7 +8,7 @@ import { useTranslation } from 'react-i18next'
 import { SettingsPageHeader } from '@/components/settings/shared'
 import { fetchUsageStatistics, usageYear, type UsageStatistics } from '@/lib/usage-statistics'
 import UsageActivity from '../components/UsageActivity'
-import { isApiError } from '@/shared/api/errors'
+import { isApiError } from '@/core/http/errors'
 
 export default function UsageSettingsSection() {
   const { t, i18n } = useTranslation()

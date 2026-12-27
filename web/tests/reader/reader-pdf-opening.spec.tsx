@@ -1,7 +1,7 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 import { screen, waitFor } from "@testing-library/react";
 import { describe, expect, vi } from "vitest";
-import { apiUrl } from "@/lib/api";
+import { apiUrl } from "@/core/http/client";
 import { encodeReaderBookId } from "@/lib/reader";
 import { readerTest, settleReaderPages } from "../helpers/reader";
 import {

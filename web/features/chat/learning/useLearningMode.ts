@@ -17,11 +17,11 @@ import {
   setMasterySessionMode as saveMasterySessionMode,
   type MasteryTopic,
 } from "@/lib/learning-api";
-import { masteryCapabilityForMode } from "@/lib/mastery-capability";
+import { masteryCapabilityForMode } from "@/core/turn/mastery-capability";
 import { normalizeMasteryMode, type MasteryMode } from "@/lib/mastery-mode";
 import { notify } from "@/lib/notifications";
 import { consumePendingPrompt } from "@/lib/pending-prompt";
-import { MASTERY_WORKSPACE_MODE } from "@/lib/workspace-mode";
+import { MASTERY_WORKSPACE_MODE } from "@/core/turn/workspace-mode";
 
 /**
  * What a new conversation in learning mode is configured with: the

@@ -4,10 +4,8 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { FolderInput, Loader2, RefreshCw, Upload } from "lucide-react";
-import {
-  listKnowledgeBaseFiles,
-  type KnowledgeUploadPolicy,
-} from "@/features/knowledge/api/files";
+import { listKnowledgeBaseFiles } from "@/features/knowledge/api/client";
+import { type KnowledgeUploadPolicy } from "@/features/knowledge/model/types";
 import {
   kbCanUploadDocuments,
   kbNeedsReindex,

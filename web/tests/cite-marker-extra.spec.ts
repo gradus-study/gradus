@@ -3,11 +3,11 @@
 import { describe, expect, it } from "vitest";
 
 import { markdownHeadingId } from "@/components/common/markdown-renderer-core";
-import { processMarkdownContent } from "@/lib/latex";
+import { processMarkdownContent } from "@/core/answer/latex";
 import {
   normalizeMarkdownForDisplay as norm,
   splitCitationLabel,
-} from "@/lib/markdown-display";
+} from "@/core/answer/markdown-display";
 
 const TAIL = "\n\n### 参考与引用\n[1] 甲书。\n[2] 乙书。";
 const L = (inner: string) => `[${inner}](#references "citation")`;

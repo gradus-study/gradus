@@ -3,7 +3,7 @@
 
 import { LoaderCircle, TriangleAlert } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { UploadState } from "@/features/chat/controllers/uploads";
+import type { UploadState } from "@/core/composer/uploads";
 
 type FailedUpload = Extract<UploadState, { state: "failed" }>;
 

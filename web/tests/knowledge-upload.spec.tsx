@@ -11,17 +11,13 @@ import {
 import { KnowledgeCatalog } from "@/features/ui-layout/tm/knowledge/catalog-model";
 import { TmUploadDialog } from "@/features/ui-layout/tm/knowledge/TmUploadDialog";
 import { initI18n } from "@/i18n/init";
-import { notify } from "@/lib/notifications";
 
+import { recordToasts } from "./helpers/toasts";
 import { rawCatalog, rawLibrary } from "./knowledge-fixtures";
 
 vi.mock("@/features/knowledge/api/client", () => ({
   getKnowledgeUploadPolicy: vi.fn(),
   uploadKnowledgeBaseFiles: vi.fn(),
-}));
-
-vi.mock("@/lib/notifications", () => ({
-  notify: vi.fn(),
 }));
 
 initI18n("en");
@@ -54,7 +50,9 @@ const policy = {
 };
 
 describe("TmUploadDialog", () => {
+  let toasts: ReturnType<typeof recordToasts>;
   beforeEach(() => {
+    toasts = recordToasts();
     vi.mocked(getKnowledgeUploadPolicy).mockResolvedValue(policy);
     vi.mocked(uploadKnowledgeBaseFiles).mockResolvedValue({});
   });
@@ -90,7 +88,7 @@ describe("TmUploadDialog", () => {
 
     expect(uploadKnowledgeBaseFiles).toHaveBeenCalledWith("user:kb:notes", [file]);
     expect(onUploaded).toHaveBeenCalledWith(1, "user:kb:notes");
-    expect(notify).not.toHaveBeenCalled();
+    expect(toasts.messages()).toEqual([]);
   });
 
   it("toasts one skipped duplicate with the original title", async () => {
@@ -127,9 +125,9 @@ describe("TmUploadDialog", () => {
     });
     await user.click(screen.getByRole("button", { name: "Upload" }));
 
-    expect(notify).toHaveBeenCalledWith(
+    expect(toasts.messages()).toEqual([
       "“Control Systems” is already in this library; not uploaded again",
-    );
+    ]);
     expect(onUploaded).toHaveBeenCalledWith(0, "user:kb:mine");
   });
 
@@ -176,9 +174,9 @@ describe("TmUploadDialog", () => {
     });
     await user.click(screen.getByRole("button", { name: "Upload" }));
 
-    expect(notify).toHaveBeenCalledWith(
+    expect(toasts.messages()).toEqual([
       "These files are already in this library; not uploaded again: First Book · Second Book",
-    );
+    ]);
     expect(onUploaded).toHaveBeenCalledWith(1, "user:kb:mine");
   });
 
@@ -209,7 +207,7 @@ describe("TmUploadDialog", () => {
     await user.click(screen.getByRole("button", { name: "Upload" }));
 
     expect(onUploaded).toHaveBeenCalledWith(1, "user:kb:mine");
-    expect(notify).not.toHaveBeenCalled();
+    expect(toasts.messages()).toEqual([]);
   });
 
   it("keeps the dialog open with a plain error when the upload fails", async () => {

@@ -5,7 +5,7 @@ import type {
   ReaderDataSource,
   ReaderPage,
   ReaderToc,
-} from "./types";
+} from "@/core/reading/types";
 
 const BOOK: ReaderBook = {
   id: "synth-lighthouse-notes",

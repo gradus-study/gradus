@@ -12,7 +12,7 @@
  * - the upgrade card takes a late suggested name until the learner types
  * - the picker debounces search, clears a stale error, and stays open while busy
  */
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 import { StrictMode, useEffect } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import i18next from "i18next";

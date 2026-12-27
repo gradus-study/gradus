@@ -2,15 +2,15 @@
 // Modified by the Gradus project, 2026.
 
 import { useTranslation } from "react-i18next";
-import type { StreamEvent } from "@/features/chat/model/protocol";
-import { apiUrl } from "@/lib/api";
+import type { StreamEvent } from "@/core/turn/protocol";
+import { apiUrl } from "@/core/http/client";
 import {
   ChatImageGalleryProvider,
   useChatImageGallery,
 } from "@/components/chat/ChatImageGallery";
 import ImagePreview from "@/components/chat/preview/previewers/ImagePreview";
 import { useBinarySource } from "@/components/chat/preview/previewers/useBinarySource";
-import { presentedPagesLeft, type PresentedPage } from "@/lib/mastery-source-pages";
+import { presentedPagesLeft, type PresentedPage } from "@/core/turn/source-pages";
 
 type Page = PresentedPage;
 

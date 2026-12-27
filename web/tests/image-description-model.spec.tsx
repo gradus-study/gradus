@@ -7,7 +7,7 @@ import { ImageDescriptionModelSetting } from '@/features/settings/sections/Image
 
 const mocks = vi.hoisted(() => ({ options: vi.fn(), fetch: vi.fn() }))
 vi.mock('@/lib/llm-options', () => ({ listLLMOptions: () => mocks.options() }))
-vi.mock('@/lib/api', () => ({
+vi.mock('@/core/http/client', () => ({
   apiUrl: (value: string) => value,
   apiFetch: (...args: unknown[]) => mocks.fetch(...args),
 }))

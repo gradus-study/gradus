@@ -1,10 +1,10 @@
 // Modified by the Gradus project, 2026.
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import "./fixtures/mock-academic-metadata";
+import "./fixtures/academic-metadata-loaded";
 
 import { initI18n } from "@/i18n/init";
-import { invalidateClientCache } from "@/lib/client-cache";
+import { invalidateClientCache } from "@/core/client-cache";
 import ArchiveSettingsSection from "@/features/settings/sections/ArchiveSettingsSection";
 import { useArchiveData } from "@/features/settings/sections/use-archive-data";
 import type { SessionSummary } from "@/lib/session-api";

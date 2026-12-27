@@ -5,16 +5,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { extractMessageSegments } from "../core/turn/message-segments";
-import type { StreamEvent } from "../features/chat/model/protocol";
+import type { StreamEvent } from "@/core/turn/protocol";
 import {
   detectStreamingMode,
   groupTraceEvents,
 } from "../features/chat/trace/selectors";
-import { TurnRuntimeClient } from "../features/chat/transport/TurnRuntimeClient";
+import { TurnRuntimeClient } from "@/core/turn/TurnRuntimeClient";
 import {
   SOCKET_CONNECTING,
   SOCKET_OPEN,
-} from "../features/chat/transport/socket";
+} from "@/core/turn/socket";
 import type { ProtocolVersion } from "../contracts/generated/turn-protocol";
 import replays from "./fixtures/replayed-log-lines.json";
 

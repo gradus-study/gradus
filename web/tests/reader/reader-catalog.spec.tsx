@@ -192,7 +192,7 @@ describe("the catalog table of contents", () => {
       const catalog = dataSource.getTocCatalog(BOOK_ID);
       // The client deadline has to outlast 60_000 ms, the backend's
       // `TreeCatalogBuilder.BUILD_TIMEOUT_SECONDS` in
-      // deeptutor/services/rag/pipelines/library_search/tree_fallback.py;
+      // deeptutor/services/rag/pipelines/library_search/book_catalog.py;
       // no second request may be sent while that build is still running.
       expect(ReaderBookCatalogApi.REQUEST_TIMEOUT_MS).toBeGreaterThan(60_000);
       await vi.advanceTimersByTimeAsync(8_000);

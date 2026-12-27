@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from deeptutor.app.contracts import TurnRequest
+from deeptutor.core.turn_request import TurnRequest
 
 PROTOCOL_VERSION: Literal["8.0"] = "8.0"
 MINIMUM_WEB_PROTOCOL_VERSION: Literal["8.0"] = "8.0"
