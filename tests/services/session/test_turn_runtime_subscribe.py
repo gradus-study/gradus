@@ -544,3 +544,32 @@ async def test_a_raw_failure_stored_by_an_older_version_is_not_replayed(tmp_path
     assert [event["type"] for event in events] == ["error", "done"]
     assert "10.0.0.7" not in str(events)
     assert events[0]["content"] == events[1]["metadata"]["error"] != ""
+
+
+class _EndsWhileLookedAt(SQLiteSessionStore):
+    """The turn ends, by another process, right after its row was read as running."""
+
+    ending = False
+
+    async def get_turn(self, turn_id: str):
+        turn = await super().get_turn(turn_id)
+        if self.ending:
+            self.ending = False
+            await super().transition_turn(turn_id, "completed")
+        return turn
+
+
+@pytest.mark.asyncio
+async def test_stopping_a_turn_keeps_an_end_it_already_has(tmp_path) -> None:
+    store = new_store(tmp_path / "chat.db", _EndsWhileLookedAt)
+    runtime = scripted_runtime(store, HeldTutor())
+    session = await store.ensure_session(None)
+    turn = await store.create_turn(session["id"], capability="chat")
+
+    store.ending = True
+    await runtime.cancel_turn(turn["id"])
+    assert await runtime.cancel_turn(turn["id"]) is False
+
+    ended = await store.get_turn(turn["id"])
+    assert ended is not None
+    assert (ended["status"], ended["error"]) == ("completed", "")
