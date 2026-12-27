@@ -7,6 +7,7 @@ from scripts.checks.diff_coverage import (
     _diff,
     added_lines,
     changed_sources,
+    comment_only_lines,
     evaluate_block,
     json_report_files,
     lcov_report_files,
@@ -24,6 +25,12 @@ def _result(executed: int):
     lines = frozenset(range(1, 201))
     return evaluate_block(
         {path: set(lines)}, {path: FileCoverage(lines, frozenset(range(1, executed + 1)))}
+    )
+
+
+def _write_comment_lines(reports: Path, block: str, *paths: str):
+    (reports / f"comment-only-lines-{block}.json").write_text(
+        json.dumps({path: [] for path in paths}), encoding="utf-8"
     )
 
 
@@ -50,6 +57,52 @@ def test_changed_file_without_executable_lines_is_a_skip():
     assert result.total == 0
     assert result.covered == 0
     assert result.passed
+
+
+def test_i18n_provider_comment_is_removed_before_vitest_statement_mapping(tmp_path):
+    report_dir = tmp_path / "reports"
+    report_dir.mkdir()
+    (report_dir / "comment-only-lines-web.json").write_text(
+        json.dumps({"web/i18n/I18nProvider.tsx": [49]}), encoding="utf-8"
+    )
+    coverage = FileCoverage(
+        executable=frozenset({40, 43}),
+        executed=frozenset(),
+        statement_map=((40, 40, 56), (43, 43, 52)),
+    )
+    changed = {"web/i18n/I18nProvider.tsx": {49}}
+
+    assert statement_changed_lines(
+        "web/i18n/I18nProvider.tsx", {49}, None, "web", coverage
+    ) == {43}
+    excluded = comment_only_lines(report_dir, "web", changed, tmp_path)
+    changed["web/i18n/I18nProvider.tsx"].difference_update(excluded["web/i18n/I18nProvider.tsx"])
+    assert evaluate_block(changed, {"web/i18n/I18nProvider.tsx": coverage}).total == 0
+
+    # Mislabeling an executable line must not hide its uncovered statement.
+    changed["web/i18n/I18nProvider.tsx"] = statement_changed_lines(
+        "web/i18n/I18nProvider.tsx", {52}, None, "web", coverage
+    )
+    assert not evaluate_block(changed, {"web/i18n/I18nProvider.tsx": coverage}).passed
+
+
+def test_comment_line_report_is_required_and_must_list_each_changed_file(tmp_path):
+    changed = {"web/core.ts": {4}}
+
+    try:
+        comment_only_lines(tmp_path, "web", changed, tmp_path)
+    except OSError as error:
+        assert "comment-only-lines-web.json" in str(error)
+    else:
+        raise AssertionError("missing scanner output must fail")
+
+    (tmp_path / "comment-only-lines-web.json").write_text("{}", encoding="utf-8")
+    try:
+        comment_only_lines(tmp_path, "web", changed, tmp_path)
+    except ValueError as error:
+        assert "web/core.ts" in str(error)
+    else:
+        raise AssertionError("scanner output must include every changed file")
 
 
 def test_missing_report_file_is_not_treated_as_covered_or_skipped():
@@ -312,6 +365,7 @@ def test_a_changed_web_file_without_statements_is_measured_and_skipped(tmp_path,
     (reports / "web-node.lcov").write_text(
         "SF:web/other.ts\nDA:1,1\nend_of_record\n", encoding="utf-8"
     )
+    _write_comment_lines(reports, "web", "web/core.ts")
 
     assert run("HEAD", reports, root=root) == 0
     assert "改动行中没有可执行行" in capsys.readouterr().out
@@ -451,6 +505,7 @@ def test_web_coverage_fails_when_either_required_report_is_missing_or_has_no_hit
     }
     vitest.write_text(json.dumps(document), encoding="utf-8")
     node.write_text("SF:web/core.ts\nDA:1,0\nend_of_record\n", encoding="utf-8")
+    _write_comment_lines(reports, "web", "web/core.ts")
 
     assert run("HEAD", reports, root=root) == 1
     output = capsys.readouterr().out
@@ -511,6 +566,7 @@ def test_conversation_line_hit_by_node_passes_and_new_unhit_branch_fails(tmp_pat
         "SF:web/core/turn/conversation.ts\nDA:140,1\nDA:141,1\nend_of_record\n",
         encoding="utf-8",
     )
+    _write_comment_lines(reports, "web", "web/core/turn/conversation.ts")
 
     lines = source.splitlines()
     lines[139] += " // coverage drill"
@@ -655,6 +711,7 @@ def test_a_report_without_a_single_hit_is_a_broken_measurement(tmp_path, capsys)
     lcov = reports / "chat-engine.lcov"
 
     lcov.write_text("SF:src/a.ts\nDA:1,0\nend_of_record\n", encoding="utf-8")
+    _write_comment_lines(reports, "chat-engine", "packages/chat-engine/src/a.ts")
     assert run("HEAD", reports, root=root) == 1
     assert "测量出了问题" in capsys.readouterr().out
 

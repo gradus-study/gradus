@@ -102,7 +102,7 @@ cd web && DEEPTUTOR_API_BASE_URL=http://127.0.0.1:8001 npm run dev -- -p 3782
 | 模块清单或依赖 | `python scripts/sync_module_requirements.py`，见 [modules](../deeptutor/modules/README.md) |
 | 文档 | `python scripts/checks/rules.py`、`python docs/site/build.py --workspace . --allow-missing`。CI 会连另两个仓库一起查，本机要查全，把它们克隆到 `repos/`，再去掉这个参数 |
 | CI 怎么分片 | `python scripts/checks/shards.py backend --total 4`、`python scripts/checks/shards.py web --total 2`，只核对每个测试恰好跑一次 |
-| PR 改动行覆盖率 | `bash scripts/checks/local_diff_coverage.sh origin/main`，运行现有测试并分别检查后端、讲解、界面和 chat-engine 的改动行覆盖率；需要 Python 开发依赖、Podman 和 `node:22.23.4-slim` 镜像 |
+| PR 改动行覆盖率 | `bash scripts/checks/local_diff_coverage.sh origin/main`，运行现有测试并分别检查后端、讲解、界面和 chat-engine 的改动行覆盖率；界面和 chat-engine 的纯注释行由锁定版本的 TypeScript 扫描器排除，扫描结果缺失会失败，CI 同时运行 `scripts/checks/comment_only_lines.test.mjs`；需要 Python 开发依赖、Podman 和 `node:22.23.4-slim` 镜像 |
 | 死代码（交回前必跑） | `bash scripts/checks/local_dead_code.sh origin/main`：对比 `origin/main` 依次跑 ruff、knip、入口清单、基线、vulture、转发文件和脚本登记，列出全部问题后再返回失败；需要 Python 开发依赖，以及装好 `web/node_modules` 的 Node.js 22（没有 npm 时用 Podman 的 `node:22.23.4-slim` 镜像） |
 | 死代码周报（不是门禁） | `python scripts/checks/dead_code_report.py --output <文件>`：列出重复代码、依赖、业务代码到不了的模块、全量数量，以及入口清单和基线比上周的增减。CI 每周一跑一次，也能在 Actions 里手动运行，结果在运行摘要和构建产物里。本机要 Python 3.13 或更早（deptry 没有无 GIL 版本）、开发依赖和装好的 `web/node_modules`；单列业务代码到不了的模块用 `python scripts/checks/reachable_modules.py` |
 
