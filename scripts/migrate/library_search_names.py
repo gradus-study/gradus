@@ -16,12 +16,17 @@ Only names change; no index content is rewritten, so the dense index stays valid
 A run goes in three passes, so that a library in a state the migration will not
 guess about stops it before anything is changed:
 
-1. Check every library root, library and index version: each JSON file must
-   read as an object, no index may be under both names, and no index may still
-   be open (stop the app first). A library with a symbolic link among its
-   folders or the files the run would change is left as it is, with a warning.
+1. Check every library root, library and index version: every directory must
+   be searchable, each JSON file must read as an object, no ``kb_config.json``
+   may be a symbolic link, no index may be under both names or have a
+   ``-wal``, ``-shm`` or ``-journal`` left under the name it is given, and no
+   index may still be open (stop the app first). A library with a symbolic
+   link among its folders or the files the run would change is left as it is,
+   with a warning.
 2. Write back the ``-wal`` an app that stopped left beside an index file.
-3. Rename. Every change is printed as soon as it is made; each one is skipped
+3. Rename. A rewritten JSON file keeps its permission bits and, where the
+   user running the migration may keep it, its owner. Every change is
+   printed as soon as it is made; each one is skipped
    when it is already done, so a run that failed half way can be repeated, or
    undone with ``--reverse``.
 
@@ -44,6 +49,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 import struct
 import sys
 from typing import Any
@@ -122,13 +128,17 @@ class Plan:
     renames: list[Step] = field(default_factory=list)
 
 
+def _walk_failed(error: OSError) -> None:
+    raise MigrationError(f"cannot search {error.filename}: {error.strerror}") from error
+
+
 def find_library_roots(directories: list[Path]) -> list[Path]:
     """Every directory holding a ``kb_config.json`` under ``directories``."""
     roots: set[Path] = set()
     for directory in directories:
         if not directory.is_dir():
             raise MigrationError(f"{directory} is not a directory")
-        for current, children, files in os.walk(directory):
+        for current, children, files in os.walk(directory, onerror=_walk_failed):
             if CONFIG_FILENAME in files:
                 roots.add(Path(current).resolve())
             children[:] = [
@@ -188,18 +198,38 @@ def _write_back_wal(database: Path) -> None:
         raise MigrationError(f"{database} still has {names}; stop the app first")
 
 
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    """Replace ``path`` whole, keeping its permission bits and, where allowed, its owner."""
+    before = path.stat()
+    atomic_write_json(path, payload, durable=True)
+    os.chmod(path, stat.S_IMODE(before.st_mode))
+    try:
+        os.chown(path, before.st_uid, before.st_gid)
+    except PermissionError:
+        pass  # Only root may give a file away; the app's own user keeps its files.
+
+
 def _json_step(path: Path, payload: dict[str, Any], what: str) -> Step:
     return Step(
         plan=f"would set {what} in {path}",
         done=f"set {what} in {path}",
-        run=lambda: atomic_write_json(path, payload, durable=True),
+        run=lambda: _write_json(path, payload),
     )
+
+
+def _sync_directory(directory: Path) -> None:
+    handle = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
 
 
 def _rename_step(current: Path, target: Path) -> Step:
     def run() -> None:
         _write_back_wal(current)
         current.rename(target)
+        _sync_directory(target.parent)
 
     return Step(
         plan=f"rename {current} -> {target.name}",
@@ -216,6 +246,12 @@ def _plan_version(version: Path, direction: Direction, plan: Plan) -> None:
     if current.exists():
         if target.exists():
             raise MigrationError(f"{version} has both {current_name} and {target_name}")
+        # SQLite would read a -wal left under the new name into the renamed index.
+        for suffix in SIDECAR_SUFFIXES:
+            if os.path.lexists(f"{target}{suffix}"):
+                raise MigrationError(
+                    f"{version} has a leftover {target_name}{suffix}; remove it first"
+                )
         if any(_locked(path) for path in (current, *_sidecars(current))):
             raise MigrationError(f"{current} is open; stop the app first")
         if _sidecars(current):
@@ -277,6 +313,10 @@ def _uses_library_search(entry: dict[str, Any]) -> bool:
 def plan_root(root: Path, direction: Direction, plan: Plan, warn: Callable[[str], None]) -> None:
     """Check one library root and add its changes to ``plan``: libraries first, ``kb_config.json`` last."""
     config_path = root / CONFIG_FILENAME
+    if config_path.is_symlink():
+        raise MigrationError(
+            f"{config_path} is a symbolic link; the run would replace it with a file"
+        )
     config = _read_json(config_path)
     libraries = config.get("knowledge_bases")
     if not isinstance(libraries, dict):

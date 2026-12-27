@@ -7,6 +7,7 @@ import asyncio
 from collections.abc import Iterator
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import shutil
 import sqlite3
@@ -486,3 +487,102 @@ def test_a_run_that_fails_half_way_finishes_when_repeated(
     assert migration.main([str(data)]) == 0
 
     assert _snapshot(data) == _snapshot(clean)
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal", "-wal link"])
+@pytest.mark.parametrize("reverse", [False, True], ids=["forward", "reverse"])
+def test_a_sidecar_left_under_the_new_name_stops_the_run(
+    data: Path, capsys, suffix: str, reverse: bool
+) -> None:
+    if reverse:
+        assert migration.main([str(data)]) == 0
+    version = data / "knowledge_bases/books/version-1"
+    target = version / ((OLD_FILE if reverse else NEW_FILE) + suffix.split()[0])
+    if suffix.endswith("link"):
+        target.symlink_to(version / "missing")
+    else:
+        # A -wal of some earlier index under that name would replace the renamed index's pages.
+        target.write_bytes(b"stale sidecar")
+    before = _snapshot(data)
+
+    assert migration.main([str(data), *(["--reverse"] if reverse else [])]) == 1
+
+    assert f"has a leftover {target.name}" in capsys.readouterr().err
+    assert _snapshot(data) == before
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any directory")
+def test_a_directory_the_run_cannot_search_stops_it_before_anything_is_changed(
+    data: Path, capsys
+) -> None:
+    before = _snapshot(data)
+    unreadable = data / "user" / "u1"
+    unreadable.chmod(0)
+    try:
+        assert migration.main([str(data)]) == 1
+    finally:
+        unreadable.chmod(0o755)
+
+    assert f"cannot search {unreadable}" in capsys.readouterr().err
+    assert _snapshot(data) == before
+
+
+def test_a_kb_config_that_is_a_symbolic_link_stops_the_run(
+    data: Path, tmp_path: Path, capsys
+) -> None:
+    config = data / "user/u1/knowledge_bases/kb_config.json"
+    shared = tmp_path / "shared.json"
+    config.rename(shared)
+    config.symlink_to(shared)
+    before = _snapshot(data)
+    shared_before = shared.read_bytes()
+
+    assert migration.main([str(data)]) == 1
+
+    assert f"{config} is a symbolic link" in capsys.readouterr().err
+    assert config.is_symlink() and shared.read_bytes() == shared_before
+    assert _snapshot(data) == before
+
+
+def test_a_rewritten_json_file_keeps_its_permissions_and_group(data: Path) -> None:
+    files = [
+        data / "knowledge_bases/kb_config.json",
+        data / "knowledge_bases/books/metadata.json",
+        data / "knowledge_bases/books/version-1/meta.json",
+    ]
+    # A group of the user other than the one new files get, when the user has one.
+    other_groups = [group for group in os.getgroups() if group != os.getegid()]
+    for path in files:
+        path.chmod(0o640)
+        if other_groups:
+            os.chown(path, -1, other_groups[0])
+    before = {path: (path.stat().st_mode, path.stat().st_uid, path.stat().st_gid) for path in files}
+
+    assert migration.main([str(data)]) == 0
+
+    for path in files:
+        assert _read_json(path) != {}
+        assert (path.stat().st_mode, path.stat().st_uid, path.stat().st_gid) == before[path], path
+
+
+def test_the_renamed_index_is_flushed_to_its_directory(tmp_path: Path, monkeypatch) -> None:
+    library = _old_library(tmp_path / "data", "books")
+    version = library / "version-1"
+    # Only the rename touches the version folder: its meta.json already has the new names.
+    meta = _read_json(version / "meta.json")
+    _write_json(
+        version / "meta.json", {**meta, "provider": "library_search", "signature": "library_search"}
+    )
+    synced: list[int] = []
+    real_fsync = os.fsync
+
+    def fsync(handle: int) -> None:
+        synced.append(os.fstat(handle).st_ino)
+        real_fsync(handle)
+
+    monkeypatch.setattr(os, "fsync", fsync)
+
+    assert migration.main([str(tmp_path / "data")]) == 0
+
+    assert (version / NEW_FILE).exists()
+    assert version.stat().st_ino in synced
