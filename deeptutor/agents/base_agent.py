@@ -25,7 +25,6 @@ from deeptutor.services.llm import (
     prepare_multimodal_messages,
     supports_response_format,
 )
-from deeptutor.services.llm import complete as llm_complete
 from deeptutor.services.llm import stream as llm_stream
 from deeptutor.services.prompt import append_language_directive, get_prompt_manager
 from deeptutor.services.prompt.language import language_directive
@@ -267,36 +266,6 @@ class BaseAgent(ABC):
             cls._shared_stats[module_name] = LLMStats(module_name=module_name.capitalize())
         return cls._shared_stats[module_name]
 
-    @classmethod
-    def reset_stats(cls, module_name: str | None = None):
-        """
-        Reset shared stats.
-
-        Args:
-            module_name: Module name (if None, reset all)
-        """
-        if module_name:
-            if module_name in cls._shared_stats:
-                cls._shared_stats[module_name].reset()
-        else:
-            for stats in cls._shared_stats.values():
-                stats.reset()
-
-    @classmethod
-    def print_stats(cls, module_name: str | None = None):
-        """
-        Print stats summary.
-
-        Args:
-            module_name: Module name (if None, print all)
-        """
-        if module_name:
-            if module_name in cls._shared_stats:
-                cls._shared_stats[module_name].print_summary()
-        else:
-            for stats in cls._shared_stats.values():
-                stats.print_summary()
-
     def _track_tokens(
         self,
         model: str,
@@ -348,180 +317,6 @@ class BaseAgent(ABC):
     # LLM Call Interface
     # -------------------------------------------------------------------------
 
-    async def call_llm(
-        self,
-        user_prompt: str,
-        system_prompt: str,
-        messages: list[dict[str, Any]] | None = None,
-        response_format: dict[str, str] | None = None,
-        temperature: float | None = None,
-        max_tokens: int | None = None,
-        model: str | None = None,
-        verbose: bool = True,
-        stage: str | None = None,
-        attachments: list[Any] | None = None,
-        trace_meta: dict[str, Any] | None = None,
-        reasoning_effort: str | None = None,
-        language_directive: bool = True,
-    ) -> str:
-        """
-        Unified interface for calling LLM (non-streaming).
-
-        Uses the LLM factory to route calls to the appropriate provider
-        (cloud or local) based on configuration.
-
-        Args:
-            user_prompt: User prompt (ignored if messages provided)
-            system_prompt: System prompt (ignored if messages provided)
-            messages: Pre-built messages array (optional, overrides prompt/system_prompt)
-            response_format: Response format (e.g., {"type": "json_object"})
-            temperature: Temperature parameter (optional, uses config by default)
-            max_tokens: Maximum tokens (optional, uses config by default)
-            model: Model name (optional, uses config by default)
-            verbose: Whether to print raw LLM output (default True)
-            stage: Stage marker for logging and tracking
-            attachments: Image/file attachments for multimodal input (optional)
-            reasoning_effort: Override the model's thinking level for this one
-                call. Callers use it to free the token budget for the answer
-                when a reasoning model spent it all on hidden tokens.
-
-        Returns:
-            LLM response text
-        """
-        model = model or self.get_model()
-        temperature = temperature if temperature is not None else self.get_temperature()
-        max_tokens = max_tokens if max_tokens is not None else self.get_max_tokens()
-        max_retries = self.get_max_retries()
-
-        # Record call start time
-        start_time = time.time()
-
-        # Build kwargs for LLM factory
-        kwargs = {
-            "temperature": temperature,
-        }
-
-        # Handle token limit for newer OpenAI models
-        if max_tokens:
-            kwargs.update(get_token_limit_kwargs(model, max_tokens))
-
-        if reasoning_effort is not None:
-            kwargs["reasoning_effort"] = reasoning_effort
-
-        # Handle response_format with capability check
-        if response_format:
-            try:
-                config = get_llm_config()
-                binding = getattr(config, "binding", None) or "openai"
-            except Exception:
-                binding = "openai"
-
-            if supports_response_format(binding, model):
-                kwargs["response_format"] = response_format
-            else:
-                self.logger.debug(f"response_format not supported for {binding}/{model}, skipping")
-
-        if language_directive:
-            system_prompt, messages = self._apply_language_directive(system_prompt, messages)
-
-        # Keep non-streaming calls aligned with stream_llm/chat: when images
-        # are attached, convert the final user message to multimodal content.
-        if attachments:
-            if not messages:
-                messages = [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ]
-            mm_result = prepare_multimodal_messages(
-                messages, attachments, binding=self.binding, model=model
-            )
-            messages = mm_result.messages
-        if messages:
-            kwargs["messages"] = messages
-
-        # Log input
-        stage_label = stage or self.agent_name
-        trace_payload_base = {
-            "event": "llm_call",
-            "state": "running",
-            "agent_name": self.agent_name,
-            "stage": stage_label,
-            "model": model,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
-            "streaming": False,
-            **(trace_meta or {}),
-        }
-        await self._emit_trace_event(trace_payload_base)
-        self.logger.debug(
-            "LLM input %s:%s model=%s system_chars=%d user_chars=%d",
-            self.agent_name,
-            stage_label,
-            model,
-            len(system_prompt),
-            len(user_prompt),
-        )
-
-        # Call LLM via factory (routes to cloud or local provider)
-        response = None
-        try:
-            response = await llm_complete(
-                prompt=user_prompt,
-                system_prompt=system_prompt,
-                model=model,
-                api_key=self.api_key,
-                base_url=self.base_url,
-                api_version=self.api_version,
-                binding=self.binding,
-                max_retries=max_retries,
-                **kwargs,
-            )
-        except Exception as e:
-            await self._emit_trace_event(
-                {
-                    **trace_payload_base,
-                    "state": "error",
-                    "response": error_text(e),
-                }
-            )
-            self.logger.error(f"LLM call failed: {e}")
-            raise
-
-        # Calculate duration
-        call_duration = time.time() - start_time
-
-        # Track token usage
-        self._track_tokens(
-            model=model,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            response=response,
-            stage=stage_label,
-        )
-
-        # Log output
-        await self._emit_trace_event(
-            {
-                **trace_payload_base,
-                "state": "complete",
-                "response": response,
-                "duration": call_duration,
-            }
-        )
-        self.logger.debug(
-            "LLM output %s:%s chars=%d duration=%.2fs",
-            self.agent_name,
-            stage_label,
-            len(response),
-            call_duration,
-        )
-
-        # Verbose output
-        if verbose:
-            self.logger.debug(f"LLM response: model={model}, duration={call_duration:.2f}s")
-
-        return response
-
     async def stream_llm(
         self,
         user_prompt: str,
@@ -556,7 +351,7 @@ class BaseAgent(ABC):
             stage: Stage marker for logging
             attachments: Image/file attachments for multimodal input (optional)
             reasoning_effort: Override the model's thinking level for this one
-                call (see :meth:`call_llm`).
+                call.
             outcome: Filled in with the provider's terminal reason and usage
                 when the stream ends. An agent that parses the streamed text
                 needs it to tell a complete response from one the provider cut
@@ -706,59 +501,6 @@ class BaseAgent(ABC):
     # Prompt Helpers
     # -------------------------------------------------------------------------
 
-    def get_prompt(
-        self,
-        section_or_type: str = "system",
-        field_or_fallback: str | None = None,
-        fallback: str = "",
-    ) -> str | None:
-        """
-        Get prompt by type or section/field.
-
-        Supports two calling patterns:
-        1. get_prompt("system") - simple key lookup
-        2. get_prompt("section", "field", "fallback") - nested lookup (for research module)
-
-        Args:
-            section_or_type: Prompt type key or section name
-            field_or_fallback: Field name (if nested) or fallback value (if simple)
-            fallback: Fallback value if prompt not found (only used in nested mode)
-
-        Returns:
-            Prompt string or fallback
-        """
-        if not self.prompts:
-            return (
-                fallback
-                if fallback
-                else (
-                    field_or_fallback
-                    if isinstance(field_or_fallback, str) and field_or_fallback
-                    else None
-                )
-            )
-
-        # Check if this is a nested lookup (section.field pattern)
-        # If field_or_fallback is provided and section_or_type points to a dict, use nested lookup
-        section_value = self.prompts.get(section_or_type)
-
-        if isinstance(section_value, dict) and field_or_fallback is not None:
-            # Nested lookup: get_prompt("section", "field", "fallback")
-            result = section_value.get(field_or_fallback)
-            if result is not None:
-                return result
-            return fallback if fallback else None
-        else:
-            # Simple lookup: get_prompt("key") or get_prompt("key", "fallback")
-            if section_value is not None:
-                return section_value
-            # field_or_fallback acts as fallback in simple mode
-            return field_or_fallback if field_or_fallback else (fallback if fallback else None)
-
-    def has_prompts(self) -> bool:
-        """Check if prompts have been loaded."""
-        return self.prompts is not None
-
     def with_language_directive(
         self,
         system_prompt: str | None,
@@ -812,19 +554,6 @@ class BaseAgent(ABC):
 
         updated_messages.insert(0, {"role": "system", "content": self.with_language_directive("")})
         return system_prompt, updated_messages
-
-    # -------------------------------------------------------------------------
-    # Status
-    # -------------------------------------------------------------------------
-
-    def is_enabled(self) -> bool:
-        """
-        Check if Agent is enabled.
-
-        Returns:
-            Whether enabled
-        """
-        return self.enabled
 
     # -------------------------------------------------------------------------
     # Abstract Method

@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """
 LLM Service
 ===========
@@ -7,7 +8,7 @@ Unified LLM service for all DeepTutor modules.
 Architecture:
     Agents (ChatAgent, SolveAgent, etc.)
               ↓
-         BaseAgent.call_llm() / stream_llm()
+         BaseAgent.stream_llm()
               ↓
          LLM Factory (complete / stream)
               ↓
