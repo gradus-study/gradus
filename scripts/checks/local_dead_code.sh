@@ -41,13 +41,13 @@ vulture_check() {
 }
 
 knip_check() {
-  if command -v npm >/dev/null; then
+  if [ ! -d web/node_modules ]; then
+    echo "web/node_modules 不存在：在 web/ 里运行 npm ci（没有 npm 时用 node:22.23.4-slim 镜像运行）。" >&2
+    return 1
+  elif command -v npm >/dev/null; then
     npm --prefix web run --silent knip
   elif ! command -v podman >/dev/null; then
-    echo "没有 npm，也没有 Podman：装 Node.js 22 后在 web/ 里运行 npm ci，或装 Podman。" >&2
-    return 1
-  elif [ ! -d web/node_modules ]; then
-    echo "web/node_modules 不存在：在 web/ 里运行 npm ci（没有 npm 时用 node:22.23.4-slim 镜像运行）。" >&2
+    echo "没有 npm，也没有 Podman：装 Node.js 22，或装 Podman 后重跑。" >&2
     return 1
   else
     # Read-only and offline: knip only reads the sources and the installed packages.

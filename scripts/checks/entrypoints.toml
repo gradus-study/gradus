@@ -6,8 +6,11 @@
 #   动态加载            loaded by a subprocess, a plugin loader, a lazy export or the framework's file layout
 #   运维时手动执行      run by a person: the caller is a runbook or a documented command
 #   给其他仓库用的接口  called from another repository, never from this one
-# `caller` says who really uses it; every path in backticks must exist. An entry whose caller you
-# cannot name is dead code. `python scripts/checks/entrypoints.py` checks this file.
+# `caller` says who really uses it; every path in backticks must exist, and one of them must be a
+# file that spells the entry's file stem (and its symbol), or, for code the framework loads by
+# place, the folder it sits in, ending in `/`. Interfaces for other repositories name the caller
+# there instead. An entry whose caller you cannot name is dead code.
+# `python scripts/checks/entrypoints.py` checks this file.
 
 [[entry]]
 path = "deeptutor/learning/fill_blank_worker.py"

@@ -89,6 +89,8 @@ def test_helpers_and_data_of_a_registered_script_pass_and_others_do_not(repo):
     ("place", "text"),
     [
         (".github/pull_request_template.md", "We used to run scripts/x.py by hand.\n"),
+        (".github/workflows/ci.yml", "# We no longer run scripts/x.py\nrun: echo ok\n"),
+        (".github/workflows/ci.yml", "on: push\n#! scripts/x.py\n"),
         ("docs/development.md", "`python scripts/x.py.old`\n"),
         ("docs/development.md", "`python scripts/x.py-v2`\n"),
     ],
@@ -106,6 +108,30 @@ def test_a_script_sharing_a_name_with_a_registered_one_is_not_registered_by_it(r
     write(repo, "scripts/review_pair.py", "print(1)\n")
 
     assert [m.split("：")[0] for m in failures(repo)] == ["scripts/review_pair.py"]
+
+
+@pytest.mark.parametrize(
+    "owner_text",
+    [
+        "# x.py was replaced by this script\nprint(1)\n",
+        "print(1)#x.py\n",
+        "Path('x.py.old').read_text()\n",
+    ],
+)
+def test_a_registered_script_that_only_mentions_a_neighbour_does_not_register_it(repo, owner_text):
+    write(repo, ".github/workflows/ci.yml", "run: python scripts/tool.py\n")
+    write(repo, "scripts/tool.py", owner_text)
+    write(repo, "scripts/x.py", "print(1)\n")
+
+    assert [m.split("：")[0] for m in failures(repo)] == ["scripts/x.py"]
+
+
+def test_a_registered_script_that_imports_a_helper_after_a_comment_registers_it(repo):
+    write(repo, "web/package.json", '{"scripts": {"x": "node scripts/tool.mjs"}}')
+    write(repo, "web/scripts/tool.mjs", "// builds the index\nimport { x } from './helper.mjs';\n")
+    write(repo, "web/scripts/helper.mjs", "export const x = 1;\n")
+
+    assert failures(repo) == []
 
 
 def test_files_outside_the_script_directories_are_not_checked(repo):

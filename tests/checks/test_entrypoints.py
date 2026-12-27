@@ -10,9 +10,14 @@ from scripts.checks.entrypoints import Entry
 def root(tmp_path):
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "worker.py").write_text(
-        "def run():\n    pass\n\n\nclass Job:\n    def start(self):\n        pass\n", encoding="utf-8"
+        "def run():\n    pass\n\n\nclass Job:\n    def start(self):\n        pass\n",
+        encoding="utf-8",
     )
-    (tmp_path / "pkg" / "caller.py").write_text("WORKER = 'worker.py'\n", encoding="utf-8")
+    (tmp_path / "pkg" / "caller.py").write_text(
+        "WORKER = 'worker.py'\nJob().start()\nfrom web import slugs\nslugs.SLUGS\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "pkg" / "unrelated.py").write_text("print('hello')\n", encoding="utf-8")
     (tmp_path / "web").mkdir()
     (tmp_path / "web" / "slugs.ts").write_text("export const SLUGS = [];\n", encoding="utf-8")
     return tmp_path
@@ -52,6 +57,31 @@ def test_an_entry_without_what_the_rule_asks_for_fails(root, fields, expected):
 
     assert len(failures) == 1
     assert expected in failures[0]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"caller": "Something somewhere starts it."},
+        {"caller": "`pkg/unrelated.py` starts it."},
+        {"symbol": "run", "caller": "`pkg/unrelated.py` and `pkg/caller.py` start it."},
+    ],
+)
+def test_a_caller_that_does_not_name_a_file_using_the_entry_fails(root, fields):
+    failures = entrypoints.check([entry(**fields)], root)
+
+    assert len(failures) == 1 and "真正用到它的文件" in failures[0]
+
+
+def test_a_framework_folder_or_another_repository_can_be_the_caller(root):
+    entries = [
+        entry(caller="The framework loads it by its place under `pkg/`."),
+        entry(
+            path="web/slugs.ts", kind="给其他仓库用的接口", caller="The viz repository reads it."
+        ),
+    ]
+
+    assert entrypoints.check(entries, root) == []
 
 
 def test_a_typescript_symbol_must_be_exported(root):

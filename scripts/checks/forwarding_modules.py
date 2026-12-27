@@ -18,9 +18,9 @@ import re
 import sys
 
 if __package__:
-    from ._common import changed_files, default_base_ref, git, merge_base
+    from ._common import changed_files, default_base_ref, git, merge_base, without_script_comments
 else:
-    from _common import changed_files, default_base_ref, git, merge_base
+    from _common import changed_files, default_base_ref, git, merge_base, without_script_comments
 
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = Path(__file__).with_suffix(".txt")
@@ -53,8 +53,6 @@ EXPORT_NAMES = re.compile(
     r"^\s*export\s+(?:type\s+)?(?:\{[^}]*\}|default\s+[A-Za-z_$][\w$]*)\s*$", re.S
 )
 DIRECTIVE = re.compile(r"""^\s*(['"])use \w+\1\s*$""")
-# A comment after code on the same line; lines with a quote after the // are left alone.
-TRAILING_COMMENT = re.compile(r"""(?m)\s//[^'"\n]*$""")
 HELP = (
     "这个文件只把别处的名字转发出去。改调用方，让它们直接引用新位置，然后删掉这个文件；"
     "不留旧路径（docs/rules/dead-code.md「不加转发层和兼容层」）。"
@@ -103,9 +101,7 @@ def _names_only(value: ast.expr | None) -> bool:
 
 def script_forwards(source: str) -> bool:
     """Only re-exports and imports exported again, apart from comments and a "use client" line."""
-    source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
-    source = re.sub(r"(?m)^\s*//.*$", "", source)
-    source = TRAILING_COMMENT.sub("", source)
+    source = without_script_comments(source)
     statements = [s for s in re.split(r";|\n(?=\s*(?:export|import)\b)", source) if s.strip()]
     statements = [s for s in statements if not DIRECTIVE.match(s)]
     exports = [s for s in statements if RE_EXPORT.match(s) or EXPORT_NAMES.match(s)]

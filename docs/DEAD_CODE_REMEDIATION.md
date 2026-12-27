@@ -239,4 +239,4 @@
 
 ### 附录 E：静态引用查不到、但业务在用的入口
 
-已搬到机器能读的[入口清单](../scripts/checks/entrypoints.toml)，每条写明类别和真实调用方，清理前先查它。
+已搬到机器能读的[入口清单](../scripts/checks/entrypoints.toml)，每条写明类别和真实调用方，清理前先查它。原来列在这里的 `deeptutor/learning/mastery.py` 没有搬：业务代码不调它，只有测试在调，按死代码处理。
