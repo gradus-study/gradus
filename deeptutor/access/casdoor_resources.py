@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import unquote
 
 from .casdoor_client import Denied
+from .casdoor_translation import encode
 from .entry import Action, Resource, ResourceType
 
 
@@ -116,6 +117,36 @@ def owner_paths(principal, administrative=False, account_only=False):
 def qualify(principal, kind, name, workspace=""):
     scope = f"workspace:{workspace}:" if workspace else ""
     return f"account:{principal.user_id}:{scope}{kind}:{name}"
+
+
+def library_owner(encoded):
+    """The one account whose libraries a permission's resource names; None if there is no such one.
+
+    The reverse of ``encode`` and ``qualify``. The policy model matches with keyMatch: what follows
+    the first ``*`` does not count, and what stands before it may cover the libraries of many.
+    Raises ValueError unless the rest is written exactly as those two write it, for the owner would
+    then be a guess.
+    """
+    if not isinstance(encoded, str):
+        raise ValueError("Unreadable permission resource")
+    prefix = ResourceType.knowledge_base.value + ":"
+    stem, wildcard, _ = encoded.partition("*")
+    if not stem.startswith(prefix):
+        if wildcard or ":" in stem:
+            return None
+        raise ValueError("Unreadable permission resource")
+    library_id = unquote(stem.removeprefix(prefix))
+    if encode(ResourceType.knowledge_base, library_id) != stem:
+        raise ValueError("Unreadable permission resource")
+    if not library_id.startswith("account:"):
+        return None
+    scope, separator, name = library_id.removeprefix("account:").partition(":kb:")
+    owner, workspace, _ = scope.partition(":workspace:")
+    if wildcard:
+        return owner if owner and (separator or workspace) else None
+    if not (separator and name and owner):
+        raise ValueError("Unreadable permission resource")
+    return owner
 
 
 def administrative_scope():

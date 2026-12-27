@@ -16,6 +16,7 @@ then hourly; the registry logs at most one WARNING per credential per UTC day.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from contextvars import copy_context
 import fcntl
 import functools
@@ -148,6 +149,26 @@ def drop_queue_kb(key: str) -> int:
     if _queue is None and not _state_file_exists("queue.json"):
         return 0
     return get_queue().drop_kb(key)
+
+
+def forget_libraries_gone_from(folders: Sequence[Path]) -> int:
+    """Forget the libraries that were removed together with the folders they lay in.
+
+    The hourly cleanup leaves their records alone: a folder that is gone altogether may also be a
+    disk that is not mounted. Returns how many rows went.
+    """
+    if _queue is None and not _state_file_exists("queue.json"):
+        return 0
+    gone = {
+        row.kb_name
+        for row in get_queue().list_files()
+        if row.base_dir
+        and any(Path(row.base_dir).is_relative_to(folder) for folder in folders)
+        and not (Path(row.base_dir) / (row.kb_ref or row.kb_name)).exists()
+    }
+    for key in gone:
+        drop_review_kb(key)
+    return sum(drop_queue_kb(key) for key in gone)
 
 
 def get_deleted_material_cleanup():

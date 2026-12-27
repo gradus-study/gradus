@@ -327,6 +327,7 @@ def save_user(
 
     Raises:
         UsernameConflict: The name is taken by another spelling, or at all with *create_only*.
+        DataBeingRemoved: *user_id* is a deleted account whose data is no longer complete.
         UserStoreUnavailable: The store cannot be read or written.
     """
     USERS_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -346,6 +347,10 @@ def save_user(
         if not taken:
             username = folded
         created = username not in users
+        if created and user_id:
+            from .deleted_accounts import require_restorable
+
+            require_restorable(user_id)
         # A configured bootstrap admin counts as an existing account, so the
         # first account an operator creates from /admin/users is not silently
         # promoted — that endpoint documents role="user" (#849). Re-saving the
@@ -527,6 +532,19 @@ def set_disabled(user_id: str, disabled: bool, *, sync_provider: bool = True) ->
     return True
 
 
+@contextmanager
+def _repeatable_deletion(user_id: str) -> Iterator[None]:
+    from deeptutor.access.provisioning import ProvisioningError
+
+    try:
+        yield
+    except Exception as exc:
+        logger.error("Account deletion stopped user_id=%s reason=%s", user_id, type(exc).__name__)
+        raise ProvisioningError(
+            "The account is disabled but not deleted; delete it again", category="retry_required"
+        ) from None
+
+
 def delete_user(username: str) -> bool:
     actor = _lifecycle_actor(sync_provider=True)
     with _users_write():
@@ -554,12 +572,18 @@ def delete_user(username: str) -> bool:
     _finish_disable(user_id, actor)
     from deeptutor.access import casdoor_grants
 
+    from . import deleted_accounts
+
+    with _repeatable_deletion(user_id):
+        deleted_accounts.remove_credentials(user_id)
     # Not an event handler: a failure there is only logged, and the next account
     # of this name would start with these permissions.
     with casdoor_grants.clearing_account(user_id, actor=actor), _users_write():
         users = load_users()
         if users.get(username, {}).get("id") != user_id:
             return False
+        with _repeatable_deletion(user_id):
+            deleted_accounts.remember(user_id)
         users.pop(username, None)
         _write_users(users, retire_bootstrap=True if user_id == "env-admin" else None)
     from deeptutor.access.account import AccountEvent, _emit

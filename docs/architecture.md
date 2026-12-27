@@ -232,7 +232,7 @@ sequenceDiagram
 | `users/<账号 ID>/` | 其他账号的数据，里面有自己的 `user/`、`knowledge_bases/` 等，结构和 `data/` 相同 | |
 | `knowledge_bases/` | 管理员账号的资料库：原文件和索引，每个版本一份 `tm_fts.sqlite3`；`.opening/` 是让 PDF 很快打开的索引，删了会自动重建 | 证据 |
 | `parse_cache/` | 文档解析的缓存 | 证据 |
-| `system/` | 全部账号共用：账号资料、登录会话（`account/sessions.db`）、审计、各人的凭据（`user-secrets/`） | 账号与权限 |
+| `system/` | 全部账号共用：账号资料、登录会话（`account/sessions.db`）、审计、各人的凭据（`user-secrets/`）、已删除账号的删除时间（`auth/deleted_accounts.json`） | 账号与权限 |
 | `system/reading/positions.sqlite3` | 每个账号在每本书读到哪页 | 证据 |
 | `system/search_usage.json` | 网页搜索的用量 | 网页搜索 |
 | `system/modules.json` | 功能包开关 | 后端 |

@@ -169,6 +169,15 @@ def _revoke(column: str, value: str) -> int:
         return cursor.rowcount
 
 
+def forget_id_tokens(user_id: str) -> None:
+    """Remove the login provider's tokens of every session of an account."""
+    path = get_admin_path_service().get_application_sessions_db()
+    if not path.exists():
+        return
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True, timeout=1)) as conn, conn:
+        conn.execute("UPDATE sessions SET encrypted_id_token = NULL WHERE user_id = ?", (user_id,))
+
+
 def _login_sessions(conn: sqlite3.Connection, digest: str) -> set[str]:
     """Every session of the login this one belongs to, renewed ones included."""
     if "login_digest" not in _session_columns(conn):
