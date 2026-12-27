@@ -71,6 +71,14 @@ def casdoor_kbs(explicit_account, synthetic_casdoor):
 
 
 @pytest.fixture
+def libraries(synthetic_casdoor, mu_isolated_root):
+    """Real libraries, and grants of them to accounts that the test can take back."""
+    from tests._support.libraries import Libraries
+
+    return Libraries()
+
+
+@pytest.fixture
 def casdoor_models(synthetic_casdoor, mu_isolated_root):
     """Publish the model metadata a test explicitly authorizes through Casdoor."""
     import json
