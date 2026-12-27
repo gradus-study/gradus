@@ -35,7 +35,7 @@
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 现状与具体问题 | 验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
 | `LS-01` | 证据 / 检索 | `deeptutor/services/rag/factory.py`（`TM_FTS_PROVIDER`、`KNOWN_PROVIDERS`、`tm_fts` 分支、引擎列表项、`version_matches_provider` 的双名特判）；散落的成对判断：`api/routers/knowledge.py`、`ocr_queue.py`、`knowledge/add_documents.py`、`index_probe.py`、`ocr_incremental/steps.py` 等 | `tm_fts` 是一个可选引擎；十几处写着“是 `tm_fts` 或 `cheap_first`” | 引擎列表只剩「资料库检索」和连外部服务的几个；找不到成对判断这两个名字的地方 | P0 | 已完成 |
-| `LS-02` | 证据 / 检索 | `pipelines/cheap_first/` → `pipelines/library_search/`；`pipelines/tm_fts/` 并入为 `library_search/fulltext_index/`；类名、常量、测试文件名、`adapters/tm_service` 里的 `CheapFirst*`、`TmFts*` | 两个名字看不出在做什么 | `git grep -i "cheap_first\|tm_fts\|CheapFirst\|TmFts"` 在 `deeptutor/`、`web/`、`tests/`、`scripts/`、`docs/`、`pyproject.toml` 里无结果 | P0 | 待办 |
+| `LS-02` | 证据 / 检索 | `pipelines/cheap_first/` → `pipelines/library_search/`；`pipelines/tm_fts/` 并入为 `library_search/fulltext_index/`；类名、常量、测试文件名、`adapters/tm_service` 里的 `CheapFirst*`、`TmFts*` | 两个名字看不出在做什么 | `git grep -i "cheap_first\|tm_fts\|CheapFirst\|TmFts"` 在 `deeptutor/`、`web/`、`tests/`、`scripts/`、`docs/`、`pyproject.toml` 里，除迁移脚本、它的测试和本任务单外无结果 | P0 | 已完成 |
 | `LS-03` | 证据 / 检索 | 新建资料库写的引擎名、索引版本 `meta.json` 的 `provider`、`signature`、索引文件名 | 落盘写的是 `cheap_first`、`tm_fts`、`tm_fts.sqlite3` | 新建的资料库和索引只出现 `library_search`、`fulltext_index.sqlite3` | P0 | 已完成 |
 
 ## 表 2：已有数据迁移
