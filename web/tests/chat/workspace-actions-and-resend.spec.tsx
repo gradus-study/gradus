@@ -154,6 +154,7 @@ it('shows no resend while answering or after a successful answer', async () => {
   expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull()
   await receive('done', '', { status: 'completed' })
   expect(await screen.findByText('Reply complete')).toBeInTheDocument()
+  expect(await screen.findByRole('button', { name: 'Regenerate' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Resend' })).toBeNull()
 })
 
