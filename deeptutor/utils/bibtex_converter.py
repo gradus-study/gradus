@@ -1,3 +1,4 @@
+# Modified by the Gradus project, 2026.
 """Convert BibTeX source into readable Markdown for retrieval."""
 
 from __future__ import annotations
