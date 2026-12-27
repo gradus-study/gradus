@@ -274,22 +274,7 @@ ignore_decorators = [
 # ============================================
 # deptry: unused and undeclared dependencies, for the weekly dead-code report
 # (scripts/checks/dead_code_report.py adds every module's requirements as dependencies)
-# ============================================
-[tool.deptry]
-# The product imports a few helpers from scripts/ at the repository root.
-known_first_party = ["deeptutor", "scripts"]
-extend_exclude = [".*/tests/.*"]
-
-[tool.deptry.per_rule_ignores]
-# Used without an import: tzdata is read by zoneinfo; uvicorn picks up uvloop, httptools and
-# websockets; FastAPI needs python-multipart for forms; pywin32 is only installed on Windows.
-DEP002 = ["tzdata", "uvloop", "httptools", "websockets", "python-multipart", "pywin32"]
-
-[tool.deptry.package_module_name_map]
-fastapi-guard = ["guard", "guard_core"]
-
-# ============================================
-# Pytest configuration
+# =====================================# Pytest configuration
 # ============================================
 [tool.pytest.ini_options]
 testpaths = ["tests", "deeptutor/learning/tests"]
