@@ -937,6 +937,20 @@ def test_web_search_error_code_is_not_an_empty_success(web, monkeypatch, conditi
     assert search_code(web.service(), "web") == code
 
 
+def test_web_search_without_a_provider_after_the_check_is_not_an_empty_success(web, monkeypatch):
+    configure_search(monkeypatch)
+    brave_reply(monkeypatch)
+    resolve = search_package.resolve_search_runtime_config
+
+    def resolve_once():
+        resolved = resolve()
+        configure_search(monkeypatch, provider="none")
+        return resolved
+
+    monkeypatch.setattr(search_package, "resolve_search_runtime_config", resolve_once)
+    assert search_code(web.service(), "web") == "unconfigured"
+
+
 def test_web_search_switched_off_after_the_check_is_not_an_empty_success(web, monkeypatch):
     configure_search(monkeypatch)
     brave_reply(monkeypatch)

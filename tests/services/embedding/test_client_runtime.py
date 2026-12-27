@@ -63,6 +63,11 @@ def _build_config(
     )
 
 
+def _vector(item: str | dict[str, str]) -> list[float]:
+    """The provider's vector for a one-letter text, so a vector shows whose it is."""
+    return [float(ord(item if isinstance(item, str) else item["text"]))] * 8
+
+
 @pytest.fixture
 def embedding_http(monkeypatch):
     requests: list[httpx.Request] = []
@@ -92,8 +97,7 @@ def embedding_http(monkeypatch):
             json={
                 "model": "jina-embeddings-v3",
                 "data": [
-                    {"index": index, "embedding": [float(index + 1)] * 8}
-                    for index, _ in enumerate(items)
+                    {"index": index, "embedding": _vector(item)} for index, item in enumerate(items)
                 ],
             },
         )
@@ -107,7 +111,7 @@ async def test_embedding_client_batches_requests(embedding_http) -> None:
     set_response(answer)
     client = EmbeddingClient(_build_config("openai"))
     vectors = await client.embed(["a", "b", "c"])
-    assert len(vectors) == 3
+    assert vectors == [_vector("a"), _vector("b"), _vector("c")]
     assert [json.loads(request.content)["input"] for request in requests] == [["a", "b"], ["c"]]
     assert [json.loads(request.content)["dimensions"] for request in requests] == [8, 8]
 
@@ -441,14 +445,14 @@ def test_embedding_client_propagates_send_dimensions_to_adapter(
 ) -> None:
     requests, set_response, answer = embedding_http
     set_response(answer)
-    vectors = asyncio.run(
-        EmbeddingClient(_build_config("openai", send_dimensions=flag)).embed(["sample"])
-    )
-    assert len(vectors) == 1
-    payload = json.loads(requests[0].content)
-    assert ("dimensions" in payload) is (flag is not False)
-    if "dimensions" in payload:
-        assert payload["dimensions"] == 8
+    # Left to itself, the adapter sends no dimension for a model it does not know.
+    unknown = _build_config("openai", model="custom-embedding", send_dimensions=flag)
+    asyncio.run(EmbeddingClient(unknown).embed(["a"]))
+    assert json.loads(requests[0].content).get("dimensions") == (8 if flag else None)
+
+    known = _build_config("openai", send_dimensions=flag)
+    asyncio.run(EmbeddingClient(known).embed(["a"]))
+    assert json.loads(requests[1].content).get("dimensions") == (None if flag is False else 8)
 
 
 def test_every_registered_provider_has_adapter() -> None:
@@ -527,7 +531,6 @@ async def test_embed_contents_progress_callback_failure_logged_and_not_fatal(
         model="Qwen/Qwen3-VL-Embedding-8B",
         base_url="https://api.openai.com/v1/embeddings",
     )
-    config.batch_size = 3
     client = EmbeddingClient(config)
 
     with caplog.at_level(logging.WARNING, logger="deeptutor.services.embedding.client"):
@@ -536,11 +539,10 @@ async def test_embed_contents_progress_callback_failure_logged_and_not_fatal(
             progress_callback=_broken_callback,
         )
 
-    assert len(vectors) == 3
-    assert json.loads(requests[0].content)["input"] == [
-        {"text": "a"},
-        {"text": "b"},
-        {"text": "c"},
+    assert vectors == [_vector("a"), _vector("b"), _vector("c")]
+    assert [json.loads(request.content)["input"] for request in requests] == [
+        [{"text": "a"}, {"text": "b"}],
+        [{"text": "c"}],
     ]
     warnings = [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert any("progress callback" in r.getMessage() for r in warnings)
