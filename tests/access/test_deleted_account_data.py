@@ -275,6 +275,86 @@ def test_the_keys_of_another_account_stay_behind_a_link(ids, part):
     assert credentials(ids["alice-b"]) == ALL
 
 
+@pytest.mark.parametrize("linked", ["kb_config.json", ""], ids=["the list", "the folder"])
+@pytest.mark.parametrize("owner", ["administrators", "chosen folder"])
+def test_the_keys_outside_the_accounts_stay_behind_a_link(ids, tmp_path, caplog, owner, linked):
+    root = {
+        "administrators": paths.ADMIN_WORKSPACE_ROOT / "knowledge_bases",
+        "chosen folder": tmp_path / "chosen" / ".deeptutor" / "data" / "knowledge_bases",
+    }[owner]
+    library_of(LOCAL_ADMIN_ID, "server", root, api_key="their key")
+    link = home(ids["alice"]) / "knowledge_bases" / linked
+    link.unlink() if linked else shutil.rmtree(link)
+    link.symlink_to(root / linked)
+
+    assert delete(ids)
+
+    assert json.loads((root / "kb_config.json").read_text()) == {
+        "knowledge_bases": {"server": {"path": "server", "api_key": "their key"}}
+    }
+    assert link.is_symlink()
+    assert f"left alone user_id={ids['alice']}" in caplog.text
+
+
+def test_a_linked_list_of_libraries_is_never_rewritten(ids, caplog):
+    """Writing would put a file in place of the link and leave the keys where they are."""
+    give_credentials(ids["alice"])
+    link = home(ids["alice"]) / "knowledge_bases" / "kb_config.json"
+    target = link.rename(home(ids["alice"]) / "moved.json")
+    link.symlink_to(target)
+    before = target.read_text()
+    assert delete(ids)
+    assert link.is_symlink()
+    assert target.read_text() == before
+    assert f"left alone user_id={ids['alice']}" in caplog.text
+
+
+def test_the_keys_in_a_workspace_registered_inside_another_account_stay(ids, caplog):
+    from deeptutor.services.workspace import get_content_workspace_service
+
+    with account_context(ids["alice"]):
+        created = get_content_workspace_service().create_workspace("mine")
+    theirs = home(ids["alice-b"]) / "theirs"
+    root = theirs / ".deeptutor" / "data" / "knowledge_bases"
+    library_of(ids["alice-b"], "server", root, api_key="their key")
+    [catalog] = home(ids["alice"]).rglob("workspaces.sqlite3")
+    with closing(sqlite3.connect(catalog)) as db, db:
+        changed = db.execute(
+            "UPDATE workspaces SET payload = replace(payload, ?, ?) WHERE instr(payload, ?)",
+            (created["path"], str(theirs), created["path"]),
+        )
+        assert changed.rowcount == 1
+    before = (root / "kb_config.json").read_text()
+    assert delete(ids)
+    assert (root / "kb_config.json").read_text() == before
+    assert f"left alone user_id={ids['alice']}" in caplog.text
+
+
+def test_the_keys_of_the_administrators_stay_behind_a_linked_workspace(ids, caplog):
+    from deeptutor.services.workspace import get_content_workspace_service
+
+    def workspace(user_id: str, key: str) -> tuple[Path, Path]:
+        with account_context(user_id):
+            folder = Path(get_content_workspace_service().create_workspace("mine")["path"])
+        root = folder / ".deeptutor" / "data" / "knowledge_bases"
+        library_of(user_id, "server", root, api_key=key)
+        return folder, root / "kb_config.json"
+
+    theirs, their_list = workspace(ids["boss"], "their key")
+    assert not theirs.is_relative_to(paths.USERS_ROOT)
+    ours, _ = workspace(ids["alice"], "key")
+    shutil.rmtree(ours)
+    ours.symlink_to(theirs)
+
+    assert delete(ids)
+
+    assert json.loads(their_list.read_text())["knowledge_bases"]["server"] == {
+        "path": "server",
+        "api_key": "their key",
+    }
+    assert f"left alone user_id={ids['alice']}" in caplog.text
+
+
 def test_a_credential_saved_after_the_deletion_goes_with_the_next_check(ids):
     give_credentials(ids["alice"], ids["alice-b"])
     assert delete(ids)

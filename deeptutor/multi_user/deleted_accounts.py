@@ -116,11 +116,20 @@ def _remove_library_keys(user_id: str) -> None:
     if not home.is_dir() or home.is_symlink():
         return
     for root in library_roots(PathService(workspace_root=home), user_id).values():
-        config = (root / "kb_config.json").resolve()
+        config = root / "kb_config.json"
         if not config.is_file():
             continue
-        if config.is_relative_to(everyone) and not config.is_relative_to(home):
-            continue  # A link into the data of another account.
+        place = config.resolve()
+        # A link anywhere on the way may lead to the keys of somebody else: another account, the
+        # administrators, a folder somebody chose. Only what still lies in the home is surely ours.
+        foreign = not place.is_relative_to(home) and (
+            place != config or place.is_relative_to(everyone)
+        )
+        if config.is_symlink() or foreign:
+            logger.warning(
+                "Library keys behind a link or in a foreign folder left alone user_id=%s", user_id
+            )
+            continue
         with shared_path_lock(config):
             stored = json.loads(config.read_text(encoding="utf-8"))
             keyed = [e for e in _entries(stored).values() if isinstance(e, dict) and "api_key" in e]

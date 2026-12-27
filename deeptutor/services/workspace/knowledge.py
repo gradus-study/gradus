@@ -70,7 +70,10 @@ def knowledge_metadata_candidates(account: PathService, owner_id: str) -> list[d
 
 
 def library_roots(account: PathService, owner_id: str) -> dict[str, Path]:
-    """Where each workspace of an account keeps libraries, archived ones too; "" is the account."""
+    """Where each workspace of an account keeps libraries, archived ones too; "" is the account.
+
+    The places are as registered: if one has since become a link, ``resolve()`` leads elsewhere.
+    """
     from deeptutor.services.workspace.context import WorkspacePathService, WorkspaceScope
 
     roots = {"": account.get_knowledge_bases_root()}
@@ -81,11 +84,11 @@ def library_roots(account: PathService, owner_id: str) -> dict[str, Path]:
         rows = [json.loads(row[0]) for row in conn.execute("SELECT payload FROM workspaces")]
     for row in rows:
         if row["owner_id"] == owner_id and row["kind"] == "workspace":
-            scope = WorkspaceScope(
-                row["workspace_id"], account.workspace_root, Path(row["path"]).resolve()
-            )
-            paths = WorkspacePathService(account, scope)
-            roots[row["workspace_id"]] = paths.get_knowledge_bases_root()
+            registered = Path(row["path"])
+            content = registered.resolve()
+            scope = WorkspaceScope(row["workspace_id"], account.workspace_root, content)
+            libraries = WorkspacePathService(account, scope).get_knowledge_bases_root()
+            roots[row["workspace_id"]] = registered / libraries.relative_to(content)
     return roots
 
 
