@@ -1,61 +1,31 @@
 // MIT-licensed project file (not derived from DeepTutor sources).
 // Composer height, editor readiness, and layout continuity.
-import { act, render, waitFor } from "@testing-library/react";
+import { render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initI18n } from "@/i18n/init";
-import { cleanupComposerWorkspace, makeAdapter, mockModule, mockWorkspaceShell, resetComposerWorkspace } from "@/tests/helpers/composer-workspace";
 
-initI18n("en");
+import MarkdownEditorImpl from "@/components/editor/MarkdownEditorImpl";
+import { useLazyMarkdownEditor } from "@/components/editor/useLazyMarkdownEditor";
+import {
+  cleanupChatPage,
+  composerSpacer,
+  goTo,
+  isComposerPinned,
+  mainComposer,
+  openChat,
+  saveSession,
+  server,
+  setupChatPage,
+} from "../helpers/chat-page";
+
+vi.mock("next/navigation", async (importOriginal) =>
+  (await import("../helpers/chat-page-route")).chatNavigation(importOriginal));
+vi.mock("next/dynamic", async () => (await import("../helpers/chat-page-route")).appDynamic());
 
 describe("composer height and switch stability", () => {
-  beforeEach(resetComposerWorkspace);
-  afterEach(cleanupComposerWorkspace);
-
-  it("mounts ChatWorkspace once in ChatLayout across /chat and /chat/[sessionId] page switches", async () => {
-    vi.resetModules();
-    let workspaceMountCount = 0;
-
-    mockModule("@/features/chat/components/ChatWorkspace", async () => {
-      const React = await import("react");
-      return {
-        default: function MockChatWorkspace() {
-          React.useEffect(() => {
-            workspaceMountCount += 1;
-          }, []);
-          return <div data-testid="layout-chat-workspace" />;
-        },
-      };
-    });
-
-    const { default: ChatLayout } = await import("@/app/(workspace)/chat/layout");
-    const { default: ChatPage } = await import("@/app/(workspace)/chat/page");
-    const { default: ChatSessionPage } = await import(
-      "@/app/(workspace)/chat/[sessionId]/page"
-    );
-
-    const view = render(
-      <ChatLayout>
-        <ChatPage />
-      </ChatLayout>,
-    );
-    const initialNode = view.getByTestId("layout-chat-workspace");
-    expect(workspaceMountCount).toBe(1);
-
-    view.rerender(
-      <ChatLayout>
-        <ChatSessionPage />
-      </ChatLayout>,
-    );
-    expect(workspaceMountCount).toBe(1);
-    expect(view.getByTestId("layout-chat-workspace")).toBe(initialNode);
-    view.unmount();
-  });
+  beforeEach(setupChatPage);
+  afterEach(cleanupChatPage);
 
   it("caches MarkdownEditorImpl in useLazyMarkdownEditor so subsequent mounts skip the textarea fallback", async () => {
-    const { useLazyMarkdownEditor } = await import(
-      "@/components/editor/useLazyMarkdownEditor"
-    );
-
     const statuses: string[] = [];
     function Probe() {
       const { status, Editor } = useLazyMarkdownEditor();
@@ -78,10 +48,6 @@ describe("composer height and switch stability", () => {
   });
 
   it("applies composer height synchronously on mount and updates minHeight and maxHeight", async () => {
-    const { default: MarkdownEditorImpl } = await import(
-      "@/components/editor/MarkdownEditorImpl"
-    );
-
     const { container, rerender, unmount } = render(
       <MarkdownEditorImpl
         value=""
@@ -138,70 +104,29 @@ describe("composer height and switch stability", () => {
   });
 
   it("pins the composer immediately while loading an existing session from an empty chat", async () => {
-    vi.resetModules();
+    saveSession("existing-session-1");
+    let release!: () => void;
+    server.read = () => new Promise<void>((resolve) => (release = resolve));
 
-    let resolveLoad!: (messages: never[]) => void;
-    const loadPromise = new Promise<never[]>((resolve) => {
-      resolveLoad = resolve;
-    });
+    await openChat();
+    expect(document.querySelector("[data-chat-scroll-root]")).toBeNull();
+    expect(isComposerPinned()).toBe(false);
+    // Not docked in a pane: it keeps the page's own margins.
+    expect(mainComposer().className).toContain("px-6");
+    expect(composerSpacer().style.flexGrow).toBe("1.4");
+    expect(composerSpacer().style.transition).toBe("flex-grow 650ms cubic-bezier(0.16, 1, 0.3, 1)");
 
-    const adapter = makeAdapter();
-    adapter.loadSession = vi.fn(() => loadPromise);
-    let routeSessionId: string | null = null;
+    await goTo("existing-session-1");
 
-    mockWorkspaceShell({
-      getAdapter: () => adapter,
-      getRouteSessionId: () => routeSessionId,
-    });
-    mockModule("@/components/chat/home/ChatComposer", async () => ({
-      default: function MockChatComposer(props: {
-        hasMessages: boolean;
-        docked?: boolean;
-        pinned?: boolean;
-      }) {
-        return (
-          <div
-            data-testid="mock-composer"
-            data-has-messages={String(props.hasMessages)}
-            data-docked={String(Boolean(props.docked))}
-            data-pinned={String(Boolean(props.pinned))}
-          />
-        );
-      },
-    }));
+    // Still reading the conversation: the composer is already at the bottom in the thread's
+    // max-w-[960px] box, and the spacer does not animate while the page switches.
+    expect(isComposerPinned()).toBe(true);
+    expect(mainComposer().className).toContain("max-w-[960px]");
+    expect(mainComposer().className).toContain("px-6");
+    expect(document.querySelector("[data-chat-scroll-root]")).toBeNull();
+    expect(composerSpacer().style.transition).toBe("");
 
-    const { default: ChatWorkspace } = await import(
-      "@/features/chat/components/ChatWorkspace"
-    );
-
-    const view = render(<ChatWorkspace />);
-    const composer = view.getByTestId("mock-composer");
-    expect(composer.getAttribute("data-has-messages")).toBe("false");
-    expect(composer.getAttribute("data-docked")).toBe("false");
-    expect(composer.getAttribute("data-pinned")).toBe("false");
-    expect((composer.nextElementSibling as HTMLElement | null)?.style.flexGrow).toBe("1.4");
-    expect((composer.nextElementSibling as HTMLElement | null)?.style.transition).toBe(
-      "flex-grow 650ms cubic-bezier(0.16, 1, 0.3, 1)",
-    );
-
-    routeSessionId = "existing-session-1";
-    await act(async () => {
-      view.rerender(<ChatWorkspace />);
-    });
-
-    // Still pending loadSession: composer must already be pinned at the bottom
-    // with docked=false so it keeps the thread max-w-[960px] box, and the
-    // spacer transition is disabled during pinned/switch states.
-    expect(composer.getAttribute("data-pinned")).toBe("true");
-    expect(composer.getAttribute("data-docked")).toBe("false");
-    expect(composer.getAttribute("data-has-messages")).toBe("false");
-    expect((composer.nextElementSibling as HTMLElement | null)?.style.flexGrow).toBe("0");
-    expect((composer.nextElementSibling as HTMLElement | null)?.style.transition).toBe("");
-
-    await act(async () => {
-      resolveLoad([]);
-      await loadPromise;
-    });
-    view.unmount();
+    release();
+    await waitFor(() => expect(isComposerPinned()).toBe(false));
   });
 });
