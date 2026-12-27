@@ -69,8 +69,8 @@
 
 | 编号 | 所属上下文 / 模块 | 目标文件 / 范围 | 现状与具体问题 | 验收标准 | 优先级 | 状态 |
 |---|---|---|---|---|---|---|
-| `FL-11` | 用户界面 / 测试 | `web/tests/chat/StandaloneComposer.smoke.spec.tsx` 的 “does not count files that were removed meanwhile” | 偶尔失败：异步操作后马上用 `getByRole` 找输入框，界面还没更新完，找不到。另有人在修 | 找元素前先等条件（`findBy*` 或 `waitFor`），不靠时间巧合；不调高超时。在本机按 CI 的 worker 数连跑本文件 50 次全过。弄坏确认：把修复里的等待改回同步查询，在本机加压（多开 worker）时能重新复现失败 | P0 | 待做（另有人在修） |
-| `FL-12` | 用户界面 / 测试 | `web/tests/voice-settings.spec.tsx` 的 “previews the unsaved model, exposes playback and discards the clip after edits” | 偶尔失败：断言 `vi.fn()` 被以 `'blob:preview'` 调用时还没调用。试跑 `prefer-find-by` 在这个测试里也标出一处。另有人在修 | 断言前等到预览地址真的生成，不靠时间巧合；不调高超时。在本机按 CI 的 worker 数连跑本文件 50 次全过。弄坏确认：去掉等待后加压能复现失败 | P0 | 待做（另有人在修） |
+| `FL-11` | 用户界面 / 测试 | `web/tests/chat/StandaloneComposer.smoke.spec.tsx` 的 “does not count files that were removed meanwhile” | 偶尔失败：异步操作后马上用 `getByRole` 找输入框，界面还没更新完，找不到 | 找元素前先等条件（`findBy*` 或 `waitFor`），不靠时间巧合；不调高超时。在本机按 CI 的 worker 数连跑本文件 50 次全过。弄坏确认：把修复里的等待改回同步查询，在本机加压（多开 worker）时能重新复现失败 | P0 | 已完成 |
+| `FL-12` | 用户界面 / 测试 | `web/tests/voice-settings.spec.tsx` 的 “previews the unsaved model, exposes playback and discards the clip after edits” | 偶尔失败：断言 `vi.fn()` 被以 `'blob:preview'` 调用时还没调用。试跑 `prefer-find-by` 在这个测试里也标出一处 | 断言前等到预览地址真的生成，不靠时间巧合；不调高超时。在本机按 CI 的 worker 数连跑本文件 50 次全过。弄坏确认：去掉等待后加压能复现失败 | P0 | 已完成 |
 
 ## 不在本清单里
 
