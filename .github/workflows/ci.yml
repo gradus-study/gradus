@@ -82,6 +82,20 @@ jobs:
       - run: python scripts/checks/plain_comments.py
       - run: python scripts/checks/plain_comments.py --all
 
+  # Baselines of known dead code may lose entries in a pull request, never gain them.
+  dead-code:
+    if: github.event_name == 'pull_request' && github.base_ref == github.event.repository.default_branch && !github.event.pull_request.draft
+    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-latest"') }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-py315t
+      - run: pip install pytest pytest-asyncio
+      - run: python -m pytest -q -p no:cacheprovider --confcutdir=tests/checks tests/checks/test_baselines.py
+      - run: python scripts/checks/baselines.py
+
   # Not filtered by path: a change to code alone can make contexts.yml or a page of the site wrong.
   docs-site:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
@@ -382,6 +396,13 @@ jobs:
           npm run test:node -- --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination="$RUNNER_TEMP/node.xml"
           npx eslint . --cache --cache-strategy content --cache-location "$HOME/.cache/eslint/gradus/"
           npm run i18n:check
+      # Files only tests import, unused and undeclared packages. Known ones are in .knip-suppressions.production.json.
+      - name: Unused files and dependencies (knip)
+        run: |
+          npm run knip || {
+            echo "::error::删掉 knip 报出的没人用的文件或依赖；只被测试引用的文件连同测试一起删。业务确实在用、只是静态引用查不到的，按 docs/rules/dead-code.md 登记入口并写明调用方。存量问题已经改掉时，运行 npx knip --production --include files,dependencies,unlisted,binaries --prune-suppressions 删掉对应的基线条目。"
+            exit 1
+          }
       - name: Skipped tests
         if: always()
         working-directory: .
@@ -716,6 +737,7 @@ jobs:
       - context-scope
       - contract-change
       - plain-comments
+      - dead-code
       - docs-site
       - import-boundaries
       - changes
