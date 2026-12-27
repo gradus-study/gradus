@@ -458,6 +458,34 @@ class _Failed(Exception):
         self.reason = reason
 
 
+class _SearchTurn:
+    """One planner search's place in line: what it found is taken into the turn after the searches begun before it.
+
+    Its event is set once it has ended and every search begun before it has its event set, so a search that
+    fails or is stopped lets the next one go only when the earlier ones are in too.
+    """
+
+    def __init__(self, before: "Optional[_SearchTurn]") -> None:
+        self.before, self.after = before, None
+        self.ended = False
+        self.taken = asyncio.Event()
+        if before is not None:
+            before.after = self
+
+    async def wait(self) -> None:
+        """Until the searches begun before this one are in."""
+        if self.before is not None:
+            await self.before.taken.wait()
+
+    def end(self) -> None:
+        """This search is in or will not be; let the next ones go that wait only for it."""
+        self.ended = True
+        turn: Optional[_SearchTurn] = self
+        while turn is not None and turn.ended and (turn.before is None or turn.before.taken.is_set()):
+            turn.taken.set()
+            turn = turn.after
+
+
 class _Turn:
     """State of one dialogue turn; ``record`` becomes the ``dialogue_turn`` log record."""
 
@@ -482,8 +510,8 @@ class _Turn:
         # Whether a search of this turn looked into the student's files, with or without a match.
         self.files_searched = False
         self.record_searches: List[Dict[str, Any]] = []
-        # Set when the search begun last has taken what it found into the turn, or ended without.
-        self.last_search_taken: Optional[asyncio.Event] = None
+        # The search begun last, so that the next one is taken into the turn after it.
+        self.last_search: Optional[_SearchTurn] = None
         self.memory = SessionMemory()
         self.attachments = AttachmentSet()
         self.course: Optional[CoursePoints] = None
@@ -860,13 +888,11 @@ class _Turn:
         self.record_searches.append(entry)
         self.record.setdefault("retrieval", {"mode": self.arm.retrieval})
         searched: Dict[str, Any] = {}
-        before, taken = self.last_search_taken, asyncio.Event()
-        self.last_search_taken = taken
+        place = self.last_search = _SearchTurn(self.last_search)
         try:
             items = await self._retrieve_material(request, searched)
             failed = searched.get("_retrieval_error") or self.record["retrieval"].get("error")
-            if before is not None:
-                await before.wait()
+            await place.wait()
             items = self._without_single_web(items, searched)
             limits = searched.get("_retrieval_limits")
             noted: Dict[str, Any] = {"notes": limits} if limits else {}
@@ -934,7 +960,7 @@ class _Turn:
             self.record["retrieval"]["error"] = type(exc).__name__
             return {"error": SEARCH_FAILED}
         finally:
-            taken.set()
+            place.end()
             entry["latency"] = round(time.monotonic() - started, 3)
             self.record["retrieval"]["latency"] = round(
                 sum(row.get("latency", 0) for row in self.record_searches), 3)

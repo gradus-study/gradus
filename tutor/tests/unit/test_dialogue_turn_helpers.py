@@ -542,6 +542,43 @@ def test_a_web_page_found_beside_a_book_called_for_first_is_kept_as_one_after_th
                for row, _kwargs in turn.owner._log.call_args_list)
 
 
+@pytest.mark.parametrize("ending", ["fails", "is_stopped"])
+def test_a_search_between_that_ends_early_does_not_let_a_later_one_go_before_the_first(ending):
+    """A (slow) and C (fast) find the same passage; B, called between them, ends first without material."""
+    from tm.services.bridge import BridgeSourceFormatter
+
+    source = _long_source(1)
+    turn = _turn_for_retrieval()
+
+    async def bridge(text, emitter, contract, *, requests, given_ids, given_assets):
+        content = requests[0].content
+        if content == "乙":
+            if ending == "fails":
+                raise RuntimeError("synthetic")
+            await asyncio.sleep(5)
+        await asyncio.sleep(0.1 if content == "甲" else 0.01)
+        return [BridgeSourceFormatter.format(source)], "ok"
+
+    turn.owner._bridge_retrieve = bridge
+    turn.owner._bridge_item_for = Mock(return_value=source)
+
+    async def searches():
+        tasks = [asyncio.create_task(turn._search_material(dataclasses.replace(SEARCH, content=content)))
+                 for content in ("甲", "乙", "丙")]
+        if ending == "is_stopped":
+            await asyncio.sleep(0.03)
+            tasks[1].cancel()
+        return await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 2)
+
+    first, middle, last = asyncio.run(searches())
+    assert source.text in first["sources"] and "already_shown" not in first
+    assert last == {"sources": dt.ALL_SHOWN, "omitted": 0, "already_shown": [1]}
+    if ending == "fails":
+        assert middle["error"] == dt.SEARCH_FAILED
+    else:
+        assert isinstance(middle, asyncio.CancelledError)
+
+
 def test_a_search_that_fails_lets_the_next_one_take_its_material():
     source = _long_source(1)
     turn = _turn_for_retrieval()
