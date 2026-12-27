@@ -39,7 +39,9 @@ def _make_kb(name: str, marker: bytes) -> None:
     manager._save_config()
 
 
-def test_move_one_kb_into_nonempty_workspace_preserves_bytes_and_references(as_user, explicit_admin):
+def test_move_one_kb_into_nonempty_workspace_preserves_bytes_and_references(
+    as_user, explicit_admin
+):
     with as_user("alice"):
         _make_kb("atlas", b"source-pixels")
         source_manager = current_kb_manager()
@@ -111,7 +113,9 @@ def test_move_reports_name_conflict_without_touching_either_catalog(as_user):
             ).read_bytes() == b"destination"
 
 
-def test_failed_publish_restores_source_destination_and_assignment(as_user, monkeypatch, explicit_admin):
+def test_failed_publish_restores_source_destination_and_assignment(
+    as_user, monkeypatch, explicit_admin
+):
     from deeptutor.services.workspace import kb_move
 
     with as_user("alice"):
@@ -285,7 +289,6 @@ async def test_create_destination_overrides_library_scope(as_user, monkeypatch):
                 name="new",
                 files=[],
                 rag_provider="cheap_first",
-                search_mode="",
                 rel_paths=[],
                 embedding_model="",
                 storage_workspace_id=destination,
@@ -317,7 +320,6 @@ async def test_uploaded_create_background_task_keeps_destination_scope(as_user, 
             get_kb_config_service().set_kb_config(self.kb_name, {"indexed_in_scope": True})
 
         monkeypatch.setattr(KnowledgeBaseInitializer, "process_documents", fake_process)
-        monkeypatch.setattr(knowledge, "_assert_provider_ready", lambda *_args: None)
         background = BackgroundTasks()
         token = library_request.set(True)
         try:
@@ -326,7 +328,6 @@ async def test_uploaded_create_background_task_keeps_destination_scope(as_user, 
                 name="atlas",
                 files=[UploadFile(file=BytesIO(b"grounded text"), filename="source.txt")],
                 rag_provider="cheap_first",
-                search_mode="",
                 rel_paths=[],
                 embedding_model="",
                 storage_workspace_id=destination,
@@ -391,7 +392,6 @@ async def test_upload_to_moved_kb_background_task_uses_its_storage_scope(as_user
                 get_kb_config_service().set_kb_config("atlas", {"uploaded_in_scope": True})
 
         monkeypatch.setattr(knowledge, "DocumentAdder", FakeAdder)
-        monkeypatch.setattr(knowledge, "_assert_provider_ready", lambda *_args: None)
         background = BackgroundTasks()
         token = library_request.set(True)
         try:

@@ -65,20 +65,20 @@ def test_progress_tracker_persists_structured_failure_metadata(tmp_path) -> None
     tracker.update(
         ProgressStage.ERROR,
         "Indexing stopped",
-        error="The retrieval engine of this knowledge base is no longer supported.",
-        error_code="retired_provider",
+        error="The dense index is unreadable.",
+        error_code="dense_index_invalid",
         retryable=False,
     )
 
     with open(tracker.progress_file, encoding="utf-8") as handle:
         payload = json.load(handle)
 
-    assert payload["error_code"] == "retired_provider"
+    assert payload["error_code"] == "dense_index_invalid"
     assert payload["retryable"] is False
 
     status = KnowledgeBaseManager(base_dir=str(tmp_path)).get_kb_status("demo-kb")
     assert status is not None
-    assert status["progress"]["error_code"] == "retired_provider"
+    assert status["progress"]["error_code"] == "dense_index_invalid"
     assert status["progress"]["retryable"] is False
 
 

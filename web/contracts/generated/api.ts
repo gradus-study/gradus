@@ -2257,8 +2257,7 @@ export interface paths {
      *
      *     Re-probes server-side (never trusts the client's verdict), then registers a
      *     pointer to the folder. Retrieval reads the index in place — no copy, no
-     *     re-index. Embedding-mismatch warnings do not block the link (the user may
-     *     switch embedding models later); a missing/invalid index does.
+     *     re-index. Probe warnings do not block the link; a missing/invalid index does.
      */
     readonly post: operations["connect_linked_folder_route_api_knowledge_bases_connect_folder_post"];
     readonly delete?: never;
@@ -7990,11 +7989,6 @@ export interface components {
       readonly rag_provider: string;
       /** Rel Paths */
       readonly rel_paths?: readonly string[];
-      /**
-       * Search Mode
-       * @default
-       */
-      readonly search_mode: string;
       /** Storage Workspace Id */
       readonly storage_workspace_id?: string | null;
     };

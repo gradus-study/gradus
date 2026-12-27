@@ -706,11 +706,6 @@
             "title": "Rel Paths",
             "type": "array"
           },
-          "search_mode": {
-            "default": "",
-            "title": "Search Mode",
-            "type": "string"
-          },
           "storage_workspace_id": {
             "anyOf": [
               {
@@ -18404,7 +18399,7 @@
     },
     "/api/knowledge-bases/connect-folder": {
       "post": {
-        "description": "Mount an existing engine index as a read-only ``linked`` knowledge base.\n\nRe-probes server-side (never trusts the client's verdict), then registers a\npointer to the folder. Retrieval reads the index in place — no copy, no\nre-index. Embedding-mismatch warnings do not block the link (the user may\nswitch embedding models later); a missing/invalid index does.",
+        "description": "Mount an existing engine index as a read-only ``linked`` knowledge base.\n\nRe-probes server-side (never trusts the client's verdict), then registers a\npointer to the folder. Retrieval reads the index in place — no copy, no\nre-index. Probe warnings do not block the link; a missing/invalid index does.",
         "operationId": "connect_linked_folder_route_api_knowledge_bases_connect_folder_post",
         "parameters": [
           {

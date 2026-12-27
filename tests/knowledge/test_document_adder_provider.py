@@ -13,7 +13,6 @@ from deeptutor.knowledge.add_documents import (
     add_documents,
     remove_raw_document,
 )
-from deeptutor.services.rag.factory import RETIRED_PROVIDER_MESSAGE, RetiredProviderError
 from deeptutor.services.rag.index_probe import require_index_for_adding
 from tests.rag_fixtures import seed_ready_fts
 
@@ -59,20 +58,6 @@ def test_document_adder_preserves_explicit_bound_provider(tmp_path: Path) -> Non
     )
 
     assert adder.rag_provider == "tm_fts"
-
-
-@pytest.mark.parametrize("retired", ["lightrag", "graphrag"])
-def test_a_library_on_a_retired_engine_takes_no_documents(tmp_path: Path, retired: str) -> None:
-    (tmp_path / "old-kb" / "raw").mkdir(parents=True)
-    (tmp_path / "kb_config.json").write_text(
-        json.dumps({"knowledge_bases": {"old-kb": {"path": "old-kb", "rag_provider": retired}}}),
-        encoding="utf-8",
-    )
-
-    with pytest.raises(RetiredProviderError) as error:
-        DocumentAdder(kb_name="old-kb", base_dir=str(tmp_path))
-
-    assert str(error.value) == RETIRED_PROVIDER_MESSAGE
 
 
 @pytest.mark.asyncio
@@ -175,48 +160,6 @@ def test_document_adder_unwritable_kb_is_not_reported_as_uninitialized(
         DocumentAdder(kb_name="Medicine", base_dir=str(tmp_path), rag_provider="cheap_first")
 
     assert "not initialized" not in str(caught.value)
-
-
-def test_empty_kb_bootstrap_hashes_only_files_confirmed_by_index(
-    monkeypatch, tmp_path: Path
-) -> None:
-    from deeptutor.knowledge import add_documents as add_module
-
-    raw_dir = tmp_path / "kb" / "raw"
-    raw_dir.mkdir(parents=True)
-    indexed = raw_dir / "indexed.txt"
-    skipped = raw_dir / "skipped.txt"
-    indexed.write_text("searchable", encoding="utf-8")
-    skipped.write_text("", encoding="utf-8")
-
-    class PartialIndexService:
-        def __init__(self, *_args, **_kwargs) -> None:
-            pass
-
-        async def initialize(self, *_args, **kwargs) -> bool:
-            kwargs["indexed_file_callback"]([str(indexed)])
-            return True
-
-        def _resolve_provider(self, _name: str) -> str:
-            return "cheap_first"
-
-    statuses: list[dict] = []
-    manager = type(
-        "Manager", (), {"update_kb_status": lambda _self, **kwargs: statuses.append(kwargs)}
-    )()
-    monkeypatch.setattr(add_module, "RAGService", PartialIndexService)
-
-    count = asyncio.run(
-        add_module._bootstrap_index_from_files(
-            "kb", [str(indexed), str(skipped)], str(tmp_path), manager
-        )
-    )
-
-    metadata = json.loads((tmp_path / "kb" / "metadata.json").read_text(encoding="utf-8"))
-    assert count == 1
-    assert set(metadata["file_hashes"]) == {"indexed.txt"}
-    assert metadata["last_indexed_count"] == 1
-    assert statuses[-1]["progress"]["indexed_count"] == 1
 
 
 def test_process_new_documents_returns_failures_without_marking_processed(

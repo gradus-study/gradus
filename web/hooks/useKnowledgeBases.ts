@@ -198,7 +198,6 @@ export function useKnowledgeBases() {
       provider: string;
       files: File[];
       storageWorkspaceId?: string;
-      searchMode?: string;
       embeddingModel?: EmbeddingModelSelection;
     }): Promise<KnowledgeTaskResponse> => {
       const result = await createKbApi(params);

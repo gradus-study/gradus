@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterable
-from contextlib import nullcontext
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -112,23 +111,19 @@ async def commit_pdf_uploads(
 class UploadSubmission:
     """Keep HTTP/task adapters outside the service while sharing acceptance policy."""
 
-    assert_provider_ready: Callable
     dispatch: Callable
     queue_scope: Callable
 
-    def prepare(self, manager, name, provider) -> None:
-        from deeptutor.services.embedding.config import embedding_config_scope
+    def prepare(self, manager, name) -> None:
         from deeptutor.services.rag.embedding_binding import binding_status
 
         entry = manager.config["knowledge_bases"][name]
-        state, config = binding_status(entry)
+        state, _config = binding_status(entry)
         if state in {"missing", "changed", "unconfigured"}:
             raise ValueError(
                 "The bound embedding model is unavailable or changed. Check the model settings "
                 "or select a model to re-index this knowledge base."
             )
-        with embedding_config_scope(config) if config else nullcontext():
-            self.assert_provider_ready(provider)
 
     @staticmethod
     def allowed_extensions() -> set[str]:
@@ -149,7 +144,7 @@ class UploadSubmission:
         allowed = self.allowed_extensions()
         if allowed and path.suffix.lower() not in allowed:
             raise ValueError(f"Unsupported file extension: {path.suffix}")
-        await asyncio.to_thread(self.prepare, manager, name, provider)
+        await asyncio.to_thread(self.prepare, manager, name)
         if path.suffix.lower() == ".pdf" and entry.get("ocr_mode") == "modal_batch":
             from deeptutor.services.rag.opening_index import files_added
 

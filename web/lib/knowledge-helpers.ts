@@ -312,19 +312,6 @@ export const kbDetailSections = (kb: KnowledgeBase): KbDetailSection[] =>
 export const kbSupportsLinkedFolders = (kb: KnowledgeBase): boolean =>
   !isMarginNoteKb(kb) && !kb.metadata?.type;
 
-/**
- * Engines the backend still recognises in a stored library config but can no
- * longer run (``RETIRED_PROVIDERS`` in ``deeptutor/services/rag/factory.py``).
- * Such a library is kept as it is and refuses uploads, re-indexing and search.
- */
-const RETIRED_PROVIDERS: ReadonlySet<string> = new Set(["lightrag", "graphrag"]);
-
-export const RETIRED_PROVIDER_MESSAGE =
-  "The retrieval engine of this knowledge base is no longer supported. Create a new knowledge base and upload its files again.";
-
-export const kbProviderRetired = (kb: KnowledgeBase): boolean =>
-  RETIRED_PROVIDERS.has(kbProvider(kb));
-
 /** The retrieval engine a KB is bound to. Connected vaults badge by source. */
 export const kbProvider = (kb: KnowledgeBase): string => {
   if (kb.metadata?.type === "obsidian") return "obsidian";
@@ -386,8 +373,7 @@ export const kbNeedsReindex = (kb: KnowledgeBase): boolean =>
 export const kbIsUploadable = (kb: KnowledgeBase): boolean =>
   resolveKbStatus(kb) === "ready" &&
   !kbEmbeddingUnavailable(kb) &&
-  !kbNeedsReindex(kb) &&
-  !kbProviderRetired(kb);
+  !kbNeedsReindex(kb);
 
 export const kbCanUploadDocuments = (
   kb: KnowledgeBase,
@@ -396,11 +382,10 @@ export const kbCanUploadDocuments = (
   kbIsUploadable(kb) ||
   (resolveKbStatus(kb) === "error" &&
     !kbEmbeddingUnavailable(kb) &&
-    !indexingActive &&
-    !kbProviderRetired(kb));
+    !indexingActive);
 
 export const kbCanReindex = (kb: KnowledgeBase): boolean => {
-  if (kb.read_only || kbProviderRetired(kb)) return false;
+  if (kb.read_only) return false;
   const status = resolveKbStatus(kb);
   const hasSourceFiles =
     typeof kb.statistics?.raw_documents === "number"

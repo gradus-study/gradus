@@ -46,9 +46,6 @@ def test_provider_is_linkable_for_local_engines() -> None:
     assert provider_is_linkable("cheap_first")
     assert provider_is_linkable("pageindex")  # Unknown names resolve to cheap_first.
     assert not provider_is_linkable("lightrag-server")
-    # A folder of a retired engine cannot be linked: nothing could search it.
-    assert not provider_is_linkable("lightrag")
-    assert not provider_is_linkable("graphrag")
 
 
 def test_resolve_kb_dir_points_at_external_for_linked(tmp_path: Path) -> None:
@@ -89,10 +86,9 @@ def test_probe_finds_ready_index(tmp_path: Path) -> None:
     assert result.warnings == []
 
 
-@pytest.mark.parametrize("engine", ["lightrag-server", "lightrag", "graphrag"])
-def test_probe_rejects_engines_that_cannot_link(tmp_path: Path, engine: str) -> None:
+def test_probe_rejects_engines_that_cannot_link(tmp_path: Path) -> None:
     _write_ready_index(tmp_path)
-    result = probe_linked_folder(str(tmp_path), engine)
+    result = probe_linked_folder(str(tmp_path), "lightrag-server")
     assert not result.ok
     assert "does not support linking" in result.error
 

@@ -17,8 +17,6 @@ from .factory import (
     DEFAULT_PROVIDER,
     IMA_PROVIDER,
     LIGHTRAG_SERVER_PROVIDER,
-    RETIRED_PROVIDER_MESSAGE,
-    RETIRED_PROVIDERS,
     normalize_provider_name,
 )
 
@@ -85,10 +83,7 @@ _PREFLIGHTS = {
 
 def engine_preflight(provider: str) -> dict[str, Any]:
     """Run the requirement checks for ``provider`` and return the report."""
-    provider = normalize_provider_name(provider)
-    if provider in RETIRED_PROVIDERS:
-        return _finalize([_check("supported", "Engine supported", False, RETIRED_PROVIDER_MESSAGE)])
-    return _PREFLIGHTS[provider]()
+    return _PREFLIGHTS[normalize_provider_name(provider)]()
 
 
 __all__ = ["engine_preflight"]

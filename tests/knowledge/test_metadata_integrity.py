@@ -51,15 +51,6 @@ def start(pool, function, *args):
     return pool.submit(copy_context().run, function, *args)
 
 
-def bootstrap(records):
-    """Build the first index of the library."""
-    return asyncio.run(
-        documents._bootstrap_index_from_files(
-            "kb", [str(records.source)], str(records.kb.parent), records.manager
-        )
-    )
-
-
 ENTRIES = [
     "read",
     "write",
@@ -67,7 +58,6 @@ ENTRIES = [
     "hash",
     "update",
     "provider",
-    "bootstrap",
     "attachment",
     "link",
     "unlink",
@@ -99,9 +89,7 @@ def invoke(entry, records, monkeypatch):
             "missing.txt"
         ),
     }
-    if entry != "bootstrap":
-        return calls[entry]()
-    return bootstrap(r)
+    return calls[entry]()
 
 
 @pytest.mark.parametrize("entry", ENTRIES)
@@ -210,37 +198,6 @@ def test_failed_atomic_replace_keeps_raw_and_metadata(records, monkeypatch):
     assert records.source.read_text() == "invented notes"
 
 
-def test_bootstrap_does_not_replace_a_hash_written_while_indexing(records, monkeypatch):
-    real_hashes = documents.hashes_for_indexed_files
-
-    def write_concurrent_hash(paths, raw_dir):
-        documents._write_metadata(records.path, {"file_hashes": {"notes.txt": "newer"}})
-        return real_hashes(paths, raw_dir)
-
-    # Another process writes after the index was built and before the records are read again.
-    monkeypatch.setattr(documents, "hashes_for_indexed_files", write_concurrent_hash)
-    assert bootstrap(records) == 1
-
-    assert json.loads(records.path.read_text())["file_hashes"]["notes.txt"] == "newer"
-
-
-def test_records_damaged_while_indexing_are_not_replaced(records, monkeypatch):
-    real_hashes = documents.hashes_for_indexed_files
-
-    def damage(paths, raw_dir):
-        records.path.write_bytes(b"{")
-        return real_hashes(paths, raw_dir)
-
-    # Another process is cut off between the two reads of the records.
-    monkeypatch.setattr(documents, "hashes_for_indexed_files", damage)
-    with pytest.raises(MetadataReadError):
-        bootstrap(records)
-    assert records.path.read_bytes() == b"{"
-    # The library is not shown as ready.
-    config = json.loads((records.kb.parent / "kb_config.json").read_text())
-    assert config["knowledge_bases"]["kb"].get("status") != "ready"
-
-
 def test_github_source_listing_skips_unreadable_library(records, caplog):
     (records.kb / "metadata.json").write_bytes(b"{")
     healthy = records.kb.parent / "healthy"
@@ -259,25 +216,6 @@ def test_linked_folder_read_is_strict(records):
 
     with pytest.raises(MetadataReadError):
         records.manager.get_linked_folders("kb")
-
-
-@pytest.mark.parametrize("gone", [False, True])
-def test_first_index_replaces_an_old_hash_only_of_a_present_file(records, monkeypatch, gone):
-    documents._write_metadata(records.path, {"file_hashes": {"notes.txt": "old"}})
-
-    real_hashes = documents.hashes_for_indexed_files
-
-    def hash_then_delete(paths, raw_dir):
-        hashes = real_hashes(paths, raw_dir)
-        if gone:
-            records.source.unlink()
-        return hashes
-
-    # The student deletes the file after it was indexed and before that is recorded.
-    monkeypatch.setattr(documents, "hashes_for_indexed_files", hash_then_delete)
-    assert bootstrap(records) == 1
-    recorded = json.loads(records.path.read_text())["file_hashes"]["notes.txt"]
-    assert (recorded == "old") is gone
 
 
 @pytest.mark.parametrize(
@@ -304,7 +242,6 @@ def test_metadata_read_error_uses_current_language(language, message, tmp_path):
         "hash",
         "update",
         "provider",
-        "bootstrap",
         "link",
         "unlink",
         "folder_state",

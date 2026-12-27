@@ -61,17 +61,17 @@ def test_knowledge_task_stream_emits_structured_failure_metadata():
 
     manager.emit_failed(
         "task-failed",
-        "Create a new knowledge base.",
+        "Rebuild the knowledge base index.",
         details="internal traceback",
-        error_code="retired_provider",
+        error_code="dense_index_invalid",
         retryable=False,
     )
 
     event = list(manager._buffers["task-failed"])[-1]
     assert event["event"] == "failed"
-    assert event["payload"]["detail"] == "Create a new knowledge base."
+    assert event["payload"]["detail"] == "Rebuild the knowledge base index."
     assert event["payload"]["details"] == "internal traceback"
-    assert event["payload"]["error_code"] == "retired_provider"
+    assert event["payload"]["error_code"] == "dense_index_invalid"
     assert event["payload"]["retryable"] is False
 
 

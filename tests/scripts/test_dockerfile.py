@@ -62,7 +62,7 @@ def test_supervisord_runs_as_root_with_unprivileged_children() -> None:
 def test_entrypoint_fail_fasts_on_unwritable_data_volume_without_root_app() -> None:
     """Unraid bind mounts owned by a non-1000 host user must not start the app
     as root, and chown failure must not be swallowed into a later misleading
-    'Knowledge base not initialized' error (#1458).
+    indexing error (#1458).
     """
     root = Path(__file__).resolve().parents[2]
     content = (root / "Dockerfile").read_text(encoding="utf-8")

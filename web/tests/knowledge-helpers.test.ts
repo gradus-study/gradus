@@ -6,11 +6,8 @@ import {
   getFileExtension,
   isMarginNoteKb,
   kbCanReindex,
-  kbCanUploadDocuments,
   kbDetailSections,
-  kbIsUploadable,
   kbProvider,
-  kbProviderRetired,
   providerUsesEmbeddingMetadata,
   resolveKnowledgeIndexFailure,
   taskFailureMessage,
@@ -106,27 +103,6 @@ test("kbCanReindex supports recovery and changing a healthy KB's model", () => {
     false,
   );
   assert.equal(kbProvider(kb({})), "cheap_first");
-});
-
-test("a library on a retired engine cannot be uploaded to, re-indexed or retried", () => {
-  // The backend keeps the stored engine name and marks the library for
-  // re-indexing; a rebuild would be refused, so the page must not offer one.
-  for (const provider of ["lightrag", "graphrag"]) {
-    const retired = kb({
-      statistics: { rag_provider: provider, raw_documents: 3, needs_reindex: true },
-    });
-    assert.equal(kbProviderRetired(retired), true);
-    assert.equal(kbCanReindex(retired), false);
-    assert.equal(kbIsUploadable(retired), false);
-    const failed = { ...retired, status: "error" };
-    assert.equal(kbCanReindex(failed), false);
-    assert.equal(kbCanUploadDocuments(failed, false), false);
-  }
-  assert.equal(kbProviderRetired(kb({})), false);
-  assert.equal(
-    kbProviderRetired(kb({ statistics: { rag_provider: "lightrag-server" } })),
-    false,
-  );
 });
 
 test("resolveKnowledgeIndexFailure keeps the backend code, message and retry flag", () => {

@@ -106,8 +106,6 @@ from deeptutor.services.rag.factory import (
     CHEAP_FIRST_PROVIDER,
     DEFAULT_PROVIDER,
     NEW_KB_DEFAULT_PROVIDER,
-    RETIRED_PROVIDER_MESSAGE,
-    RETIRED_PROVIDERS,
     TM_FTS_PROVIDER,
     normalize_provider_name,
     provider_uses_embedding_versions,
@@ -820,20 +818,13 @@ def _exception_failure_metadata(exc: Exception) -> dict:
 def _validate_registered_provider(raw_provider: str | None) -> str:
     """Resolve a requested provider to a known engine.
 
-    Empty / legacy / unknown strings coerce to the default; a retired engine keeps
-    its name, so the library is answered with the retirement message instead of
-    being moved to another engine. Returning the real, canonical provider is what
-    makes the per-KB lock meaningful: the upload route compares the requested
-    provider against the KB's bound provider, so asking to add to a ``tm_fts`` KB
-    with ``cheap_first`` (or vice versa) is rejected.
+    Empty / legacy / unknown strings coerce to the default (so a stale config or
+    a removed engine never selects a missing pipeline). Returning the real,
+    canonical provider is what makes the per-KB lock meaningful: the upload route
+    compares the requested provider against the KB's bound provider, so asking to
+    add to a ``tm_fts`` KB with ``cheap_first`` (or vice versa) is rejected.
     """
     return normalize_provider_name(raw_provider)
-
-
-def _assert_provider_ready(provider: str) -> None:
-    """Block creating or using a KB whose engine was retired."""
-    if provider in RETIRED_PROVIDERS:
-        raise HTTPException(status_code=409, detail=RETIRED_PROVIDER_MESSAGE)
 
 
 def _resolve_embedding_form(value, provider: str, entry: dict | None = None):
@@ -1956,7 +1947,6 @@ async def update_kb_config(kb_name: str, config: dict):
                 current_config.get("rag_provider") or DEFAULT_PROVIDER
             )
             if requested_provider != current_provider:
-                _assert_provider_ready(requested_provider)
                 kb_dir = kb_base_dir / kb_name
                 if kb_dir.exists() and has_ready_provider_index(kb_dir, current_provider):
                     raise HTTPException(
@@ -2251,8 +2241,7 @@ async def connect_linked_folder_route(payload: ConnectFolderRequest):
 
     Re-probes server-side (never trusts the client's verdict), then registers a
     pointer to the folder. Retrieval reads the index in place — no copy, no
-    re-index. Embedding-mismatch warnings do not block the link (the user may
-    switch embedding models later); a missing/invalid index does.
+    re-index. Probe warnings do not block the link; a missing/invalid index does.
     """
     name = (payload.name or "").strip()
     folder_path = (payload.folder_path or "").strip()
@@ -2269,10 +2258,7 @@ async def connect_linked_folder_route(payload: ConnectFolderRequest):
             detail = KbRecordView.GENERIC_LINK_ERROR
         raise HTTPException(status_code=400, detail=detail)
 
-    stats = {
-        "embedding_model": result.embedding.index_model,
-        "doc_count": result.doc_count,
-    }
+    stats = {"doc_count": result.doc_count}
     try:
         manager = await asyncio.to_thread(get_kb_manager)
         entry = await asyncio.to_thread(
@@ -3982,7 +3968,6 @@ def _upload_submission(background_tasks: BackgroundTasks) -> UploadSubmission:
         return task_id
 
     return UploadSubmission(
-        _assert_provider_ready,
         dispatch,
         lambda reference: resolve_queue_scope(reference, write=True),
     )
@@ -4022,9 +4007,6 @@ async def upload_files(
         kb_provider = _validate_registered_provider(
             kb_entry.get("rag_provider") or DEFAULT_PROVIDER
         )
-        # Checked before the library's own state: a rebuild cannot fix a
-        # library whose engine is gone, so "re-index first" would mislead.
-        _assert_provider_ready(kb_provider)
         _assert_upload_allowed_or_409(manager, kb_name, kb_entry)
         kb_path = manager.get_knowledge_base_path(kb_name)
         raw_dir = kb_path / "raw"
@@ -4039,7 +4021,7 @@ async def upload_files(
             )
         submission = _upload_submission(background_tasks)
         try:
-            await asyncio.to_thread(submission.prepare, manager, kb_name, kb_provider)
+            await asyncio.to_thread(submission.prepare, manager, kb_name)
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         allowed_extensions = submission.allowed_extensions()
@@ -4491,7 +4473,6 @@ def library_copy_ports():
             name=name,
             files=[],
             rag_provider=NEW_KB_DEFAULT_PROVIDER,
-            search_mode="",
             rel_paths=None,
             embedding_model="",
             storage_workspace_id="",
@@ -4506,7 +4487,6 @@ async def create_knowledge_base(
     name: str = Form(...),
     files: list[UploadFile] = File(default=[]),
     rag_provider: str = Form(NEW_KB_DEFAULT_PROVIDER),
-    search_mode: str = Form(""),
     rel_paths: list[str] = Form(None),
     embedding_model: str = Form(""),
     storage_workspace_id: str | None = Form(None),
@@ -4553,7 +4533,6 @@ async def create_knowledge_base(
                     name,
                     files,
                     rag_provider,
-                    search_mode,
                     rel_paths,
                     embedding_model,
                 )
@@ -4571,7 +4550,6 @@ async def _create_knowledge_base_owned(
     name: str = Form(...),
     files: list[UploadFile] = File(default=[]),
     rag_provider: str = Form(NEW_KB_DEFAULT_PROVIDER),
-    search_mode: str = Form(""),
     rel_paths: list[str] = Form(None),
     embedding_model: str = Form(""),
 ) -> dict[str, Any]:
@@ -4592,29 +4570,6 @@ async def _create_knowledge_base_owned(
         embedding_selection, embedding_config = _resolve_embedding_form(
             embedding_model, rag_provider
         )
-        from contextlib import nullcontext
-
-        from deeptutor.services.embedding.config import embedding_config_scope
-
-        with embedding_config_scope(embedding_config) if embedding_config else nullcontext():
-            _assert_provider_ready(rag_provider)
-        search_mode = str(search_mode or "").strip().lower()
-        if search_mode:
-            from deeptutor.services.rag.service import RAGService
-
-            provider_entry = next(
-                (item for item in RAGService.list_providers() if item["id"] == rag_provider),
-                None,
-            )
-            supported_modes = (provider_entry or {}).get("modes") or []
-            if search_mode not in supported_modes:
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        f"Invalid search mode '{search_mode}' for {rag_provider}. "
-                        f"Choose one of: {', '.join(supported_modes)}."
-                    ),
-                )
         allowed_extensions = (
             set()
             if FileTypeRouter.active_parser_accepts_any_format()
@@ -4667,8 +4622,6 @@ async def _create_knowledge_base_owned(
                 manager.config["knowledge_bases"][name].update(
                     binding_fields(embedding_selection, embedding_config)
                 )
-            if search_mode:
-                manager.config["knowledge_bases"][name]["search_mode"] = search_mode
             manager._save_config()
 
         progress_tracker = ProgressTracker(name, kb_base_dir)
@@ -5118,12 +5071,6 @@ async def reindex_knowledge_base(
         )
         if isinstance(embedding_model, str) and embedding_model:
             force_reindex = True
-        from contextlib import nullcontext
-
-        from deeptutor.services.embedding.config import embedding_config_scope
-
-        with embedding_config_scope(embedding_config) if embedding_config else nullcontext():
-            _assert_provider_ready(kb_provider)
         kb_dir = kb_base_dir / kb_name
         signature_hash = kb_provider
         from deeptutor.services.rag.index_probe import has_ready_provider_index

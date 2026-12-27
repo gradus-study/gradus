@@ -30,11 +30,9 @@ import {
   formatKnowledgeTimestamp,
   isMarginNoteKb,
   kbProvider,
-  kbProviderRetired,
   kbDetailSections,
   providerUsesEmbeddingMetadata,
   resolveKbStatus,
-  RETIRED_PROVIDER_MESSAGE,
   type KbDetailSection,
   type KnowledgeBase,
 } from "@/lib/knowledge-helpers";
@@ -178,12 +176,7 @@ export default function KnowledgeBaseDetail({
     task.executing === true;
   const status = resolveKbStatus(kb);
   // Nothing to re-run: its content arrives from the add-on, not an index.
-  const canRetry =
-    status === "error" &&
-    !kb.read_only &&
-    !isMarginNote &&
-    kb.metadata?.type !== "kiwix" &&
-    !kbProviderRetired(kb);
+  const canRetry = status === "error" && !kb.read_only && !isMarginNote && kb.metadata?.type !== "kiwix";
 
   const handleRetry = async () => {
     if (!canRetry || retrySubmitting || isReindexingLocally) return;
@@ -255,14 +248,6 @@ export default function KnowledgeBaseDetail({
                   ? ` · ${t("Last indexed")} ${lastIndexedLabel}`
                   : ""}
               </p>
-              {kbProviderRetired(kb) && (
-                <p
-                  role="alert"
-                  className="mt-2 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-[12px] text-warning-foreground"
-                >
-                  {t(RETIRED_PROVIDER_MESSAGE)}
-                </p>
-              )}
             </div>
           </div>
           {canRetry && (

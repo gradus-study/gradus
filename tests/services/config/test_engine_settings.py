@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from deeptutor.services.config.runtime_settings import RuntimeSettingsService
-from deeptutor.services.rag.factory import RETIRED_PROVIDER_MESSAGE
 from deeptutor.services.rag.preflight import engine_preflight
 
 
@@ -44,14 +43,6 @@ def test_preflight_shape_for_all_engines() -> None:
         # Overall ok ignores optional checks.
         required_ok = all(c["ok"] for c in report["checks"] if not c["optional"])
         assert report["ok"] == required_ok
-
-
-@pytest.mark.parametrize("provider", ["lightrag", "graphrag"])
-def test_preflight_of_a_retired_engine_fails_with_the_rebuild_message(provider: str) -> None:
-    report = engine_preflight(provider)
-
-    assert report["ok"] is False
-    assert [check["detail"] for check in report["checks"]] == [RETIRED_PROVIDER_MESSAGE]
 
 
 def test_preflight_unknown_provider_falls_back_to_default() -> None:

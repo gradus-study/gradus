@@ -238,7 +238,6 @@ export default function KnowledgePage() {
       provider: string;
       files: File[];
       storageWorkspaceId?: string;
-      searchMode?: string;
     }) => {
       try {
         const result = await createKb(params);

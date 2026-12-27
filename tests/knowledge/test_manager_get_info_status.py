@@ -20,7 +20,6 @@ from typing import Any
 import pytest
 
 from deeptutor.knowledge.manager import KnowledgeBaseManager
-from deeptutor.services.rag.factory import RETIRED_PROVIDER_MESSAGE
 from tests.rag_fixtures import seed_ready_fts
 
 ACTIVE_SIGNATURE = "active-signature"
@@ -211,38 +210,6 @@ def test_ready_status_unaffected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     info = manager.get_info("kb6")
     assert info["status"] == "ready"
-
-
-@pytest.mark.parametrize("retired", ["lightrag", "graphrag"])
-def test_a_library_on_a_retired_engine_keeps_its_engine_and_says_why_it_cannot_be_used(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, retired: str
-) -> None:
-    _patch_active_embedding(monkeypatch)
-    version_dir = tmp_path / "old-kb" / "version-1"
-    version_dir.mkdir(parents=True)
-    (version_dir / "meta.json").write_text(
-        json.dumps({"provider": retired, "signature": retired, "version": "version-1"}),
-        encoding="utf-8",
-    )
-    manager = KnowledgeBaseManager(base_dir=str(tmp_path))
-    manager.config.setdefault("knowledge_bases", {})["old-kb"] = {
-        "path": "old-kb",
-        "rag_provider": retired,
-        "status": "ready",
-    }
-    manager._save_config()
-
-    info = KnowledgeBaseManager(base_dir=str(tmp_path)).get_info("old-kb")
-
-    # Not moved to another engine: the stored entry still names the old one.
-    stored = json.loads((tmp_path / "kb_config.json").read_text(encoding="utf-8"))
-    assert stored["knowledge_bases"]["old-kb"]["rag_provider"] == retired
-    assert info["statistics"]["rag_provider"] == retired
-    assert info["status"] == "needs_reindex"
-    assert info["statistics"]["rag_initialized"] is False
-    (version,) = info["statistics"]["index_versions"]
-    assert version["ready"] is False
-    assert version["failure_summary"] == RETIRED_PROVIDER_MESSAGE
 
 
 def test_needs_reindex_takes_precedence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

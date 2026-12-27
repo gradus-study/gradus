@@ -11,9 +11,7 @@ import {
 import {
   kbCanUploadDocuments,
   kbNeedsReindex,
-  kbProviderRetired,
   providerUsesEmbeddingMetadata,
-  RETIRED_PROVIDER_MESSAGE,
   resolveKbStatus,
   uploadPolicyForProvider,
   validateFiles,
@@ -81,7 +79,6 @@ export default function KbDocumentsSection({
   }, [kb.name]);
 
   const needsReindex = kbNeedsReindex(kb);
-  const retired = kbProviderRetired(kb);
   const status = resolveKbStatus(kb);
   const isError = status === "error";
   const provider =
@@ -101,23 +98,21 @@ export default function KbDocumentsSection({
 
   const blockedReason = canUpload
     ? null
-    : retired
-      ? t(RETIRED_PROVIDER_MESSAGE)
-      : needsReindex
+    : needsReindex
+      ? t(
+          "This knowledge base is in legacy index format and needs reindex before upload.",
+        )
+      : status !== "ready"
         ? t(
-              "This knowledge base is in legacy index format and needs reindex before upload.",
-            )
-          : status !== "ready"
-            ? t(
-                "This knowledge base is currently {{status}} and cannot accept uploads yet.",
-                {
-                  status: status.replaceAll("_", " "),
-                },
-              )
-            : null;
+            "This knowledge base is currently {{status}} and cannot accept uploads yet.",
+            {
+              status: status.replaceAll("_", " "),
+            },
+          )
+        : null;
 
   const selection = validateFiles(files, policyForProvider, t);
-  const canRetry = Boolean(onRetry) && isError && !isIndexingHere && !retired;
+  const canRetry = Boolean(onRetry) && isError && !isIndexingHere;
   // Unsupported files are skipped (shown in the drop zone), not blocking, so a
   // picked folder with mixed content still uploads its supported members.
   const canSubmit =

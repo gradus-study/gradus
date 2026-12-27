@@ -3,13 +3,11 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any, Dict
 
 import pytest
 
-from deeptutor.services.rag.factory import RETIRED_PROVIDER_MESSAGE
 from deeptutor.services.rag.service import RAGService
 from deeptutor.services.rag.smart_retriever import SmartRetriever
 
@@ -110,28 +108,6 @@ def test_ragservice_prefers_authoritative_config_over_stale_metadata(tmp_path) -
     service = RAGService(kb_base_dir=str(tmp_path))
 
     assert service._resolve_provider("kb") == "tm_fts"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("retired", ["lightrag", "graphrag"])
-async def test_search_of_a_library_on_a_retired_engine_answers_why(tmp_path, retired) -> None:
-    (tmp_path / "kb").mkdir()
-    (tmp_path / "kb_config.json").write_text(
-        json.dumps({"knowledge_bases": {"kb": {"rag_provider": retired}}}), encoding="utf-8"
-    )
-    events: list[tuple[str, str, dict]] = []
-
-    async def sink(event_type: str, message: str = "", metadata: dict | None = None) -> None:
-        events.append((event_type, message, metadata or {}))
-
-    result = await RAGService(kb_base_dir=str(tmp_path)).search(
-        query="hello", kb_name="kb", event_sink=sink
-    )
-
-    assert result["provider"] == retired
-    assert result["error_type"] == "retired_provider"
-    assert result["answer"] == RETIRED_PROVIDER_MESSAGE
-    assert events[-1][2]["call_state"] == "error"
 
 
 @pytest.mark.asyncio

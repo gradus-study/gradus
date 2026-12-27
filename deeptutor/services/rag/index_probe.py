@@ -16,8 +16,6 @@ from typing import Any
 
 from deeptutor.services.rag.factory import (
     CHEAP_FIRST_PROVIDER,
-    RETIRED_PROVIDER_MESSAGE,
-    RETIRED_PROVIDERS,
     TM_FTS_PROVIDER,
     normalize_provider_name,
     version_matches_provider,
@@ -51,8 +49,6 @@ def inspect_provider_index(
     path = Path(storage_dir) if storage_dir is not None else None
     if path is None:
         return ProviderIndexProbe(resolved, None, False, "No storage path recorded.")
-    if resolved in RETIRED_PROVIDERS:
-        return ProviderIndexProbe(resolved, str(path), False, RETIRED_PROVIDER_MESSAGE)
     if resolved in {TM_FTS_PROVIDER, CHEAP_FIRST_PROVIDER}:
         return _inspect_tm_fts(path, provider=resolved, immutable=immutable)
     return ProviderIndexProbe(resolved, str(path), False, "No local index probe for this provider.")

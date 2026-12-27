@@ -153,16 +153,15 @@ def test_an_ingest_build_waits_for_a_slot_and_then_persists(
 def test_the_ingest_enqueue_path_skips_a_library_without_a_catalog_provider(libraries) -> None:
     made = {
         name: libraries.site(name, {"a.md": "# 第一章\n\n合成正文。\n"})
-        for name in ("retired", "cheap")
+        for name in ("server", "cheap")
     }
-    # A library on a retired engine keeps its engine name and builds no catalog.
-    for name, provider in (("retired", "graphrag"), ("cheap", "cheap_first")):
+    for name, provider in (("server", "lightrag-server"), ("cheap", "cheap_first")):
         made[name].index()
         made[name].configure(rag_provider=provider)
 
     async def run() -> None:
         prebuild = _installed_scheduler()
-        prebuild.schedule(resource(made["retired"]), "a.md")
+        prebuild.schedule(resource(made["server"]), "a.md")
         assert prebuild._pending == set()
         prebuild.schedule(resource(made["cheap"]), "a.md")
         assert prebuild._pending == {(str(made["cheap"].base), "cheap", "a.md")}
@@ -172,7 +171,7 @@ def test_the_ingest_enqueue_path_skips_a_library_without_a_catalog_provider(libr
     asyncio.run(run())
 
     assert list(kept_catalogs(made["cheap"])) == ["a.md"]
-    assert kept_catalogs(made["retired"]) == {}
+    assert kept_catalogs(made["server"]) == {}
 
 
 def test_unindex_forgets_the_persisted_reader_catalog(library, tmp_path) -> None:

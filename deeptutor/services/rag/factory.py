@@ -23,9 +23,6 @@ Selects a KB's index/retrieve engine by provider name. Available pipelines:
 
 A KB is bound to one provider at creation time; later adds and retrieval always
 go through that same pipeline (enforced upstream in the knowledge router).
-
-``lightrag`` and ``graphrag`` name local engines this project no longer has. A
-KB bound to one keeps that name and is answered with ``RETIRED_PROVIDER_MESSAGE``.
 """
 
 from __future__ import annotations
@@ -58,40 +55,18 @@ KNOWN_PROVIDERS = frozenset(
     }
 )
 
-# Engines this project no longer has. A KB bound to one is not moved to another
-# engine: it keeps the name, and every use of it is refused with the message below.
-RETIRED_PROVIDERS = frozenset({"lightrag", "graphrag"})
-RETIRED_PROVIDER_MESSAGE = (
-    "The retrieval engine of this knowledge base is no longer supported. "
-    "Create a new knowledge base and upload its files again."
-)
-
-
-class RetiredProviderError(RuntimeError):
-    """A KB is bound to an engine that was removed."""
-
-    code = "retired_provider"
-    retryable = False
-
-    def __init__(self, message: str = RETIRED_PROVIDER_MESSAGE) -> None:
-        super().__init__(message)
-
-
 # Cached pipeline instances keyed by (kb_base_dir, provider).
 _PIPELINE_CACHE: Dict[Tuple[Optional[str], str], Any] = {}
 
 
 def normalize_provider_name(name: Optional[str] = None) -> str:
-    """Return a known or retired provider name, falling back to the default.
+    """Return a known provider name, falling back to the default.
 
-    Unknown strings collapse to the default. A retired engine keeps its name so
-    that the KB is refused with ``RETIRED_PROVIDER_MESSAGE`` instead of being
-    searched with an engine it was never indexed by.
+    Unknown / removed provider strings collapse to the default so a stale config
+    never selects a pipeline that no longer exists.
     """
     candidate = (name or "").strip().lower()
-    if candidate in KNOWN_PROVIDERS or candidate in RETIRED_PROVIDERS:
-        return candidate
-    return DEFAULT_PROVIDER
+    return candidate if candidate in KNOWN_PROVIDERS else DEFAULT_PROVIDER
 
 
 def provider_uses_embedding_versions(provider: Optional[str]) -> bool:
@@ -146,9 +121,6 @@ def provider_failure_summary(
 
 
 def _build_pipeline(provider: str, kb_base_dir: Optional[str], **kwargs: Any):
-    if provider in RETIRED_PROVIDERS:
-        raise RetiredProviderError()
-
     if provider == LIGHTRAG_SERVER_PROVIDER:
         from .pipelines.lightrag_server.pipeline import LightRagServerPipeline
 
@@ -309,9 +281,6 @@ __all__ = [
     "TM_FTS_PROVIDER",
     "CHEAP_FIRST_PROVIDER",
     "KNOWN_PROVIDERS",
-    "RETIRED_PROVIDERS",
-    "RETIRED_PROVIDER_MESSAGE",
-    "RetiredProviderError",
     "get_pipeline",
     "has_ready_provider_index",
     "list_pipelines",

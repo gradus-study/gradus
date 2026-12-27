@@ -7,7 +7,6 @@ from pathlib import Path
 import httpx
 import pytest
 
-from deeptutor.services.rag.factory import RETIRED_PROVIDER_MESSAGE
 from tests._knowledge_router_import import import_knowledge_router
 from tests.account_fixtures import auth_headers
 from tests.rag_fixtures import seed_ready_fts
@@ -105,6 +104,31 @@ def test_probe_folder_endpoint_finds_ready_index(tmp_path: Path) -> None:
     assert payload["version"] == "version-1"
 
 
+def test_an_admin_connects_a_folder_with_a_ready_index(tmp_path: Path) -> None:
+    folder = tmp_path / "built-index"
+    _write_ready_cheap_first_version(folder)
+
+    with TestClient(_build_app(), headers=auth_headers()) as client:
+        response = client.post(
+            "/api/knowledge-bases/connect-folder",
+            json={
+                "name": "linked-notes",
+                "folder_path": str(folder),
+                "rag_provider": "cheap_first",
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "connected"
+    assert body["rag_provider"] == "cheap_first"
+    assert body["external_path"] == str(folder.resolve())
+    entry = knowledge_router_module.current_kb_manager().config["knowledge_bases"]["linked-notes"]
+    assert entry["type"] == "linked"
+    assert entry["external_path"] == str(folder.resolve())
+    assert entry["last_indexed_count"] == 1  # The seeded index holds one document.
+
+
 def test_lightrag_server_defaults_are_redacted_and_reused_for_probe(
     monkeypatch, tmp_path: Path
 ) -> None:
@@ -150,59 +174,3 @@ def test_lightrag_server_defaults_are_redacted_and_reused_for_probe(
         "/documents/pipeline_status",
     ]
     assert requests[1].headers["X-API-Key"] == "private-key"
-
-
-@pytest.mark.parametrize("retired", ["lightrag", "graphrag"])
-def test_a_library_on_a_retired_engine_is_kept_and_refused_with_the_rebuild_message(
-    monkeypatch, tmp_path: Path, retired: str
-) -> None:
-    manager = knowledge_router_module.current_kb_manager()
-    _store_entry(
-        manager,
-        "old-kb",
-        {"path": "old-kb", "status": "error", "rag_provider": retired},
-    )
-    (knowledge_router_module.current_kb_base_dir() / "old-kb" / "raw").mkdir(parents=True)
-    calls = []
-
-    async def run_task(*args, **kwargs):
-        calls.append((args, kwargs))
-
-    monkeypatch.setattr(knowledge_router_module, "run_reindex_task", run_task)
-    monkeypatch.setattr(knowledge_router_module, "run_upload_processing_task", run_task)
-    with TestClient(_build_app(), headers=auth_headers()) as client:
-        responses = [
-            client.post("/api/knowledge-bases/old-kb/retry"),
-            client.post("/api/knowledge-bases/old-kb/reindex"),
-            client.post("/api/knowledge-bases/old-kb/upload", files=_upload_payload()),
-        ]
-
-    for response in responses:
-        assert response.status_code == 409, response.text
-        assert response.json()["detail"] == RETIRED_PROVIDER_MESSAGE
-    assert calls == []
-    entry = manager.config["knowledge_bases"]["old-kb"]
-    assert entry["rag_provider"] == retired
-    assert entry["status"] == "error"
-
-
-@pytest.mark.parametrize("retired", ["lightrag", "graphrag"])
-def test_new_libraries_cannot_choose_a_retired_engine(monkeypatch, tmp_path: Path, retired) -> None:
-    manager = knowledge_router_module.current_kb_manager()
-    catalog = _config_library(monkeypatch, tmp_path)
-    with TestClient(_build_app(), headers=auth_headers()) as client:
-        created = client.post(
-            "/api/knowledge-bases",
-            data={"name": "kb-new", "rag_provider": retired},
-            files=_upload_payload(),
-        )
-        switched = client.put("/api/knowledge-bases/demo/config", json={"rag_provider": retired})
-
-    assert created.status_code == 409
-    assert created.json()["detail"] == RETIRED_PROVIDER_MESSAGE
-    assert "kb-new" not in manager.config.get("knowledge_bases", {})
-    assert switched.status_code == 409
-    assert switched.json()["detail"] == RETIRED_PROVIDER_MESSAGE
-    assert json.loads(catalog.read_text())["knowledge_bases"]["demo"]["rag_provider"] == (
-        "cheap_first"
-    )

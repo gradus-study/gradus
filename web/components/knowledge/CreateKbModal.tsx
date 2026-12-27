@@ -70,7 +70,6 @@ interface CreateKbModalProps {
     provider: string;
     files: File[];
     storageWorkspaceId?: string;
-    searchMode?: string;
     embeddingModel?: EmbeddingModelSelection;
   }) => Promise<void>;
   /** Link a pre-built engine index folder in place (no copy, no re-index). */
@@ -423,7 +422,6 @@ export default function CreateKbModal({
             files: selection.validFiles,
             // A new base is stored in the workspace the library is opened in.
             storageWorkspaceId: activeWorkspaceId(),
-            searchMode: retrievalMode || undefined,
           });
         }
       } else if (linkIsIma) {

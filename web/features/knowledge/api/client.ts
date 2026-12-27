@@ -615,7 +615,6 @@ export async function createKnowledgeBase(payload: {
   provider: string;
   files: File[];
   storageWorkspaceId?: string;
-  searchMode?: string;
   embeddingModel?: EmbeddingModelSelection;
 }): Promise<KnowledgeTaskResponse> {
   const form = new FormData();
@@ -623,7 +622,6 @@ export async function createKnowledgeBase(payload: {
   form.append("rag_provider", payload.provider);
   if (payload.storageWorkspaceId !== undefined)
     form.append("storage_workspace_id", payload.storageWorkspaceId);
-  if (payload.searchMode) form.append("search_mode", payload.searchMode);
   if (payload.embeddingModel)
     form.append("embedding_model", JSON.stringify(payload.embeddingModel));
   appendFilesWithPaths(form, payload.files);

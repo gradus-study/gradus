@@ -264,7 +264,6 @@ def _exercise_empty_cheap_first_kb_upload_workflow(monkeypatch, tmp_path, first_
             name="Medicine",
             files=[],
             rag_provider="cheap_first",
-            search_mode="",
             rel_paths=None,
         )
         kb_dir = base / "Medicine"

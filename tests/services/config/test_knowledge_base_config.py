@@ -33,13 +33,6 @@ class TestProviderApi:
         cfg = fresh_service.get_kb_config("kb-1")
         assert cfg["rag_provider"] == "tm_fts"
 
-    @pytest.mark.parametrize("retired", ["lightrag", "graphrag"])
-    def test_set_rag_provider_keeps_a_retired_engine_name(self, fresh_service, retired) -> None:
-        # Kept, so the library can say its engine is gone instead of quietly
-        # searching an empty index of another engine.
-        fresh_service.set_rag_provider("kb-1", retired)
-        assert fresh_service.get_kb_config("kb-1")["rag_provider"] == retired
-
     def test_set_rag_provider_coerces_unknown_to_cheap_first(self, fresh_service) -> None:
         fresh_service.set_rag_provider("kb-2", "totally-unknown")
         cfg = fresh_service.get_kb_config("kb-2")
@@ -133,21 +126,6 @@ class TestPayloadNormalizationOnLoad:
         kb = service.get_all_configs()["knowledge_bases"]["fts-kb"]
         assert kb["rag_provider"] == "tm_fts"
         assert kb.get("needs_reindex", False) is False
-
-    @pytest.mark.parametrize("retired", ["lightrag", "graphrag"])
-    def test_a_kb_on_a_retired_engine_keeps_its_name_and_is_marked(
-        self, tmp_path: Path, retired: str
-    ) -> None:
-        config_path = tmp_path / "kb_config.json"
-        _write_kb_config(
-            config_path,
-            {"knowledge_bases": {"old-kb": {"path": "old-kb", "rag_provider": retired}}},
-        )
-
-        service = KnowledgeBaseConfigService(config_path=config_path)
-        kb = service.get_all_configs()["knowledge_bases"]["old-kb"]
-        assert kb["rag_provider"] == retired
-        assert kb["needs_reindex"] is True
 
     def test_modern_storage_dir_does_not_trigger_reindex(self, tmp_path: Path) -> None:
         config_path = tmp_path / "kb_config.json"

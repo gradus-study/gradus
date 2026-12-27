@@ -147,9 +147,6 @@ def _rag_failure_key(details: dict[str, Any]) -> str:
 
 def _rag_failure_text(details: dict[str, Any], kb_name: str) -> str:
     """The learner's sentence for a failed search; the engine's own may hold server paths."""
-    if details.get("error_type") == "retired_provider":
-        # Checked first: the library is also marked for re-indexing, which cannot help it.
-        return t("tool.library_engine_retired")
     if details.get("needs_reindex") or details.get("error_type") == "needs_reindex":
         return t("tool.library_needs_reindex")
     reference = new_reference()

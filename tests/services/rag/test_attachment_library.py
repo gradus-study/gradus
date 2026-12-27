@@ -170,7 +170,7 @@ def submission(manager, *, fail=False):
         manager.update_kb_status(name, "error" if fail else "processing")
         return "task"
 
-    return UploadSubmission(lambda _: None, dispatch, None), calls
+    return UploadSubmission(dispatch, None), calls
 
 
 @pytest.mark.asyncio
@@ -235,12 +235,12 @@ async def test_rejection_before_dispatch_keeps_library_status(library):
     await original()
     manager.update_kb_status("personal", "processing")
 
-    def refuse(*_):
-        raise ValueError("embedding binding changed")
+    # The library is bound to an embedding model the catalog no longer has.
+    configure_library(manager, embedding_selection={"profile_id": "gone", "model_id": "gone"})
 
     calls = []
-    submit = UploadSubmission(refuse, lambda *a: calls.append(a), None)
-    with pytest.raises(ValueError, match="binding changed"):
+    submit = UploadSubmission(lambda *a: calls.append(a), None)
+    with pytest.raises(ValueError, match="unavailable or changed"):
         await save_attachment_to_library(
             "session",
             "attachment",

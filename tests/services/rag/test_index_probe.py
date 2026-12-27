@@ -7,7 +7,6 @@ from typing import Any
 
 import pytest
 
-from deeptutor.services.rag.factory import RETIRED_PROVIDER_MESSAGE
 from deeptutor.services.rag.index_probe import (
     has_ready_provider_index,
     inspect_kb_versions,
@@ -39,18 +38,6 @@ def test_empty_kb_has_no_failure_summary(tmp_path: Path) -> None:
     assert provider_failure_summary(tmp_path, "cheap_first") == ""
     assert provider_failure_summary(tmp_path, "cheap_first", versions=[]) == ""
 
-
-@pytest.mark.parametrize("provider", ["lightrag", "graphrag"])
-def test_an_index_of_a_retired_engine_is_never_ready(tmp_path: Path, provider: str) -> None:
-    version_dir = tmp_path / "version-1"
-    version_dir.mkdir()
-    _write_meta(version_dir, provider=provider)
-
-    probe = inspect_provider_index(provider, version_dir)
-
-    assert probe.ready is False
-    assert probe.provider == provider
-    assert probe.failure_summary == RETIRED_PROVIDER_MESSAGE
 
 
 def test_provider_mismatch_is_not_ready(tmp_path: Path) -> None:
