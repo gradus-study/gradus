@@ -1,0 +1,75 @@
+# Code the product uses that no static import reaches. This is the only exemption the dead-code
+# checks accept: knip reads the web/ entries, and the backend checks read the rest.
+#
+# Each entry names one file, and optionally one name defined in it (`symbol`, e.g. `run` or
+# `Worker.start`). No directories and no wildcards. `kind` is one of:
+#   动态加载            loaded by a subprocess, a plugin loader, a lazy export or the framework's file layout
+#   运维时手动执行      run by a person: the caller is a runbook or a documented command
+#   给其他仓库用的接口  called from another repository, never from this one
+# `caller` says who really uses it; every path in backticks must exist. An entry whose caller you
+# cannot name is dead code. `python scripts/checks/entrypoints.py` checks this file.
+
+[[entry]]
+path = "deeptutor/learning/fill_blank_worker.py"
+kind = "动态加载"
+caller = "`deeptutor/learning/fill_blank.py` runs it as a subprocess (`_WORKER_SCRIPT`)."
+
+[[entry]]
+path = "tutor/plugin/tm/services/calculation/worker.py"
+kind = "动态加载"
+caller = "`tutor/plugin/tm/services/calculation/runner.py` starts it in a subprocess (`WORKER`); it imports divergence, evaluate and sampling."
+
+[[entry]]
+path = "tutor/plugin/tm/services/calculation/sandbox.py"
+kind = "动态加载"
+caller = "`tutor/plugin/tm/services/calculation/runner.py` launches the worker through it on Linux (`LAUNCHER`)."
+
+[[entry]]
+path = "tutor/plugin/tm/services/blueprint.py"
+kind = "动态加载"
+caller = "`tutor/plugin/tm/services/academic_contracts.py` loads it with `PluginModules.load(\"blueprint.py\", ...)`; `tutor/service/tm_service/contracts.py` builds tm.blueprint.v2 from it."
+
+[[entry]]
+path = "deeptutor/capabilities/registry.py"
+kind = "动态加载"
+caller = "`deeptutor/capabilities/__init__.py` imports it in `__getattr__`; `deeptutor/agents/loop/pipeline.py` uses the names it exports."
+
+[[entry]]
+path = "deeptutor/runtime/agentic/loop.py"
+kind = "动态加载"
+caller = "`deeptutor/runtime/agentic/__init__.py` imports it in `__getattr__` for `run_agentic_loop` and the loop types."
+
+[[entry]]
+path = "deeptutor/runtime/agentic/labeled_step.py"
+kind = "动态加载"
+caller = "`deeptutor/runtime/agentic/__init__.py` imports it in `__getattr__` for `run_labeled_step`."
+
+[[entry]]
+path = "deeptutor/runtime/agentic/labels.py"
+kind = "动态加载"
+caller = "`deeptutor/runtime/agentic/__init__.py` imports it in `__getattr__` for the label helpers."
+
+[[entry]]
+path = "deeptutor/services/config/test_runner.py"
+kind = "动态加载"
+caller = "`deeptutor/services/config/__init__.py` imports it in `__getattr__`; `deeptutor/api/routers/settings.py` calls `get_config_test_runner`."
+
+[[entry]]
+path = "deeptutor/api/contracts/export.py"
+kind = "运维时手动执行"
+caller = "`scripts/export_frontend_contracts.py`, run after an interface change and with --check in CI (`docs/development.md`)."
+
+[[entry]]
+path = "deeptutor/adapters/tm_service/session_source_v2_contract.py"
+kind = "运维时手动执行"
+caller = "`scripts/export_contracts.py`, run after a contract change and with --check in CI (`docs/development.md`)."
+
+[[entry]]
+path = "web/lib/brand-slugs.ts"
+kind = "运维时手动执行"
+caller = "`web/scripts/build-brand-icons.mts` (`npm run build:brand-icons`) reads it to write `web/lib/brand-icons.generated.ts`."
+
+[[entry]]
+path = "web/app/presentation-demo/page.tsx"
+kind = "动态加载"
+caller = "Next.js serves it by its place under `web/app/`; a development page for typesetting that returns notFound() in production."
